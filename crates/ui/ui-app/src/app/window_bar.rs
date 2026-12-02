@@ -201,16 +201,19 @@ impl App {
         // a press on the app: it goes behind what the person typed before it, so Send sends the
         // words typed before it.
         let after = after_input.filter(|serial| !self.floating.window_bar.handled(*serial));
+        // The press that made it is the person's press the window is handling now: kept with the
+        // event, so an invocation it runs later names that press, never whatever came last.
+        let press = tilo_ui_base::press::current();
         if after.is_some() || !self.input.held.is_empty() {
             self.input
                 .held
-                .hold(super::held_input::Held::Bar(after, event));
+                .hold(super::held_input::Held::Bar(after, press, event));
             // A ready bar action is the window's, so it runs now, ahead of what waits for the app;
             // the app's own part waits in its turn.
             self.give_held(None);
             return;
         }
-        self.run_bar_event(&event);
+        self.run_bar_event(&event, press);
     }
 
     /// The window handled the input with the serial `serial`, and everything before it: what
@@ -227,7 +230,23 @@ impl App {
     /// Run what the person did in the window's bar: the bar's search and History here, the
     /// app's own parts by the widgets that declared them, now, so that what it does comes
     /// before what the input after it does.
-    pub(super) fn run_bar_event(&mut self, event: &ToolbarEvent) {
+    pub(super) fn run_bar_event(&mut self, event: &ToolbarEvent, press: Option<u32>) {
+        // What the bar runs belongs to the press that made it: its invocation names that serial,
+        // never the window's last input.
+        let newest = press.map(|press| {
+            let newest = tilo_ui_base::press::current();
+            tilo_ui_base::press::note(press);
+            newest
+        });
+        self.run_bar_event_naming(event);
+        match newest {
+            Some(Some(newest)) => tilo_ui_base::press::note(newest),
+            Some(None) => tilo_ui_base::press::unhandled(),
+            None => {}
+        }
+    }
+
+    fn run_bar_event_naming(&mut self, event: &ToolbarEvent) {
         if self.apply_window_bar_event(event).is_some() {
             return;
         }
@@ -243,6 +262,11 @@ impl App {
         // A part bound to an action runs it as a control invocation, as a frame's sync does.
         #[cfg(feature = "model")]
         let _ = self.dispatch_control_invocations();
+    }
+
+    /// Whether the window's own search is open: the bar's field has the person while it is.
+    pub(crate) fn window_search_open(&self) -> bool {
+        !matches!(self.floating.window_bar.driver.in_place(), InPlace::Nothing)
     }
 
     /// Hand the app an event about its own parts

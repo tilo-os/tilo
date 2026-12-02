@@ -58,6 +58,18 @@ pub struct Shown {
     sent: BTreeMap<String, String>,
 }
 
+/// Give every field node of a question the change event a field reports its text through.
+fn wire_field_changes(tree: &mut UiNode, fields: &[String]) {
+    if tree.kind == crate::adapter::kind("TextInput")
+        && fields.iter().any(|field| field == &tree.key)
+    {
+        tree.events.entry("begin".to_owned()).or_default();
+    }
+    for child in &mut tree.children {
+        wire_field_changes(child, fields);
+    }
+}
+
 /// The dialog the window mounts: the fields, in a pane the reconciler reaches again.
 pub type Sheet = ModalDialog<Pane>;
 
@@ -293,6 +305,11 @@ pub fn in_form(event: &UiEvent) -> bool {
 /// The app's fields, with why the action refused the last submit under them.
 fn tree_of(form: &wire::Form) -> UiNode {
     let mut tree = crate::reconcile::normalize(&form.tree);
+    // A question's fields report what the person types as any field the view gave no value does:
+    // its first change begins one, and every change after is the form's own, so the window's one
+    // input path fills them.
+    let fields: Vec<String> = form.fields.iter().map(|(key, _)| key.clone()).collect();
+    wire_field_changes(&mut tree, &fields);
     if let Some(error) = &form.error {
         let mut props = BTreeMap::new();
         props.insert("value".to_owned(), Value::Text(error.clone()));

@@ -1023,6 +1023,16 @@ pub trait Widget {
         defaults::take_focus_request(self.children_mut())
     }
 
+    /// The control this subtree asks to take the keyboard, by the same id
+    /// [`Self::take_focus_request`] answers, without taking it: a field built with an autofocus, a
+    /// view a press opened. It reads the same state `take_focus_request` reads, so a widget that
+    /// asks for the keyboard says so here too while it waits for the frame that places it. A
+    /// window holds what the person types while this names a control that does not have the
+    /// keyboard yet.
+    fn wants_focus(&self) -> Option<String> {
+        None
+    }
+
     /// Whether `event`, a key or what an input method gives, typed with `modifiers`, waits for the
     /// answer this subtree awaits (a press its app has not answered) before anything in the
     /// window takes it: a key the answer's view is for (the

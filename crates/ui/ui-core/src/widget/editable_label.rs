@@ -707,6 +707,11 @@ impl Widget for EditableLabel {
             .then(|| self.test_id().unwrap_or_default().to_owned())
     }
 
+    fn wants_focus(&self) -> Option<String> {
+        self.is_focused()
+            .then(|| self.test_id().unwrap_or_default().to_owned())
+    }
+
     fn is_focused(&self) -> bool {
         self.editing
     }

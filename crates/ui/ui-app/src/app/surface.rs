@@ -191,6 +191,11 @@ impl App {
             // it would in a frame: take it now.
             self.sync_model(false);
         }
+        // Keys typed before a field's keyboard, waiting for it, go to that field first, in order;
+        // the press that follows then puts the keyboard where the person pointed.
+        if Self::pointer_press_before_held_keys(&event) {
+            self.hand_on_keys_before_pointer(window);
+        }
         // What the window cannot take yet waits, in the order it was done, for what it will show
         // ([`super::held_input`]): Tab, a system chord and a click as much as a letter, so none
         // overtakes what was done before it.
@@ -239,7 +244,11 @@ impl App {
         }
         // The keyboard a press asked for lands before the input after it: the keys typed straight
         // after a click are the field's, never lost to the control the keyboard was in before it.
-        self.apply_focus_request();
+        if self.apply_focus_request() {
+            // What waited for that field goes there now, in the order it was typed, rather than
+            // waiting for a frame that owes it nothing more.
+            self.hand_on_what_waited_for_focus(window);
+        }
         if !handled && let Some(event) = candidate {
             return self.keep_unhandled_input(event);
         }

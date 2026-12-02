@@ -189,13 +189,23 @@ impl App {
                         .map(str::trim)
                         .filter(|shown| !shown.is_empty())
                 };
-                let shown = value.or_else(|| {
-                    described
-                        .description()
-                        .map(str::trim)
-                        .filter(|hint| !hint.is_empty())
-                });
-                if let Some(shown) = shown.filter(|shown| Some(*shown) != name) {
+                let shown = value
+                    .or_else(|| {
+                        described
+                            .placeholder()
+                            .map(str::trim)
+                            .filter(|hint| !hint.is_empty())
+                    })
+                    .or_else(|| {
+                        described
+                            .description()
+                            .map(str::trim)
+                            .filter(|hint| !hint.is_empty())
+                    });
+                if let Some(shown) = shown
+                    .filter(|shown| Some(*shown) != name)
+                    .filter(|_| !described.is_read_only())
+                {
                     words.push(WindowTarget {
                         role: format!("{:?}", described.role()),
                         name: shown.to_owned(),
@@ -206,6 +216,25 @@ impl App {
                         selected: false,
                     });
                 }
+            } else if written_in(&described)
+                && let Some(shown) = described
+                    .placeholder()
+                    .map(str::trim)
+                    .filter(|hint| !hint.is_empty())
+                && Some(shown) != name
+            {
+                // A document a person writes in shows its hint where they type while it is empty:
+                // those are the words a person reads there, so a caller finds them too and a press
+                // on them puts the keyboard in the editor rather than beside it.
+                words.push(WindowTarget {
+                    role: format!("{:?}", described.role()),
+                    name: shown.to_owned(),
+                    identity: None,
+                    rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+                    actions: vec![TargetAction::Activate],
+                    level: described.level(),
+                    selected: false,
+                });
             }
             if name.is_none() && identity.is_none() {
                 continue;
@@ -356,33 +385,19 @@ impl App {
                 // A field is also reached by the words it shows a person: the hint while it
                 // is empty, or the text it holds. Those words stand in the field, so a press
                 // on them is a press on the field itself.
-                let shows_words = matches!(
-                    described.role(),
-                    tilo_ui_base::accesskit::Role::TextInput
-                        | tilo_ui_base::accesskit::Role::MultilineTextInput
-                ) && [described.description(), described.value()]
-                    .into_iter()
-                    .flatten()
-                    .any(|shown| shown.trim() == name);
+                let shows_words = shows_words_in(described, name);
                 matches_role && (described.label().map(str::trim) == Some(name) || shows_words)
             };
-            known && described.supports_action(action.accesskit())
+            known && takes_action(described, action)
         };
         // The same words, named without an identity: the control a person sees by that name,
         // wherever a press by an identity the chrome gave is aimed.
         let shows_by_name = |described: &tilo_ui_base::accesskit::Node| {
             let matches_role = role.is_empty() || format!("{:?}", described.role()) == role;
-            let shows_words = matches!(
-                described.role(),
-                tilo_ui_base::accesskit::Role::TextInput
-                    | tilo_ui_base::accesskit::Role::MultilineTextInput
-            ) && [described.description(), described.value()]
-                .into_iter()
-                .flatten()
-                .any(|shown| shown.trim() == name);
+            let shows_words = shows_words_in(described, name);
             matches_role
                 && (described.label().map(str::trim) == Some(name) || shows_words)
-                && described.supports_action(action.accesskit())
+                && takes_action(described, action)
         };
         // A press reaches what the window lists: the same nodes the listing names, in the same
         // order, so a name two controls go by presses the one the listing names first — a list
@@ -960,6 +975,48 @@ fn written_in(described: &tilo_ui_base::accesskit::Node) -> bool {
     described.role() == crate::accesskit::Role::Document
         && described.supports_action(crate::accesskit::Action::Focus)
         && !described.is_read_only()
+}
+
+/// Whether `described` shows the words `name` inside it: a field's hint while it is empty or the
+/// text it holds, and a document's hint or the words it holds. A document's description is its
+/// keyboard instructions, which are never drawn, so it is not one of its words.
+#[cfg(feature = "native")]
+fn shows_words_in(described: &tilo_ui_base::accesskit::Node, name: &str) -> bool {
+    let words: [Option<&str>; 3] = match described.role() {
+        tilo_ui_base::accesskit::Role::TextInput
+        | tilo_ui_base::accesskit::Role::MultilineTextInput => {
+            // A read-only field takes no press, by its words or otherwise.
+            if described.is_read_only() {
+                return false;
+            }
+            [
+                described.description(),
+                described.value(),
+                described.placeholder(),
+            ]
+        }
+        tilo_ui_base::accesskit::Role::Document => {
+            [described.placeholder(), described.value(), None]
+        }
+        _ => return false,
+    };
+    words
+        .into_iter()
+        .flatten()
+        .any(|shown| shown.trim() == name)
+}
+
+/// Whether `described` answers `action`: it supports the accessibility action itself, or — for an
+/// activation — it is a written-in document whose hint is the words the caller pressed, which
+/// takes the keyboard through its own focus.
+#[cfg(feature = "native")]
+fn takes_action(described: &tilo_ui_base::accesskit::Node, action: TargetAction) -> bool {
+    described.supports_action(action.accesskit())
+        || (matches!(action, TargetAction::Activate)
+            && written_in(described)
+            && described
+                .placeholder()
+                .is_some_and(|hint| !hint.trim().is_empty()))
 }
 
 /// Whether `role` is a container rather than a control: what holds controls and words, never

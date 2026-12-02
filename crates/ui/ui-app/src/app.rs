@@ -585,6 +585,9 @@ pub struct App {
     /// A focus request a widget made that the tree it names had not drawn yet: the host asks
     /// again once it has, so the keyboard lands where the person's press asked, never lost.
     pending_focus: Option<String>,
+    /// A focus placed on a node the layout had not drawn yet: the node's widget is focused once
+    /// the tree first stands, through the same path every other focus takes.
+    pending_node_focus: Option<NodeId>,
     /// Opt-in: focuses the first focusable widget after initial layout, so the app is keyboard-usable
     /// without a click.
     pub autofocus_first: bool,

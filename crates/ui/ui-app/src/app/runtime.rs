@@ -948,6 +948,9 @@ pub(super) struct CollaborationRuntime {
     /// join held up, refused or lost changes it without changing the
     /// window's model.
     pub(super) shown_sync_status: Option<String>,
+    /// The connection was ready when it last changed: only a connection that had answered the
+    /// window can take what it owed away, never one still joining at the start.
+    pub(super) was_ready: bool,
     /// Action requests the window's clients made while `manager` was still joining its primary
     /// route, which carries nothing else yet: sent, in order, once it is ready. Dropped, an
     /// invocation would wait for an answer that never comes.
@@ -981,6 +984,7 @@ impl CollaborationRuntime {
             delivery,
             key_access: None,
             shown_sync_status: None,
+            was_ready: false,
             held_requests: std::collections::VecDeque::new(),
             members_request: None,
             next_members_request: 1,

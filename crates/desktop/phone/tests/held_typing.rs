@@ -152,8 +152,10 @@ fn aim(window: &mut ui::headless::Driver, name: &str) -> [f64; 4] {
         frames(window);
         std::thread::sleep(Duration::from_millis(5));
         let now = named_rect(window, name).filter(in_view);
-        if now.is_some() && now.zip(last).is_some_and(|(now, last)| near(now, last)) {
-            return Ok(now.expect("the row stands"));
+        if let Some(row) = now
+            && now.zip(last).is_some_and(|(now, last)| near(now, last))
+        {
+            return Ok(row);
         }
         last = now;
         Err("the row is still moving".to_owned())

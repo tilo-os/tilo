@@ -399,6 +399,12 @@ impl<W: Widget + 'static> Embedded<W> {
         std::mem::take(&mut self.focus_request)
     }
 
+    /// Whether the child asked for keyboard focus (a press on a field) since the last take: the
+    /// owner holds what the person types until the child's field has the keyboard.
+    pub fn wants_focus(&self) -> bool {
+        self.focus_request
+    }
+
     /// The child's accessibility tree in the owner's space, for a canvas
     /// that draws the child to include among its own nodes: assistive
     /// technology then reads and edits the child as it would anywhere else.

@@ -685,3 +685,80 @@ fn press_enter(app: &mut App) {
     app.handle_unconsumed_activation_key(&event, &mut handled);
     app.dispatch_control_invocations();
 }
+
+/// A focus placed on a node the layout has not drawn yet is told to its widget once the node
+/// stands, through the same path every focus takes; the place is cleared then.
+#[test]
+fn a_focus_placed_on_a_node_not_yet_drawn_is_told_once_it_stands() {
+    let field = crate::widget::TextInput::local().with_id("field");
+    let mut app = App::new_with_controlled_inputs(State::new(), Box::new(field));
+    app.init_layout();
+    app.update_focusable_order();
+    let node = app.focusable_order[0];
+    // The widget's place is not in the layout map yet, as a node the person focused stands
+    // before the pass that draws it.
+    let widget = app
+        .layout
+        .node_map
+        .remove(&node)
+        .expect("the field was laid out");
+    app.focused_node = None;
+    app.set_focused_node(Some(node));
+    assert_eq!(
+        app.pending_node_focus,
+        Some(node),
+        "the place waits for the tree that draws it"
+    );
+    // The pass draws it.
+    app.layout.node_map.insert(node, widget);
+    app.apply_focus_request();
+    assert!(
+        app.inspect_node(node, |widget| widget.is_focused())
+            .unwrap_or(false),
+        "the widget was told it holds the keyboard"
+    );
+    assert_eq!(
+        app.pending_node_focus, None,
+        "the place is cleared once the node stands"
+    );
+}
+
+/// A focus held for a node not yet drawn is dropped when the keyboard moves on: the node's
+/// first layout never takes it back from where the person put it.
+#[test]
+fn a_focus_held_for_a_node_not_yet_drawn_is_dropped_when_the_keyboard_moves() {
+    let first = crate::widget::TextInput::local().with_id("first");
+    let second = crate::widget::TextInput::local().with_id("second");
+    let mut app = App::new_with_controlled_inputs(
+        State::new(),
+        Box::new(
+            crate::widget::Column::new()
+                .push(Box::new(first))
+                .push(Box::new(second)),
+        ),
+    );
+    app.init_layout();
+    app.update_focusable_order();
+    let node = app.focusable_order[0];
+    let widget = app
+        .layout
+        .node_map
+        .remove(&node)
+        .expect("the field was laid out");
+    app.focused_node = None;
+    app.set_focused_node(Some(node));
+    assert_eq!(app.pending_node_focus, Some(node));
+    // The person puts the keyboard somewhere else before the node stands.
+    app.set_focused_node(None);
+    assert_eq!(
+        app.pending_node_focus, None,
+        "the place is dropped when the keyboard moves"
+    );
+    app.layout.node_map.insert(node, widget);
+    app.apply_focus_request();
+    assert!(
+        !app.inspect_node(node, |widget| widget.is_focused())
+            .unwrap_or(false),
+        "the node's first layout did not take the keyboard back"
+    );
+}

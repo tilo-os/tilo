@@ -5097,6 +5097,11 @@ impl Widget for TextInput {
             .then(|| self.test_id().unwrap_or_default().to_owned())
     }
 
+    fn wants_focus(&self) -> Option<String> {
+        self.focus_wanted
+            .then(|| self.test_id().unwrap_or_default().to_owned())
+    }
+
     tilo_ui_base::provides!(
         dyn tilo_ui_base::widget::controls::ActionControls,
         dyn tilo_ui_base::presence::capability::PublishesPresence,
@@ -6079,13 +6084,14 @@ impl Widget for TextInput {
             } else {
                 node.with_name(name)
             };
-            // An empty field shows its placeholder where the text goes (a note's heading shows
-            // what the note is called until it is given a title): a reader is told it as well.
-            if self.text.is_empty() && !self.placeholder.is_empty() {
-                node = node.with_description(widget_text(&self.placeholder));
-            }
         } else if !self.placeholder.is_empty() {
             node = node.with_found_name(widget_text(&self.placeholder));
+        }
+        // An empty field shows its placeholder where the text goes (a note's heading shows what
+        // the note is called until it is given a title): a reader is told it as the placeholder it
+        // is, apart from the field's value and its instructions, as a document's hint is.
+        if self.shows_placeholder() {
+            node = node.with_placeholder(widget_text(&self.placeholder));
         }
         // What the field says of itself under it is its description: a refusal, or the hint.
         if let Some(message) = self.message.as_deref().filter(|it| !it.trim().is_empty()) {

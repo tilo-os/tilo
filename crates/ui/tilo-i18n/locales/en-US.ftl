@@ -1361,5 +1361,7 @@ secret-hidden = Hidden
 
 webview-failed-title = This page couldn't be shown
 webview-unavailable = Web pages can't be shown here: this computer doesn't let the page engine start safely.
+held-input-app-ended = { $app } ended, so what you did there has ended.
+held-input-app-ended-unnamed = The app ended, so what you did there has ended.
 held-input-not-delivered = What you typed or pressed in { $app } didn't reach it. It took too long to answer.
 held-input-not-delivered-unnamed = What you typed or pressed didn't reach this app. It took too long to answer.

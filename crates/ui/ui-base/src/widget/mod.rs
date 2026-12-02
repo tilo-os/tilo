@@ -693,6 +693,32 @@ pub fn find_test_id_mut<'a>(root: &'a mut dyn Widget, id: &str) -> Option<&'a mu
         .find_map(|child| find_test_id_mut(child, id))
 }
 
+/// Whether a widget of `root`'s subtree asks for the keyboard
+/// ([`Widget::wants_focus`]) and does not have it yet: the field a person's typing waits for
+/// until the frame that places the keyboard there. A control that already has the keyboard is no
+/// wait: what it asks for is where the typing goes now.
+#[must_use]
+pub fn waits_for_focus(root: &dyn Widget) -> bool {
+    fn asks(widget: &dyn Widget, found: &mut Vec<String>) {
+        if let Some(request) = widget.wants_focus() {
+            found.push(request);
+        }
+        widget.for_each_child(&mut |child| asks(child, found));
+    }
+    fn has_keyboard(widget: &dyn Widget, request: &str) -> bool {
+        (widget.is_focused() && widget.test_id() == Some(request))
+            || widget
+                .children()
+                .into_iter()
+                .any(|child| has_keyboard(child, request))
+    }
+    let mut found = Vec::new();
+    asks(root, &mut found);
+    found
+        .into_iter()
+        .any(|request| !has_keyboard(root, &request))
+}
+
 /// Last-resort accessible label for controls whose constructor already
 /// requires a stable id. Explicit localized names remain preferable, but a
 /// standard control should never become silent merely because an author did

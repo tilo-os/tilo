@@ -4955,14 +4955,32 @@ impl BlockEditor {
 
     fn document_access_node(&self) -> tilo_ui_base::a11y::AccessNode {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
-        AccessNode::new(Role::Document)
+        let node = AccessNode::new(Role::Document)
             .with_description(widget_text("block-a11y-document"))
             .with_state(
                 AccessState::new()
                     .focusable(self.is_focusable())
                     .focused(self.is_focused())
+                    .read_only(self.read_only)
                     .multiline(true),
+            );
+        // The hint a person reads where they type, said as the placeholder it is, under the
+        // editor's own instructions. It is the hint the drawing shows: one empty paragraph and
+        // nothing else, never a document that holds an image, a table or a divider.
+        let draws_hint = self.blocks.len() == 1
+            && matches!(
+                self.blocks.first().map(|block| &block.kind),
+                Some(BlockKind::Paragraph)
             )
+            && self
+                .blocks
+                .first()
+                .is_some_and(|block| block.text().is_empty());
+        if draws_hint {
+            node.with_placeholder(self.empty_hint.clone())
+        } else {
+            node
+        }
     }
 
     fn refresh_image_dimensions(&mut self) {
@@ -11056,6 +11074,11 @@ impl Widget for BlockEditor {
 
     fn take_focus_request(&mut self) -> Option<String> {
         std::mem::take(&mut self.focus_asked)
+            .then(|| self.id.clone().unwrap_or_else(|| "block_editor".to_owned()))
+    }
+
+    fn wants_focus(&self) -> Option<String> {
+        self.focus_asked
             .then(|| self.id.clone().unwrap_or_else(|| "block_editor".to_owned()))
     }
 

@@ -1609,6 +1609,9 @@ impl App {
     }
     #[cfg(feature = "native")]
     fn reattach_after_floating_service_loss(&mut self) {
+        // The connection the app's calls went over is gone: what the app owed the window ends now,
+        // with what waited for it, rather than holding the person's input until the ceiling.
+        self.end_unanswered_work();
         // A window still waiting for the shell's first word never gets
         // it: what its workspace holds says it cannot arrive.
         if tilo_ui_base::workspace_sync::shell_lost() {

@@ -561,7 +561,7 @@ fn what_waits_on_the_windows_own_work_is_let_go_and_said_only_at_the_ceiling() {
         "the window asks to be woken only when the letter has waited too long to be meant"
     );
     // A slow app is waited for: long after it would count as not responding, the letter waits.
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED * 12);
+    clock.advance(tilo_process_services::time::Duration::from_secs(60));
     assert!(!app.give_held(Some(&Window)));
     assert!(heard.borrow().is_empty());
     clock.advance(tilo_ui_base::interaction::HELD_INPUT_CEILING);

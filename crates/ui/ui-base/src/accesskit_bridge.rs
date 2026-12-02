@@ -1238,6 +1238,9 @@ fn apply_semantics_common(ak: &mut AkNode, access: &AccessNode) {
     if let Some(desc) = &access.description {
         ak.set_description(desc.clone());
     }
+    if let Some(placeholder) = &access.placeholder {
+        ak.set_placeholder(placeholder.clone());
+    }
     if let Some(kind) = &access.role_description {
         ak.set_role_description(kind.clone());
     }

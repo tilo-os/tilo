@@ -2066,6 +2066,12 @@ impl Widget for InstallerPreview {
         own.or(asked)
     }
 
+    fn wants_focus(&self) -> Option<String> {
+        self.focus_request
+            .clone()
+            .or_else(|| self.composed.as_ref().and_then(|child| child.wants_focus()))
+    }
+
     fn needs_redraw(&self) -> bool {
         tilo_ui_base::widget::redraw_or_children(self.dirty, self)
     }

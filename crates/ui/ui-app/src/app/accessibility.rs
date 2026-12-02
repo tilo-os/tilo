@@ -959,6 +959,18 @@ impl App {
     /// so a field it shows (the PIN a receiver asks for once it is chosen) takes the keyboard and
     /// one behind it does not. Whether the requested control has the keyboard now.
     pub(super) fn apply_focus_request(&mut self) -> bool {
+        // A focus placed on a node the layout had not drawn yet is placed once it stands, through
+        // the same path every focus takes: the keyboard lands where the person's press asked. The
+        // node is already the focused one, so only its widget is told the keyboard is on it.
+        if let Some(node) = self.pending_node_focus
+            && self.layout.node_map.contains_key(&node)
+        {
+            self.pending_node_focus = None;
+            if self.focused_node == Some(node) {
+                self.focused_node = None;
+                self.place_focus(Some(node));
+            }
+        }
         // The newest request wins; one the tree had not drawn yet waits here for it, so asking
         // before the frame that draws the control loses no focus.
         let id = match self.root_widget.take_focus_request() {
@@ -1159,6 +1171,9 @@ impl App {
         self.suspend_history_focus(new_id);
         self.root_widget.focus_requested(new_id, &self.layout.taffy);
         if self.focused_node != new_id {
+            // The keyboard moves on: a place it was held for a node not yet drawn is dropped, so
+            // the node's first layout never takes it back from where the person put it.
+            self.pending_node_focus = None;
             if let Some(old) = self.focused_node {
                 let _ = self.mutate_node(old, |widget| widget.set_focus(false));
             }
@@ -1169,6 +1184,11 @@ impl App {
             self.focus_anchor = new_id.and_then(|node| self.answer_name(node));
             if let Some(node) = new_id {
                 let _ = self.mutate_node(node, |widget| widget.set_focus(true));
+                // The layout has not drawn this node yet: the widget is focused once the tree
+                // stands, so a press that asks for the keyboard is never lost to a stale map.
+                if !self.layout.node_map.contains_key(&node) {
+                    self.pending_node_focus = Some(node);
+                }
                 if self.accessibility.screen_reader.is_some() {
                     let access = self
                         .inspect_node(node, |widget| widget.accessibility())
@@ -1712,6 +1732,18 @@ impl App {
             .find(|(id, _)| *id == target)
         else {
             return Ok(None);
+        };
+        // A document the person writes in has no click to give: an activation puts the keyboard
+        // in it, where the hint it shows is drawn. Pressing at its centre would put the caret in
+        // the middle of its text, or on whatever block stands there.
+        let action = if matches!(action, Action::Activate)
+            && node.role() == tilo_ui_base::accesskit::Role::Document
+            && node.supports_action(tilo_ui_base::accesskit::Action::Focus)
+            && !node.is_read_only()
+        {
+            &Action::Focus
+        } else {
+            action
         };
         // The box with no menu around it is no widget of the layout: what it names is
         // pressed on it, as its own keys and pointer reach it.

@@ -2202,3 +2202,106 @@ fn a_tap_that_waits_lands_on_the_control_it_was_aimed_at() {
     );
     assert_eq!(*pressed.borrow(), ["go"], "the tap pressed Go, not Ahead");
 }
+
+/// An empty editor's hint is listed as the words a person reads where they type, and a press on
+/// those words puts the keyboard in the editor itself, never at a click on its centre.
+#[test]
+fn an_empty_editors_hint_is_listed_and_pressed_into_focus() {
+    let mut editor = tilo_rich_edit::BlockEditor::new();
+    editor.set_empty_hint("Write something…");
+    editor.set_blocks(vec![tilo_rich_edit::Block::paragraph("")]);
+    let mut app = app_with_root(crate::State::new(), Box::new(editor));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    let targets = described(&mut app, &mut shell).expect("the window describes what it shows");
+    let hint = targets
+        .iter()
+        .find(|target| target.name == "Write something…" && target.role == "Document")
+        .unwrap_or_else(|| {
+            panic!(
+                "the editor's hint is listed: {:?}",
+                targets
+                    .iter()
+                    .map(|target| (&target.name, &target.role))
+                    .collect::<Vec<_>>()
+            )
+        });
+    assert_eq!(hint.role, "Document");
+    assert_eq!(
+        hint.actions,
+        [TargetAction::Activate],
+        "a press on the hint takes the keyboard"
+    );
+
+    press_from_the_shell(&mut app, "Write something…", "Document");
+    layout(&mut app);
+    let node = app
+        .focused_node
+        .expect("the press put the keyboard in the editor");
+    assert!(
+        app.inspect_node(node, |widget| widget.is_focused())
+            .unwrap_or(false),
+        "the editor's widget was told it holds the keyboard"
+    );
+}
+
+/// A read-only editor lists no hint and takes no press: there is nowhere to write.
+#[test]
+fn a_read_only_editors_hint_is_neither_listed_nor_pressed() {
+    let mut editor = tilo_rich_edit::BlockEditor::new().with_read_only(true);
+    editor.set_empty_hint("Write something…");
+    editor.set_blocks(vec![tilo_rich_edit::Block::paragraph("")]);
+    let mut app = app_with_root(crate::State::new(), Box::new(editor));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    let targets = described(&mut app, &mut shell).expect("the window describes what it shows");
+    assert!(
+        !targets
+            .iter()
+            .any(|target| target.name == "Write something…"),
+        "a read-only editor draws no hint"
+    );
+    let before = app.focused_node;
+    press_from_the_shell(&mut app, "Write something…", "Document");
+    assert_eq!(
+        app.focused_node, before,
+        "the press reached no editor to take the keyboard"
+    );
+}
+
+/// An activation of an empty editor's hint — an agent's, an assistive technology's — takes the
+/// keyboard in the editor itself, with no point to click: the hint is where it types.
+#[test]
+fn an_activation_of_the_editors_hint_takes_the_keyboard_without_a_click() {
+    let mut editor = tilo_rich_edit::BlockEditor::new();
+    editor.set_empty_hint("Write something…");
+    editor.set_blocks(vec![tilo_rich_edit::Block::paragraph("")]);
+    let mut app = app_with_root(crate::State::new(), Box::new(editor));
+    layout(&mut app);
+    let document = app
+        .build_a11y_tree_update(1.0)
+        .nodes
+        .into_iter()
+        .find(|(_, node)| {
+            node.role() == tilo_ui_base::accesskit::Role::Document
+                && node.placeholder() == Some("Write something…")
+        })
+        .map(|(id, _)| id)
+        .expect("the editor's hint is described");
+    assert_eq!(
+        app.dispatch_a11y_action(document, &tilo_ui_base::a11y::Action::Activate),
+        None,
+        "an activation of the hint puts the keyboard in the editor, not a click at its centre"
+    );
+    layout(&mut app);
+    let node = app
+        .focused_node
+        .expect("the activation put the keyboard in the editor");
+    assert!(
+        app.inspect_node(node, |widget| widget.is_focused())
+            .unwrap_or(false),
+        "the editor's widget holds the keyboard"
+    );
+}

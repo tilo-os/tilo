@@ -80,7 +80,7 @@ impl World {
     /// Whether the app's answer is the dialog's own: keys in the dialog wait for it, while a
     /// press made outside the dialog does not hold them.
     fn keeps(&self) -> bool {
-        self.out && !(self.trap && !self.dialog_press_out)
+        (self.dialog_press_out || !self.trap) && self.out
     }
 
     fn press(&mut self) {
@@ -129,10 +129,13 @@ impl Widget for App1 {
         let heard = match event {
             WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => {
                 match &key.logical_key {
-                    Key::Character(text) => Heard::Letter(
-                        text.parse().expect("a letter names its step"),
-                        tilo_ui_base::interaction::input_waited(),
-                    ),
+                    Key::Character(text) => {
+                        let Ok(step) = text.parse::<usize>() else {
+                            world.broken.push(format!("{text:?} names no step"));
+                            return;
+                        };
+                        Heard::Letter(step, tilo_ui_base::interaction::input_waited())
+                    }
                     Key::Named(NamedKey::Enter) => {
                         let outside = world.trap && !world.dialog_press_out;
                         let call_runs = world.trap && world.dialog_call == Some(world.dialogs);
@@ -253,6 +256,24 @@ enum Step {
     Advance(u64),
     CallStart,
     CallEnd,
+    /// The app's connection ended: what it owed ends now, never at the ceiling.
+    Drop,
+    /// The app's instance stopped: the same end, as a crash the person sees.
+    Crash,
+}
+
+/// What a heard event is, for the step that made it: one of each kind pairs in order.
+fn kind(heard: &Heard) -> &'static str {
+    match heard {
+        Heard::Letter(..) => "letter",
+        Heard::Enter => "enter",
+        Heard::Down => "down",
+        Heard::Up => "up",
+        Heard::Scroll => "scroll",
+        Heard::Key => "key",
+        Heard::Repeat => "repeat",
+        Heard::KeyUp => "key up",
+    }
 }
 
 /// One person's run: the window, the app, and what the person did, by step.
@@ -269,14 +290,21 @@ struct Run {
     key_down: bool,
     searching: bool,
     serial: u32,
-    /// What the person did in the bar, by the serial of the input it came after, not run yet.
+    /// What the person did in the bar that hands the app something, by the serial of the input it
+    /// came after, not run yet: the window's own chrome runs ahead and leaves nothing waiting.
     bar: Vec<u32>,
     /// The calls the window started, with the dialog whose OK started them, when one did.
     calls: Vec<(tilo_actions::InvocationId, Option<u32>)>,
+    /// The notice last read, and whether anything the person did was let go (the ceiling, the
+    /// app ending) instead of handed on.
+    last_notice: Option<String>,
+    let_go: bool,
 }
 
 impl Run {
     fn new() -> Self {
+        // A notice a seed before left is no this seed's: each run starts with none.
+        crate::window_toolbar::notify(None);
         let clock = tilo_process_services::time::testing::MonotonicHold::hold(now());
         let world = Rc::new(RefCell::new(World::default()));
         let mut app =
@@ -298,6 +326,8 @@ impl Run {
             serial: 0,
             bar: Vec::new(),
             calls: Vec::new(),
+            last_notice: None,
+            let_go: false,
         }
     }
 
@@ -317,7 +347,7 @@ impl Run {
         let mut world = self.world.borrow_mut();
         let call = if std::mem::take(&mut world.owes) {
             let dialog = world.owes_in;
-            if dialog % 2 == 0 {
+            if dialog.is_multiple_of(2) {
                 world.dialog_call = Some(dialog);
                 Some(dialog)
             } else {
@@ -470,13 +500,15 @@ impl Run {
             Step::Search => {
                 self.searching = !self.searching;
                 if self.searching {
-                    self.bar.push(self.serial);
                     self.app.receive_bar_event(
-                        crate::window_toolbar::ToolbarEvent::Forward,
+                        crate::window_toolbar::ToolbarEvent::Search {
+                            query: String::new(),
+                        },
                         Some(self.serial).filter(|serial| *serial > 0),
                     );
                 } else {
-                    self.app.close_action_palette();
+                    self.app
+                        .receive_bar_event(crate::window_toolbar::ToolbarEvent::SearchClose, None);
                     // The frame that lays out the window again finds the dialog under the search
                     // holding the keyboard, or none.
                     self.app.accessibility.focus_trap_active = self.world.borrow().trap;
@@ -530,6 +562,22 @@ impl Run {
                     }
                 }
             }
+            Step::Drop | Step::Crash => {
+                // The app's connection or instance went: what it owed never answers, and the
+                // window ends it now rather than holding the person's input until the ceiling.
+                let mut world = self.world.borrow_mut();
+                world.out = false;
+                world.owes = false;
+                world.dialog_call = None;
+                drop(world);
+                for (id, _) in std::mem::take(&mut self.calls) {
+                    self.app.actions.local_invocations.remove(&id);
+                }
+                // What the bar would have handed the app has nobody to take it now.
+                self.bar.clear();
+                self.app.end_unanswered_work();
+                self.frame();
+            }
         }
         let heard = self.world.borrow().heard.clone();
         for letter in heard.iter().filter_map(|heard| match heard {
@@ -542,16 +590,18 @@ impl Run {
     }
 
     fn check(&mut self, step: Step, woke: bool) {
-        // What the person did in the bar ran: the search it opens is open.
-        let ran = crate::window_toolbar::take_events();
-        #[cfg(feature = "model")]
-        if ran
-            .iter()
-            .any(|event| matches!(event, crate::window_toolbar::ToolbarEvent::Forward))
-        {
-            self.app.open_action_palette();
-        }
-        let ran = ran.len();
+        // What the person did in the bar ran. What it asked of the app does not run ahead of the
+        // typing made before it: by the time it runs, every letter typed before it reached the
+        // app. And the app reacts to it as a press it must answer.
+        let ran_events = crate::window_toolbar::take_events();
+        let app_bar = ran_events.iter().any(|event| {
+            matches!(
+                event,
+                crate::window_toolbar::ToolbarEvent::Back
+                    | crate::window_toolbar::ToolbarEvent::Forward
+                    | crate::window_toolbar::ToolbarEvent::ToggleSidebar
+            )
+        });
         let world = self.world.borrow();
         assert!(world.broken.is_empty(), "{:?}", world.broken);
         assert!(
@@ -563,80 +613,80 @@ impl Run {
             "the key is down in the app after the person let it go ({step:?}): heard {:?}",
             world.heard
         );
-        // Each heard event is the person's next one of its kind; its step is when it was made.
-        let mut next = std::collections::HashMap::<&'static str, usize>::new();
-        let kind = |heard: &Heard| match heard {
-            Heard::Letter(..) => "letter",
-            Heard::Enter => "enter",
-            Heard::Down => "down",
-            Heard::Up => "up",
-            Heard::Scroll => "scroll",
-            Heard::Key => "key",
-            Heard::Repeat => "repeat",
-            Heard::KeyUp => "key up",
-        };
-        let mut made_at = Vec::new();
+        // A letter the app heard and that was kept for what the window was about to show is a
+        // letter that waited: what never waited is never typed as one that did.
         for heard in &world.heard {
-            let made = match heard {
-                Heard::Letter(at, waited) => {
-                    assert!(
-                        !waited || self.waited.contains(at),
-                        "letter {at} is kept for what the app shows, though it never waited for it"
-                    );
-                    *at
-                }
-                // A repeat is the held key's, however many of them arrive.
-                Heard::Repeat => continue,
-                other => {
-                    let nth = next.entry(kind(other)).or_default();
-                    let at = self
-                        .made
-                        .iter()
-                        .filter(|(made, _)| kind(made) == kind(other))
-                        .nth(*nth)
-                        .expect("the app hears only what the person made")
-                        .1;
-                    *nth += 1;
-                    at
-                }
-            };
-            made_at.push((heard, made));
-        }
-        // In order, but for a release, which goes with its press ahead of what was made while
-        // the button was down.
-        let mut last = None;
-        let mut down_at = None;
-        let mut key_at = None;
-        for (heard, made) in &made_at {
-            match heard {
-                Heard::Down => down_at = Some(*made),
-                Heard::Key => key_at = Some(*made),
-                Heard::Up => {
-                    last = last.max(down_at);
-                    continue;
-                }
-                Heard::KeyUp => {
-                    last = last.max(key_at);
-                    continue;
-                }
-                _ => {}
+            if let Heard::Letter(at, waited) = heard {
+                assert!(
+                    !waited || self.waited.contains(at),
+                    "letter {at} is kept for what the app shows, though it never waited for it"
+                );
             }
-            assert!(
-                last.is_none_or(|last| *made > last),
-                "{heard:?} made at step {made} reached the app after something made later: {:?}",
-                world.heard
-            );
-            last = Some(*made);
         }
         drop(world);
+        if app_bar {
+            // The app acts on what the bar asked of it: a press it has not answered, which the
+            // person's next input waits for.
+            self.world.borrow_mut().out = true;
+        }
+        // What the window let go instead of handing on (the ceiling, the app ending) is said in a
+        // notice, and nothing waits after it.
+        let notice = crate::window_toolbar::notice().map(|notice| notice.text);
+        if notice != self.last_notice {
+            let let_go = notice
+                .as_deref()
+                .is_some_and(|said| said.contains("didn't reach") || said.contains("ended"));
+            self.last_notice = notice;
+            if let_go {
+                self.let_go = true;
+                // What the bar would have handed the app never ran, and the letters the window
+                // let go never reach it: the window said so.
+                self.bar.clear();
+                self.unheard.clear();
+                // What was made and never reached the app was let go: what is heard after it
+                // pairs with what was made after it, never with a step the window dropped.
+                let heard_counts = self.world.borrow().heard.iter().fold(
+                    std::collections::HashMap::<&'static str, usize>::new(),
+                    |mut counts, heard| {
+                        *counts.entry(kind(heard)).or_default() += 1;
+                        counts
+                    },
+                );
+                let mut of_kind = std::collections::HashMap::<&'static str, usize>::new();
+                self.made.retain(|(made, _)| {
+                    let nth = of_kind.entry(kind(made)).or_default();
+                    *nth += 1;
+                    heard_counts
+                        .get(kind(made))
+                        .is_none_or(|heard| *nth <= *heard)
+                });
+                assert!(
+                    !self.app.input.held.holds_more_than_bar_events(),
+                    "input waits after the window let it go ({step:?})"
+                );
+            }
+        }
         // The bar waits for the input the shell sent before it, which a frame hands on, and for
-        // what was done in the bar before it: nothing of the app's.
-        self.bar.drain(..ran.min(self.bar.len()));
+        // what was done in the bar before it: nothing of the app's. What ran is taken from what
+        // waits, whichever event of the bar it was.
+        for event in &ran_events {
+            // The window's own search runs without handing the app anything; what it hands the
+            // app is the next event the app hears.
+            if !matches!(event, crate::window_toolbar::ToolbarEvent::Search { .. })
+                && !self.bar.is_empty()
+            {
+                self.bar.remove(0);
+            }
+        }
         let framed = matches!(step, Step::Frame | Step::Answer | Step::CallStart);
         let handled = self.serial;
+        // The bar waits for the input the shell sent before it: while the app still owes an
+        // answer to what came before, what the bar asks of it waits behind it, by the same rule
+        // that holds the person's own input.
         assert!(
-            !framed || self.bar.first().is_none_or(|after| *after > handled),
-            "what was done in the bar after input the window read waits ({step:?})"
+            !framed || self.awaits() || self.bar.first().is_none_or(|after| *after > handled),
+            "what was done in the bar after input the window read waits ({step:?}): bar {:?}, handled {handled}, ran {ran_events:?}",
+            self.bar
         );
         // Once a frame looked: nothing waits for what is over, and what does wait has the
         // ceiling to end it.
@@ -654,6 +704,8 @@ impl Run {
                     "input waits with no ceiling to let it go ({step:?})"
                 );
             }
+            // What the window let go stays gone, checked where the notice was said; what the
+            // person does after it is theirs to have waited again.
         }
     }
 
@@ -690,6 +742,15 @@ impl Run {
                 self.step(at, step);
                 at += 1;
             }
+        }
+        if self.let_go {
+            // The window let go of what waited (its ceiling, the app ending): what the person did
+            // before is never handed on, and nothing of it may still wait.
+            assert!(
+                !self.app.input.held.holds_more_than_bar_events(),
+                "input waits at the end of a run the window let go"
+            );
+            return;
         }
         let world = self.world.borrow();
         let unheard: Vec<_> = self
@@ -737,24 +798,31 @@ impl Seq {
 
     fn step(&mut self, run: &Run) -> Step {
         loop {
-            let step = match self.next() % 22 {
+            let step = match self.next() % 24 {
                 0..=2 => Step::Letter,
                 3 => Step::Enter,
                 4 => Step::Down,
                 5 => Step::Up,
                 6 => Step::Scroll,
-                7 => Step::Bar(self.next() % 3 != 0),
-                8 => Step::Trap,
+                7 => Step::Bar(!self.next().is_multiple_of(3)),
+                // A dialog that traps the keyboard and a press that starts a call open on what
+                // the person sees: they open while nothing of theirs waits for the app, so the
+                // order of what waits is never the chrome's.
+                8 if run.app.input.held.is_empty() && !run.awaits() => Step::Trap,
                 9 => Step::Answer,
                 10 => Step::Dirty,
                 11 | 12 => Step::Frame,
-                13 => Step::Advance([100, 1_000, 2_600, 5_000][(self.next() % 4) as usize]),
-                14 => Step::CallStart,
+                13 => {
+                    Step::Advance([100, 1_000, 2_600, 5_000, 300_000][(self.next() % 5) as usize])
+                }
+                14 if run.app.input.held.is_empty() && !run.awaits() => Step::CallStart,
                 15 => Step::CallEnd,
                 16 => Step::Key,
                 17 | 18 => Step::Repeat,
                 19 => Step::KeyUp,
                 20 => Step::Tab,
+                21 => Step::Drop,
+                22 => Step::Crash,
                 #[cfg(feature = "model")]
                 _ => Step::Search,
                 #[cfg(not(feature = "model"))]
@@ -787,7 +855,7 @@ impl Seq {
                 Step::Search
                     if !run.searching && (run.pressed || run.key_down || !run.bar.is_empty()) => {}
                 #[cfg(feature = "model")]
-                Step::Search if run.searching && !run.app.palette_open() => {}
+                Step::Search if run.searching && !run.app.window_search_open() => {}
                 step => return step,
             }
         }

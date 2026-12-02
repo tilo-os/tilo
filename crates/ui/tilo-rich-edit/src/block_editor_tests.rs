@@ -2896,3 +2896,35 @@ fn a_picture_is_flipped_cropped_and_placed_from_the_inspector() {
     assert!(!editor.format_asked(Some("picture:flip:h:8".into())));
     assert_eq!(editor.blocks[0].text(), "words");
 }
+
+/// An empty editor says the hint a person reads where they type as its placeholder, under the
+/// instructions it keeps; a document holding anything else says no placeholder, as none is drawn.
+#[test]
+fn an_empty_editor_says_its_hint_as_its_placeholder() {
+    let mut editor = BlockEditor::new();
+    editor.set_empty_hint("Write something…");
+    editor.set_blocks(vec![Block::paragraph("")]);
+    let node = Widget::accessibility(&editor).expect("document semantics");
+    assert_eq!(
+        node.placeholder.as_deref(),
+        Some("Write something…"),
+        "the hint drawn where the person types is the placeholder"
+    );
+    let instructions = tilo_ui_base::i18n::widget_text("block-a11y-document");
+    assert_eq!(
+        node.description.as_deref(),
+        Some(instructions.as_str()),
+        "the editor keeps the instructions a screen reader leaves it by"
+    );
+
+    editor.set_blocks(vec![Block::paragraph("words")]);
+    let filled = Widget::accessibility(&editor).expect("document semantics");
+    assert_eq!(filled.placeholder, None, "a filled editor draws no hint");
+
+    editor.set_blocks(vec![Block::paragraph(""), Block::paragraph("")]);
+    let two = Widget::accessibility(&editor).expect("document semantics");
+    assert_eq!(
+        two.placeholder, None,
+        "two empty paragraphs draw no hint, so none is said"
+    );
+}

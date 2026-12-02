@@ -368,6 +368,10 @@ pub struct AccessNode {
     #[serde(default, skip_serializing_if = "not")]
     pub name_found: bool,
     pub description: Option<String>,
+    /// What the field shows where its text goes while it holds nothing: the hint a person reads
+    /// there, never its value. A screen reader says it as a placeholder, apart from the value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
     /// Never populated for [`protected`](AccessState::protected) elements.
     pub value: Option<String>,
     /// How many UTF-16 code units a [`protected`](AccessState::protected)
@@ -521,6 +525,7 @@ impl AccessNode {
             title: None,
             name_found: false,
             description: None,
+            placeholder: None,
             value: None,
             value_length: None,
             text_selection: None,
@@ -873,6 +878,14 @@ impl AccessNode {
 
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// The hint the field shows where its text goes while it holds nothing
+    /// ([`Self::placeholder`]): what a person reads there, said as the placeholder it is, never as
+    /// the field's value or its instructions.
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into()).filter(|placeholder| !placeholder.is_empty());
         self
     }
 

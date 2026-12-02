@@ -272,6 +272,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         title,
         name_found,
         description,
+        placeholder,
         value,
         value_length,
         text_selection,
@@ -299,6 +300,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         && *title == b.title
         && *name_found == b.name_found
         && *description == b.description
+        && *placeholder == b.placeholder
         && *value == b.value
         && *value_length == b.value_length
         && *text_selection == b.text_selection

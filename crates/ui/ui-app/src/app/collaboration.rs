@@ -803,7 +803,8 @@ impl App {
             state = ?state,
             "collaboration connection changed"
         );
-        if state.is_ready() {
+        let ready = state.is_ready();
+        if ready {
             // Announcements made while connecting were refused; repeat the
             // current one on the acknowledged route.
             if let Some(scope) = self.presence.broadcast_scope.clone() {
@@ -813,7 +814,13 @@ impl App {
             self.publish_search_index();
             self.broadcast_doc_delta();
             self.publish_action_surface();
+        } else if std::mem::replace(&mut self.collaboration.was_ready, ready) {
+            // The workspace the window answered through is gone: presses and calls it owed
+            // end now, as a failure the person sees, rather than holding their input until the
+            // ceiling. A connection still joining at the start had answered nothing yet.
+            self.end_unanswered_work();
         }
+        self.collaboration.was_ready = ready;
         true
     }
 

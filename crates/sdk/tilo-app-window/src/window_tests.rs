@@ -7718,7 +7718,7 @@ fn keys_typed_after_a_press_a_slow_app_answers_wait_for_its_answer() {
     harness.type_text("a");
     harness.key("Home");
     harness.type_text("b");
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED * 12);
+    clock.advance(tilo_process_services::time::Duration::from_secs(60));
     for _ in 0..4 {
         let _ = harness.serve_due_deadlines();
         let _ = harness.poll_frame();
@@ -7963,6 +7963,356 @@ fn letters_typed_before_the_first_view_reach_its_field() {
     );
 }
 
+/// Letters typed ahead of the first view are kept for its field only while a person could still
+/// mean them: a view that arrives and moves the keyboard elsewhere takes none of them, and a
+/// focus request long after they were typed never does.
+#[test]
+fn letters_kept_for_the_first_view_do_not_land_in_a_later_focus() {
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let (mut app, window) = window();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    harness.relayout();
+    harness.type_text("hi");
+    for _ in 0..3 {
+        let _ = harness.poll_frame();
+    }
+    // The first view stands with no field taking the keyboard: the letters keep their place for
+    // the field it would open, and none opened.
+    send(&mut app, &a_note_and_add());
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("")),
+        "a first view that places the keyboard nowhere takes no letters"
+    );
+    // Long after, the app moves the keyboard: that move answers no press, and the letters were
+    // typed for what no longer is.
+    clock.advance(tilo_process_services::time::Duration::from_secs(20 * 60));
+    let _ = harness.serve_due_deadlines();
+    for _ in 0..3 {
+        let _ = harness.poll_frame();
+    }
+    let said = ui::window_toolbar::notice().expect("the window says what it let go");
+    assert!(
+        said.text.contains("Nothing took what you typed"),
+        "the notice says the field took none of the letters: {}",
+        said.text
+    );
+    send(
+        &mut app,
+        &[ToUi::Focus {
+            key: Some("title".to_owned()),
+        }],
+    );
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("")),
+        "letters let go do not land in a keyboard the app moves much later"
+    );
+}
+
+/// A control `name` of a page that edits `key`, so two fields can stand in one view.
+fn named_field(key: &str, name: &str) -> UiNode {
+    let mut control = UiNode::empty("ui.TextInput", key);
+    control.binding = Some(crate::Binding {
+        field: Some(("doc/notes:a".to_owned(), key.to_owned())),
+        kind: Some("notes.Note".to_owned()),
+        name: name.to_owned(),
+    });
+    control
+        .props
+        .insert("bind".to_owned(), Value::text("value"));
+    control
+}
+
+fn named_page(nodes: Vec<UiNode>) -> Vec<ToUi> {
+    let mut page = UiNode::empty("stack", "page");
+    page.children = nodes;
+    let mut page = vec![ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: page,
+        front: None,
+        capture_protected: false,
+    }];
+    for key in ["first", "second"] {
+        page.push(ToUi::Bound {
+            level: Level::Root,
+            key: key.to_owned(),
+            value: Value::text(""),
+            acked: 0,
+        });
+    }
+    page
+}
+
+/// What the field called `name` shows now.
+fn field_text(harness: &ui::headless::Driver, name: &str) -> String {
+    shown_value(harness, name).unwrap_or_default()
+}
+
+/// The window asks the keyboard for `key` as a press or a view named it, and the frame that would
+/// place it has not run yet.
+fn ask_for(harness: &mut ui::headless::Driver, key: &str) {
+    drawn_window(harness).focus_request = Some(key.to_owned());
+}
+
+/// Type `text` with no frame between the keys, as a person typing faster than the display draws.
+fn type_without_a_frame(harness: &mut ui::headless::Driver, text: &str) {
+    harness.set_coalesce_input_frames(true);
+    harness.type_text(text);
+    harness.set_coalesce_input_frames(false);
+}
+
+/// The keys typed before a field takes the keyboard reach that field, not the one the keyboard
+/// was in: the person pointed at a field and typed before the window placed it.
+#[test]
+fn keys_typed_before_the_second_field_takes_the_keyboard_reach_it() {
+    let (_app, mut harness) = drawn(&named_page(vec![
+        named_field("first", "First"),
+        named_field("second", "Second"),
+    ]));
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("first")
+    );
+    ask_for(&mut harness, "second");
+    type_without_a_frame(&mut harness, "AB");
+    harness.relayout();
+    assert_eq!(
+        field_text(&harness, "Second"),
+        "AB",
+        "the keys typed before the field took the keyboard are its own"
+    );
+    assert_eq!(
+        field_text(&harness, "First"),
+        "",
+        "the field left holds nothing"
+    );
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("second"),
+        "the keyboard went where the person typed"
+    );
+}
+
+/// A burst typed while the field it was meant for is not built yet waits for it, and reaches it,
+/// in the order it was typed, once the view that draws it stands.
+#[test]
+fn a_burst_typed_before_the_field_appears_reaches_it_in_order() {
+    let (mut app, mut harness) = drawn(&named_page(vec![named_field("first", "First")]));
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    ask_for(&mut harness, "second");
+    type_without_a_frame(&mut harness, "abc");
+    send(
+        &mut app,
+        &named_page(vec![
+            named_field("first", "First"),
+            named_field("second", "Second"),
+        ]),
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    harness.relayout();
+    assert_eq!(
+        field_text(&harness, "Second"),
+        "abc",
+        "the burst reached the field that appeared, in the order typed"
+    );
+    assert_eq!(
+        field_text(&harness, "First"),
+        "",
+        "nothing went to the old field"
+    );
+}
+
+/// Enter and Escape typed behind the wait go to the field when it takes the keyboard, in the
+/// order they were pressed, and the words typed before them are not overtaken.
+#[test]
+fn enter_and_escape_wait_with_the_words_and_keep_their_order() {
+    let (_app, mut harness) = drawn(&named_page(vec![
+        named_field("first", "First"),
+        named_field("second", "Second"),
+    ]));
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    ask_for(&mut harness, "second");
+    harness.set_coalesce_input_frames(true);
+    harness.type_text("a");
+    harness.key("Enter");
+    harness.key("Escape");
+    harness.set_coalesce_input_frames(false);
+    harness.relayout();
+    assert_eq!(
+        field_text(&harness, "Second"),
+        "a",
+        "the word reached the field before the named keys did"
+    );
+    assert_eq!(
+        field_text(&harness, "First"),
+        "",
+        "no key was left in the field the keyboard was leaving"
+    );
+}
+
+/// A chord declared by a control waits behind the field's keyboard with its modifier, and runs
+/// once the field has it, after the words typed before it.
+#[test]
+fn a_declared_shortcut_waits_and_runs_with_its_modifier_after_the_words() {
+    let mut save = UiNode::empty("ui.Button", "save");
+    save.props.insert("label".to_owned(), Value::text("Save"));
+    save.props.insert("key".to_owned(), Value::text("Ctrl+s"));
+    save.events
+        .insert("press".to_owned(), wire::Event::default());
+    let (mut app, mut harness) = drawn(&named_page(vec![
+        named_field("first", "First"),
+        named_field("second", "Second"),
+        save,
+    ]));
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    sent(&mut app);
+    ask_for(&mut harness, "second");
+    harness.set_coalesce_input_frames(true);
+    harness.type_text("a");
+    harness.set_modifiers(&["ctrl".to_owned()]);
+    harness.key("s");
+    harness.set_modifiers(&[]);
+    harness.set_coalesce_input_frames(false);
+    harness.relayout();
+    drawn_window(&mut harness).flush();
+    let messages = sent(&mut app);
+    let word = messages.iter().position(|message| {
+        matches!(
+            message,
+            ToApp::Edit { key, text, .. } | ToApp::Splice { key, insert: text, .. }
+                if key == "second" && text == "a"
+        )
+    });
+    let fired = messages
+        .iter()
+        .position(|message| matches!(message, ToApp::Fire { key, .. } if key == "save"));
+    assert!(
+        word.is_some() && fired.is_some() && word < fired,
+        "the word typed before the chord goes first, and the chord runs after it: {messages:?}"
+    );
+}
+
+/// An input method's composition and commit typed before the field takes the keyboard are held
+/// with the rest, and the committed words land in that field.
+#[test]
+fn an_ime_composition_waits_and_commits_in_the_field() {
+    let (_app, mut harness) = drawn(&named_page(vec![
+        named_field("first", "First"),
+        named_field("second", "Second"),
+    ]));
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    harness.set_coalesce_input_frames(true);
+    ask_for(&mut harness, "second");
+    harness.send(&ui::winit::event::WindowEvent::Ime(
+        ui::winit::event::Ime::Preedit("に".to_owned(), None),
+    ));
+    harness.commit_text("に");
+    harness.set_coalesce_input_frames(false);
+    harness.relayout();
+    assert!(
+        field_text(&harness, "Second").contains('に'),
+        "the committed composition is the field's: {:?}",
+        field_text(&harness, "Second")
+    );
+    assert_eq!(
+        field_text(&harness, "First"),
+        "",
+        "nothing went to the old field"
+    );
+}
+
+/// A press of the pointer during the wait lets the keys go first, into the field they were typed
+/// for, and then puts the keyboard where the person pointed.
+#[test]
+fn a_press_during_the_wait_lets_the_keys_go_first() {
+    let (_app, mut harness) = drawn(&named_page(vec![
+        named_field("first", "First"),
+        named_field("second", "Second"),
+    ]));
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    drawn_window(&mut harness).flush();
+    harness.relayout();
+    ask_for(&mut harness, "second");
+    type_without_a_frame(&mut harness, "AB");
+    harness
+        .click_named("first")
+        .expect("the first field is drawn");
+    assert_eq!(
+        field_text(&harness, "Second"),
+        "AB",
+        "the keys typed before the press reached the field they were typed for"
+    );
+    assert_eq!(
+        field_text(&harness, "First"),
+        "",
+        "they did not land in the field the press chose"
+    );
+    assert_eq!(
+        drawn_window(&mut harness).focused_field().as_deref(),
+        Some("first"),
+        "the press moved the keyboard where the person pointed"
+    );
+}
+
+/// A field's hint is what a person reads where the text goes: its accessibility placeholder, as
+/// a document's hint is, apart from its value and its instructions.
+#[test]
+fn a_fields_hint_is_its_placeholder() {
+    let (_app, harness) = drawn(&bound_page(
+        "ui.TextInput",
+        &[("placeholder", Value::text("Write a title"))],
+        Value::text(""),
+    ));
+    let named = node_named(&harness, "Field");
+    let described = harness
+        .a11y_nodes()
+        .into_iter()
+        .find(|(id, _)| *id == named)
+        .map(|(_, node)| node)
+        .expect("the field is in the tree");
+    assert_eq!(
+        described.placeholder(),
+        Some("Write a title"),
+        "the hint is said as the placeholder it is"
+    );
+}
+
 /// A click after the search chord, both made while the app has not answered a press, waits
 /// behind the chord: once the answer stands, the search opens first and takes the click, so Add
 /// under it is not pressed a second time.
@@ -8049,7 +8399,7 @@ fn a_search_chord_behind_a_press_a_slow_app_answers_opens_after_its_answer() {
     assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
     press(&mut harness, &["command"], "k");
     harness.type_text("ab");
-    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED * 12);
+    clock.advance(tilo_process_services::time::Duration::from_secs(60));
     for _ in 0..4 {
         let _ = harness.serve_due_deadlines();
         let _ = harness.poll_frame();

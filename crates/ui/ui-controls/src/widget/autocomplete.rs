@@ -1636,6 +1636,12 @@ impl Widget for Autocomplete {
             .filter(|id| !id.is_empty())
     }
 
+    fn wants_focus(&self) -> Option<String> {
+        Widget::wants_focus(&self.input)
+            .map(|_| self.id.clone())
+            .filter(|id| !id.is_empty())
+    }
+
     fn ime_cursor_rect(&self) -> Option<Rect> {
         Widget::ime_cursor_rect(&self.input)
     }

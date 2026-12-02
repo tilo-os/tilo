@@ -59,8 +59,14 @@ pub(crate) enum Held {
     /// An action an assistive technology asked of the window.
     #[cfg(feature = "native")]
     Action(super::HeldAction),
-    /// What the person did in the window's bar, after the input with the serial it names.
-    Bar(Option<u32>, crate::window_toolbar::ToolbarEvent),
+    /// What the person did in the window's bar, after the input with the serial it names, and the
+    /// press serial that made it: an invocation it runs names that press, never whatever the
+    /// window handled last.
+    Bar(
+        Option<u32>,
+        Option<u32>,
+        crate::window_toolbar::ToolbarEvent,
+    ),
 }
 
 /// A press, move or release of the pointer, or a finger's touch, that waits.
@@ -152,6 +158,12 @@ pub(crate) struct HeldInput {
     left: bool,
     /// The keys whose press waits, each with its serial: its release is that press too.
     keys: Vec<(KeyId, Option<u32>)>,
+    /// The keys whose press the window let go before it went on: their release goes with it,
+    /// never handed on alone for an app that saw nothing down.
+    dropped_keys: Vec<KeyId>,
+    /// The buttons and touches whose press the window let go likewise: their release goes with
+    /// the press, never handed on alone.
+    dropped_pointers: Vec<Pointer>,
     /// How many of what waits the shell sent (a press, an assistive technology's action, what was
     /// done in the bar): while none waits, input takes its place at the end of the queue.
     shells: usize,
@@ -174,6 +186,8 @@ pub(crate) struct Handed {
     queue: VecDeque<Held>,
     strokes: Vec<Stroke>,
     keys: Vec<(KeyId, Option<u32>)>,
+    dropped_keys: Vec<KeyId>,
+    dropped_pointers: Vec<Pointer>,
 }
 
 /// Whether what the person did in the window's bar is a part of the app's own (its action, its
@@ -182,9 +196,18 @@ pub(crate) struct Handed {
 /// the app is doing.
 pub(super) fn for_app(event: &crate::window_toolbar::ToolbarEvent) -> bool {
     use crate::window_toolbar::ToolbarEvent;
-    matches!(
+    // Only what the window's own chrome does runs ahead of the app's input. Everything else,
+    // including the bar's Back, Forward and ToggleSidebar and a search's replace, acts on the app
+    // and waits in its order.
+    !matches!(
         event,
-        ToolbarEvent::Action { .. } | ToolbarEvent::Commit { .. } | ToolbarEvent::Edit { .. }
+        ToolbarEvent::Search { .. }
+            | ToolbarEvent::SearchOptions { .. }
+            | ToolbarEvent::SearchCover { .. }
+            | ToolbarEvent::SearchStep { .. }
+            | ToolbarEvent::SearchClose
+            | ToolbarEvent::History
+            | ToolbarEvent::Floating { .. }
     )
 }
 
@@ -311,6 +334,51 @@ impl HeldInput {
     }
 
     /// The key `event` names, when it is a key.
+    /// Whether `event` is the release, or a repeat, of a key whose press the window let go: it
+    /// never went on, so its release is dropped rather than handed on for a key nothing pressed.
+    /// A fresh press of the same key starts its own.
+    fn forget_dropped_key(&mut self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return false;
+        };
+        let Some(id) = Self::key_of(event) else {
+            return false;
+        };
+        if key.state == ElementState::Pressed && !key.repeat {
+            self.dropped_keys.retain(|dropped| *dropped != id);
+            return false;
+        }
+        let Some(at) = self.dropped_keys.iter().position(|dropped| *dropped == id) else {
+            return false;
+        };
+        if key.state == ElementState::Released {
+            self.dropped_keys.remove(at);
+        }
+        true
+    }
+
+    /// Whether `event` lets go of a button or finger whose press the window let go: it never went
+    /// on, so its release is dropped rather than handed on for a press nothing made. A fresh
+    /// press of the same pointer starts its own.
+    fn forget_dropped_pointer(&mut self, event: &WindowEvent) -> bool {
+        let Some((pointer, pressed)) = Self::points(event) else {
+            return false;
+        };
+        if pressed {
+            self.dropped_pointers.retain(|dropped| *dropped != pointer);
+            return false;
+        }
+        let Some(at) = self
+            .dropped_pointers
+            .iter()
+            .position(|dropped| *dropped == pointer)
+        else {
+            return false;
+        };
+        self.dropped_pointers.remove(at);
+        true
+    }
+
     fn key_of(event: &WindowEvent) -> Option<KeyId> {
         let WindowEvent::KeyboardInput { event: key, .. } = event else {
             return None;
@@ -458,15 +526,18 @@ impl HeldInput {
 
     /// Take the bar event at `place`: what the person did in the bar came from the shell, so the
     /// count of what waits from the shell follows it out.
-    fn take_bar(&mut self, place: usize) -> Option<crate::window_toolbar::ToolbarEvent> {
+    fn take_bar(
+        &mut self,
+        place: usize,
+    ) -> Option<(Option<u32>, crate::window_toolbar::ToolbarEvent)> {
         if !matches!(self.queue.get(place), Some(Held::Bar(..))) {
             return None;
         }
-        let Some(Held::Bar(_, event)) = self.queue.remove(place) else {
+        let Some(Held::Bar(_, press, event)) = self.queue.remove(place) else {
             return None;
         };
         self.shells = self.shells.saturating_sub(1);
-        Some(event)
+        Some((press, event))
     }
 
     /// Note when the queue begins to hold, if it held nothing.
@@ -520,6 +591,8 @@ impl HeldInput {
             queue: std::mem::take(&mut self.queue),
             strokes: std::mem::take(&mut self.strokes),
             keys: std::mem::take(&mut self.keys),
+            dropped_keys: std::mem::take(&mut self.dropped_keys),
+            dropped_pointers: std::mem::take(&mut self.dropped_pointers),
         }
     }
 
@@ -530,6 +603,8 @@ impl HeldInput {
             mut queue,
             mut strokes,
             mut keys,
+            mut dropped_keys,
+            mut dropped_pointers,
         } = handed;
         if !queue.is_empty() {
             self.began();
@@ -541,6 +616,10 @@ impl HeldInput {
         self.strokes = strokes;
         keys.append(&mut self.keys);
         self.keys = keys;
+        dropped_keys.append(&mut self.dropped_keys);
+        self.dropped_keys = dropped_keys;
+        dropped_pointers.append(&mut self.dropped_pointers);
+        self.dropped_pointers = dropped_pointers;
     }
 
     /// Let go of the person's input that still waits, and of what they did in the app's part of
@@ -548,11 +627,30 @@ impl HeldInput {
     /// anything was let go.
     fn let_go(&mut self) -> bool {
         let before = self.queue.len();
+        let mut dropped = Vec::new();
+        let mut dropped_pointers = Vec::new();
         self.queue.retain(|held| match held {
-            Held::Input(..) | Held::Gesture(_) => false,
-            Held::Bar(_, event) => !for_app(event),
+            Held::Input(event, ..) => {
+                // A press let go was never handed on: its release goes with it.
+                if matches!(event, WindowEvent::KeyboardInput { event: key, .. }
+                    if key.state == ElementState::Pressed && !key.repeat)
+                    && let Some(key) = Self::key_of(event)
+                {
+                    dropped.push(key);
+                }
+                false
+            }
+            Held::Gesture(gesture) => {
+                if let Some((pointer, true)) = Self::points(&gesture.event) {
+                    dropped_pointers.push(pointer);
+                }
+                false
+            }
+            Held::Bar(_, _, event) => !for_app(event),
             _ => true,
         });
+        self.dropped_keys.extend(dropped);
+        self.dropped_pointers.extend(dropped_pointers);
         self.shells = self.queue.iter().filter(|held| from_shell(held)).count();
         // A press let go never went on: nothing of it is held down.
         self.strokes.retain(|stroke| stroke.went != Went::Waiting);
@@ -591,6 +689,14 @@ fn press_of(event: &WindowEvent) -> Option<u32> {
     pressed.then(tilo_ui_base::press::current).flatten()
 }
 
+/// Whether what `root` shows waits for the person's input now: an app's answer is on its way
+/// ([`Widget::awaits_answer`]) and its rule says this key belongs to what the answer opens
+/// ([`Widget::keeps_input`]). One rule for a key made now and for one already waiting, so what
+/// waits and what goes on are judged alike.
+fn waits_answer(root: &mut dyn Widget, event: &WindowEvent, modifiers: Modifiers) -> bool {
+    awaits(root, |widget| widget.awaits_answer()) && root.keeps_input(event, modifiers)
+}
+
 /// Whether `widget`, or a widget under it, `waits` ([`AwaitsContent`]).
 fn awaits(widget: &dyn Widget, waits: fn(&dyn AwaitsContent) -> bool) -> bool {
     if capability::<dyn AwaitsContent>(widget).is_some_and(waits) {
@@ -617,6 +723,11 @@ impl super::App {
         if self.input.held.giving {
             self.note_pointer(&event);
             return Some(event);
+        }
+        if self.input.held.forget_dropped_key(&event)
+            || self.input.held.forget_dropped_pointer(&event)
+        {
+            return None;
         }
         match &event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -820,7 +931,7 @@ impl super::App {
                     Held::Press(press) => press.after,
                     #[cfg(feature = "native")]
                     Held::Action(action) => action.after,
-                    Held::Bar(after, _) => *after,
+                    Held::Bar(after, _, _) => *after,
                 };
                 after.is_some_and(|serial| !self.floating.window_bar.handled(serial))
             })
@@ -842,11 +953,31 @@ impl super::App {
         if self.input.held.release_without_waiting_press(event) {
             return false;
         }
+        // A field that has asked for the keyboard holds every key, Enter, Escape and a chord
+        // alike, until the keyboard is there: what the person types in the gap is that field's,
+        // never the one the keyboard is leaving.
+        if self.focus_awaiting() {
+            return true;
+        }
         if place > 0 || self.press_awaits_answer() {
             return true;
         }
-        awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer())
-            && self.root_widget.keeps_input(event, self.input.modifiers)
+        waits_answer(self.root_widget.as_mut(), event, self.input.modifiers)
+    }
+
+    /// Whether a field in the window has asked for the keyboard and does not have it yet
+    /// ([`Widget::wants_focus`]), or a request it made waits for a control the layout has not
+    /// drawn: what the person types waits for the frame that places it, or the ceiling.
+    fn focus_awaiting(&self) -> bool {
+        let pending = self
+            .pending_focus
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .is_some_and(|id| {
+                tilo_ui_base::widget::find_test_id(self.root_widget.as_ref(), id)
+                    .is_none_or(|widget| !widget.is_focused())
+            });
+        pending || tilo_ui_base::widget::waits_for_focus(self.root_widget.as_ref())
     }
 
     /// Whether a press or release of the pointer waits: a press made after something that waits
@@ -884,6 +1015,7 @@ impl super::App {
             || self.palette_open()
             || self.close_admission.dialog.is_some()
             || self.window_box.is_open()
+            || self.window_search_open()
             || self.report_pointing.is_some()
     }
 
@@ -930,17 +1062,17 @@ impl super::App {
         if overtaken && self.chrome_takes_input() {
             return true;
         }
-        if self.input.held.awaits_content(self.root_widget.as_ref()) || self.press_awaits_answer() {
+        if self.input.held.awaits_content(self.root_widget.as_ref())
+            || self.press_awaits_answer()
+            || self.focus_awaiting()
+        {
             return true;
-        }
-        if !awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer()) {
-            return false;
         }
         match input {
             Some((event, modifiers)) if HeldInput::types(event) => {
-                self.root_widget.keeps_input(event, *modifiers)
+                waits_answer(self.root_widget.as_mut(), event, *modifiers)
             }
-            _ => true,
+            _ => awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer()),
         }
     }
 
@@ -994,6 +1126,51 @@ impl super::App {
             Held::Input(event, self.input.modifiers, press, false),
         );
         true
+    }
+
+    /// The app the window shows owes work it will never answer: its connection or its instance
+    /// ended. Every press and call it owed ends now, rather than holding the person's input until
+    /// the ceiling, what waited for it is let go, and the window says why.
+    pub(crate) fn end_unanswered_work(&mut self) {
+        let owed = self
+            .actions
+            .local_invocations
+            .values()
+            .any(|local| local.press.is_some());
+        self.actions
+            .local_invocations
+            .retain(|_, local| local.press.is_none());
+        self.actions.bound_invocations.clear();
+        self.actions.directed_invocations.clear();
+        #[cfg(feature = "native")]
+        {
+            // A press the shell made on a control the app never drew has nobody to take it now.
+            self.input
+                .held
+                .queue
+                .retain(|held| !matches!(held, Held::Press(_)));
+        }
+        let let_go = self.input.held.let_go();
+        self.input.held.settle();
+        if owed || let_go {
+            #[cfg(feature = "native")]
+            let name = self
+                .window
+                .shown_title
+                .clone()
+                .or_else(|| self.window.title.clone());
+            #[cfg(not(feature = "native"))]
+            let name = self.window.title.clone();
+            let said = match name.filter(|name| !name.trim().is_empty()) {
+                Some(app) => tilo_ui_base::i18n::widget_format(
+                    "held-input-app-ended",
+                    &[("app", app.into())],
+                ),
+                None => tilo_ui_base::i18n::widget_format("held-input-app-ended-unnamed", &[]),
+            };
+            crate::control_notice::say_in_window(&said);
+        }
+        self.needs_sync = true;
     }
 
     /// Let go of what the person did that has waited [`tilo_ui_base::interaction::HELD_INPUT_CEILING`]
@@ -1050,7 +1227,7 @@ impl super::App {
                 Held::Press(press) => (press.after, true, false),
                 #[cfg(feature = "native")]
                 Held::Action(action) => (action.after, false, false),
-                Held::Bar(after, event) => (*after, for_app(event), false),
+                Held::Bar(after, _, event) => (*after, for_app(event), false),
             };
             let input = match next {
                 Held::Input(event, modifiers, ..)
@@ -1104,7 +1281,7 @@ impl super::App {
                 }
                 #[cfg(feature = "native")]
                 Some(Held::Action(action)) => self.perform_accessibility_request(action.request),
-                Some(Held::Bar(_, event)) => self.run_bar_event(&event),
+                Some(Held::Bar(_, press, event)) => self.run_bar_event(&event, press),
                 None => break,
             }
             gave = true;
@@ -1153,7 +1330,7 @@ impl super::App {
             .iter()
             .position(|held| matches!(held, Held::Bar(..)))
         {
-            let Some(Held::Bar(after, event)) = self.input.held.queue.get(at) else {
+            let Some(Held::Bar(after, _, event)) = self.input.held.queue.get(at) else {
                 break;
             };
             if for_app(event)
@@ -1170,10 +1347,10 @@ impl super::App {
                     _ => {}
                 }
             }
-            let Some(event) = self.input.held.take_bar(at) else {
+            let Some((press, event)) = self.input.held.take_bar(at) else {
                 break;
             };
-            self.run_bar_event(&event);
+            self.run_bar_event(&event, press);
         }
     }
 
@@ -1297,6 +1474,41 @@ impl super::App {
             None => {}
         }
         self.input.modifiers = now;
+    }
+
+    /// Whether `event` is a pointer going down somewhere, which the person sees at once.
+    pub(super) fn pointer_press_before_held_keys(event: &WindowEvent) -> bool {
+        matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } | WindowEvent::Touch(winit::event::Touch {
+                phase: TouchPhase::Started,
+                ..
+            })
+        )
+    }
+
+    /// A field the window's tree named took the keyboard now: what the person typed while it was
+    /// on its way goes there, in order, rather than waiting for a frame that owes it nothing more.
+    /// What still waits on an app's answer stays, by the same rule that holds a key made now.
+    pub(super) fn hand_on_what_waited_for_focus(&mut self, surface: &dyn super::AppSurface) {
+        if self.input.held.giving || !self.input.held.holds_person_input() {
+            return;
+        }
+        let _ = self.release_held_input(surface);
+    }
+
+    /// A pointer press while keys wait for a field's keyboard: the keys were typed for that
+    /// field, so they go there first, in order, and the press then puts the keyboard where the
+    /// person pointed.
+    pub(super) fn hand_on_keys_before_pointer(&mut self, surface: &dyn super::AppSurface) {
+        if self.input.held.is_empty() || !self.focus_awaiting() {
+            return;
+        }
+        self.apply_focus_request();
+        let _ = self.release_held_input(surface);
     }
 
     /// Hand on what waited, once the frame stands. Whether anything went: the surface draws again
