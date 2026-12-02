@@ -661,34 +661,52 @@ impl Workspaces {
         Ok(history)
     }
 
-    /// [`Self::document_history`] of the record `record` of `kind` of the workspace's store: the
-    /// history of the store's document that holds it, under the app whose route keeps that
-    /// document. `None` for a record the store holds none of, or a document no route keeps here.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::document_history`].
-    pub(in crate::workspaces) async fn record_history(
+    /// Compact the store's record `record` of `kind` in `workspace` into one checkpoint now, as
+    /// [`Self::compact_sealed_histories`] does a record whose history reached its bound.
+    #[cfg(test)]
+    pub(in crate::workspaces) async fn compact_record_now(
         &self,
         workspace: &str,
         (kind, record): (&str, &str),
-    ) -> Result<Option<tilo_peer_state::OpenedHistory>, CollaborationError> {
-        let route = {
-            let state = self.workspace(workspace).await?;
-            let hosted = state.lock().await;
-            let Some(document) = hosted.resources.store_mut().content_doc(kind, record) else {
-                return Ok(None);
-            };
-            hosted
-                .peer()
-                .records()
-                .into_iter()
-                .find(|(_, kept)| *kept == document)
+    ) -> Result<(), String> {
+        let state = self
+            .workspace(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut hosted = state.lock().await;
+        let document = hosted
+            .resources
+            .store_mut()
+            .content_doc(kind, record)
+            .ok_or("the store holds no such record")?;
+        let (app, document) = hosted
+            .peer()
+            .records()
+            .into_iter()
+            .find(|(_, kept)| *kept == document)
+            .ok_or("no route keeps the record here")?;
+        let keys = match hosted.document_keys(&app, &document).await {
+            Ok(Some(keys)) => keys,
+            Ok(None) => return Err("the record is kept in the clear".to_owned()),
+            Err(unkept) => return Err(format!("{unkept:?}")),
         };
-        let Some((app, document)) = route else {
-            return Ok(None);
-        };
-        self.document_history(workspace, &app, &document).await
+        let now = tilo_clock::wall();
+        let mut candidate = hosted.peer().clone();
+        let written = keys.compact(
+            &mut candidate,
+            (&app, &document),
+            None,
+            (&self.inner.host.cert, &self.inner.host.key),
+            now,
+        )?;
+        let collaboration = hosted.collaboration().clone();
+        hosted.keep(candidate, &self.inner.host.key, now, |_, _| {
+            Ok(collaboration)
+        })?;
+        let id = hosted.workspace_id();
+        drop(hosted);
+        self.carry_written(id, &written)
+            .map_err(|error| error.to_string())
     }
 
     /// The keys the host writes `record` of `app` with: in a workspace whose

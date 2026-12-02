@@ -143,6 +143,48 @@ pub struct Server {
     /// person's root to certify the key, which a device that keeps their root answers where
     /// the server offers their workspaces compute ([`AgentKey`]).
     pub agent_keys: Vec<AgentKey>,
+    /// Which of the person's devices listed it ([`Listing`]).
+    pub listing: Listing,
+}
+
+/// A device of the person's listing a server among their servers: its key, the endpoint (JSON)
+/// it listed the server at, and its signature over [`listing_message`] of them. Only a listing a
+/// device of the person signed is one they made: the change that wrote it says nothing of that,
+/// since whoever writes a change sets its actor.
+#[derive(Model, Default, Debug, Clone, PartialEq)]
+pub struct Listing {
+    /// The key of the device that signed it, in hex.
+    pub by: String,
+    /// The endpoint it was signed for.
+    pub endpoint: String,
+    /// Its signature, in hex.
+    pub signature: String,
+}
+
+/// The domain a server's listing is signed in, so that nothing else a device signs reads as one.
+const LISTING_DOMAIN: &[u8] = b"tilo.servers.listing.v1";
+
+/// What a device of `person` signs to list the server `device` at `endpoint` among their servers.
+pub(crate) fn listing_message(person: &[u8; 32], device: &[u8; 32], endpoint: &str) -> Vec<u8> {
+    [LISTING_DOMAIN, person, device, endpoint.as_bytes()].concat()
+}
+
+impl Server {
+    /// The device whose signature lists this server, `device` of `person`, by its key: `None`
+    /// where its [`Listing`] carries no signature that verifies.
+    #[must_use]
+    pub fn listed_by(&self, person: &[u8; 32], device: &[u8; 32]) -> Option<[u8; 32]> {
+        let by: [u8; 32] = hex::decode(&self.listing.by).ok()?.try_into().ok()?;
+        let signature: [u8; 64] = hex::decode(&self.listing.signature).ok()?.try_into().ok()?;
+        ed25519_dalek::VerifyingKey::from_bytes(&by)
+            .ok()?
+            .verify_strict(
+                &listing_message(person, device, &self.listing.endpoint),
+                &ed25519_dalek::Signature::from_bytes(&signature),
+            )
+            .ok()?;
+        Some(by)
+    }
 }
 
 /// The most agents' keys one server's entry keeps.
@@ -561,6 +603,24 @@ impl Servers {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Keep the listing of a server that a device of the person signed ([`Listing`]).
+    #[action(external)]
+    pub fn sign_listing(
+        &mut self,
+        device: Id,
+        by: String,
+        endpoint: String,
+        signature: String,
+    ) -> Result<(), Refusal> {
+        let endpoint = validate_endpoint(&endpoint)?;
+        self.server(&device)?.listing = Listing {
+            by,
+            endpoint,
+            signature,
+        };
         Ok(())
     }
 
@@ -1373,10 +1433,62 @@ pub async fn admit(
     {
         return Err("only a server of this person is taken in among their servers".into());
     }
+    list(workspaces, server, endpoint).await
+}
+
+/// List the site `site`, dialled at `endpoint`, among this device's person's servers, as this
+/// device's choice for them: its entry, and the listing this device signs on it ([`Listing`]).
+/// A site may be another person's device that keeps workspaces for them.
+///
+/// # Errors
+/// This device holds no Servers workspace, or the entry could not be written.
+pub(crate) async fn list(
+    workspaces: &Workspaces,
+    site: &DeviceCert,
+    endpoint: &iroh_base::EndpointAddr,
+) -> Result<(), String> {
     if !holds_person_workspace(workspaces).await {
         return Err("this server holds no Servers workspace yet".into());
     }
-    enter(workspaces, server, endpoint, None).await
+    enter(workspaces, site, endpoint, None).await?;
+    sign_listing(workspaces, &site.device_public_key, endpoint).await
+}
+
+/// Sign, as this device, that its person lists the server `device` at `endpoint`, and keep the
+/// signature on the server's entry ([`Listing`]); an entry that carries it already writes no
+/// history.
+async fn sign_listing(
+    workspaces: &Workspaces,
+    device: &[u8; 32],
+    endpoint: &iroh_base::EndpointAddr,
+) -> Result<(), String> {
+    let endpoint = serde_json::to_string(endpoint).map_err(|error| error.to_string())?;
+    let signer = workspaces.signer();
+    let person = workspaces.device_cert().user_public_key;
+    let signature = signer
+        .sign(listing_message(&person, device, &endpoint))
+        .await
+        .map_err(|error| error.to_string())?;
+    let listing = Listing {
+        by: hex::encode(signer.device_public_key()),
+        endpoint,
+        signature: hex::encode(signature),
+    };
+    let kept = read(workspaces)
+        .await?
+        .servers
+        .get(&device_id(device))
+        .is_some_and(|server| server.listing == listing);
+    if kept {
+        return Ok(());
+    }
+    let action = Servers::SIGN_LISTING.with((
+        device_id(device),
+        listing.by,
+        listing.endpoint,
+        listing.signature,
+    ));
+    apply(workspaces, action).await
 }
 
 /// Where `endpoint` reached the computer `device` (its key): the addresses it knows of it.

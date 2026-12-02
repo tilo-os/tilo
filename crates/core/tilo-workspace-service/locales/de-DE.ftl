@@ -10,6 +10,7 @@ tilo-servers-plan-machine = Einen Rechner planen, der noch nicht installiert ist
 tilo-servers-begin-install = Der Rechner ist beigetreten und installiert
 tilo-servers-answer-machine-choice = Eine Frage seines Rechners beantworten
 tilo-servers-finish-install = Die Installation des Rechners ist fertig
+tilo-servers-sign-listing = Festhalten, welches Gerät der Person einen Server eingetragen hat
 tilo-servers-rename-server = Server umbenennen
 tilo-servers-hand-planned-workspace = Einem Server einen Arbeitsbereich aus seinem Plan übergeben
 tilo-servers-set-keeping = Arbeitsbereich behalten oder nicht

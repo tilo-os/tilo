@@ -35,7 +35,7 @@ use tilo_server_protocol::workspaces::{
 };
 use tilo_user_identity::DeviceCert;
 
-use super::{WeakWorkspaces, Workspaces};
+use super::{WeakWorkspaces, Workspaces, servers};
 use tilo_action_policy::roles::person_workspace_id;
 
 /// What a make asks a device that keeps the person's root for, and may not: one of their
@@ -501,80 +501,17 @@ impl Workspaces {
         .unwrap_or(tilo_action_policy::Answer::Deny)
     }
 
-    /// List `site` in the person's servers record here, as this device of theirs, by what its
-    /// checked address says of it alone: its device's key, the name it was certified under and
-    /// where it is reached. The same signed change a `server add` makes, written by the person's
-    /// own yes on this device before the workspace it names is made there. A site the record
-    /// lists at that address already is listed once.
-    async fn list_their_site(&self, person: [u8; 32], site: &Site) -> Result<(), String> {
-        let device = site.device_certificate.device_public_key;
-        if !crate::workspaces::person_workspace::holds_person_workspace_of(self, &person).await {
-            return Err(
-                "this device holds no copy of the person's own workspace, so their choice cannot \
-                 be listed there"
-                    .to_owned(),
-            );
-        }
-        let endpoint =
-            serde_json::to_string(&site.endpoint_addr).map_err(|error| error.to_string())?;
-        let listed = crate::workspaces::servers::read(self)
+    /// Whether the person's servers record lists `device` because one of the person's own devices
+    /// chose it: their own press, or a `server add` they ran, which their root certified. The
+    /// listing counts by the signature it carries alone ([`servers::Listing`]), never by who wrote
+    /// the change that put it there. A listing an agent, an app or the server itself signed is
+    /// no listing the person made, and is no site of theirs.
+    async fn listed_by_a_person_device(&self, person: [u8; 32], device: [u8; 32]) -> bool {
+        let Some(writer) = servers::read_on(self, &person_workspace_id(&person))
             .await
             .ok()
-            .and_then(|servers| {
-                servers
-                    .servers
-                    .get(&crate::workspaces::servers::device_id(&device))
-                    .cloned()
-            })
-            .is_some_and(|server| server.endpoint == endpoint);
-        if listed {
-            return Ok(());
-        }
-        crate::workspaces::servers::apply(
-            self,
-            crate::workspaces::servers::Servers::ENROLL_SERVER.with((
-                hex::encode(device),
-                site.device_certificate.device_label.clone(),
-                endpoint,
-            )),
-        )
-        .await
-    }
-
-    /// Whether the person's servers record lists `device` because one of the person's own devices
-    /// wrote it there: their own press, or a `server add` they ran, which their root certified.
-    /// The entry's author is the device whose signed write carried the change that made it, as
-    /// the record's history keeps that write: never the change's Automerge actor, which whoever
-    /// writes a change sets, nor a field the entry states about itself. A listing written by an
-    /// agent, an app or the server itself is no listing the person made, and is no site of
-    /// theirs.
-    async fn listed_by_a_person_device(&self, person: [u8; 32], device: [u8; 32]) -> bool {
-        let own = person_workspace_id(&person);
-        let (app, record) = crate::workspaces::servers::SERVERS;
-        let Ok(Some(bytes)) =
-            crate::workspaces::person_workspace::document_on(self, &own, (app, record)).await
+            .and_then(|listed| listed.active(&device)?.listed_by(&person, &device))
         else {
-            return false;
-        };
-        let Ok(mut doc) = automerge::AutoCommit::load(&bytes) else {
-            return false;
-        };
-        let Some(made) = listing_change(&mut doc, device) else {
-            return false;
-        };
-        let Ok(Some(history)) = self
-            .record_history(
-                &own,
-                (
-                    <crate::workspaces::servers::Servers as tilo_resource::Resource>::KIND,
-                    record,
-                ),
-            )
-            .await
-        else {
-            return false;
-        };
-        let Some(writer) = signer_of(&history, made) else {
             return false;
         };
         let now = tilo_clock::unix_now_ns();
@@ -1034,7 +971,8 @@ impl AtRoot {
             // and then the site is checked as one of theirs, which their own listing makes it.
             if approved
                 && site.device_certificate.device_public_key != this_device
-                && let Err(why) = workspaces.list_their_site(person, &site).await
+                && let Err(why) =
+                    servers::list(&workspaces, &site.device_certificate, &site.endpoint_addr).await
             {
                 return failed(invocation, &why);
             }
@@ -1164,66 +1102,6 @@ fn is_member(summary: &WorkspaceSummary, person: [u8; 32]) -> bool {
         .members
         .iter()
         .any(|member| member.root() == Some(person) && !member.removed)
-}
-
-/// The change that made the servers record's listing of the server `device`, by its hash: the
-/// one holding the operation that put the entry there. `None` where the record lists none.
-fn listing_change(
-    doc: &mut automerge::AutoCommit,
-    device: [u8; 32],
-) -> Option<automerge::ChangeHash> {
-    let (counter, actor) = listed_by(doc, device)?;
-    doc.get_changes(&[])
-        .into_iter()
-        .find(|change| {
-            let start = change.start_op().get();
-            change.actor_id() == &actor
-                && (start..start.saturating_add(u64::try_from(change.len()).unwrap_or(u64::MAX)))
-                    .contains(&counter)
-        })
-        .map(|change| change.hash())
-}
-
-/// The device whose signed write first carried the change `made` into the record `history`
-/// keeps: the write's verified signer, as the store admitted it. `None` where no write the
-/// history keeps carries it, as for a change only the record's unsigned base holds.
-fn signer_of(
-    history: &tilo_peer_state::OpenedHistory,
-    made: automerge::ChangeHash,
-) -> Option<[u8; 32]> {
-    history.writes.iter().find_map(|write| {
-        let (collab_types::DocumentMutation::Snapshot(bytes)
-        | collab_types::DocumentMutation::Incremental(bytes)) = write.mutation.as_ref().ok()?;
-        tilo_automerge_isolate::parse_changes(bytes)
-            .ok()?
-            .iter()
-            .any(|change| change.hash() == made)
-            .then_some(write.author)
-    })
-}
-
-/// The operation that made the servers record's listing of the server `device`, by its counter
-/// and actor. `None` where the record lists none, which no author made.
-fn listed_by(doc: &automerge::AutoCommit, device: [u8; 32]) -> Option<(u64, automerge::ActorId)> {
-    use automerge::ReadDoc as _;
-    let (automerge::Value::Object(automerge::ObjType::Map), servers) =
-        doc.get(automerge::ROOT, "servers").ok()??
-    else {
-        return None;
-    };
-    let (automerge::Value::Object(automerge::ObjType::Map), entry) = doc
-        .get(
-            &servers,
-            crate::workspaces::servers::device_id(&device).as_str(),
-        )
-        .ok()??
-    else {
-        return None;
-    };
-    match entry {
-        automerge::ObjId::Id(counter, actor, _) => Some((counter, actor)),
-        automerge::ObjId::Root => None,
-    }
 }
 
 /// Whether `request` is the call the agent whose certificate is `certificate` signed itself, as
