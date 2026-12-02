@@ -124,6 +124,9 @@ pub struct YouTubeOrigin {
     next_id: u64,
     /// Why YouTube could not be reached the last time it was asked, until it answers.
     unreached: Option<String>,
+    /// Why an answer was not written: the workspace's store has not answered yet. What waits on
+    /// it is not refused: the step that asked is asked again once the store answers.
+    store_unanswered: Option<String>,
     /// The instance's frame loop, woken whenever an answer is ready.
     on_answer: Option<Arc<dyn Fn() + Send + Sync>>,
 }
@@ -141,6 +144,7 @@ impl YouTubeOrigin {
             outcomes: BTreeMap::new(),
             next_id: 0,
             unreached: None,
+            store_unanswered: None,
             on_answer: None,
         }
     }
@@ -162,6 +166,12 @@ impl YouTubeOrigin {
     /// Why YouTube could not be reached the last time it was asked, until it answers.
     pub(crate) fn unreached(&self) -> Option<&str> {
         self.unreached.as_deref()
+    }
+
+    /// Why an answer was not written because the workspace's store has not answered yet, if one
+    /// was not.
+    pub(crate) fn store_unanswered(&self) -> Option<&str> {
+        self.store_unanswered.as_deref()
     }
 
     /// Whether a question waits for the service's answer, or an answer to be written.
@@ -607,6 +617,7 @@ impl YouTubeOrigin {
     /// Write what the service answered since the last poll, and say whether anything changed.
     fn take_answers(&mut self, host: &Host, t: &Types) -> bool {
         let mut wrote = false;
+        self.store_unanswered = None;
         // What the service answered on its own thread, each by the question it answers.
         let took: Vec<Answer> = self
             .answered
@@ -636,6 +647,9 @@ impl YouTubeOrigin {
                     }
                 }
                 Err(error) => {
+                    if tilolang_tilo::runtime::store::not_answered(&error) {
+                        self.store_unanswered = Some(error.clone());
+                    }
                     Delivery::Rejected(format!("what YouTube said could not be written: {error}"))
                 }
             };

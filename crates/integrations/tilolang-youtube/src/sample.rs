@@ -56,6 +56,11 @@ pub fn take_in(host: &Host, app: &str, now: &str) -> Result<(), String> {
     if let Some(why) = origin.unreached() {
         return Err(why.to_owned());
     }
+    // What waits on a store that has not answered is not refused: the seed that asked is asked
+    // again once the store answers.
+    if let Some(why) = origin.store_unanswered() {
+        return Err(why.to_owned());
+    }
     if origin.waits() || !polled.wrote {
         return Err(format!("{app} took in nothing of what YouTube said"));
     }
