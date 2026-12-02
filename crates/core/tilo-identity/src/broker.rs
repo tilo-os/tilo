@@ -1448,12 +1448,17 @@ params = []
             )
             .expect("broker");
             let mut client = UnixStream::connect(socket).expect("connect");
+            // The launcher writes the presentation version before it hands the app the stream,
+            // and the service refuses a connection that names none.
             write_frame(
                 &mut client,
-                &Handshake {
-                    workspace_id: workspace.to_string(),
-                    app_id: "so.tilo.notes".into(),
-                    surface: None,
+                &tilo_identity_client::wire::PresentationHandshake {
+                    handshake: Handshake {
+                        workspace_id: workspace.to_string(),
+                        app_id: "so.tilo.notes".into(),
+                        surface: None,
+                    },
+                    presentation_version: tilo_identity_client::wire::PRESENTATION_VERSION,
                 },
             )
             .expect("handshake");
@@ -1640,10 +1645,13 @@ params = []
                 .unwrap();
             write_frame(
                 &mut client,
-                &Handshake {
-                    workspace_id: WorkspaceId::new().to_string(),
-                    app_id: "so.tilo.file-explorer".into(),
-                    surface: None,
+                &tilo_identity_client::wire::PresentationHandshake {
+                    handshake: Handshake {
+                        workspace_id: WorkspaceId::new().to_string(),
+                        app_id: "so.tilo.file-explorer".into(),
+                        surface: None,
+                    },
+                    presentation_version: tilo_identity_client::wire::PRESENTATION_VERSION,
                 },
             )
             .unwrap();
