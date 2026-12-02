@@ -213,6 +213,12 @@ impl std::error::Error for ServicesEnded {}
 /// runtime once the part has ended, which would keep such work for the process's life; this
 /// refuses it ([`ServicesEnded`]) instead.
 ///
+/// `work` runs while a lock that says what serves is held, and that lock is not reentrant: any
+/// call in `work` that reads which part runs deadlocks the thread making it — [`part`],
+/// [`try_part`], [`part_ended`], [`until_part_ends`], [`PartLocal::get_or_init`], [`Part::begin`],
+/// or a [`Part`] finishing or dropping. Take what is needed of the runtime and spawn before
+/// returning; start no wait on this crate inside.
+///
 /// # Errors
 /// The part this process ran has ended.
 pub fn with_part_runtime<T>(

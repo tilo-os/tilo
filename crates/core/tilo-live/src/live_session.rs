@@ -307,6 +307,11 @@ struct Demands {
     behind: BTreeSet<([u8; 32], Track)>,
 }
 
+/// The last move a live session makes: its end sends it after everything the end hands over, so
+/// a task that follows the moves knows it has been handed the last of them.
+#[cfg(feature = "relay")]
+pub(crate) const LAST_MOVE: u64 = u64::MAX;
+
 /// What a live session shares with its readers.
 pub(crate) struct Shared {
     pub(crate) join: Join,
@@ -506,7 +511,9 @@ impl Shared {
             self.wake();
             #[cfg(feature = "relay")]
             {
-                self.moved();
+                // After `forget_readers` queued what the end takes away: what follows the last
+                // move has been handed every object the end left it.
+                self.moved.send_replace(LAST_MOVE);
                 self.demands_changed();
             }
             // A reader waiting for a hold has nothing left to wait for.
@@ -638,7 +645,8 @@ impl Shared {
     /// `refused`, `unheard_moved` and `end`. A new writer of any of those fields calls it too, or
     /// a task waits for a change that already happened. A demand of this device moved has its own
     /// signal ([`LiveSession::demand_moves`]): which devices ask for what is none of the state a
-    /// link says, and waiting on both would wake that task for every object heard.
+    /// link says, and waiting on both would wake that task for every object heard. The session's
+    /// end does not make a move here: it sends [`LAST_MOVE`], which says no further move comes.
     ///
     /// The `wake`, `unheard_hook` and `ended_hook` slots stay beside it: each is one callback
     /// a host sets ([`LiveSession::set_wake`], [`LiveSession::set_unheard_changed`],
@@ -647,8 +655,16 @@ impl Shared {
     /// when their hosts hear of a write.
     #[cfg(feature = "relay")]
     fn moved(&self) {
-        self.moved
-            .send_modify(|moves| *moves = moves.wrapping_add(1));
+        // A last move stays the last one: a reader or a frame opened before the end can still
+        // make a move after it, and a value past `LAST_MOVE` would hide the end from a task that
+        // has not looked yet.
+        self.moved.send_if_modified(|moves| {
+            if *moves == LAST_MOVE {
+                return false;
+            }
+            *moves = moves.wrapping_add(1).min(LAST_MOVE - 1);
+            true
+        });
     }
     /// A demand of this device moved, or the session ended: what waits on
     /// [`LiveSession::demand_moves`] looks again.
@@ -2442,6 +2458,90 @@ pub(crate) async fn next(track: &mut moq_net::track::Subscriber) -> Next {
         }
     })
     .await
+}
+
+/// What a unit test drives of a live session, which a link's tasks read: one object heard, one
+/// demand moved, a device read, its end, and what a reader at the bound does.
+#[cfg(all(test, feature = "relay", feature = "iroh", not(target_arch = "wasm32")))]
+impl LiveSession {
+    /// One object this session hears, as a reader of a peer's track delivers it.
+    pub(crate) fn hear_for_test(&self, heard: Heard) {
+        self.shared.deliver(heard);
+    }
+
+    /// Have this session read `device`, as a roster's reader does, so its end draws the device
+    /// away.
+    pub(crate) fn read_for_test(&self, device: [u8; 32]) {
+        self.shared.claim(device);
+    }
+
+    /// End this session, as its last handle going does.
+    pub(crate) fn end_for_test(&self) {
+        self.shared.end();
+    }
+
+    /// A demand of this device moved, as a peer asking for a track makes it.
+    pub(crate) fn demand_moved_for_test(&self) {
+        self.shared.demand_moved();
+    }
+
+    /// Take a hold on `device` as a reader does, waiting while the session reads as many
+    /// devices as it reads at once: whether it took one now.
+    pub(crate) fn hold_for_test(&self, device: [u8; 32], waker: &std::task::Waker) -> bool {
+        let context = std::task::Context::from_waker(waker);
+        self.shared.poll_hold(device, &context).is_ready()
+    }
+
+    /// A reader stops waiting for `device`, as one the end woke does.
+    pub(crate) fn stop_waiting_for_test(&self, device: [u8; 32]) {
+        self.shared.stops_waiting(device);
+    }
+
+    /// One of the session's moves, as an object heard or a refusal makes.
+    pub(crate) fn moved_for_test(&self) {
+        self.shared.moved();
+    }
+}
+
+/// A live session for a unit test, with the relay it is carried on: a route neither side holds
+/// yet is made through the relay, so it must outlive the session.
+#[cfg(all(test, feature = "relay", feature = "iroh", not(target_arch = "wasm32")))]
+#[allow(
+    clippy::expect_used,
+    reason = "a test helper: a session that cannot be made is the test failing"
+)]
+pub(crate) fn session_for_test(
+    roster: crate::roster::Roster,
+) -> (crate::relay::Relay, Arc<LiveSession>) {
+    struct Nobody;
+    impl crate::relay::RelayAuthority for Nobody {
+        fn admit<'a>(
+            &'a self,
+            _peer: crate::relay::Peer,
+            _proof: &'a [u8],
+        ) -> crate::relay::Admission<'a> {
+            Box::pin(std::future::ready(Err(crate::relay::Denied)))
+        }
+    }
+    let workspace = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    let keys = key_group::KeyGroup::create(
+        collab_types::WorkspaceId::parse(workspace).expect("a workspace id"),
+        key_group::MemberKey::generate("test").expect("a member key"),
+    )
+    .expect("a key group")
+    .content_keys()
+    .expect("a session's content keys");
+    let join = Join {
+        scope: Scope::workspace(workspace),
+        device: [1; 32],
+        keys: keys.into(),
+        roster,
+        publish: true,
+        presence: false,
+    };
+    let relay = crate::relay::Relay::new(Arc::new(Nobody));
+    let live = Arc::new(LiveSession::local(&relay, &join).expect("a live session"));
+    (relay, live)
 }
 
 #[cfg(test)]

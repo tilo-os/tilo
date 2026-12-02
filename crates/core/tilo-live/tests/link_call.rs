@@ -609,8 +609,7 @@ async fn the_last_state_of_a_burst_reaches_the_desktop() {
 ///
 /// Every object the desktop receives wakes its callback once, and so does every state message;
 /// with no demand asked for in the window, what was received beyond the heard objects is the
-/// state messages. Before the state waited on the session's moves alone, each heard object cost
-/// a state message.
+/// state messages. A state per move, unpaced, is what this guards against.
 #[tokio::test(start_paused = true, flavor = "current_thread")]
 async fn states_say_no_more_than_one_per_pacing_window() {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -654,6 +653,34 @@ async fn states_say_no_more_than_one_per_pacing_window() {
     assert!(
         (1..=6).contains(&said),
         "the session said {said} states in four pacing windows over {heard} heard objects"
+    );
+}
+
+/// An idle link says nothing to the desktop: a minute of its clock passes with no state, demand
+/// or heard message. What runs on the link's own behalf wakes for none of it.
+#[tokio::test(start_paused = true, flavor = "current_thread")]
+async fn an_idle_link_says_nothing_while_a_minute_passes() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let (_relay, _daemon, _peer, call) = call_and_peer().await;
+    settle().await;
+    while call.try_recv().is_some() {}
+    let messages = Arc::new(AtomicU64::new(0));
+    {
+        let messages = Arc::clone(&messages);
+        call.set_wake(Arc::new(move || {
+            messages.fetch_add(1, Ordering::Relaxed);
+        }));
+    }
+    for _ in 0..60 {
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        settle().await;
+        while call.try_recv().is_some() {}
+    }
+    assert_eq!(
+        messages.load(Ordering::Relaxed),
+        0,
+        "an idle link said something while a minute passed"
     );
 }
 

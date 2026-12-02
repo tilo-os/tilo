@@ -511,7 +511,7 @@ where
         runtime.spawn(service(stream));
         Ok(())
     })
-    .map_err(|_| format!("{what} cannot be carried: the device's services have ended"))?
+    .map_err(|ended| format!("{what} cannot be carried: {ended}"))?
 }
 
 /// `service`, or the error saying this device serves none: `what` names it as a person reads it.

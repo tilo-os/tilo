@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::Task;
 use crate::carrier;
 use crate::live::Track;
-use crate::live_session::{Heard, LiveSession, Next, next};
+use crate::live_session::{Heard, LAST_MOVE, LiveSession, Next, next};
 use crate::page::PageObject;
 use crate::video::{Layer, Source, VideoObject};
 use crate::voice::VoiceObject;
@@ -426,7 +426,7 @@ async fn hand_heard(live: Arc<LiveSession>, track: moq_net::track::Producer) {
     loop {
         // Marked seen before the queue is read: a move after this is either in the read or bumps
         // the version again, so no wakeup is lost and a batch is handed over once.
-        moves.borrow_and_update();
+        let seen = *moves.borrow_and_update();
         while let Some(heard) = live.try_recv() {
             let Ok(body) = postcard::to_allocvec(&HeardWire::of(&heard)) else {
                 continue;
@@ -435,11 +435,13 @@ async fn hand_heard(live: Arc<LiveSession>, track: moq_net::track::Producer) {
                 return;
             }
         }
-        if live.ended() {
+        // The session's end is its last move, sent once it has queued every device it draws
+        // away: the drain above, after that mark, is what is left to hand over.
+        if seen == LAST_MOVE {
             break;
         }
         // The sender lives in the session this task holds, so this is never an error: the end is
-        // seen above, from `ended`, after `end` made it true and bumped the watch.
+        // seen from its last move, above.
         if moves.changed().await.is_err() {
             break;
         }
@@ -480,7 +482,8 @@ async fn say_demands(live: Arc<LiveSession>, track: moq_net::track::Producer) {
                 return;
             }
         }
-        // As above: the end is seen from `ended`, never from this error.
+        // The end is seen above, from `ended`, after `end` made it true; this check at the loop's
+        // top is what returns the task then, so this is never the way it ends.
         if moves.changed().await.is_err() {
             return;
         }
@@ -519,7 +522,7 @@ async fn say_state(live: Arc<LiveSession>, track: moq_net::track::Producer) {
         let Ok(body) = serde_json::to_vec(&state) else {
             return;
         };
-        let said = tilo_clock::now();
+        let said = tokio::time::Instant::now();
         if !write_one(&track, &mut sequence, &body) || ended {
             return;
         }
@@ -528,7 +531,8 @@ async fn say_state(live: Arc<LiveSession>, track: moq_net::track::Producer) {
         if moves.changed().await.is_err() {
             return;
         }
-        let left = STATE_EVERY.saturating_sub(tilo_clock::now().saturating_duration_since(said));
+        let left =
+            STATE_EVERY.saturating_sub(tokio::time::Instant::now().saturating_duration_since(said));
         if !left.is_zero() {
             tokio::time::sleep(left).await;
         }
