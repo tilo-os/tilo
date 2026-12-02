@@ -955,11 +955,13 @@ fn cmd_inspect(file: &Path) -> Result<()> {
         hex::encode(meta.publisher())
     );
     println!(
-        "signed: {}",
-        if meta.root.signature.is_some() {
-            "yes"
+        "signature: {}",
+        if meta.root.signature.is_none() {
+            "none"
+        } else if tilo_app_package::root_signature_is_own(&meta.root) {
+            "valid"
         } else {
-            "NO"
+            "invalid"
         }
     );
     let manifest_str =

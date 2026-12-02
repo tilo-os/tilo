@@ -935,9 +935,22 @@ where
     match dispatch(cli.cmd) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("app: {error}");
+            eprintln!("app: {}", refusal_words(error.to_string()));
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+/// What a refusal about a package's signature says in the person's language; every other error
+/// is shown as it came. The installer's paths, the file it checks and the Store's review all
+/// read the same two keys, so they say one sentence.
+pub(crate) fn refusal_words(error: String) -> String {
+    if error == tilo_app_package::SIGNATURE_REFUSAL_KEY
+        || error == tilo_app_package::UNSIGNED_REFUSAL_KEY
+    {
+        crate::local_tapp::words(&error, &[])
+    } else {
+        error
     }
 }
 

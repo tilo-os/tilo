@@ -367,3 +367,9 @@ keys-unconfirmed = Dein anderes Gerät hat dieses nicht rechtzeitig bestätigt, 
 tilo-activity-summary = Eine Zusammenfassung der Aktivität im Arbeitsbereich lesen
 tilo-activity-explain = Erklären, wie über aktuelle Aktivität entschieden wurde
 tilo-activity-ambient = Die gemeinsame Aktivität im Arbeitsbereich lesen
+
+app-package-signature = Die Signatur dieses Pakets passt nicht zu dem Herausgeberschlüssel, den es nennt. Hole es erneut von seinem Herausgeber.
+app-package-unsigned = Dieses Paket ist von keinem Herausgeber signiert. Hole es erneut von seinem Herausgeber.
+
+app-package-file-other = Diese Paketdatei ist nicht das Paket, das der Arbeitsbereich festgehalten hat.
+app-package-file-publisher = Diese Paketdatei ist von { $signed } signiert, nicht von { $publisher }.

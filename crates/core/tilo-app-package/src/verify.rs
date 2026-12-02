@@ -1,12 +1,20 @@
 //! `verify` — decide whether a package's signature is valid and whom it is
 //! trusted through.
 
-use ed25519_dalek::{Signature as DalekSig, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature as DalekSig, VerifyingKey};
 
 use crate::blobs::BlobHash;
 use crate::manifest::Manifest;
 use crate::package::PackageMeta;
 use crate::trust::{RevocationList, TrustedAttestor, attestation_preimage};
+
+/// The one Fluent key a package whose signature is not its publisher's is refused with, at the
+/// Store's review, the install hand-off, the workspace's `apps#install` and the device cache. A
+/// surface that speaks to a person translates it; a test compares against it.
+pub const SIGNATURE_REFUSAL_KEY: &str = "app-package-signature";
+
+/// The one Fluent key for a package that carries no signature at all.
+pub const UNSIGNED_REFUSAL_KEY: &str = "app-package-unsigned";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verification {
@@ -56,6 +64,34 @@ pub fn verify(meta: &PackageMeta, trusted_keys: &[[u8; 32]]) -> Verification {
     verify_with_trust(meta, trusted_keys, &[], &RevocationList::default())
 }
 
+/// Whether a signed root's bytes verify against the publisher key it names: the one signature
+/// check, used by the installed-record replay and by [`signature_is_own`]. A weak key (the
+/// identity point or another small-order point) is refused, as `verify_strict` and `is_weak`
+/// demand: its signatures would verify for any bytes, so any update could take a publisher's
+/// place.
+#[must_use]
+pub fn root_signature_is_own(root: &crate::signed::SignedRoot) -> bool {
+    let Some(signature) = root.signature else {
+        return false;
+    };
+    let Ok(key) = VerifyingKey::from_bytes(&root.publisher_identity) else {
+        return false;
+    };
+    if key.is_weak() {
+        return false;
+    }
+    key.verify_strict(&root.signing_bytes(), &DalekSig::from_bytes(&signature))
+        .is_ok()
+}
+
+/// Whether the package's signature is its own publisher's. Authenticity alone: whether a caller
+/// trusts that key is its policy. The Store's review, the install hand-off, the workspace's
+/// `apps#install` and the device cache all call this one check.
+#[must_use]
+pub fn signature_is_own(meta: &PackageMeta) -> bool {
+    root_signature_is_own(&meta.root)
+}
+
 /// Verify a package with a trusted-attestor registry AND a revocation list.
 pub fn verify_with_trust(
     meta: &PackageMeta,
@@ -64,14 +100,13 @@ pub fn verify_with_trust(
     revoked: &RevocationList,
 ) -> Verification {
     let signed = &meta.root;
-    let Some(sig_bytes) = signed.signature else {
+    if signed.signature.is_none() {
         return Verification::NotSigned;
-    };
-    let Ok(vk) = VerifyingKey::from_bytes(&signed.publisher_identity) else {
+    }
+    if VerifyingKey::from_bytes(&signed.publisher_identity).is_err() {
         return Verification::InvalidPublisherKey;
-    };
-    let signature = DalekSig::from_bytes(&sig_bytes);
-    if vk.verify(&signed.signing_bytes(), &signature).is_err() {
+    }
+    if !root_signature_is_own(signed) {
         return Verification::SignatureMismatch;
     }
     let manifest = meta.manifest.clone();
@@ -135,8 +170,11 @@ fn find_matching_attestor(
         let Ok(vk) = VerifyingKey::from_bytes(&pubkey_bytes) else {
             continue;
         };
+        if vk.is_weak() {
+            continue;
+        }
         let sig = DalekSig::from_bytes(&sig_bytes);
-        if vk.verify(&preimage, &sig).is_ok() {
+        if vk.verify_strict(&preimage, &sig).is_ok() {
             return Some(attestor.id.clone());
         }
     }

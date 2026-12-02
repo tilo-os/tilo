@@ -1414,3 +1414,7 @@ d-idxiwrfq = Hinweis
 
 d-yp4sxxhb = Warten auf eine Quelle
     .w-waiting-for-an-app-source = Warten auf eine Quelle
+
+d-gnswyg3q = Signaturhinweis
+    .w-this-package-s-signature-doesn-t = Die Signatur dieses Pakets passt nicht zu dem Herausgeberschlüssel, den es nennt. Hole es erneut von seinem Herausgeber.
+    .w-this-package-is-not-signed-by = Dieses Paket ist von keinem Herausgeber signiert. Hole es erneut von seinem Herausgeber.

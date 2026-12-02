@@ -85,7 +85,10 @@ pub fn install_package(bytes: &[u8], name: &str, pinned: bool) -> Result<Value, 
     let tapp = tilo_app_package::tapp::read(bytes, &mut tilo_app_package::blobs::DiscardBlobs)
         .map_err(|error| format!("{name}: {error}"))?;
     if tapp.meta.root.signature.is_none() {
-        return Err(format!("{name} is not signed"));
+        return Err(tilo_app_package::UNSIGNED_REFUSAL_KEY.to_owned());
+    }
+    if !tilo_app_package::signature_is_own(&tapp.meta) {
+        return Err(tilo_app_package::SIGNATURE_REFUSAL_KEY.to_owned());
     }
     let surface = app_registry::publisher::entry::surface_hex(bytes)
         .map_err(|error| format!("{name}: {error:#}"))?;

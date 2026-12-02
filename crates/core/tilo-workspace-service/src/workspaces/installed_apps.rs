@@ -80,6 +80,22 @@ const NOT_ADDED: &str = "app-import-not-added";
 /// runs.
 const OTHER_PUBLISHER: &str = "app-install-other-publisher";
 
+/// What the workspace says when a package file another key signed would replace the version it
+/// runs: the app, the key that signed the file, and the key the running version was signed with.
+fn other_publisher(app: &str, publisher: &str, installed: &str) -> ActionCallError {
+    let mut words = tilo_history::FluentArgs::new();
+    words.set(
+        "app",
+        tilo_actions::field_type::label_of(app.rsplit('.').next().unwrap_or(app)),
+    );
+    words.set("key", tilo_app_package::trust::short_fingerprint(publisher));
+    words.set(
+        "installed",
+        tilo_app_package::trust::short_fingerprint(installed),
+    );
+    ActionCallError::refused(crate::i18n::message(None, OTHER_PUBLISHER, &words))
+}
+
 /// The arguments of the workspace's own install of `release`, leaving a version it already runs
 /// alone ([`IF_ABSENT`]): the one install an app gets before it runs in a workspace, whoever asks
 /// it, from an open, a session's own apps or the import of what an app kept on a device.
@@ -100,6 +116,64 @@ pub fn install_arguments(release: &AppRelease) -> serde_json::Map<String, serde_
     argument
 }
 
+/// The words of "this package file is not the package the workspace recorded", in the person's
+/// language.
+fn other_file_words() -> String {
+    crate::i18n::message(
+        None,
+        "app-package-file-other",
+        &tilo_history::FluentArgs::new(),
+    )
+}
+
+/// The words of "this package file is signed by X, not Y", in the person's language and with
+/// the two keys as short fingerprints.
+fn other_publisher_file_words(signed: &str, publisher: &str) -> String {
+    let mut words = tilo_history::FluentArgs::new();
+    words.set("signed", tilo_app_package::trust::short_fingerprint(signed));
+    words.set(
+        "publisher",
+        tilo_app_package::trust::short_fingerprint(publisher),
+    );
+    crate::i18n::message(None, "app-package-file-publisher", &words)
+}
+
+/// The words a refusal the package check names in its Fluent key is shown in, in the person's
+/// language; any other error is shown as it came.
+fn refusal_words(error: &str) -> String {
+    if error == tilo_app_package::SIGNATURE_REFUSAL_KEY
+        || error == tilo_app_package::UNSIGNED_REFUSAL_KEY
+    {
+        let words = tilo_history::FluentArgs::new();
+        crate::i18n::message(None, error, &words)
+    } else {
+        error.to_owned()
+    }
+}
+
+/// The package file `bytes` as the workspace's `apps#install` accepts it, before anything is
+/// recorded: it reads, its signature is its own publisher's, it is the package `package` names,
+/// and that publisher is the release's `publisher`.
+fn verified_package_file(bytes: &[u8], package: &str, publisher: &str) -> Result<(), String> {
+    let tapp = tilo_app_package::tapp::read(bytes, &mut tilo_app_package::DiscardBlobs)
+        .map_err(|error| format!("the package file: {error}"))?;
+    if tapp.meta.root.signature.is_none() {
+        return Err(tilo_app_package::UNSIGNED_REFUSAL_KEY.to_owned());
+    }
+    if !tilo_app_package::signature_is_own(&tapp.meta) {
+        return Err(tilo_app_package::SIGNATURE_REFUSAL_KEY.to_owned());
+    }
+    let root = hex::encode(tapp.meta.id.0);
+    if !root.eq_ignore_ascii_case(package) {
+        return Err(other_file_words());
+    }
+    let signed_hex = hex::encode(tapp.meta.root.publisher_identity);
+    if !signed_hex.eq_ignore_ascii_case(publisher) {
+        return Err(other_publisher_file_words(&signed_hex, publisher));
+    }
+    Ok(())
+}
+
 /// The surface the package `bytes` of the package root `package` carry, with its BLAKE3
 /// address: none for a package that publishes none.
 fn carried_surface(bytes: &[u8], package: &str) -> Result<Option<(String, Vec<u8>)>, String> {
@@ -108,9 +182,7 @@ fn carried_surface(bytes: &[u8], package: &str) -> Result<Option<(String, Vec<u8
         .map_err(|error| format!("the package file: {error}"))?;
     let root = hex::encode(tapp.meta.id.0);
     if root != package {
-        return Err(format!(
-            "the package file is package `{root}`, not `{package}`"
-        ));
+        return Err(other_file_words());
     }
     let Some(hash) = tapp.meta.collection.entries.get("surface.json") else {
         return Ok(None);
@@ -667,24 +739,7 @@ impl Workspaces {
             && let Some(installed) = installed_key
             && !installed.eq_ignore_ascii_case(&publisher)
         {
-            let mut words = tilo_history::FluentArgs::new();
-            words.set(
-                "app",
-                tilo_actions::field_type::label_of(app.rsplit('.').next().unwrap_or(app)),
-            );
-            words.set(
-                "key",
-                tilo_app_package::trust::short_fingerprint(&publisher),
-            );
-            words.set(
-                "installed",
-                tilo_app_package::trust::short_fingerprint(&installed),
-            );
-            return Err(refused(&crate::i18n::message(
-                None,
-                OTHER_PUBLISHER,
-                &words,
-            )));
+            return Err(other_publisher(app, &publisher, &installed));
         }
         // Members fetch the file from this host: it must be here first.
         if file
@@ -703,6 +758,8 @@ impl Workspaces {
                 let bytes = self.app_file(workspace, file).ok_or_else(|| {
                     refused(&"the workspace's host could not read this package file")
                 })?;
+                verified_package_file(&bytes, &package, &publisher)
+                    .map_err(|error| refused(&refusal_words(&error)))?;
                 let carried = carried_surface(&bytes, &package).map_err(|error| refused(&error))?;
                 let hash = carried
                     .as_ref()
@@ -718,7 +775,10 @@ impl Workspaces {
                 }
                 hash.to_owned()
             }
-            // A version that publishes no surface names none.
+            // A version that publishes no surface names none. The release is safe without a file:
+            // every device installs the package root and publisher it names from a registry and
+            // checks both before running it, so a record naming another pair only fails to
+            // install there.
             None => named.to_owned(),
         };
         Ok(AppRelease {
@@ -1273,6 +1333,196 @@ mod tests {
                 .unwrap(),
             vec![earlier],
             "the restart keeps the version history"
+        );
+        server.shutdown().await;
+    }
+
+    /// `apps#install` verifies a package file's signature before it records anything: a file that
+    /// names a publisher key with bytes that key never signed is refused in the shared words, and
+    /// a correctly signed file is accepted unchanged.
+    #[test]
+    fn an_install_verifies_the_files_signature_before_anything_is_recorded() {
+        let identity = tilo_app_package::pack::SigningIdentity::generate();
+        let scratch = tempfile::tempdir().unwrap();
+        let payload = scratch.path().join("payload");
+        std::fs::create_dir_all(payload.join("bin")).unwrap();
+        std::fs::write(payload.join("bin/app"), b"#!/bin/true\ntilo app\n").unwrap();
+        let publisher = hex::encode(identity.public_key_bytes());
+        let manifest = tilo_app_package::Manifest::from_toml_str(&format!(
+            r#"
+[package]
+id = "so.tilo.install-test"
+version = "1.0.0"
+kind = "app"
+
+[publisher]
+identity = "ed25519:{publisher}"
+signature = ""
+
+[sandbox]
+namespaces = ["user"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[entrypoint]
+bin = "bin/app"
+type = "gui"
+"#
+        ))
+        .unwrap();
+        let packed = tilo_app_package::pack::pack(&payload, &manifest, &identity).unwrap();
+        let valid = tilo_app_package::tapp::to_bytes(&packed.meta, Some(&packed)).unwrap();
+        let root = hex::encode(packed.meta.id.0);
+        verified_package_file(&valid, &root, &publisher)
+            .expect("a signed file is accepted unchanged");
+
+        let mut forged_root = packed.meta.root.clone();
+        forged_root.signature = Some([0x5a; 64]);
+        let forged_meta = tilo_app_package::PackageMeta::from_root(
+            forged_root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .unwrap();
+        let forged = tilo_app_package::tapp::to_bytes(&forged_meta, Some(&packed)).unwrap();
+        let error = verified_package_file(&forged, &root, &publisher)
+            .expect_err("a forged signature is refused");
+        assert_eq!(error, tilo_app_package::SIGNATURE_REFUSAL_KEY);
+        let mut unsigned_root = packed.meta.root.clone();
+        unsigned_root.signature = None;
+        let unsigned_meta = tilo_app_package::PackageMeta::from_root(
+            unsigned_root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .unwrap();
+        let unsigned = tilo_app_package::tapp::to_bytes(&unsigned_meta, Some(&packed)).unwrap();
+        assert_eq!(
+            verified_package_file(&unsigned, &root, &publisher)
+                .expect_err("an unsigned file is refused"),
+            tilo_app_package::UNSIGNED_REFUSAL_KEY
+        );
+        let other = "11".repeat(32);
+        assert_eq!(
+            verified_package_file(&valid, &root, &other)
+                .expect_err("another publisher's package is refused"),
+            format!(
+                "This package file is signed by {}, not {}.",
+                tilo_app_package::trust::short_fingerprint(&publisher),
+                tilo_app_package::trust::short_fingerprint(&other)
+            )
+        );
+    }
+
+    /// `apps#install` with a forged package file refuses it in the designed words and writes
+    /// nothing: the action's own path, not the helper's.
+    #[tokio::test]
+    async fn the_install_action_refuses_a_forged_file_and_records_nothing() {
+        use crate::workspaces::actions::{Args, GovernanceCall};
+        use crate::workspaces::fixtures::{self, TestGroupKeys, test_host_holding};
+        use tilo_actions::remote::InvokeArgument;
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = fixtures::hosting_device();
+        let keys = Arc::new(TestGroupKeys::default());
+        let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+        let workspaces = server.workspaces().clone();
+        let made = workspaces
+            .create_for("Applicant", None, cert.user_public_key)
+            .await
+            .unwrap();
+        let workspace = made.workspace;
+        fixtures::founding_apps_written(&workspaces, &workspace).await;
+        let identity = tilo_app_package::pack::SigningIdentity::generate();
+        let scratch = tempfile::tempdir().unwrap();
+        let payload = scratch.path().join("payload");
+        std::fs::create_dir_all(payload.join("bin")).unwrap();
+        std::fs::write(payload.join("bin/app"), b"#!/bin/true\ntilo app\n").unwrap();
+        let publisher = hex::encode(identity.public_key_bytes());
+        let manifest = tilo_app_package::Manifest::from_toml_str(&format!(
+            r#"
+[package]
+id = "so.tilo.passwords"
+version = "1.0.0"
+kind = "app"
+
+[publisher]
+identity = "ed25519:{publisher}"
+signature = ""
+
+[sandbox]
+namespaces = ["user"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[entrypoint]
+bin = "bin/app"
+type = "gui"
+"#
+        ))
+        .unwrap();
+        let packed = tilo_app_package::pack::pack(&payload, &manifest, &identity).unwrap();
+        let root = hex::encode(packed.meta.id.0);
+        let mut forged_root = packed.meta.root.clone();
+        forged_root.signature = Some([0x5a; 64]);
+        let forged_meta = tilo_app_package::PackageMeta::from_root(
+            forged_root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .unwrap();
+        let forged = tilo_app_package::tapp::to_bytes(&forged_meta, Some(&packed)).unwrap();
+        let file = workspaces.keep_app_file(&workspace, &forged).unwrap();
+        // A workspace is founded with a pending record for each default app, this one among
+        // them: the refusal must leave that record exactly as the founding wrote it.
+        let before = workspaces
+            .app_versions(&workspace)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|installed| installed.release.app == "so.tilo.passwords")
+            .expect("the founding names the default apps");
+
+        let argument = serde_json::json!({
+            "app": "so.tilo.passwords",
+            "version": "1.0.0",
+            "package": root,
+            "publisher": publisher,
+            "file": file,
+        });
+        let args = Args::of(&InvokeArgument::Json(argument.as_object().unwrap().clone())).unwrap();
+        let call = GovernanceCall {
+            workspace: &workspace,
+            device: &cert,
+            request_id: [1; 32],
+            args: &args,
+        };
+        let refusal = workspaces
+            .change_app("install-app", call)
+            .await
+            .unwrap_err();
+        let designed = crate::i18n::message(
+            None,
+            tilo_app_package::SIGNATURE_REFUSAL_KEY,
+            &tilo_history::FluentArgs::new(),
+        );
+        assert_eq!(refusal.to_string(), format!("refused: {designed}"));
+        let after = workspaces
+            .app_versions(&workspace)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|installed| installed.release.app == "so.tilo.passwords")
+            .expect("the founding's record stays");
+        assert_eq!(after, before, "the forged install records nothing");
+        assert!(
+            after.release.pending.is_some(),
+            "the workspace still runs no version of the app"
         );
         server.shutdown().await;
     }

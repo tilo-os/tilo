@@ -131,14 +131,15 @@ fn check(path: &Path, trust: &FileTrust) -> Result<Verdict, String> {
         // `--yes` answers for them.
         allow_self_signed: true,
     };
-    let verdict = crate::install_cmd::file_verdict(path, &flags)?;
+    let verdict = crate::install_cmd::file_verdict(path, &flags)
+        .map_err(crate::install_cmd::refusal_words)?;
     serde_json::from_value(verdict)
         .map_err(|error| format!("the installer's verdict was unreadable: {error}"))
 }
 
 /// The words of the install question, in the person's language: the catalogue beside this
 /// crate, English where a translation lacks a message.
-fn words(key: &str, args: &[(&str, &str)]) -> String {
+pub(crate) fn words(key: &str, args: &[(&str, &str)]) -> String {
     use tilo_history::Messages as _;
     const SOURCE: &str = include_str!("../../../locales/en-US.ftl");
     const TRANSLATIONS: &[(&str, &str)] = &[("de-DE", include_str!("../../../locales/de-DE.ftl"))];

@@ -373,3 +373,13 @@ keys-unconfirmed = Your other device didn't confirm this one in time, so this de
 tilo-activity-summary = Read workspace activity summary
 tilo-activity-explain = Explain recent activity decisions
 tilo-activity-ambient = Read ambient workspace activity
+
+# A package file whose signature is not its publisher's, or carries none: the version is not
+# recorded, and the next step is to get the package again from its publisher.
+app-package-signature = This package's signature doesn't match its publisher's key. Get it again from its publisher.
+app-package-unsigned = This package is not signed by a publisher. Get it again from its publisher.
+
+# A package file that is not the root the workspace recorded, or whose publisher is not the one
+# the release names: the version is not recorded. The keys are short fingerprints.
+app-package-file-other = This package file is not the package the workspace recorded.
+app-package-file-publisher = This package file is signed by { $signed }, not { $publisher }.

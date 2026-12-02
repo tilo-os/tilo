@@ -10,3 +10,8 @@ install-unverified-pass-yes = Add --yes to install it anyway.
 # An attestor the person named does not vouch for the file either.
 install-unverified-attestor = { $attestor } doesn't vouch for it either. Add --yes to install it anyway.
 install-unverified-declined = Not installed.
+
+# A package file whose signature is not its publisher's, or carries none: app install refuses it
+# at the installer's check, and says what to do next.
+app-package-signature = This package's signature doesn't match its publisher's key. Get it again from its publisher.
+app-package-unsigned = This package is not signed by a publisher. Get it again from its publisher.

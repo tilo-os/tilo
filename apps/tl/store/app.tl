@@ -578,6 +578,16 @@ fn origin_words(a: App) -> Text {
     } else if a.origin == "local" { "Local package" } else { a.origin }
 }
 
+/// What a refusal about a package's signature says in the person's language: the review and the
+/// device answer it as one key, and every other answer is shown as it came.
+fn refusal_words(why: Text) -> Text {
+    if why == "app-package-signature" {
+        "This package's signature doesn't match its publisher's key. Get it again from its publisher."
+    } else if why == "app-package-unsigned" {
+        "This package is not signed by a publisher. Get it again from its publisher."
+    } else { why }
+}
+
 fn trust_words(a: App) -> Text {
     if a.trust == "publisher_signed" {
         "Publisher identity and package integrity are verified. This is not an independent quality review."

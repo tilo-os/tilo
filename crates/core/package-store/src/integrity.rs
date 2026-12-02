@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::VerifyingKey;
 use tilo_app_package::{BlobHash, Collection, SignedRoot};
 
 use crate::layout::{COLLECTION_FILE, MANIFEST_FILE, SIGNED_ROOT_FILE};
@@ -212,12 +212,14 @@ pub fn read_collection(dir: &Path) -> Result<Collection, IntegrityError> {
 }
 
 fn check_signature(root: &SignedRoot) -> Result<(), IntegrityError> {
-    let signature = root.signature.ok_or(IntegrityError::RootUnsigned)?;
-    let publisher = VerifyingKey::from_bytes(&root.publisher_identity)
-        .map_err(|_| IntegrityError::InvalidPublisherKey)?;
-    publisher
-        .verify(&root.signing_bytes(), &Signature::from_bytes(&signature))
-        .map_err(|_| IntegrityError::RootSignatureMismatch)
+    root.signature.ok_or(IntegrityError::RootUnsigned)?;
+    if VerifyingKey::from_bytes(&root.publisher_identity).is_err() {
+        return Err(IntegrityError::InvalidPublisherKey);
+    }
+    if !tilo_app_package::root_signature_is_own(root) {
+        return Err(IntegrityError::RootSignatureMismatch);
+    }
+    Ok(())
 }
 
 /// Replay the whole chain for `package`: its record, the manifest the

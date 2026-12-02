@@ -254,9 +254,9 @@ pub fn app_push(app_dir: &Path, package: &Path, dev: bool) -> Result<Push> {
         &mut tilo_app_package::blobs::DiscardBlobs,
     )
     .with_context(|| format!("read {}", package.display()))?;
-    if tapp.meta.root.signature.is_none() {
+    if !tilo_app_package::signature_is_own(&tapp.meta) {
         bail!(
-            "{} is not signed; `tilolang package` signs it",
+            "{} is not signed by its publisher; `tilolang package` signs it",
             package.display()
         );
     }

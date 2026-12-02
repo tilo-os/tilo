@@ -1069,3 +1069,46 @@ tilo_test_env::scenario! {
         assert!(said.contains(".lock"), "{said}");
     }
 }
+
+#[test]
+fn the_device_cache_refuses_a_forged_signature_with_the_shared_words() {
+    use package_store::installer::{self, Candidate, Report, Trust};
+    let identity = SigningIdentity::generate();
+    let (_payload, packed) = package(&identity, "so.tilo.demo", "1.0.0", &v1_files());
+    let mut root = packed.meta.root.clone();
+    root.signature = Some([0x5a; 64]);
+    let forged_meta = tilo_app_package::PackageMeta::from_root(
+        root,
+        packed.meta.manifest_bytes.clone(),
+        packed.meta.collection_bytes.clone(),
+    )
+    .unwrap();
+    let forged = tilo_app_package::tapp::to_bytes(&forged_meta, Some(&packed)).unwrap();
+    let dir = scratch();
+    let forged_path = dir.path().join("forged.tapp");
+    std::fs::write(&forged_path, &forged).unwrap();
+    let valid_path = dir.path().join("valid.tapp");
+    std::fs::write(&valid_path, full_tapp(&packed)).unwrap();
+    let trust = Trust {
+        allow_self_signed: true,
+        ..Trust::default()
+    };
+    let Err(error) = installer::check(
+        &Candidate::file(&forged_path),
+        &trust,
+        &mut Report::default(),
+    ) else {
+        panic!("the device cache refuses a forged signature");
+    };
+    assert_eq!(
+        error.to_string(),
+        tilo_app_package::SIGNATURE_REFUSAL_KEY,
+        "{error}"
+    );
+    installer::check(
+        &Candidate::file(&valid_path),
+        &trust,
+        &mut Report::default(),
+    )
+    .expect("the same file with its real signature installs unchanged");
+}

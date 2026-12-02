@@ -53,7 +53,10 @@ pub use validate::{
     FORMAT_PROVIDER_MODULE, MODEL_MODULE, ManifestError, validate_manifest,
     validate_manifest_with_payload,
 };
-pub use verify::{Verification, verify, verify_with_trust};
+pub use verify::{
+    SIGNATURE_REFUSAL_KEY, UNSIGNED_REFUSAL_KEY, Verification, root_signature_is_own,
+    signature_is_own, verify, verify_with_trust,
+};
 
 /// The application size ceiling, in bytes. It lives in a plain file beside
 /// this crate so the packaging scripts (`os/scripts/pack-apps.sh`,

@@ -858,21 +858,32 @@ fn review(input: &str) -> Result<String, String> {
     }
     let ask: Ask = reads(input)?;
     let bytes = file_bytes(&ask.file)?;
+    review_bytes(&bytes)
+}
+
+/// The review of package bytes, split from [`review`] so the answer is testable over bytes a
+/// device holds without standing up its content store.
+fn review_bytes(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > MAX_IMPORT_BYTES {
         return review_trouble("Choose a Tilo app package smaller than 64 MiB.");
     }
     let mut discard = tilo_app_package::blobs::DiscardBlobs;
-    let Ok(tapp) = tilo_app_package::tapp::read(bytes.as_slice(), &mut discard) else {
+    let Ok(tapp) = tilo_app_package::tapp::read(bytes, &mut discard) else {
         return review_trouble("This file is not a valid signed Tilo package.");
     };
+    if tapp.meta.root.signature.is_none() {
+        return review_trouble(tilo_app_package::UNSIGNED_REFUSAL_KEY);
+    }
+    // The signature is the publisher's, or nothing about the file is shown: a root that names a
+    // trusted key with bytes that key never signed is a forgery of that publisher.
+    if !tilo_app_package::signature_is_own(&tapp.meta) {
+        return review_trouble(tilo_app_package::SIGNATURE_REFUSAL_KEY);
+    }
     let package = &tapp.meta.manifest.package;
     if !matches!(package.kind, tilo_app_package::Kind::App) {
         return review_trouble(
             "Choose an app package. System components and runtimes use the system updater.",
         );
-    }
-    if tapp.meta.root.signature.is_none() {
-        return review_trouble("This package is not signed by a publisher.");
     }
     let root = hex::encode(tapp.meta.id.0);
     let publisher = hex::encode(tapp.meta.root.publisher_identity);
@@ -2067,6 +2078,137 @@ type = "gui"
         assert!(
             error.contains("isn't answering"),
             "the change reaches the device, not a temp file: {error}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::*;
+    use tilo_test_env::ScopedEnv;
+
+    /// A small signed app and the bytes it writes, ready to forge a signature on.
+    fn valid_package(scratch: &std::path::Path) -> (Vec<u8>, tilo_app_package::Packed) {
+        let identity = tilo_app_package::pack::SigningIdentity::generate();
+        let payload = scratch.join("payload");
+        std::fs::create_dir_all(payload.join("bin")).expect("the payload's bin");
+        std::fs::write(payload.join("bin/app"), b"#!/bin/true\ntilo app\n").expect("the payload");
+        let publisher = hex::encode(identity.public_key_bytes());
+        let manifest = format!(
+            r#"
+[package]
+id = "so.tilo.forged"
+version = "1.0.0"
+kind = "app"
+
+[publisher]
+identity = "ed25519:{publisher}"
+signature = ""
+
+[sandbox]
+namespaces = ["user"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[entrypoint]
+bin = "bin/app"
+type = "gui"
+"#
+        );
+        let manifest =
+            tilo_app_package::Manifest::from_toml_str(&manifest).expect("the manifest reads");
+        let packed = tilo_app_package::pack::pack(&payload, &manifest, &identity)
+            .expect("the package packs");
+        let bytes = tilo_app_package::tapp::to_bytes(&packed.meta, Some(&packed))
+            .expect("the package writes");
+        (bytes, packed)
+    }
+
+    /// The same package carrying no signature at all.
+    fn unsigned(packed: &tilo_app_package::Packed) -> Vec<u8> {
+        let mut root = packed.meta.root.clone();
+        root.signature = None;
+        let meta = tilo_app_package::PackageMeta::from_root(
+            root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .expect("the unsigned root reads");
+        tilo_app_package::tapp::to_bytes(&meta, Some(packed)).expect("the package writes")
+    }
+
+    /// The same package with a signature its named publisher never made: a real, public key and
+    /// 64 random bytes.
+    fn forged(packed: &tilo_app_package::Packed) -> Vec<u8> {
+        let mut root = packed.meta.root.clone();
+        root.signature = Some([0x5a; 64]);
+        let meta = tilo_app_package::PackageMeta::from_root(
+            root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .expect("the forged root reads");
+        tilo_app_package::tapp::to_bytes(&meta, Some(packed)).expect("the package writes")
+    }
+
+    #[test]
+    fn a_forged_signature_is_refused_at_the_review_and_the_hand_off() {
+        let scratch = tempfile::tempdir().expect("a scratch runtime");
+        let config = scratch.path().join("config");
+        std::fs::create_dir_all(&config).expect("a scratch config");
+        let mut env = ScopedEnv::new();
+        env.set("TILO_STORE_CONFIG_DIR", &config);
+        env.set("TILO_APPS_DATA_DIR", scratch.path().join("apps"));
+        // A device that does not answer, so the valid control reaches the device at once.
+        env.set("TILO_DAEMON_NATIVE", scratch.path().join("native.sock"));
+        env.set("XDG_RUNTIME_DIR", scratch.path());
+        let (valid, packed) = valid_package(scratch.path());
+
+        let answer: serde_json::Value =
+            serde_json::from_str(&review_bytes(&valid).expect("the signed file reviews"))
+                .expect("the review reads");
+        assert_eq!(answer["trouble"], "", "a signed file reviews normally");
+
+        let forged = forged(&packed);
+        let answer: serde_json::Value =
+            serde_json::from_str(&review_bytes(&forged).expect("the forged file answers"))
+                .expect("the review reads");
+        assert_eq!(
+            answer["trouble"],
+            tilo_app_package::SIGNATURE_REFUSAL_KEY,
+            "the review never calls a forged signature verified"
+        );
+        assert!(answer.get("item").is_none(), "nothing about it is shown");
+
+        let asked = Change {
+            identity: "so.tilo.forged".to_owned(),
+            kind: "local".to_owned(),
+            file: "reviewed".to_owned(),
+            ..Change::default()
+        };
+        let error = change(&asked, false, Some(&forged)).expect_err("the hand-off refuses it");
+        assert_eq!(error, tilo_app_package::SIGNATURE_REFUSAL_KEY);
+
+        let unsigned = unsigned(&packed);
+        let answer: serde_json::Value =
+            serde_json::from_str(&review_bytes(&unsigned).expect("the unsigned file answers"))
+                .expect("the review reads");
+        assert_eq!(
+            answer["trouble"],
+            tilo_app_package::UNSIGNED_REFUSAL_KEY,
+            "the review says the file carries no signature"
+        );
+        let error = change(&asked, false, Some(&unsigned)).expect_err("the hand-off refuses it");
+        assert_eq!(error, tilo_app_package::UNSIGNED_REFUSAL_KEY);
+        // The same package with its real signature gets past the signature check and reaches
+        // the device, which does not answer here.
+        let error = change(&asked, false, Some(&valid)).expect_err("no device answers this change");
+        assert!(
+            error.contains("isn't answering"),
+            "the valid package passes the signature check: {error}"
         );
     }
 }

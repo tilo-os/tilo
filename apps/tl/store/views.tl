@@ -75,7 +75,7 @@ view catalogue(s: Store) {
                     if s.command_trouble != "" {
                         ui.Banner(
                             "Could not carry that out",
-                            message: s.command_trouble,
+                            message: refusal_words(s.command_trouble),
                             kind: .warning,
                         )
                     }
@@ -400,7 +400,11 @@ view app_page(a: App) {
                 ui.Banner("Cannot change this app", message: why, kind: .warning)
             }
             if change_failure(a) != "" {
-                ui.Banner("Could not finish", message: change_failure(a), kind: .error)
+                ui.Banner(
+                    "Could not finish",
+                    message: refusal_words(change_failure(a)),
+                    kind: .error,
+                )
             }
             if a.notice != "" {
                 ui.Text(a.notice, role: .caption, secondary: true)
@@ -669,7 +673,11 @@ view report_page(r: Report) {
     stack(gap: .section) {
         ui.ObjectHeader("Report for {r.identity}", caption: r.status, icon: .flag)
         if s.command_trouble != "" {
-            ui.Banner("Could not carry that out", message: s.command_trouble, kind: .error)
+            ui.Banner(
+                "Could not carry that out",
+                message: refusal_words(s.command_trouble),
+                kind: .error,
+            )
         }
         report_form(s, r)
         if let a = s.apps.find(x -> x.identity == r.identity) {
@@ -696,7 +704,11 @@ view remotes_page(s: Store) {
             ui.Banner("Flatpak unavailable", message: s.flatpak_trouble, kind: .warning)
         }
         if s.command_trouble != "" {
-            ui.Banner("Could not carry that out", message: s.command_trouble, kind: .warning)
+            ui.Banner(
+                "Could not carry that out",
+                message: refusal_words(s.command_trouble),
+                kind: .warning,
+            )
         }
         ui.Section("Configured repositories") {
             if s.remotes.is_empty() {

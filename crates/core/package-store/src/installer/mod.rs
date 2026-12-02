@@ -173,7 +173,7 @@ pub enum Error {
     MissingImport(String),
     #[error("config-dir resolution failed (XDG_CONFIG_HOME / HOME unset?)")]
     NoConfigDir,
-    #[error("tapp verification failed: {0}")]
+    #[error("{0}")]
     Verify(String),
     #[error("publisher key ed25519:{publisher} is revoked ({reason})")]
     Revoked { publisher: String, reason: String },
@@ -491,7 +491,16 @@ fn verify_and_check(
             }
             (manifest, meta.publisher(), String::new(), true)
         }
-        other => return Err(Error::Verify(format!("{other:?}"))),
+        Verification::SignatureMismatch | Verification::InvalidPublisherKey => {
+            return Err(Error::Verify(
+                tilo_app_package::SIGNATURE_REFUSAL_KEY.to_owned(),
+            ));
+        }
+        Verification::NotSigned => {
+            return Err(Error::Verify(
+                tilo_app_package::UNSIGNED_REFUSAL_KEY.to_owned(),
+            ));
+        }
     };
     Ok(Checked {
         meta: meta.clone(),

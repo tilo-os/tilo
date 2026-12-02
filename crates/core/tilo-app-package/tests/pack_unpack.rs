@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 use crate::fixtures;
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{SigningKey, Verifier as _};
 use getrandom::{SysRng, rand_core::UnwrapErr};
 use tilo_app_package::manifest::Manifest;
 use tilo_app_package::{
@@ -340,5 +340,51 @@ tilo_test_env::scenario! {
                 ))
             ));
         }
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_weak_publisher_key_is_no_publisher;
+
+    phase a_small_order_key_verifies_nothing;
+    {
+        let (_sk, _payload_dir, packed) = packed_fixture();
+        // The identity point: a small-order key whose signatures would verify for any bytes
+        // under non-strict verification, so any update could take a publisher's place.
+        let mut identity_point = [0u8; 32];
+        identity_point[0] = 1;
+        assert!(
+            ed25519_dalek::VerifyingKey::from_bytes(&identity_point)
+                .expect("the point reads")
+                .is_weak()
+        );
+        let mut root = packed.meta.root.clone();
+        root.publisher_identity = identity_point;
+        // R is the identity point's encoding and s is zero: the signature non-strict verification
+        // accepts for any bytes under a small-order key, and the forgery strict verification must
+        // refuse.
+        let mut signature = [0u8; 64];
+        signature[0] = 1;
+        root.signature = Some(signature);
+        let meta = PackageMeta::from_root(
+            root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes,
+        )
+        .expect("the root reads");
+        let weak = ed25519_dalek::VerifyingKey::from_bytes(&identity_point)
+            .expect("the point reads");
+        assert!(
+            weak.verify(
+                &meta.root.signing_bytes(),
+                &ed25519_dalek::Signature::from_bytes(&signature)
+            )
+            .is_ok(),
+            "non-strict verification accepts the forgery this test must catch"
+        );
+        assert!(
+            !tilo_app_package::signature_is_own(&meta),
+            "a weak key is never its publisher"
+        );
     }
 }

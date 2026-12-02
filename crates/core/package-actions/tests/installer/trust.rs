@@ -544,3 +544,42 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    /// A forged signature is refused at the `app` installer's own paths in the sentence a person
+    /// reads, not with the Fluent key the refusal is named by.
+    fn a_forged_package_file_is_refused_in_words;
+
+    phase app_install_with_pinned_says_the_sentence;
+    {
+        let env = TestEnv::new();
+        let (publisher_sk, publisher_pub_hex) = fresh_key();
+        let manifest = manifest(&publisher_pub_hex);
+        let payload_dir = tempfile::tempdir().unwrap();
+        write_payload(payload_dir.path());
+        let tapp_path = env.home.path().join("forged.tapp");
+        let identity = SigningIdentity::from_signing_key(publisher_sk.clone());
+        let packed = pack(payload_dir.path(), &manifest, &identity).expect("pack");
+        let mut root = packed.meta.root.clone();
+        root.signature = Some([0x5a; 64]);
+        let meta = tilo_app_package::PackageMeta::from_root(
+            root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .unwrap();
+        let forged = tilo_app_package::tapp::to_bytes(&meta, Some(&packed)).unwrap();
+        std::fs::write(&tapp_path, forged).unwrap();
+
+        let (installed, _stdout, stderr) = env.install(&tapp_path, &["--pinned"]);
+        assert!(!installed, "a forged signature is refused");
+        assert!(
+            stderr.contains("signature doesn't match its publisher's key"),
+            "the installer says the sentence: {stderr}"
+        );
+        assert!(
+            !stderr.contains(tilo_app_package::SIGNATURE_REFUSAL_KEY),
+            "the installer never prints the bare key: {stderr}"
+        );
+    }
+}
