@@ -373,18 +373,30 @@ async fn a_make_asked_in_process_on_a_device_that_founds_none_is_founded_on_the_
     );
     let devices = founding_and_desk().await;
     let _root = serve_root(&devices);
+    // The desk keeps copies of the person's workspaces and hosts none: it places a make nowhere,
+    // and the device that keeps their root founds it.
     let desk = devices.second.copies();
-    desk.offer_own_workspaces(tilo_workspace_service::workspaces::OwnWorkspaceOffer::free(
-        "tilo.test",
-    ))
-    .expect("the desk keeps its person's workspaces");
     let host = tilo_workspace_service::workspaces::fixtures::host_dispatch(desk);
     let caller = tilo_workspace_service::service::local_caller(&devices.second_cert);
+    // The desk signs the make it asks of its host, as every ask it sends to the person's root
+    // is signed: a site that keeps one carries it and never makes one up.
+    let mut request =
+        tilo_workspace_service::workspaces::fixtures::own_request(json!({"name": "Work"}));
+    request.signed = Some(Box::new(
+        tilo_server_protocol::invocation::sign_invocation_now(
+            "",
+            &request,
+            &devices.second_cert,
+            devices.second.signer().as_ref(),
+            tilo_clock::unix_now_ns(),
+        )
+        .expect("the desk signs its call"),
+    ));
     let made = tilo_workspace_service::workspaces::fixtures::host_operation_on(
         &host,
         &devices.second_cert,
         &caller,
-        tilo_workspace_service::workspaces::fixtures::own_request(json!({"name": "Work"})),
+        request,
     )
     .await;
     let founded = devices
