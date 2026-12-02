@@ -162,7 +162,7 @@ const STAMPS_KEPT: usize = 256;
 /// and keeping those would hold what they carry.
 const STAMP_KEPT_BYTES: usize = 4096;
 
-/// The stamps of the changes read lately ([`Stamp::of`]), by change, oldest first. A write is
+/// The stamps of the changes read lately ([`Stamp::of`]), by change. A write is
 /// read where it is drafted, judged, checked and taken, each reading its changes' stamps, and a
 /// change's stamp is the same however often it is read.
 fn read_lately() -> &'static std::sync::Mutex<StampsRead> {
@@ -170,8 +170,28 @@ fn read_lately() -> &'static std::sync::Mutex<StampsRead> {
     READ.get_or_init(Default::default)
 }
 
-/// The stamps [`read_lately`] keeps, each by its change's hash.
-type StampsRead = std::collections::VecDeque<(automerge::ChangeHash, Option<Stamp>)>;
+/// The stamps [`read_lately`] keeps, each by its change's hash, and the order they were read in,
+/// which says which goes first once [`STAMPS_KEPT`] are kept.
+#[derive(Default)]
+struct StampsRead {
+    by_change: std::collections::HashMap<automerge::ChangeHash, Option<Stamp>>,
+    order: std::collections::VecDeque<automerge::ChangeHash>,
+}
+
+impl StampsRead {
+    /// Keep `stamp` for the change `hash`, letting the stamp read longest ago go past the bound.
+    fn keep(&mut self, hash: automerge::ChangeHash, stamp: Option<Stamp>) {
+        if self.by_change.insert(hash, stamp).is_some() {
+            return;
+        }
+        self.order.push_back(hash);
+        if self.order.len() > STAMPS_KEPT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.by_change.remove(&oldest);
+        }
+    }
+}
 
 /// The verb a change whose entry says it did `what` names: its action's, the content edit
 /// ([`Stamp::TYPE_VERB`]) for an edit or a change that names nothing finer, the one verb every
@@ -569,20 +589,13 @@ impl Stamp {
         use tilo_lock::MutexRecover as _;
         let message = change.message()?;
         let hash = change.hash();
-        if let Some((_, stamp)) = read_lately()
-            .lock_recover()
-            .iter()
-            .find(|(at, _)| *at == hash)
-        {
-            return stamp.clone();
+        let kept = read_lately().lock_recover().by_change.get(&hash).cloned();
+        if let Some(stamp) = kept {
+            return stamp;
         }
         let stamp = Self::of_message(message);
         if message.len() <= STAMP_KEPT_BYTES {
-            let mut read = read_lately().lock_recover();
-            if read.len() == STAMPS_KEPT {
-                read.pop_front();
-            }
-            read.push_back((hash, stamp.clone()));
+            read_lately().lock_recover().keep(hash, stamp.clone());
         }
         stamp
     }
