@@ -945,15 +945,20 @@ view window_bar_parts(w: device.Window, bar: device.Bar) {
             }
         }
     }
+    // What the window says to the person: its tone as a mark, and its words in a sentence's room
+    // at most, elided past it and read whole by a screen reader. A long refusal in the
+    // workspace's own words never widens the window, which would carry the app's toolbar and
+    // its page past the screen.
     if let n = bar.notice {
         ui.Badge(
-            n.text,
+            dot: true,
             tone: if n.tone == "success" {
                 .success
             } else if n.tone == "warning" {
                 .warning
             } else if n.tone == "error" { .danger } else { .info },
         )
+        ui.Text(n.text, role: .caption, lines: 1, truncate, max: 24rem)
         for a in n.actions {
             ui.Button(a.name, icon: a.icon, role: .plain, size: .small) {
                 on press: session.bar_action(tab: w.key, id: a.id)

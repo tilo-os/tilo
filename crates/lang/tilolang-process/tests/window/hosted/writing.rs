@@ -69,6 +69,55 @@ fn the_writer_window_composes_with_its_toolbar_in_the_bar() {
     );
 }
 
+/// A change the workspace refuses says so in the window's bar, and moves nothing of the window:
+/// the formatting and the File menu stand where they stood, and the page where it was, however
+/// long the workspace's words for why.
+#[test]
+fn a_refused_change_says_so_and_keeps_the_bar_and_the_page() {
+    let bus = std::rc::Rc::new(tilolang_process::testing::Bus::default());
+    let route = collaboration::RouteSpec::app("so.tilo.word-processor", uuid::Uuid::new_v4());
+    let spec =
+        Spec::new(&route.app_id, route.cluster_id.to_string(), 1, "ada").in_language("en-US");
+    let mut session = Session::on_bus_window(&bus, &route, spec, Window::live);
+    session.settle();
+    let stands = |session: &mut Session| {
+        let Window::Live(app) = &mut session.window else {
+            panic!("the live window");
+        };
+        let mut controls: Vec<(String, (f64, f64, f64, f64))> = app
+            .window_controls()
+            .into_iter()
+            .filter(|control| control.name == "Bold" || control.name == "File")
+            .map(|control| (control.name, control.rect))
+            .collect();
+        controls.sort_by(|a, b| a.0.cmp(&b.0));
+        controls
+    };
+    let bar = stands(&mut session);
+    assert_eq!(bar.len(), 2, "Bold and File stand in the bar: {bar:?}");
+    let page = session.body();
+    let why = "document change forbidden: the invocation a change made for a caller does not \
+               check: the signed invocation names another action than the one the change was \
+               made by, so the workspace keeps the document as it stood before it";
+    bus.workspace().refusing_writes(Some(why));
+    let (x, y) = page;
+    session.window.click_at(x, y);
+    session.settle();
+    session.window.type_text("Q3 Planning");
+    session.settle();
+    let said = ui::window_toolbar::notice().expect("the bar says the change was refused");
+    assert!(
+        said.text.starts_with("Save failed"),
+        "the bar says the save failed: {said:?}"
+    );
+    assert_eq!(
+        stands(&mut session),
+        bar,
+        "the formatting and the File menu stand where they stood"
+    );
+    assert_eq!(session.body(), page, "the page stays where it was");
+}
+
 /// A person selects a paragraph and presses Bold: the app's ask marks it, and the document keeps
 /// the marks. A change of how the text reads is no change of its paragraphs or their words, so
 /// the editor has to say it changed.

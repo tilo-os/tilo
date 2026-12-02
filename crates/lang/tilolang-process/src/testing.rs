@@ -51,6 +51,9 @@ pub struct Workspace {
     process_of: RefCell<Option<String>>,
     /// The kind each query a connection asked was of, oldest first.
     queried: RefCell<Vec<String>>,
+    /// Why the store refuses every write from now on, when a test says so
+    /// ([`Self::refusing_writes`]).
+    refusing: RefCell<Option<String>>,
 }
 
 impl Default for Workspace {
@@ -69,6 +72,7 @@ impl Default for Workspace {
             declared: std::cell::Cell::default(),
             process_of: RefCell::default(),
             queried: RefCell::default(),
+            refusing: RefCell::default(),
         }
     }
 }
@@ -144,6 +148,15 @@ impl Workspace {
         }
         if let Command::Query(query) = &command {
             self.queried.borrow_mut().push(query.kind.clone());
+        }
+        if let Some(why) = self.refusing.borrow().as_ref()
+            && (command.writes()
+                || matches!(
+                    command,
+                    Command::RecordChanges { .. } | Command::RecordChange { .. }
+                ))
+        {
+            return Err(why.clone());
         }
         match command {
             // The app's records, as the workspace keeps them.
@@ -291,6 +304,12 @@ impl Workspace {
     #[must_use]
     pub fn members_held(&self) -> bool {
         self.members_held.get()
+    }
+
+    /// Refuse every write from now on with `why`, as a workspace that will not take a change
+    /// says why in its own words; `None` takes writes again.
+    pub fn refusing_writes(&self, why: Option<&str>) {
+        *self.refusing.borrow_mut() = why.map(str::to_owned);
     }
 
     /// Take every write from now on as `app`'s own shared process makes it, as a device's

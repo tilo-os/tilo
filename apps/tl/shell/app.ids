@@ -712,6 +712,7 @@ scenario "a window on another device" = zuas6xjz
 scenario "a window replacing" = b2yxx2yn
 scenario "a window that stopped answering" = ugae43vp
 scenario "a window whose app ended" = x5mwhqvu
+scenario "a window whose save was refused" = t4gjmujb
 scenario "an afternoon of work" = xz534d4m
 scenario "an app asks for a file" = yj3cp64f
 scenario "an empty notification centre" = ogpg35dd

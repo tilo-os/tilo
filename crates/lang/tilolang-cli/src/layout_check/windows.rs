@@ -892,6 +892,81 @@ fn a_window_alone_in_the_shell_takes_the_shell() {
     the_window_fills_the_room_between_the_bar_and_the_dock(&staged, 1280.0);
 }
 
+/// A window whose app's save the workspace refused says why in its bar, in the workspace's own
+/// long words, and keeps everything else as it stood: the window the strip's width, what it shows
+/// where it was, and the bar's own controls inside the window. The notice takes the room the bar
+/// has; it never widens the window, which would carry the app's toolbar and page past the screen.
+#[test]
+fn a_refused_save_says_so_in_the_bar_and_moves_nothing() {
+    tilo_app_window::i18n::ensure();
+    let (app, packages) = packages();
+    let stand = |scenario: &str| {
+        let staged = stage::Staged::over(
+            &app,
+            &packages,
+            scenario,
+            (1280, 800),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        let frames = named(staged.harness().root_widget(), "WindowFrame");
+        let [frame] = frames[..] else {
+            panic!("one window in the shell, not {}", frames.len());
+        };
+        let window = frame.get_rect();
+        let shells = named(frame, "NavShell");
+        let [shell] = shells[..] else {
+            panic!("one app in the window, not {}", shells.len());
+        };
+        let content = shell.get_rect();
+        let close = named(frame, "Button")
+            .iter()
+            .map(|button| button.get_rect())
+            .max_by(|a, b| a.x1.total_cmp(&b.x1))
+            .expect("the window's close");
+        let mut said = tilo_ui_base::a11y::texts(staged.harness().root_widget());
+        let mut controls = Vec::new();
+        named_with_rect(&staged.harness().inspection().root, &mut controls);
+        said.extend(
+            controls
+                .into_iter()
+                .filter(|(_, [x, y, w, h])| {
+                    *w > 0.0
+                        && *h > 0.0
+                        && *x >= window.x0 - 0.5
+                        && x + w <= window.x1 + 0.5
+                        && *y < window.y0 + 56.0
+                })
+                .map(|(name, _)| format!("in the bar: {name}")),
+        );
+        (window, content, close, said)
+    };
+    let (window, content, _, _) = stand("a window alone in the shell");
+    let (refused, refused_content, close, said) = stand("a window whose save was refused");
+    assert!(
+        said.iter().any(|words| words.starts_with("Save failed")),
+        "the bar says the save failed: {said:?}"
+    );
+    assert!(
+        said.iter().any(|words| words == "in the bar: Try again"),
+        "Try again stands in the bar, inside the window: {said:?}"
+    );
+    assert_eq!(
+        refused, window,
+        "the window keeps the strip's width with the notice in its bar"
+    );
+    assert_eq!(
+        refused_content, content,
+        "what the window shows keeps its place with the notice in its bar"
+    );
+    assert!(
+        close.x1 <= refused.x1 + 0.5 && close.x1 <= 1280.0,
+        "the window's close stands inside it and on the screen: {close:?} in {refused:?}"
+    );
+}
+
 /// A place is made from the resource it shows (`session.Layout`'s `record`), so a place
 /// whose app the shell has draws that app's views, that app's header row and, with nothing in it
 /// yet, that app's empty state. `staged` is the layout of places.
