@@ -1321,3 +1321,80 @@ async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
     desk.shutdown().await;
     home.shutdown().await;
 }
+
+/// Ada's desk asks for her note the moment its link to her home device is up, before its copy
+/// caught up on it: the answer waits for the copy and is the note, never a none an app would
+/// make a second note on. Away from her home device, the desk answers at once. (Tasks opening on a phone that just joined makes its root on a none,
+/// and every change her other devices write of it then waits behind that second first change.)
+#[tokio::test]
+async fn a_joined_copy_answers_a_read_once_it_caught_up_and_at_once_offline() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let (key, cert) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "desk",
+        DeviceCapabilities::member(),
+    );
+    let desk = test_host_holding_as_member(desk_dir.path(), &key, &cert, desk_keys).await;
+    declare_app(&desk, APP, &surface());
+    let hint = {
+        let state = home.workspaces().workspace(&workspace).await.unwrap();
+        let hosted = state.lock().await;
+        home.workspaces()
+            .transport_hint(&hosted)
+            .expect("the home device's address")
+    };
+    desk.workspaces()
+        .hold_as_member(WorkspaceId::parse(&workspace).unwrap(), &hint)
+        .await
+        .expect("the desk holds the workspace");
+    // The desk's link to the home device comes up, and the copy starts catching up on it.
+    let workspace_id = WorkspaceId::parse(&workspace).unwrap();
+    let mut up = desk
+        .workspaces()
+        .member_up(workspace_id)
+        .expect("the desk holds a copy");
+    tilo_test_env::within("the desk's link comes up", up.wait_for(|up| *up))
+        .await
+        .expect("the link is up");
+    let reader = hex::encode(desk.workspaces().signing_device().cert.user_public_key);
+    let get = Command::Get {
+        kind: NOTE.to_owned(),
+        id: "home".to_owned(),
+    };
+    let read = tilo_test_env::within(
+        "the desk answers the read",
+        desk.workspaces().resource_read(&workspace, &reader, &get),
+    )
+    .await
+    .expect("the note reads");
+    assert!(
+        matches!(read, collab_types::store::wire::Reply::Resource(Some(_))),
+        "the desk read {read:?} of a note the workspace holds"
+    );
+    // Away from the home device (on a plane), the desk catches up with nothing: it answers from
+    // what it holds at once, and an app opening there makes what it holds none of.
+    desk.workspaces().set_member_link(workspace_id, false);
+    let nowhere = Command::Get {
+        kind: NOTE.to_owned(),
+        id: "nowhere".to_owned(),
+    };
+    let read = tilo_test_env::within(
+        "the desk answers away from its home device",
+        desk.workspaces()
+            .resource_read(&workspace, &reader, &nowhere),
+    )
+    .await
+    .expect("the read is answered");
+    assert!(
+        matches!(read, collab_types::store::wire::Reply::Resource(None)),
+        "away from its home device the desk read {read:?} of a note nobody wrote"
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}

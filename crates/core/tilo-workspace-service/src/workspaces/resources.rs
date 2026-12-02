@@ -3275,9 +3275,54 @@ impl Workspaces {
     /// workspace's lock, a command at a time, so a read never waits for a write that waits on
     /// the key service or a link, nor for the index of the record to be brought up to date.
     ///
+    /// A member copy still catching up with the device serving the workspace holds only part of
+    /// what the workspace does, so a resource it reads as none may be one on its way: while its
+    /// link is up, that answer waits until the copy caught up ([`Self::member_caught_up`]) and is
+    /// read again then. An app
+    /// that took the early none for the workspace's answer would make a record the workspace
+    /// holds already (a root a person's other device made), a second first change of it that
+    /// every change written on the first then waits behind. Every other answer is given now.
+    ///
     /// # Errors
     /// The workspace is not held here, or the store cannot read it.
     pub(crate) async fn resource_read(
+        &self,
+        workspace: &str,
+        reader: &str,
+        command: &collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        let answer = self.resource_read_now(workspace, reader, command).await?;
+        if !says_none(&answer) || !self.waited_to_catch_up(workspace).await {
+            return Ok(answer);
+        }
+        self.resource_read_now(workspace, reader, command).await
+    }
+
+    /// Wait until `workspace`'s member copy caught up, while it is catching up: whether it
+    /// waited. A copy with no link up to the device serving the workspace (a phone on a plane) is
+    /// not catching up, and answers from what it holds at once; a link that ends while the copy
+    /// catches up ends the wait as well.
+    async fn waited_to_catch_up(&self, workspace: &str) -> bool {
+        let Some(workspace) = collab_types::WorkspaceId::parse(workspace) else {
+            return false;
+        };
+        let (Ok(mut up), Some(mut caught_up)) =
+            (self.member_up(workspace), self.member_caught_up(workspace))
+        else {
+            return false;
+        };
+        if !*up.borrow_and_update() || *caught_up.borrow_and_update() {
+            return false;
+        }
+        tokio::select! {
+            _ = caught_up.wait_for(|caught_up| *caught_up) => {}
+            _ = up.wait_for(|up| !*up) => {}
+        }
+        true
+    }
+
+    /// [`Self::resource_read`]'s answer from what the copy holds now.
+    async fn resource_read_now(
         &self,
         workspace: &str,
         reader: &str,
@@ -6100,6 +6145,13 @@ pub(super) fn may_read_in(
                 .is_some_and(|named| peer.governance().reads_named(&named, &person, now)),
         }
     }
+}
+
+/// Whether `answer` says the store holds no such resource, or knows of none by that id: the
+/// answers an app takes for the workspace holding none, and makes one on.
+fn says_none(answer: &collab_types::store::wire::Reply) -> bool {
+    use collab_types::store::wire::Reply;
+    matches!(answer, Reply::Resource(None) | Reply::Kind(None))
 }
 
 #[cfg(any(feature = "apps", feature = "agents"))]
