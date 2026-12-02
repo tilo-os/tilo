@@ -4401,6 +4401,7 @@ impl Store {
         self.written(doc);
         self.refused.remove(doc);
         self.waiting.remove(doc);
+        self.steps_read.remove(doc);
     }
 
     /// Lets the document `doc` go from memory, answering it saved; its resources stay indexed,
