@@ -305,8 +305,8 @@ if [ "$(id -u)" -ge 1000 ]; then
 fi
 
 # --- unit wiring and image contract --------------------------------------------
-if exactly_once "$fs_unit" 'Wants=tilo-store-volume.service var-lib-tilo-store.mount' \
-   && exactly_once "$fs_unit" 'After=tilo-store-volume.service var-lib-tilo-store.mount' \
+if exactly_once "$fs_unit" 'Wants=tilo-store-volume.service var-lib-tilo-store.mount tilo-runtime.service' \
+   && exactly_once "$fs_unit" 'After=tilo-store-volume.service var-lib-tilo-store.mount tilo-runtime.service' \
    && exactly_once "$fs_unit" 'Environment=TILO_FS_BACKEND_ARGS=--backend=fuse' \
    && exactly_once "$fs_unit" 'EnvironmentFile=-/run/tilo-store/fs.env' \
    && exactly_once "$fs_unit" '    $TILO_FS_BACKEND_ARGS' \
