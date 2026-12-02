@@ -529,38 +529,46 @@ view agent_models_pane() {
                     row(gap: .related, align: .center, wrap: true) {
                         ui.Button("Save", role: .primary, size: .small) {
                             on press: {
-                                models.set_model_request_limits(
-                                    provider: provider.id,
-                                    model: model.id,
-                                    max_output_tokens: number_or_none(limit_output),
-                                    runtime_context_tokens: number_or_none(limit_context),
-                                    plan_timeout_ms: number_or_none(limit_plan),
-                                )
-                                models.set_model_capabilities(
-                                    provider: provider.id,
-                                    model: model.id,
-                                    vision: limits_vision,
-                                    tool_calling: limits_tools,
-                                )
-                                set(limits_note, "Saved.")
+                                models
+                                    .set_model_request_limits(
+                                        provider: provider.id,
+                                        model: model.id,
+                                        max_output_tokens: number_or_none(limit_output),
+                                        runtime_context_tokens: number_or_none(limit_context),
+                                        plan_timeout_ms: number_or_none(limit_plan),
+                                    )
+                                    .then(
+                                        models.set_model_capabilities(
+                                            provider: provider.id,
+                                            model: model.id,
+                                            vision: limits_vision,
+                                            tool_calling: limits_tools,
+                                        ),
+                                    )
+                                    .then(
+                                        set(limits_note, "Saved."),
+                                    )
                             }
                         }
                         ui.Button("Restore its own limits", size: .small) {
                             on press: {
-                                models.set_model_request_limits(
-                                    provider: provider.id,
-                                    model: model.id,
-                                    max_output_tokens: .none,
-                                    runtime_context_tokens: .none,
-                                    plan_timeout_ms: .none,
-                                )
-                                models.set_model_capabilities(
-                                    provider: provider.id,
-                                    model: model.id,
-                                    vision: .none,
-                                    tool_calling: .none,
-                                )
-                                set(limited, "")
+                                models
+                                    .set_model_request_limits(
+                                        provider: provider.id,
+                                        model: model.id,
+                                        max_output_tokens: .none,
+                                        runtime_context_tokens: .none,
+                                        plan_timeout_ms: .none,
+                                    )
+                                    .then(
+                                        models.set_model_capabilities(
+                                            provider: provider.id,
+                                            model: model.id,
+                                            vision: .none,
+                                            tool_calling: .none,
+                                        ),
+                                    )
+                                    .then(set(limited, ""))
                             }
                         }
                         ui.Button("Cancel", size: .small) {

@@ -1307,8 +1307,7 @@ view connection_form(
                             )
                         }
                         on act_primary: {
-                            delete_connection(r, c)
-                            set(asking, "").then(set(screen, "list"))
+                            delete_connection(r, c).then(set(asking, "").then(set(screen, "list")))
                         }
                         on dismiss: set(asking, "")
                     }
@@ -1458,8 +1457,7 @@ view confirmation(
                     )
                 }
                 on act_primary: {
-                    disconnect(c)
-                    set(asking, "").then(set(place, "all"))
+                    disconnect(c).then(set(asking, "").then(set(place, "all")))
                 }
                 on dismiss: set(asking, "")
             }
@@ -1480,9 +1478,7 @@ view confirmation(
                     }
                 }
                 on act_primary: {
-                    trust_host_key(c, key.fingerprint)
-                    let _ = connect(c)
-                    set(asking, "")
+                    trust_host_key(c, key.fingerprint).then(connect(c)).then(set(asking, ""))
                 }
                 on dismiss: set(asking, "")
             }
