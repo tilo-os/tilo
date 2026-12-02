@@ -40,8 +40,18 @@ fn write_tapp(dir: &Path, version: &str) -> String {
     path.display().to_string()
 }
 
-#[test]
-fn a_package_file_installs_by_the_app_hosts_rule() {
+/// A device whose workspace trusts nobody, its daemon, and two versions of one self-signed
+/// package file: what the tests install from.
+struct Handed {
+    home: tempfile::TempDir,
+    env: tilo_test_env::ScopedEnv,
+    daemon: Daemon,
+    first: String,
+    second: String,
+    publisher: String,
+}
+
+fn handed() -> Handed {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("config");
     let cache = home.path().join("cache");
@@ -69,7 +79,56 @@ fn a_package_file_installs_by_the_app_hosts_rule() {
     let first = write_tapp(home.path(), "1.4.0");
     let second = write_tapp(home.path(), "1.5.0");
     let publisher = hex::encode(test_publisher().public_key_bytes());
+    Handed {
+        home,
+        env,
+        daemon,
+        first,
+        second,
+        publisher,
+    }
+}
 
+/// Something else asks the person a question of its own while an install runs: `--yes` answers
+/// the install's question, never that one.
+#[test]
+fn a_yes_answers_the_install_question_and_leaves_another_ask_waiting() {
+    let handed = handed();
+    let other = "tilo.invocations/another-apps-question";
+    handed.daemon.ask_pending(other);
+    let accepted = app(&["install", &handed.first, "--yes"]);
+    assert!(accepted.status.success(), "{}", text(&accepted));
+    assert_eq!(
+        app_cli::installed_version(ID).unwrap().as_deref(),
+        Some("1.4.0")
+    );
+    assert_eq!(
+        handed.daemon.still_asked().as_deref(),
+        Some(other),
+        "the other question still waits for the person"
+    );
+    let answered: Vec<String> = handed
+        .daemon
+        .calls()
+        .into_iter()
+        .filter(|call| call.ends_with("#resolve"))
+        .collect();
+    assert!(
+        answered.is_empty(),
+        "`--yes` answered no question of the workspace's: {answered:?}"
+    );
+}
+
+#[test]
+fn a_package_file_installs_by_the_app_hosts_rule() {
+    let Handed {
+        home: _home,
+        mut env,
+        daemon,
+        first,
+        second,
+        publisher,
+    } = handed();
     let fingerprint = tilo_app_package::trust::short_fingerprint(&publisher);
 
     // Self-signed, nobody to ask: refused, naming the publisher by its key's fingerprint.

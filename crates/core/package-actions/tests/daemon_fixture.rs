@@ -51,6 +51,12 @@ struct State {
     history: Mutex<BTreeMap<String, Vec<Value>>>,
     /// Every install the workspace was asked for, with its arguments as they came.
     asked: Mutex<Vec<Value>>,
+    /// Everything a caller asked of the daemon, in order: each tool by its name and each action
+    /// by its path.
+    calls: Mutex<Vec<String>>,
+    /// A question the person was asked and has not answered, by its record: an answer to it
+    /// (`<record>#resolve`) takes it.
+    pending_ask: Mutex<Option<String>>,
 }
 
 impl Daemon {
@@ -89,6 +95,8 @@ impl Daemon {
             next_put: AtomicU64::new(1),
             history: Mutex::new(BTreeMap::new()),
             asked: Mutex::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
+            pending_ask: Mutex::new(None),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let accepting = {
@@ -122,6 +130,22 @@ impl Daemon {
     /// Every install the workspace was asked for so far, with the arguments it was asked with.
     pub(crate) fn asked_installs(&self) -> Vec<Value> {
         self.state.asked.lock().expect("asked").clone()
+    }
+
+    /// Everything a caller asked of the daemon so far, in order: each tool by its name and each
+    /// action by its path.
+    pub(crate) fn calls(&self) -> Vec<String> {
+        self.state.calls.lock().expect("calls").clone()
+    }
+
+    /// The person was asked `record` by something else, and has not answered it yet.
+    pub(crate) fn ask_pending(&self, record: &str) {
+        *self.state.pending_ask.lock().expect("pending ask") = Some(record.to_owned());
+    }
+
+    /// The question still waiting for the person's answer, if one does.
+    pub(crate) fn still_asked(&self) -> Option<String> {
+        self.state.pending_ask.lock().expect("pending ask").clone()
     }
 }
 
@@ -225,6 +249,7 @@ fn wire_answer(state: &Arc<State>, line: &[u8]) -> Option<String> {
             _ => Value::Null,
         };
         let path = format!("workspace/{child}#{}", request.target.address.action);
+        state.calls.lock().expect("calls").push(path.clone());
         let status = match do_action(state, &path, &args) {
             Ok(value) => ReceiptStatus::Completed {
                 output: tilo_actions::ActionOutput {
@@ -243,6 +268,12 @@ fn wire_answer(state: &Arc<State>, line: &[u8]) -> Option<String> {
             },
         )));
     }
+    if let RemoteActionMessage::Invoke(request) = &frame.message {
+        state.calls.lock().expect("calls").push(format!(
+            "{}#{}",
+            request.target.address.resource, request.target.address.action
+        ));
+    }
     let refused =
         tilo_actions::remote::refuse(&frame.message, ActionCallError::refused(AGENT_REFUSAL))?;
     Some(tilo_action_line::frame_line(refused))
@@ -256,6 +287,9 @@ fn answer(state: &Arc<State>, request: &Value) -> Result<Value, String> {
         .and_then(Value::as_str)
         .unwrap_or_default();
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
+    if name != "tilo_do" {
+        state.calls.lock().expect("calls").push(name.to_owned());
+    }
     match name {
         "tilo_put_begin" => Ok(json!({"upload": state.next_put.fetch_add(1, Ordering::Relaxed)})),
         "tilo_put_append" => {
@@ -309,6 +343,20 @@ fn answer(state: &Arc<State>, request: &Value) -> Result<Value, String> {
 
 /// `tilo_do` of `path` with `args`.
 fn do_action(state: &Arc<State>, path: &str, args: &Value) -> Result<Value, String> {
+    state.calls.lock().expect("calls").push(path.to_owned());
+    if let Some(record) = path.strip_suffix("#resolve") {
+        let answered = state
+            .pending_ask
+            .lock()
+            .expect("pending ask")
+            .take_if(|pending| pending == record)
+            .is_some();
+        return if answered {
+            Ok(json!({}))
+        } else {
+            Err(format!("nothing asks {record}"))
+        };
+    }
     if path == "workspace/apps#upload" {
         let file = args.get("file").and_then(Value::as_str).ok_or("no file")?;
         let offset = args
