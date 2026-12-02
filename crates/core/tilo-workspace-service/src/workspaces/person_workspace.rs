@@ -555,7 +555,24 @@ async fn read_prepared<R: Resource>(
         Some(bytes) => Replica::<R>::load(&bytes).map_err(|error| error.to_string())?,
         None => Replica::<R>::from_doc(genesis::<R>(workspace)?),
     };
-    replica.state().map_err(|error| error.to_string())
+    let state = replica.state().map_err(|error| error.to_string())?;
+    Ok(seen::<R>(state, &workspaces.revocations()))
+}
+
+/// `state` as this host reads a resource `R`: the person's devices record with every revocation
+/// the host saw held in it ([`devices::Devices::seen`]), so a revocation a raw write took out of
+/// the record since still counts; any other resource as it is. Every typed read of a record here
+/// goes through this.
+pub(crate) fn seen<R: Resource>(
+    state: R::State,
+    revocations: &tilo_user_identity::RevocationList,
+) -> R::State {
+    let mut state = state;
+    if let Some(record) = (&mut state as &mut dyn std::any::Any).downcast_mut::<devices::Devices>()
+    {
+        *record = std::mem::take(record).seen(revocations.iter());
+    }
+    state
 }
 
 /// The document `(app, name)` of this device's person's workspace, saved: `None`

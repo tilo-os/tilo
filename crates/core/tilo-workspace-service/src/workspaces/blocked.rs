@@ -328,7 +328,14 @@ impl Workspaces {
             (next.devices, next.users) = (of.devices, of.users);
         }
         if let Ok(record) = devices {
-            let of = BlockedKeys::revoking(&record, &self.device_cert().user_public_key);
+            let person = self.device_cert().user_public_key;
+            // What the person's root revoked, once read here, is kept in the host's log for as
+            // long as the host is: a raw write that takes it out of the record later unrevokes
+            // nothing, and every read of the record holds it again ([`Devices::seen`]).
+            if let Err(error) = self.record(&record.revocations(&person)) {
+                tracing::warn!(%error, "the devices record's revocations were not kept in the log");
+            }
+            let of = BlockedKeys::revoking(&record, &person);
             (next.certified, next.revocations, next.confined) =
                 (of.certified, of.revocations, of.confined);
         }
@@ -508,5 +515,188 @@ mod tests {
         let read = BlockedKeys::revoking(&record.state().unwrap(), &person);
         assert!(read.refuses(&desk));
         assert!(read.refuses(&service), "what the desk issued goes with it");
+    }
+
+    /// Whether this host refuses `device` and `service` everywhere it reads a revocation: its
+    /// own list, the keys the devices record blocks, and every read of the record.
+    async fn refuses_everywhere(
+        workspaces: &Workspaces,
+        (device, service): (&DeviceCert, &DeviceCert),
+        followed: &crate::workspaces::FollowedRecord,
+    ) {
+        let person = device.user_public_key;
+        for cert in [device, service] {
+            assert!(workspaces.revocations().refuses(cert), "the host's list");
+            assert!(workspaces.blocked_keys().refuses(cert), "the blocked keys");
+        }
+        let read = person_workspace::read::<Devices>(workspaces, DEVICES)
+            .await
+            .expect("the record reads");
+        assert_eq!(read.revocations(&person).len(), 1, "a read of the record");
+        assert!(
+            !read
+                .listed(&person)
+                .iter()
+                .any(
+                    |listed| listed.cert.device_public_key == device.device_public_key
+                        && !listed.device.revoked(&listed.cert)
+                ),
+            "a list reads the device revoked"
+        );
+        assert_eq!(
+            followed
+                .state::<Devices>()
+                .expect("the followed record reads")
+                .revocations(&person)
+                .len(),
+            1,
+            "a reader that follows the record, as nearby and the local network do"
+        );
+    }
+
+    /// A revocation the person's root signed, once this host read it in their devices record,
+    /// counts for good: a raw write that takes it out of the record later revokes nothing back,
+    /// at any gate or reader, and not after the host restarts either.
+    #[tokio::test]
+    async fn a_revocation_once_read_outlasts_a_raw_write_that_takes_it_out() {
+        use crate::workspaces::fixtures::{device_cert, hosting_device, test_host};
+        let dir = tempfile::tempdir().unwrap();
+        let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let person = root.verifying_key().to_bytes();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let own = person_workspace::found_named_by_the_fixture(server.workspaces())
+            .await
+            .expect("the person's workspace is founded here");
+        let (laptop_key, laptop) = device_cert(
+            &root,
+            "Laptop",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &laptop,
+            ed25519_dalek::SigningKey::from_bytes(&[0x57; 32])
+                .verifying_key()
+                .to_bytes(),
+            "Laptop's workspaces",
+            laptop.issued_at_ns,
+        );
+        sign_device_cert(&mut service, &laptop_key).unwrap();
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: laptop.issued_at_ns + 1,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+
+        let workspaces = server.workspaces();
+        person_workspace::devices::keep(workspaces, &laptop)
+            .await
+            .expect("the laptop is kept");
+        person_workspace::devices::revoke(workspaces, &person, &entry)
+            .await
+            .expect("the person's root takes it back");
+        workspaces.refresh_blocked().await;
+        let followed = workspaces.follow_record(&own, DEVICES);
+
+        // A raw write takes the revocation out of the record.
+        let kind = <Devices as tilo_resource::Resource>::KIND;
+        workspaces
+            .author_record_kept(
+                &own,
+                (DEVICES.0, kind, DEVICES.1),
+                crate::workspaces::fixtures::strip_revocations,
+            )
+            .await
+            .expect("the raw write is kept");
+        let raw = workspaces
+            .resource_document(&own, DEVICES.0, DEVICES.1)
+            .await
+            .expect("the record reads")
+            .expect("the record is held");
+        let held = tilo_resource::Replica::<Devices>::load(&raw)
+            .unwrap()
+            .state()
+            .unwrap();
+        assert!(
+            held.revocations(&person).is_empty(),
+            "the record holds none"
+        );
+        let mut changes = followed.changes();
+        tilo_test_env::within("the follower reads the raw write", async {
+            while changes.borrow_and_update().as_deref() != Some(&raw[..]) {
+                changes.changed().await.expect("the follower runs");
+            }
+        })
+        .await;
+        workspaces.refresh_blocked().await;
+        refuses_everywhere(workspaces, (&laptop, &service), &followed).await;
+        drop(followed);
+
+        // The next part reads the same store, the revocation still out of the record.
+        server.shutdown().await;
+        let reopened = test_host(dir.path(), &key, &owner).await;
+        let workspaces = reopened.workspaces();
+        workspaces.refresh_blocked().await;
+        let followed = workspaces.follow_record(&own, DEVICES);
+        let mut changes = followed.changes();
+        tilo_test_env::within("the follower reads the record", async {
+            while changes.borrow_and_update().is_none() {
+                changes.changed().await.expect("the follower runs");
+            }
+        })
+        .await;
+        refuses_everywhere(workspaces, (&laptop, &service), &followed).await;
+        drop(followed);
+        reopened.shutdown().await;
+    }
+    /// A revocation the person announces is written into their devices record, though this
+    /// host keeps it in its own list first: what a read of the record holds of that list says
+    /// nothing of what the record itself holds, which every device that was not linked reads.
+    #[tokio::test]
+    async fn an_announced_revocation_is_written_into_the_record() {
+        use crate::workspaces::fixtures::{device_cert, hosting_device, test_host};
+        let dir = tempfile::tempdir().unwrap();
+        let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let person = root.verifying_key().to_bytes();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces();
+        let own = person_workspace::found_named_by_the_fixture(workspaces)
+            .await
+            .expect("the person's workspace is founded here");
+        let (_, laptop) = device_cert(
+            &root,
+            "Laptop",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        person_workspace::devices::keep(workspaces, &laptop)
+            .await
+            .expect("the laptop is kept");
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: laptop.issued_at_ns + 1,
+            reason: RevocationReason::Lost,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        workspaces
+            .announce_revocations(vec![entry.clone()])
+            .await
+            .expect("the revocation is announced");
+        let raw = workspaces
+            .resource_document(&own, DEVICES.0, DEVICES.1)
+            .await
+            .expect("the record reads")
+            .expect("the record is held");
+        let held = tilo_resource::Replica::<Devices>::load(&raw)
+            .unwrap()
+            .state()
+            .unwrap();
+        assert_eq!(held.revocations(&person), vec![entry]);
+        server.shutdown().await;
     }
 }

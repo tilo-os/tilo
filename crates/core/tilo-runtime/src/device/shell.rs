@@ -1553,12 +1553,18 @@ impl Standing {
                     tracing::error!(%workspace, %error, "a workspace's standing does not encode");
                 }
             }
+            let seen = self.workspaces.revocations();
             for part in Part::ALL {
                 // The person's devices live in their own workspace: only that one publishes them.
                 if part == Part::Devices && Some(workspace) != own {
                     continue;
                 }
-                match standing::part(&peer, cert.user_public_key, cert.device_public_key, part) {
+                match standing::part(
+                    &peer,
+                    (cert.user_public_key, cert.device_public_key),
+                    part,
+                    &seen,
+                ) {
                     Ok(bytes) => {
                         readings.insert(part_resource(&workspace.to_string(), part), bytes);
                     }

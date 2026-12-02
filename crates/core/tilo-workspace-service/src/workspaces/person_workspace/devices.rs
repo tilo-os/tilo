@@ -599,13 +599,14 @@ pub struct Device {
     /// a computer set up with `tilo login` is a device an agent works on.
     pub agent: Option<String>,
     /// One revocation, postcard in hex, as an entry held it before each root's was kept apart
-    /// ([`Self::revocations`]): read beside them, never written.
-    pub revocation: Option<String>,
+    /// ([`Self::revocations`]): read beside them, never written. Read only through
+    /// [`Self::revocation_by`], so what a host saw is never read past ([`Devices::seen`]).
+    revocation: Option<String>,
     /// The revocations roots signed for it, postcard in hex, each under its root's key in hex
     /// ([`Devices::revoke_device`]), the earliest each root signed: it stays listed, marked, and
     /// every device of the person's refuses it. No root's entry displaces another's, and a reader
     /// counts only the person's own root's ([`Devices::revocations`]).
-    pub revocations: std::collections::BTreeMap<String, String>,
+    revocations: std::collections::BTreeMap<String, String>,
     /// Each fact under its name, postcard in hex.
     pub facts: std::collections::BTreeMap<String, String>,
     /// How the person's session on it stands, as it said last ([`Devices::say_session`]).
@@ -675,6 +676,20 @@ impl Device {
                     && hex::encode(entry.revoked_device_public_key) == key
             })
             .min_by_key(|entry| entry.revoked_at_ns)
+    }
+
+    /// Hold `entry` beside what the entry holds, unless its root's held one is as early.
+    fn seen(&mut self, entry: &RevocationEntry) {
+        let key = hex::encode(entry.revoked_device_public_key);
+        if self
+            .revocation_by(&entry.user_public_key, &key)
+            .is_some_and(|held| held.revoked_at_ns <= entry.revoked_at_ns)
+        {
+            return;
+        }
+        let held = postcard::to_allocvec(entry).expect("a revocation entry encodes");
+        self.revocations
+            .insert(hex::encode(entry.user_public_key), hex::encode(held));
     }
 
     /// The revocations the entry holds that decode and whose root's signature holds, whichever
@@ -979,6 +994,49 @@ impl Devices {
             .retain(|id, kept| *id != key && kept.until_ns > starting_at);
         self.unlocks.push(key, answer);
         Ok(())
+    }
+
+    /// The record with each revocation in `seen` held beside what its key's entry holds: what a
+    /// host saw once stays read, though a raw write took it out of the record since. Every read
+    /// of the record this host makes goes through here ([`super::read_on`],
+    /// [`crate::workspaces::FollowedRecord::state`]). An entry of a key the record does not keep
+    /// is held nowhere: the host's own list refuses that key at every gate.
+    #[must_use]
+    pub fn seen<'a>(mut self, seen: impl IntoIterator<Item = &'a RevocationEntry>) -> Self {
+        for entry in seen {
+            let id = Id::from_raw(hex::encode(entry.revoked_device_public_key));
+            if let Some(device) = self.devices.get_mut(&id) {
+                device.seen(entry);
+            }
+        }
+        self
+    }
+
+    /// Write the revocations each entry holds into `value`, the record as its read answers it in
+    /// JSON (each entry under its key, its fields beside its place or under `v`): what a read of
+    /// the record outside this crate shows holds what this host saw revoked ([`Self::seen`]).
+    pub(crate) fn held_into(&self, value: &mut serde_json::Value) {
+        let Some(entries) = value
+            .get_mut("devices")
+            .and_then(serde_json::Value::as_object_mut)
+        else {
+            return;
+        };
+        for (id, device) in self.devices.iter() {
+            let Some(entry) = entries.get_mut(id.as_str()) else {
+                continue;
+            };
+            let fields = if entry.get("v").is_some_and(serde_json::Value::is_object) {
+                &mut entry["v"]
+            } else {
+                entry
+            };
+            let Some(fields) = fields.as_object_mut() else {
+                continue;
+            };
+            fields.insert("revocations".into(), serde_json::json!(device.revocations));
+            fields.insert("raised".into(), serde_json::json!(device.raised));
+        }
     }
 
     /// The revocations of `person`'s keys the record holds, each verified against their root and

@@ -181,7 +181,7 @@ impl Workspaces {
     /// refuses each key it refused before. Only a root the server serves gets
     /// here ([`Self::take_revocations`]), so what the log holds grows with the
     /// revocations of the people it serves and nothing else.
-    fn record(&self, entries: &[RevocationEntry]) -> Result<(), String> {
+    pub(super) fn record(&self, entries: &[RevocationEntry]) -> Result<(), String> {
         let host = &self.inner.host;
         let log_root = host.access.revocation_log_root();
         let live = self.revocations();

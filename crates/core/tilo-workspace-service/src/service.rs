@@ -243,7 +243,14 @@ impl ServiceSessions {
         crate::surfaces::keep_in(&cfg.state_root.join("surfaces"));
         let workspaces = empty_registry();
         let metrics = Arc::new(Metrics::default());
-        let revocations = Arc::new(std::sync::RwLock::new(identity.revocations.clone()));
+        // What this host kept revoked in an earlier part, on every device and not only on a
+        // server: a revocation it read once counts after a restart too, though a raw write took
+        // it out of the record since. A server's start read the log already to refuse its own
+        // revoked key, and reading it again changes nothing.
+        let revocations = Arc::new(std::sync::RwLock::new(kept_beside(
+            identity.revocations.clone(),
+            &cfg.revocation_log_root,
+        )?));
         let live = LiveIdentity {
             user_public_key: identity.user_public_key,
             cert: identity.device_cert.clone(),
@@ -1426,6 +1433,24 @@ impl tilo_peer_state::owner::session::OwnHost for WorkspaceService {
     fn direct(&self, workspace: WorkspaceId) -> Option<tilo_peer_state::direct::DirectSync> {
         self.workspaces().direct().link(workspace)
     }
+}
+
+/// `revocations` with every revocation the log under `root` kept beside them.
+///
+/// # Errors
+/// The log does not read, or an entry it holds does not verify.
+fn kept_beside(
+    mut revocations: RevocationList,
+    root: &std::path::Path,
+) -> Result<RevocationList, ServiceError> {
+    let kept = crate::workspace_files::load_revocations(root)
+        .map_err(|error| ServiceError::Identity(format!("the kept revocations: {error}")))?;
+    for entry in kept {
+        revocations
+            .insert(entry)
+            .map_err(|error| ServiceError::Identity(format!("a kept revocation: {error}")))?;
+    }
+    Ok(revocations)
 }
 
 #[cfg(test)]

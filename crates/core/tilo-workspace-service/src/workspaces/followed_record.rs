@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use tilo_lock::RwLockRecover as _;
 use tilo_resource::{Replica, Resource};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
@@ -22,6 +23,8 @@ pub type Saved = Option<Arc<[u8]>>;
 pub struct FollowedRecord {
     workspace: Arc<str>,
     saved: watch::Receiver<Saved>,
+    /// What this host saw revoked, read into the record at each read ([`Self::state`]).
+    revocations: Arc<std::sync::RwLock<tilo_user_identity::RevocationList>>,
 }
 
 impl FollowedRecord {
@@ -32,6 +35,8 @@ impl FollowedRecord {
     }
 
     /// The record's state as a resource `R`: its genesis state while this device holds none of it.
+    /// The person's devices record reads with every revocation this host saw held in it, as
+    /// [`person_workspace::read_on`] reads it.
     ///
     /// # Errors
     /// What this device holds is not a resource `R`.
@@ -40,7 +45,11 @@ impl FollowedRecord {
             Some(bytes) => Replica::<R>::load(&bytes).map_err(|error| error.to_string())?,
             None => Replica::<R>::from_doc(person_workspace::genesis::<R>(&self.workspace)?),
         };
-        replica.state().map_err(|error| error.to_string())
+        let state = replica.state().map_err(|error| error.to_string())?;
+        Ok(person_workspace::seen::<R>(
+            state,
+            &self.revocations.read_recover(),
+        ))
     }
 
     /// The record's bytes, moving each time they change.
@@ -112,6 +121,7 @@ impl Workspaces {
         FollowedRecord {
             workspace: Arc::from(workspace),
             saved,
+            revocations: Arc::clone(&self.inner.host.revocations),
         }
     }
 }

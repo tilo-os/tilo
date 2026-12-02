@@ -427,3 +427,69 @@ async fn a_record_its_app_answers_lists_and_answers_its_read_alone() {
     );
     server.shutdown().await;
 }
+
+/// The person's list of devices, as `tilo device ls` reads it through the record's read, shows a
+/// device revoked once this host read its revocation, though a raw write took the revocation out
+/// of the record since: the read holds what the host saw, as every read of the record does.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_a_person_reads_keeps_a_revocation_a_raw_write_took_out() {
+    use crate::workspaces::person_workspace::{
+        self,
+        devices::{DEVICES, Devices},
+    };
+    use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces();
+    super::register(workspaces);
+    let own = person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .unwrap();
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let person = cert.user_public_key;
+    let (_, laptop) = crate::workspaces::fixtures::device_cert(
+        &root,
+        "Laptop",
+        tilo_user_identity::DeviceCapabilities::member(),
+    );
+    person_workspace::devices::keep(workspaces, &laptop)
+        .await
+        .unwrap();
+    let mut entry = RevocationEntry {
+        user_public_key: person,
+        revoked_device_public_key: laptop.device_public_key,
+        revoked_at_ns: laptop.issued_at_ns + 1,
+        reason: RevocationReason::Stolen,
+        signature: [0; 64],
+    };
+    sign_revocation_entry(&mut entry, &root).unwrap();
+    person_workspace::devices::revoke(workspaces, &person, &entry)
+        .await
+        .unwrap();
+    workspaces.refresh_blocked().await;
+    let kind = <Devices as tilo_resource::Resource>::KIND;
+    workspaces
+        .author_record_kept(
+            &own,
+            (DEVICES.0, kind, DEVICES.1),
+            crate::workspaces::fixtures::strip_revocations,
+        )
+        .await
+        .unwrap();
+    let caller = Caller::authenticated(person, cert.device_public_key).in_workspace(own);
+    let ReceiptStatus::Completed { output } =
+        status(workspaces, &caller, read_of(DEVICES.0, "tilo.devices")).await
+    else {
+        panic!("the person reads their devices");
+    };
+    let record = output.value.expect("the read answers the record");
+    let (_, revocation) = tilo_server_protocol::devices::kept(
+        &record,
+        &hex::encode(laptop.device_public_key),
+        &person,
+    )
+    .expect("the laptop is listed");
+    assert_eq!(revocation, Some(entry), "the list shows the laptop revoked");
+    server.shutdown().await;
+}

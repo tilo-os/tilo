@@ -70,15 +70,9 @@ impl Workspaces {
         let person = entry.user_public_key;
         let key = hex::encode(entry.revoked_device_public_key);
         let devices = self.devices_of(&person).await;
-        let kept = devices
-            .devices
-            .get(&tilo_resource::Id::from_raw(key))
-            .is_some();
-        let marked = devices
-            .revocations(&person)
-            .iter()
-            .any(|held| held.revoked_device_public_key == entry.revoked_device_public_key);
-        if !kept || marked {
+        // Whether the record holds the entry already is the write's to say: a read of the record
+        // holds what this host saw revoked, which a raw write may have taken out of it since.
+        if !devices.devices.contains(&tilo_resource::Id::from_raw(key)) {
             return;
         }
         if let Err(error) = devices::revoke(self, &person, entry).await {

@@ -233,7 +233,29 @@ impl Declared {
             app: self.app.to_owned(),
             record: self.id.clone(),
         };
-        tilo_actions::remote::record_value(workspaces.resource_reads(), caller, address).await
+        let workspace = address.workspace.clone();
+        let mut value =
+            tilo_actions::remote::record_value(workspaces.resource_reads(), caller, address)
+                .await?;
+        // The person's devices read as every read of them in the daemon does: with what this
+        // host saw revoked held in them, so a list a person reads (`tilo device ls`) shows a
+        // revoked device revoked though a raw write took its revocation out of the record.
+        if (self.app, self.id.as_str()) == crate::workspaces::person_workspace::devices::DEVICES {
+            use crate::workspaces::person_workspace::{self, devices};
+            match person_workspace::read_on::<devices::Devices>(
+                workspaces,
+                &workspace,
+                devices::DEVICES,
+            )
+            .await
+            {
+                Ok(record) => record.held_into(&mut value),
+                Err(error) => {
+                    tracing::warn!(%error, "the devices record read without what this host saw revoked");
+                }
+            }
+        }
+        Ok(value)
     }
 }
 

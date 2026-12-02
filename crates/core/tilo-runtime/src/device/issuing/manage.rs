@@ -113,15 +113,9 @@ impl TicketServer {
         {
             person_workspace::devices::keep(&workspaces, known).await?;
         }
-        if workspaces
-            .devices_of(&person)
-            .await
-            .revocations(&person)
-            .iter()
-            .all(|held| held.revoked_device_public_key != device)
-        {
-            person_workspace::devices::revoke(&workspaces, &person, &entry).await?;
-        }
+        // Written whatever a read of the record says: a read holds what this host saw revoked,
+        // and the record keeps an entry it holds already as it is.
+        person_workspace::devices::revoke(&workspaces, &person, &entry).await?;
         workspaces.refresh_blocked().await;
         Ok(json!({
             "device": key,

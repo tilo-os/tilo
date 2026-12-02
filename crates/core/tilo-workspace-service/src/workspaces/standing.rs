@@ -244,16 +244,18 @@ impl HostElsewhere {
     }
 }
 
-/// `part` of the workspace `peer` holds, read for the device `device` and encoded as the shell
-/// reads it ([`runtime_collab::wire::shell::Part`]).
+/// `part` of the workspace `peer` holds, read for `person`'s device `device` and encoded as the
+/// shell reads it ([`runtime_collab::wire::shell::Part`]). The person's devices read with every
+/// revocation in `seen`, what this host saw revoked, held in them
+/// ([`crate::workspaces::person_workspace::devices::Devices::seen`]).
 ///
 /// # Errors
 /// The part does not encode.
 pub fn part(
     peer: &StatePeer,
-    person: [u8; 32],
-    device: [u8; 32],
+    (person, device): ([u8; 32], [u8; 32]),
     part: runtime_collab::wire::shell::Part,
+    seen: &tilo_user_identity::RevocationList,
 ) -> Result<Vec<u8>, serde_json::Error> {
     use runtime_collab::wire::shell::{CallGateReading, Part};
     let now = tilo_clock::wall();
@@ -284,7 +286,8 @@ pub fn part(
                 .document(DEVICES.0, DEVICES.1)
                 .and_then(|bytes| tilo_resource::Replica::<Devices>::load(&bytes).ok())
                 .and_then(|replica| replica.state().ok())
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .seen(seen.iter());
             let devices: Vec<DeviceChoiceReading> = devices
                 .listed(&person)
                 .into_iter()
