@@ -192,12 +192,36 @@ tilo_test_env::scenario! {
     }
 }
 
+/// Every resource the session offers, nested ones included, by id.
+fn offered_ids(session: &Session) -> Vec<String> {
+    fn walk(resource: &tilo_actions::ResourceSpec, ids: &mut Vec<String>) {
+        ids.push(resource.id.0.clone());
+        for child in &resource.children {
+            walk(child, ids);
+        }
+    }
+    let mut ids = Vec::new();
+    for resource in session.resources() {
+        walk(&resource, &mut ids);
+    }
+    ids.sort();
+    ids
+}
+
 #[test]
 fn a_display_turned_off_takes_its_part_and_brings_it_back() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session(&[(0, 0), (WIDTH, 0)]);
     until(&mut session, |session| session.shell_parts().len() == 2);
-    let offered = session.resources().len();
+    // What the session offers once it settled: the shell's copy of the layout comes in after its
+    // parts do.
+    until_at_rest(&mut session);
+    let offered = offered_ids(&session);
+    let gone = "desktop:display:1";
+    assert!(
+        offered.iter().any(|id| id == gone),
+        "the second display offers its actions: {offered:?}"
+    );
     session
         .compositor()
         .configure_outputs(&[OutputChange::disable("HEADLESS-2")])
@@ -208,16 +232,24 @@ fn a_display_turned_off_takes_its_part_and_brings_it_back() {
         "the display left on keeps its part"
     );
     assert!(
-        session.resources().len() < offered,
-        "the gone display's part offers nothing on the action API"
+        !offered_ids(&session).iter().any(|id| id == gone),
+        "the gone display offers nothing on the action API"
+    );
+    assert!(
+        matches!(
+            session.invoke(gone, "focus-display", &Map::new()),
+            Err(tilo_actions::ApiError::Unknown(_))
+        ),
+        "a call on the gone display's action fails as one nothing publishes"
     );
     session
         .compositor()
         .configure_outputs(&[OutputChange::enable("HEADLESS-2")])
         .unwrap();
     until(&mut session, |session| session.shell_parts().len() == 2);
+    until_at_rest(&mut session);
     assert_eq!(
-        session.resources().len(),
+        offered_ids(&session),
         offered,
         "the display back has its own part again, not another one beside it"
     );
