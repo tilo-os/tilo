@@ -1389,9 +1389,11 @@ d-hqfrtlx4 = Baum abgleichen
 d-hqfrtlx4-path = Pfad
 
 d-k5gtxiqp = Einträge halten
-    .doc = Macht die Einträge, die die Auflistung veröffentlicht, zu denen, die `wanted` nennt. Dieselben Orte in derselben Reihenfolge ändern nur die Felder, die sich bewegt haben; eine andere Menge oder Reihenfolge wird ganz eingesetzt, sodass ein Ordnerlesen nur schreibt, was sich auf der Platte geändert hat.
+    .doc = Macht die Einträge, die die Auflistung veröffentlicht, zu denen, die `source` nennt: den Ordner, den sie auf diesem Gerät auflistet (`disk`), den Papierkorb dieses Geräts (`trash`), die eigene Lesung des Arbeitsbereichsbaums (`workspace`) oder die Einträge, die sie in der Reihenfolge hält, in der das Fenster sie jetzt sortiert (`arrange`). Was sie hält, wird aus den kleinen Namen hier gelesen und nie als Argument mitgeführt: eine Änderung hält die Argumente ihrer Aktion fest, sodass eine Aktion, der zehntausend Einträge übergeben würden, sie in jede Änderung schriebe, die sie am Ordner macht. Dieselben Orte in derselben Reihenfolge ändern nur die Felder, die sich bewegt haben; eine andere Menge oder Reihenfolge wird ganz eingesetzt, sodass ein Ordnerlesen nur schreibt, was sich auf der Platte geändert hat.
 
-d-k5gtxiqp-wanted = Gewünscht
+d-k5gtxiqp-files = Dateien
+
+d-k5gtxiqp-source = Quelle
 
 d-syhhc34b = Eintrag senden
     .doc = Sendet den Eintrag `path` an das Gerät `target` in der Nähe, das die Kennung des Geräts, sein Name, wie die Person ihn liest, oder nichts für das eine in der Nähe ist. Es ist ein Angebot über Nearby Send: die Person am anderen Ende wählt, wo es landet, sodass nichts ungefragt ankommt.

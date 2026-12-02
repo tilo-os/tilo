@@ -348,12 +348,73 @@ impl Checker<'_> {
     }
 
     /// `xs.at(i)`: the item at the place `i` counts from the start, the place `index_of` answers for it, and
-    /// none where the list ends before that place. It is the first `i + 1` items' last, asked only where the
-    /// list is that long.
+    /// none where the list ends before that place.
+    ///
+    /// A list holds its items by place: one read costs that item, however far down it stands. A collection
+    /// is read as a listing and is not indexed by place, so its read stays the first `i + 1` items' last,
+    /// asked only where the list is that long.
     pub(super) fn item_at(&mut self, list: Ex, elem: &Ty, place: &ast::Arg) -> Ex {
         let list_ty = list.ty.clone();
         let held = self.fresh(list_ty.clone());
         let at = self.fresh(Ty::Int);
+        let out = Ty::Option(Box::new(elem.clone()));
+        let place = self.expr_as(&place.value, &Ty::Int);
+        if matches!(&list_ty, Ty::List(_)) {
+            let (get, get_conv) =
+                crate::checker::load_op(elem, Imp::ListGetI, Imp::ListGetF, Imp::ListGetH);
+            let raw = Ex::host(
+                get,
+                vec![Ex::local(held, list_ty.clone()), Ex::local(at, Ty::Int)],
+                if get_conv.is_some() {
+                    Ty::Int
+                } else {
+                    elem.clone()
+                },
+            );
+            let fetched = crate::checker::conv(get_conv, raw, elem.clone());
+            let some = Self::some(fetched, &out);
+            let none = Ex::host(Imp::NoneV, Vec::new(), out.clone());
+            let at_held = Ex::local(at, Ty::Int);
+            let counted = Ex::new(
+                Ek::Bin(
+                    ir::BinOp::Ge,
+                    Box::new(at_held.clone()),
+                    Box::new(Ex::int(0)),
+                ),
+                Ty::Bool,
+            );
+            let below = Ex::new(
+                Ek::Bin(
+                    ir::BinOp::Lt,
+                    Box::new(at_held),
+                    Box::new(Ex::host(
+                        Imp::ListLen,
+                        vec![Ex::local(held, list_ty)],
+                        Ty::Int,
+                    )),
+                ),
+                Ty::Bool,
+            );
+            let within = Ex::new(
+                Ek::If(
+                    Box::new(counted),
+                    Box::new(below),
+                    Box::new(Ex::new(Ek::Bool(false), Ty::Bool)),
+                ),
+                Ty::Bool,
+            );
+            let value = Ex::new(
+                Ek::If(Box::new(within), Box::new(some), Box::new(none)),
+                out.clone(),
+            );
+            return Ex::new(
+                Ek::Seq(
+                    vec![Stmt::Set(held, list), Stmt::Set(at, place)],
+                    Box::new(value),
+                ),
+                out,
+            );
+        }
         let up_to = Ex::new(
             Ek::Bin(
                 ir::BinOp::Add,
@@ -364,7 +425,6 @@ impl Checker<'_> {
         );
         let items_ty = Ty::List(Box::new(elem.clone()));
         let taken = self.fresh(items_ty.clone());
-        let out = Ty::Option(Box::new(elem.clone()));
         let found = self.fresh(out.clone());
         let enough = Ex::new(
             Ek::Bin(
@@ -378,7 +438,6 @@ impl Checker<'_> {
             ),
             Ty::Bool,
         );
-        let place = self.expr_as(&place.value, &Ty::Int);
         let stmts = vec![
             Stmt::Set(held, list),
             Stmt::Set(at, place),

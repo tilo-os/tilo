@@ -497,60 +497,10 @@ action read_listing(f: Files, place: Text = "") uses files, time {
         }
     }
     if path == "trash" {
-        match File.trash_entries() {
-            .ok(items) => {
-                hold_entries(
-                    listing,
-                    items.map(
-                        t -> Entry(
-                            name: t.name,
-                            path: t.path,
-                            folder: false,
-                            size: 0,
-                            modified: t.deleted,
-                            original: t.original,
-                        ),
-                    ),
-                )
-                listing.error = ""
-                listing.read = true
-            }
-            .err(why) => {
-                listing.error = why
-            }
-        }
+        hold_entries(listing, f, "trash")
         return
     }
-    match File.list(path) {
-        .ok(found) => {
-            // The folder is arranged as it is read, once, so a draw of the window reads the
-            // order it shows instead of ordering ten thousand entries again for every frame.
-            hold_entries(
-                listing,
-                ordered_entries(
-                    found
-                        .map(
-                            e -> Entry(
-                                name: e.name,
-                                path: e.path,
-                                folder: e.folder,
-                                size: e.size,
-                                modified: e.modified,
-                                hidden: e.hidden,
-                            ),
-                        )
-                        .filter(e -> not e.hidden or s.hidden),
-                    s.sort,
-                    s.ascending,
-                ),
-            )
-            listing.error = ""
-            listing.read = true
-        }
-        .err(why) => {
-            listing.error = why
-        }
-    }
+    hold_entries(listing, f, "disk")
 }
 
 /// Runs when a watched folder changes: reads the folder shown again.
@@ -565,19 +515,82 @@ action changed(f: Files) uses files, time {
 agents action sync_tree(f: Files, path: Text) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     let listing = s.listings.find(l -> l.path == path) ?? s.listings.insert(Listing(path: path))
-    hold_entries(listing, workspace_entries(path))
+    hold_entries(listing, f, "workspace")
 }
 
-/// Makes the entries the listing publishes the ones `wanted` names. The same places in the same
-/// order change only the fields that moved; a different set or order is put in place whole, so a
-/// folder read writes what changed on the disk and nothing else.
-agents action hold_entries(l: Listing, wanted: List<Entry>) uses time {
+/// Makes the entries the listing publishes the ones `source` names: the folder it lists on this
+/// device (`disk`), this device's trash (`trash`), the workspace's own reading of it
+/// (`workspace`), or the entries it holds in the order the window now sorts them (`arrange`).
+///
+/// What it holds is read from the small names here, never carried as an argument: a change
+/// records its action's arguments, so an action handed ten thousand entries would write them
+/// into every change it makes of the folder.
+///
+/// The same places in the same order change only the fields that moved; a different set or
+/// order is put in place whole, so a folder read writes what changed on the disk and nothing
+/// else.
+agents action hold_entries(l: Listing, files: Files, source: Text) uses files, time {
+    let s = files.sessions.first() ?? files.sessions.insert(Session())
+    let wanted: List<Entry> = if source == "arrange" {
+        ordered_entries(l.entries.map(e -> e), s.sort, s.ascending)
+    } else if source == "workspace" {
+        workspace_entries(l.path)
+    } else if source == "trash" {
+        match File.trash_entries() {
+            .ok(items) => items.map(
+                t -> Entry(
+                    name: t.name,
+                    path: t.path,
+                    folder: false,
+                    size: 0,
+                    modified: t.deleted,
+                    original: t.original,
+                ),
+            ),
+            .err(why) => {
+                l.error = why
+                return
+            }
+        }
+    } else {
+        match File.list(l.path) {
+            // The folder is arranged as it is read, once, so a draw of the window reads the
+            // order it shows instead of ordering ten thousand entries again for every frame.
+            .ok(found) => ordered_entries(
+                found
+                    .map(
+                        e -> Entry(
+                            name: e.name,
+                            path: e.path,
+                            folder: e.folder,
+                            size: e.size,
+                            modified: e.modified,
+                            hidden: e.hidden,
+                        ),
+                    )
+                    .filter(e -> not e.hidden or s.hidden),
+                s.sort,
+                s.ascending,
+            ),
+            .err(why) => {
+                l.error = why
+                return
+            }
+        }
+    }
+    if source == "disk" or source == "trash" {
+        l.error = ""
+        l.read = true
+    }
     // A folder's reading names times to the millisecond; a record keeps the second it fell in,
     // so a time the device wrote is stored as every other time is.
     let times = wanted.map(w -> Time.parse(w.modified.iso(), near: now) ?? now)
-    if l.entries.map(e -> e.path) == wanted.map(e -> e.path) {
+    // What it holds is read once and the fields compared from it: reading the collection again
+    // for each entry would read the whole folder once per entry.
+    let held_entries = l.entries.map(e -> e)
+    if held_entries.map(e -> e.path) == wanted.map(e -> e.path) {
         for i in wanted.map((w, i) -> i) {
-            if let held = l.entries.at(i) {
+            if let held = held_entries.at(i) {
                 if let w = wanted.at(i) {
                     let modified = times.at(i) ?? now
                     if held.name != w.name {
@@ -603,7 +616,7 @@ agents action hold_entries(l: Listing, wanted: List<Entry>) uses time {
         }
         return
     }
-    for held in l.entries.map(e -> e) {
+    for held in held_entries {
         l.entries.remove(held)
     }
     for i in wanted.map((w, i) -> i) {
@@ -1520,9 +1533,7 @@ action ascending(f: Files, first: Bool) {
 /// folder itself.
 action arrange(f: Files) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    if let l = place_listing(s) {
-        hold_entries(l, ordered_entries(l.entries.map(e -> e), s.sort, s.ascending))
-    }
+    if let l = place_listing(s) { hold_entries(l, f, "arrange") }
 }
 
 /// Draws the folder as a grid of cards, or as rows.
