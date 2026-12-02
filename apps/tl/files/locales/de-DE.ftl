@@ -1523,7 +1523,7 @@ d-a6oh75wk = Tatsächliche Größe
     .doc = Zeichnet die Einträge wieder in ihrer normalen Größe, welche Stufe sie auch hatten.
 
 d-lmfnex3w = Tastenkürzel
-    .doc = Öffnet die Tastaturübersicht des Systems: jede Taste, die der Desktop beantwortet, mit den Kürzeln, die die Einstellungen der Person ihnen geben.
+    .doc = Öffnet die Übersicht der Tastenkürzel des Systems: jede Taste, die der Desktop beantwortet, mit den Kürzeln, die die Einstellungen der Person ihnen geben.
 
 d-lhl5wu7d = Kopieren
     .doc = Kopiert die Einträge, die die Person gewählt hat: was ein Einfügen in einen anderen Ordner legt und dabei lässt, wo sie sind.
