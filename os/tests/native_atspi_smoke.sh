@@ -378,12 +378,22 @@ assert_password_role() {
 # put there first tells "nothing was copied" apart from an empty clipboard.
 clipboard_socket="tilo-privileged-$shell_pid"
 clipboard_seed() {
-  local why
-  why=$(WAYLAND_DISPLAY=$clipboard_socket wl-copy -- "$1" </dev/null 2>&1) || {
+  local why rc
+  why=$(mktemp) || return 1
+  # `wl-copy` leaves a child serving the selection, and that child keeps the
+  # parent's stderr open: a command substitution waits for the pipe, never for
+  # the parent, so it hung this step until the run's timeout. Read the parent's
+  # words from a file instead, and bound a compositor that never answers.
+  if timeout 30 env WAYLAND_DISPLAY="$clipboard_socket" wl-copy -- "$1" \
+      </dev/null >/dev/null 2>"$why"; then
+    rc=0
+  else
+    rc=$?
     printf 'the clipboard could not be seeded through %s: %s\n' \
-      "$clipboard_socket" "${why:-wl-copy exited without a word}" >&2
-    return 1
-  }
+      "$clipboard_socket" "$(cat "$why" 2>/dev/null || true)" >&2
+  fi
+  rm -f -- "$why"
+  return "$rc"
 }
 clipboard_read() {
   WAYLAND_DISPLAY=$clipboard_socket wl-paste "$@" --no-newline 2>/dev/null || true
