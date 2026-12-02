@@ -645,36 +645,28 @@ mod tests {
         device
     }
 
-    /// The person's own line runs as them: what it changes lands, and History credits it to the
-    /// person, never an agent.
+    /// The person's own line runs as them, in the run the daemon hands their programs: what it
+    /// changes lands on their layout, where the person sees it.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_line_runs_as_the_person_and_what_it_changes_is_theirs() {
         const WORKSPACE: &str = "3b6a8f2c-3d4e-4f5a-8b9c-0d1e2f3a4b5f";
-        let line =
-            "session.place_found(text: \"Displays\", view: .none, x: .some(40), y: .some(40))";
         let _settled = tilo_ui_base::motion::testing::settled();
         let state = tempfile::tempdir().expect("a state directory");
         let (_env, _identity_root, person_id) = listed_workspace(state.path(), WORKSPACE);
         let app_wire = tempfile::tempdir().expect("a directory to serve the broker in");
         let mut session = line_session(state.path(), app_wire.path(), &person_id, WORKSPACE);
-        let person = Caller::local_person(person_id.clone()).in_workspace(WORKSPACE);
+        let person = Caller::local_person(person_id).in_workspace(WORKSPACE);
+        let rows = session.layout().borrow().reading().rows.len();
 
-        // A shell whose layout was never stored opens its record with the first change to it:
-        // the layout as it was opened is no step of anyone's, as a layout opened from the store's
-        // is none (`crates/desktop/session-core/src/layout/document.rs`, `acted`).
-        let opening = ended_line(&mut session, &person, &run_line(line))
-            .expect("the line runs as the person");
-        assert_eq!(opening["failed"], serde_json::json!(false), "{opening}");
-        assert!(
-            !session.layout().borrow_mut().undo(&person_id),
-            "the layout as it was opened is no step of the person's: {opening}"
-        );
-
-        // The line's next change is a step of the layout's, and the step is the person's: their
-        // own invocation, through their own api, so History credits them and they take it back.
-        let answer = ended_line(&mut session, &person, &run_line(line))
-            .expect("the line runs as the person");
+        // The daemon runs the person's line in the run it hands their programs, which admits it
+        // as them: its call reaches the session, and what it asks for lands on their layout.
+        let answer = ended_line(
+            &mut session,
+            &person,
+            &run_line("session.new_strip(name: \"Mine\")"),
+        )
+        .expect("the line runs as the person");
         assert_eq!(answer["failed"], serde_json::json!(false), "{answer}");
         assert_eq!(
             answer["answer"]["changed"],
@@ -682,13 +674,35 @@ mod tests {
             "the line changed the layout: {answer}"
         );
         assert_eq!(
-            answer["answer"]["history"][0]["resource"],
-            serde_json::json!("shell:layout"),
-            "the change it recorded is the layout's: {answer}"
+            (
+                &answer["answer"]["steps"][0]["app"],
+                &answer["answer"]["steps"][0]["action"]
+            ),
+            (
+                &serde_json::json!("so.tilo.session"),
+                &serde_json::json!("new-strip")
+            ),
+            "the line's one step is the session's new-strip: {answer}"
+        );
+        // The strip the line made is a row of the person's layout: what the shell draws for them,
+        // a pass or more after the line ended.
+        let deadline = tilo_test_env::hang_deadline();
+        while session.layout().borrow().reading().rows.len() == rows {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the line's strip stands on the person's layout: {answer}"
+            );
+            session.frame();
+        }
+        let reading = session.layout().borrow().reading();
+        assert_eq!(
+            reading.rows.len(),
+            rows + 1,
+            "the line made one strip: {answer}"
         );
         assert!(
-            session.layout().borrow_mut().undo(&person_id),
-            "the person takes back what the line did: {answer}"
+            reading.rows.iter().any(|row| row.name == "Mine"),
+            "the strip stands by the name the line gave it: {answer}"
         );
     }
 
@@ -758,7 +772,9 @@ mod tests {
         }
     }
 
-    /// A line the person stops while it runs makes no change and reads cancelled.
+    /// A line the person stops while it runs makes no change and reads cancelled. The line asks
+    /// them for a grant, and waits on their yes while it runs: stopping it is stopping a call
+    /// that has not run, never one that ended already.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_line_the_person_stops_ends_cancelled_and_makes_no_change() {
@@ -769,11 +785,18 @@ mod tests {
         let app_wire = tempfile::tempdir().expect("a directory to serve the broker in");
         let mut device = line_session(state.path(), app_wire.path(), &person_id, WORKSPACE);
         let person = Caller::local_person(person_id).in_workspace(WORKSPACE);
-        let strips = device.layout().borrow().reading().strips.len();
+        let rows = device.layout().borrow().reading().rows.len();
         let dispatch = device.dispatch();
-        let request = run_line("session.new_strip(name: \"Never\")");
+        // A grant that lets an app drive a device is the person's to give: the line's call waits
+        // in its asked record until then, so the line is still running whatever the pass did.
+        let request = run_line(&format!(
+            "use tilo.workspace as workspace\n\
+             workspace.access.set_drive(workspace: \"{WORKSPACE}\", app: \"so.tilo.session\", \
+             device: \"{}\", kinds: \"read\", allowed: true)",
+            "00".repeat(32),
+        ));
 
-        // The line's calls are the session's own, which run on its pass: it has made none yet.
+        // The line's call waits for the person's yes, which only they give: it runs on.
         answered(&mut device, || dispatch.invoke(&person, request.clone()))
             .expect("the daemon admits the person's line");
         answered(&mut device, || {
@@ -800,8 +823,8 @@ mod tests {
             "a stopped line reads cancelled: {ended:?}"
         );
         assert_eq!(
-            device.layout().borrow().reading().strips.len(),
-            strips,
+            device.layout().borrow().reading().rows.len(),
+            rows,
             "the stopped line made no change"
         );
     }
