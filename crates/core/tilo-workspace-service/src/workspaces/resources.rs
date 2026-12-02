@@ -3662,13 +3662,27 @@ impl tilo_broker_core::services::ResourceServices for Workspaces {
                     waiting: true,
                 });
             }
+            // A read runs where the service's reads end with it: counted, and cancelled as it
+            // stops, so it is answered rather than dropped with their runtime.
+            let reads = if writes {
+                None
+            } else {
+                workspaces.reads_threads()
+            };
             let work = async move { Box::pin(workspaces.resource_command(decided)).await };
-            match runtime {
-                Some(runtime) => runtime
-                    .spawn(work)
-                    .await
-                    .map_err(|_| "the workspace service stopped before it answered".to_owned())?,
-                None => work.await,
+            match reads {
+                Some(reads) => match reads.spawn_read(work) {
+                    Ok(spawned) => spawned.await.map_err(|_| {
+                        "the workspace service stopped before it answered".to_owned()
+                    })?,
+                    Err(work) => work.await,
+                },
+                None => match runtime {
+                    Some(runtime) => runtime.spawn(work).await.map_err(|_| {
+                        "the workspace service stopped before it answered".to_owned()
+                    })?,
+                    None => work.await,
+                },
             }
         })
     }

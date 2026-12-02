@@ -163,7 +163,7 @@ pub fn waits_for_no_store() {
     WAITS_FOR_NO_STORE.set(true);
 }
 #[cfg(not(target_arch = "wasm32"))]
-use reads_threads::ReadsThreads;
+use reads_threads::{CarriedRead, Reads, ReadsThreads};
 // The workspace's one vault, Passwords' document, as this device holds it.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod vault;
@@ -3463,11 +3463,10 @@ impl Workspaces {
         None
     }
 
-    /// The runtime the reads of a store that take its lock are carried on ([`ReadsThreads`]),
-    /// started with the first; `None` where none could start, and the caller reads itself.
+    /// The reads the store's locked reads are carried on ([`ReadsThreads`]), started with the
+    /// first; `None` where none could start, and the caller reads itself.
     #[cfg(not(target_arch = "wasm32"))]
-    #[must_use]
-    pub fn reads_runtime(&self) -> Option<tokio::runtime::Handle> {
+    fn reads_threads(&self) -> Option<Reads> {
         self.inner
             .reads
             .get_or_init(|| {
@@ -3478,24 +3477,36 @@ impl Workspaces {
                     .ok()
             })
             .as_ref()
-            .map(ReadsThreads::runtime)
+            .map(ReadsThreads::reads)
+    }
+
+    /// The runtime the reads of a store that take its lock are carried on ([`ReadsThreads`]),
+    /// started with the first; `None` where none could start, and the caller reads itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn reads_runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.reads_threads().map(|reads| reads.runtime())
     }
 
     /// `read`, a read of a store that takes its lock, made on the reads threads
     /// ([`Self::reads_runtime`]) and answered here. A write holds the store's lock while it
     /// commits, and the thread that asks may be one every app's commands wait on: the read waits
-    /// for the write there, never here. Where no reads thread runs, it is read here.
+    /// for the write there, never here. Where no reads thread runs, or theirs is ending, it is
+    /// read here.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) async fn carry_read<T: Send + 'static>(
         &self,
         read: impl FnOnce() -> T + Send + 'static,
     ) -> T {
-        let Some(runtime) = self.reads_runtime() else {
+        let Some(threads) = self.reads_threads() else {
             return read();
         };
-        match runtime.spawn_blocking(read).await {
-            Ok(answer) => answer,
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        match threads.carry(read) {
+            CarriedRead::Here(answer) => answer,
+            CarriedRead::Spawned(spawned) => match spawned.await {
+                Ok(answer) => answer,
+                Err(error) => std::panic::resume_unwind(error.into_panic()),
+            },
         }
     }
 
