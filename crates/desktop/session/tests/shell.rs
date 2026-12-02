@@ -1457,10 +1457,9 @@ fn alt_tab_walks_the_windows_and_commits_to_the_one_it_reached() {
     });
     let held = keep(&mut session, "shell-switcher");
     // The switcher names every window it walks, each with the app it shows, and the keys stand
-    // under them rather than over their titles.
+    // under the cards rather than over their titles.
     let labels = session.accessible_labels();
     let walked = crate::common::windows(&session);
-    let mut titles = Vec::new();
     for window in &walked {
         // The window's name as a person reads it: its own title, or its app's name where the
         // title is only a spelling of it (the id a launch announces). The switcher names each
@@ -1475,16 +1474,22 @@ fn alt_tab_walks_the_windows_and_commits_to_the_one_it_reached() {
             .filter(|l| l.as_str() == name.as_str())
             .count();
         assert!(named > 0, "the switcher names {name:?}: {labels:?}");
-        let bounds = session
-            .shell_control(&name)
-            .unwrap_or_else(|| panic!("{name:?} stands in the switcher"));
-        titles.push(bounds);
     }
-    for title in &titles {
+    // The cards are read from the switcher's drawn tree by the title each draws: a lookup by
+    // name also finds the dock's running tile, which answers a press and so stands first by a
+    // window named as its app is.
+    let nodes = crate::common::switcher::laid_out(&session);
+    let mut cards = Vec::new();
+    for window in &walked {
+        let card = crate::common::switcher::drawn_card(&session, &nodes, &window.title)
+            .unwrap_or_else(|| panic!("the switcher draws a card for {:?}", window.title));
+        cards.push(card);
+    }
+    for card in &cards {
         assert!(
-            keys.1 >= title.1 + title.3,
-            "the keys under the windows stand below every title, not over it: keys {keys:?} \
-             titles {titles:?}"
+            keys.1 >= card.y1,
+            "the keys under the windows stand below every card, not over its title: keys {keys:?} \
+             cards {cards:?}"
         );
     }
     // Holding Alt shows the switcher: the screen is not the shell's own.

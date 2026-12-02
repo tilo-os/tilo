@@ -217,8 +217,10 @@ pub(crate) fn laid_out(session: &Session) -> Vec<Node> {
 }
 
 /// Where the shell draws the switcher's card titled `title` : the smallest control it lays out
-/// around the title's own words, as each card carries its window's name over its picture.
-fn drawn_card(session: &Session, nodes: &[Node], title: &str) -> Option<Rect> {
+/// around the title's own words, as each card carries its window's name over its picture. A name
+/// the dock's running tile carries too is no ambiguity: the tile is the name's own size, and only
+/// the card stands larger around it.
+pub(crate) fn drawn_card(session: &Session, nodes: &[Node], title: &str) -> Option<Rect> {
     let named = session.shell_controls(title);
     nodes
         .iter()
