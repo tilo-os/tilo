@@ -2077,22 +2077,26 @@ tilo_test_env::scenario! {
             "the chip shows nobody"
         );
 
-        // The picks fold into one step of the task's history with its making, the way one person's
-        // changes made in a row do: the step reads as its making, whatever was filled in with it,
-        // and each change says what it did where the step is opened. The page itself draws the
-        // assignee as a chip, with no label beside it.
+        // History folds changes by the act that made them: the making is the step that says
+        // what it made, and each pick is a step of its own saying what it changed. The page
+        // itself draws the assignee as a chip, with no label beside it.
         let shown = history_texts(&ada, &task);
         assert!(
             shown
                 .iter()
                 .any(|text| text == "You created Write the launch post"),
-            "the step reads as its making: {shown:?}"
+            "the making's step reads as what it made: {shown:?}"
         );
-        assert!(
-            !shown.join(" ").contains("You unassigned it")
-                && !shown.join(" ").contains("You created it"),
-            "the step's heading repeats none of its changes: {shown:?}"
-        );
+        for said in [
+            "You assigned it to you",
+            "You assigned it to ben",
+            "You unassigned it",
+        ] {
+            assert!(
+                shown.iter().any(|text| text.as_str() == said),
+                "each pick is a step of its own: {shown:?}"
+            );
+        }
         pick_the_assignee(&ada, &mut page, &key, &pick("ben"));
         let shown = texts(page.tree());
         assert!(
