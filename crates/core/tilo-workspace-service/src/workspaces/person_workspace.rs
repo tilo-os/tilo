@@ -576,7 +576,7 @@ async fn read_prepared<R: Resource>(
 /// the host saw held in it ([`devices::Devices::seen`]), so a revocation a raw write took out of
 /// the record since still counts; any other resource as it is. Every typed read of a record here
 /// goes through this.
-pub(crate) fn seen<R: Resource>(
+pub fn seen<R: Resource>(
     state: R::State,
     revocations: &tilo_user_identity::RevocationList,
 ) -> R::State {

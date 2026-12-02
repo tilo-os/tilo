@@ -820,6 +820,7 @@ impl Session {
             crate::owner_session::OwnerDevices::follow(
                 &daemon,
                 identity.device_cert,
+                view.as_ref(),
                 options.wake.handle(),
             )
         });

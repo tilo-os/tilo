@@ -16,6 +16,7 @@ use tilo_session_client::daemon_documents::DaemonShell;
 use tilo_session_client::followed_reading::{ASK_AGAIN, carried};
 use tilo_ui_base::permissions::TreePath;
 use tilo_ui_base::shown_actions::{ShownAction, ShownAsk, ShownVerdicts, decisions_revision};
+use tilo_user_identity::RevocationList;
 
 /// How long a change asked of the daemon is waited for: a linked daemon answers at once, and one
 /// that does not is not waited on forever.
@@ -39,6 +40,9 @@ struct Latest {
     readings: u64,
     revision: Option<String>,
     copy: Reading,
+    /// What the workspace revokes as this device's daemon sees it, held in what the resource reads
+    /// ([`FollowedResource::hold_revoked`]).
+    seen: RevocationList,
 }
 
 /// How writes sent without waiting went.
@@ -124,6 +128,8 @@ struct Core {
     /// A read asked for now ([`Core::refresh`]) is on its way: another is not asked until it
     /// answers.
     refreshing: Arc<std::sync::atomic::AtomicBool>,
+    /// The follow of what the workspace revokes, while one is held in the resource.
+    holding: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl<P: Resource> Drop for Shared<P> {
@@ -135,6 +141,9 @@ impl<P: Resource> Drop for Shared<P> {
 impl Drop for Core {
     fn drop(&mut self) {
         self.follow.abort();
+        if let Some(holding) = self.holding.get_mut().ok().and_then(Option::take) {
+            holding.abort();
+        }
     }
 }
 
@@ -175,6 +184,26 @@ impl Readings {
         (self.wake)();
     }
 
+    /// Hold `seen` in what the resource reads from now on, telling whoever follows it when that
+    /// moved what it reads.
+    fn hold(&self, seen: RevocationList) {
+        let moved = {
+            let mut latest = self.latest.lock_recover();
+            let same = latest.seen.iter().count() == seen.iter().count()
+                && seen
+                    .iter()
+                    .all(|entry| latest.seen.iter().any(|kept| kept == entry));
+            if same {
+                return;
+            }
+            latest.seen = seen;
+            latest.readings = latest.readings.wrapping_add(1);
+            latest.readings
+        };
+        self.moved.send_replace(moved);
+        (self.wake)();
+    }
+
     fn held(&self) -> Option<bool> {
         match self.latest.lock_recover().copy {
             Reading::Arriving => None,
@@ -191,6 +220,12 @@ impl Readings {
     fn last(&self) -> (u64, Reading) {
         let latest = self.latest.lock_recover();
         (latest.readings, latest.copy.clone())
+    }
+
+    /// `P`'s state as the last reading holds it, with what the workspace revokes held in it.
+    fn state<P: Resource>(&self, copy: &Reading) -> Rc<P::State> {
+        let seen = self.latest.lock_recover().seen.clone();
+        held::<P>(state_of::<P>(copy), &seen)
     }
 }
 
@@ -332,6 +367,7 @@ impl<P: Resource> FollowedResource<P> {
                     readings,
                     follow: follow.abort_handle(),
                     refreshing: Arc::default(),
+                    holding: Mutex::default(),
                 }),
                 me: tilo_resource::MemberId::person(person.to_owned()),
                 verdicts,
@@ -350,6 +386,35 @@ impl<P: Resource> FollowedResource<P> {
             core: Arc::clone(&self.shared.core),
             state: Arc::default(),
             kind: std::marker::PhantomData,
+        }
+    }
+
+    /// Read the resource from now on with what its workspace revokes, as `view` says this
+    /// device's daemon sees it, held in it: the daemon's own log of what it saw revoked as well
+    /// as what the workspace's decisions admitted. A person's devices record a raw write took a
+    /// revocation out of still reads that device revoked here, as it does at every gate of the
+    /// daemon's ([`tilo_workspace_service::workspaces::person_workspace::seen`]).
+    pub(crate) fn hold_revoked(
+        &self,
+        view: Arc<tilo_session_client::workspace_view::WorkspaceView>,
+    ) {
+        let core = &self.shared.core;
+        let (readings, workspace) = (Arc::clone(&core.readings), core.workspace.clone());
+        let holding = core.daemon.runtime().clone().spawn(async move {
+            let mut changed = view.changes();
+            loop {
+                // A list an entry of which does not verify says nothing: the last one stays.
+                if let Some(seen) = view.revocations(&workspace) {
+                    readings.hold(seen);
+                }
+                if changed.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+        let was = core.holding.lock_recover().replace(holding.abort_handle());
+        if let Some(was) = was {
+            was.abort();
         }
     }
 
@@ -383,7 +448,7 @@ impl<P: Resource> FollowedResource<P> {
         {
             return Rc::clone(state);
         }
-        let state = state_of::<P>(&copy);
+        let state = self.shared.core.readings.state::<P>(&copy);
         *self.shared.state.borrow_mut() = Some((readings, Rc::clone(&state)));
         state
     }
@@ -811,7 +876,7 @@ where
         {
             return Arc::clone(state);
         }
-        let state = Arc::new(P::State::clone(&state_of::<P>(&copy)));
+        let state = Arc::new(P::State::clone(&self.core.readings.state::<P>(&copy)));
         *kept = Some((readings, Arc::clone(&state)));
         state
     }
@@ -852,6 +917,22 @@ where
             .recv_timeout(INVOKE_WAIT)
             .map_err(|_| "this device's daemon did not answer in time".to_owned())?
     }
+}
+
+/// `state` with each entry of `seen` held in it, as the device's daemon reads a resource
+/// ([`tilo_workspace_service::workspaces::person_workspace::seen`]): what changes is the person's
+/// devices record, any other resource reads as it is.
+fn held<P: Resource>(state: Rc<P::State>, seen: &RevocationList) -> Rc<P::State> {
+    use tilo_workspace_service::workspaces::person_workspace::{self, devices::Devices};
+    let Some(devices) = (&*state as &dyn std::any::Any).downcast_ref::<Devices>() else {
+        return state;
+    };
+    if seen.is_empty() {
+        return state;
+    }
+    let held: Box<dyn std::any::Any> =
+        Box::new(person_workspace::seen::<Devices>(devices.clone(), seen));
+    held.downcast::<P::State>().map_or(state, Rc::from)
 }
 
 /// `P`'s state as `copy` holds it: its first state while there is no document to read.

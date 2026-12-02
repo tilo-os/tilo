@@ -316,8 +316,14 @@ pub(crate) struct OwnerDevices {
 }
 
 impl OwnerDevices {
-    /// Follow the record of the devices of `cert`'s person, as this device of theirs.
-    pub(crate) fn follow(daemon: &DaemonShell, cert: DeviceCert, wake: tilo_service::Wake) -> Self {
+    /// Follow the record of the devices of `cert`'s person, as this device of theirs, reading in
+    /// it what their workspace revokes as `view` says the daemon sees it.
+    pub(crate) fn follow(
+        daemon: &DaemonShell,
+        cert: DeviceCert,
+        view: Option<&std::sync::Arc<tilo_session_client::workspace_view::WorkspaceView>>,
+        wake: tilo_service::Wake,
+    ) -> Self {
         let person = cert.user_public_key;
         let own = tilo_server_protocol::servers::person_workspace_id(&person);
         let member = tilo_member_types::PersonId::from_root(person);
@@ -327,6 +333,9 @@ impl OwnerDevices {
             member.as_str(),
             wake.clone(),
         );
+        if let Some(view) = view {
+            record.hold_revoked(std::sync::Arc::clone(view));
+        }
         let arriving = std::sync::Arc::new(crate::person_store::DaemonReading::follow(
             daemon,
             &own,

@@ -119,6 +119,13 @@ impl WorkspaceView {
         *self.revision.borrow()
     }
 
+    /// Moves each time a reading changed what the view says: what a reader off the session's
+    /// loop waits on to read it again.
+    #[must_use]
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.revision.subscribe()
+    }
+
     /// Wait until the daemon's reading of `workspace` arrived: a workspace founded or joined is
     /// the device's from then on.
     pub async fn arrived(&self, workspace: WorkspaceId) {

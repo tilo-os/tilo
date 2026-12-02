@@ -572,6 +572,93 @@ mod tests {
         );
     }
 
+    /// A device the daemon saw revoked reads revoked in the session though the record holds no
+    /// revocation of it: the daemon publishes what it saw revoked beside what the workspace's
+    /// decisions admitted, and the session's one follow of the record holds it, as every gate of
+    /// the daemon's does.
+    #[test]
+    fn a_device_the_daemon_saw_revoked_reads_revoked_without_the_record() {
+        use runtime_collab::wire::shell::Part;
+        let daemon = crate::daemon_fixture::TestDaemon::start();
+        daemon.found_person_workspace();
+        let person = daemon.certificate().user_public_key;
+        let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let workspace = tilo_server_protocol::servers::person_workspace_id(&person);
+        let record = daemon.person_devices();
+        record.hold_revoked(daemon.view());
+        let laptop = daemon.certifying([9; 32], "Laptop");
+        record
+            .invoke(&Devices::keeping(&laptop).expect("the device certificate encodes"))
+            .expect("the record keeps the laptop");
+        let laptop_reads_revoked =
+            |record: &crate::followed_resource::FollowedResource<Devices>| {
+                record
+                    .get()
+                    .listed(&person)
+                    .into_iter()
+                    .find(|listed| listed.cert.device_public_key == laptop.device_public_key)
+                    .expect("the record lists the laptop")
+                    .device
+                    .revoked(&laptop)
+            };
+        assert!(!laptop_reads_revoked(&record), "nothing revoked it yet");
+
+        // The daemon saw the person's root take the laptop back; the record holds none of it.
+        let mut entry = tilo_user_identity::RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: 5,
+            reason: tilo_user_identity::RevocationReason::Stolen,
+            signature: [0; 64],
+        };
+        tilo_user_identity::sign_revocation_entry(&mut entry, &root)
+            .expect("the person's root signs it");
+        let mut seen = tilo_user_identity::RevocationList::new();
+        seen.insert(entry).expect("the entry verifies");
+        let id = tilo_desktop_model::WorkspaceId::parse(&workspace).expect("a workspace");
+        let cert = daemon.certificate();
+        let published = tilo_workspace_service::workspaces::standing::part(
+            &daemon.copy(id),
+            (person, cert.device_public_key),
+            Part::Revocations,
+            &seen,
+        )
+        .expect("the part encodes");
+        let before = record.revision();
+        daemon
+            .view()
+            .apply(
+                &runtime_collab::wire::shell::part(&workspace, Part::Revocations),
+                Some(std::str::from_utf8(&published).expect("the part is text")),
+            )
+            .expect("the view reads the part");
+
+        let deadline = tilo_test_env::hang_deadline();
+        while record.revision() == before {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "what the daemon saw revoked reaches the record's follow"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            laptop_reads_revoked(&record),
+            "the laptop reads revoked, as the daemon's gates refuse it"
+        );
+        assert!(
+            record
+                .shared()
+                .get()
+                .listed(&person)
+                .iter()
+                .any(
+                    |listed| listed.cert.device_public_key == laptop.device_public_key
+                        && listed.device.revoked(&laptop)
+                ),
+            "a reader off the session's thread reads it revoked too"
+        );
+    }
+
     /// The fixture's daemon, keeping its identity where this process reads its own, is the
     /// session's identity: what every part that acts as the device reads.
     #[test]

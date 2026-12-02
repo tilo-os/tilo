@@ -244,9 +244,26 @@ impl HostElsewhere {
     }
 }
 
+/// What the workspace `peer` holds revokes as this host's gates refuse it: what its decisions
+/// admitted, and each entry of `seen`, what this host saw revoked, whether the workspace's record
+/// still holds it or not. Each device's earliest entry first, then a stronger one later
+/// ([`tilo_user_identity::RevocationList::iter`]).
+fn revocations(
+    peer: &StatePeer,
+    seen: &tilo_user_identity::RevocationList,
+) -> Vec<tilo_user_identity::RevocationEntry> {
+    let mut held = seen.clone();
+    for entry in peer.revocations() {
+        if let Err(error) = held.insert(entry) {
+            tracing::warn!(%error, "a revocation the workspace admitted does not read");
+        }
+    }
+    held.iter().cloned().collect()
+}
+
 /// `part` of the workspace `peer` holds, read for `person`'s device `device` and encoded as the
-/// shell reads it ([`runtime_collab::wire::shell::Part`]). The person's devices read with every
-/// revocation in `seen`, what this host saw revoked, held in them
+/// shell reads it ([`runtime_collab::wire::shell::Part`]). Its revocations and the person's
+/// devices read with every revocation in `seen`, what this host saw revoked
 /// ([`crate::workspaces::person_workspace::devices::Devices::seen`]).
 ///
 /// # Errors
@@ -260,7 +277,7 @@ pub fn part(
     use runtime_collab::wire::shell::{CallGateReading, Part};
     let now = tilo_clock::wall();
     match part {
-        Part::Revocations => serde_json::to_vec(&peer.revocations()),
+        Part::Revocations => serde_json::to_vec(&revocations(peer, seen)),
         Part::Readable => {
             let mut readable = crate::documents::listing(peer);
             readable.retain(|(app, document)| {
