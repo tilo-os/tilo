@@ -3051,6 +3051,8 @@ fn a_folder_of_the_tree_publishes_its_entries_at_the_second_their_times_name() {
     assert!(
         !ids.is_empty(),
         "the tree's folder publishes its entries: the action that read them did not trap",
+    );
+}
 
 /// The `field` of each item the root keeps in the collection `collection`, in the order it keeps
 /// them: what the app holds, read back through its own record rather than the window.
