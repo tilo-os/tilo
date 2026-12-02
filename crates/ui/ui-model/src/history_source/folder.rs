@@ -7,7 +7,9 @@
 //! that wrote for them). A folder's History reads those changes the way any resource's
 //! History reads its document's ([`super::HistorySource`]), one chunk's document at a time,
 //! and names each node by the path the whole tree gives it now. A file's History is the
-//! changes whose item is its node.
+//! changes that touched its node: those whose item is the node, and the changes of a group (a
+//! copy's window of files is one change) whose operations wrote it, each listed as that file's
+//! own row.
 
 use std::collections::BTreeSet;
 
@@ -98,18 +100,49 @@ pub fn changes<R: FolderChunks>(
         .without_resource_genesis();
     let mut listed = Vec::new();
     for chunk in chunks {
-        let Some(rows) = folder.read_chunk(chunk, |doc| chunk_changes(&source, doc)) else {
+        let Some((rows, touched)) = folder.read_chunk(chunk, |doc| {
+            let rows = chunk_changes(&source, doc);
+            let touched = focus.as_ref().map(|_| {
+                let of_many: Vec<ChangeHash> = rows
+                    .iter()
+                    .filter(|(_, entry)| {
+                        entry
+                            .context
+                            .as_ref()
+                            .is_some_and(|context| context.item.is_none())
+                    })
+                    .map(|(hash, _)| *hash)
+                    .collect();
+                touched_nodes(doc, &of_many)
+            });
+            (rows, touched)
+        }) else {
             continue;
         };
-        for (hash, entry) in rows {
-            let node = entry
+        for (hash, mut entry) in rows {
+            let item = entry
                 .context
                 .as_ref()
                 .and_then(|context| context.item.as_ref())
                 .map(|item| item.id.clone());
-            if focus.is_some() && node != focus {
-                continue;
-            }
+            let node = match (&focus, item) {
+                (None, item) => item,
+                (Some(focus), Some(item)) if item == *focus => Some(item),
+                (Some(_), Some(_)) => continue,
+                // A change of many nodes, listed in a file's History when it wrote that file: as
+                // what it did to the file.
+                (Some(focus), None) => {
+                    let Some(made) = touched
+                        .as_ref()
+                        .and_then(|touched| touched.get(&hash))
+                        .and_then(|nodes| nodes.get(focus))
+                    else {
+                        continue;
+                    };
+                    entry = as_change_of(entry, focus, *made);
+                    Some(focus.clone())
+                }
+            };
             listed.push(FolderChange {
                 chunk,
                 hash,
@@ -123,6 +156,90 @@ pub fn changes<R: FolderChunks>(
         listed.drain(..listed.len().saturating_sub(LIMIT));
     }
     listed
+}
+
+/// The nodes each of the changes `hashes` of `doc` wrote, read from its operations, each with
+/// whether the change made it: a node put in the chunk's map of nodes, or anything of a node at
+/// any depth. What a file's History reads a change of many nodes by, whose entry names none of
+/// them.
+fn touched_nodes(
+    doc: &AutoCommit,
+    hashes: &[ChangeHash],
+) -> std::collections::HashMap<ChangeHash, std::collections::HashMap<String, bool>> {
+    use automerge::ReadDoc as _;
+    let mut touched = std::collections::HashMap::new();
+    if hashes.is_empty() {
+        return touched;
+    }
+    let Ok(Some((automerge::Value::Object(_), nodes))) =
+        doc.get(automerge::ROOT, fs_protocol::tree::NODES_KEY)
+    else {
+        return touched;
+    };
+    // Every object of a node, by the operation that made it.
+    let mut owner: std::collections::HashMap<(u64, automerge::ActorId), String> =
+        std::collections::HashMap::new();
+    for item in doc.map_range(&nodes, ..) {
+        let node = item.key.to_string();
+        let mut objects = vec![item.id()];
+        while let Some(object) = objects.pop() {
+            if let automerge::ObjId::Id(counter, actor, _) = &object {
+                owner.insert((*counter, actor.clone()), node.clone());
+            }
+            objects.extend(doc.values(&object).filter_map(|(value, id)| {
+                matches!(value, automerge::Value::Object(_)).then_some(id)
+            }));
+        }
+    }
+    let nodes = match &nodes {
+        automerge::ObjId::Id(counter, actor, _) => Some((*counter, actor.clone())),
+        automerge::ObjId::Root => None,
+    };
+    let committed = doc.committed_document();
+    for change in hashes
+        .iter()
+        .filter_map(|hash| committed.get_change_by_hash(hash))
+    {
+        let mut wrote: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+        for op in change.decode().operations {
+            let automerge::legacy::ObjectId::Id(automerge::legacy::OpId(counter, actor)) = op.obj
+            else {
+                continue;
+            };
+            let at = (counter, actor);
+            if Some(&at) == nodes.as_ref() {
+                if let automerge::legacy::Key::Map(node) = op.key {
+                    wrote.insert(node.to_string(), true);
+                }
+            } else if let Some(node) = owner.get(&at) {
+                wrote.entry(node.clone()).or_insert(false);
+            }
+        }
+        if !wrote.is_empty() {
+            touched.insert(change.hash(), wrote);
+        }
+    }
+    touched
+}
+
+/// `entry`, a change of many nodes, as the change of node `node` it was: its item is that node,
+/// and what it did to it is what it did to the many, save making it when it did not (`made`).
+fn as_change_of(mut entry: HistoryEntry, node: &str, made: bool) -> HistoryEntry {
+    let Some(context) = entry.context.as_mut() else {
+        return entry;
+    };
+    context.item = Some(tilo_actions::ActionItem {
+        id: node.to_owned(),
+        label: node.to_owned(),
+    });
+    if !made && let Some(tilo_actions::Did::Group(group)) = context.what.as_mut() {
+        use fs_protocol::file_action::verbs;
+        group.distinct.retain(|did| {
+            !matches!(did, tilo_actions::Did::Verb(verb)
+                if [verbs::NEW_FILE, verbs::NEW_FOLDER].contains(&verb.action.action.as_str()))
+        });
+    }
+    entry
 }
 
 /// The rows of one chunk's document, each with the change it is.
@@ -425,6 +542,147 @@ mod tests {
                 .is_some_and(|invoker| format!("{:?}", invoker.acting).contains("helper"))),
             "the agent is each change's author: {rows:#?}"
         );
+    }
+
+    /// One writer copies 50 files in one change, as a mount commits a window of closes, while
+    /// another saves a file: the folder shows the copy as one row, each copied file's History its
+    /// own row by the copier, and Undo takes the copy back as one step and keeps the save.
+    #[test]
+    fn a_copy_is_one_step_and_a_row_in_each_files_history() {
+        use tilo_actions::{Described, Did, GroupOf};
+
+        let mut doc = AutoCommit::new();
+        let mut tree = Tree::default();
+        let hash = "a".repeat(64);
+        let file = Placing::File {
+            hash: &hash,
+            size: 1,
+        };
+        let notes = fs_protocol::tree::place(
+            (&mut doc, 1),
+            &mut tree,
+            ROOT_ID,
+            "notes.txt",
+            file,
+            (1, "ada"),
+        )
+        .unwrap();
+        doc.commit();
+        let mut copied = Vec::new();
+        let mut members = Vec::new();
+        for n in 0..50 {
+            let (create, placed) = fs_protocol::tree::placement(
+                1,
+                &mut tree,
+                ROOT_ID,
+                &format!("copy-{n}.txt"),
+                file,
+                (2, "ada"),
+            )
+            .unwrap();
+            create.write(&mut doc).unwrap();
+            members.push(create.described().what);
+            copied.push(placed.id);
+        }
+        let distinct = vec![members[0].clone()];
+        members.truncate(tilo_actions::entry::MAX_GROUP_MEMBERS);
+        let copier = ActionInvoker::agent("copier", "ada");
+        let copy = fs_protocol::file_action::change_context(
+            "tree",
+            Described::new(Did::Group(GroupOf {
+                members,
+                count: 50,
+                distinct,
+            })),
+            Some(copier.clone()),
+        );
+        let message = copy.entry_in(&doc).unwrap();
+        let copy_hash = doc
+            .commit_with(automerge::transaction::CommitOptions::default().with_message(message))
+            .unwrap();
+        apply_as_agent(
+            &mut doc,
+            &FileAction::Write {
+                node: notes.id.clone(),
+                hash: Some("b".repeat(64)),
+                size: 2,
+                mtime: 3,
+                author: "ada".into(),
+            },
+            "editor",
+        );
+        let folder = TwoChunks {
+            chunks: [(1, doc.clone())].into_iter().collect(),
+            tree: tree.clone(),
+        };
+
+        let rows = entries(&folder, &AuthorDirectory::new());
+        let roll_ups: Vec<_> = rows
+            .iter()
+            .filter(|row| {
+                row.context
+                    .as_ref()
+                    .is_some_and(|context| matches!(context.what, Some(Did::Group(_))))
+            })
+            .collect();
+        assert_eq!(roll_ups.len(), 1, "the copy is one row: {rows:#?}");
+
+        let by = |row: &super::FolderChange| {
+            row.entry
+                .context
+                .as_ref()
+                .and_then(|context| context.invoker.as_ref())
+                .map(|invoker| format!("{:?}", invoker.acting))
+                .unwrap_or_default()
+        };
+        let seventh = tree.node(&copied[7]).unwrap().document_id.unwrap();
+        let listed = changes(&folder, &AuthorDirectory::new(), Some(seventh));
+        assert_eq!(listed.len(), 1, "{listed:#?}");
+        assert_eq!(listed[0].node.as_deref(), Some(copied[7].as_str()));
+        assert_eq!(listed[0].hash, copy_hash);
+        assert!(by(&listed[0]).contains("copier"), "{listed:#?}");
+        let saved = tree.node(&notes.id).unwrap().document_id.unwrap();
+        let listed = changes(&folder, &AuthorDirectory::new(), Some(saved));
+        assert!(
+            listed.iter().all(|row| row.hash != copy_hash),
+            "the copy did not write the saved file: {listed:#?}"
+        );
+        assert!(
+            listed.iter().any(|row| by(row).contains("editor")),
+            "{listed:#?}"
+        );
+
+        // The copier takes its step back.
+        let undo = crate::history_source::DocumentHistoryEdit::decoded_with(
+            crate::history_source::verbs::HistoryEdit::Undo {
+                steps: None,
+                invocation: None,
+                by: None,
+                to: None,
+                step: Some(copy_hash.to_string()),
+                chosen: None,
+            },
+            tilo_resource::group::register::<fs_protocol::FilesTree>,
+        );
+        let context = tilo_actions::ActionContext::for_resource(
+            "tree",
+            fs_protocol::tree::TREE_KIND,
+            "Files",
+        )
+        .with_invoker(copier);
+        tilo_actions::apply_local_with_context(&mut doc, &undo, undo.encoded(), None, context)
+            .unwrap();
+        let mut after = fs_protocol::tree::TreeChunks::default();
+        after.read_chunk(1, &doc);
+        let after = after.tree();
+        for id in &copied {
+            assert!(
+                after.node(id).is_none_or(|_| after.trashed(id)),
+                "{id} is taken back with the copy"
+            );
+        }
+        let kept = after.node(&notes.id).expect("the save stays");
+        assert_eq!(kept.hash.as_deref(), Some("b".repeat(64).as_str()));
     }
 
     /// A file's History is the changes whose item is its node.
