@@ -565,13 +565,9 @@ change. A keystroke that continues its gesture writes only what differs
 the change claims and the bytes its payload changed; readers fold it into the
 gesture's first entry.
 
-A device replays a change it receives with the app's model module
-([apps.md](apps.md) §1): the device's executor opens the document at the
-change's parent heads, the module's verb reads and writes it through the
-device's document calls, the device writes the entry from its own committed
-history and commits the change under the envelope's actor and time, and
-compares the change that makes with the one it received. Two holders
-replaying one invocation reach the same heads.
+A device that receives a change merges it with the entry it carries
+([apps.md](apps.md) §1): no app code runs for it, so a device keeps the
+history of an app it has not installed.
 
 ### 5.2 Sentences are rendered by the reader
 

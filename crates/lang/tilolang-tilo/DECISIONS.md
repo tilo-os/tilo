@@ -4,11 +4,6 @@ Each entry is the closest working design to `docs/designs/app-language`.
 
 ## State and actions
 
-- **`DynEdit`, not a bare `Edit<DynResource>`.** A `DynAction` carries `DynEdit`s: `Create` (a
-  resource's JSON form), `Edit { id, edit: Edit<DynResource> }` and `Remove`. The edit's path starts
-  at a *field* of the document; the resource id is the edit's address. `tilo_resource`'s
-  `Edit::apply` addresses the document root, and a workspace document holds many resources under
-  `tl/<app>/<id>`, so the resource must be named next to the edit.
 - **Schemas come from metadata, not from the document.** Every field edit is dispatched by merge
   kind, which only the schema knows. The registry (`schema.rs`) is filled from a package's metadata
   by `MetaExt::register_schemas`. A peer without the wasm module still needs the package's

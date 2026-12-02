@@ -300,7 +300,7 @@ The session resolves and loads the package through one pipeline:
    - Validate the WASM module's import table: only the tilolang runtime imports are allowed —
      no filesystem, network, process, or raw clock imports exist.
 4. **Compile and cache**: compile `app.wasm` in the sandboxed WebAssembly engine
-   (`tilo-model-engine` / tilolang runtime), store both the verified `.tapp` and compiled
+   (the tilolang runtime), store both the verified `.tapp` and compiled
    artifact in the local cache keyed by BLAKE3 hash, and open the target resource (or the app's
    `root`) in the shell.
 

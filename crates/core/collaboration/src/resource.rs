@@ -156,8 +156,7 @@ pub fn genesis_actor_of(
     workspace: &str,
 ) -> automerge::ActorId {
     // One derivation of a genesis actor for every writer of it: the store
-    // here, the model modules a device executes, and a device that founds a
-    // document it keeps for the workspace.
+    // here, and a device that founds a document it keeps for the workspace.
     collab_types::document::identity::genesis_actor(id, kind, workspace)
 }
 

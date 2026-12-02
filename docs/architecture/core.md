@@ -886,12 +886,9 @@ The copies:
 | Rust view models | `ViewCx` views; `tilo-view` `#[view]` with `view-macros` (1,682, used only by Chat) |
 | Widget output | ui-core paints to a canvas, and 162 widget files also write HTML (`composition.rs` `HtmlCx`) |
 | tilolang hosts | `apps/tilolang` (21,346, one process per installed app, toolkit linked in); `tilolang-process` (14,358, one process per workspace and author) |
-| Rust model logic | each app's own code, and again as `apps/*-model` with `tilo-model-guest` |
-| Launch paths | a Rust app binary through `app-launch` and the `launcher` sandbox; `apps/tilolang`; `tilolang-process`; in-process written views and the session's own layers; `app-keeper` for non-Tilo programs; Rust models as WebAssembly |
+| Launch paths | a Rust app binary through `app-launch` and the `launcher` sandbox; `apps/tilolang`; `tilolang-process`; in-process written views and the session's own layers; `app-keeper` for non-Tilo programs |
 | Permission checks | `action-policy` (12,437); tilolang's own `tl:host` commit |
 | Shell | `apps/tl/shell` (6,990), over the desktop session-core holds |
-| App models compiled into hosts | `tilo-server` links Chat and Tasks; `tilo-agent-session` links most models natively; the WebAssembly `tilo-model-engine` is the third |
-| Apps in both languages | Chat (68k Rust, 963 tilolang), Tasks, Notes and Word Processor, Mail and Messages |
 
 ### What survives
 
@@ -912,8 +909,8 @@ The copies:
     two languages for this one SDK, each with one path into the system; the
     showing of history, presence and search is SDK views over the system's
     services.
-- **One model ABI**: `tilo-resource` (`DynResource`, merge kinds,
-  `ActionCx`), with models running as WebAssembly in every host.
+- **One model ABI**: `tilo-resource` (merge kinds, `ActionCx`), with app
+  code running as WebAssembly in every host.
 - **One action registry**: `tilo-actions` (the published tree,
   `ActionEnvelope` replay, `ActionProvider`), with `action-policy` deciding
   every call and `automation` on top. The OS and session verbs are
@@ -953,8 +950,6 @@ The copies:
 |---|---|
 | `tilo-view` and `view-macros` (Chat's views port) | ~1,700 |
 | `apps/tilolang` (folded into `tilolang-process`) | ~21,000 |
-| `apps/*-model`, `tilo-model-guest`, as each app's types move into `.tl` | ~35,000 and 2 crates |
-| Native model links in `tilo-server` and `tilo-agent-session` | to be measured |
 | `tl:host` commit | to be measured |
 | ui-core `bound_dispatch`, `RootDispatch` and the widget callbacks (`on_change`, `on_view`, `take_action`) | ~15,000 |
 | `tilo-app` `framework/` (`ResourceApp`, `Dispatcher<R>`, `ViewCx`, `ResourceSurface`) after the Rust apps port | ~62,000 |

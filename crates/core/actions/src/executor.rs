@@ -50,15 +50,6 @@ impl Drop for ReplayScope {
     }
 }
 
-/// Call `work` with [`is_replaying`] saying `replaying`: an app's model module
-/// applies its verb as the device that called it does, reproducing or
-/// admitting.
-pub fn replaying_as<T>(replaying: bool, work: impl FnOnce() -> T) -> T {
-    let outer = REPLAYING.with(|current| current.replace(replaying));
-    let _restore = ReplayScope(outer);
-    work()
-}
-
 /// Open the undo step the changes committed on this thread join until the
 /// next one opens: every action applied meanwhile records it as its
 /// [`gesture`](ActionContext::gesture), so the document's history takes them

@@ -1572,9 +1572,6 @@ inputs = [
   "os/usr/share/tilo/system-interfaces.toml",
   # A check runs inside the test environment, as cargo's runner starts every test.
   "tools/with-test-environment.sh",
-  # The web target and an app's model module embed the wasm-opt argument list
-  # the modules are built with.
-  "tools/web/wasm-opt-flags",
   # Windows publish the application surface collab-types declares.
   "crates/core/collab-types/app-view-surface.json",
 ]

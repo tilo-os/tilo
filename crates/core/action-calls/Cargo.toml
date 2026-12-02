@@ -15,8 +15,8 @@ path = "src/lib.rs"
 
 [features]
 # Answering record reads on the async runtime of the process that asked: a follow's wait for a
-# write runs out on a timer of it. A build that carries no runtime (an app's model module) leaves
-# it off and answers a posted read as a provider that reads no records.
+# write runs out on a timer of it. A build that carries no runtime leaves it off and answers a
+# posted read as a provider that reads no records.
 answer-reads = ["dep:tilo-rt"]
 
 [dependencies]
@@ -26,6 +26,7 @@ tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 serde_json = { version = "1.0", features = ["raw_value"] }
 # A reading's revision is the hash of what it reads.
 blake3.workspace = true
+tilo-rt = { version = "0.1.0", path = "../../platform/tilo-rt", optional = true }
 
 [dev-dependencies]
 tilo-member-types.workspace = true
@@ -40,12 +41,6 @@ postcard = { workspace = true, features = ["alloc"] }
 
 [lints]
 workspace = true
-
-# A read is answered on a task of the runtime that asked, and its wait for a write is a timer of
-# it (`answer-reads`). A `tilo_no_js` build (an app's model module) has no page, so no runtime: it
-# serves no reads.
-[target.'cfg(not(tilo_no_js))'.dependencies]
-tilo-rt = { version = "0.1.0", path = "../../platform/tilo-rt", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

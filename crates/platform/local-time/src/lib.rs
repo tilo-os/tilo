@@ -32,11 +32,11 @@ impl Zone {
         if !crate::is_zone_name(name) {
             return None;
         }
-        #[cfg(all(target_family = "wasm", not(tilo_no_js)))]
+        #[cfg(target_family = "wasm")]
         {
             platform::Zone::named(name).map(Self)
         }
-        #[cfg(any(not(target_family = "wasm"), tilo_no_js))]
+        #[cfg(not(target_family = "wasm"))]
         {
             jiff::tz::TimeZone::get(name)
                 .ok()
@@ -88,9 +88,9 @@ pub use zone_data::tzif;
 /// zone database, a page's browser.
 #[must_use]
 pub fn zone_names() -> Vec<String> {
-    #[cfg(all(target_family = "wasm", not(tilo_no_js)))]
+    #[cfg(target_family = "wasm")]
     let mut names = crate::page::zone_names();
-    #[cfg(any(not(target_family = "wasm"), tilo_no_js))]
+    #[cfg(not(target_family = "wasm"))]
     let mut names: Vec<String> = jiff::tz::db()
         .available()
         .map(|name| name.as_str().to_owned())
@@ -265,7 +265,7 @@ pub fn instant_of(local: DateTime) -> Option<Timestamp> {
 /// The instant `local` names, from the zone's offset at each instant: the offset a page has
 /// is the browser's answer, so the offsets either side of a change of clocks are read a day
 /// out, and the instants they name are kept when they read back as `local` at that offset.
-#[cfg(any(test, all(target_family = "wasm", not(tilo_no_js))))]
+#[cfg(any(test, target_family = "wasm"))]
 fn resolve(
     local: DateTime,
     offset_at: impl Fn(Timestamp) -> jiff::tz::Offset,
@@ -291,13 +291,13 @@ fn resolve(
 }
 
 /// The instant `at` as a zone of the offsets `offset_at` reads it.
-#[cfg(any(test, all(target_family = "wasm", not(tilo_no_js))))]
+#[cfg(any(test, target_family = "wasm"))]
 fn read(at: Timestamp, offset_at: impl Fn(Timestamp) -> jiff::tz::Offset) -> Zoned {
     at.to_zoned(jiff::tz::TimeZone::fixed(offset_at(at)))
 }
 
 /// The system's zone database.
-#[cfg(any(not(target_family = "wasm"), tilo_no_js))]
+#[cfg(not(target_family = "wasm"))]
 mod platform {
     use jiff::civil::DateTime;
     use jiff::tz::{AmbiguousOffset, TimeZone};
@@ -335,7 +335,7 @@ mod platform {
 
 /// The browser's zone, or a zone the person chose that the browser reads for them: the offset
 /// the browser reports for each instant, and the zone's name.
-#[cfg(all(target_family = "wasm", not(tilo_no_js)))]
+#[cfg(target_family = "wasm")]
 mod platform {
     use std::rc::Rc;
 
@@ -616,21 +616,18 @@ pub fn local_zone_name() -> Option<String> {
     }
     // A page has no TZ or /etc/localtime: the browser names its zone (`Intl`), and an offset
     // that is right for the instant asked about rather than the one in force now.
-    #[cfg(all(target_family = "wasm", not(tilo_no_js)))]
+    #[cfg(target_family = "wasm")]
     {
         page::zone_name()
     }
-    #[cfg(not(any(
-        all(unix, not(target_family = "wasm")),
-        all(target_family = "wasm", not(tilo_no_js))
-    )))]
+    #[cfg(not(any(unix, target_family = "wasm")))]
     {
         None
     }
 }
 
 /// What the browser answers about the person's zone: the only zone a page has.
-#[cfg(all(target_family = "wasm", not(tilo_no_js)))]
+#[cfg(target_family = "wasm")]
 mod page {
     use wasm_bindgen::JsValue;
 

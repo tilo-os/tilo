@@ -806,17 +806,6 @@ def package_name(alias: str, specification: object) -> str:
     return alias
 
 
-def is_model_crate(app_dir: Path) -> bool:
-    """A crate that is an app's model, as data shared with it.
-
-    `apps/*-model` is the model an app embeds; `apps/*-model-wasm` is the
-    guest crate an app's package carries the same model from, built for
-    wasm32. Neither is an application: the app that embeds them publishes
-    their resources and actions, and a package ships the module they build.
-    """
-    return app_dir.name.endswith(("-model", "-model-wasm"))
-
-
 def is_compute_package(app_dir: Path) -> bool:
     """A windowless package whose `[cli]` commands a compute worker runs.
 
@@ -1631,54 +1620,6 @@ def shared_framework_host(
     return False
 
 
-def model_crate_host(root: Path, app_dir: Path, manifest: dict, code: str) -> bool:
-    """Whether the app hosts a framework app whose record a model crate declares.
-
-    An app may keep its record in an `apps/*-model` crate: the types, the
-    verbs and the typed action
-    arguments are then shared with whatever else works the same records, such
-    as the agent that runs a tracker's issues. The app hosts a framework app
-    whose resource that crate declares — `impl ResourceApp for X { type
-    Resource = R; }` in the app, `R` declared with `#[resource]` in the crate
-    — exactly as one that declares `R` locally, so it publishes the same
-    actions and needs no surface of its own.
-
-    Only a normal path dependency the app names is followed, and only one whose
-    directory is an `apps/*-model` crate, so an unrelated library cannot
-    satisfy the contract. The resource the app's own `type Resource` names must
-    be one the crate declares.
-    """
-    hosted: set[str] = set()
-    for match in RESOURCE_APP_IMPL.finditer(code):
-        body = brace_body(code, match.start()) or ""
-        resource = ASSOCIATED_RESOURCE.search(body)
-        if resource is not None:
-            hosted.add(rust_type_name(resource.group(1)))
-    if not hosted:
-        return False
-    for table in runtime_dependency_tables(manifest):
-        for specification in table.values():
-            if not isinstance(specification, dict):
-                continue
-            path = specification.get("path")
-            if not isinstance(path, str):
-                continue
-            dependency = (app_dir / path).resolve()
-            try:
-                dependency.relative_to(root.resolve())
-            except ValueError:
-                continue
-            if not is_model_crate(dependency) or not (dependency / "src").is_dir():
-                continue
-            crate = "\n".join(
-                production_code(item.read_text(encoding="utf-8"))
-                for item in sorted((dependency / "src").rglob("*.rs"))
-            )
-            if hosted & declared_resource_names(crate):
-                return True
-    return False
-
-
 def unattached_handler_entries(text: str) -> list[str]:
     """Registry claims with no evidence on the reachable dispatch path."""
     registry = OPERATION_HANDLER_REGISTRY.search(text)
@@ -1875,11 +1816,10 @@ def audit(
         facades = [
             specification for alias, specification in runtime_dependencies if alias == "ui"
         ]
-        # An app model crate (`apps/*-model`) is data shared with an app and
-        # may have no UI, nor may a compute package; any `ui` either does
-        # depend on is still the facade.
+        # A compute package may have no UI; any `ui` it does depend on is
+        # still the facade.
         compute_package = is_compute_package(manifest_path.parent)
-        facade_required = not is_model_crate(manifest_path.parent) and not compute_package
+        facade_required = not compute_package
         if (facade_required and not facades) or any(
             not (isinstance(facade, dict) and facade.get("package") == "tilo-app")
             for facade in facades
@@ -1934,15 +1874,11 @@ def audit(
                         f"stale SearchProvider limit exemption `{key}`",
                     )
                 )
-        # An `apps/*-model` crate is a record shape apps embed, not an app, and
-        # neither is the `apps/*-model-wasm` guest crate a package carries it
-        # from: the apps embedding it publish its actions.
         # A compute package runs for the action of the app that requested it.
         # A headless service has no widget tree to publish from; it publishes
         # its action descriptors to the broker directly.
         if (
-            not is_model_crate(manifest_path.parent)
-            and not compute_package
+            not compute_package
             and not dynamic_resource_host(manifest_path.parent)
             and not headless_action_service(manifest_path.parent, combined)
         ):
@@ -1951,7 +1887,7 @@ def audit(
                 and bool(declared_resource_names(combined))
             ) or shared_framework_host(
                 root, manifest_path.parent, manifest, shipped
-            ) or model_crate_host(root, manifest_path.parent, manifest, combined)
+            )
             toolkit_host = TOOLKIT_ACTION_HOST.search(combined) is not None
             # A host with several operations builds its descriptor directly;
             # the toolkit helpers each describe a single operation.

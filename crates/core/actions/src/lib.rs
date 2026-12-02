@@ -413,7 +413,7 @@ pub use executor::{
     UNDONE_KEY, Verified, apply_local, apply_local_by, apply_local_with_context,
     await_compensation, await_settlement, commit_written, current_step, dispatch, dispatch_by,
     dispatch_by_with_context, dispatch_with_context, entry_message, entry_of, envelope_at,
-    invoking_context, open_step, reading_invoking_context, replay, replay_decoded, replaying_as,
+    invoking_context, open_step, reading_invoking_context, replay, replay_decoded,
     settle_compensation, verify_change, with_invoking_context,
 };
 pub use framework::FrameworkChange;

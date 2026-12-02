@@ -12,61 +12,19 @@ shown and the actions it was granted.
 
 | Part | What it is | Runs where |
 |---|---|---|
-| **Model and verbs** | `#[derive(Model)]` types and their `#[resource]` verbs: deterministic changes to the app's own documents | in the system's document host, as a WebAssembly module with no imports beyond the host's, on every device that holds the workspace's keys |
-| **Views** | what draws the app's resources: a tilolang package, or a native surface | the tilolang process, or a sandboxed surface process |
+| **Resources and actions** | the types and actions its `.tl` declares, and any Rust part the package carries (`tilolang-rust`), compiled to WebAssembly | the app's sandbox (`tilolang-process`), one per workspace and app, on the device where an action is called |
+| **Views** | what draws the app's resources: tilolang views, and views its Rust part draws from Tilo's components | the same sandbox |
 | **Outbox handlers** | what an `Outbox<T>` entry does outside (send a mail, sync a calendar) | a sandboxed worker that runs only while there are entries to drain |
 
-The model is one WebAssembly module per app version, the same bytes on a
-laptop, a phone, the page and a server, on x86 and ARM. Every key holder
-replays the other devices' changes with it ([resources.md](resources.md) §5),
-which only holds if they all apply the same deterministic code; a native build
-of the model on one device and another build elsewhere could disagree about
-what is valid. A package (`.tapp`) therefore carries the model as WebAssembly,
-and its views and outbox workers as tilolang, WebAssembly, or native code
-built per architecture. A device that holds the keys of a workspace applies
-any installed app's actions from that package, so a server takes an app's work
-the moment the app is installed, with no build of its own.
-
-The module carries the app's model logic and nothing of a document's
-storage: the device holds the document. Built with `--cfg tilo_model_guest`,
-the module's `Doc` (Automerge's `AutoCommit`) is a handle on the device's
-document, and every read and write a verb makes (a field's value, a
-collection's entries, a put, an insert, a delete) is one call to the device,
-answered from the device's own Automerge at the resource's current heads
-(`vendor/automerge/src/model_device`). So the change a verb makes is made by the
-device's Automerge, which signs it and keeps its history, and the module is
-the size of the app's own code rather than one copy of Automerge per app.
-`#[derive(Model)]` and `#[resource]` generate the same code for both builds;
-only what `Doc` is differs.
-
-The device, not the module, writes an action's history (`tilo-model-engine`). It
-checks an invocation's arguments against the verb the package's signed
-surface declares, builds the envelope (an id minted from the request, the
-base heads, the invoker's actor, the origin time), writes the history entry
-and commits the change through the same executor an app compiled in uses, and
-replays another holder's invocation at the heads it was made on. The module
-does four things only: write a new resource's initial content, build an
-action from the checked arguments through the app's own declarations, say
-what a recorded action is (the bytes it is recorded as, its change and action
-kinds, what history describes it as, whether its undo is its own code's), and
-apply a recorded action's verb under the context the envelope pins. On the
-request's document the device refuses a module's commit, empty change, actor
-and changes loaded or merged in, so a module cannot write history of its own.
-History's own verbs, such as reverting a step, are the device's and never
-reach a module.
-
-An app's model is one crate, `apps/<app>-model`, and the module is one guest
-crate beside it, whose whole content is the app's resources,
-`tilo_model_guest::model!("<app>", <resource>, ...)`, served through
-`tilo-model-guest`. A module is one per app, whatever number of resource kinds
-the app declares: each request names the resource kind it is for, and the
-module routes it to that resource's verbs. A module is built for size
-(opt-level `z`, no unwinding, no debug info, then `wasm-opt`), since it is the
-same bytes on every device. The
-crate's own `.cargo` config says what makes a module rather than a page (no
-JavaScript glue, no browser clocks). Built alone (`tilolang model`), a guest is
-a whole module, and `tilolang package` ships it so: any device calls it as it
-is.
+A package (`.tapp`) is one WebAssembly module per app version, the same bytes
+on a laptop, a phone, the page and a server, on x86 and ARM. An action runs
+once, in the sandbox of the device it was called on. What it writes goes to
+that device's one resource store as commands stamped with the action
+(`tilolang-tilo` `resources`), and the store records it with its actor and
+history. Other devices receive the change, not the call: they merge it by each
+field's merge kind, which the package's description declares, so a device that
+holds the workspace's keys keeps an app's resources without running, or even
+installing, the app's code.
 
 An app written against the framework writes none of the following: storage, sync, merge,
 undo, history, presence, identity, signing, encryption, key handling, transport,
@@ -81,19 +39,11 @@ signs, stores and syncs an app's documents:
 
 - **Applying an action.** An action arrives at the session's action API with its
   actor ([§4](#4-who-did-it)). The host checks the grant
-  ([security architecture](../security/architecture.md) §6), runs the verb from
-  the app's module against the document, runs the model's `check`, records the
-  change with its history entry, and signs it as the actor. The verb reads and
-  writes the document through the device's document calls, so what it writes
-  lands in the device's Automerge. A verb has no clock, randomness, file, network
-  or process access because its module has no such imports (only its request,
-  its answer and the document calls); that's enforced by what the module can
-  link, not by a lint.
-- **Replay.** The same module replays a verb received from another device to
-  verify it ([resources.md](resources.md) §5): the device gives it the document
-  at the change's parent heads, the verb goes through the same document calls,
-  and the device compares the change it makes with the one received. The app's
-  process is never involved.
+  ([security architecture](../security/architecture.md) §6), runs the action in
+  the app's sandbox, records what it wrote with its history entry, and signs it
+  as the actor. The action reads and writes only through the store's commands.
+- **Merging.** A change received from another device is merged by the fields'
+  merge kinds ([resources.md](resources.md) §1). No app code runs for it.
 - **Readings.** A view receives readings: the decrypted, typed state of the
   resources it shows and was granted, delivered per changed path. A collection
   arrives as its item ids, and each item as its own reading when a view reads
@@ -218,7 +168,7 @@ roles and work). Per part:
 
 | Part | A member's own device | A server that holds the keys | A store |
 |---|---|---|---|
-| **Model and verbs** | yes | yes: applies actions placed on it and replays everyone's changes | no |
+| **Resources and actions** | yes | yes: runs actions placed on it and merges everyone's changes | no |
 | **Views** | yes | only in thin mode, for a slow device, in a sandbox per workspace | no |
 | **Outbox workers** | yes | only for a member who delegated that work and whose secret the server was allowed to use; otherwise the entry waits for one of that member's devices | no |
 | **Agents** | yes | as workspace work, or for a member under their delegation, signed as that member's agent on that server | no |

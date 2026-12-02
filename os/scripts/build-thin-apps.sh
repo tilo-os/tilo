@@ -138,13 +138,10 @@ for manifest in "$REPO"/apps/*/tilo-app.toml "$REPO"/crates/lang/*/tilo-runtime.
     # Package overrides reach both the executable and app-owned libraries.
     # They are visible to Cargo and compiler caches before the wrapper runs;
     # matching only the binary crate name misses differently named libraries.
-    # An app's own library beside it (apps/diffmerge -> apps/diffmerge-model, the
-    # resource its package also carries as a model module) is app code that only
-    # the tapp links, so it is compiled as the app is: the size profile here,
-    # and the wrapper's size flags through TILO_THIN_BIN_CRATES. Left at the
-    # profile's speed setting, the models made the apps 110 to 190 KB larger than
-    # the same code had been inside the app. Another app beside it is a package
-    # of its own here.
+    # An app's own library beside it is app code that only the tapp links, so it
+    # is compiled as the app is: the size profile here, and the wrapper's size
+    # flags through TILO_THIN_BIN_CRATES. Another app beside it is a package of
+    # its own here.
     owned=("$package")
     [ "${manifest##*/}" = tilo-app.toml ] && app_packages+=("$package")
     for sibling in $(sed -n 's/^[^#]*path *= *"\.\.\/\([^/"]*\)".*/\1/p' "$dir/Cargo.toml" | sort -u); do
@@ -194,8 +191,7 @@ for manifest in "$REPO"/crates/engines/loadable/*/Cargo.toml; do
     build_targets+=(--bin "$engine-check")
 done
 # A library only apps link, outside the runtime and its engines (the terminal
-# emulator, the QR decoder, the virtual-machine client, a model crate another
-# app's model builds on), is app code that one tapp or a few carry, so it is
+# emulator, the QR decoder, the virtual-machine client), is app code that one tapp or a few carry, so it is
 # compiled as the apps are: the size profile, and the wrapper's size flags for
 # a workspace crate. Left at the profile's speed setting, every app paid for
 # such a library at speed size: Windows 77 KB of the VM client's code, Chat

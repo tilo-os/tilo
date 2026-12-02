@@ -114,12 +114,9 @@ def audit(root: Path = ROOT, staged: bool = False) -> tuple[list[Violation], int
                     f"depends directly on private text crate `{dependency}`; use `ui`",
                 )
             )
-        # An app model crate (`apps/*-model`) is data shared with an app, not
-        # an app, and so is the guest crate its package carries it from
-        # (`apps/*-model-wasm`); a compute package is windowless for another
-        # app's action: any of them may have no UI at all.
-        is_model = manifest_path.parent.name.endswith(("-model", "-model-wasm"))
-        windowless = is_model or is_compute_package(manifest_path.parent)
+        # A compute package is windowless for another app's action: it may
+        # have no UI at all.
+        windowless = is_compute_package(manifest_path.parent)
         if "ui" not in dependencies and not windowless:
             violations.append(
                 Violation(manifest_path, 1, "app does not depend on the shared `ui` crate")

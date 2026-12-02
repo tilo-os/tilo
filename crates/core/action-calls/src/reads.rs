@@ -14,7 +14,7 @@ use tilo_actions::remote::{
     ResourceReads, ResourceWake, unanswered, wait_deadline,
 };
 
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 use tilo_actions::remote::{Completer, ReadingAnswer, pending};
 
 /// `copies` read for `asks`, as every reader is answered
@@ -254,11 +254,10 @@ pub async fn read_resources<Reads: ResourceReads + ?Sized>(
             return Ok(readings);
         }
         let mut woken = std::pin::pin!(woken);
-        #[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+        #[cfg(feature = "answer-reads")]
         let mut passed = std::pin::pin!(tilo_rt::sleep(deadline.saturating_duration_since(now)));
-        // A build without a runtime (a model module, or one that answers no reads) has no timer: it
-        // only waits for the write.
-        #[cfg(not(all(feature = "answer-reads", not(tilo_no_js))))]
+        // A build without a runtime has no timer: it only waits for the write.
+        #[cfg(not(feature = "answer-reads"))]
         let mut passed = std::pin::pin!(std::future::pending::<()>());
         std::future::poll_fn(|cx| {
             if woken.as_mut().poll(cx).is_ready() || passed.as_mut().poll(cx).is_ready() {
@@ -299,7 +298,7 @@ pub async fn answer_read<Reads: ResourceReads + ?Sized>(
 ///
 /// A read is polled within a runtime's context ([`tilo_rt::Handle`]), so one that waits on a timer
 /// has one wherever it is resumed.
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 pub(crate) fn answered_where_it_ends(reading: ReadingAnswer) -> Pending<RemoteActionMessage> {
     let (answer, answered) = pending();
     let driven = std::sync::Arc::new(Driven {
@@ -311,7 +310,7 @@ pub(crate) fn answered_where_it_ends(reading: ReadingAnswer) -> Pending<RemoteAc
 }
 
 /// What a [`Driven`] holds between polls, if anything.
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 enum Slot {
     /// The reading and the answer it completes.
     Held(Held),
@@ -321,7 +320,7 @@ enum Slot {
     Done,
 }
 
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 struct Held {
     reading: ReadingAnswer,
     answer: Completer<RemoteActionMessage>,
@@ -329,14 +328,14 @@ struct Held {
 
 /// A read answered on the thread that ends its wait: [`Driven::drive`] polls it, and its waker —
 /// given to whatever the read awaits — drives it again on the thread that completes that wait.
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 struct Driven {
     slot: std::sync::Mutex<Slot>,
     /// A wake that came while the reading was polled on another thread.
     again: std::sync::atomic::AtomicBool,
 }
 
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 impl Driven {
     /// Poll the held reading as far as it goes. Called in the call that asked and on every wake,
     /// on whichever thread that is.
@@ -394,7 +393,7 @@ impl Driven {
     }
 }
 
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 impl std::task::Wake for Driven {
     fn wake(self: std::sync::Arc<Self>) {
         self.wake_by_ref();
@@ -475,7 +474,7 @@ async fn listing<Reads: ResourceReads + ?Sized>(
 
 /// Answer a posted read for `provider`: through its own reader, or as a provider that reads no
 /// records when it keeps none ([`ActionProvider::resource_reads`]).
-#[cfg(all(feature = "answer-reads", not(tilo_no_js)))]
+#[cfg(feature = "answer-reads")]
 pub fn read_answered<H: ActionProvider>(
     provider: &H,
     caller: &Caller,
@@ -488,9 +487,9 @@ pub fn read_answered<H: ActionProvider>(
     )
 }
 
-/// A build with no runtime to answer on (a model module, or one that reads no records) answers
-/// every posted read as a provider that reads no records does.
-#[cfg(not(all(feature = "answer-reads", not(tilo_no_js))))]
+/// A build with no runtime to answer on answers every posted read as a provider that reads no
+/// records does.
+#[cfg(not(feature = "answer-reads"))]
 pub fn read_answered<H: ActionProvider>(
     _provider: &H,
     _caller: &Caller,

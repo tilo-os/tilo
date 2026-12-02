@@ -20,7 +20,7 @@ tilo-clock = { version = "0.1.0", path = "../tilo-clock" }
 
 # The page's time zone: its offset at each instant and its name for the zone, so a page needs
 # no time-zone database.
-[target.'cfg(all(target_family = "wasm", not(tilo_no_js)))'.dependencies]
+[target.'cfg(target_family = "wasm")'.dependencies]
 wasm-bindgen = "0.2.108"
 js-sys = "0.3.85"
 

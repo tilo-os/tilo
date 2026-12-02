@@ -58,7 +58,6 @@ workspace = true
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
 
-# A page draws keys and nonces from `crypto.getRandomValues`; a `tilo_no_js`
-# build has no page and takes getrandom's configured backend.
-[target.'cfg(all(target_family = "wasm", target_os = "unknown", not(tilo_no_js)))'.dependencies]
+# A page draws keys and nonces from `crypto.getRandomValues`.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }

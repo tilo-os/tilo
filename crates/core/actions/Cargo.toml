@@ -89,6 +89,9 @@ schemars = { version = "1.2", features = ["derive"], optional = true }
 # What a person types for a secret take is wiped from memory once handed over, and crosses the
 # desktop's link to its daemon only inside a frame's [`Named`] answer.
 zeroize = { workspace = true, features = ["serde"] }
+# A read is answered on a task of the runtime that asked, and its wait for a write is a timer of it
+# (`answer-reads`).
+tilo-rt = { version = "0.1.0", path = "../../platform/tilo-rt", optional = true }
 
 [dev-dependencies]
 # The tests read documents as JSON (`document-read`), and answer reads on a runtime, with the
@@ -102,19 +105,9 @@ tilo-test-env = { path = "../../../tools/test-env" }
 [lints]
 workspace = true
 
-# A browser page draws invocation ids from `crypto.getRandomValues`; a
-# `tilo_no_js` build has no page and takes getrandom's configured backend.
-[target.'cfg(all(target_family = "wasm", target_os = "unknown", not(tilo_no_js)))'.dependencies]
+# A browser page draws invocation ids from `crypto.getRandomValues`.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 uuid = { version = "1.23.1", features = ["js"] }
-
-[target.'cfg(all(target_family = "wasm", target_os = "unknown", tilo_no_js))'.dependencies]
-uuid = { version = "1.23.1", features = ["rng-getrandom"] }
-
-# A read is answered on a task of the runtime that asked, and its wait for a write is a timer of it
-# (`answer-reads`). A `tilo_no_js` build (an app's model module) has no page, so no runtime: it
-# serves no reads.
-[target.'cfg(not(tilo_no_js))'.dependencies]
-tilo-rt = { version = "0.1.0", path = "../../platform/tilo-rt", optional = true }
 
 # A provider's synchronous read of an invocation's state may wait on a device: only a host with
 # `off-worker` enables tokio and runs it on a blocking thread, so the runtime carries the answer.

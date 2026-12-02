@@ -1,6 +1,6 @@
 //! The fixed date and time forms Tilo stores, written and read here rather
-//! than by a format-string engine: a model module applying a resource's verbs
-//! writes these strings, so it needs only these forms.
+//! than by a format-string engine: a resource's verbs write these strings, so
+//! they need only these forms.
 
 use jiff::civil::{Date, DateTime, Time};
 

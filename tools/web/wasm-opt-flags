@@ -1,12 +1,9 @@
-# The wasm-opt arguments for every module this repository builds: the page's
-# start module and the modules split from it, the bundles
-# the app SDK writes, and the model module every app's package carries. One
-# list, so the module a size check measures is the module a device runs.
+# The wasm-opt arguments for the page's start module and the modules split
+# from it: one list, so the module a size check measures is the module the
+# site serves.
 #
-# Read by crates/core/tilo-browser-runtime/scripts/build.sh and
-# crates/lang/tilo-app-builder (embedded when it compiles, for the app's model
-# module). A comment is a line starting with `#`; every other word is an
-# argument.
+# Read by crates/core/tilo-browser-runtime/scripts/build.sh. A comment is a
+# line starting with `#`; every other word is an argument.
 -Oz
 --enable-bulk-memory
 --enable-nontrapping-float-to-int
