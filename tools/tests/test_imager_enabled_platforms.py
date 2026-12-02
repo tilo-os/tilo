@@ -25,6 +25,11 @@ def checks():
     return found
 
 
+def idle(on):
+    """Whether `on` runs when idle, at whatever cadence paces it."""
+    return any(word == "idle" or word.startswith("idle:") for word in on)
+
+
 def release(directory, signed):
     names = []
     for arch in ARCHES:
@@ -76,13 +81,13 @@ class InstallerRelease(unittest.TestCase):
                 self.assertIn(gate, publish["needs"])
         self.assertIn("wine/windows-x86_64-install", publish["needs"])
         # The dry run never waits on a tag's signing; the tag gathers the signed set itself.
-        self.assertEqual(["idle"], found["release-assets/imager"]["on"])
+        self.assertTrue(idle(found["release-assets/imager"]["on"]), found["release-assets/imager"]["on"])
         for surface in ("publish-winget", "publish-homebrew-tap"):
             self.assertIn("publish-github-release", found[surface]["needs"])
             self.assertEqual(["tag:imager-v*"], found[surface]["on"])
         # Main's newest head builds every download: a break shows the day it happens.
         for name in ("package/linux-x86_64", "build/windows-x86_64", "release-assets/imager"):
-            self.assertIn("idle", found[name]["on"])
+            self.assertTrue(idle(found[name]["on"]), found[name]["on"])
 
     def test_the_release_check_refuses_what_a_person_should_not_download(self):
         with tempfile.TemporaryDirectory() as temp:
