@@ -1788,6 +1788,14 @@ pub(crate) async fn serve_connection(
                     .headers_mut()
                     .insert(header::AUTHORIZATION, authorization);
             }
+            // A program waits on each call it makes, never on the connection it keeps open
+            // between them: a call that takes seconds is named in a stall report by what it
+            // asked, and an idle connection is no work under way.
+            let _doing = tilo_rt::stall::doing(format!(
+                "an API call ({} {})",
+                request.method(),
+                request.uri().path()
+            ));
             Ok(server.respond(request).await)
         }
     });
