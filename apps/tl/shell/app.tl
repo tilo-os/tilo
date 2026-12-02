@@ -558,7 +558,8 @@ view strip_part() {
     state renamed: Text = ""
     let workspace = front_workspace()
     let strips = layout.rows.filter(r -> r.workspace == workspace)
-    let current = strips.find(r -> r.current)
+    // The strip this display shows: displays worked on apart each name their own.
+    let current = row_in_front_here(layout, strips)
     if renaming != "" {
         ui.TextInput(
             bind: renamed,
@@ -568,9 +569,9 @@ view strip_part() {
             on submit: rename_strip(renaming, renamed).then(set(renaming, ""))
             on cancel: set(renaming, "")
         }
-    } else if front_strip_name() != "" {
+    } else if let shown = current {
         ui.MenuButton(
-            front_strip_name(),
+            shown.name,
             icon: .chevron_right,
             role: .bar,
             size: if shell.bar_size == .small {
@@ -578,7 +579,7 @@ view strip_part() {
             } else if shell.bar_size == .large { .large } else { .regular },
         ) {
             for r in strips {
-                ui.MenuItem(r.name, checked: r.current, icon: .columns_2) {
+                ui.MenuItem(r.name, checked: r.key == shown.key, icon: .columns_2) {
                     on choose: session.show_strip(workspace: workspace, strip: r.key)
                 }
             }

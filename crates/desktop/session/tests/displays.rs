@@ -224,6 +224,9 @@ fn painted(session: &mut Session, output: &str) -> usize {
 /// focused display's own strip, and the other display keeps its strip and its windows throughout.
 #[test]
 fn each_display_keeps_the_strip_it_shows() {
+    // Each step waits for something that comes within seconds: one that never comes fails the
+    // test inside five minutes, not after a bound per step, one after another.
+    tilo_test_env::whole_test_within(Duration::from_secs(300));
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = docked();
     let mut client = client(&mut session);

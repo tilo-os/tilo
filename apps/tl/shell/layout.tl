@@ -121,6 +121,11 @@ type LayoutRow (origin: session.layout_row) {
     name: Text merge register
     /// Whether it is the row in front in its workspace.
     current: Bool
+    /// The displays that show it, by id (`device.screen.output`): one display shows every row,
+    /// and displays the person works on apart each keep the row they show while the person works
+    /// on another, so each part of the shell draws the rows its own display names. Empty where the
+    /// layout knows no display, where every row is drawn.
+    shown_on: List<Int>
     /// How far this row's places are scrolled sideways, as the desktop beside the tree presents
     /// it: the row is drawn at this offset, and the person's wheel or fingers ask the desktop for
     /// another. Empty where nothing presents a pan, and the row scrolls itself.

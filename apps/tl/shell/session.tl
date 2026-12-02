@@ -57,13 +57,3 @@ fn front_workspace_name() -> Text {
     }
     return ""
 }
-
-/// The name of the row in front in the workspace in front: the strip the bar names after the
-/// workspace.
-fn front_strip_name() -> Text {
-    let w = front_workspace()
-    if let r = layout.rows.find(r -> r.workspace == w and r.current) {
-        return r.name
-    }
-    return ""
-}

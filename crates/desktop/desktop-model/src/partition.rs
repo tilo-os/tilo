@@ -477,6 +477,26 @@ mod tests {
         }
     }
 
+    /// Each strip of the person's layout, by id, with the displays it names as showing it.
+    fn shown_on(tree: &crate::tree::Layout) -> Vec<(StripId, Vec<i64>)> {
+        let naming = crate::reading::Naming {
+            workspace: &|name| name.to_owned(),
+            row: &|name, _| name.to_owned(),
+        };
+        crate::reading::of(tree, String::new(), &naming, |_, _| {
+            crate::reading::LayoutPlaceReading::default()
+        })
+        .rows
+        .into_iter()
+        .map(|row| {
+            (
+                StripId(row.key.parse().expect("a strip's id")),
+                row.shown_on,
+            )
+        })
+        .collect()
+    }
+
     /// `displays` with the monitor `primary` made the primary one.
     fn with_primary(mut displays: Vec<Display>, primary: &str) -> Vec<Display> {
         for display in &mut displays {
@@ -657,10 +677,23 @@ mod tests {
             assert!(tree.focus_display(1));
             assert_eq!(tree.active_strip_id(), Some(StripId(1)));
             assert_eq!(tree.strip_shown_on(0), Some(StripId(2)));
+            // The person's layout names, for each strip, the displays that show it, so each
+            // display's part of a shell draws its own.
+            assert_eq!(
+                shown_on(&tree),
+                [(StripId(1), vec![1]), (StripId(2), vec![0])],
+            );
             // A strip shown on a display that is not focused stays there.
             assert!(tree.show_strip_on(0, StripId(1)));
             assert_eq!(tree.strip_shown_on(0), Some(StripId(1)));
             assert_eq!(tree.active_strip_id(), Some(StripId(1)));
+            // Down to one display, it shows every strip of the workspace again.
+            assert!(tree.reconcile_displays(&docked()[..1]));
+            assert_eq!(
+                shown_on(&tree),
+                [(StripId(1), vec![0]), (StripId(2), vec![0])],
+                "one display shows every strip"
+            );
         }
 
         phase a_monitor_plugged_in_while_the_shell_runs_takes_a_group_and_hands_its_groups_on_when_it_goes;
@@ -683,6 +716,11 @@ mod tests {
             // remembers it came from the monitor.
             assert!(tree.reconcile_displays(&docked()[..1]));
             assert!(!tree.is_partitioned(), "one display shows one strip");
+            assert_eq!(
+                shown_on(&tree),
+                [(StripId(1), vec![0])],
+                "one display shows every strip"
+            );
             assert_eq!(tree.outputs.display_of(2), Some(0));
             assert_eq!(
                 tree.outputs.origin.get(&2).map(String::as_str),

@@ -1421,6 +1421,9 @@ d-sm4scdu2 = Vorne
 d-bowkspu3 = Shell
     .doc = Die Shell, die ihn angelegt hat; leer liest sich als die dieser Shell.
 
+d-gligmvpo = Angezeigt auf
+    .doc = Die Bildschirme, die sie zeigen, nach ihrer Kennung (`device.screen.output`): ein Bildschirm zeigt jede Reihe, und getrennt genutzte Bildschirme behalten jeweils die Reihe, die sie zeigen, während die Person an einem anderen arbeitet, sodass jeder Teil der Shell die Reihen zeichnet, die sein eigener Bildschirm nennt. Leer, wo das Layout keinen Bildschirm kennt; dort wird jede Reihe gezeichnet.
+
 d-qa4vlh5j = Verschiebung
     .doc = Wie weit die Plätze dieser Zeile seitlich verschoben sind, wie es der Desktop neben dem Baum zeigt: die Zeile wird bei diesem Versatz gezeichnet, und Rad oder Finger der Person bitten den Desktop um einen anderen.
 

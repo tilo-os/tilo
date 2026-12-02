@@ -30,6 +30,13 @@ pub struct LayoutRowReading {
     pub shell: String,
     /// Whether it is the row in front in its workspace.
     pub current: bool,
+    /// The displays that show it, by id ([`crate::partition::Display::id`]). One display shows
+    /// every row of the workspace in front; displays the person works on apart each keep the row
+    /// they show while the person works on another, so a shell part draws the rows its own display
+    /// names here. Empty for a row no display shows, and for every row where the layout knows no
+    /// display (a page on the web), where a shell draws every row.
+    #[serde(default)]
+    pub shown_on: Vec<i64>,
     /// How far this row's places are scrolled sideways, in logical px, as the desktop beside the
     /// tree presents it: a shell draws the row at this offset, and the person's wheel or fingers
     /// ask the desktop for another. Absent where nothing presents a pan (a page showing the
@@ -246,6 +253,19 @@ pub fn of(
                 name: (naming.row)(&row.name, at),
                 shell: SHELL.to_owned(),
                 current: Some(row.id) == front,
+                shown_on: if workspace.id() == tree.active {
+                    tree.outputs
+                        .displays
+                        .iter()
+                        .filter(|display| {
+                            !tree.is_partitioned()
+                                || tree.strip_shown_on(display.id) == Some(row.id)
+                        })
+                        .map(|display| i64::from(display.id))
+                        .collect()
+                } else {
+                    Vec::new()
+                },
                 pan: None,
             });
             for group in &row.window_groups {

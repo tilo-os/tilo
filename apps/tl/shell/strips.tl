@@ -61,6 +61,39 @@ fn rows_of(a: Layout, workspace: Text) -> List<LayoutRow> {
     a.rows.filter(r -> r.workspace == workspace)
 }
 
+/// Whether the row the strip `s` stands in is one this part's display shows: a strip in a row
+/// another display keeps is drawn there, never here.
+fn strip_row_shown_here(a: Layout, s: LayoutStrip) -> Bool {
+    if let r = a.rows.find(r -> r.key == s.row) {
+        return row_shown_here(a, r)
+    }
+    return true
+}
+
+/// Whether the row `r` is one the display this part draws shows: one display shows every row,
+/// and displays the person works on apart each keep the row they show while the person works on
+/// another, so a part draws its own display's rows and never the one in front on the display
+/// beside it. Where the session names no row for this display (a page on the web, which knows no
+/// display), every row is shown.
+fn row_shown_here(a: Layout, r: LayoutRow) -> Bool {
+    if r.shown_on.any(d -> d == device.screen.output) {
+        return true
+    }
+    return not a.rows.any(
+        x -> x.workspace == r.workspace and x.shown_on.any(d -> d == device.screen.output),
+    )
+}
+
+/// The row the person is at among `rows` on this part's display, which the strip count numbers and
+/// the strip before is reached from: the row in front where this display shows it, else the row
+/// the session names this display as keeping while the person works on another.
+fn row_in_front_here(a: Layout, rows: List<LayoutRow>) -> Option<LayoutRow> {
+    if let front = rows.find(r -> r.current and row_shown_here(a, r)) {
+        return front
+    }
+    rows.find(r -> r.shown_on.any(d -> d == device.screen.output))
+}
+
 /// The strip the shell shows in front: the one whose window has the keyboard on this device, as
 /// the session reads it, or the window that came last while none has.
 fn strip_in_front(a: Layout) -> Text {
@@ -70,7 +103,9 @@ fn strip_in_front(a: Layout) -> Text {
 /// The strips maximized: each shows alone, filling the shell, the others behind
 /// it. Empty while none is.
 fn maximized_strips(a: Layout) -> List<LayoutStrip> {
-    a.strips.filter(s -> s.maximized and s.display == device.screen.output)
+    a.strips.filter(
+        s -> s.maximized and s.display == device.screen.output and strip_row_shown_here(a, s),
+    )
 }
 
 /// The style switch: every style every installed package offers, the one in use lit, so a
@@ -153,7 +188,8 @@ view style_menu(compact: Bool) {
 }
 
 /// The shell's windows, filling the room between the bar and the dock: the maximized strips alone
-/// when one is, else each row of the workspace in front with its strips side by side. The rows
+/// when one is, else the rows of the workspace in front this display shows, each with its strips
+/// side by side. The rows
 /// stand in a shell that fills the room it is given, so a window takes the shell's height and its
 /// app is the whole of it under the window's one bar.
 ///
@@ -305,11 +341,12 @@ view start_cards() {
     }
 }
 
-/// The rows of one workspace, filling the room the shell gives them: a workspace's rows stand
-/// under one another, each the height of its share of the shell.
+/// The rows of one workspace this part's display shows, filling the room the shell gives them:
+/// they stand under one another, each the height of its share of the shell. One display shows
+/// every row; displays worked on apart each show their own.
 view workspace_rows(a: Layout, workspace: Text, lists: Bool, compact: Bool) {
     stack(gap: .group, fill) {
-        for held in rows_of(a, workspace) {
+        for held in rows_of(a, workspace).filter(r -> row_shown_here(a, r)) {
             rows_of_the_shell(a, held, lists, compact, fill(1))
         }
     }
@@ -2177,7 +2214,7 @@ fn show_window_of_strip(key: Text) -> Option<device.Window> {
 view strip_before(a: Layout) {
     if let held = shown_workspace(a) {
         let rows = rows_of(a, held.key)
-        if let current = rows.find(r -> r.current) {
+        if let current = row_in_front_here(a, rows) {
             let at = rows.index_of(current) ?? 0
             if let before = rows.at(at - 1) {
                 ui.Card {
@@ -2197,26 +2234,26 @@ view strip_before(a: Layout) {
 view strip_count(a: Layout) {
     if let held = shown_workspace(a) {
         let rows = rows_of(a, held.key)
-        if let current = rows.find(
-                r -> r.current and (rows.len() > 1 or row_holds_a_window(a, r.key)),
-            ) {
-            let at = rows.index_of(current) ?? 0
-            let number = at + 1
-            // The count and the new-strip press stand on one card: the band's windows run under
-            // it, so it needs a ground of its own to cover their words, and the two read as the
-            // one control the band keeps at its trailing edge. It hangs from that edge, so a
-            // longer count takes room from the band and never moves the press.
-            ui.Card {
-                row(gap: .tight, align: .center) {
-                    ui.Text(
-                        "{number} of {rows.len()}",
-                        role: .caption,
-                        secondary: true,
-                        numeric: true,
-                        lines: 1,
-                    )
-                    ui.Button("New strip", icon: .plus, icon_only: true, role: .plain) {
-                        on press: session.new_strip()
+        if let current = row_in_front_here(a, rows) {
+            if rows.len() > 1 or row_holds_a_window(a, current.key) {
+                let at = rows.index_of(current) ?? 0
+                let number = at + 1
+                // The count and the new-strip press stand on one card: the band's windows run
+                // under it, so it needs a ground of its own to cover their words, and the two read
+                // as the one control the band keeps at its trailing edge. It hangs from that edge,
+                // so a longer count takes room from the band and never moves the press.
+                ui.Card {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(
+                            "{number} of {rows.len()}",
+                            role: .caption,
+                            secondary: true,
+                            numeric: true,
+                            lines: 1,
+                        )
+                        ui.Button("New strip", icon: .plus, icon_only: true, role: .plain) {
+                            on press: session.new_strip()
+                        }
                     }
                 }
             }

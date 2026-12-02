@@ -746,6 +746,10 @@ fn row_fields(r: &LayoutRowReading) -> Vec<(&'static str, Value)> {
         ("shell", text(&r.shell)),
         ("current", Value::Bool(r.current)),
         (
+            "shown_on",
+            Value::List(r.shown_on.iter().copied().map(Value::Int).collect()),
+        ),
+        (
             "pan",
             r.pan.map_or(Value::Opt(None), |offset| {
                 Value::Opt(Some(Box::new(Value::Float(offset))))
