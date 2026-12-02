@@ -3670,8 +3670,11 @@ impl AppBrokerState {
                 provider.parse::<u64>().ok()
             )
         };
+        // A provider that is no app's connection (a workspace naming one of its apps' actions)
+        // has no directory to ask: the call is unknown here, and its id is given back, so the
+        // app that publishes the action takes it under the same id.
         let Some(peer) = peer else {
-            return Pending::ready(Err(ActionCallError::UnknownAction));
+            return self.finish_started(request.invocation, Err(ActionCallError::UnknownAction));
         };
         let described = self.describe_peer_action(peer, &request.target.address);
         let (receipt, answered) = pending();

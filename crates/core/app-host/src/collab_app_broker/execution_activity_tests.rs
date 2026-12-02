@@ -1985,3 +1985,30 @@ async fn an_at_most_once_actions_failure_reaches_its_caller_as_a_failure() {
         other => panic!("the caller is left at {other:?}"),
     }
 }
+
+/// An app's action on one of its records, named by the workspace it works in rather than the
+/// connection that publishes it (as a job's handler names its app's action): the workspace has no
+/// such action of its own, so the app that publishes it answers, under the same invocation id the
+/// caller gave. The workspace's look leaves no claim on that id behind.
+#[tokio::test]
+async fn an_apps_record_action_named_by_its_workspace_is_answered_by_the_app() {
+    let (state, caller, mut app) = fixture();
+    let workspace = caller.workspace().unwrap().to_owned();
+    let mut surfaces = state.published_surfaces();
+    surfaces[0].actions[0].address =
+        tilo_actions::ActionAddress::new("tl:so.tilo.test:record-a", "update");
+    state.replace_published_surfaces_for_test(surfaces);
+    let mut request = request();
+    request.target = RemoteActionTarget {
+        provider: tilo_actions::remote::workspace_provider(&workspace),
+        address: tilo_actions::ActionAddress::new("tl:so.tilo.test:record-a", "update"),
+    };
+    let answered =
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request));
+    assert!(
+        answered.is_ok(),
+        "the app answers its own action: {answered:?}"
+    );
+    let delivered = app.try_recv().expect("the app was given the call");
+    assert_eq!(delivered.invocation, request.invocation);
+}
