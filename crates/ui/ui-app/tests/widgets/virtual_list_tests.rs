@@ -427,6 +427,59 @@ fn a_row_that_grows_in_place_takes_its_height_and_its_presses() {
     assert_eq!(saved.get(), 1, "the press on Save reached Save");
 }
 
+#[test]
+fn rows_under_a_finger_stand_a_finger_apart_and_settle() {
+    // Under a touch pointer the list holds every row at least a finger's reach tall. Rows whose
+    // content comes to less stand that far apart too: a list that held them taller than it laid
+    // them never found its end where its heights put it, and asked to lay out again on every pass.
+    fn boxes(node: &InspectionNode, name: &str, out: &mut Vec<[f64; 4]>) {
+        if node.widget == name {
+            out.push(node.rect);
+        }
+        for child in &node.children {
+            boxes(child, name, out);
+        }
+    }
+    let build = |_: &VecListModel<u32, u32>, _: usize, key: &u32| {
+        Box::new(Text::new(&format!("Row {key}"))) as Element
+    };
+    let list = VirtualList::new(
+        VecListModel::new((0..3_u32).collect(), |item| *item).expect("the rows"),
+        20.0,
+        build,
+    )
+    .fitting_rows();
+    let column = tilo_ui_app::widget::arrange::Stack::stack().push(Box::new(list));
+    let mut window = Driver::for_root(
+        tilo_ui_app::State::new(),
+        column,
+        (390, 480),
+        Theme::light(),
+    );
+    window.set_interaction_environment(InteractionEnvironment::TOUCH);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    assert_eq!(window.take_skip_report(), None, "the list settles");
+    let root = window.inspection().root;
+    let mut texts = Vec::new();
+    boxes(&root, "Text", &mut texts);
+    let tops: Vec<f64> = texts.iter().map(|[_, y, _, _]| *y).collect();
+    assert_eq!(tops.len(), 3, "every row is drawn: {tops:?}");
+    for pair in tops.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= 47.5,
+            "rows stand a finger's reach apart: {tops:?}"
+        );
+    }
+    let mut lists = Vec::new();
+    boxes(&root, "VirtualList", &mut lists);
+    assert!(
+        (lists[0][3] - 144.0).abs() < 0.5,
+        "the list is as tall as the rows it holds: {lists:?}"
+    );
+}
+
 /// A grid of cards, each a card under its hover toolbar: a card that layers its parts stands at the
 /// height its content comes to, the line under it starts below it, and a press on the card's own
 /// control reaches it.

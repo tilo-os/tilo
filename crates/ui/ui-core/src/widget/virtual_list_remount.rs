@@ -185,10 +185,16 @@ impl VirtualRows {
                 bottom: length(0.0_f32),
             };
             style.size.width = Dimension::auto();
-            // The list measures a row at least a pixel tall (one not drawn yet comes to none):
-            // laid as tall as it is measured, the rows end where the list's heights say, and a
-            // list as tall as its rows settles rather than remounting them on every pass.
-            style.min_size.height = Dimension::length(px(ROW_FLOOR));
+            // The list holds a row at least a pixel tall (one not drawn yet comes to none), and
+            // under a touch pointer at least a finger's reach with its band: laid as tall as the
+            // list holds it, the rows end where the list's heights say, and a list as tall as
+            // its rows settles rather than remounting them on every pass.
+            let least = if self.row_open(index) {
+                (self.viewport.minimum_height() - band).max(ROW_FLOOR)
+            } else {
+                ROW_FLOOR
+            };
+            style.min_size.height = Dimension::length(px(least));
             if style != *current {
                 let _ = taffy.set_style_of(child, style);
             }
