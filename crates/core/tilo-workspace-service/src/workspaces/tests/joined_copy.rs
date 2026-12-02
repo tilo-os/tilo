@@ -1322,6 +1322,51 @@ async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
     home.shutdown().await;
 }
 
+/// What `workspaces` answers `reader`'s read `command` of `workspace`, within the hang budget:
+/// `what` names the wait.
+async fn answered(
+    workspaces: &Workspaces,
+    (workspace, reader): (&str, &str),
+    command: &Command,
+    what: &str,
+) -> collab_types::store::wire::Reply {
+    tilo_test_env::within(what, workspaces.resource_read(workspace, reader, command))
+        .await
+        .expect("the read is answered")
+}
+
+/// `desk` takes in `workspace`, which `home` serves, as a copy synced with it, running the app
+/// the tests write in: the moment it holds the copy, before the copy caught up.
+async fn takes_in(desk: &TestHost, home: &TestHost, workspace: &str) -> WorkspaceId {
+    declare_app(desk, APP, &surface());
+    let hint = {
+        let state = home.workspaces().workspace(workspace).await.unwrap();
+        let hosted = state.lock().await;
+        home.workspaces()
+            .transport_hint(&hosted)
+            .expect("the home device's address")
+    };
+    let workspace_id = WorkspaceId::parse(workspace).unwrap();
+    desk.workspaces()
+        .hold_as_member(workspace_id, &hint)
+        .await
+        .expect("the desk holds the workspace");
+    workspace_id
+}
+
+/// A part's own thread asks whether `workspace`'s copy caught up, as the first to ask: the watch
+/// starts on the service's runtime, not the asker's, which has none.
+fn watches_from_a_plain_thread(workspaces: &Workspaces, workspace: WorkspaceId) {
+    let asking = workspaces.clone();
+    let asked = std::thread::spawn(move || asking.member_caught_up(workspace).is_some())
+        .join()
+        .expect("asking from a thread no runtime drives answers");
+    assert!(
+        asked,
+        "the copy's watch starts for a thread no runtime drives"
+    );
+}
+
 /// Ada's desk asks for her note the moment it takes her workspace in, before its copy caught up
 /// with her home device: the answer waits for the copy and is the note, never a none an app would
 /// make a second note on. (Tasks opening on a phone that just joined makes its root on a none,
@@ -1344,34 +1389,24 @@ async fn a_joined_copy_answers_a_read_once_it_caught_up_and_at_once_offline() {
     );
     let desk =
         test_host_holding_as_member(desk_dir.path(), &key, &cert, Arc::clone(&desk_keys)).await;
-    declare_app(&desk, APP, &surface());
-    let hint = {
-        let state = home.workspaces().workspace(&workspace).await.unwrap();
-        let hosted = state.lock().await;
-        home.workspaces()
-            .transport_hint(&hosted)
-            .expect("the home device's address")
-    };
-    let workspace_id = WorkspaceId::parse(&workspace).unwrap();
-    desk.workspaces()
-        .hold_as_member(workspace_id, &hint)
-        .await
-        .expect("the desk holds the workspace");
+    let workspace_id = takes_in(&desk, &home, &workspace).await;
     assert!(
         !desk.workspaces().caught_up_once(workspace_id),
         "a copy just taken in has caught up with nothing"
     );
+    watches_from_a_plain_thread(desk.workspaces(), workspace_id);
     let reader = hex::encode(desk.workspaces().signing_device().cert.user_public_key);
     let get = Command::Get {
         kind: NOTE.to_owned(),
         id: "home".to_owned(),
     };
-    let read = tilo_test_env::within(
+    let read = answered(
+        desk.workspaces(),
+        (&workspace, &reader),
+        &get,
         "the desk answers the read",
-        desk.workspaces().resource_read(&workspace, &reader, &get),
     )
-    .await
-    .expect("the note reads");
+    .await;
     assert!(
         matches!(read, collab_types::store::wire::Reply::Resource(Some(_))),
         "the desk read {read:?} of a note the workspace holds"
@@ -1423,12 +1458,13 @@ async fn a_joined_copy_answers_a_read_once_it_caught_up_and_at_once_offline() {
         matches!(read, collab_types::store::wire::Reply::Resource(None)),
         "started again away from its home device the desk read {read:?}"
     );
-    let read = tilo_test_env::within(
+    let read = answered(
+        desk.workspaces(),
+        (&workspace, &reader),
+        &get,
         "the desk started again reads what it holds",
-        desk.workspaces().resource_read(&workspace, &reader, &get),
     )
-    .await
-    .expect("the note reads");
+    .await;
     assert!(
         matches!(read, collab_types::store::wire::Reply::Resource(Some(_))),
         "started again the desk read {read:?} of the note it holds"

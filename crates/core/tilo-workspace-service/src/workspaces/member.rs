@@ -1719,7 +1719,16 @@ impl Workspaces {
         };
         let caught_up = said.subscribe();
         let weak = Arc::downgrade(&self.inner);
-        tokio::spawn(async move {
+        // Asked on a thread no runtime drives (a part's own thread), the watch runs on this
+        // service's own: a watch that cannot start leaves the copy read as not caught up.
+        let Some(runtime) = tokio::runtime::Handle::try_current()
+            .ok()
+            .or_else(|| self.record_writes_runtime())
+        else {
+            self.inner.member_caught.lock_recover().remove(&name);
+            return None;
+        };
+        runtime.spawn(async move {
             // Whether this copy's file keeps that it caught up once.
             let mut kept_once = false;
             loop {
