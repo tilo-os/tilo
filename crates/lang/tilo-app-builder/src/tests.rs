@@ -1213,7 +1213,7 @@ fn package_size_is_reported_against_the_app_budget() {
     );
     let rendered = report.render();
     assert!(
-        rendered.contains("75% of the 2.0 KiB budget, 0% of the 8.0 MiB limit"),
+        rendered.contains("75% of the 2 KiB budget, 0% of the 8 MiB limit"),
         "{rendered}"
     );
     let json = report.to_json();
@@ -1230,7 +1230,7 @@ fn package_size_is_reported_against_the_app_budget() {
     .unwrap();
     assert_eq!(
         over.overruns(),
-        ["the package is 1 B over its budget of 2.0 KiB"]
+        ["the package is 1 B over its budget of 2 KiB"]
     );
 
     // A build that links the toolkit in answers to the registry's limit for
@@ -1245,7 +1245,7 @@ fn package_size_is_reported_against_the_app_budget() {
     .unwrap();
     assert_eq!(android.limit, tilo_app_package::MAX_DESKTOP_APP_TAPP_BYTES);
     assert!(
-        android.render().contains("25% of the 64.0 MiB limit"),
+        android.render().contains("25% of the 64 MiB limit"),
         "{}",
         android.render()
     );

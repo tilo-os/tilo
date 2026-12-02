@@ -87,8 +87,8 @@ impl InstallError {
             }
             InstallError::NotEnoughSpace { needed, available } => format!(
                 "not enough space: it needs {}, {} is free",
-                readable_size(*needed),
-                readable_size(*available)
+                tilo_formats::size(*needed, tilo_formats::RegionFormats::default(), "en"),
+                tilo_formats::size(*available, tilo_formats::RegionFormats::default(), "en")
             ),
             InstallError::RuntimeUnavailable {
                 package_id,
@@ -138,17 +138,6 @@ fn available_space(dir: &Path) -> Option<u64> {
     {
         let _ = dir;
         None
-    }
-}
-
-fn readable_size(bytes: u64) -> String {
-    const MB: u64 = 1000 * 1000;
-    const GB: u64 = 1000 * MB;
-    if bytes >= GB {
-        let tenths = bytes.saturating_mul(10) / GB;
-        format!("{}.{} GB", tenths / 10, tenths % 10)
-    } else {
-        format!("{} MB", bytes.div_ceil(MB))
     }
 }
 
@@ -1000,7 +989,7 @@ mod tests {
             let refused = room_for_install(package, 1_500_000_000).expect_err("too little room");
             assert_eq!(
                 refused.user_message(),
-                "not enough space: it needs 2.2 GB, 1.5 GB is free"
+                "not enough space: it needs 2.3 GB, 1.5 GB is free"
             );
         }
 

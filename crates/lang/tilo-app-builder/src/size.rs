@@ -223,8 +223,8 @@ impl SizeReport {
         {
             overruns.push(format!(
                 "the package is {} over its budget of {}",
-                human(self.archive.saturating_sub(budget)),
-                human(budget)
+                tilo_ui_base::format::memory(self.archive.saturating_sub(budget)),
+                tilo_ui_base::format::memory(budget)
             ));
         }
         if let Some(budget) = self.budget.binary {
@@ -236,8 +236,8 @@ impl SizeReport {
                 overruns.push(format!(
                     "{} is {} over the binary budget of {}",
                     file.path.display(),
-                    human(file.bytes.saturating_sub(budget)),
-                    human(budget)
+                    tilo_ui_base::format::memory(file.bytes.saturating_sub(budget)),
+                    tilo_ui_base::format::memory(budget)
                 ));
             }
         }
@@ -259,16 +259,16 @@ impl SizeReport {
                 text,
                 "\n  {:<width$}  {:>10}",
                 file.path.display().to_string(),
-                human(file.bytes)
+                tilo_ui_base::format::memory(file.bytes)
             );
             if let Some(sections) = file.sections {
                 let _ = write!(
                     text,
                     "  code {} · read-only {} · linking {} · other {}",
-                    human(sections.code),
-                    human(sections.read_only),
-                    human(sections.linking),
-                    human(sections.other)
+                    tilo_ui_base::format::memory(sections.code),
+                    tilo_ui_base::format::memory(sections.read_only),
+                    tilo_ui_base::format::memory(sections.linking),
+                    tilo_ui_base::format::memory(sections.other)
                 );
             }
         }
@@ -277,19 +277,19 @@ impl SizeReport {
             shares.push(format!(
                 "{}% of the {} budget",
                 percent(self.archive, budget),
-                human(budget)
+                tilo_ui_base::format::memory(budget)
             ));
         }
         shares.push(format!(
             "{}% of the {} limit",
             percent(self.archive, self.limit),
-            human(self.limit)
+            tilo_ui_base::format::memory(self.limit)
         ));
         let _ = write!(
             text,
             "\n  {:<width$}  {:>10}  {}",
             "package",
-            human(self.archive),
+            tilo_ui_base::format::memory(self.archive),
             shares.join(", ")
         );
         text
@@ -319,21 +319,4 @@ impl SizeReport {
 
 fn percent(part: u64, whole: u64) -> u64 {
     part.saturating_mul(100).checked_div(whole).unwrap_or(0)
-}
-
-/// `741.9 KiB`, `1.2 MiB`, `512 B`.
-#[must_use]
-pub fn human(bytes: u64) -> String {
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a display rounding to one decimal place"
-    )]
-    let value = bytes as f64;
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KiB", value / 1024.0)
-    } else {
-        format!("{:.1} MiB", value / (1024.0 * 1024.0))
-    }
 }
