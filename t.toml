@@ -4580,6 +4580,7 @@ name = "tilo-vm-binary-x86_64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime"
 run = "cargo build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime\nrm -rf /target/tilo-vm-bin && mkdir -p /target/tilo-vm-bin\ncd \"$CARGO_TARGET_DIR/debug\" && cp tilo-vm tilo tilo-runtime /target/tilo-vm-bin/\n"
+env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 requires = ["arch=x86_64"]
 outputs = ["/target/tilo-vm-bin/**"]
 default = false
@@ -4589,6 +4590,7 @@ name = "tilo-vm-binary-aarch64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime"
 run = "cargo build --locked -p tilo-vm --bin tilo-vm -p tilo-cli --bin tilo -p tilo-daemon --bin tilo-runtime\nrm -rf /target/tilo-vm-bin && mkdir -p /target/tilo-vm-bin\ncd \"$CARGO_TARGET_DIR/debug\" && cp tilo-vm tilo tilo-runtime /target/tilo-vm-bin/\n"
+env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 requires = ["arch=arm64"]
 outputs = ["/target/tilo-vm-bin/**"]
 default = false
