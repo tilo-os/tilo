@@ -630,10 +630,6 @@ fn a_comment_is_about_its_task_so_the_page_does_not_list_it_as_made_from_it() {
 /// action, never the comment its declaration explains to whoever writes the app. The history is the
 /// one a window of Tasks shows of the task under its bar's History; the task's page draws none.
 #[test]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one scenario drives the history of a whole step"
-)]
 fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration() {
     let (ada, _bo, task, _said, _asked) = ada_and_bo_after_a_comment();
     let history_title =
@@ -661,29 +657,8 @@ fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration()
         .find(history_title)
         .cloned()
         .expect("the window's History shows the task's history");
-    // What the History says: its texts, and the sentence a step's time leads with ("bo
-    // commented · "), word by word.
-    let said: Vec<String> = section
-        .of_kind("ui.Text")
-        .into_iter()
-        .filter_map(|node| node.props.get("value"))
-        .chain(
-            section
-                .of_kind("ui.Time")
-                .into_iter()
-                .filter_map(|node| node.props.get("lead")),
-        )
-        .filter_map(|value| match value {
-            Value::Text(text) => Some(text.clone()),
-            _ => None,
-        })
-        .collect();
-    let words: Vec<String> = said
-        .iter()
-        .flat_map(|text| text.split(|c: char| c.is_whitespace() || c == '·'))
-        .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect();
+    let said = what_a_history_section_says(&section);
+    let words = words_of(&said);
     assert!(
         words.iter().any(|word| word == "commented"),
         "the entry says what Bo did, in the words the app declares: {words:?}"
@@ -744,6 +719,35 @@ fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration()
         2,
         "each step reviews a restore: {reviewed:?}"
     );
+}
+
+/// What a history section says: its texts, and the sentence a step's time leads with ("bo
+/// commented · ").
+fn what_a_history_section_says(section: &UiNode) -> Vec<String> {
+    section
+        .of_kind("ui.Text")
+        .into_iter()
+        .filter_map(|node| node.props.get("value"))
+        .chain(
+            section
+                .of_kind("ui.Time")
+                .into_iter()
+                .filter_map(|node| node.props.get("lead")),
+        )
+        .filter_map(|value| match value {
+            Value::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What `said` says, word by word, a step's time punctuation gone.
+fn words_of(said: &[String]) -> Vec<String> {
+    said.iter()
+        .flat_map(|text| text.split(|c: char| c.is_whitespace() || c == '·'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Ada's workspace with Tasks' discussion scenario run in it: the task it answers with, and what
