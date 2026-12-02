@@ -2910,8 +2910,7 @@ mod cases {
             let forms = |b: &Browser| {
                 b.rt.project(&b.read(&b.root, "forms"))["items"]
                     .as_array()
-                    .map(Vec::len)
-                    .unwrap_or(0)
+                    .map_or(0, Vec::len)
             };
             assert_eq!(forms(&b), 1, "the form is remembered");
             b.run("forget_all_forms", &[("b", Value::resource(&b.root))]);

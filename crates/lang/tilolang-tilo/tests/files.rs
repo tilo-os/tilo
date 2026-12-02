@@ -322,7 +322,7 @@ impl FilesHost for Disk {
             std::fs::read_to_string(self.resolve(from)).map_err(|error| error.to_string())?;
         let folder = self.resolve(to);
         std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-        let mut came = 0;
+        let mut came: i64 = 0;
         for name in body.lines().filter(|line| !line.is_empty()) {
             let source = folder.parent().expect("a folder").join(name);
             std::fs::copy(&source, folder.join(name)).map_err(|error| error.to_string())?;
