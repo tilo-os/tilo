@@ -3390,6 +3390,48 @@ mod store {
         assert!(store.get(ISSUE, "b", &all).is_some());
     }
 
+    /// A step through history is judged by whose step it takes back: the store tells the check
+    /// who made the invocation an undo moves, as the document holds it, wherever the undo was
+    /// written.
+    #[test]
+    fn an_undo_is_judged_by_who_made_the_step_it_takes_back() {
+        let mut here = issues();
+        let mut there = issues();
+        let made = here
+            .put(
+                ISSUE,
+                "a",
+                resource("board", "a0", "Draft", "open"),
+                &stamp("make", "i1"),
+            )
+            .unwrap();
+        assert!(deliver(&made, &mut there, &|_: &Proposal<'_>| true).is_empty());
+        let undo = Stamp {
+            invoker: "bo".to_owned(),
+            undoes: Some("i1".to_owned()),
+            ..stamp("make", "i2")
+        };
+        let undone = here.undo("i1", &undo).unwrap();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let refused = deliver(&undone, &mut there, &|proposal: &Proposal<'_>| {
+            asked.borrow_mut().push(proposal.taken_back.clone());
+            false
+        });
+        assert_eq!(
+            refused.len(),
+            undone.len(),
+            "the check that refuses it decides it"
+        );
+        assert_eq!(
+            asked.into_inner(),
+            vec![
+                tilo_resource_store::TakenBack::Step(Some(tilo_actions::Acting::person("ada")));
+                undone.len()
+            ],
+            "each change of the undo names Ada's step"
+        );
+    }
+
     /// A stamp of `verb` in `invocation`, written at `moment`.
     fn stamp_at(verb: &str, invocation: &str, moment: u64) -> Stamp {
         Stamp {

@@ -3893,6 +3893,19 @@ impl Store {
         }
     }
 
+    /// Who made the invocation the step through history `stamp` takes back, as `doc_id` holds it
+    /// ([`Proposal::taken_back`]): what such a step is decided by.
+    fn taken_back(&mut self, doc_id: &str, stamp: Option<&Stamp>) -> crate::admit::TakenBack {
+        let Some(invocation) = stamp.and_then(|stamp| stamp.undoes.as_deref()) else {
+            return crate::admit::TakenBack::Nothing;
+        };
+        crate::admit::TakenBack::Step(
+            self.doc(doc_id)
+                .ok()
+                .and_then(|doc| invoker_of_invocation(doc, invocation)),
+        )
+    }
+
     /// Whether `received` may take effect in `doc_id` as it stands.
     fn judge(
         &mut self,
@@ -4001,6 +4014,7 @@ impl Store {
             }
         }
         self.judge_readers(doc_id, readers, &touched, &received.change)?;
+        let taken_back = self.taken_back(doc_id, stamp.as_ref());
         admit
             .admit(&Proposal {
                 doc: doc_id,
@@ -4008,6 +4022,7 @@ impl Store {
                 author: &received.author,
                 stamp: stamp.as_ref(),
                 touched: &touched,
+                taken_back,
             })
             .map_err(Refusal::NotPermitted)
     }
@@ -4634,6 +4649,16 @@ fn hydrated_resource(value: &automerge::hydrate::Value) -> Option<(String, Resou
             read: None,
         },
     ))
+}
+
+/// Who made the invocation `invocation` in `doc`, as the first of its changes there names them: what
+/// a step through history that takes it back is decided by. `None` when the document holds no
+/// change of it, or that change names nobody.
+fn invoker_of_invocation(doc: &Automerge, invocation: &str) -> Option<tilo_actions::Acting> {
+    doc.get_changes(&[]).iter().find_map(|change| {
+        let stamp = Stamp::of(change).filter(|stamp| stamp.invocation == invocation)?;
+        collab_types::claim::stamp_invoker(&stamp).ok()
+    })
 }
 
 /// The app each queued effect the change `touched` touches says it is for, as `doc` stands:

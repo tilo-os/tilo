@@ -36,7 +36,7 @@ mod snapshot;
 pub mod store;
 pub mod wire;
 
-pub use admit::{Admit, Group, Origin, Proposal, Received, Refusal, Stamp};
+pub use admit::{Admit, Group, Origin, Proposal, Received, Refusal, Stamp, TakenBack};
 pub use collab_types::store::{WORKSPACE_MEMBERS_ID, WORKSPACE_MEMBERS_KIND};
 pub use id::{doc_of, item_of, split_device_id};
 pub use index::{Change, Commit, CommitHook, Index};

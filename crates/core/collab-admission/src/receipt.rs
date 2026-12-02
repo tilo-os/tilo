@@ -425,8 +425,70 @@ fn decide_cleartext_changes(
         let read: Option<WrittenUnits<'_>> = written.is_some().then_some(&read as WrittenUnits<'_>);
         check_claims(&claims, document, None, read, Some(&*surface), allows)?;
     }
+    if check_undo_marks(changes, holding, document, allows)? == Receipt::Hold {
+        return Ok(Receipt::Hold);
+    }
     // Decided last, so a change refused its grant says so first.
     check_genesis_first(changes, holding)?;
+    Ok(Receipt::Admit)
+}
+
+/// The steps `change` marks taken back or brings back again: the hashes of the
+/// [`tilo_actions::UNDONE_KEY`] root keys it puts or deletes.
+fn undo_marks(change: &automerge::Change) -> Vec<automerge::ChangeHash> {
+    use automerge::legacy::{Key, ObjectId};
+    change
+        .decode()
+        .operations
+        .iter()
+        .filter_map(|op| match (&op.obj, &op.key) {
+            (ObjectId::Root, Key::Map(key)) => key
+                .strip_prefix(tilo_actions::UNDONE_KEY)
+                .and_then(|hash| hash.parse().ok()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Refuse a change that marks someone else's step taken back, or brings it back again, unless its
+/// author may moderate the record ([`collab_types::receipt::may_take_back`]): whose a step is, is
+/// what its stamp names, and hiding a step from its person's undo acts on what they made. A
+/// change that marks a step this receiver does not hold yet waits for it.
+fn check_undo_marks(
+    changes: &[automerge::Change],
+    holding: Option<&automerge::Automerge>,
+    document: &WrittenDocument<'_>,
+    allows: &Allows<'_>,
+) -> Result<Receipt, ReceiptRefusal> {
+    for change in changes {
+        let marks = undo_marks(change);
+        if marks.is_empty() {
+            continue;
+        }
+        let by = collab_types::claim::invoker_of(change);
+        for hash in marks {
+            use automerge::ReadDoc as _;
+            let step = changes
+                .iter()
+                .find(|earlier| earlier.hash() == hash)
+                .cloned()
+                .or_else(|| holding.and_then(|kept| kept.get_change_by_hash(&hash)));
+            let Some(step) = step else {
+                return Ok(Receipt::Hold);
+            };
+            let of = collab_types::claim::invoker_of(&step);
+            let moderates = || {
+                allows(
+                    by.as_ref(),
+                    &collab_types::receipt::moderating_undo(written_node(document)),
+                    ActionKind::Undoable,
+                )
+            };
+            if !collab_types::receipt::may_take_back(by.as_ref(), of.as_ref(), moderates) {
+                return Err(ReceiptRefusal::NotYourStep);
+            }
+        }
+    }
     Ok(Receipt::Admit)
 }
 

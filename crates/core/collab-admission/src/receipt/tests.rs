@@ -632,6 +632,9 @@ mod continuation_tests;
 #[path = "outbox_tests.rs"]
 mod outbox_tests;
 
+#[path = "undo_mark_tests.rs"]
+mod undo_mark_tests;
+
 /// The surface of the chat's messages, published as a chain of parts.
 struct Messages;
 

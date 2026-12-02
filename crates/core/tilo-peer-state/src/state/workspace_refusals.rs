@@ -68,7 +68,8 @@ impl ChangeRefused {
             changes,
             refusal: match refusal {
                 collab_types::ReceiptRefusal::NotGranted { .. }
-                | collab_types::ReceiptRefusal::CallerNotGranted { .. } => {
+                | collab_types::ReceiptRefusal::CallerNotGranted { .. }
+                | collab_types::ReceiptRefusal::NotYourStep => {
                     tilo_server_protocol::refusal::Refusal::NotGranted(refusal.to_string())
                 }
                 other => tilo_server_protocol::refusal::Refusal::NotAllowed(other.to_string()),

@@ -5807,7 +5807,8 @@ impl tilo_resource_store::Admit for WriteAdmission {
         }
         for (record, touch) in &proposal.touched.resources {
             if let Some(kind) = touch.kind.as_deref() {
-                self.grants.judge(&self.author, stamp, (kind, record))?;
+                self.grants
+                    .judge(&self.author, stamp, &proposal.taken_back, (kind, record))?;
             }
         }
         Ok(())
@@ -6449,6 +6450,7 @@ mod origin_tests {
                 author: &DEVICE,
                 stamp: Some(stamp),
                 touched,
+                taken_back: tilo_resource_store::TakenBack::Nothing,
             })
             .err()
     }

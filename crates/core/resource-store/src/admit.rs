@@ -31,6 +31,19 @@ pub struct Proposal<'a> {
     /// The action it names; `None` for a change that names none.
     pub stamp: Option<&'a Stamp>,
     pub touched: &'a Touched,
+    /// What a step through history takes back or brings back again, as the document holds it.
+    pub taken_back: TakenBack,
+}
+
+/// What a change takes back or brings back again, as the document it writes holds it: what a
+/// step through history is decided by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TakenBack {
+    /// It is no step through history that moves an invocation.
+    Nothing,
+    /// It moves an invocation, made by whoever the first of its changes in the document names:
+    /// `None` when the document holds no change of it, or that change names nobody.
+    Step(Option<tilo_actions::Acting>),
 }
 
 /// The one permission check, as a holder asks it of each change it receives: whether the

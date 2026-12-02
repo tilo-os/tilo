@@ -132,6 +132,46 @@ pub enum Receipt {
     Hold,
 }
 
+/// What a person who takes back someone else's step is told ([`may_take_back`]).
+pub const NOT_YOUR_STEP: &str = "You can only undo your own changes here.";
+
+/// Whether `by` may take back, or bring back again, a step `of` made: their own step, one taken for
+/// them or by an agent of theirs, or one taken by an agent for the person they act for. Anyone
+/// else's step is acting on
+/// what others made, which is moderation: allowed only where `moderates` says they may moderate
+/// the record ([`moderating_undo`]). Whose a step is, is what its stamp names; a step that names
+/// nobody is nobody's own.
+pub fn may_take_back(
+    by: Option<&Acting>,
+    of: Option<&Acting>,
+    moderates: impl FnOnce() -> bool,
+) -> bool {
+    let own = by.zip(of).is_some_and(|(by, of)| {
+        by.member_id()
+            .is_some_and(|member| of.member_id() == Some(member))
+            || by.person_id().is_some_and(|person| {
+                of.acted_for_person() == Some(person)
+                    || of
+                        .member_id()
+                        .and_then(tilo_member_types::MemberId::agent_person)
+                        .is_some_and(|owner| owner.as_str() == person)
+            })
+            || of
+                .person_id()
+                .is_some_and(|person| by.acted_for_person() == Some(person))
+    });
+    own || moderates()
+}
+
+/// The node at which taking back someone else's step on the record at `record` is decided: its
+/// moderation, which the Moderator and Owner roles allow and an Editor's denies.
+#[must_use]
+pub fn moderating_undo(record: TreePath) -> TreePath {
+    record
+        .push(Level::Field, tilo_action_policy::roles::MODERATION_FIELD)
+        .action("undo")
+}
+
 /// Why a received op is refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReceiptRefusal {
@@ -170,6 +210,10 @@ pub enum ReceiptRefusal {
     /// The author is not granted the claimed action on the record.
     #[error("the author is not granted {kind:?} on {node}")]
     NotGranted { node: String, kind: ActionKind },
+    /// A step through history takes back, or brings back again, a step someone else made, and
+    /// its author may not moderate the record ([`may_take_back`]).
+    #[error("{}", NOT_YOUR_STEP)]
+    NotYourStep,
     /// The claim names a unit its action may not write.
     #[error("{action} may not write the unit {unit}")]
     OutsideFootprint { action: String, unit: String },
