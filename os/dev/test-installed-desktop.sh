@@ -118,6 +118,10 @@ cleanup() {
     # asked.
     TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u polkit.service' \
       | tee "$out/polkit-journal.txt" >&2 || true
+    # The session's own polkit agent names the action and the process that
+    # asked, whether polkitd says anything or not.
+    TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic | grep -a "shell::polkit" | tail -n 40' \
+      | tee -a "$out/polkit-journal.txt" >&2 || true
   fi
   "$vm" stop >/dev/null 2>&1 || true
   cp -f "$TILO_RUN/qemu.log" "$TILO_RUN/serial.log" "$TILO_RUN"/*.png "$out/" 2>/dev/null || true
@@ -263,6 +267,8 @@ if [ "${polkit_denied:-0}" -gt 2 ]; then
   note "polkit authentication failed its conversation $polkit_denied times; what asked follows"
   TILO_SSH_BOUND=60 "$vm" ssh \
     'journalctl -b --no-pager -o short-monotonic -n 120 -u polkit.service' >&2 || true
+  TILO_SSH_BOUND=60 "$vm" ssh \
+    'journalctl -b --no-pager -o short-monotonic | grep -a "shell::polkit" | tail -n 40' >&2 || true
 fi
 "$vm" test native-atspi-smoke.sh oobe-copy-plain
 "$vm" type tiloplainprobe

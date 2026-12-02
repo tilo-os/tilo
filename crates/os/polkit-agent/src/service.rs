@@ -237,8 +237,28 @@ impl AuthenticationAgent {
                 );
                 Ok(())
             }
-            Outcome::Cancelled => Err(PolkitError::Cancelled("dismissed".into())),
-            Outcome::Failed(reason) => Err(PolkitError::Failed(reason)),
+            // A request nobody answers is asked again by whatever asked for it:
+            // say which action and which process, so the loop it makes is named
+            // in the session's log rather than only in polkit's silence.
+            Outcome::Cancelled => {
+                tracing::info!(
+                    target: "shell::polkit",
+                    action_id,
+                    requester = details.get("polkit.caller-pid").map(String::as_str),
+                    "administrator authentication was cancelled"
+                );
+                Err(PolkitError::Cancelled("dismissed".into()))
+            }
+            Outcome::Failed(reason) => {
+                tracing::warn!(
+                    target: "shell::polkit",
+                    action_id,
+                    requester = details.get("polkit.caller-pid").map(String::as_str),
+                    %reason,
+                    "administrator authentication failed"
+                );
+                Err(PolkitError::Failed(reason))
+            }
         }
     }
 
