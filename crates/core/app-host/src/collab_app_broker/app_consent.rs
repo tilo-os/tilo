@@ -50,6 +50,13 @@ impl AppBrokerState {
         app_id: &str,
         request: &InvokeRequest,
     ) -> Result<Option<AskedFacts>, ActionCallError> {
+        // An answer to an asked record is not an app's reach to ask about: it is the person's,
+        // and the device's dispatch refuses a program's answer at once
+        // ([`tilo_actions::remote::asked::AskedCalls`]). Keeping it here as the app's question
+        // would ask them to let the app answer what they alone answer.
+        if tilo_actions::remote::asked::is_resolve(&request.target) {
+            return Ok(None);
+        }
         let refused = |reason: &str| ActionCallError::Refused {
             reason: reason.to_owned(),
         };

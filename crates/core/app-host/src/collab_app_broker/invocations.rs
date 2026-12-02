@@ -79,6 +79,29 @@ impl AppBrokerState {
             .asked_reads
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *self
+            .asked_calls
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    /// Answer a call that resolves an asked record through `answers` from now on: the device's
+    /// dispatch, which decides who may answer. Every other device here holds its own: the
+    /// [`Self::asked_calls`] of a broker whose host serves none refuses an app's answer at once.
+    pub fn serve_asked_calls(&self, answers: Arc<dyn tilo_actions::remote::asked::AskedCalls>) {
+        *self
+            .asked_calls
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(answers);
+    }
+
+    /// Where an answer to an asked record is decided, once the embedder that serves the device's
+    /// dispatch installed it.
+    pub(crate) fn asked_calls(&self) -> Option<Arc<dyn tilo_actions::remote::asked::AskedCalls>> {
+        self.asked_calls
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Take `placement` as the host that placed this device's window: the device whose link

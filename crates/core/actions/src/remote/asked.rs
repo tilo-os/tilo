@@ -928,6 +928,24 @@ pub trait AskedReads: Send + Sync {
     ) -> super::Pending<super::Decided>;
 }
 
+/// The device's answer to a call that answers an asked record ([`RESOLVE`]), reached from a
+/// connection that is not the person's own shell: an app's window, a page, a program's line.
+///
+/// There is one place that decides whether a caller may answer, the device's dispatch, and it
+/// refuses every program with [`CONFIRMED_BY_THE_SYSTEM`]: only the person answers, where Tilo
+/// asks them on their screen. A host that serves a resolve installs this on its app broker
+/// (`tilo_app_host`'s `serve_asked_calls`), so an app's answer is refused there rather than kept
+/// as a question nobody asked.
+pub trait AskedCalls: Send + Sync {
+    /// Answer `request`, the `<record>#resolve` that `caller` sent: its receipt, or why it was
+    /// refused.
+    fn resolve(
+        &self,
+        caller: &super::Caller,
+        request: super::InvokeRequest,
+    ) -> super::Pending<Result<super::InvocationReceipt, super::ActionCallError>>;
+}
+
 /// An asked record as the host keeps it in its own state: the call that waits, who asked it,
 /// what its person is shown, and what its dispatch needs to admit it again, so the call waits
 /// across the host's restarts.

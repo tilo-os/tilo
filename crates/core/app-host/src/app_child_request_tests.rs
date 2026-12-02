@@ -1172,3 +1172,142 @@ async fn a_press_here_carries_its_act_only_to_the_steps_its_action_takes() {
         })
         .await;
 }
+
+/// What an app's answer to an asked record is refused with when the device installed no
+/// dispatch: the rule that only the person answers, said where the app's call reaches it.
+fn answers_no_question(answer: &tilo_actions::remote::RemoteActionMessage) -> bool {
+    matches!(
+        answer,
+        tilo_actions::remote::RemoteActionMessage::Receipt(
+            tilo_actions::remote::InvocationReceipt {
+                status: tilo_actions::remote::ReceiptStatus::Rejected {
+                    error: tilo_actions::remote::ActionCallError::Refused { reason },
+                },
+                ..
+            }
+        ) if reason == tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM
+    )
+}
+
+/// An app's `host.resolve`, sent from its window for the record `record`, continuing `parent`.
+fn resolve(
+    record: &str,
+    parent: Option<tilo_actions::InvocationId>,
+) -> tilo_actions::remote::InvokeRequest {
+    tilo_actions::remote::InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId::new(),
+        on_behalf_of: parent,
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(record, "resolve"),
+        },
+        argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::from_iter([(
+            "resolution".to_owned(),
+            serde_json::Value::from("approve"),
+        )])),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
+/// An app answers no question of its own: its `host.resolve` reaches the device's one dispatch,
+/// which refuses it at once with what only the person's own shell may answer. It is never kept as
+/// a question the person never asked, whether the app calls it inside an invocation or on its own,
+/// and whether or not its window named a press.
+#[tokio::test(flavor = "current_thread")]
+async fn an_apps_answer_to_an_asked_record_is_refused_at_once() {
+    use tilo_actions::remote::asked::AskedCalls;
+
+    struct TheDevice {
+        answered: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl AskedCalls for TheDevice {
+        fn resolve(
+            &self,
+            _caller: &tilo_actions::remote::Caller,
+            request: tilo_actions::remote::InvokeRequest,
+        ) -> tilo_actions::remote::Pending<
+            Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
+        > {
+            self.answered
+                .lock()
+                .unwrap()
+                .push(request.target.address.resource);
+            tilo_actions::remote::Pending::ready(Err(
+                tilo_actions::remote::ActionCallError::Refused {
+                    reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
+                },
+            ))
+        }
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = Environment::new(true).await;
+            let rig = Rig::new(&env).await;
+            let app = rig.worker.handle.clone();
+            let device = Arc::new(TheDevice {
+                answered: std::sync::Mutex::new(Vec::new()),
+            });
+            rig.state.serve_asked_calls(device.clone());
+
+            // On the app's own, the answer reaches the device's dispatch.
+            let alone = app_asks(&app, resolve("asked-record", None)).await;
+            assert!(answers_no_question(&alone), "{alone:?}");
+            assert_eq!(
+                device.answered.lock().unwrap().as_slice(),
+                ["asked-record".to_owned()]
+            );
+
+            // Naming a press no compositor is open on this device to attest, it is still the
+            // device's answer, never a wait: the call is decided at once.
+            rig.state.bind_window_instance_for_test(903, 11);
+            let unproven = app_asks_pressed(&app, resolve("another-record", None), Some(5)).await;
+            assert!(answers_no_question(&unproven), "{unproven:?}");
+            assert_eq!(
+                device.answered.lock().unwrap().as_slice(),
+                ["asked-record".to_owned(), "another-record".to_owned()]
+            );
+            rig.stop().await;
+        })
+        .await;
+}
+
+/// A press an app's window announces while no compositor is open on this device to attest one is
+/// the app's own call: it is answered at once, never waited for until the app's window goes away.
+/// What a press's action calls on its way then goes out, and is answered.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_no_compositor_can_attest_is_the_apps_own_call() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = Environment::new(true).await;
+            let rig = Rig::new(&env).await;
+            let app = rig.worker.handle.clone();
+            // The app's connection is a window of this desktop; no shell link of a compositor is
+            // open here, as on a phone whose own session shows it.
+            rig.state.bind_window_instance_for_test(903, 11);
+            let mut press = call(0, "asked-record", "answer", None);
+            press.target.provider = tilo_actions::remote::OWN_PROVIDER.to_owned();
+            let answer = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                app_asks_pressed(&app, press, Some(5)),
+            )
+            .await
+            .expect("a press nothing attests is decided, not waited for");
+            assert!(
+                matches!(
+                    answer,
+                    tilo_actions::remote::RemoteActionMessage::Receipt(_)
+                ),
+                "the press is answered as what it is, never left waiting: {answer:?}"
+            );
+            rig.stop().await;
+        })
+        .await;
+}

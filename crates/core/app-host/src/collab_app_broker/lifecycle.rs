@@ -1031,6 +1031,7 @@ impl AppBrokerState {
                 invocations: std::sync::OnceLock::new(),
                 records: std::sync::OnceLock::new(),
                 asked_reads: std::sync::RwLock::new(None),
+                asked_calls: std::sync::RwLock::new(None),
                 placement: std::sync::OnceLock::new(),
                 app_asks: std::sync::OnceLock::new(),
                 invocation_id: AtomicU64::new(next_invocation),

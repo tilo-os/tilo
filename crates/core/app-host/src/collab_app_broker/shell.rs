@@ -337,6 +337,7 @@ impl LinkPresses {
     fn begin(state: Arc<super::AppBrokerState>) -> Self {
         static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let link = LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        state.shell_link_opened(link);
         Self { state, link }
     }
 }

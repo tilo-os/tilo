@@ -11,9 +11,11 @@
 //! and the app connections the broker admits are that same desktop's. The attestation and the
 //! call it proves travel the shell's and the app's own connections, so a call may arrive first:
 //! [`Presses::take`] waits for the serial it names, with no time limit, until the attestation
-//! arrives or the window it was made in goes away. The compositor's serials are ordered, so once
-//! it has attested a later serial in that window, a serial the call named that was never attested
-//! will never come: the call is refused rather than held open.
+//! arrives or the window it was made in goes away. A device with no compositor's link open (a
+//! phone's own) has no press to wait for: a call naming one of its serials is the app's own call
+//! at once. The compositor's serials are ordered, so once it has attested a later serial in that
+//! window, a serial the call named that was never attested will never come: the call is refused
+//! rather than held open.
 //!
 //! Those serials are ordered only within one compositor's run, and a window outlives it: the
 //! session's window ids are its tabs', which a restarted session shows again, while its new
@@ -39,6 +41,11 @@ pub const MAX_PRESS_AGE: Duration = Duration::from_secs(10);
 /// How many presses are kept: enough for every window the person can press within
 /// [`MAX_PRESS_AGE`].
 const KEPT: usize = 64;
+
+/// The link a press a member signed on a page came on: no shell link attested it, so its entry
+/// in [`Presses::links`] stands for the page's host, whose own presses are signed and arrive
+/// after the call they prove.
+const SIGNED_LINK: u64 = u64::MAX;
 
 /// The shell link a press was attested on: the compositor run that issued its serial, whose
 /// serials are ordered among themselves and no other's. `None` for a press a member signed on a
@@ -129,9 +136,20 @@ pub(super) struct Presses {
             Arc<tilo_actions::remote::SignedCall>,
         >,
     >,
+    /// The shell links open on this device, whose compositors can attest a press here: a call
+    /// naming a serial while none is open names a press nothing will ever attest, so it is the
+    /// app's own call at once rather than a wait with nothing to end it. A device without a
+    /// session's shell (a phone's own) has none.
+    links: Mutex<BTreeSet<u64>>,
 }
 
 impl Presses {
+    /// A shell link opened at `link`: its compositor's presses are attested here from now on,
+    /// so a call naming one of their serials waits for its attestation.
+    pub(super) fn link_opened(&self, link: u64) {
+        self.links.lock_recover().insert(link);
+    }
+
     /// Keep `act`, the call the person's device signed for the press `press` makes, which the
     /// compositor attested: the calls the press makes carry it ([`Self::signed_for`]). The act
     /// proves the press only where it signs that very call: the press's invocation, made in the
@@ -195,6 +213,12 @@ impl Presses {
 
     /// `press`, attested now: kept until it proves one call or grows too old.
     fn noted(&self, press: Press) {
+        // A press here is one the shell link it names can attest, now or a moment later: a call
+        // naming its serial waits for it. A press a member signed on a page names no link, and
+        // its host's presses are all signed, so its entry stands for that host.
+        self.links
+            .lock_recover()
+            .insert(press.link.unwrap_or(SIGNED_LINK));
         let now = tilo_clock::now();
         let (link, window, serial) = (press.link, press.window, press.serial);
         // A press the compositor issued too long ago proves no call: the app's call naming it is
@@ -240,6 +264,7 @@ impl Presses {
     /// serials order nothing any more, and a press it attested proves no call, so a later
     /// compositor's serials in the same windows are read as its own.
     pub(super) fn link_ended(&self, link: u64) {
+        self.links.lock_recover().remove(&link);
         let link = Some(link);
         self.seen.lock_recover().retain(|press| press.link != link);
         self.stale.lock_recover().retain(|_, by| *by != link);
@@ -334,6 +359,11 @@ impl Presses {
         let (Some(window), Some(serial)) = (window, serial) else {
             return Looked::NotThere;
         };
+        // No compositor is open on this device to attest a press: the serial proves nothing, now
+        // or ever, and a call naming it is decided as what it is rather than waited for.
+        if self.links.lock_recover().is_empty() {
+            return Looked::NotThere;
+        }
         loop {
             // The wakes are registered before the look, so an attestation that lands between
             // the two is not missed.
@@ -463,6 +493,12 @@ impl super::AppBrokerState {
     ) {
         self.presses
             .note(link, (window, serial), point, tilo_clock::now());
+    }
+
+    /// A shell link opened at `link`: its compositor's presses are attested here from now on
+    /// ([`Presses::link_opened`]), so a call naming one waits for its attestation.
+    pub(crate) fn shell_link_opened(&self, link: u64) {
+        self.presses.link_opened(link);
     }
 
     /// The shell link `link` ended: the presses its compositor attested prove nothing more
@@ -798,9 +834,24 @@ mod tests {
         assert!(!presses.take(Some(7), Some(11)).await, "still one call");
     }
 
+    /// A device no compositor's link is open on (a phone's own session): a call naming a press
+    /// is decided at once as the app's own, never held for a press nothing will attest.
+    #[tokio::test]
+    async fn a_press_no_link_can_attest_is_no_press_at_once() {
+        let presses = Presses::default();
+        let decided =
+            tokio::time::timeout(Duration::from_secs(4), presses.take(Some(7), Some(11))).await;
+        assert!(
+            matches!(decided, Ok(false)),
+            "no press here never proves a call, and is not waited for: {decided:?}"
+        );
+    }
+
     #[tokio::test]
     async fn a_press_the_shell_link_still_carries_is_waited_for() {
         let presses = std::sync::Arc::new(Presses::default());
+        // The compositor's link is open, so the press it carries is on its way.
+        presses.link_opened(TEST_LINK);
         let behind = std::sync::Arc::clone(&presses);
         let start = tilo_clock::now();
         let noting = tokio::task::spawn_blocking(move || {
@@ -868,6 +919,7 @@ mod tests {
     #[tokio::test]
     async fn an_attestation_that_arrives_late_still_proves_the_call() {
         let presses = std::sync::Arc::new(Presses::default());
+        presses.link_opened(TEST_LINK);
         let behind = std::sync::Arc::clone(&presses);
         let start = tilo_clock::now();
         let noting = tokio::task::spawn_blocking(move || {
@@ -886,6 +938,7 @@ mod tests {
     #[tokio::test]
     async fn a_press_in_a_window_that_went_away_ends_the_wait() {
         let presses = std::sync::Arc::new(Presses::default());
+        presses.link_opened(TEST_LINK);
         let behind = std::sync::Arc::clone(&presses);
         let departing = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -935,6 +988,8 @@ mod tests {
     #[tokio::test]
     async fn a_serial_the_compositor_pressed_past_is_refused() {
         let presses = std::sync::Arc::new(Presses::default());
+        // The link is open: the press the call names is one its compositor may yet carry.
+        presses.link_opened(TEST_LINK);
         let behind = std::sync::Arc::clone(&presses);
         let start = tilo_clock::now();
         let noting = tokio::task::spawn_blocking(move || {

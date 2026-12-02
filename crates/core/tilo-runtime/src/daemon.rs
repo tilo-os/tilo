@@ -1133,6 +1133,9 @@ fn serve_device(
         // what a person's device lists of what it keeps answers from them, never waiting on a
         // host that is away for a part that holds them already.
         person.starting(&session);
+        // An app's answer to an asked record reaches the device's one dispatch, which refuses
+        // every program: what a window's `host.resolve` is decided by, never the app's own word.
+        session.serve_asked_calls();
         drop(watched);
         endpoint.0 = Some(session.serving().endpoint());
         tracing::info!("this daemon's person's part started");

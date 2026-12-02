@@ -866,6 +866,14 @@ impl AppBrokerState {
             {
                 Some(person.clone())
             }
+            // An answer to an asked record is no app's reach to declare: it reaches the device's
+            // one dispatch as the person using the app, which refuses every program
+            // ([`tilo_actions::remote::asked::AskedCalls`]).
+            RemoteActionMessage::Invoke(request)
+                if tilo_actions::remote::asked::is_resolve(&request.target) =>
+            {
+                Some(person.clone())
+            }
             // Nor does it search another device's workspace: that is an agent's.
             RemoteActionMessage::Invoke(request)
                 if tilo_workspace_records::search::is_search(&request.target) =>
@@ -2415,6 +2423,21 @@ impl AppBrokerState {
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         if let Err(refused) = tilo_actions::appearance::refuse_here(request) {
             return Pending::ready(Err(refused));
+        }
+        // An answer to an asked record is the person's, where Tilo asks them on their screen:
+        // never an app's reach to ask about, and never decided here by whoever the connection
+        // says it is. It goes to the device's one dispatch, which refuses every program at once
+        // with what only their own shell's answer is ([`tilo_actions::remote::asked::AskedCalls`]).
+        // Answering it here instead would either keep it as a question the person never asked or
+        // refuse it for a reason that is not the rule.
+        if tilo_actions::remote::asked::is_resolve(&request.target) {
+            let (state, caller, request) = (Arc::clone(self), caller.clone(), request.clone());
+            return crate::off_loop::off_loop(move || match state.asked_calls() {
+                Some(answers) => answers.resolve(&caller, request),
+                None => Pending::ready(Err(ActionCallError::Refused {
+                    reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
+                })),
+            });
         }
         // A call made from a resource is its caller's only where they may read that resource.
         if let Err(error) = check_execution(caller)

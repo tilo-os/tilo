@@ -4455,6 +4455,13 @@ impl Hosted {
                     tracing::debug!(id, "an invocation cancelled before it ran is not run");
                     return false;
                 }
+                tracing::debug!(
+                    id,
+                    invocation = %invocation.0,
+                    resource = %resource,
+                    action = %action,
+                    "the dispatch delivered an invocation"
+                );
                 (
                     id, invocation, resource, action, argument, actor, context, role,
                 )
@@ -5354,6 +5361,12 @@ impl Hosted {
         let Some(handed) = self.presses.borrow_mut().handed_back(invocation, id) else {
             return false;
         };
+        tracing::debug!(
+            id,
+            press = %invocation.0,
+            held = handed.held.len(),
+            "the dispatch handed the person's press back"
+        );
         for request in handed.held {
             let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
             if let Err(error) = self
@@ -6605,6 +6618,9 @@ impl CallLink for WindowLink {
         request.on_behalf_of = served.as_ref().map(|served| served.invocation);
         tracing::debug!(
             to = app,
+            provider = %request.target.provider,
+            resource = %request.target.address.resource,
+            action = %request.target.address.action,
             on_behalf_of = served
                 .as_ref()
                 .map(|served| served.invocation.0.to_string()),
@@ -6613,8 +6629,19 @@ impl CallLink for WindowLink {
         );
         // A call a press makes before the dispatch has the press goes once it does, so the
         // dispatch knows what it continues.
+        let provider = request.target.provider.clone();
         let request = match &served {
-            Some(served) => self.presses.borrow_mut().hold(served.invocation, request),
+            Some(served) => {
+                let keeping = self.presses.borrow_mut().hold(served.invocation, request);
+                if keeping.is_none() {
+                    tracing::debug!(
+                        press = %served.invocation.0,
+                        %provider,
+                        "a child call waits for the dispatch to hand the press back"
+                    );
+                }
+                keeping
+            }
             None => Some(request),
         };
         if let Some(request) = request {

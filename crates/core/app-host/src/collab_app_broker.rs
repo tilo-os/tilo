@@ -557,6 +557,11 @@ pub struct AppBrokerState {
     /// Let go of as the part that served on this broker ends: the device's dispatch keeps a
     /// facade of this broker to ask it, so the broker holds itself back through this.
     asked_reads: std::sync::RwLock<Option<Arc<dyn tilo_actions::remote::asked::AskedReads>>>,
+    /// Where an answer to an asked record is decided, where its embedder serves it: the device's
+    /// dispatch, which refuses every program and answers only the person's own shell
+    /// ([`Self::serve_asked_calls`]). An app's `host.resolve` reaches it here, so an app answers
+    /// no question of its own and is refused at once, never kept as one for the person.
+    asked_calls: std::sync::RwLock<Option<Arc<dyn tilo_actions::remote::asked::AskedCalls>>>,
     /// The host that placed this device's window, where a host placed it: the only device whose
     /// word answers for the person at it ([`Self::placed_by`]).
     placement: std::sync::OnceLock<tilo_action_services::browser::Placement>,

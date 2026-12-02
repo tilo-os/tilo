@@ -5606,6 +5606,63 @@ impl Daemon {
             login_workspace: self.login_workspace.clone(),
         })
     }
+
+    /// Answer `request`, the `<record>#resolve` `caller` sent from a connection that is not the
+    /// person's own shell (an app's window, a page), as the device's one dispatch does: the
+    /// person's own run here, whose run is not their shell's link, so a program's answer is
+    /// refused at once ([`RuntimeActionProvider::resolve_asked`]). The answer names the workspace
+    /// its record is in.
+    ///
+    /// # Errors
+    /// The caller names no workspace, or the person's dispatch cannot be reached.
+    pub(crate) fn answer_asked(
+        &self,
+        caller: &Caller,
+        request: InvokeRequest,
+    ) -> io::Result<Pending<Result<InvocationReceipt, ActionCallError>>> {
+        let workspace = caller.workspace().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "the answer names no workspace")
+        })?;
+        let person = self.person()?;
+        let provider = person.provider(workspace)?;
+        Ok(provider.invoke(&person.caller(workspace), request))
+    }
+
+    /// Hand the app broker the device's dispatch answer for a call that resolves an asked
+    /// record: what every app's `host.resolve` reaches from now on
+    /// ([`tilo_app_host::collab_app_broker`]'s `serve_asked_calls`), so an app answers no
+    /// question of its own.
+    pub(crate) fn serve_asked_calls(self: &Arc<Self>) {
+        if let Some(broker) = self.broker.app_action_broker() {
+            broker
+                .state()
+                .serve_asked_calls(Arc::new(TheDevicesAnswers(Arc::downgrade(self))));
+        }
+    }
+}
+
+/// The device's answer to a call that resolves an asked record, reached from an app's
+/// connection: the person's own dispatch, decided as their own run and never their shell's link.
+struct TheDevicesAnswers(std::sync::Weak<Daemon>);
+
+impl tilo_actions::remote::asked::AskedCalls for TheDevicesAnswers {
+    fn resolve(
+        &self,
+        caller: &Caller,
+        request: InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let Some(daemon) = self.0.upgrade() else {
+            return Pending::ready(Err(ActionCallError::Unavailable {
+                reason: "this device stopped, so it answers no question".into(),
+            }));
+        };
+        match daemon.answer_asked(caller, request) {
+            Ok(answer) => answer,
+            Err(error) => Pending::ready(Err(ActionCallError::Unavailable {
+                reason: format!("the device's dispatch answers nothing: {error}"),
+            })),
+        }
+    }
 }
 
 /// The one dispatch the person's own calls on this device reach (`tilo do`, their shell), in any
