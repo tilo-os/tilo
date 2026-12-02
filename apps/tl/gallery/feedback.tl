@@ -2,7 +2,7 @@
 view feedback(g: Gallery) {
     state last: Text = ""
     ui.Text(
-        "Banners, badges, progress and numbers, the facts of a thing, and what is still loading.",
+        "Banners, badges, progress and numbers, the facts of a thing, the pill a key leaves, and what is still loading.",
         role: .caption,
         secondary: true,
     )
@@ -99,6 +99,60 @@ view feedback(g: Gallery) {
                 ui.Spinner("Syncing")
             }
             ui.StatusLine("Syncing 3 files", status: .active, who: invoker)
+        }
+        part(
+            "Readout",
+            "The pill a hardware key leaves: the level it set or the mode it switched, with its glyph, its bar and the chord that did it, gone a moment later.",
+        ) {
+            row(gap: .group, wrap: true, align: .end) {
+                ui.Readout(
+                    "Volume",
+                    value: "60%",
+                    value_widest: "100%",
+                    level: 0.6,
+                    glyph: .volume_2,
+                    glyph_ink: .lit,
+                    visible: true,
+                    motion: .still,
+                )
+                ui.Readout(
+                    "Microphone",
+                    value: "Muted",
+                    level: 0.0,
+                    glyph: .mic_off,
+                    glyph_ink: .dim,
+                    value_dim: true,
+                    visible: true,
+                    motion: .still,
+                )
+                ui.Readout(
+                    "Battery",
+                    value: "8%",
+                    value_widest: "100%",
+                    level: 0.08,
+                    glyph: .battery,
+                    glyph_ink: .warn,
+                    visible: true,
+                    motion: .still,
+                )
+                ui.Readout(
+                    "Airplane mode",
+                    value: "On",
+                    glyph: .plane,
+                    glyph_ink: .lit,
+                    chord: .some(["Ctrl", "Shift", "A"]),
+                    visible: true,
+                    motion: .still,
+                )
+                ui.Readout(
+                    "Night light",
+                    value: "Off",
+                    glyph: .moon,
+                    glyph_ink: .dim,
+                    visible: true,
+                    motion: .still,
+                )
+            }
         }
         part(
             "Text stack and facts",
