@@ -156,9 +156,17 @@ if [[ $mode == layers ]]; then
         --config 'profile.release.debug=0' \
         -p pam-tilo --lib)
     fi
+    # Pack all pre-built release layers in parallel; each writes its own `<component>.{tar,json}`.
+    pack_pids=()
     for component in "${batch_components[@]}"; do
-      bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers" --no-build
+      bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers" --no-build &
+      pack_pids+=($!)
     done
+    pack_failed=0
+    for pid in "${pack_pids[@]}"; do
+      wait "$pid" || pack_failed=1
+    done
+    (( pack_failed == 0 )) || exit 1
   else
     for component in "${batch_components[@]}"; do
       bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers"

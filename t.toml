@@ -6699,8 +6699,8 @@ name = "server-plan-retry-layers"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked --profile release -p tilo-daemon --bin tilo-runtime -p tilo-cli --bin tilo"
 run = "bash tools/ci/server-plan-retry.sh layers /target/server-plan-retry-layers"
-needs = ["tilo-vm-tool-x86_64"]
-env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
+needs = ["tilo-vm-tool-x86_64", "signing-tools"]
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_GITHUB_ASSET_CACHE = "/target/signing-tools", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
 dispatch_inputs = { ALLOW_BASE_DRIFT = "0" }
 requires = ["arch=x86_64"]
 heavy = true
