@@ -793,8 +793,12 @@ fn replay_key(id: u64, at: usize, app: &str, command: &str) -> String {
 /// The [`Replayed`] step whose command `key` names, if a step's.
 fn replay_of(key: &str) -> Option<u64> {
     let (_, command) = key.split_once('\u{0}')?;
-    let mut parts = command.strip_prefix(REPLAYED)?.split(REPLAYED);
-    parts.next()?.parse().ok()
+    let id = command.strip_prefix(REPLAYED)?.split(REPLAYED).next()?;
+    tilo_failure::ignored!(
+        "only replay_key starts a command with REPLAYED, so a step that is no number is no step's",
+        id.parse::<u64>()
+    )
+    .ok()
 }
 
 /// What the store answers a read whose answer is on its way: the read waits for it, and the view
