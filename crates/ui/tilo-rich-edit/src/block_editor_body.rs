@@ -318,7 +318,13 @@ impl BodyBinding {
             return false;
         }
         held.show_references(editor);
+        // The person writes here while the document changes under them: it is shown without
+        // taking their keyboard, and their typing goes on where they were writing.
+        let caret = editor.typing_caret();
         editor.set_blocks(blocks_of(&held));
+        if let Some(caret) = caret {
+            editor.restore_typing(caret);
+        }
         self.shown = held;
         true
     }
@@ -413,7 +419,8 @@ impl BlockEditor {
         replaced || edited
     }
 
-    /// Show the document the field got from elsewhere, unless the person is typing here.
+    /// Show the document the field got from elsewhere, without taking the keyboard from a person
+    /// writing here: the block they write in and the words they were at stay.
     pub(super) fn follow_body(&mut self) -> bool {
         let Some(mut body) = self.body.take() else {
             return false;

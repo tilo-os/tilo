@@ -1530,6 +1530,33 @@ impl BlockEditor {
         }
     }
 
+    /// The block the person writes in and the words into it, when the keyboard is in this
+    /// editor: what a document another wrote into keeps, so their typing stays where they made
+    /// it and goes on from there.
+    pub(super) fn typing_caret(&self) -> Option<(usize, usize)> {
+        if !self.is_focused {
+            return None;
+        }
+        let index = self.focused?;
+        let at = self.blocks.get(index)?.line.cursor_pos();
+        Some((index, at))
+    }
+
+    /// Put the keyboard back at `caret` after [`Self::set_blocks`] showed a document that
+    /// changed under `typing_caret`: in the block it was in, or the last block when the document
+    /// is shorter, at the words it was writing, never past them.
+    pub(super) fn restore_typing(&mut self, (index, at): (usize, usize)) {
+        let index = index.min(self.blocks.len().saturating_sub(1));
+        self.focused = Some(index);
+        self.is_focused = true;
+        if let Some(block) = self.blocks.get_mut(index) {
+            let end = block.line.value().len();
+            block.line.set_focus(true);
+            block.line.set_cursor_pos(at.min(end));
+        }
+        self.dirty = true;
+    }
+
     pub fn set_blocks(&mut self, blocks: Vec<Block>) {
         self.edit_scope = EditScope::Anywhere;
         self.blocks = blocks;
