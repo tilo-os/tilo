@@ -65,6 +65,21 @@ pub struct Opening<'a> {
     pub open: Option<OpenedFile<'a>>,
     /// The link the app is opened with, which its `open-link` opens as a shell hands one over.
     pub link: Option<&'a str>,
+    /// What `now` reads in the app it runs, as ISO-8601 UTC text: a capture holds it at the time
+    /// it shows, so a staged window never reads the machine's date.
+    pub clock: Option<&'a str>,
+}
+
+/// Hold the clock the app the window runs reads `now` from at `clock`, when the opening names
+/// one: what a capture holds it at, so a scenario that names a week stands on that week and never
+/// on the machine's date.
+fn hold_the_clock(instance: &Instance, clock: Option<&str>) {
+    if let Some(clock) = clock
+        && let Some(host) = instance.host()
+    {
+        let clock = clock.to_owned();
+        host.runtime().set_clock(move || clock.clone());
+    }
 }
 
 impl Opening<'_> {
@@ -86,6 +101,7 @@ impl Opening<'_> {
             states: &[],
             open: None,
             link: None,
+            clock: None,
         }
     }
 }
@@ -122,6 +138,7 @@ impl Window {
             states,
             open,
             link,
+            clock,
         } = opening;
         theme.reduce_motion = true;
         let (app_end, window_end) = pair();
@@ -147,6 +164,7 @@ impl Window {
             names,
             Box::new(app_end),
         );
+        hold_the_clock(&instance, clock);
         // The view states the window opens with are seeded before its root view is made: the
         // window stands in them from its first frame, as a view opens where its state puts it.
         instance.open_with_states(states.to_vec());

@@ -20,6 +20,11 @@ const SETTLE_BOUND: tilo_process_services::time::Duration =
 pub use tilolang_window::Packages;
 use tilolang_window::{EXCHANGES, Opening, Window};
 
+/// What `now` reads in a staged window: the time every capture shows
+/// ([`tilo_ui_base::clock::CAPTURE_LOCAL_TIME`], 30 June 2026, 10:42), as ISO-8601 UTC text.
+/// A scenario's days stand on the week they name, never on the machine's date.
+const CAPTURE_CLOCK: &str = "2026-06-30T10:42:00Z";
+
 /// One window of the app, laid out by one frame pipeline that every configuration reuses.
 pub struct Staged {
     #[cfg(test)]
@@ -151,6 +156,7 @@ impl Staged {
         // Tube apps'), taken in through the services' origins before it runs. With none, it
         // opens on what its scenario writes alone.
         let mut opening = Opening::new(viewport, theme);
+        opening.clock = Some(CAPTURE_CLOCK);
         opening.root.root = root;
         opening.scenario = scenario.as_deref();
         opening.me = (ME, "Ada");
