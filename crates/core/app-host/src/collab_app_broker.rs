@@ -57,6 +57,7 @@ mod execution_activity_tests;
 mod external_moderation;
 mod local_document_action;
 mod observed_launch;
+mod press_runs;
 mod presses;
 #[cfg(test)]
 pub(crate) use presses::TEST_LINK;

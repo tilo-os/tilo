@@ -4095,6 +4095,18 @@ impl Workspaces {
         Ok(waiting)
     }
 
+    /// Whether the press `press` still makes what it covers its person's here: a press whose run
+    /// ended makes nothing more theirs, however fresh its signature ([`super::press_runs`]).
+    #[cfg(feature = "apps")]
+    fn press_ran(&self, press: &tilo_actions::remote::SignedInvocation) -> bool {
+        self.press_run(
+            &press.statement().invocation,
+            press.statement().issued_at_ns,
+            tilo_clock::unix_now_ns(),
+        )
+        .covers()
+    }
+
     #[cfg(feature = "apps")]
     async fn answer_resource_command(
         &self,
@@ -4150,13 +4162,14 @@ impl Workspaces {
         if writing && writes_kind(&command, tilo_resource_store::WORKSPACE_MEMBERS_KIND) {
             return Err("the workspace's members change through its member actions".into());
         }
+        let press_ran = |press: &_| self.press_ran(press);
         let (acting, unserved) = stamp_resource_write(
             context,
             &self.inner.host.surfaces,
             workspace,
             &mut command,
             &device,
-            writing,
+            (writing, &press_ran),
         )?;
         if let collab_types::store::wire::Command::RecordChange {
             changes,
@@ -5336,7 +5349,10 @@ fn stamp_resource_write(
     workspace: &str,
     command: &mut collab_types::store::wire::Command,
     device: &super::MemberDevice,
-    writing: bool,
+    (writing, press_ran): (
+        bool,
+        &dyn Fn(&tilo_actions::remote::SignedInvocation) -> bool,
+    ),
 ) -> Result<Stamped, String> {
     if !writing {
         return Ok((None, Vec::new()));
@@ -5392,7 +5408,7 @@ fn stamp_resource_write(
             context
                 .invoker_of(&stamp.invocation)
                 .cloned()
-                .or_else(|| signed_by_caller(context, workspace, stamp))
+                .or_else(|| signed_by_caller(context, workspace, stamp, press_ran))
         },
         &otherwise,
         person,
@@ -5408,14 +5424,20 @@ fn stamp_resource_write(
 /// its own certified person, on the device's key, which signs each press they make in a window of
 /// the app ([`tilo_server_protocol::invocation::sign_act_now`]). What the app does for either is
 /// theirs. That they look at its window lends it nothing: only the call they signed does, and
-/// only for the act it names. Every holder of the change checks the call again.
+/// only for the act it names, and only while the press's run is open here (`press_ran`): the
+/// call it made ended, and an act kept after it is replayed. Every holder of the change checks
+/// the call again.
 #[cfg(feature = "apps")]
 fn signed_by_caller(
     context: &tilo_broker_core::services::ResourceRequestContext,
     workspace: &str,
     stamp: &tilo_resource_store::Stamp,
+    press_ran: &dyn Fn(&tilo_actions::remote::SignedInvocation) -> bool,
 ) -> Option<tilo_actions::Acting> {
     let call = stamp.signed.as_deref()?;
+    if !press_ran(&call.signed) {
+        return None;
+    }
     let (signer, acting) = if let Some(viewer) = context.viewer() {
         (viewer.device_public_key()?, viewer.acting().clone())
     } else {

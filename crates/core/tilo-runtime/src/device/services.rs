@@ -3767,6 +3767,12 @@ impl Daemon {
                 },
             ));
             broker.state().serve_records(Arc::clone(&reads) as _);
+            // The writer admits a call under a person's press only while the call the press made
+            // runs here: the broker that delivered it says.
+            workspaces.copies().serve_press_runs(
+                &(Arc::clone(broker.state())
+                    as Arc<dyn tilo_workspace_service::workspaces::press_runs::PressRuns>),
+            );
             // One decision of who reads a record, for search and for records served windowless.
             let may_read = tilo_workspace_search::reading_records(reads);
             workspaces

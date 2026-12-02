@@ -618,14 +618,22 @@ impl Workspaces {
     }
 
     /// Check the press `request` continues, which `caller` makes through `app` in `workspace`
-    /// ([`tilo_server_protocol::invocation::verify_press`]), and spend it on this call's action: a
-    /// second call taking the same action on it is refused ([`PressesSpent`]). A press too old or
-    /// dated too far ahead to admit anything is no press: `false`, and the call is decided as the
-    /// app's own, so it asks the person rather than failing.
+    /// ([`tilo_server_protocol::invocation::verify_press`]), check that its run is still open
+    /// here ([`Self::press_run`]), and spend it on this call's action: a second call taking the
+    /// same action on it is refused ([`PressesSpent`]).
+    ///
+    /// The signature holds for minutes either way of its time, so it alone does not say the
+    /// press still runs: the call the press made ended here, or ran past
+    /// [`tilo_actions::remote::signed_invocation::PRESS_RUN_LIMIT_NS`], and a call under it
+    /// after that is the act replayed, however fresh its signature. A press in a window whose
+    /// instance runs its action itself lasts
+    /// [`tilo_actions::remote::signed_invocation::WINDOW_PRESS_RUN_NS`]. A press too old or dated
+    /// too far ahead to admit anything, or one past that bound, is no press: `false`, and the call
+    /// is decided as the app's own, so it asks the person rather than failing.
     ///
     /// # Errors
     /// [`ActionCallError::Refused`], saying why, for a press that is not the person's, not made
-    /// in this app, or spent.
+    /// in this app, whose call ended, or spent.
     fn press_admitted(
         &self,
         workspace: &str,
@@ -657,6 +665,19 @@ impl Workspaces {
             .signed
             .as_deref()
             .ok_or_else(|| refused(InvocationError::Unsigned))?;
+        match self.press_run(
+            &press.statement().invocation,
+            press.statement().issued_at_ns,
+            now,
+        ) {
+            super::press_runs::PressRun::Ended => {
+                return Err(ActionCallError::Refused {
+                    reason: "the press this call continues ended: what it made is done".to_owned(),
+                });
+            }
+            super::press_runs::PressRun::Lapsed => return Ok(false),
+            super::press_runs::PressRun::Open | super::press_runs::PressRun::Unheard => {}
+        }
         if !self.inner.presses_spent.spend(press, request, now) {
             return Err(refused(InvocationError::Replayed));
         }

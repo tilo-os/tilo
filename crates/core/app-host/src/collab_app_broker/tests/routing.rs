@@ -856,6 +856,23 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
     )
     .expect("owner can invoke the live offer");
     let owed_invocation = invocations.try_recv().expect("the owed invocation");
+    // The run of a press whose call this is, as the device's writer asks it: open while the call
+    // is owed an answer here, ended once it ended.
+    let owed_call = state
+        .pending_invocations
+        .lock()
+        .expect("pending")
+        .get(&owed_invocation.id)
+        .expect("the owed call is pending")
+        .update
+        .invocation();
+    let run = |state: &AppBrokerState| {
+        tilo_workspace_service::workspaces::press_runs::PressRuns::run(state, &owed_call)
+    };
+    assert_eq!(
+        run(&state),
+        tilo_workspace_service::workspaces::press_runs::PressRun::Open
+    );
     state.end_peer_invocations(7, "the application's connection ended before it answered");
     assert_eq!(
         owed.recv().expect("the owed invocation's completion"),
@@ -871,6 +888,11 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
             .expect("pending")
             .contains_key(&owed_invocation.id),
         "nothing stays pending for an application that is gone"
+    );
+    assert_eq!(
+        run(&state),
+        tilo_workspace_service::workspaces::press_runs::PressRun::Ended,
+        "a call that ended ends the run of the press that made it"
     );
 
     let launchable = PublishedSurface {

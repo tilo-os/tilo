@@ -173,6 +173,9 @@ mod vault_entries;
 pub mod workspace_stores;
 #[cfg(not(target_arch = "wasm32"))]
 pub use workspace_stores::{Reach, Store};
+// Whether the run a person's press started is still open where the call it made runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod press_runs;
 // The vault items a workspace's machine hands the programs it starts.
 #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
 pub mod app_invocations;
@@ -1440,6 +1443,9 @@ struct WorkspacesInner {
     /// The presses of people's in their apps' windows that calls were admitted on, each call once.
     #[cfg(not(target_arch = "wasm32"))]
     presses_spent: workspace_stores::PressesSpent,
+    /// The runs of the presses whose calls this device's broker delivered, while it serves them.
+    #[cfg(not(target_arch = "wasm32"))]
+    press_runs: press_runs::Served,
     /// This host's dispatch, as that store hands it back the calls it keeps.
     asked_dispatch: std::sync::OnceLock<Arc<dyn tilo_actions::remote::asked::AskedDispatch>>,
     /// What runs here the calls kept for a device that keeps the person's root, once this host
@@ -2067,6 +2073,8 @@ impl Workspaces {
                 asked_store: std::sync::OnceLock::new(),
                 #[cfg(not(target_arch = "wasm32"))]
                 presses_spent: workspace_stores::PressesSpent::default(),
+                #[cfg(not(target_arch = "wasm32"))]
+                press_runs: press_runs::Served::default(),
                 asked_dispatch: std::sync::OnceLock::new(),
                 #[cfg(not(target_arch = "wasm32"))]
                 at_root: std::sync::OnceLock::new(),

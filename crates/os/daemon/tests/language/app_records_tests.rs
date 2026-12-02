@@ -21,6 +21,7 @@ use tilo_workspace_service::workspaces::Workspaces;
 use tilo_workspace_service::workspaces::fixtures::{
     TestGroupKeys, declare_app, hosting_device, install_app, test_host_holding, uninstall_app,
 };
+use tilo_workspace_service::workspaces::press_runs::{PressRun, PressRuns};
 use tilolang_workspace::records::{Packages, built_in, member, with_tl_record};
 
 use super::mount;
@@ -312,7 +313,8 @@ async fn a_native_apps_own_write_is_the_apps_and_stops_when_it_is_uninstalled() 
 
 // USER REQUIREMENT: what I write with a press in an app's window is mine, though the app's one
 // process serves everyone at its windows; what it writes with no press of mine stays its own, and
-// a call someone else signed makes nothing of its mine.
+// a call someone else signed makes nothing of its mine. Once what my press made ended, the app
+// can't keep my press and write as me with it, however fresh its signature.
 #[tokio::test]
 async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() {
     use collab_types::store::wire::{Command, Reply};
@@ -341,16 +343,20 @@ async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() 
     )
     .of_app_process();
     // A press in the window, as the person's device signs it, and the write it serves.
+    let signed_at =
+        |key: &ed25519_dalek::SigningKey, cert: &tilo_user_identity::DeviceCert, at_ns: u64| {
+            let press = serde_json::json!({"key": "add", "event": "press"});
+            tilo_server_protocol::invocation::sign_act_now(
+                (&workspace, APP),
+                press.as_object().unwrap().clone(),
+                cert,
+                key,
+                at_ns,
+            )
+            .unwrap()
+        };
     let signed = |key: &ed25519_dalek::SigningKey, cert: &tilo_user_identity::DeviceCert| {
-        let press = serde_json::json!({"key": "add", "event": "press"});
-        tilo_server_protocol::invocation::sign_act_now(
-            (&workspace, APP),
-            press.as_object().unwrap().clone(),
-            cert,
-            key,
-            tilo_clock::unix_now_ns(),
-        )
-        .unwrap()
+        signed_at(key, cert, tilo_clock::unix_now_ns())
     };
     let city = |id: &str, call: Option<tilo_actions::remote::SignedCall>| Command::Put {
         kind: "tl.so.tilo.clocks.WorldClock".into(),
@@ -422,10 +428,67 @@ async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() 
         ))
         .await;
 
+    // The press's run, as the broker that delivered the call the press made says it stands.
+    struct Run(std::sync::Mutex<PressRun>);
+    impl PressRuns for Run {
+        fn run(&self, _press: &tilo_actions::InvocationId) -> PressRun {
+            *self.0.lock().unwrap()
+        }
+    }
+    let run = Arc::new(Run(std::sync::Mutex::new(PressRun::Open)));
+    let runs: Arc<dyn PressRuns> = run.clone();
+    workspaces.serve_press_runs(&runs);
+    let press = signed(&key, &cert);
+    workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            process.clone(),
+            city("running", Some(press.clone())),
+        ))
+        .await
+        .expect("the person's press writes while what it made runs");
+    *run.0.lock().unwrap() = PressRun::Ended;
+    // The same act, its signature seconds old, kept by the app and put on a write of its own.
+    let replayed = workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            process.clone(),
+            city("replayed", Some(press)),
+        ))
+        .await;
+    // A press in a window whose instance runs the action itself: no broker here delivered its
+    // call, so it lasts its bound from its signed time, the signature's five minutes. A minute
+    // on, what the app writes under it is still the person's.
+    *run.0.lock().unwrap() = PressRun::Unheard;
+    let minute_ago = tilo_clock::unix_now_ns() - 60 * 1_000_000_000;
+    workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            process.clone(),
+            city("window", Some(signed_at(&key, &cert, minute_ago))),
+        ))
+        .await
+        .expect("a window's press writes within its bound");
+
     let them = tilo_actions::Actor::Member(tilo_actions::MemberId::person(hex::encode(
         cert.user_public_key,
     )));
     let clocks = tilo_actions::Actor::App(APP.into());
+    assert_eq!(
+        made_by("running").await,
+        [Some(them.clone())],
+        "a press makes its writes the person's while its run is open"
+    );
+    match replayed {
+        Ok(_) => assert_eq!(
+            made_by("replayed").await,
+            [Some(clocks.clone())],
+            "a press whose run ended makes nothing more the person's"
+        ),
+        Err(refused) => assert!(made_by("replayed").await.is_empty(), "{refused}"),
+    }
+    assert_eq!(
+        made_by("window").await,
+        [Some(them.clone())],
+        "a window's press keeps its writes the person's within its bound"
+    );
     assert_eq!(
         made_by("pressed").await,
         [Some(them)],

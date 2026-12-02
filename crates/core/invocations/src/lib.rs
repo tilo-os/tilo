@@ -750,6 +750,19 @@ impl Invocations {
             .map(|recorded| (*recorded).clone())
     }
 
+    /// Whether `id`, a call this device recorded, ended: `None` for a call it keeps no record of.
+    /// Whose call it is is not asked: the device's own writer asks it of every call it admits.
+    #[must_use]
+    pub fn ended(&self, id: &InvocationId) -> Option<bool> {
+        let recorded = self.kept().record(id)?;
+        Some(
+            recorded
+                .state
+                .as_ref()
+                .is_some_and(|state| state.update.is_terminal()),
+        )
+    }
+
     /// How `id` stands, as the device last heard it: its caller follows it, and anyone else
     /// reads nothing. What the provider says now is asked behind this answer
     /// ([`Self::refresh`]): the next read carries it.
