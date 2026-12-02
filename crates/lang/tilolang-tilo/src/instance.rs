@@ -3884,50 +3884,62 @@ impl Instance {
                     host.runtime().set_unavailable_actions(unpublished);
                 }
             }
-            // A page of what the store no longer holds closes, as the person's own Back does:
-            // the record it shows was removed, or it left the collection it stood in. The change
-            // is what woke this frame; no frame a change did not wake reads the store for it. The
-            // history the window shows is the system's page about a resource, its removal
-            // included, and stays.
-            let page_is_gone = self.window_history.is_none()
-                && self
-                    .detail
-                    .as_ref()
-                    .is_some_and(|detail| self.store.known_gone(&detail.target));
-            if page_is_gone {
-                if self.root.is_some() {
-                    self.close_detail();
-                } else {
-                    self.show_gone(Level::Detail);
-                    self.detail = None;
-                    self.facts = None;
-                }
-            }
-            let root_gone = self
-                .root
-                .as_ref()
-                .is_some_and(|root| self.store.known_gone(&root.target));
-            if root_gone {
-                self.show_gone(Level::Root);
-                self.root = None;
-            }
+            // The store's own removals are read with the move that woke this frame.
+            let _ = self.store.take_removed();
+            self.close_gone_pages();
             self.send_bound(Level::Root);
             self.send_bound(Level::Detail);
-        } else if let Some(publication) = self
-            .publication
-            .as_ref()
-            .filter(|p| p.pending() || p.behind())
-        {
-            publication.update();
-            let unpublished = publication.unavailable();
-            if unpublished != self.published_unavailable {
-                self.published_unavailable = unpublished.clone();
-                host.runtime().set_unavailable_actions(unpublished);
+        } else {
+            // This window's own action removed a resource, which wakes no move of the store: the
+            // page of it closes all the same.
+            if self.store.take_removed() {
+                self.close_gone_pages();
+            }
+            if let Some(publication) = self
+                .publication
+                .as_ref()
+                .filter(|p| p.pending() || p.behind())
+            {
+                publication.update();
+                let unpublished = publication.unavailable();
+                if unpublished != self.published_unavailable {
+                    self.published_unavailable = unpublished.clone();
+                    host.runtime().set_unavailable_actions(unpublished);
+                }
             }
         }
         self.poll_views();
         self.poll_facts();
         self.flush();
+    }
+
+    /// Close a page of what the store no longer holds, as the person's own Back does: the record
+    /// it shows was removed, or it left the collection it stood in. A change or a removal here is
+    /// what asks for it; no frame neither woke reads the store for it. The history the window
+    /// shows is the system's page about a resource, its removal included, and stays.
+    fn close_gone_pages(&mut self) {
+        let page_is_gone = self.window_history.is_none()
+            && self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| self.store.known_gone(&detail.target));
+        if page_is_gone {
+            if self.root.is_some() {
+                self.close_detail();
+            } else {
+                self.show_gone(Level::Detail);
+                self.detail = None;
+                self.facts = None;
+            }
+        }
+        let root_gone = self
+            .root
+            .as_ref()
+            .is_some_and(|root| self.store.known_gone(&root.target));
+        if root_gone {
+            self.show_gone(Level::Root);
+            self.root = None;
+        }
     }
 
     /// Whether work is still under way off the frame that changes what the window shows: records

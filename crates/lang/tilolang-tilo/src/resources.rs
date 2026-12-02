@@ -311,6 +311,10 @@ struct Inner {
     /// spans what was read rather than what the store answered is not there, so a page of one
     /// closes on the frame the change wakes.
     gone: RefCell<std::collections::BTreeSet<String>>,
+    /// A write here removed a resource since a window last asked ([`ResourceStore::take_removed`]):
+    /// a window's own action wakes no move of the store, and the page of what it removed closes
+    /// all the same.
+    removed: StdCell<bool>,
     /// Committed and not yet sent.
     unsent: RefCell<Vec<Command>>,
     txn: RefCell<Option<TxnState>>,
@@ -740,6 +744,7 @@ impl ResourceStore {
                 absent: RefCell::default(),
                 local: RefCell::default(),
                 gone: RefCell::default(),
+                removed: StdCell::new(false),
                 unsent: RefCell::default(),
                 txn: RefCell::default(),
                 next_txn: StdCell::new(1),
@@ -2327,6 +2332,13 @@ impl ResourceStore {
             .then_some(ty)
     }
 
+    /// Whether a write here removed a resource since this was last asked: what a window's own
+    /// actions removed, which no move of the store tells it.
+    #[must_use]
+    pub fn take_removed(&self) -> bool {
+        self.inner.removed.replace(false)
+    }
+
     /// Whether this store knows the resource `at` is gone: this window removed it, or the store
     /// answered it holds none. A page of what is no longer there closes. A store that has not
     /// answered says nothing here, so a read still on its way never closes a page.
@@ -2772,6 +2784,7 @@ impl ResourceStore {
                 for (id, held) in local {
                     if held.is_none() {
                         gone.insert(id.clone());
+                        self.inner.removed.set(true);
                     } else {
                         gone.remove(&id);
                     }
@@ -2787,6 +2800,9 @@ impl ResourceStore {
                 // the store for items it has not taken yet. One the store refused holds nothing.
                 if matches!(error, StoreError::Pending(_)) {
                     for (id, held) in local {
+                        if held.is_none() {
+                            self.inner.removed.set(true);
+                        }
                         cache.insert(id, held);
                     }
                 } else {
