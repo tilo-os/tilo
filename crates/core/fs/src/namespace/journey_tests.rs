@@ -1014,5 +1014,17 @@ fn a_created_file_answers_the_attributes_it_reads_back_as() {
             "{name}"
         );
         assert_eq!(u32::from(attr.perm), mode, "{name}");
+        assert!(ns.is_live(ino), "{name}");
     }
+    // A file trashed, and one whose folder is, is no longer there, as its attributes say.
+    let plain = ns.lookup(folder, b"plain").unwrap().ino.0;
+    let script = ns.lookup(folder, b"script").unwrap().ino.0;
+    assert!(ns.remove(plain));
+    assert!(!ns.is_live(plain));
+    assert!(ns.getattr(plain).is_none());
+    assert!(ns.remove(folder));
+    assert!(!ns.is_live(script));
+    assert!(ns.getattr(script).is_none());
+    assert!(ns.is_live(ROOT_INO));
+    assert!(!ns.is_live(u64::MAX), "an inode the tree never gave out");
 }

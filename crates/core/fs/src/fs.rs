@@ -985,7 +985,7 @@ impl QuickFS {
         // hold of the namespace: the commit's own steps take it once more, to install.
         let (path, previous) = {
             let ns = self.ns_read();
-            if ns.getattr(ino).is_none() {
+            if !ns.is_live(ino) {
                 return Ok(());
             }
             (ns.path_for(ino), ns.hash_for(ino))
@@ -1604,7 +1604,7 @@ impl QuickFS {
                 released_writable,
             )
         };
-        let live = self.ns_read().getattr(ino).is_some();
+        let live = self.ns_read().is_live(ino);
         let result = if live && released_writable {
             self.persist_buffer(ino, PersistIntent::Close, true)
         } else {

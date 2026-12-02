@@ -1697,6 +1697,17 @@ impl Namespace {
         Self::attr_for(ROOT_INO, NodeKind::Dir, 0, newest.unwrap_or(self.opened_ms))
     }
 
+    /// Whether `ino` is a node the tree holds that reaches its root, as [`Self::getattr`] finds
+    /// it: read from the structural index alone, so a close asking whether its file is still
+    /// there reads nothing of the file's record.
+    pub fn is_live(&self, ino: u64) -> bool {
+        let Some(id) = self.ino_to_id.get(&ino) else {
+            return false;
+        };
+        let id: &str = id;
+        id == ROOT_ID || (self.reaches_root(id) && self.doc.node_state(id).is_some())
+    }
+
     pub fn getattr(&self, ino: u64) -> Option<FileAttr> {
         let id: &str = self.ino_to_id.get(&ino)?;
         if id == ROOT_ID {
