@@ -565,14 +565,22 @@ fn a_style_chosen_by_a_named_press_draws_within_a_frame_or_two() {
     }
     // Open the bar's style menu by name, as an assistive technology's user does.
     session
-        .press_action("Showing Strips", TargetAction::Activate)
+        .press_action(
+            "Showing Strips",
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the style menu opens");
     for _ in 0..4 {
         session.step(Duration::from_millis(16)).expect("step");
     }
     // Press the Frames row by name, and see what the next frames draw.
     session
-        .press_action("Frames", TargetAction::Activate)
+        .press_action(
+            "Frames",
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the Frames row is pressed");
     let mut frames = 0;
     for _ in 0..3 {

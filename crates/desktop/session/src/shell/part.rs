@@ -1992,12 +1992,18 @@ impl tilo_session_core::surfaces::Published for ShellPart {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         // The control that does `identity`, never the first one its name also names: an asking
         // card's yes goes by what it does ("Add a device"), which other controls of the shell are
         // called too.
         self.input = true;
-        tilo_session_core::surfaces::Published::press_identity(&mut self.widgets, identity, action)
+        tilo_session_core::surfaces::Published::press_identity(
+            &mut self.widgets,
+            identity,
+            action,
+            by,
+        )
     }
 
     fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {

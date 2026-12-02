@@ -34,7 +34,7 @@ use tilo_lock::MutexRecover as _;
 use tilo_service::Wake;
 use tilo_session_core::desktop::overlays::Part;
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_session_core::surfaces::Surfaces;
+use tilo_session_core::surfaces::{PressBy, Surfaces};
 
 use crate::agent_socket::PeerRefusal;
 use crate::workspace_view::WorkspaceView;
@@ -1894,13 +1894,17 @@ fn clicked_named(request: &Json, session: &Session<'_>) -> Json {
             }
         });
     let pressed = if let Some(identity) = identity {
-        session.published.press_identity(identity, action)
+        session
+            .published
+            .press_identity(identity, action, PressBy::Caller)
     } else if let Some(area) =
         within.filter(|_| matches!(action, ui::window_targets::TargetAction::Activate))
     {
         session.published.press_inside(name, area)
     } else {
-        session.published.press_action(name, action)
+        session
+            .published
+            .press_action(name, action, PressBy::Caller)
     };
     match pressed {
         Ok(()) => json!({"ok": {}}),

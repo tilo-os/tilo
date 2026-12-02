@@ -1188,13 +1188,19 @@ impl tilo_session_core::surfaces::Published for PartView {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let open = self
             .open
             .as_mut()
             .ok_or_else(|| format!("the {} part shows nothing", self.part))?;
         open.took_press();
-        tilo_session_core::surfaces::Published::press_identity(&mut open.widgets, identity, action)
+        tilo_session_core::surfaces::Published::press_identity(
+            &mut open.widgets,
+            identity,
+            action,
+            by,
+        )
     }
 
     fn a11y_tree(&mut self) -> Option<ui::accesskit::TreeUpdate> {

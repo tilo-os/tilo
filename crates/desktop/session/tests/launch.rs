@@ -888,9 +888,11 @@ fn session_through(
 }
 
 /// What a window's app describes of its own content reaches the session by name, and the press the
-/// session makes there goes back to the app on its own connection.
+/// session makes there goes back to the app on its own connection, as the person's only when the
+/// person made it.
 #[test]
 fn a_windows_app_describes_the_controls_of_its_content_and_hears_the_press() {
+    use tilo_session_core::surfaces::PressBy;
     use ui::window_targets::{TargetAction, WindowTarget};
 
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -944,36 +946,50 @@ fn a_windows_app_describes_the_controls_of_its_content_and_hears_the_press() {
     );
     capture_to(&mut session, "app-window-controls-listed");
 
+    // A program driving the session presses it first, as `tilo-control` does: the press reaches
+    // the app as the control's own context menu, not as a point aimed at, and it names no press of
+    // the person's, so a call it makes is the app's own and asks.
     session
-        .press_action("Documents", TargetAction::ShowContextMenu)
+        .press_action("Documents", TargetAction::ShowContextMenu, PressBy::Caller)
         .expect("the window's own control is pressed");
-
-    // The press reaches the app on the connection that described it, as the control's own context
-    // menu, not as a point aimed at. Where the input before it went is the session's own reading
-    // of the window, which this walk of its frames leaves out. The seat pressed it, so it carries
-    // the press the compositor recorded as the person's: a call it makes is theirs.
-    let documents_pressed = |told: &FloatingSurfaceHostMessage| {
-        matches!(
-            told,
-            FloatingSurfaceHostMessage::PressTarget {
-                name,
-                role,
-                identity,
-                action,
-                press: Some(_),
-                ..
-            } if name == "Documents"
-                && role == "ListItem"
-                && identity.is_none()
-                && *action == TargetAction::ShowContextMenu
-        )
+    let documents_pressed = |told: &FloatingSurfaceHostMessage| match told {
+        FloatingSurfaceHostMessage::PressTarget {
+            name,
+            role,
+            identity,
+            action,
+            press,
+            ..
+        } if name == "Documents"
+            && role == "ListItem"
+            && identity.is_none()
+            && *action == TargetAction::ShowContextMenu =>
+        {
+            Some(*press)
+        }
+        _ => None,
     };
     let told = host_frames(&mut session, &mut connection, |told| {
-        told.iter().any(documents_pressed)
+        told.iter().any(|told| documents_pressed(told).is_some())
+    });
+    assert_eq!(
+        told.iter().find_map(documents_pressed),
+        Some(None),
+        "the program's press reaches the app as no press of the person's: {told:?}"
+    );
+
+    // The person's own press at the seat (a key of the shell's, which opens a window's menu)
+    // carries the press the compositor recorded as theirs in that window: a call it makes is
+    // theirs, as a click on the control would be.
+    session
+        .press_action("Documents", TargetAction::ShowContextMenu, PressBy::Person)
+        .expect("the window's own control is pressed");
+    let told = host_frames(&mut session, &mut connection, |told| {
+        told.iter().any(|told| documents_pressed(told).is_some())
     });
     assert!(
-        told.iter().any(documents_pressed),
-        "the app is told which of its controls was pressed, and how: {told:?}"
+        matches!(told.iter().find_map(documents_pressed), Some(Some(_))),
+        "the person's press reaches the app as theirs: {told:?}"
     );
 }
 
@@ -1141,7 +1157,11 @@ fn a_bar_and_controls_published_before_the_window_shows_are_taken() {
 
     press(&mut session, "Save");
     session
-        .press_action("Documents", TargetAction::Activate)
+        .press_action(
+            "Documents",
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the window's own control is pressed");
     let saved = |told: &FloatingSurfaceHostMessage| {
         matches!(

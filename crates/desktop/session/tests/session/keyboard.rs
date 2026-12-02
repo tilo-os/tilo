@@ -671,7 +671,11 @@ fn the_keyboards_keys_are_listed_and_pressed_through_the_sessions_api() {
         .cloned()
         .expect("a key");
     session
-        .press_action(&letter, ui::window_targets::TargetAction::Activate)
+        .press_action(
+            &letter,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .unwrap_or_else(|error| panic!("the key {letter} is pressed: {error}"));
     pump(&mut session, &mut [&mut client], |_, clients| {
         let seen = &clients[0].seen;
@@ -863,7 +867,11 @@ fn controls_in(session: &Session, band: (i32, i32, i32, i32)) -> Vec<Control> {
 #[track_caller]
 fn press(session: &mut Session, client: &mut TestClient, name: &str) {
     session
-        .press_action(name, ui::window_targets::TargetAction::Activate)
+        .press_action(
+            name,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .unwrap_or_else(|error| {
             panic!(
                 "the keyboard's {name} is pressed: {error}; its controls: {:?}",

@@ -73,10 +73,10 @@ pub struct Bars {
 /// that instead of its name — the one a test or assistive technology looks up without reading the
 /// person's language.
 ///
-/// Every press queued here is the seat's: the session's own keys and menus, and its development
-/// control socket, which drives the seat as the person at it. The session records each as the
-/// person's press in its window. An agent never presses here: it acts through the device's
-/// daemon, as itself.
+/// A press is queued here by the session's own keys and menus, which are the person's input at this
+/// seat, and by the development control socket, which is not: [`Self::by`] says which, and only the
+/// person's is recorded as their press in its window. An agent never presses here: it acts through
+/// the device's daemon, as itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TargetPress {
     pub connection: u64,
@@ -87,6 +87,9 @@ pub struct TargetPress {
     pub role: String,
     pub identity: Option<String>,
     pub action: TargetAction,
+    /// Who pressed: the person's press makes calls that run as them; a caller's makes the app's
+    /// own calls, which ask.
+    pub by: crate::surfaces::PressBy,
 }
 
 /// The field a window's bar holds open: the person naming the tab, editing the app's location, or
@@ -460,6 +463,7 @@ impl DesktopHandle {
         tab: u64,
         name: &str,
         action: TargetAction,
+        by: crate::surfaces::PressBy,
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
         let Some((connection, _)) = shared.bars.targets.get(&tab) else {
@@ -472,6 +476,7 @@ impl DesktopHandle {
             role: String::new(),
             identity: None,
             action,
+            by,
         };
         shared.bars.presses.push(press);
         shared.changed();
@@ -567,6 +572,7 @@ impl DesktopHandle {
         tab: TabId,
         name: &str,
         action: TargetAction,
+        by: crate::surfaces::PressBy,
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
         let Some((connection, targets)) = shared.bars.targets.get(&tab) else {
@@ -585,6 +591,7 @@ impl DesktopHandle {
             role: target.role.clone(),
             identity: None,
             action,
+            by,
         };
         shared.bars.presses.push(press);
         shared.changed();
@@ -630,7 +637,12 @@ impl DesktopHandle {
     /// # Errors
     /// No window the shell draws shows a control by that name, or it answers
     /// nothing of `action`.
-    pub fn press_window_control(&self, name: &str, action: TargetAction) -> Result<(), String> {
+    pub fn press_window_control(
+        &self,
+        name: &str,
+        action: TargetAction,
+        by: crate::surfaces::PressBy,
+    ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
         for (tab, _) in shared.shown_tabs.content() {
             let Some((connection, targets)) = shared.bars.targets.get(&tab) else {
@@ -649,6 +661,7 @@ impl DesktopHandle {
                 role: target.role.clone(),
                 identity: None,
                 action,
+                by,
             };
             shared.bars.presses.push(press);
             shared.changed();
@@ -668,6 +681,7 @@ impl DesktopHandle {
         &self,
         identity: &str,
         action: TargetAction,
+        by: crate::surfaces::PressBy,
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
         for (tab, _) in shared.shown_tabs.content() {
@@ -686,6 +700,7 @@ impl DesktopHandle {
                 role: target.role.clone(),
                 identity: target.identity.clone(),
                 action,
+                by,
             };
             shared.bars.presses.push(press);
             shared.changed();
@@ -1097,7 +1112,12 @@ mod tests {
             "the window in front speaks for its own content"
         );
         handle
-            .press_window_by_holding(7, "Close", ui::window_targets::TargetAction::Activate)
+            .press_window_by_holding(
+                7,
+                "Close",
+                ui::window_targets::TargetAction::Activate,
+                crate::surfaces::PressBy::Caller,
+            )
             .expect("the press is the window's to hold");
         let pressed = handle.take_target_presses();
         assert_eq!(pressed.len(), 1, "one press waits for the app");

@@ -1662,23 +1662,28 @@ impl Published for Layer {
     }
 
     fn press(&mut self, name: &str) -> Result<(), String> {
-        self.press_action(name, ui::window_targets::TargetAction::Activate)
+        self.press_action(
+            name,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
     }
 
     fn press_action(
         &mut self,
         name: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         if let Some(markup) = self.markup.as_mut() {
-            let pressed = Published::press_action(markup, name, action);
+            let pressed = Published::press_action(markup, name, action, by);
             self.take_markup_effects();
             return pressed;
         }
         if !self.drawn() {
             return Err(format!("no control named {name}"));
         }
-        Published::press_action(&mut self.part, name, action)
+        Published::press_action(&mut self.part, name, action, by)
     }
 
     fn wants_keyboard(&self) -> bool {

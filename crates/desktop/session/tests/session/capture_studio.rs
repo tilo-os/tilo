@@ -447,7 +447,11 @@ fn the_shots_card_and_the_markup_editor_name_the_controls_a_screen_reader_reache
     // Each tool is a control by name a person reaches: choosing the pen from
     // assistive technology marks the picture in it.
     session
-        .press_action("Pen", ui::window_targets::TargetAction::Activate)
+        .press_action(
+            "Pen",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the pen is chosen");
     until(&mut session, "the tools stay controls by name", |s| {
         published_control(s, "Rectangle").is_some() && published_control(s, "Redact").is_some()
@@ -1403,7 +1407,11 @@ fn the_editors_toolbar_stands_inside_a_phones_display() {
         card.rect
     );
     session
-        .press_action("Mark up", ui::window_targets::TargetAction::Activate)
+        .press_action(
+            "Mark up",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("a phone's receipt opens the editor");
     until(&mut session, "the editor shows its toolbar", |s| {
         published_control(s, "Save copy").is_some()
@@ -1523,11 +1531,19 @@ fn a_drawn_mark_undoes_from_the_editors_own_control() {
     let shot = editing(&mut session, pictures.path());
     known.push(shot.clone());
     session
-        .press_action("Redact", ui::window_targets::TargetAction::Activate)
+        .press_action(
+            "Redact",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the redaction tool is chosen");
     draw(&mut session, (200.0, 120.0), (400.0, 200.0));
     session
-        .press_action("Undo", ui::window_targets::TargetAction::Activate)
+        .press_action(
+            "Undo",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the mark is undone");
     ask_studio(&mut session, "markup-keep", &serde_json::json!({}));
     until(&mut session, "the picture is written", |_| {
@@ -1687,7 +1703,11 @@ fn the_editor_arrives_from_the_control_that_opened_it() {
         },
     );
     session
-        .press_action("Mark up", ui::window_targets::TargetAction::Activate)
+        .press_action(
+            "Mark up",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the card's Mark up opens the editor");
 
     // The far corner of the display, measured in the frame the studio is compared against.

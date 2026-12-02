@@ -376,7 +376,11 @@ impl Published for AppProcess {
     /// Press the control `name` the app's window shows: the activation an
     /// assistive technology performs on it.
     fn press(&mut self, name: &str) -> Result<(), String> {
-        self.press_action(name, ui::window_targets::TargetAction::Activate)
+        self.press_action(
+            name,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
     }
 
     /// Act on the control that does `identity`, through the same path a screen
@@ -386,6 +390,7 @@ impl Published for AppProcess {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        _by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         // The same route [`Self::press_action`] takes: the app finds the control by what it does
         // and acts on it, as assistive technology does.
@@ -402,6 +407,7 @@ impl Published for AppProcess {
         &mut self,
         name: &str,
         action: ui::window_targets::TargetAction,
+        _by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let verb = match action {
             ui::window_targets::TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,

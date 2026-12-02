@@ -100,8 +100,12 @@ fn send_is_pressed_through_the_published_control() {
         "Send is one of the surface's controls"
     );
 
-    host.press_action(&send, ui::window_targets::TargetAction::Activate)
-        .expect("Send answers the press");
+    host.press_action(
+        &send,
+        ui::window_targets::TargetAction::Activate,
+        tilo_session_core::surfaces::PressBy::Caller,
+    )
+    .expect("Send answers the press");
 
     let queue = ui::shared_selection::take_send_to();
     assert_eq!(queue.len(), 1, "one press sends the box once");

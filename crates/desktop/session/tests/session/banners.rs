@@ -29,7 +29,11 @@ fn a_banners_dismiss_takes_the_card_away_and_keeps_the_notice() {
     );
 
     session
-        .press_action("Dismiss", ui::window_targets::TargetAction::Activate)
+        .press_action(
+            "Dismiss",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the banner's × is a control a person presses");
     crate::common::until(&mut session, "the card leaves", |session| {
         session.shell_text_bounds("Backup finished").is_none()

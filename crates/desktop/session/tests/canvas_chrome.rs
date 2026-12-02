@@ -269,7 +269,11 @@ fn the_style_shell_menu_has_no_empty_band_above_its_rows() {
     });
     // Open the style menu by name, as an assistive technology's user does.
     session
-        .press_action(&menu, TargetAction::Activate)
+        .press_action(
+            &menu,
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the style menu opens");
     for _ in 0..4 {
         session.step(Duration::from_millis(16)).expect("step");

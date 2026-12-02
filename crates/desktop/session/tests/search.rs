@@ -733,7 +733,11 @@ fn a_welcome_card_does_what_its_published_action_does() {
     );
     asked.invoked.borrow_mut().clear();
     session
-        .press_action("Connect an agent", TargetAction::Activate)
+        .press_action(
+            "Connect an agent",
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the card is pressed");
     until(&mut session, |_| !asked.invoked.borrow().is_empty());
     assert_eq!(

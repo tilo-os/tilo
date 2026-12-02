@@ -28,6 +28,7 @@ use tilo_compositor::{Compositor, ReadableWatch};
 
 use tilo_desktop_model::apps::app_ids_match;
 use tilo_session_core::desktop::launchpad::LaunchpadAction;
+use tilo_session_core::surfaces::PressBy;
 use tilo_ui_base::Theme;
 use tilo_ui_base::WindowAppearance;
 use tilo_ui_base::theme::ThemeDocument;
@@ -1843,11 +1844,14 @@ fn write_target_presses(
         let Some(link) = links.get(&press.connection) else {
             continue;
         };
-        // A press queued here is the seat's (`TargetPress`): the compositor records it as the
-        // person's press in that window, so the call it makes is theirs, as a click on the
-        // control would be.
-        let window = desktop.with_policy(|policy| policy.window_of_tab(press.tab));
-        let serial = window.map(|window| compositor.person_pressed_in(window));
+        // Only a press the person made at this seat (a key of the shell's own) is recorded as
+        // theirs in that window, so the call it makes runs as them, as a click on the control
+        // would. A program's press (the control protocol, a test) names no serial: the calls it
+        // makes are the app's own, and ask.
+        let serial = (press.by == PressBy::Person)
+            .then(|| desktop.with_policy(|policy| policy.window_of_tab(press.tab)))
+            .flatten()
+            .map(|window| compositor.person_pressed_in(window));
         // The shell holds this window's keys until its window says it read the press: a key typed
         // the moment after it belongs to what it opens, a frame the shell cannot see yet.
         if let Some(serial) = serial {

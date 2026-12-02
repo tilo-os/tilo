@@ -582,13 +582,19 @@ impl Session {
     }
 
     /// Act on the control `name` as `action` says, as an assistive technology
-    /// does on the surface showing it.
+    /// does on the surface showing it, for whoever `by` names: only the person's press in an
+    /// app's window makes calls that run as them.
     ///
     /// # Errors
     /// No surface shows a control by that name, or it answers nothing of
     /// `action`.
-    pub fn press_action(&self, name: &str, action: TargetAction) -> Result<(), String> {
-        self.shared.published.press_action(name, action)
+    pub fn press_action(
+        &self,
+        name: &str,
+        action: TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
+    ) -> Result<(), String> {
+        self.shared.published.press_action(name, action, by)
     }
 }
 

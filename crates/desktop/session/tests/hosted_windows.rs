@@ -427,7 +427,11 @@ fn a_hosted_windows_control_pressed_by_what_it_does_reaches_the_app() {
     // makes it: the window in front shows it, so it is that window's.
     session
         .handle()
-        .press_window_control_doing(&identity, TargetAction::Activate)
+        .press_window_control_doing(
+            &identity,
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("the window's control is pressed");
 
     // The press reaches the app on the connection that described it.

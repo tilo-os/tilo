@@ -1834,7 +1834,11 @@ fn setup_lists_its_steps_by_name_and_a_press_by_name_takes_the_step() {
         "setup's tour step is listed by its name: {names:?}"
     );
     session
-        .press_action(skip, ui::window_targets::TargetAction::Activate)
+        .press_action(
+            skip,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("a press by name");
     session.step(Duration::from_millis(1)).unwrap();
     assert!(!session.setup_up(), "skipping the tour finishes setup");
@@ -1915,7 +1919,11 @@ fn a_login_the_daemon_did_not_start_says_so_and_logs_out() {
         "and restarting, to reach Repair Mode: {names:?}"
     );
     session
-        .press_action(&log_out, ui::window_targets::TargetAction::Activate)
+        .press_action(
+            &log_out,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .expect("a press by name");
     session.step(Duration::from_millis(1)).unwrap();
     assert!(session.ended(), "logging out ends the session");

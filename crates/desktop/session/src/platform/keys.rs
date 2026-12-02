@@ -510,6 +510,7 @@ impl Shared {
     /// same action a press on the window's "…" runs. A name every window's bar carries is told
     /// apart by where each stands.
     pub(crate) fn press_window_menu(&self, tab: Option<tilo_desktop_model::TabId>) {
+        use tilo_session_core::surfaces::PressBy;
         use ui::window_targets::TargetAction;
 
         let control = crate::shell::WINDOW_MENU_CONTROL;
@@ -518,11 +519,13 @@ impl Shared {
             .and_then(|tab| self.handle.window_rect(tab))
             .map(|window| (window.x0, window.y0, window.width(), window.height()));
         let pressed = match area {
-            Some(area) => self
+            Some(area) => self.published.press_inside(control, area).or_else(|_| {
+                self.published
+                    .press_action(control, TargetAction::Activate, PressBy::Person)
+            }),
+            None => self
                 .published
-                .press_inside(control, area)
-                .or_else(|_| self.published.press_action(control, TargetAction::Activate)),
-            None => self.published.press_action(control, TargetAction::Activate),
+                .press_action(control, TargetAction::Activate, PressBy::Person),
         };
         if let Err(error) = pressed {
             // A shell that draws no window menu has none to open: the ask says so in the log

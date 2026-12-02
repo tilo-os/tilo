@@ -99,7 +99,11 @@ fn press(session: &mut Session, name: &str) {
         offers(session, name)
     });
     session
-        .press_action(name, TargetAction::Activate)
+        .press_action(
+            name,
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
         .unwrap_or_else(|why| panic!("pressing {name:?}: {why}"));
     session.step(Duration::from_millis(1)).expect("a frame");
 }
@@ -111,7 +115,13 @@ fn dimmed(session: &mut Session, name: &str) {
         offers(session, name)
     });
     assert!(
-        session.press_action(name, TargetAction::Activate).is_err(),
+        session
+            .press_action(
+                name,
+                TargetAction::Activate,
+                tilo_session_core::surfaces::PressBy::Caller
+            )
+            .is_err(),
         "{name:?} cannot be pressed yet"
     );
     settle(session);

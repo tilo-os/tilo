@@ -972,6 +972,7 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        _by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let verb = match action {
             ui::window_targets::TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,

@@ -594,7 +594,11 @@ impl Published for SurfaceWindow {
     }
 
     fn press(&mut self, name: &str) -> Result<(), String> {
-        self.press_action(name, TargetAction::Activate)
+        self.press_action(
+            name,
+            TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
     }
 
     fn press_inside(&mut self, name: &str, area: (f64, f64, f64, f64)) -> Result<(), String> {
@@ -624,7 +628,12 @@ impl Published for SurfaceWindow {
         self.send_press(&target, TargetAction::Activate)
     }
 
-    fn press_action(&mut self, name: &str, action: TargetAction) -> Result<(), String> {
+    fn press_action(
+        &mut self,
+        name: &str,
+        action: TargetAction,
+        _by: tilo_session_core::surfaces::PressBy,
+    ) -> Result<(), String> {
         let target = self
             .targets
             .iter()
@@ -633,7 +642,12 @@ impl Published for SurfaceWindow {
         self.send_press(target, action)
     }
 
-    fn press_identity(&mut self, identity: &str, action: TargetAction) -> Result<(), String> {
+    fn press_identity(
+        &mut self,
+        identity: &str,
+        action: TargetAction,
+        _by: tilo_session_core::surfaces::PressBy,
+    ) -> Result<(), String> {
         let target = self
             .targets
             .iter()

@@ -15,6 +15,18 @@ use tilo_ui_base::host_operation::ResourceOperationStart;
 use ui::device_local_api::SharedApi;
 use ui::tilo_actions::{ActionAddress, Actor, ApiError, ResourceSpec};
 
+/// Who pressed a control by name or by what it does: what decides whether the press is the
+/// person's own, whose calls run as them, or a caller's, whose calls are the app's own and ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PressBy {
+    /// The person at this seat, through input the session took from them: a key of the shell's
+    /// own shortcuts.
+    Person,
+    /// A program driving the session (the control protocol, a test): it is not the person, so
+    /// its press proves no call of theirs.
+    Caller,
+}
+
 /// A picture of a window, as a surface answers with one: the address it is
 /// kept at, and how large it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +159,7 @@ pub trait Published {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        by: PressBy,
     ) -> Result<(), String> {
         let name = self
             .controls()
@@ -154,7 +167,7 @@ pub trait Published {
             .find(|control| control.identity.as_deref() == Some(identity))
             .map(|control| control.name)
             .ok_or_else(|| format!("no control does {identity}"))?;
-        self.press_action(&name, action)
+        self.press_action(&name, action, by)
     }
 
     /// Act on the control `name` it shows as `action` says: the activation
@@ -167,6 +180,7 @@ pub trait Published {
         &mut self,
         name: &str,
         action: ui::window_targets::TargetAction,
+        _by: PressBy,
     ) -> Result<(), String> {
         if action == ui::window_targets::TargetAction::Activate {
             return self.press(name);
@@ -527,6 +541,7 @@ impl Surfaces {
         &self,
         name: &str,
         action: ui::window_targets::TargetAction,
+        by: PressBy,
     ) -> Result<(), String> {
         // The refusal of the last surface that listed it and answered nothing: a surface that
         // never listed the name says nothing of what a press on it would have reached.
@@ -540,7 +555,7 @@ impl Surfaces {
             if !surface.answers_by_holding(name) {
                 continue;
             }
-            match surface.press_action(name, action) {
+            match surface.press_action(name, action, by) {
                 Ok(()) => return Ok(()),
                 Err(error) => refusal = Some(error),
             }
@@ -558,7 +573,7 @@ impl Surfaces {
             {
                 continue;
             }
-            match surface.press_action(name, action) {
+            match surface.press_action(name, action, by) {
                 Ok(()) => return Ok(()),
                 Err(error) => refusal = Some(error),
             }
@@ -572,7 +587,7 @@ impl Surfaces {
             {
                 continue;
             }
-            match surface.press_action(name, action) {
+            match surface.press_action(name, action, by) {
                 Ok(()) => return Ok(()),
                 Err(error) => refusal = Some(error),
             }
@@ -618,6 +633,7 @@ impl Surfaces {
         &self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        by: PressBy,
     ) -> Result<(), String> {
         for (_, surface) in self.offered().into_iter().rev() {
             let mut surface = surface.borrow_mut();
@@ -626,7 +642,7 @@ impl Surfaces {
                 .iter()
                 .any(|control| control.identity.as_deref() == Some(identity));
             if shows {
-                return surface.press_identity(identity, action);
+                return surface.press_identity(identity, action, by);
             }
         }
         Err(format!("no control does {identity}"))
@@ -739,6 +755,7 @@ mod tests {
             &mut self,
             name: &str,
             action: ui::window_targets::TargetAction,
+            _by: PressBy,
         ) -> Result<(), String> {
             if self.answers.contains(&name) {
                 self.pressed.borrow_mut().push(name.to_owned());
@@ -759,8 +776,12 @@ mod tests {
         api.add(Rc::clone(&row) as Shared);
         // The words stand in front, as a window's hint does over the row it belongs to.
         api.add(Rc::clone(&words) as Shared);
-        api.press_action("Search YouTube", ui::window_targets::TargetAction::Activate)
-            .expect("the row behind the words answers the press");
+        api.press_action(
+            "Search YouTube",
+            ui::window_targets::TargetAction::Activate,
+            PressBy::Caller,
+        )
+        .expect("the row behind the words answers the press");
         assert!(
             words.borrow().pressed.borrow().is_empty(),
             "the words answer no press"
@@ -780,7 +801,11 @@ mod tests {
         let mut api = Surfaces::default();
         api.add(words as Shared);
         let error = api
-            .press_action("Search YouTube", ui::window_targets::TargetAction::Activate)
+            .press_action(
+                "Search YouTube",
+                ui::window_targets::TargetAction::Activate,
+                PressBy::Caller,
+            )
             .expect_err("no control answers a press");
         assert!(
             error.contains("no control named Search YouTube"),
@@ -818,8 +843,9 @@ mod tests {
             &mut self,
             name: &str,
             action: ui::window_targets::TargetAction,
+            by: PressBy,
         ) -> Result<(), String> {
-            self.0.press_action(name, action)
+            self.0.press_action(name, action, by)
         }
 
         fn stands_in_front_of(&self, name: &str) -> bool {
@@ -837,8 +863,12 @@ mod tests {
         api.add(Rc::clone(&dialog) as Shared);
         // The chrome is offered in front of every window, as the shell's is.
         api.add(Rc::clone(&chrome) as Shared);
-        api.press_action("Close", ui::window_targets::TargetAction::Activate)
-            .expect("the dialog answers the press");
+        api.press_action(
+            "Close",
+            ui::window_targets::TargetAction::Activate,
+            PressBy::Caller,
+        )
+        .expect("the dialog answers the press");
         assert_eq!(
             dialog.borrow().0.pressed.borrow().as_slice(),
             ["Close".to_owned()],
@@ -880,8 +910,9 @@ mod tests {
             &mut self,
             name: &str,
             action: ui::window_targets::TargetAction,
+            by: PressBy,
         ) -> Result<(), String> {
-            self.0.press_action(name, action)
+            self.0.press_action(name, action, by)
         }
 
         fn answers_by_holding(&self, _name: &str) -> bool {
@@ -900,8 +931,12 @@ mod tests {
         api.add(Rc::clone(&window) as Shared);
         // The chrome is offered in front of every window, as the shell's is.
         api.add(Rc::clone(&chrome) as Shared);
-        api.press_action("Close", ui::window_targets::TargetAction::Activate)
-            .expect("the window answers by holding the press");
+        api.press_action(
+            "Close",
+            ui::window_targets::TargetAction::Activate,
+            PressBy::Caller,
+        )
+        .expect("the window answers by holding the press");
         assert_eq!(
             window.borrow().0.pressed.borrow().as_slice(),
             ["Close".to_owned()],

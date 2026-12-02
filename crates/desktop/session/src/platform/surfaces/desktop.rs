@@ -586,7 +586,11 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
     }
 
     fn press(&mut self, name: &str) -> Result<(), String> {
-        self.press_action(name, ui::window_targets::TargetAction::Activate)
+        self.press_action(
+            name,
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
     }
 
     /// Act on the control that does `identity`, in whichever window draws it: the one the desktop
@@ -596,6 +600,7 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let desktop = self.desktop.borrow();
         // The window in front answers first, where it draws the control: a person pointing at it
@@ -603,7 +608,7 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
         desktop
             .policy
             .handle()
-            .press_window_control_doing(identity, action)
+            .press_window_control_doing(identity, action, by)
     }
 
     /// A window whose dialog is open is what the person works in: a press by name reaches the
@@ -635,13 +640,14 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
         &mut self,
         name: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let desktop = self.desktop.borrow();
         let handle = desktop.policy.handle();
         // A window whose dialog stands open answers by what the dialog holds, before any window
         // behind it and before the shell's chrome that goes by the same words.
         if let Some(modal) = handle.modal_window_offering(name) {
-            return handle.press_window_control_in(modal, name, action);
+            return handle.press_window_control_in(modal, name, action, by);
         }
         // The window in front answers for its own content: a person pointing at a control there
         // presses that window's, never one behind it that goes by the same name — another
@@ -650,7 +656,7 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
             .window_in_front()
             .filter(|tab| handle.window_offers(*tab, name))
         {
-            return handle.press_window_control_in(front, name, action);
+            return handle.press_window_control_in(front, name, action, by);
         }
         // The control is one another window's app draws: the press reaches it as its own
         // assistive technology's activation does.
@@ -659,14 +665,14 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
             .iter()
             .any(|control| control.name == name)
         {
-            return handle.press_window_control(name, action);
+            return handle.press_window_control(name, action, by);
         }
         // A window in front whose app describes its own content answers by holding the press
         // until the frame that draws the control: the app's answer to the press before it may
         // still be on its way, and what that answer draws (a sheet) may be where this name is.
         // The chrome behind the window never takes words the window may show.
         if let Some(front) = handle.front_window_speaking() {
-            return handle.press_window_by_holding(front, name, action);
+            return handle.press_window_by_holding(front, name, action, by);
         }
         Err(format!("no control named {name}"))
     }

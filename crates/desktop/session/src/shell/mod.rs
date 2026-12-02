@@ -2672,16 +2672,23 @@ impl tilo_session_core::surfaces::Published for ShellLists {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
-        tilo_session_core::surfaces::Published::press_identity(&mut self.desktop, identity, action)
+        tilo_session_core::surfaces::Published::press_identity(
+            &mut self.desktop,
+            identity,
+            action,
+            by,
+        )
     }
 
     fn press_action(
         &mut self,
         name: &str,
         action: ui::window_targets::TargetAction,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
-        tilo_session_core::surfaces::Published::press_action(&mut self.desktop, name, action)
+        tilo_session_core::surfaces::Published::press_action(&mut self.desktop, name, action, by)
     }
 
     /// A window whose app has a dialog open stands in front of the shell's chrome: a press by
@@ -3507,7 +3514,11 @@ mod tests {
         );
         for name in ["New folder", "New shortcut"] {
             lists
-                .press_action(name, TargetAction::Activate)
+                .press_action(
+                    name,
+                    TargetAction::Activate,
+                    tilo_session_core::surfaces::PressBy::Caller,
+                )
                 .unwrap_or_else(|why| panic!("a press on {name} reaches its window: {why}"));
         }
         assert_eq!(
