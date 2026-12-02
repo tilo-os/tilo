@@ -199,6 +199,10 @@ pub type ShownBy = dyn Fn(&str, &str) -> String;
 /// (`Runtime::set_sentence_by`).
 pub type SentenceBy = dyn Fn(&str, &str) -> String;
 
+/// Bytes a file's content was read into, while they are held, with where the store keeps them:
+/// their address, and the sealed reference that opens them when they are sealed.
+pub(crate) type ReadContent = (Weak<Vec<u8>>, String, Option<String>);
+
 pub struct Core {
     me: Weak<Core>,
     pub engine: Engine,
@@ -228,9 +232,10 @@ pub struct Core {
     /// The device's files (`Runtime::set_blobs`): the content store a file's bytes are kept in,
     /// and the chooser the person picks with. Until the host sets one, it holds no files.
     pub blobs: RefCell<Option<Box<dyn crate::blob::BlobHost>>>,
-    /// The bytes a file's content was read into (`File.bytes`), by where the store keeps them:
-    /// a record that keeps those same bytes names that content, rather than storing it again.
-    pub(crate) read_content: RefCell<Vec<(std::rc::Weak<Vec<u8>>, String)>>,
+    /// The bytes a file's content was read into (`File.bytes`), by where the store keeps them
+    /// (its address, and the sealed reference that opens them when they are sealed): a record
+    /// that keeps those same bytes names that content, rather than storing it again.
+    pub(crate) read_content: RefCell<Vec<ReadContent>>,
     /// The families text is set in on this device (`Runtime::set_fonts`): what a reading face's
     /// picker offers. Until the host sets one, it offers none.
     pub fonts: RefCell<Option<Box<dyn crate::fonts::FontHost>>>,

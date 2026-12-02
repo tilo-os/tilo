@@ -31,6 +31,13 @@ action printed_text(r: Run, text: Text) {
     r.output = Bytes.from_text(text)
 }
 
+action keep_file(r: Run, f: File) {
+    match f.bytes() {
+        .ok(bytes) => { r.output = bytes }
+        .err(_) => {}
+    }
+}
+
 action clear(r: Run) {
     r.output = Bytes.from_base64("")
 }
@@ -40,13 +47,36 @@ view printed(r: Run) {
 }
 "#;
 
-    /// This device's content store, in memory: what a large value is kept in, by its hash.
-    #[derive(Clone, Default)]
-    struct MemoryBlobs(Rc<RefCell<HashMap<String, Vec<u8>>>>);
+    /// This device's content store, in memory: what a large value is kept in, by its hash, and
+    /// beside it a store that seals, as a record's content is kept, for content a file names
+    /// sealed.
+    #[derive(Clone)]
+    struct MemoryBlobs(
+        Rc<RefCell<HashMap<String, Vec<u8>>>>,
+        Rc<tilo_content::ContentStore>,
+    );
+
+    impl Default for MemoryBlobs {
+        fn default() -> Self {
+            Self(
+                Rc::default(),
+                Rc::new(tilo_content::ContentStore::memory().sealing()),
+            )
+        }
+    }
 
     impl BlobHost for MemoryBlobs {
+        /// As the device's store reads: a reference by its address in either case, and a sealed
+        /// one opened by its key. A sealed one's bare address reads what the store holds sealed.
         fn read(&self, hash: &str) -> Option<Vec<u8>> {
-            self.0.borrow().get(hash).cloned()
+            let Some(named) = tilo_content::ContentRef::parse(hash) else {
+                return self.0.borrow().get(hash).cloned();
+            };
+            if named.is_sealed() {
+                return self.1.read(hash);
+            }
+            let held = self.0.borrow().get(named.address()).cloned();
+            held.or_else(|| self.1.read(named.address()))
         }
 
         fn choose(&self, _: &FileRequest) -> Result<Vec<FileValue>, String> {
@@ -217,6 +247,75 @@ view printed(r: Run) {
             // The document carries the address; the bytes reach the other device through the
             // content store, not through the change.
             assert!(matches!(stored(&a, &run, &app), BytesData::Kept { .. }));
+        }
+
+        phase a_files_bytes_are_kept_as_the_content_they_are;
+        {
+            let blobs = MemoryBlobs::default();
+            let store = ResourceStore::in_memory();
+            let (rt, app) = runtime(&store, &blobs);
+            let content: Vec<u8> = (0..4096u32).map(|i| u8::try_from(i % 251).unwrap()).collect();
+            let address = blake3::hash(&content).to_hex().to_string();
+            blobs.0.borrow_mut().insert(address.clone(), content.clone());
+            // The same bytes sealed, as a record's content is: kept under the address of what is
+            // sealed, which is not the bytes' own.
+            let sealed = blobs.1.put(&content).unwrap();
+            let sealed_at = tilo_content::ContentRef::parse(&sealed)
+                .unwrap()
+                .address()
+                .to_owned();
+            assert_ne!(sealed_at, address, "sealed content is kept under another address");
+            // Other bytes, held where the content's address says they are not.
+            let other: Vec<u8> = content.iter().map(|byte| byte ^ 0x5a).collect();
+            let elsewhere = "ab".repeat(32);
+            blobs.0.borrow_mut().insert(elsewhere.clone(), other.clone());
+            let other_address = blake3::hash(&other).to_hex().to_string();
+            for (named, kept, bytes, why) in [
+                (
+                    address.to_ascii_uppercase(),
+                    (address.clone(), None),
+                    &content,
+                    "an address in upper case is kept as the address it is",
+                ),
+                (
+                    sealed.clone(),
+                    (sealed_at, Some(sealed)),
+                    &content,
+                    "sealed content is kept by its address and the reference that opens it",
+                ),
+                (
+                    elsewhere,
+                    (other_address, None),
+                    &other,
+                    "bytes a file names by an address that is not theirs are kept by their own",
+                ),
+            ] {
+                let run = rt.create(&run_type(&app)).unwrap();
+                let size = i64::try_from(content.len()).unwrap();
+                let file = FileValue::new("a.bin", "application/octet-stream", size, named);
+                let out = rt
+                    .invoke_action(
+                        &me(),
+                        (
+                            app.action("keep_file").as_str(),
+                            vec![Value::resource(&run), Value::File(Rc::new(file))],
+                        ),
+                    )
+                    .unwrap();
+                assert_eq!(out, tilolang_runtime::InvokeOutcome::Done(Value::Unit), "{why}");
+                let BytesData::Kept { hash, sealed, .. } = stored(&store, &run, &app) else {
+                    panic!("{why}: a large value is kept by the content store");
+                };
+                assert_eq!((hash, sealed), kept, "{why}");
+                let written = stored(&store, &run, &app).to_json();
+                let form = tilo_content::StoredForm::parse(written.as_str().unwrap())
+                    .unwrap_or_else(|| panic!("{why}: the record names it in the one stored form"));
+                assert_eq!(
+                    blobs.read(form.reference()).as_ref(),
+                    Some(bytes),
+                    "{why}: what the record names reads as the bytes kept"
+                );
+            }
         }
 
         phase an_action_writes_bytes_and_a_view_counts_them;

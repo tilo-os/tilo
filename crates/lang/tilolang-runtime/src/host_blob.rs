@@ -205,21 +205,35 @@ impl Core {
         }
     }
 
-    /// Remember that `bytes` are the content the store keeps at `hash`, for as long as they are
-    /// held: what [`Self::content_of`] answers when they are kept again.
-    fn read_from(&self, bytes: &Rc<Vec<u8>>, hash: &str) {
+    /// Remember that `bytes` are the content the store keeps at `reference`, which they were read
+    /// from, for as long as they are held: what [`Self::content_of`] answers when they are kept
+    /// again. It is remembered in its one spelling, the lower-case address and, for sealed
+    /// content, the reference that opens it, so a file that names its content in another
+    /// spelling keeps it as every other record does. A reference that is no content address,
+    /// or an open one whose address is not these bytes' hash, is not remembered: the bytes are
+    /// kept afresh under their own address.
+    fn read_from(&self, bytes: &Rc<Vec<u8>>, reference: &str) {
+        let Some((address, sealed)) = kept_at(reference) else {
+            return;
+        };
+        // Sealed content's address is that of what the store holds sealed, which only the store
+        // checks as it opens it: the bytes read are what that reference opens to.
+        if sealed.is_none() && blake3::hash(bytes).to_hex().as_str() != address {
+            return;
+        }
         let mut read = self.read_content.borrow_mut();
-        read.retain(|(held, _)| held.strong_count() > 0);
-        read.push((Rc::downgrade(bytes), hash.to_owned()));
+        read.retain(|(held, ..)| held.strong_count() > 0);
+        read.push((Rc::downgrade(bytes), address, sealed));
     }
 
-    /// Where the store already keeps `bytes`, when they were read from it unchanged.
-    pub(crate) fn content_of(&self, bytes: &Rc<Vec<u8>>) -> Option<String> {
+    /// Where the store already keeps `bytes`, when they were read from it unchanged: their
+    /// address, and the sealed reference that opens them when they are sealed.
+    pub(crate) fn content_of(&self, bytes: &Rc<Vec<u8>>) -> Option<(String, Option<String>)> {
         self.read_content
             .borrow()
             .iter()
-            .find(|(held, _)| std::ptr::eq(held.as_ptr(), Rc::as_ptr(bytes)))
-            .map(|(_, hash)| hash.clone())
+            .find(|(held, ..)| std::ptr::eq(held.as_ptr(), Rc::as_ptr(bytes)))
+            .map(|(_, address, sealed)| (address.clone(), sealed.clone()))
     }
 
     /// The content `file` names, when this device holds it.
@@ -491,4 +505,13 @@ fn files_of(blobs: &dyn BlobHost, file: &FileValue) -> Result<Vec<Value>, String
         out.push(Value::File(Rc::new(blobs.keep(&name, &media, &content)?)));
     }
     Ok(out)
+}
+
+/// Where the content store keeps what `reference` names, in its one spelling: the lower-case
+/// address, and the reference that opens it when it is sealed. `None` when it is no content
+/// address.
+pub(crate) fn kept_at(reference: &str) -> Option<(String, Option<String>)> {
+    let named = tilo_content::ContentRef::parse(reference)?;
+    let sealed = named.is_sealed().then(|| named.to_string());
+    Some((named.address().to_owned(), sealed))
 }

@@ -609,19 +609,24 @@ impl Core {
         let Value::Bytes(data) = v else {
             return Err(format!("expected bytes, got {}", v.kind_name()));
         };
-        Ok(crate::store::BytesData::of(data, || {
+        crate::store::BytesData::of(data, || {
             let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
             // Bytes read from a file are the store's already: the record names that content.
-            if let Some(hash) = self.content_of(data) {
-                return Some((hash, len));
+            if let Some((address, sealed)) = self.content_of(data) {
+                return Some((address, len, sealed));
             }
             let kept = self
                 .blobs
                 .borrow()
                 .as_ref()
                 .and_then(|blobs| blobs.keep("bytes", "application/octet-stream", data).ok());
-            kept.map(|file| (file.hash, len))
-        }))
+            // In the one spelling a file read back is kept in; what is none is refused below.
+            kept.map(|file| {
+                let (address, sealed) =
+                    crate::host_blob::kept_at(&file.hash).unwrap_or((file.hash, None));
+                (address, len, sealed)
+            })
+        })
     }
 
     fn keys_value(

@@ -171,21 +171,31 @@ pub enum BytesData {
 pub const BYTES_INLINE_LIMIT: usize = 1024;
 
 impl BytesData {
-    /// `data` inside the record when it is small, else [`BytesData::Kept`] of `kept` (its hash
-    /// and length): what a writer that kept it already names it by.
-    #[must_use]
-    pub fn of(data: &[u8], kept: impl FnOnce() -> Option<(String, u64)>) -> Self {
+    /// `data` inside the record when it is small, else [`BytesData::Kept`] of `kept`: the
+    /// address the content store keeps it under, its length, and the sealed reference that opens
+    /// it when it is sealed, as a writer that kept it already names it.
+    ///
+    /// # Errors
+    ///
+    /// When what `kept` names is no stored form the one parser reads back: the record would name
+    /// bytes no reader finds.
+    pub fn of(
+        data: &[u8],
+        kept: impl FnOnce() -> Option<(String, u64, Option<String>)>,
+    ) -> Result<Self, String> {
         if data.len() <= BYTES_INLINE_LIMIT {
-            return Self::Inline(Rc::new(data.to_vec()));
+            return Ok(Self::Inline(Rc::new(data.to_vec())));
         }
-        kept().map_or_else(
-            || Self::Inline(Rc::new(data.to_vec())),
-            |(hash, len)| Self::Kept {
-                hash,
-                len,
-                sealed: None,
-            },
-        )
+        let Some((hash, len, sealed)) = kept() else {
+            return Ok(Self::Inline(Rc::new(data.to_vec())));
+        };
+        let kept = Self::Kept { hash, len, sealed };
+        match kept.to_json() {
+            Json::String(stored) if tilo_content::StoredForm::parse(&stored).is_some() => Ok(kept),
+            stored => Err(format!(
+                "the bytes are named {stored}, which is no content address a record can keep"
+            )),
+        }
     }
 
     /// The bytes as JSON, in the content store's stored form: `null` for none, `{"inline":

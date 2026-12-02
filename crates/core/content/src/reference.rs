@@ -112,22 +112,32 @@ pub struct StoredForm<'a> {
 }
 
 impl<'a> StoredForm<'a> {
-    /// `text` read as exactly one stored form. Anything less is none: a short or non-hex hash, a
-    /// length that is not digits alone, a third part that is no sealed reference or has anything
-    /// around it.
+    /// `text` read as exactly one stored form, which each value is written as one way. Anything
+    /// else is none: a short, non-hex or upper-case hash, a length that is not digits alone or
+    /// starts with a zero it does not need, a third part that is no sealed reference or has
+    /// anything around it.
     #[must_use]
     pub fn parse(text: &'a str) -> Option<Self> {
         let mut parts = text.strip_prefix(STORED_PREFIX)?.splitn(3, ':');
-        let hash = parts.next().filter(|hash| crate::valid_hash(hash))?;
-        // Digits alone: no sign, no space.
+        let hash = parts.next().filter(|hash| lower_hex(hash))?;
+        // Digits alone, as a number is written: no sign, no space, no leading zero.
         let len = parts
             .next()
-            .filter(|len| !len.is_empty() && len.bytes().all(|byte| byte.is_ascii_digit()))?
+            .filter(|len| {
+                !len.is_empty()
+                    && len.bytes().all(|byte| byte.is_ascii_digit())
+                    && (*len == "0" || !len.starts_with('0'))
+            })?
             .parse()
             .ok()?;
         let sealed = match parts.next() {
             // The reference exactly, as it is written: nothing around it.
-            Some(reference) if reference.trim() == reference && is_sealed(reference) => {
+            // Its address is lower-case hex as the hash is.
+            Some(reference)
+                if reference.trim() == reference
+                    && is_sealed(reference)
+                    && reference.split(SEPARATOR).next().is_some_and(lower_hex) =>
+            {
                 Some(reference)
             }
             Some(_) => return None,
@@ -143,12 +153,18 @@ impl<'a> StoredForm<'a> {
     }
 }
 
+/// A content address as it is written: lower-case hex of the right length.
+fn lower_hex(address: &str) -> bool {
+    valid_hash(address) && !address.bytes().any(|byte| byte.is_ascii_uppercase())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A stored form is read exactly as it is written, and nothing more loosely: its length is
-    /// digits alone and its sealed reference stands with nothing around it.
+    /// A stored form is read exactly as it is written, and nothing more loosely: its hash is
+    /// lower-case hex, its length digits alone without a leading zero, and its sealed reference
+    /// stands with nothing around it.
     #[test]
     fn a_stored_form_is_read_exactly() {
         let hash = "a1".repeat(32);
@@ -161,12 +177,23 @@ mod tests {
         );
         assert_eq!(stored.reference(), sealed);
         let plain = format!("{STORED_PREFIX}{hash}:40");
+        assert!(
+            StoredForm::parse(&format!("{STORED_PREFIX}{hash}:0")).is_some(),
+            "an empty value's length is 0"
+        );
         assert_eq!(
             StoredForm::parse(&plain).map(|stored| stored.reference()),
             Some(hash.as_str())
         );
         for loose in [
             format!("{STORED_PREFIX}{hash}:+40"),
+            format!("{STORED_PREFIX}{hash}:040"),
+            format!("{STORED_PREFIX}{}:40", hash.to_ascii_uppercase()),
+            format!(
+                "{STORED_PREFIX}{hash}:40:{}.{}",
+                "B2".repeat(32),
+                "c".repeat(43)
+            ),
             format!("{STORED_PREFIX}{hash}: 40"),
             format!("{STORED_PREFIX}{hash}:40 "),
             format!("{STORED_PREFIX}{hash}:40: {sealed}"),
