@@ -160,8 +160,9 @@ pub fn draft_local_write(
         }
     });
     // A write that goes as one frame and is decided over the record its history opens to is kept
-    // with its plaintext, so the next read of the record takes it as drafted.
-    let whole = frames.len() == 1 && !snapshot;
+    // with its plaintext, so the next read of the record takes it as drafted: a change, or the
+    // whole record a founding write holds, never a checkpoint of a record held already.
+    let whole = frames.len() == 1 && (!snapshot || founding);
     let draft = |base: Option<&automerge::AutoCommit>| {
         frames
             .into_iter()

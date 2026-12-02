@@ -118,6 +118,11 @@ impl StatePeer {
         open: OpenSealed<'_>,
         decide: impl FnOnce(Option<&AutoCommit>) -> R,
     ) -> (R, Option<OpenedTo>) {
+        // A record this device holds nothing of has no history yet: a write of it founds it, over
+        // the empty record every reader opens its first write onto.
+        if !self.holds_document(app, record) {
+            return (decide(Some(&AutoCommit::new())), Some(OpenedTo::NOTHING));
+        }
         let route = Route {
             app: app.into(),
             record: record.into(),
@@ -144,7 +149,13 @@ impl StatePeer {
             app: app.into(),
             record: record.into(),
         };
-        if let Some(decided) = self.decided.0.lock().records.get_mut(&route) {
+        let mut records = self.decided.0.lock();
+        let decided = if at == OpenedTo::NOTHING {
+            Some(records.records.entry(route).or_default())
+        } else {
+            records.records.get_mut(&route)
+        };
+        if let Some(decided) = decided {
             decided
                 .kept
                 .keep_drafted(at, DraftedWrite::of(write, plaintext));

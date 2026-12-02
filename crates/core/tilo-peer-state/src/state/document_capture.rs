@@ -241,8 +241,11 @@ pub fn changes_since(
 /// never answers a reader the workspace would not answer. A write that does not open with the
 /// keys the reader holds now, or that the reader cannot decide yet, stops the read there: what
 /// opened before it is kept, and the next read goes on from it.
+///
+/// Before a record this device founded is first opened, it keeps the founding write as drafted
+/// ([`Self::keep_drafted`]): the first read takes it as the history's first write.
 #[derive(Default)]
-pub struct KeptDocument(Option<Opened>);
+pub struct KeptDocument(Option<Opened>, Option<DraftedWrite>);
 
 impl KeptDocument {
     /// Whether a record is kept opened.
@@ -265,6 +268,7 @@ impl KeptDocument {
     /// Let go of what is kept.
     pub fn forget(&mut self) {
         self.0 = None;
+        self.1 = None;
     }
 
     /// Where the kept record stands in its history: how many writes were opened, and the
@@ -281,12 +285,17 @@ impl KeptDocument {
     /// as it was drafted, rather than opening and deciding the write again. Kept only while the
     /// record still stands at `at`; a write that lands anywhere else, or never lands, is opened
     /// and decided as any other.
+    ///
+    /// A founding write was decided over [`OpenedTo::NOTHING`], the record no write builds yet:
+    /// it is kept for the first read, which takes it only as the history's first write, over a
+    /// record that holds nothing else.
     pub(crate) fn keep_drafted(&mut self, at: OpenedTo, drafted: DraftedWrite) {
-        if let Some(opened) = self.0.as_mut()
-            && opened.count == at.count
-            && opened.last == at.last
-        {
-            opened.drafted = Some((at.count, drafted));
+        match self.0.as_mut() {
+            Some(opened) if opened.count == at.count && opened.last == at.last => {
+                opened.drafted = Some((at.count, drafted));
+            }
+            None if at == OpenedTo::NOTHING => self.1 = Some(drafted),
+            _ => {}
         }
     }
 
@@ -362,6 +371,15 @@ impl KeptDocument {
 pub(crate) struct OpenedTo {
     count: usize,
     last: Option<collab_types::Signature>,
+}
+
+impl OpenedTo {
+    /// Before the first write of a record this device holds nothing of: where a write that
+    /// founds it is decided, over an empty record.
+    pub(crate) const NOTHING: Self = Self {
+        count: 0,
+        last: None,
+    };
 }
 
 /// A sealed write this device drafted and decided over the record it keeps opened: the write
@@ -946,6 +964,7 @@ fn opened_history(
     if base > maximum {
         return Err(PeerDocumentReadError::Capacity);
     }
+    let founded = kept.1.take();
     Ok(
         match kept.0.take().filter(|opened| opened.continues(document)) {
             Some(opened) => opened,
@@ -961,7 +980,11 @@ fn opened_history(
                 refusing: super::sealed_compaction::RefusedChanges::of(document),
                 refused: Vec::new(),
                 verdicts: Vec::new(),
-                drafted: None,
+                // The write this device founded the record with was decided over an empty
+                // record: it stands for the first write only where the history opens onto one.
+                drafted: founded
+                    .filter(|_| document.doc.committed_document().get_heads().is_empty())
+                    .map(|founded| (0, founded)),
                 // The document's cleartext part as it stands, which is what a sealed history opens
                 // onto ([`super::sealed_compaction::open_sealed_after`]): a compaction folds the
                 // writes it opened into it and leaves the checkpoint it was covered by behind, so

@@ -20,17 +20,28 @@ fn changed(author: &mut Author, key: &str, value: &str) -> Vec<u8> {
 
 /// `changes` drafted by this device as its write of the record, sealed under `keys`, and signed.
 fn drafted(f: &Fixture, keys: &ContentKeys, changes: &[u8]) -> SignedOp {
+    drafted_of(f, keys, (RECORD, false), changes)
+}
+
+/// `changes` drafted by this device as its write of `record`, the whole record that founds it
+/// when `founding`, sealed under `keys`, and signed.
+fn drafted_of(
+    f: &Fixture,
+    keys: &ContentKeys,
+    (record, founding): (&str, bool),
+    changes: &[u8],
+) -> SignedOp {
     let (mut envelopes, _) = draft_local_write(
         &f.replica,
         WORKSPACE,
         &device(f),
         LocalWrite {
             app: APP,
-            document: RECORD,
+            document: record,
             readers: None,
             changes,
-            founding: false,
-            snapshot: false,
+            founding,
+            snapshot: founding,
             sealed: Some(keys),
             commit: None,
             now: f.now,
@@ -46,10 +57,20 @@ fn drafted(f: &Fixture, keys: &ContentKeys, changes: &[u8]) -> SignedOp {
 /// The record this device decides its next write over, as `key`'s value, and how many writes it
 /// opened to get there.
 fn decided_over(f: &Fixture, keys: &ContentKeys, key: &str) -> (Option<String>, usize) {
+    decided_over_record(f, keys, RECORD, key)
+}
+
+/// [`decided_over`] for `record`.
+fn decided_over_record(
+    f: &Fixture,
+    keys: &ContentKeys,
+    record: &str,
+    key: &str,
+) -> (Option<String>, usize) {
     let opened = Cell::new(0_usize);
     let (value, _) = f.replica.over_decided_record(
         device(f),
-        (APP, RECORD),
+        (APP, record),
         f.now,
         &mut |op| {
             opened.set(opened.get().saturating_add(1));
@@ -178,5 +199,79 @@ fn a_write_that_lands_after_another_devices_is_opened_and_decided() {
         decided_over(&f, &keys, "own"),
         (Some("drafted".into()), 2),
         "the editor's write and the device's own after it are both opened"
+    );
+}
+
+#[test]
+fn a_record_the_device_founded_is_not_opened_again_for_its_next_write() {
+    let mut f = fixture();
+    let keys = f.keys();
+    let record = "tab:founded";
+    let mut author = Author::of(&f.replica, AutoCommit::new());
+    author.0.put(ROOT, "founded", "here").unwrap();
+    author.commit();
+    let founding = drafted_of(&f, &keys, (record, true), &author.0.save());
+    let owner = f.owner.clone();
+    let message = |op: SignedOp| NeighbourMsg::AppDocument {
+        peer: peer_handle(op.author.as_bytes()),
+        app_id: APP.into(),
+        cluster_id: WORKSPACE.into(),
+        document_id: record.into(),
+        envelope: Box::new(op),
+        readers: None,
+    };
+    admit(&mut f.replica, &owner, message(founding), f.now);
+    assert_eq!(
+        decided_over_record(&f, &keys, record, "founded"),
+        (Some("here".into()), 0),
+        "the write that founded the record is taken as drafted"
+    );
+    let next = drafted_of(
+        &f,
+        &keys,
+        (record, false),
+        &changed(&mut author, "next", "too"),
+    );
+    admit(&mut f.replica, &owner, message(next), f.now);
+    assert_eq!(
+        decided_over_record(&f, &keys, record, "next"),
+        (Some("too".into()), 0)
+    );
+    // Opened from its history, the record reads the same.
+    f.replica.decided = super::super::decided_records::DecidedRecords::default();
+    assert_eq!(
+        decided_over_record(&f, &keys, record, "founded"),
+        (Some("here".into()), 2)
+    );
+}
+
+#[test]
+fn a_founding_other_than_the_one_kept_is_opened_and_decided() {
+    let mut f = fixture();
+    let keys = f.keys();
+    let record = "tab:raced";
+    let founding = |value: &str| {
+        let mut author = Author::of(&f.replica, AutoCommit::new());
+        author.0.put(ROOT, "by", value).unwrap();
+        author.commit();
+        drafted_of(&f, &keys, (record, true), &author.0.save())
+    };
+    // Two foundings drafted, the second kept: the first lands, and it is not the write kept.
+    let landed = founding("first");
+    let _kept = founding("second");
+    let owner = f.owner.clone();
+    let message = NeighbourMsg::AppDocument {
+        peer: peer_handle(landed.author.as_bytes()),
+        app_id: APP.into(),
+        cluster_id: WORKSPACE.into(),
+        document_id: record.into(),
+        envelope: Box::new(landed),
+        readers: None,
+    };
+    admit(&mut f.replica, &owner, message, f.now);
+    assert_eq!(
+        decided_over_record(&f, &keys, record, "by"),
+        (Some("first".into()), 1),
+        "the founding that landed is opened and decided"
     );
 }
