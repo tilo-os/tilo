@@ -146,7 +146,7 @@ impl std::fmt::Display for ServerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound => f.write_str("no such workspace of yours"),
-            Self::KeyRevoked => f.write_str("this key was revoked"),
+            Self::KeyRevoked => f.write_str(&tilo_actions::remote::key_revoked()),
             Self::Declined => f.write_str("the person declined it"),
             Self::AwaitingApproval(said, _) | Self::NotOnThisServer(said) => f.write_str(said),
             Self::NoAccountHere => f.write_str(

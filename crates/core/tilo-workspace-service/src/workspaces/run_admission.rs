@@ -47,11 +47,23 @@ pub enum Refusal {
     /// The call came from a caller this run was not admitted for.
     Stranger,
     /// The key the run acts under is one its person's root revoked: it acts no more, however
-    /// long ago this run was admitted, and the refusal says so and what to do about it.
-    Revoked { reason: String },
+    /// long ago this run was admitted, since `revoked_ms`: the refusal says so, as a removed
+    /// device when the key is a device's own (`device`).
+    Revoked { revoked_ms: u64, device: bool },
 }
 
 impl Refusal {
+    /// The refusal of a call under `key` once the workspace revoked its grant at `revoked_ms`: a
+    /// removed device when the grant was a device's own key, which its person's root signed, and
+    /// a revoked key when it was one a device issued.
+    #[must_use]
+    pub fn grant_revoked(key: &tilo_user_identity::DeviceCert, revoked_ms: u64) -> Self {
+        Self::Revoked {
+            revoked_ms,
+            device: key.issuer.is_none(),
+        }
+    }
+
     /// The message the client sees. It carries no ownership material, only
     /// what happened to the check.
     #[must_use]
@@ -63,7 +75,7 @@ impl Refusal {
                 "the caller's ownership could not be verified, so this call was not run: {reason}; nothing changed, retry the call"
             ),
             Self::Stranger => "the caller may not invoke this action".into(),
-            Self::Revoked { reason } => reason.clone(),
+            Self::Revoked { .. } => tilo_actions::remote::ActionCallError::from(self.clone()).said(),
         }
     }
 }
@@ -77,7 +89,14 @@ impl From<Refusal> for tilo_actions::remote::ActionCallError {
                 reason: refusal.message(),
             },
             Refusal::Unavailable { reason } => Self::Unavailable { reason },
-            Refusal::Revoked { reason } => Self::Refused { reason },
+            Refusal::Revoked {
+                revoked_ms,
+                device: true,
+            } => Self::DeviceRemoved { revoked_ms },
+            Refusal::Revoked {
+                revoked_ms,
+                device: false,
+            } => Self::KeyRevoked { revoked_ms },
             Refusal::Ended | Refusal::Stranger => Self::NotPermitted,
         }
     }

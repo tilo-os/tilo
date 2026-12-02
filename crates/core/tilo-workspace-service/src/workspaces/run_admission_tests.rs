@@ -444,3 +444,29 @@ async fn a_run_on_a_joined_device_ends_when_its_person_is_removed() {
         "a run on a device removed from the workspace ends"
     );
 }
+
+/// A run refused because its key was revoked tells its caller which: a device its person removed,
+/// or a key (an agent's, a service's) that goes with it, each in its own words.
+#[test]
+fn a_revoked_runs_refusal_names_a_device_or_a_key() {
+    use tilo_actions::remote::ActionCallError;
+    let device = Refusal::Revoked {
+        revoked_ms: 7,
+        device: true,
+    };
+    assert_eq!(
+        ActionCallError::from(device.clone()),
+        ActionCallError::DeviceRemoved { revoked_ms: 7 }
+    );
+    assert_eq!(
+        device.message(),
+        "key_revoked: This device was removed from your devices."
+    );
+    assert_eq!(
+        ActionCallError::from(Refusal::Revoked {
+            revoked_ms: 7,
+            device: false,
+        }),
+        ActionCallError::KeyRevoked { revoked_ms: 7 }
+    );
+}

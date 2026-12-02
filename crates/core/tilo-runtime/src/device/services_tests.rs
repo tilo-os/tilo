@@ -5632,14 +5632,20 @@ fn the_workspaces_record_is_changed_through_its_own_provider_and_its_tree_decide
     assert!(!holds(&EMOJI, "vera"), "and the record holds none of it");
 }
 
-const PROGRAMS_RUN_TEST: &str =
-    "device::services::tests::the_run_a_persons_programs_are_handed_admits_them";
+const PROGRAMS_RUN_TEST: &str = "device::services::tests::the_run_a_persons_programs_are_handed_admits_them_until_the_device_is_revoked";
 
 /// The run the daemon hands a person's programs admits the very caller it hands them, the
-/// device's keys and the run's execution alike, so each call of theirs acts as the person.
+/// device's keys and the run's execution alike, so each call of theirs acts as the person. Once
+/// the person's root revokes the device, the program's next call, its listing and the actions its
+/// windows show are refused as from a removed device, and so is every call of a run admitted
+/// again for a call that waited.
 #[cfg(target_os = "linux")]
 #[test]
-fn the_run_a_persons_programs_are_handed_admits_them() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one revocation's whole flow, through every way a run is reached"
+)]
+fn the_run_a_persons_programs_are_handed_admits_them_until_the_device_is_revoked() {
     use tilo_actions::remote::ActionProvider as _;
 
     let Some(root) = isolated_root(PROGRAMS_RUN_TEST) else {
@@ -5691,4 +5697,97 @@ fn the_run_a_persons_programs_are_handed_admits_them() {
             .expect("the daemon answers the call")
     };
     call(issue()).expect("the run admits the caller it handed the programs");
+    let (again, admitted) = admits_again(&daemon.broker, &daemon.workspaces, &daemon.actor)(
+        &crate::device::asked::Run::Own {
+            workspace: workspace.clone(),
+            pressed: None,
+        },
+    )
+    .expect("a call that waited is admitted again while the device acts");
+
+    let record = device_root_record().expect("the device keeps its person's root");
+    let person_root = tilo_identity::store::load_from_path(record).expect("the root reads");
+    let revoke = |key: &tilo_user_identity::DeviceCert| {
+        let mut entry = tilo_user_identity::RevocationEntry {
+            user_public_key: key.user_public_key,
+            revoked_device_public_key: key.device_public_key,
+            revoked_at_ns: tilo_clock::unix_now_ns(),
+            reason: tilo_user_identity::RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        tilo_user_identity::sign_revocation_entry(&mut entry, &person_root)
+            .expect("the root signs");
+        tilo_rt::app()
+            .handle()
+            .block_on(daemon.serving().copies().announce_revocations(vec![entry]))
+            .expect("the device takes its revocation in");
+    };
+
+    // The person's root revokes this device while the program goes on.
+    revoke(&cert);
+    let removed = |answer: Option<Result<(), ActionCallError>>, what: &str| {
+        let answer = answer.unwrap_or_else(|| panic!("{what} is answered"));
+        assert!(
+            matches!(answer, Err(ActionCallError::DeviceRemoved { .. })),
+            "{what} is refused as from a removed device: {answer:?}"
+        );
+    };
+    removed(
+        run.query(&caller, tilo_actions::remote::CatalogueQuery::default())
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .map(|answer| answer.map(drop)),
+        "the program's listing",
+    );
+    removed(
+        run.shown_actions(
+            &caller,
+            tilo_actions::shown::ShownAsk {
+                actions: Vec::new(),
+                after: None,
+                wait_ms: None,
+            },
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .map(|answer| answer.map(drop)),
+        "what its windows show",
+    );
+    removed(
+        again
+            .run(&caller, issue(), tilo_actions::remote::Admitted::default())
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .map(|answer| answer.map(drop)),
+        "the call that waited, run again",
+    );
+    let watched = again.watch(&caller, &issue());
+    assert!(
+        watched
+            .as_ref()
+            .is_err_and(|said| said == "This device was removed from your devices."),
+        "the call that waited is watched no more: {:?}",
+        watched.map(drop)
+    );
+    assert!(
+        admitted.execution_is_live(),
+        "the run admitted again is live until it ends"
+    );
+    again.retire_execution(&admitted);
+    assert!(
+        !admitted.execution_is_live(),
+        "a revoked run still ends: {admitted:?}"
+    );
+    let refused = call(issue());
+    let Err(removed @ ActionCallError::DeviceRemoved { .. }) = &refused else {
+        panic!("the program's next call is refused as from a removed device: {refused:?}");
+    };
+    assert_eq!(
+        removed.to_string(),
+        "This device was removed from your devices.",
+        "the person reads why"
+    );
 }

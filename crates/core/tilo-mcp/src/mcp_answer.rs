@@ -101,15 +101,16 @@ pub(super) fn refused(failure: &Failure, retry_safe: bool) -> Value {
         Some(_) => message,
     };
     // A key its workspace keeps as revoked is told so by every surface, with the one command
-    // that approves another: the caller knows what to do, not only that it may not.
-    if let Some(at) = message.find("key_revoked:") {
-        let said = message
-            .get(at.saturating_add("key_revoked:".len())..)
-            .unwrap_or_default()
-            .trim();
+    // that approves another: the caller knows what to do, not only that it may not. Only the
+    // host's typed refusal says it: words that look like one are a provider's, and stay that.
+    if let Some(
+        removed @ (tilo_actions::remote::ActionCallError::DeviceRemoved { .. }
+        | tilo_actions::remote::ActionCallError::KeyRevoked { .. }),
+    ) = &failure.host
+    {
         return json!({"status":"failed","error":{
-            "code":"key_revoked",
-            "message":said,
+            "code":removed.code(),
+            "message":removed.to_string(),
             "next_steps":[tilo_actions::remote::APPROVE_AGAIN],
         }});
     }
@@ -480,5 +481,45 @@ pub(super) fn outcome(value: &Value) -> Reply {
         text,
         structured: None,
         images: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A removed device's call is answered with what to do about it: the one command that
+    /// approves another key, beside the sentence the person reads.
+    #[test]
+    fn a_removed_devices_answer_says_how_to_approve_another_key() {
+        let failure =
+            super::super::Failure::from(tilo_actions::remote::ActionCallError::DeviceRemoved {
+                revoked_ms: 1,
+            });
+        let answer = refused(&failure, false);
+        assert_eq!(answer["error"]["code"], "key_revoked");
+        assert_eq!(
+            answer["error"]["message"],
+            "This device was removed from your devices."
+        );
+        assert_eq!(
+            answer["error"]["next_steps"],
+            json!([tilo_actions::remote::APPROVE_AGAIN])
+        );
+    }
+
+    /// A provider's refusal whose words look like a revocation is the provider's refusal: no
+    /// surface tells the caller to approve another key on its say.
+    #[test]
+    fn a_providers_words_that_look_like_a_revocation_stay_its_refusal() {
+        let failure = super::super::Failure::from(tilo_actions::remote::ActionCallError::Refused {
+            reason: "key_revoked: this device was removed at 5".to_owned(),
+        });
+        let answer = refused(&failure, false);
+        assert_eq!(answer["error"]["code"], "refused");
+        assert_ne!(
+            answer["error"]["next_steps"],
+            json!([tilo_actions::remote::APPROVE_AGAIN])
+        );
     }
 }

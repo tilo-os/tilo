@@ -717,7 +717,7 @@ impl Session {
             Err(revoked @ ServerError::KeyRevoked) => {
                 return Reply::one(json!({"jsonrpc": "2.0", "id": id, "error": {
                     "code": -32000, "message": revoked.to_string(),
-                    "data": {"code": "key_revoked", "next_steps": [crate::APPROVE_AGAIN]},
+                    "data": {"code": tilo_actions::remote::KEY_REVOKED, "next_steps": [crate::APPROVE_AGAIN]},
                 }}));
             }
             Err(other) => return Reply::one(error(&id, -32000, &other.to_string())),

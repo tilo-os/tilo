@@ -598,7 +598,8 @@ impl Workspaces {
         let mut hosted = held.lock().await;
         // A key whose grant this workspace records as revoked never enters it
         // again, whichever API server it comes through.
-        refuse_revoked(&hosted, device)?;
+        refuse_revoked(&hosted, device)
+            .map_err(|refused| CollaborationError::new(refused.message()))?;
         if hosted.peer().governance().removed_from_member_list(device) {
             return Err(CollaborationError::new(
                 tilo_peer_state::REMOVED_DEVICE_REFUSED,
@@ -693,7 +694,7 @@ impl Workspaces {
         &self,
         workspace: &str,
         device: &DeviceCert,
-    ) -> Result<(), CollaborationError> {
+    ) -> Result<(), super::Refusal> {
         let held = self.inner.workspaces.lock().await.get(workspace).cloned();
         match held {
             Some(held) => refuse_revoked(&*held.lock().await, device),
@@ -1201,8 +1202,8 @@ impl Workspaces {
         command.validate()?;
         // A key its person's root revoked signs nothing here, in a workspace whose member list
         // carries the revocation as in one this host only keeps.
-        if let Some(super::Refusal::Revoked { reason }) = self.revoked(ask.device) {
-            return Err(CollaborationError::new(reason));
+        if let Some(refusal @ super::Refusal::Revoked { .. }) = self.revoked(ask.device) {
+            return Err(CollaborationError::new(refusal.message()));
         }
         let now = tilo_clock::unix_now_ns();
         let held = self.workspace(workspace).await?;
@@ -1721,10 +1722,7 @@ impl HostedWorkspace {
 pub(super) use crate::join_log::request_digest;
 
 /// A refusal of `device` when `workspace` keeps it as a revoked key.
-fn refuse_revoked(
-    workspace: &HostedWorkspace,
-    device: &DeviceCert,
-) -> Result<(), CollaborationError> {
+fn refuse_revoked(workspace: &HostedWorkspace, device: &DeviceCert) -> Result<(), super::Refusal> {
     let revoked_ms = workspace
         .peer()
         .governance()
@@ -1733,9 +1731,7 @@ fn refuse_revoked(
         .find(|grant| grant.device == hex::encode(device.device_public_key))
         .and_then(|grant| grant.revoked_ms);
     revoked_ms.map_or(Ok(()), |revoked_ms| {
-        Err(CollaborationError::new(format!(
-            "key_revoked: this key was revoked at {revoked_ms}"
-        )))
+        Err(super::Refusal::grant_revoked(device, revoked_ms))
     })
 }
 

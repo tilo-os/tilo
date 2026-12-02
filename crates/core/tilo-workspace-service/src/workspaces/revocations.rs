@@ -49,14 +49,18 @@ impl Workspaces {
         if !tilo_user_identity::revocation::cert_refused(cert, None, revoked_at) {
             return None;
         }
-        // The rule refuses a certificate only for a revocation of a key in its chain.
-        let revoked_at_ns = std::iter::successors(Some(cert), |cert| cert.issuer.as_deref())
-            .find_map(|cert| revoked_at(&cert.user_public_key, &cert.device_public_key))?;
+        // The rule refuses a certificate only for a revocation of a key in its chain: the one
+        // revoked says what went. A certificate its person's root signed is a device's own, so
+        // its revocation removed the device, and every key it issued goes with it; one a device
+        // issued (an agent's, a service's, one placed for it) is a key revoked on its own.
+        let (revoked_at_ns, device) =
+            std::iter::successors(Some(cert), |cert| cert.issuer.as_deref()).find_map(|cert| {
+                revoked_at(&cert.user_public_key, &cert.device_public_key)
+                    .map(|at| (at, cert.issuer.is_none()))
+            })?;
         Some(Refusal::Revoked {
-            reason: format!(
-                "key_revoked: this key was revoked at {}",
-                revoked_at_ns / 1_000_000
-            ),
+            revoked_ms: revoked_at_ns / 1_000_000,
+            device,
         })
     }
 

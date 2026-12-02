@@ -43,7 +43,7 @@ fn revoked_snapshot_json(mut snapshot: PeerSnapshot) -> String {
     snapshot.phase = "failed";
     snapshot.error_code = Some("device-revoked");
     if snapshot.error.is_none() {
-        snapshot.error = Some("This device was removed from your devices.".to_owned());
+        snapshot.error = Some(tilo_actions::remote::device_removed());
     }
     serde_json::to_string(&snapshot).unwrap_or_default()
 }

@@ -84,8 +84,6 @@ pub const PLAIN_NOT_GRANTED: &str =
 pub const PLAIN_NOT_A_MEMBER: &str = "You're no longer a member of this workspace.";
 /// The workspace is gone.
 pub const PLAIN_DELETED: &str = "This workspace was deleted.";
-/// The person's root removed this device from their devices.
-pub const PLAIN_DEVICE_REVOKED: &str = "This device was removed from your devices.";
 /// Anything else.
 pub const PLAIN_REFUSED: &str = "The workspace didn't accept this change.";
 
@@ -127,7 +125,7 @@ impl Refusal {
             Self::NotGranted(_) | Self::NotYourStep => PLAIN_NOT_GRANTED.into(),
             Self::NotAllowed(_) => PLAIN_NOT_ALLOWED.into(),
             Self::NotAMember(_) | Self::Revoked(_) | Self::NotAdmitted => PLAIN_NOT_A_MEMBER.into(),
-            Self::DeviceRevoked => PLAIN_DEVICE_REVOKED.into(),
+            Self::DeviceRevoked => tilo_actions::remote::device_removed().into(),
             Self::WorkspaceDeleted | Self::Deleted(_) => PLAIN_DELETED.into(),
             Self::NotReady
             | Self::Offline
@@ -192,7 +190,7 @@ mod tests {
             assert_eq!(Refusal::Other("new".into()).plain(), PLAIN_REFUSED);
             assert_eq!(
                 Refusal::DeviceRevoked.plain(),
-                PLAIN_DEVICE_REVOKED,
+                tilo_actions::remote::device_removed(),
                 "a removed device is told so, not that it lost a membership"
             );
         }

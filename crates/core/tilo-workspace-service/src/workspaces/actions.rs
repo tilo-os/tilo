@@ -2352,9 +2352,7 @@ impl Workspaces {
                 .find(|grant| grant.device == hex::encode(device.device_public_key))
                 .and_then(|grant| grant.revoked_ms);
             if let Some(revoked_ms) = revoked_ms {
-                return Err(ActionCallError::Refused {
-                    reason: format!("key_revoked: this key was revoked at {revoked_ms}"),
-                });
+                return Err(super::Refusal::grant_revoked(&device, revoked_ms).into());
             }
             // Unknown and forbidden are the same answer. A verb with no check
             // is the caller's own business, which its run decides: naming

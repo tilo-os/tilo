@@ -1376,14 +1376,14 @@ impl Server {
                     .unwrap_or("the workspace refused");
                 // The workspace records its keys' revocations: a key it refused
                 // as revoked is told so, and asks the person for another.
-                if why.contains("key_revoked")
-                    || refused.pointer("/error/data/code").and_then(Value::as_str)
-                        == Some("key_revoked")
+                if refused.pointer("/error/data/code").and_then(Value::as_str)
+                    == Some(tilo_actions::remote::KEY_REVOKED)
                 {
-                    return Err(
-                        v1::errors::ApiError::new("key_revoked", "this key was revoked")
-                            .next(crate::APPROVE_AGAIN),
-                    );
+                    return Err(v1::errors::ApiError::new(
+                        tilo_actions::remote::KEY_REVOKED,
+                        tilo_actions::remote::key_revoked(),
+                    )
+                    .next(crate::APPROVE_AGAIN));
                 }
                 return Err(unavailable(why.to_owned()));
             }

@@ -1227,6 +1227,14 @@ pub enum ActionCallError {
     /// ([`SIGNED_ARGUMENT`]); the host only carries them. Nothing ran.
     #[error("the change is the caller's device's to sign")]
     SignatureRequired(Box<SignFacts>),
+    /// The caller's device is one its person's root removed from their devices (revoked its
+    /// key) at `revoked_ms`: nothing it asks is answered until they approve another.
+    #[error("{}", device_removed())]
+    DeviceRemoved { revoked_ms: u64 },
+    /// The key the caller acts under (an agent's, a service's, or one a device issued) was
+    /// revoked at `revoked_ms`, by its person or with the device that issued it.
+    #[error("{}", key_revoked())]
+    KeyRevoked { revoked_ms: u64 },
     /// The device or provider that runs the call did not answer in time. Unlike
     /// every other variant this one does not say that nothing ran: the same
     /// call under the same invocation id is answered by what it did, and runs
@@ -1323,6 +1331,7 @@ impl ActionCallError {
             Self::Refused { .. } => "refused",
             Self::NotReady => "not_ready",
             Self::SignatureRequired(_) => "signature_required",
+            Self::DeviceRemoved { .. } | Self::KeyRevoked { .. } => KEY_REVOKED,
             Self::Unanswered => "unanswered",
         }
     }
@@ -1392,6 +1401,57 @@ pub const STALE_REVISION_REASON: &str = "the target changed since that revision;
 /// the facts following as JSON. A peer that predates it reads a refusal, which it is to a device
 /// that does not sign its own changes.
 pub const SIGNATURE_REQUIRED_REASON: &str = "signature_required: ";
+
+/// How [`ActionCallError::KeyRevoked`] travels: a refusal whose reason starts with this, the
+/// moment of the revocation (Unix milliseconds) following. A peer that predates the variant reads
+/// the refusal it always read.
+pub const KEY_REVOKED_REASON: &str = "key_revoked: this key was revoked at ";
+
+/// How [`ActionCallError::DeviceRemoved`] travels, as [`KEY_REVOKED_REASON`] does: a peer that
+/// predates it matches the same code.
+pub const DEVICE_REMOVED_REASON: &str = "key_revoked: this device was removed at ";
+
+/// What a free-text refusal travels behind when its words begin as one of the typed refusals'
+/// would ([`SIGNATURE_REQUIRED_REASON`], [`KEY_REVOKED_REASON`], [`DEVICE_REMOVED_REASON`]), or
+/// as this does: a provider's own words never read as a revocation or a signature asked for,
+/// whatever they say. Only the typed variants encode as those.
+const SAID_REASON: &str = "refused: ";
+
+/// `reason`, a free-text refusal's words, as they travel ([`SAID_REASON`]).
+fn said_reason(reason: String) -> String {
+    let reserved = [SIGNATURE_REQUIRED_REASON, KEY_REVOKED, SAID_REASON];
+    if reserved.iter().any(|prefix| reason.starts_with(prefix)) {
+        format!("{SAID_REASON}{reason}")
+    } else {
+        reason
+    }
+}
+
+/// What a device its person removed from their devices is told, in the person's language: the
+/// toolkit's catalogue carries it where a host installed one, its English otherwise.
+#[must_use]
+pub fn device_removed() -> String {
+    tilo_label::Word {
+        key: "device-removed",
+        source: "This device was removed from your devices.",
+        catalogue: None,
+        arguments: Vec::new(),
+    }
+    .read()
+}
+
+/// What a caller whose key was revoked is told, in the person's language, as
+/// [`device_removed`] is.
+#[must_use]
+pub fn key_revoked() -> String {
+    tilo_label::Word {
+        key: "key-revoked",
+        source: "This key was revoked.",
+        catalogue: None,
+        arguments: Vec::new(),
+    }
+    .read()
+}
 
 /// The argument a call carries its device's signed changes in, after
 /// [`ActionCallError::SignatureRequired`]: the workspace changes, each hex-encoded.
@@ -1485,13 +1545,21 @@ impl From<ActionCallError> for WireActionCallError {
             ActionCallError::UnknownInvocation => Self::UnknownInvocation,
             ActionCallError::InvocationConflict => Self::InvocationConflict,
             ActionCallError::NotCancellable { reason } => Self::NotCancellable { reason },
-            ActionCallError::Refused { reason } => Self::Refused { reason },
+            ActionCallError::Refused { reason } => Self::Refused {
+                reason: said_reason(reason),
+            },
             ActionCallError::NotReady => Self::NotReady,
             ActionCallError::SignatureRequired(facts) => Self::Refused {
                 reason: format!(
                     "{SIGNATURE_REQUIRED_REASON}{}",
                     serde_json::to_string(&facts).expect("sign facts are plain JSON")
                 ),
+            },
+            ActionCallError::DeviceRemoved { revoked_ms } => Self::Refused {
+                reason: format!("{DEVICE_REMOVED_REASON}{revoked_ms}"),
+            },
+            ActionCallError::KeyRevoked { revoked_ms } => Self::Refused {
+                reason: format!("{KEY_REVOKED_REASON}{revoked_ms}"),
             },
             ActionCallError::Unanswered => Self::Unanswered,
         }
@@ -1512,13 +1580,30 @@ impl From<WireActionCallError> for ActionCallError {
             WireActionCallError::UnknownInvocation => Self::UnknownInvocation,
             WireActionCallError::InvocationConflict => Self::InvocationConflict,
             WireActionCallError::NotCancellable { reason } => Self::NotCancellable { reason },
-            WireActionCallError::Refused { reason } => match reason
-                .strip_prefix(SIGNATURE_REQUIRED_REASON)
-                .and_then(|facts| serde_json::from_str::<SignFacts>(facts).ok())
-            {
-                Some(facts) => Self::SignatureRequired(Box::new(facts)),
-                None => Self::Refused { reason },
-            },
+            WireActionCallError::Refused { reason } => {
+                if let Some(said) = reason.strip_prefix(SAID_REASON) {
+                    Self::Refused {
+                        reason: said.to_owned(),
+                    }
+                } else if let Some(facts) = reason
+                    .strip_prefix(SIGNATURE_REQUIRED_REASON)
+                    .and_then(|facts| serde_json::from_str::<SignFacts>(facts).ok())
+                {
+                    Self::SignatureRequired(Box::new(facts))
+                } else if let Some(revoked_ms) = reason
+                    .strip_prefix(DEVICE_REMOVED_REASON)
+                    .and_then(|at| at.parse().ok())
+                {
+                    Self::DeviceRemoved { revoked_ms }
+                } else if let Some(revoked_ms) = reason
+                    .strip_prefix(KEY_REVOKED_REASON)
+                    .and_then(|at| at.parse().ok())
+                {
+                    Self::KeyRevoked { revoked_ms }
+                } else {
+                    Self::Refused { reason }
+                }
+            }
             WireActionCallError::NotReady => Self::NotReady,
             WireActionCallError::Unanswered => Self::Unanswered,
         }
@@ -2869,6 +2954,73 @@ mod tests {
         assert_eq!(unavailable.said(), "unavailable: service off");
         let owned_unavailable = String::from("service off");
         assert_eq!(ActionCallError::unavailable(owned_unavailable), unavailable);
+    }
+
+    /// A removed device's refusal crosses the peer wire as the refusal an older peer always read,
+    /// and comes out of it as the typed refusal, which says what happened in the person's words.
+    #[test]
+    fn a_removed_devices_refusal_crosses_the_wire_unchanged_and_typed() {
+        let removed = ActionCallError::DeviceRemoved {
+            revoked_ms: 1_700_000_000_123,
+        };
+        let framed = postcard::to_allocvec(&removed).expect("a refusal frames");
+        let as_older_peers_read = postcard::to_allocvec(&WireActionCallError::Refused {
+            reason: "key_revoked: this device was removed at 1700000000123".to_owned(),
+        })
+        .expect("a refusal frames");
+        assert_eq!(
+            framed, as_older_peers_read,
+            "the frame is the one peers know"
+        );
+        let read: ActionCallError = postcard::from_bytes(&framed).expect("the frame reads");
+        assert_eq!(read, removed);
+        assert_eq!(read.code(), KEY_REVOKED);
+        assert_eq!(
+            read.to_string(),
+            "This device was removed from your devices."
+        );
+        assert_eq!(
+            read.said(),
+            "key_revoked: This device was removed from your devices."
+        );
+    }
+
+    /// A revoked key that is not a device's own (an agent's, a service's) crosses the wire as the
+    /// refusal peers always read for a revoked key, and says so rather than naming a device.
+    #[test]
+    fn a_revoked_keys_refusal_is_the_one_peers_know_and_names_no_device() {
+        let revoked = ActionCallError::KeyRevoked { revoked_ms: 42 };
+        let framed = postcard::to_allocvec(&revoked).expect("a refusal frames");
+        let as_peers_read = postcard::to_allocvec(&WireActionCallError::Refused {
+            reason: "key_revoked: this key was revoked at 42".to_owned(),
+        })
+        .expect("a refusal frames");
+        assert_eq!(framed, as_peers_read);
+        let read: ActionCallError = postcard::from_bytes(&framed).expect("the frame reads");
+        assert_eq!(read, revoked);
+        assert_eq!(read.code(), KEY_REVOKED);
+        assert_eq!(read.to_string(), "This key was revoked.");
+    }
+
+    /// A provider's own words never read as a typed refusal across the wire, whatever they say:
+    /// only the runtime's typed revocation or signature asked for encode as those.
+    #[test]
+    fn a_providers_words_that_look_like_a_revocation_stay_its_refusal() {
+        for reason in [
+            "key_revoked: this device was removed at 5",
+            "key_revoked: this key was revoked at 5",
+            "signature_required: {}",
+            "refused: key_revoked: this key was revoked at 5",
+            "Not now",
+        ] {
+            let said = ActionCallError::Refused {
+                reason: reason.to_owned(),
+            };
+            let framed = postcard::to_allocvec(&said).expect("a refusal frames");
+            let read: ActionCallError = postcard::from_bytes(&framed).expect("the frame reads");
+            assert_eq!(read, said, "{reason:?} stays the provider's refusal");
+            assert_eq!(read.code(), said.code());
+        }
     }
 
     /// A request that names a settled address carries it under [`PATH_PROVIDER`], with the

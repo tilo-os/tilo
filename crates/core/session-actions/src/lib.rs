@@ -248,18 +248,18 @@ fn giving<P: Send + 'static>(asked: Asked<P>, answer: P) -> Give {
 }
 
 /// What a caller is answered for a request the host would not carry: typed
-/// where the caller can act on it (ask again once the workspace is ready, or
-/// ask for access), the host's words otherwise.
+/// where the caller can act on it (ask again once the workspace is ready, ask
+/// for access, or approve this device again), the host's words otherwise.
 fn refused(refusal: &Refusal) -> ActionCallError {
     match refusal {
         Refusal::NotReady => ActionCallError::NotReady,
-        // A key its person revoked: the workspace's own words say what to do about it, which a
-        // caller acts on, rather than that it may not.
-        Refusal::NotAMember(reason) if reason.contains(tilo_actions::remote::KEY_REVOKED) => {
-            ActionCallError::Refused {
-                reason: reason.clone(),
-            }
-        }
+        // This device, removed from its person's devices: the caller is told so, and what to do
+        // about it, rather than only that it may not. The host's entry says when; a device
+        // revoked for a reason that is its person's is told only that it was.
+        Refusal::Revoked(entry) => ActionCallError::DeviceRemoved {
+            revoked_ms: entry.revoked_at_ns / 1_000_000,
+        },
+        Refusal::DeviceRevoked => ActionCallError::DeviceRemoved { revoked_ms: 0 },
         Refusal::NotAMember(_) | Refusal::NotAdmitted | Refusal::NotGranted(_) => {
             ActionCallError::NotPermitted
         }
@@ -1722,6 +1722,8 @@ mod tests {
     /// A server that refused an ask because it did not serve the session yet, and then does.
     struct Admitting {
         serving: Mutex<bool>,
+        /// What it refuses an ask with while it does not serve the session.
+        refusal: Refusal,
         asked: Mutex<usize>,
         heard: Mutex<Vec<Heard>>,
         wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -1761,7 +1763,7 @@ mod tests {
                 self.hear(Heard::Undeliverable {
                     workspace_id,
                     to,
-                    refusal: Refusal::NotReady,
+                    refusal: self.refusal.clone(),
                 });
                 return Ok(());
             }
@@ -1806,6 +1808,7 @@ mod tests {
     fn an_ask_refused_before_the_workspace_serves_the_session_is_answered_once_it_does() {
         let server = Arc::new(Admitting {
             serving: Mutex::new(false),
+            refusal: Refusal::NotReady,
             asked: Mutex::default(),
             heard: Mutex::default(),
             wake: Mutex::default(),
@@ -1834,6 +1837,43 @@ mod tests {
             2,
             "asked again once, when it served"
         );
+    }
+
+    /// A host that refuses this device as one its person removed says so typed, and the caller is
+    /// told the device was removed, with what to do about it; a host's own words that only read
+    /// like a revocation are no more than that it may not.
+    #[test]
+    fn a_host_that_refuses_a_removed_device_says_so_and_its_words_never_do() {
+        let answer = |refusal: Refusal| {
+            let server = Arc::new(Admitting {
+                serving: Mutex::new(false),
+                refusal,
+                asked: Mutex::default(),
+                heard: Mutex::default(),
+                wake: Mutex::default(),
+            });
+            let actions = SessionActions::new(
+                Arc::clone(&server) as Arc<dyn RemoteSession>,
+                WorkspaceId::from_u128(1),
+                DEVICE,
+            );
+            actions
+                .query(&caller(), CatalogueQuery::default())
+                .wait_timeout(Duration::from_secs(5))
+                .ok()
+                .flatten()
+                .expect("answered")
+                .expect_err("refused")
+        };
+        let removed = answer(Refusal::DeviceRevoked);
+        assert!(
+            matches!(removed, ActionCallError::DeviceRemoved { .. }),
+            "{removed:?}"
+        );
+        let words = answer(Refusal::NotAMember(
+            "key_revoked: this device was removed at 5".into(),
+        ));
+        assert_eq!(words, ActionCallError::NotPermitted);
     }
 
     fn write(invocation: InvocationId) -> InvokeRequest {

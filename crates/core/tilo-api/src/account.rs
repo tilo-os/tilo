@@ -211,9 +211,11 @@ pub(crate) fn refused(error: &ServerError) -> Outcome {
         ),
         // The host's own reason stays in the log: the person reads what they
         // would do about it.
-        ServerError::KeyRevoked => {
-            failed("key_revoked", "this key was revoked", crate::APPROVE_AGAIN)
-        }
+        ServerError::KeyRevoked => failed(
+            tilo_actions::remote::KEY_REVOKED,
+            tilo_actions::remote::key_revoked(),
+            crate::APPROVE_AGAIN,
+        ),
         ServerError::Declined => failed(
             "declined",
             error.to_string(),
@@ -528,7 +530,11 @@ impl Account {
             return failed("unavailable", "the server is stopping", "try again shortly");
         };
         if server.store.revoked(&self.0.grant.id) {
-            return failed("key_revoked", "this key was revoked", crate::APPROVE_AGAIN);
+            return failed(
+                tilo_actions::remote::KEY_REVOKED,
+                tilo_actions::remote::key_revoked(),
+                crate::APPROVE_AGAIN,
+            );
         }
         let grant = server
             .store
@@ -2118,8 +2124,8 @@ fn refused_key(error: &ActionCallError) -> Outcome {
     match error {
         // The workspace records its keys' revocations: one it refuses as
         // revoked asks its person for another.
-        ActionCallError::Refused { reason } if reason.contains("key_revoked") => {
-            failed("key_revoked", "this key was revoked", crate::APPROVE_AGAIN)
+        revoked @ (ActionCallError::DeviceRemoved { .. } | ActionCallError::KeyRevoked { .. }) => {
+            failed(revoked.code(), revoked.to_string(), crate::APPROVE_AGAIN)
         }
         ActionCallError::UnknownAction => failed(
             "not_found",

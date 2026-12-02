@@ -97,11 +97,8 @@ pub(crate) const WORKSPACE_DELETED: (&str, &str) = (
 /// The person's root retired this device's key (`device-revoked`): the host
 /// told the session so, with the entry that retires it, at a hello or on a link
 /// it ended. The session stops there, and only a person asking for a connection
-/// again tries.
-pub(crate) const DEVICE_REVOKED: (&str, &str) = (
-    "device-revoked",
-    "This device was removed from your devices.",
-);
+/// again tries. A person reads [`tilo_actions::remote::device_removed`].
+pub(crate) const DEVICE_REVOKED: &str = "device-revoked";
 
 /// How long a connected session waits for the host to admit its workspaces
 /// before it reports `admission-timeout`. Checked on the channel tick.
@@ -2358,7 +2355,7 @@ impl Task {
                 tilo_server_protocol::refusal::Refusal::Revoked(_)
                 | tilo_server_protocol::refusal::Refusal::DeviceRevoked,
             ) => {
-                self.stop(DEVICE_REVOKED.0, DEVICE_REVOKED.1.to_owned());
+                self.stop(DEVICE_REVOKED, tilo_actions::remote::device_removed());
             }
             Some(tilo_server_protocol::refusal::Refusal::NotAMember(_)) => {
                 self.left(workspace_id, NOT_ADMITTED);
@@ -3039,7 +3036,9 @@ fn refusal(error: &LinkError) -> Refusal {
         LinkError::Unavailable(_) | LinkError::Malformed(_) | LinkError::Sign(_) => {
             Refusal::Reachability
         }
-        LinkError::DeviceRevoked => Refusal::Final(DEVICE_REVOKED.0, DEVICE_REVOKED.1.to_owned()),
+        LinkError::DeviceRevoked => {
+            Refusal::Final(DEVICE_REVOKED, tilo_actions::remote::device_removed())
+        }
         LinkError::CertificateRejected => Refusal::Final(
             "certificate-rejected",
             "This workspace’s server refused this browser’s certificate.".to_owned(),
@@ -3048,7 +3047,7 @@ fn refusal(error: &LinkError) -> Refusal {
         // refusal's typed code (`HelloRefusal`): none of the reasons it gives changes by asking
         // again. A refusal with anything else to say is the link's, and is tried again.
         LinkError::Refused(code) if code.as_str() == "device-revoked" => {
-            Refusal::Final(DEVICE_REVOKED.0, DEVICE_REVOKED.1.to_owned())
+            Refusal::Final(DEVICE_REVOKED, tilo_actions::remote::device_removed())
         }
         LinkError::Refused(code) if code.as_str() == NOT_ADMITTED.0 => Refusal::NotAdmitted,
         LinkError::Refused(code) if code.as_str() == "certificate-rejected" => Refusal::Final(

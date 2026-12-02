@@ -1654,9 +1654,7 @@ impl Workspaces {
         if device.capabilities.agent.is_some()
             && let Some(moving) = moving
         {
-            self.refuse_revoked_key(moving, device)
-                .await
-                .map_err(|error| ActionCallError::refused(error.to_string()))?;
+            self.refuse_revoked_key(moving, device).await?;
         }
         Ok(())
     }

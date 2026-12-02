@@ -4265,7 +4265,8 @@ fn admits_again(
             let person = admission.caller().clone();
             let provider: Arc<dyn ActionProvider + Send + Sync> = Arc::new(AdmittedAgain {
                 provider,
-                _admission: admission,
+                admission,
+                workspaces: Arc::clone(&workspaces),
             });
             return Ok((provider, person));
         };
@@ -4289,7 +4290,8 @@ fn admits_again(
         )?;
         let provider: Arc<dyn ActionProvider + Send + Sync> = Arc::new(AdmittedAgain {
             provider: Arc::new(Signed::new(delegated, Some(signer))),
-            _admission: admission,
+            admission,
+            workspaces: Arc::clone(&workspaces),
         });
         Ok((provider, agent))
     })
@@ -4308,12 +4310,36 @@ fn delegated_agent(agent: &Caller) -> Result<&str, String> {
 /// its call is read.
 struct AdmittedAgain {
     provider: Arc<dyn ActionProvider + Send + Sync>,
-    _admission: Arc<tilo_workspace_service::workspaces::SessionAdmission>,
+    admission: Arc<tilo_workspace_service::workspaces::SessionAdmission>,
+    workspaces: Arc<ServiceWorkspaces>,
 }
 
+impl AdmittedAgain {
+    /// The run's provider while the key it was admitted under acts, and why not once that key is
+    /// revoked, as every run's calls are refused then ([`RuntimeActionProvider::revoked`]): the
+    /// one way every method of the run reaches what it wraps.
+    fn live(&self) -> Result<&(dyn ActionProvider + Send + Sync), ActionCallError> {
+        match self
+            .workspaces
+            .copies()
+            .revoked(self.admission.certificate())
+        {
+            Some(revoked) => Err(revoked.into()),
+            None => Ok(&*self.provider),
+        }
+    }
+}
+
+/// A run admitted again for a call that waited across the daemon's restart, kept for as long as
+/// its call is read. Once the key it was admitted under is revoked, nothing of it reaches the
+/// provider but its end: a call is refused saying so, a read finds nothing, and the run still
+/// retires.
 impl ActionProvider for AdmittedAgain {
+    // What the trait forwards to the provider it wraps goes through the same check.
     fn wrapped(&self) -> Option<&dyn ActionProvider> {
-        Some(&*self.provider)
+        self.live()
+            .ok()
+            .map(|provider| -> &dyn ActionProvider { provider })
     }
 
     fn serves(&self, provider: &str) -> bool {
@@ -4324,12 +4350,25 @@ impl ActionProvider for AdmittedAgain {
         self.provider.published()
     }
 
+    // Ending the run, and naming its client, only take away or say who it is: a revoked run's
+    // execution still ends, and with it what it held.
+    fn retire_execution(&self, caller: &Caller) {
+        self.provider.retire_execution(caller);
+    }
+
+    fn introduced(&self, caller: &Caller, client: &str) {
+        self.provider.introduced(caller, client);
+    }
+
     fn query(
         &self,
         caller: &Caller,
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
-        self.provider.query(caller, query)
+        match self.live() {
+            Ok(provider) => provider.query(caller, query),
+            Err(revoked) => Pending::ready(Err(revoked)),
+        }
     }
 
     fn invoke(
@@ -4337,11 +4376,14 @@ impl ActionProvider for AdmittedAgain {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        self.provider.invoke(caller, request)
+        match self.live() {
+            Ok(provider) => provider.invoke(caller, request),
+            Err(revoked) => Pending::ready(Err(revoked)),
+        }
     }
 
     fn observe(&self, caller: &Caller, id: &tilo_actions::InvocationId) -> Option<InvocationState> {
-        self.provider.observe(caller, id)
+        self.live().ok()?.observe(caller, id)
     }
 
     fn observed(
@@ -4350,11 +4392,13 @@ impl ActionProvider for AdmittedAgain {
         id: &tilo_actions::InvocationId,
         state: Option<&InvocationState>,
     ) {
-        self.provider.observed(caller, id, state);
+        if let Ok(provider) = self.live() {
+            provider.observed(caller, id, state);
+        }
     }
 
     fn next_change(&self, caller: &Caller, id: &tilo_actions::InvocationId) -> Option<Pending<()>> {
-        self.provider.next_change(caller, id)
+        self.live().ok()?.next_change(caller, id)
     }
 
     fn cancel(
@@ -4362,7 +4406,10 @@ impl ActionProvider for AdmittedAgain {
         caller: &Caller,
         id: &tilo_actions::InvocationId,
     ) -> Pending<Result<(), ActionCallError>> {
-        self.provider.cancel(caller, id)
+        match self.live() {
+            Ok(provider) => provider.cancel(caller, id),
+            Err(revoked) => Pending::ready(Err(revoked)),
+        }
     }
 
     fn invocation(
@@ -4370,7 +4417,7 @@ impl ActionProvider for AdmittedAgain {
         address: &tilo_actions::ActionAddress,
         argument: Option<&str>,
     ) -> Option<tilo_actions::api::ActionDescriptor> {
-        self.provider.invocation(address, argument)
+        self.live().ok()?.invocation(address, argument)
     }
 
     fn run(
@@ -4379,7 +4426,10 @@ impl ActionProvider for AdmittedAgain {
         request: InvokeRequest,
         admitted: tilo_actions::remote::Admitted,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        self.provider.run(caller, request, admitted)
+        match self.live() {
+            Ok(provider) => provider.run(caller, request, admitted),
+            Err(revoked) => Pending::ready(Err(revoked)),
+        }
     }
 
     fn asks_first(
@@ -4388,7 +4438,10 @@ impl ActionProvider for AdmittedAgain {
         request: &InvokeRequest,
         admitted: &tilo_actions::remote::Admitted,
     ) -> Option<Pending<Result<(), ActionCallError>>> {
-        self.provider.asks_first(caller, request, admitted)
+        match self.live() {
+            Ok(provider) => provider.asks_first(caller, request, admitted),
+            Err(revoked) => Some(Pending::ready(Err(revoked))),
+        }
     }
 
     fn watch(
@@ -4396,7 +4449,9 @@ impl ActionProvider for AdmittedAgain {
         caller: &Caller,
         request: &InvokeRequest,
     ) -> Result<tilo_actions::remote::LiveView, String> {
-        self.provider.watch(caller, request)
+        self.live()
+            .map_err(|revoked| revoked.to_string())?
+            .watch(caller, request)
     }
 }
 
@@ -8378,6 +8433,20 @@ impl RuntimeActionProvider {
         }
     }
 
+    /// Why every call of this run is refused, where the key it was admitted under is one its
+    /// person revoked: the device's own actions, its tickets and a person's own program's calls
+    /// go as that key, and are refused from the answer that revoked it, as the admitted
+    /// session's own check refuses them.
+    fn revoked(&self) -> Option<ActionCallError> {
+        let session = self.session.as_ref()?;
+        let revoked = self
+            .workspaces
+            .copies()
+            .revoked(session.admission.certificate())?;
+        tracing::warn!("a revoked key asked to act; this call is refused");
+        Some(revoked.into())
+    }
+
     /// Whether the person stopped the session `caller` acts in: it is ended for good, and what
     /// its connection asks next reaches nothing.
     fn session_stopped(&self, caller: &Caller) -> bool {
@@ -8958,6 +9027,9 @@ impl ActionProvider for RuntimeActionProvider {
         caller: &Caller,
         ask: tilo_actions::shown::ShownAsk,
     ) -> Pending<Result<Vec<tilo_actions::shown::ActionDecision>, ActionCallError>> {
+        if let Some(revoked) = self.revoked() {
+            return Pending::ready(Err(revoked));
+        }
         self.workspaces
             .copies()
             .providers()
@@ -8969,6 +9041,9 @@ impl ActionProvider for RuntimeActionProvider {
         caller: &Caller,
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
+        if let Some(revoked) = self.revoked() {
+            return Pending::ready(Err(revoked));
+        }
         if let Some(voice) = &self.voice {
             // A look at one app names it; any other is a look at the apps.
             let app = query.provider.as_deref();
@@ -9000,6 +9075,11 @@ impl ActionProvider for RuntimeActionProvider {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        // A key its person revoked acts no more, whichever of the paths below its call would
+        // take, and nothing is said of a call it makes.
+        if let Some(revoked) = self.revoked() {
+            return Pending::ready(Err(revoked));
+        }
         if let Err(refused) = tilo_actions::appearance::refuse_here(&request) {
             return Pending::ready(Err(refused));
         }

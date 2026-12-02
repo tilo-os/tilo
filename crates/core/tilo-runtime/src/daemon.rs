@@ -3143,9 +3143,9 @@ struct Acting {
     key: ([u8; 32], [u8; 32]),
     /// What the connection tells its client as it ends, for a connection whose own loop reads
     /// its ending ([`HeldConnection::ended`]); `None` for one shut at once.
-    told: Option<String>,
+    told: Option<KeyRevoked>,
     /// Set once the key was revoked: why the connection ends.
-    ended: Option<String>,
+    ended: Option<KeyRevoked>,
 }
 
 /// The calls a part of the daemon is answering now, counted while each answer runs: a part that
@@ -3260,7 +3260,7 @@ impl Connections {
                 continue;
             };
             match &acting.told {
-                Some(told) => acting.ended = Some(told.clone()),
+                Some(told) => acting.ended = Some(*told),
                 None => {
                     let _ = open.stream.shutdown(std::net::Shutdown::Both);
                 }
@@ -3317,7 +3317,7 @@ impl HeldConnection {
     /// This connection acts as the key `device` of the person `user`: it ends once their person
     /// revokes that key ([`Connections::end_key`]). With `told`, its own loop reads that it ended
     /// and tells its client so ([`Self::ended`]); without, it is shut at once.
-    pub(crate) fn acts_as(&self, user: [u8; 32], device: [u8; 32], told: Option<String>) {
+    pub(crate) fn acts_as(&self, user: [u8; 32], device: [u8; 32], told: Option<KeyRevoked>) {
         let Some(connections) = self.0.upgrade() else {
             return;
         };
@@ -3342,10 +3342,10 @@ impl HeldConnection {
     }
 
     /// Why this connection ends, once the key it acts as was revoked ([`Self::acts_as`]).
-    pub(crate) fn ended(&self) -> Option<String> {
+    pub(crate) fn ended(&self) -> Option<KeyRevoked> {
         let connections = self.0.upgrade()?;
         let open = connections.open.lock_recover();
-        open.get(&self.1)?.acting.as_ref()?.ended.clone()
+        open.get(&self.1)?.acting.as_ref()?.ended
     }
 }
 
@@ -3660,9 +3660,9 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
                     // that key's person revokes it.
                     if let (Some(held), Some((user, device))) = (held, admitted.key()) {
                         let told = if agent.is_some() {
-                            tilo_app_host::agents::agent_keys::REVOKED.to_owned()
+                            KeyRevoked::Agent
                         } else {
-                            KEY_REVOKED.to_owned()
+                            KeyRevoked::Key
                         };
                         held.acts_as(user, device, Some(told));
                     }
@@ -3707,7 +3707,7 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
     };
     // A connection whose key was revoked ends at its loop's next look, whatever it waits on.
     let mut revoked = || match held.and_then(HeldConnection::ended) {
-        Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why)),
+        Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why.said())),
         None => Ok(()),
     };
     // Each answer is written whole, so a descriptor it carries (the link `seats#signed-in` hands
@@ -3725,8 +3725,7 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
     );
     // A connection ended for its revoked key tells its client why, naming no request.
     if let Some(why) = held.and_then(HeldConnection::ended) {
-        let ending =
-            json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32000, "message": why}});
+        let ending = json!({"jsonrpc": "2.0", "id": null, "error": why.error()});
         let _ = tilo_mcp::lines::write_reply(&mut writer, &ending);
     }
     // The reader thread holds a clone of the socket: shut it, so the reader
@@ -3735,10 +3734,38 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
     ended
 }
 
-/// What a connection of a key that is no agent's is told as it ends, its person having revoked
-/// the key it acts as.
-const KEY_REVOKED: &str = "key_revoked: this key was revoked, so its connection ended: approve this device again to \
-     connect once more";
+/// Whose key a connection acts as, once its person revoked it: what the connection tells its
+/// client as it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyRevoked {
+    /// A key that is no agent's: its person approves a new one to connect once more.
+    Key,
+    /// An agent's key: its person connects the agent again.
+    Agent,
+}
+
+impl KeyRevoked {
+    /// What the client is told, in its person's language.
+    fn said(self) -> String {
+        match self {
+            Self::Key => tilo_actions::remote::key_revoked(),
+            Self::Agent => tilo_app_host::agents::agent_keys::REVOKED.to_owned(),
+        }
+    }
+
+    /// The error the connection ends with: its code says the key was revoked, whatever language
+    /// its words are in, and what a key that is no agent's does about it.
+    fn error(self) -> Value {
+        let data = match self {
+            Self::Key => json!({
+                "code": tilo_actions::remote::KEY_REVOKED,
+                "next_steps": [tilo_actions::remote::APPROVE_AGAIN],
+            }),
+            Self::Agent => json!({"code": tilo_actions::remote::KEY_REVOKED}),
+        };
+        json!({"code": -32000, "message": self.said(), "data": data})
+    }
+}
 
 /// The answer to `request` its session could not be admitted for, saying `why`: a call's own
 /// refusal for a tool call, an error for any other request.
