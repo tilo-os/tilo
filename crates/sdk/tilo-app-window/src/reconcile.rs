@@ -1100,6 +1100,16 @@ impl Reconciler {
         self.adapter = adapter;
     }
 
+    /// Empty the text every control whose key `ours` names holds: the controls of a page that
+    /// shows another resource now.
+    pub fn clear_texts(&mut self, ours: impl Fn(&str) -> bool) {
+        for (key, state) in &self.texts {
+            if ours(key) && !state.with(String::is_empty) {
+                state.set(String::new());
+            }
+        }
+    }
+
     pub fn text_state(&mut self, key: &str) -> LocalState<String> {
         self.texts
             .entry(key.to_owned())

@@ -7476,3 +7476,110 @@ fn a_key_typed_with_no_press_waiting_goes_at_once() {
         "a key with no press waiting goes at once: {heard:?}"
     );
 }
+
+/// A page of `target` at `level` with an entry nothing binds ("Add a subtask", whose words make
+/// a record only once typed) and a field of an action's form over it, which belongs to no page.
+fn drafting_page(level: Level, target: ResourceRef) -> Vec<ToUi> {
+    let mut entry = UiNode::empty("ui.TextInput", "entry");
+    entry
+        .props
+        .insert("placeholder".to_owned(), Value::text("Add a subtask"));
+    let mut form = UiNode::empty("ui.TextInput", "form~tags");
+    form.props
+        .insert("placeholder".to_owned(), Value::text("Tags"));
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(entry);
+    page.children.push(form);
+    vec![ToUi::Open {
+        level,
+        target,
+        tree: page,
+        front: None,
+        capture_protected: false,
+    }]
+}
+
+/// Type `text` into the field whose key is `key`, as the person does: a click into it, then the
+/// keys.
+fn type_into(harness: &mut ui::headless::Driver, key: &str, text: &str) {
+    harness
+        .click_named(key)
+        .unwrap_or_else(|error| panic!("{key} is drawn: {error}"));
+    harness.relayout();
+    harness.type_text(text);
+    drawn_window(harness).flush();
+    harness.relayout();
+}
+
+/// Open `page` in the window `harness` draws, as the app sends it.
+fn open_page(app: &mut local::End, harness: &mut ui::headless::Driver, page: &[ToUi]) {
+    send(app, page);
+    drawn_window(harness).receive();
+    harness.relayout();
+}
+
+/// A page that opens on another resource starts its entry empty: the letter typed into the
+/// "Add a subtask" of the task before it is no part of the one now shown, though both pages draw
+/// the entry under the same key.
+#[test]
+fn a_page_of_another_resource_starts_its_entry_empty() {
+    let (mut app, mut harness) = drawn(&drafting_page(Level::Root, note("a")));
+    type_into(&mut harness, "entry", "F");
+    assert_eq!(
+        shown_value(&harness, "Add a subtask").as_deref(),
+        Some("F"),
+        "the entry shows what was typed"
+    );
+    open_page(
+        &mut app,
+        &mut harness,
+        &drafting_page(Level::Root, note("b")),
+    );
+    assert_eq!(
+        shown_value(&harness, "Add a subtask").unwrap_or_default(),
+        "",
+        "the other task's entry starts empty"
+    );
+}
+
+/// A page that opens on the resource it showed before, after it closed, keeps what was typed in
+/// its entry: the person comes back to their unfinished words.
+#[test]
+fn a_page_opened_again_on_its_resource_keeps_its_entry() {
+    let (mut app, mut harness) = drawn(&titled_page());
+    open_page(
+        &mut app,
+        &mut harness,
+        &drafting_page(Level::Detail, note("a")),
+    );
+    type_into(&mut harness, &format!("{DETAIL}entry"), "Find");
+    open_page(&mut app, &mut harness, &[ToUi::Close]);
+    open_page(
+        &mut app,
+        &mut harness,
+        &drafting_page(Level::Detail, note("a")),
+    );
+    assert_eq!(
+        shown_value(&harness, "Add a subtask").as_deref(),
+        Some("Find"),
+        "the same task's entry keeps the words typed"
+    );
+}
+
+/// A field of an action's form over the window keeps what was typed when the page under it opens
+/// on another resource: the form is no page's.
+#[test]
+fn a_forms_field_keeps_its_words_when_the_page_opens_elsewhere() {
+    let (mut app, mut harness) = drawn(&drafting_page(Level::Root, note("a")));
+    type_into(&mut harness, "form~tags", "urgent");
+    open_page(
+        &mut app,
+        &mut harness,
+        &drafting_page(Level::Root, note("b")),
+    );
+    assert_eq!(
+        shown_value(&harness, "Tags").as_deref(),
+        Some("urgent"),
+        "the form's field keeps its words"
+    );
+}

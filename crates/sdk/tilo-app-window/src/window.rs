@@ -406,6 +406,10 @@ pub struct AppWindow {
     /// types into one is that record's text as a whole, never a splice against text the app has
     /// not sent back.
     began: HashSet<String>,
+    /// The resource each level last showed: an unbound field's draft (a task's "Add a subtask")
+    /// is what the person typed for it, and a level that opens another resource starts its fields
+    /// empty, while one that opens the same resource again keeps them.
+    drafted_for: HashMap<Level, ResourceRef>,
     /// The words the last `begin` made its record with, the level they were typed at, and where
     /// the person's pointer last was: what the window joined to typing that went on in the field
     /// the app drew again for that record, under a new key.
@@ -832,6 +836,7 @@ impl AppWindow {
             bound: Rc::default(),
             texts: HashMap::new(),
             began: HashSet::new(),
+            drafted_for: HashMap::new(),
             begun: None,
             seqs: HashMap::new(),
             rich_sent: HashMap::new(),
@@ -1596,6 +1601,22 @@ impl AppWindow {
             self.retry = Retry::Resend;
             self.resend_asked = false;
         }
+        // A page of another resource is no place for what the person drafted on the page before
+        // it, whose fields share its keys: they start empty there. An action's form over the
+        // window is no page's, and keeps what is typed in it.
+        if self
+            .drafted_for
+            .insert(level, target.clone())
+            .is_some_and(|before| before != target)
+        {
+            self.reconciler.borrow_mut().clear_texts(|key| {
+                of_level(level, key)
+                    && !key
+                        .strip_prefix(DETAIL)
+                        .unwrap_or(key)
+                        .starts_with(crate::form::KEY)
+            });
+        }
         self.forget_level(level);
         let view = View {
             target,
@@ -1825,14 +1846,7 @@ impl AppWindow {
     }
 
     fn forget_level(&mut self, level: Level) {
-        let prefix = match level {
-            Level::Root => None,
-            Level::Detail => Some(DETAIL),
-        };
-        let ours = |key: &String| match prefix {
-            Some(prefix) => key.starts_with(prefix),
-            None => !key.starts_with(DETAIL),
-        };
+        let ours = |key: &String| of_level(level, key);
         self.rows.borrow_mut().retain(|key, rows| {
             if ours(key) {
                 rows.borrow().forget_all();
@@ -4573,6 +4587,14 @@ pub(crate) fn changed_at(patch: &wire::Patch) -> Option<&[String]> {
         | wire::Patch::SetEvent { path, .. }
         | wire::Patch::SetAnchor { path, .. }
         | wire::Patch::SpliceProp { path, .. } => Some(path),
+    }
+}
+
+/// Whether the composed key `key` stands in the view of `level`.
+fn of_level(level: Level, key: &str) -> bool {
+    match level {
+        Level::Root => !key.starts_with(DETAIL),
+        Level::Detail => key.starts_with(DETAIL),
     }
 }
 
