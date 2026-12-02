@@ -594,14 +594,19 @@ fn outside_call(
         return false;
     }
     let named = &target.address.resource;
-    // A change of any of the app's records is inside a call naming the app, by its id (a press
-    // in one of its windows, [`sign_act_now`]) or an address it publishes, as it is inside one
-    // naming the record's kind or id. A device that keeps no key of the record reads the call
-    // the same way ([`carried_effect`]).
-    let in_resource = named == app
+    // A change of any of the app's records is inside a press in one of its windows, which names
+    // the app by its id ([`sign_act_now`]), or a call at an address the app publishes, as it is
+    // inside one naming the record's kind or id. A device that keeps no key of the record reads
+    // the press the same way ([`carried_effect`]). The press covers it only while the change is
+    // written within its run ([`within_press_run`]); another call naming the app by its id covers
+    // only its history.
+    let pressed = target.address.action == tilo_actions::remote::signed_invocation::PRESS_ACT
+        && named == &target.provider;
+    let in_resource = (pressed && named == app)
         || names_app(named, app)
         || match &context.resource {
             Some(resource) => &resource.kind == named || &resource.id == named,
+            None if matches!(&context.what, Some(tilo_actions::Did::History(_))) => named == app,
             None => context.what.is_none(),
         };
     let names_verb = match &context.what {
@@ -2477,50 +2482,6 @@ mod tests {
             );
         }
 
-        phase a_press_covers_the_writes_it_makes_in_its_apps_records;
-        // Ada presses in Scratchpad's window and types into its note: the store's write of the
-        // note keeps the call her device signed for the press, which names the app by its id.
-        // The device that keeps the note and one that opens it later read it as hers, as a
-        // device that keeps no key of the note does; a press in another app covers none of it.
-        {
-            let (root, _) = UserIdentity::generate("Ada", 1);
-            let key = SigningKey::from_bytes(&[7; 32]);
-            let cert = cert_of(&root, &key, None);
-            let act = serde_json::json!({"id": 4, "target": null, "action": "edit"});
-            let press = |app| {
-                sign_act_now((WORKSPACE, app), act.as_object().unwrap().clone(), &cert, &key, NOW)
-                    .unwrap()
-            };
-            let ada = Acting::person(hex::encode(cert.user_public_key));
-            let typed = |call: tilo_actions::remote::SignedCall| tilo_actions::ActionContext {
-                source_invocation: Some(call.signed.statement().invocation),
-                signed: Some(Box::new(call)),
-                invoker: Some(tilo_actions::ActionInvoker::admitted(&ada)),
-                resource: Some(tilo_actions::ActionResource {
-                    id: "root-2kjbntol".into(),
-                    kind: "tl.so.tilo.scratchpad.Note".into(),
-                    label: String::new(),
-                }),
-                ..tilo_actions::ActionContext::default()
-            };
-            let none = RevocationList::new();
-            let host = [7; 32];
-            let keeper = Some(RecordHost { app: "so.tilo.scratchpad", device: &host });
-            let in_note = typed(press("so.tilo.scratchpad"));
-            for keeper in [keeper, None] {
-                assert_eq!(
-                    verify_recorded(&in_note, (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
-                    Ok(Some(cert.clone())),
-                    "a press in Scratchpad covers the note it types into"
-                );
-            }
-            assert!(!declared_effect(&in_note, "so.tilo.scratchpad", None), "the press's own write");
-            assert_eq!(
-                verify_recorded(&typed(press("so.tilo.chat")), (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
-                Err(InvocationError::Mismatch(StatementMismatch::Target))
-            );
-        }
-
         phase a_press_covers_only_what_is_written_within_its_run;
         {
             let (root, _) = UserIdentity::generate("Alice", 1);
@@ -2617,6 +2578,72 @@ mod tests {
                 within_press_run(&called.signed.unwrap(), NOW + 50 * HOUR),
                 Ok(())
             );
+        }
+
+        phase a_press_covers_the_writes_it_makes_in_its_apps_records;
+        // Ada presses in Scratchpad's window and types into its note: the store's write of the
+        // note keeps the call her device signed for the press, which names the app by its id.
+        // The device that keeps the note and one that opens it later read it as hers, as a
+        // device that keeps no key of the note does; a press in another app covers none of it.
+        {
+            let (root, _) = UserIdentity::generate("Ada", 1);
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key, None);
+            let act = serde_json::json!({"id": 4, "target": null, "action": "edit"});
+            let press = |app| {
+                sign_act_now((WORKSPACE, app), act.as_object().unwrap().clone(), &cert, &key, NOW)
+                    .unwrap()
+            };
+            let ada = Acting::person(hex::encode(cert.user_public_key));
+            let typed = |call: tilo_actions::remote::SignedCall| tilo_actions::ActionContext {
+                source_invocation: Some(call.signed.statement().invocation),
+                signed: Some(Box::new(call)),
+                invoker: Some(tilo_actions::ActionInvoker::admitted(&ada)),
+                resource: Some(tilo_actions::ActionResource {
+                    id: "root-2kjbntol".into(),
+                    kind: "tl.so.tilo.scratchpad.Note".into(),
+                    label: String::new(),
+                }),
+                ..tilo_actions::ActionContext::default()
+            };
+            let none = RevocationList::new();
+            let host = [7; 32];
+            let keeper = Some(RecordHost { app: "so.tilo.scratchpad", device: &host });
+            let in_note = typed(press("so.tilo.scratchpad"));
+            for keeper in [keeper, None] {
+                assert_eq!(
+                    verify_recorded(&in_note, (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
+                    Ok(Some(cert.clone())),
+                    "a press in Scratchpad covers the note it types into"
+                );
+            }
+            assert!(!declared_effect(&in_note, "so.tilo.scratchpad", None), "the press's own write");
+            // Past the press's run limit, what it covers reads as no press.
+            let late = NOW + PRESS_RUN_LIMIT_NS + 1;
+            assert_eq!(
+                verify_recorded(&in_note, (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (late, late), None),
+                Err(InvocationError::Stale)
+            );
+            assert_eq!(
+                verify_recorded(&typed(press("so.tilo.chat")), (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
+                Err(InvocationError::Mismatch(StatementMismatch::Target))
+            );
+            // A call that names the app by its id and is no press covers none of its records,
+            // fresh as it is.
+            let mut called = request();
+            called.target = RemoteActionTarget {
+                provider: "so.tilo.scratchpad".into(),
+                address: ActionAddress::new("so.tilo.scratchpad", "open"),
+            };
+            let called = signed(&called, &cert, &key, NOW);
+            let unpressed = typed(tilo_actions::remote::SignedCall::of(&called).unwrap());
+            for keeper in [keeper, None] {
+                assert_eq!(
+                    verify_recorded(&unpressed, (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
+                    Err(InvocationError::Mismatch(StatementMismatch::Target)),
+                    "a call that is no press covers no note"
+                );
+            }
         }
     }
 
