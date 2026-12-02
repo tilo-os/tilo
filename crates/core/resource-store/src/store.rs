@@ -117,6 +117,16 @@ fn migration_of(stamp: &Stamp) -> Option<(u32, bool)> {
     }
 }
 
+/// The readers the document `doc_id` keeps in itself, as a document of resources does. A
+/// resource's content document keeps none: its root holds the content, whose keys its writers
+/// choose, so a key there is never who reads it.
+fn readers_kept_in(doc_id: &str, doc: &Automerge) -> Option<String> {
+    if content_resource(doc_id).is_some() {
+        return None;
+    }
+    doc.str_at(&ROOT, READERS)
+}
+
 /// The kind and id of the resource whose content the document `doc` holds ([`content_id`]);
 /// `None` for a document of resources.
 #[must_use]
@@ -829,8 +839,9 @@ impl Store {
 
     /// Every resource whose fields or content (its rich text, lists and maps) name the content at
     /// `address` and whose readers `may_read` admits, by its kind and id
-    /// ([`Index::naming_content`]): whoever reads one of them reads that content by its address,
-    /// and nobody else does.
+    /// ([`Index::naming_content`]), where it is its content that names it, the readers of the
+    /// content document that does too: whoever reads one of them reads that content by its
+    /// address, and nobody else does.
     #[must_use]
     pub fn naming_content(
         &self,
@@ -855,8 +866,8 @@ impl Store {
     ) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
         self.index
             .naming_content(address)
-            .filter(move |(_, _, readers)| may_read(readers))
-            .map(|(kind, id, _)| (kind, id))
+            .filter(move |(_, _, filed, content)| may_read(filed) && content.is_none_or(may_read))
+            .map(|(kind, id, _, _)| (kind, id))
     }
 
     /// Every resource nested directly in the resource `id` of `kind`, each by its kind, its id and
@@ -4165,7 +4176,7 @@ impl Store {
             return Err(StoreError::StaysOnDevice(doc_id.to_owned()));
         }
         let doc = Automerge::load(bytes)?;
-        let readers = doc.str_at(&ROOT, READERS).unwrap_or_default();
+        let readers = readers_kept_in(doc_id, &doc).unwrap_or_default();
         // Every change is walked once, for its stamp here and for the history it makes below.
         let changes = doc.get_changes(&[]);
         for change in &changes {
@@ -4437,7 +4448,7 @@ impl Store {
         }
         if let Some(back) = back {
             let readers = readers
-                .or_else(|| back.str_at(&ROOT, READERS))
+                .or_else(|| readers_kept_in(doc, &back))
                 .unwrap_or_default();
             self.docs.insert(doc.to_owned(), Arc::new(back));
             self.index_resources(doc, &readers, None)?;

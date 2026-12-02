@@ -1171,9 +1171,15 @@ pub struct Index {
     /// Per content document, the resource whose content it holds and every content address its
     /// rich text, lists and maps name, as its last write left them.
     content_docs: Shared<String, ContentNames>,
-    /// Per content address, the resources whose content documents name it: the other half of
-    /// what [`Self::naming_content`] answers, beside the fields each table indexes.
-    named_in_content: Shared<String, OrdSet<(String, String)>>,
+    /// Per content address, the content documents that name it: the other half of what
+    /// [`Self::naming_content`] answers, beside the fields each table indexes. Kept per document,
+    /// not per resource: a resource's content moves between documents as its readers change, the
+    /// documents reach a peer apart, and each document's readers decide who reads what it names.
+    named_in_content: Shared<String, OrdSet<String>>,
+    /// Each reader set a commit filed a document under, by its name
+    /// ([`collab_types::reader_set_name`]): who reads a content document, which keeps no readers
+    /// of its own and is named by its readers' set ([`crate::store::content_id`]).
+    reader_sets: Shared<String, String>,
 }
 
 impl Index {
@@ -1296,30 +1302,43 @@ impl Index {
             .map(|(kind, _)| kind.clone())
     }
 
-    /// Every resource whose fields name the content at `address` ([`tilo_actions::named_content`]),
-    /// by its kind, its id and the readers it is filed under: a lookup in each kind's table per
-    /// reader set, never a walk of the resources.
+    /// Every resource whose fields or content name the content at `address`
+    /// ([`tilo_actions::named_content`]), by its kind, its id, the readers it is filed under and,
+    /// where its content names it, the readers of the content document that does: whoever reads
+    /// both reads the address. A lookup in each kind's table per reader set, never a walk of the
+    /// resources.
     pub fn naming_content<'a>(
         &'a self,
         address: &'a str,
-    ) -> impl Iterator<Item = (&'a str, &'a str, &'a str)> + 'a {
+    ) -> impl Iterator<Item = (&'a str, &'a str, &'a str, Option<&'a str>)> + 'a {
         let in_fields = self.kinds.iter().flat_map(move |(kind, tables)| {
             tables.iter().flat_map(move |(readers, table)| {
                 table.content.get(address).into_iter().flat_map(move |ids| {
                     ids.iter()
-                        .map(move |id| (kind.as_str(), id.as_str(), readers.as_str()))
+                        .map(move |id| (kind.as_str(), id.as_str(), readers.as_str(), None))
                 })
             })
         });
-        // A resource whose content names it is read by the readers it is filed under; one the
-        // index no longer holds names nothing.
+        // A content document is read by the reader set its id names: the resource's own for the
+        // content it holds now, and the one it held it under for content it left when its readers
+        // changed, which may still name what its content now does not. A resource the index no
+        // longer holds names nothing, and a set no commit filed a document under reads nothing.
         let in_content = self
             .named_in_content
             .get(address)
             .into_iter()
             .flatten()
-            .filter_map(move |(kind, id)| {
-                Some((kind.as_str(), id.as_str(), self.filed(kind, id)?))
+            .filter_map(move |doc| {
+                let names = self.content_docs.get(doc)?;
+                let filed = self.filed(&names.kind, &names.id)?;
+                let (set, _) = doc.split_once('/')?;
+                let read_by = self.reader_sets.get(set)?;
+                Some((
+                    names.kind.as_str(),
+                    names.id.as_str(),
+                    filed,
+                    Some(read_by.as_str()),
+                ))
             });
         in_fields.chain(in_content)
     }
@@ -1341,7 +1360,7 @@ impl Index {
             self.named_in_content
                 .entry(address.clone())
                 .or_default()
-                .insert((kind.to_owned(), id.to_owned()));
+                .insert(doc.to_owned());
         }
         self.content_docs.insert(
             doc.to_owned(),
@@ -1366,10 +1385,9 @@ impl Index {
         let Some(names) = self.content_docs.remove(doc) else {
             return;
         };
-        let resource = (names.kind, names.id);
         for address in names.addresses {
             if let Some(naming) = self.named_in_content.get_mut(&address) {
-                naming.remove(&resource);
+                naming.remove(doc);
                 if naming.is_empty() {
                     self.named_in_content.remove(&address);
                 }
@@ -1925,9 +1943,14 @@ impl CommitHook for Index {
             }
         }
         let held = self.docs.entry(commit.doc.to_owned()).or_default();
+        let named_anew = !filed.is_empty() && held.readers != filed;
         if !filed.is_empty() {
             filed.clone_into(&mut held.readers);
         }
         held.heads = commit.heads.to_vec();
+        if named_anew {
+            self.reader_sets
+                .insert(collab_types::reader_set_name(filed), filed.to_owned());
+        }
     }
 }

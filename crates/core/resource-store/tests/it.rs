@@ -1261,7 +1261,9 @@ mod store {
     use super::*;
     use collab_types::store::Resource;
     use tilo_resource_store::store::DOCUMENT_LIMIT;
-    use tilo_resource_store::{Proposal, Received, Refusal, Stamp, Store, StoreError, Written};
+    use tilo_resource_store::{
+        Proposal, Received, Refusal, Stamp, Store, StoreError, Written, content_resource,
+    };
 
     const MEMBERS: &str = "*";
 
@@ -6070,6 +6072,115 @@ mod store {
             "a removed document"
         );
     }
+
+    /// A record's content names a picture, and a peer names a second in it as the record moves
+    /// from every member to one or from one to every member, with a key `w`, the key a record's
+    /// document keeps its readers under, saying the other set. The peer's write survives the
+    /// emptying of the content the move leaves, which takes away only what it saw. Whichever
+    /// order the peer takes the move's changes in, on a store started again from disk, and on one
+    /// started from the snapshots that one took, each picture is answered to whoever may read
+    /// the record and the content that names it, and to nobody else. A key of the content says
+    /// nothing of who reads it: a store started again never takes it for the readers it opens
+    /// the content's sealed changes with, nor writes it into the content's snapshot.
+    #[test]
+    fn a_record_moved_between_readers_answers_each_picture_to_whoever_reads_what_names_it() {
+        use automerge::transaction::Transactable as _;
+
+        let (first, second) = ("a0".repeat(32), "a1".repeat(32));
+        let link = |address: &str| format!("tilo-blob://{address}");
+        // Ada reads what every member reads and what she alone does; Bo only the former.
+        let ada = |readers: &str| readers == MEMBERS || readers == "ada";
+        let bo = |readers: &str| readers == MEMBERS;
+        let mut wrong = Vec::new();
+        for (from, to) in [(MEMBERS, "ada"), ("ada", MEMBERS)] {
+            for reversed in [false, true] {
+                let (mut here, mut there) = (issues(), issues());
+                let put = |store: &mut Store, readers: &str, invocation: &str| {
+                    let resource = read_by(readers, "board", "a0", "Plan", "open");
+                    store
+                        .put(ISSUE, "doc", resource, &stamp("share", invocation))
+                        .unwrap()
+                };
+                send(&put(&mut here, from, "made"), &mut there);
+                let ((), named) = here
+                    .edit_content(ISSUE, "doc", &stamp("edit", "named"), |tx, root| {
+                        tx.put(root, "file", link(&first))
+                    })
+                    .unwrap();
+                send(&Vec::from_iter(named), &mut there);
+                let ((), late) = there
+                    .edit_content(ISSUE, "doc", &stamp("edit", "late"), |tx, root| {
+                        tx.put(root, "late", link(&second))?;
+                        tx.put(root, "w", to)
+                    })
+                    .unwrap();
+                let mut moved = put(&mut here, to, "moved");
+                if reversed {
+                    moved.reverse();
+                }
+                send(&moved, &mut there);
+                send(&Vec::from_iter(late), &mut here);
+                // A store started again from what `there` keeps, from disk.
+                let mut restarted = issues();
+                for doc in there.index().documents() {
+                    restarted
+                        .load(doc, &there.document(doc).unwrap().save())
+                        .unwrap();
+                }
+                // And one started from the snapshots that one keeps, as a start after compaction.
+                let mut compacted = issues();
+                for doc in restarted.index().documents() {
+                    let heads = restarted.document(doc).unwrap().get_heads();
+                    let snapshot = restarted.snapshot(doc).unwrap();
+                    assert!(compacted.restore(doc, &snapshot, &heads));
+                }
+                // The copy names the first picture where the record is now, read by its readers.
+                // The content it left names the second, read only by those who read both the
+                // record and that content: Ada alone, whichever way it moved.
+                for (store, at) in [
+                    (&here, "here"),
+                    (&there, "there"),
+                    (&restarted, "restarted"),
+                    (&compacted, "compacted"),
+                ] {
+                    let cases = [
+                        ("ada", &first, true),
+                        ("ada", &second, true),
+                        ("bo", &first, to == MEMBERS),
+                        ("bo", &second, false),
+                    ];
+                    for (person, address, may) in cases {
+                        let reads: &dyn Fn(&str) -> bool = if person == "ada" { &ada } else { &bo };
+                        let answered = !store.naming_content(address, reads).is_empty();
+                        if answered != may {
+                            wrong.push(format!(
+                                "{from} to {to}, reversed {reversed}, {at}: {person} answered {}… \
+                                 {answered}, may read it {may}",
+                                address.get(..4).unwrap_or_default()
+                            ));
+                        }
+                    }
+                    // The readers a sealed change to a content document opens with: its id's
+                    // set, or none known, when the change names them itself.
+                    for doc in store.index().documents() {
+                        let (Some(_), Some((set, _))) =
+                            (content_resource(doc), doc.split_once('/'))
+                        else {
+                            continue;
+                        };
+                        let readers = store.index().readers(doc).unwrap_or_default();
+                        if !readers.is_empty() && collab_types::reader_set_name(readers) != set {
+                            wrong.push(format!(
+                                "{from} to {to}, reversed {reversed}, {at}: {doc} is read by \
+                                 {readers}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }
 
 /// An app's records, as a window that runs with no workspace keeps and reads them: through the
@@ -6682,7 +6793,7 @@ fn the_content_a_resource_names_is_found_by_its_address_as_commits_leave_it() {
     let naming = |index: &Index, address: &str| -> Vec<(String, String, String)> {
         let mut found: Vec<_> = index
             .naming_content(address)
-            .map(|(kind, id, readers)| (kind.to_owned(), id.to_owned(), readers.to_owned()))
+            .map(|(kind, id, readers, _)| (kind.to_owned(), id.to_owned(), readers.to_owned()))
             .collect();
         found.sort();
         found
