@@ -884,6 +884,48 @@ tilo_test_env::scenario! {
 }
 
 tilo_test_env::scenario! {
+    /// E156: only the last step of a handler runs, so an action written before it would be
+    /// dropped. It is refused instead, naming `.then`, which chains it as a step that runs.
+    fn a_handler_step_that_is_an_action_chains_with_then_e156;
+
+    phase an_action_before_the_last_step_is_refused;
+    {
+        let got = handler("            bump(s)\n            set(editing, \"\")\n");
+        let refused = compile_with(&format!("app t.x \"X\"\n{got}"), &[]).expect_err("refused");
+        assert_eq!(
+            refused.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+            ["E156"],
+            "{refused:#?}"
+        );
+        assert!(
+            refused[0].message.contains("chain it with `.then`"),
+            "{refused:#?}"
+        );
+        // One that answers a value is dropped just the same.
+        let answering = handler("            make(s)\n            set(editing, \"\")\n");
+        let got = codes(&answering);
+        assert!(got.iter().any(|code| code == "E156"), "{got:?}");
+    }
+
+    phase the_last_step_is_the_action_the_handler_runs;
+    {
+        let fine = handler("            set(editing, \"\")\n            bump(s)\n");
+        let got = codes(&fine);
+        assert!(got.is_empty(), "{got:?}\n{fine}");
+        let chained = handler("            bump(s).then(set(editing, \"\"))\n");
+        let got = codes(&chained);
+        assert!(got.is_empty(), "{got:?}\n{chained}");
+        // A view's `set` is a step its code performs where it stands: several of them run, and
+        // none waits to be chained.
+        let steps = handler(
+            "            set(editing, \"uno\")\n            set(editing, \"dos\")\n            set(count, 2)\n",
+        );
+        let got = codes(&steps);
+        assert!(got.is_empty(), "{got:?}\n{steps}");
+    }
+}
+
+tilo_test_env::scenario! {
     /// E151: an action's address names a package, and a call reaches only the packages the
     /// code names with `use` (or is, for its own). A raw address of a package this compile was
     /// given and the code never names is one nothing reaches, so it is refused where it is

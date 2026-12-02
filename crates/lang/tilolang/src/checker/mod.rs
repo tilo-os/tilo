@@ -1853,6 +1853,35 @@ impl Checker<'_> {
                 return Ex::new(Ek::Seq(stmts, Box::new(act)), Ty::Action);
             }
             let ast::StmtKind::Let { name, ty, value } = &s.kind else {
+                // A call of a declared action that is not the handler's last step runs nothing:
+                // the handler's control runs its last expression, and every earlier step's
+                // value is dropped. A step the code performs as it is evaluated (a view's
+                // `set`, a state the platform keeps) is no such value, and runs where it
+                // stands. Refused rather than dropped, so a step that looks like it runs is
+                // never written.
+                if let ast::StmtKind::Expr(expr) = &s.kind
+                    && !matches!(
+                        expr.kind,
+                        ast::ExprKind::If { .. }
+                            | ast::ExprKind::Match { .. }
+                            | ast::ExprKind::IfLet { .. }
+                            | ast::ExprKind::Block(_)
+                    )
+                {
+                    let ex = self.expr(expr, None);
+                    if matches!(ex.kind, Ek::Host(Imp::ActRef, _)) {
+                        self.err(
+                            "E156",
+                            expr.span,
+                            format!(
+                                "`{}` is an action, and only the last step of a handler runs: chain it with `.then`",
+                                called(expr),
+                            ),
+                        );
+                    }
+                    self.emit(Stmt::Eval(ex));
+                    continue;
+                }
                 self.stmt(s);
                 continue;
             };
