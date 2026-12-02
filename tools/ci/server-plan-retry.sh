@@ -92,7 +92,7 @@ if [[ $mode == layers ]]; then
     || die "the base commit $base_commit is not on the forge"
   step select
   select_args=(--base "$base_commit")
-  [[ ${TILO_SERVER_PLAN_ALLOW_BASE_DRIFT:-0} != 1 ]] || select_args+=(--allow-base-drift)
+  [[ ${TILO_SERVER_PLAN_ALLOW_BASE_DRIFT:-${T_INPUT_ALLOW_BASE_DRIFT:-0}} != 1 ]] || select_args+=(--allow-base-drift)
   python3 "$repo/tools/ci/server-plan-retry.py" select "${select_args[@]}" > "$out/selection.json"
   components=$(jq -r '.components | join(" ")' "$out/selection.json")
   printf 'components: %s\n' "${components:-none}"

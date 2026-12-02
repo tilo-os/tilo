@@ -4586,6 +4586,19 @@ evidence = ["/target/strips-shots/**"]
 timeout_secs = 3600
 default = false
 
+# Just the `tilo-vm` host CLI, without `tilo` or `tilo-runtime` beside it, so checks that only
+# pack layers or boot guests (such as `server-plan-retry-layers` and `server-plan-install-retry`)
+# stay cached when daemon/CLI/app code changes.
+[[check]]
+name = "tilo-vm-tool-x86_64"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked -p tilo-vm --bin tilo-vm"
+run = "cargo build --locked -p tilo-vm --bin tilo-vm\nrm -rf /target/tilo-vm-tool && mkdir -p /target/tilo-vm-tool\ncp \"$CARGO_TARGET_DIR/debug/tilo-vm\" /target/tilo-vm-tool/\n"
+env = { CARGO_PROFILE_DEV_DEBUG = "0" }
+requires = ["arch=x86_64"]
+outputs = ["/target/tilo-vm-tool/**"]
+default = false
+
 [[check]]
 name = "tilo-vm-binary-x86_64"
 egress = { to = ["code.tilo.so:443"], pinned = true }
@@ -6686,8 +6699,9 @@ name = "server-plan-retry-layers"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked --profile release -p tilo-daemon --bin tilo-runtime -p tilo-cli --bin tilo"
 run = "bash tools/ci/server-plan-retry.sh layers /target/server-plan-retry-layers"
-needs = ["tilo-vm-binary-x86_64"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
+needs = ["tilo-vm-tool-x86_64"]
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
+dispatch_inputs = { ALLOW_BASE_DRIFT = "0" }
 requires = ["arch=x86_64"]
 heavy = true
 outputs = ["/target/server-plan-retry-layers/**"]
@@ -6723,10 +6737,10 @@ name = "server-plan-retained"
 # from Fedora's mirrors; no fixed host list names them.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "TILO_DISTROBOX= TILO_ACCEL=kvm bash os/dev/prepare-server-plan-retained.sh --out /target/server-plan-retained"
-needs = ["tilo-vm-binary-x86_64"]
+needs = ["tilo-vm-tool-x86_64"]
 # QEMU runs in the job sandbox, as the proof's does.
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/server-plan-retained/**"]
@@ -6742,10 +6756,10 @@ name = "server-plan-install-retry"
 # the enrolment and unlock cross the public iroh relay; no fixed host list names them all.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/server-plan-retry.sh proof /target/server-plan-retry-layers /target/server-plan-base-fetch /target/server-plan-retained/prepared.qcow2 /target/server-plan-install-retry"
-needs = ["server-plan-retry-layers", "server-plan-base-fetch", "server-plan-retained", "tilo-vm-binary-x86_64"]
+needs = ["server-plan-retry-layers", "server-plan-base-fetch", "server-plan-retained", "tilo-vm-tool-x86_64"]
 # The proof's QEMU runs in the job sandbox, as server-plan-install-cycle's does.
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/server-plan-install-retry/**"]
