@@ -74,6 +74,8 @@ struct Files {
     going: BTreeMap<u64, Option<Vec<String>>>,
     /// How many of `going` are being read to push.
     reading: usize,
+    /// How many of `going` were left the last time all of them were looked at.
+    looked_at: usize,
 }
 
 impl Files {
@@ -83,13 +85,25 @@ impl Files {
 
     /// The versions due now, each file's newest whose last push the host has kept: they are
     /// being pushed from here on.
+    ///
+    /// Only the files saved again are looked at each time: a folder copied in has many thousands
+    /// of pushes going while it is written, and the copy's every save waits for this lock. The
+    /// pushes the host kept are let go of once as many again went out since the last time all
+    /// were looked at.
     fn due(&mut self, going: impl Fn(&[String]) -> bool) -> Vec<(u64, Hash)> {
-        self.going
-            .retain(|_, waits| waits.as_deref().is_none_or(&going));
+        if self.going.len() >= self.looked_at.saturating_mul(2).max(64) {
+            self.going
+                .retain(|_, waits| waits.as_deref().is_none_or(&going));
+            self.looked_at = self.going.len();
+        }
         let due: Vec<(u64, Hash)> = self
             .newest
             .iter()
-            .filter(|(file, _)| !self.going.contains_key(file))
+            .filter(|(file, _)| {
+                self.going
+                    .get(file)
+                    .is_none_or(|waits| waits.as_deref().is_some_and(|waits| !going(waits)))
+            })
             .map(|(file, version)| (*file, *version))
             .collect();
         for (file, _) in &due {
@@ -279,6 +293,28 @@ mod tests {
             vec![(1, version(100))],
             "once the first push is kept, only the newest save goes"
         );
+    }
+
+    /// A folder copied in pushes every file once: the pushes the host kept are let go of as the
+    /// copy goes on, and a file saved again after its push was kept goes at once.
+    #[test]
+    fn pushes_kept_are_let_go_of_as_a_copy_goes_on() {
+        let mut files = Files::default();
+        let kept = std::cell::RefCell::new(std::collections::BTreeSet::<String>::new());
+        let going = |content: &[String]| content.iter().any(|hash| !kept.borrow().contains(hash));
+        for n in 0..=250u8 {
+            files.wrote(u64::from(n), version(n));
+            assert_eq!(files.due(going), vec![(u64::from(n), version(n))]);
+            files.pushed(u64::from(n), vec![version(n).to_hex()]);
+            kept.borrow_mut().insert(version(n).to_hex());
+        }
+        assert!(
+            files.going.len() < 128,
+            "{} pushes kept are still held",
+            files.going.len()
+        );
+        files.wrote(3, version(3));
+        assert_eq!(files.due(going), vec![(3, version(3))]);
     }
 
     /// A file saved while its version is still being read to push waits for that push, rather
