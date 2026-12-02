@@ -637,7 +637,8 @@ impl Shell {
     /// Keep the shell's record in the person's own workspace, whose store `store` is, from now on,
     /// as an app the session runs itself is kept in a workspace once the device's daemon holds it
     /// ([`tilolang_service::WorkspacePort`]): each part is made again over it, the first seeding
-    /// what the workspace holds none of yet, and stands where it stood.
+    /// what the workspace holds none of yet, and stands where it stood. The layout the session
+    /// published is written into the new record whole, by the first part that reads it there.
     pub(crate) fn keep_record_in(
         &mut self,
         store: Rc<dyn tilo_service::WorkspaceStore>,
@@ -650,6 +651,7 @@ impl Shell {
         ));
         self.record_watch = self.record.watch();
         self.record_state = RecordState::Reading;
+        self.link.record_replaced();
         for (_, part) in &self.parts {
             let scale = part.borrow().part_scale();
             let made = self.part(compositor, scale, false);

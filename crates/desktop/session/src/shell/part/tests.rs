@@ -1528,6 +1528,50 @@ fn a_part_told_its_display_after_it_settled_lays_out_at_the_displays_width() {
     );
 }
 
+/// The session keeps the shell's record in the person's workspace once its daemon holds it, and
+/// makes every part again over that record: a window the layout showed before the record moved
+/// stands in the part made over the new one, though the layout did not move since.
+#[test]
+fn a_window_shown_before_the_record_moved_stands_in_the_record_it_moved_to() {
+    let (mut before, link) = part_with(reading());
+    link.publish_layout(one_window_layout());
+    for _ in 0..6 {
+        before.prepare_frame();
+    }
+    let packages = crate::shell::part::compile_shell().unwrap_or_else(|why| panic!("{why}"));
+    let app = packages.last().unwrap().meta.app.clone();
+    let wells = ui::widget::Wells::new();
+    link.record_replaced();
+    let mut after = ShellPart::new(
+        ShellIdentity {
+            app: &app,
+            packages,
+            person: "Pat",
+            link: Rc::clone(&link),
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            seed: true,
+            kept_elsewhere: false,
+            record_ready: true,
+        },
+        1.0,
+        std::sync::Arc::new(|| {}),
+        Some(wells.clone()),
+    );
+    after.outputs_changed(&[tilo_session_core::surface::SurfaceOutput {
+        rect: (0, 0, 1280, 800),
+        scale: 1.0,
+    }]);
+    after.set_display(Some(("HEADLESS-1".to_owned(), (0, 0, 1280, 800))), 1.0);
+    for _ in 0..6 {
+        after.prepare_frame();
+    }
+    assert!(
+        wells.well("p1").is_some(),
+        "the window stands in the moved record: {:?}",
+        Published::accessible_labels(&mut after)
+    );
+}
+
 /// With a surface up the part covers its output, and the shell fills it: the dock rides the
 /// output's bottom edge however short the surface is (the notifications with none), on a
 /// phone and on a desktop, never right under what the surface holds.

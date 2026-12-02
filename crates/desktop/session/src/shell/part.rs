@@ -305,6 +305,15 @@ impl SessionLink {
         true
     }
 
+    /// The shell's record is kept in another store from now on: the layout written into the last
+    /// one's `Layout` root is in none of the new one's, so the first part over it to read the
+    /// layout writes the whole of it there. Kept as it was, the next write would carry only what
+    /// moved since, and a window opened before the record moved would never reach the views.
+    pub(crate) fn record_replaced(&self) {
+        *self.layout_writer.borrow_mut() = LayoutWriter::default();
+        self.layout_written.set(0);
+    }
+
     /// The shell's store answered a command the shell had gone on without: a write it made is the
     /// workspace's now, and the part that went on with it writes it on this frame.
     pub(crate) fn store_answered(&self) {
