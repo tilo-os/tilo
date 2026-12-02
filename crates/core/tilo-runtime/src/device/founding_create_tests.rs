@@ -26,7 +26,7 @@ use tilo_actions::remote::{
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
-use tilo_workspace_service::workspaces::at_root::{self, Decided};
+use tilo_workspace_service::workspaces::at_root::Decided;
 use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 
