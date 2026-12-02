@@ -173,10 +173,11 @@ pub trait MetaExt {
     fn resource_type(&self) -> String;
 
     /// The kinds the package's own records are of, as its signed manifest declares them: each
-    /// root's, each record type's it keeps itself, the kind of each of its sealed records (Mail's
-    /// mailbox, the vault), and each person's own state of it. An app reads and acts
-    /// in its own node only within the kinds it declares, so a record it keeps of a kind left out
-    /// would be refused to it.
+    /// root's, each record type's it keeps itself, the kinds of the packages it uses whose
+    /// records it keeps in its own document (a library's collection of the session's clips), the
+    /// kind of each of its sealed records (Mail's mailbox, the vault), and each person's own
+    /// state of it. An app reads and acts in its own node only within the kinds it declares, so
+    /// a record it keeps of a kind left out would be refused to it.
     fn declared_kinds(&self) -> Vec<String>;
 }
 
@@ -338,6 +339,25 @@ impl MetaExt for Meta {
             .iter()
             .filter(|declared| declared.origin.is_none())
             .map(|declared| self.kind_of(&declared.name));
+        // The kinds of the packages it uses whose records it keeps in a collection of its own:
+        // the records stand in its document, so they are kinds its records are of.
+        let used = self
+            .types
+            .iter()
+            .flat_map(|declared| &declared.fields)
+            .filter(|field| {
+                parse_ty(&field.ty, &self.app).is_ok_and(|ty| {
+                    matches!(
+                        field_kind(field, &ty),
+                        FieldKind::Collection | FieldKind::Set | FieldKind::Map
+                    )
+                })
+            })
+            .filter_map(|field| {
+                let ty = parse_ty(&field.ty, &self.app).ok()?;
+                let key = element_record(&ty)?;
+                (key.app != self.app).then(|| format!("tl.{}.{}", key.app, key.name))
+            });
         // Its sealed records: the package's own, and those the system keeps for it at a fixed id.
         let kept_apart = collab_types::sealed_kind(&self.app, "")
             .into_iter()
@@ -350,6 +370,7 @@ impl MetaExt for Meta {
             .map(std::borrow::Cow::into_owned);
         for kind in roots
             .chain(records)
+            .chain(used)
             .chain(kept_apart)
             .chain([tilolang::PERSONAL_RESOURCE_TYPE.to_owned()])
         {
@@ -439,5 +460,82 @@ type Note {
         for ty in ["Task", "Note"] {
             assert!(kinds.contains(&meta.kind_of(ty)), "{ty}: {kinds:?}");
         }
+    }
+
+    const HELD: &str = r#"app t.held "Held"
+
+type Thing {
+    name: Text
+}
+"#;
+
+    /// An app keeping a collection of a kind the package `t.held` declares.
+    const KEEPS: &str = r#"app t.keeps "Keeps"
+
+use t.held as held
+
+type Shelf {
+    things: Collection<held.Thing>
+}
+
+root Shelf
+
+default view shelf for Shelf
+
+view shelf(s: Shelf) {
+    text("shelf")
+}
+"#;
+
+    /// An app holding only a reference to one of those records: it keeps none of the kind.
+    const REFERS: &str = r#"app t.refers "Refers"
+
+use t.held as held
+
+type Shelf {
+    one: Option<held.Thing> = .none
+}
+
+root Shelf
+
+default view shelf for Shelf
+
+view shelf(s: Shelf) {
+    text("shelf")
+}
+"#;
+
+    /// A package that keeps the records of one it uses in a collection of its own declares that
+    /// kind, or the workspace refuses it the records it keeps (Video's library of the session's
+    /// clips). One that only holds a reference to such a record keeps no records of it.
+    #[test]
+    fn the_kinds_of_a_package_it_uses_and_keeps_are_declared() {
+        let held = tilolang::compile_package_with(
+            HELD,
+            &tilolang::IdsLock::new(),
+            &[],
+            &mut tilolang::SeededEntropy(11),
+        )
+        .unwrap_or_else(|d| panic!("{d:#?}"));
+        let compiled = |source: &str, seed: u64| {
+            tilolang::compile_package_with(
+                source,
+                &tilolang::IdsLock::new(),
+                std::slice::from_ref(&held.meta),
+                &mut tilolang::SeededEntropy(seed),
+            )
+            .unwrap_or_else(|d| panic!("{d:#?}"))
+            .meta
+        };
+        let kept = compiled(KEEPS, 12).declared_kinds();
+        assert!(
+            kept.contains(&"tl.t.held.Thing".to_owned()),
+            "a kept record's kind is declared: {kept:?}"
+        );
+        let referred = compiled(REFERS, 13).declared_kinds();
+        assert!(
+            !referred.contains(&"tl.t.held.Thing".to_owned()),
+            "a reference keeps no record of that kind: {referred:?}"
+        );
     }
 }
