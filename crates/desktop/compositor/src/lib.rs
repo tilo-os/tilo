@@ -1113,6 +1113,16 @@ impl Compositor {
                 let held = due.saturating_duration_since(std::time::Instant::now());
                 Some(timeout.map_or(held, |timeout| timeout.min(held)))
             });
+        // Keys waiting for a window that never shows stop waiting on time.
+        let timeout = self
+            .data
+            .state
+            .awaited_keys
+            .next_due()
+            .map_or(timeout, |due| {
+                let left = due.saturating_duration_since(std::time::Instant::now());
+                Some(timeout.map_or(left, |timeout| timeout.min(left)))
+            });
         if let Some(turns) = &self.turns {
             turns.parking();
         }

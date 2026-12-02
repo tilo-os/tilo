@@ -161,3 +161,70 @@ fn keys_that_waited_for_a_launch_that_gave_up_go_where_keys_go() {
     });
     assert_eq!(client.seen.keys, [(KEY_N, true), (KEY_N, false)]);
 }
+
+/// A window that never shows doesn't keep the person's keys: they wait a short while, then go to
+/// what has the keyboard, and the keys after them go there at once.
+#[test]
+fn keys_stop_waiting_for_a_window_that_never_shows() {
+    let waits = Rc::new(Cell::new(false));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let mut client = mapped_client(&mut compositor, "files", (200, 100), [0, 0, 255, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+
+    // A launch whose window never comes: the wait never ends on its own.
+    waits.set(true);
+    let typed = std::time::Instant::now();
+    key(&mut compositor, KEY_N, true);
+    key(&mut compositor, KEY_N, false);
+    pump(&mut compositor, &mut [&mut client], |_, _| true);
+    assert!(
+        client.seen.keys.is_empty(),
+        "the key waits for the window on its way"
+    );
+
+    let deadline = typed
+        .checked_add(Duration::from_secs(10))
+        .expect("ten seconds on is a time");
+    while client.seen.keys.len() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the keys still wait for a window that never showed, 10 s on"
+        );
+        client.exchange();
+        compositor
+            .dispatch(Duration::from_millis(50))
+            .expect("dispatch");
+        client.exchange();
+    }
+    let waited = typed.elapsed();
+    assert!(
+        waited >= Duration::from_millis(1500),
+        "the keys waited a while for the window first, not {waited:?}"
+    );
+    assert_eq!(client.seen.keys, [(KEY_N, true), (KEY_N, false)]);
+    assert!(waits.get(), "the launch still says it waits");
+
+    // The wait gave up: the next key goes at once, not behind another wait.
+    key(&mut compositor, KEY_N, true);
+    key(&mut compositor, KEY_N, false);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keys.len() == 4
+    });
+
+    // That launch is over, with no key typed as it ended. The next launch's window gets the keys
+    // typed for it: they wait again.
+    waits.set(false);
+    pump(&mut compositor, &mut [&mut client], |_, _| true);
+    waits.set(true);
+    key(&mut compositor, KEY_N, true);
+    pump(&mut compositor, &mut [&mut client], |_, _| true);
+    assert_eq!(
+        client.seen.keys.len(),
+        4,
+        "a key typed for the next launch waits for its window"
+    );
+}

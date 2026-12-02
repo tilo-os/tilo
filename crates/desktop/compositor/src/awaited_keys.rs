@@ -10,29 +10,61 @@
 //! A key the person holds while the wait starts goes on as it went: only a press starts the wait,
 //! and everything after it queues behind, its release included. The session's lock and a surface
 //! holding the keyboard (a launcher, a menu) take keys at once, never behind a window.
+//!
+//! A window that never shows doesn't keep the keys: after [`LONGEST_WAIT`] the keys that waited
+//! go where keys go (the window that has the keyboard, the shell's shortcuts), and the keys after
+//! them go there at once until the policy's wait ends.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use smithay::utils::SERIAL_COUNTER;
 
 use crate::state::State;
+
+/// The longest a key waits for a window: longer than an app takes to show, short enough that a
+/// person whose window never comes gets their keys back.
+pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(2);
 
 /// The keys waiting for a window, oldest first: the evdev code, whether it went down, and when the
 /// device says it did.
 #[derive(Debug, Default)]
 pub(crate) struct AwaitedKeys {
     queue: VecDeque<(u32, bool, Instant)>,
+    /// When the oldest key in the queue started waiting.
+    since: Option<Instant>,
+    /// The window waited for kept the keys past [`LONGEST_WAIT`]: keys no longer wait for it, until
+    /// the policy's wait ends.
+    gave_up: bool,
+}
+
+impl AwaitedKeys {
+    /// When the keys waiting now stop waiting however the window fares.
+    pub(crate) fn next_due(&self) -> Option<Instant> {
+        // A time past what an `Instant` holds is past already: the keys stop waiting, never wait on.
+        self.since
+            .map(|since| since.checked_add(LONGEST_WAIT).unwrap_or(since))
+    }
 }
 
 impl State {
     /// Whether the keyboard waits for a window that has not shown: the policy says so, and nothing
     /// else takes keys now.
     fn keyboard_waits(&mut self) -> bool {
-        !self.locked()
+        self.policy_waits() && !self.awaited_keys.gave_up
+    }
+
+    /// Whether the policy holds the keyboard for a window, the give-up aside. A wait that ended
+    /// ends the give-up with it, so the next window waited for gets its keys.
+    fn policy_waits(&mut self) -> bool {
+        let waits = !self.locked()
             && !self.seat_keys_only
             && !self.surface_holds_keys()
-            && self.policy.keyboard_awaits_window()
+            && self.policy.keyboard_awaits_window();
+        if !waits {
+            self.awaited_keys.gave_up = false;
+        }
+        waits
     }
 
     /// Queue the key `keycode` going down or up at `at` when it is typed for a window on its way, or
@@ -50,16 +82,39 @@ impl State {
             true
         };
         if waits {
+            if self.awaited_keys.queue.is_empty() {
+                self.awaited_keys.since = Some(Instant::now());
+            }
             self.awaited_keys.queue.push_back((keycode, pressed, at));
         }
         waits
     }
 
-    /// Route the keys that waited for a window, in order, once the keyboard no longer waits for it.
+    /// Route the keys that waited for a window, in order, once the keyboard no longer waits for it
+    /// or they waited [`LONGEST_WAIT`].
     pub(crate) fn route_awaited_keys(&mut self) {
-        if self.awaited_keys.queue.is_empty() || self.keyboard_waits() {
+        if self.awaited_keys.queue.is_empty() {
+            // Asked every turn, so a give-up ends with the wait it gave up on, keys typed or not.
+            if self.awaited_keys.gave_up {
+                self.policy_waits();
+            }
             return;
         }
+        if self
+            .awaited_keys
+            .next_due()
+            .is_some_and(|due| Instant::now() >= due)
+        {
+            tracing::warn!(
+                keys = self.awaited_keys.queue.len(),
+                "the window the keys waited for never showed; they go where keys go"
+            );
+            self.awaited_keys.gave_up = true;
+        }
+        if self.keyboard_waits() {
+            return;
+        }
+        self.awaited_keys.since = None;
         let keys = std::mem::take(&mut self.awaited_keys.queue);
         tracing::debug!(
             keys = keys.len(),
