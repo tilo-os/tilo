@@ -3803,9 +3803,9 @@ impl Core {
         }
         // The steps before this one stand: the run that ends on this refusal keeps them.
         self.scenario_stopped.set(true);
-        let name = self
-            .named(who)
-            .unwrap_or_else(|| crate::platform::UNKNOWN_NAME.to_owned());
+        // Someone the workspace names is called that; anyone else by the id the scenario named
+        // them with, which is all there is to say who it meant.
+        let name = self.named(who).unwrap_or_else(|| who.id().to_owned());
         if self.member(who).is_none() {
             trap(format!(
                 "can't {action} as {name}: {name} is not in this workspace"
