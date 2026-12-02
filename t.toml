@@ -4434,8 +4434,15 @@ scenario = { from_toml = "tools/layout-check/scenarios.toml", key = "scenario" }
 # the views no scenario showed opened once, so the allow-list's stale lines and the views no
 # scenario reaches are still judged. The views it opens are the work a pass over every scenario
 # did once, so this is the whole pass's cost without the scenarios' own layouts.
+#
+# That pass lays out every app's tree again: 27,803 layouts and 750,000 seconds of solving a run,
+# 130 cores for over an hour. A person's `t test` that touched an app pulled it in, 30 runs a day
+# at about 30 core-hours each, more than every other layout check together. A change's findings
+# are its scenarios' checks', which `t test` still runs; the whole tree's verdict is main's, on
+# its idle heads and stable's candidates, or named.
 [[check]]
 name = "layout-check/report"
+default = false
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/layout-check.sh --merge"
