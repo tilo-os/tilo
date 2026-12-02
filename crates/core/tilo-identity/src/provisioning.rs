@@ -130,14 +130,17 @@ pub fn account_display_name(uid: u32) -> String {
             }
         };
         let username = field(pwd.pw_name).trim().to_string();
-        let gecos = field(pwd.pw_gecos)
-            .split(',')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        if !gecos.is_empty() {
-            return gecos;
+        #[cfg(not(target_os = "android"))]
+        {
+            let gecos = field(pwd.pw_gecos)
+                .split(',')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !gecos.is_empty() {
+                return gecos;
+            }
         }
         if !username.is_empty() {
             return username;

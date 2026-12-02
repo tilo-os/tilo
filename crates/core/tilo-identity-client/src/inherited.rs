@@ -24,7 +24,7 @@ pub fn load_metadata() -> Result<IdentityMetadata, NotAvailable> {
 
 pub use load_metadata as load_bound_metadata;
 
-type ConnectionId = (std::os::fd::RawFd, libc::dev_t, libc::ino_t);
+type ConnectionId = (std::os::fd::RawFd, u64, u64);
 type IdentityConnections =
     Mutex<std::collections::HashMap<ConnectionId, Weak<BrokerSigningIdentity>>>;
 
@@ -48,7 +48,11 @@ pub fn connect_service(fd: BorrowedFd<'_>) -> Result<Arc<BrokerSigningIdentity>,
     }
     // SAFETY: fstat succeeded.
     let stat = unsafe { stat.assume_init() };
-    let id = (raw, stat.st_dev, stat.st_ino);
+    #[allow(
+        clippy::useless_conversion,
+        reason = "dev_t and ino_t are u32 on 32-bit Android targets"
+    )]
+    let id = (raw, u64::from(stat.st_dev), u64::from(stat.st_ino));
     connections.retain(|_, connection| connection.strong_count() > 0);
     if let Some(connection) = connections.get(&id).and_then(Weak::upgrade) {
         return Ok(connection);
