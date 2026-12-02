@@ -1423,6 +1423,54 @@ impl tilo_ui_base::widget::controls::ActionControls for Toolbar {
             _ => None,
         })
     }
+    /// A press on an open menu (the overflow's, or a command's own) reaches the row under it,
+    /// which stands outside the bar; one on the bar, the command drawn there and no other. The
+    /// More button runs nothing of its own; on the bar's blank space no control of it stands,
+    /// and an element the bar holds answers for itself.
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let open = if self.menu.is_open() {
+            Some(&self.menu)
+        } else {
+            self.item_menu
+                .as_ref()
+                .map(|(_, menu)| menu)
+                .filter(|menu| menu.is_open())
+        };
+        if let Some(row) = open.and_then(|menu| {
+            tilo_ui_base::widget::controls::ActionControls::action_addresses_at(menu, point)
+        }) {
+            return Some(row);
+        }
+        if !self.rect.contains(point) {
+            return None;
+        }
+        let command = self
+            .item_rects
+            .iter()
+            .enumerate()
+            .find_map(|(index, rect)| {
+                (self.is_shown(index) && rect.contains(point))
+                    .then(|| self.command(index))
+                    .flatten()
+            });
+        if command.is_none() && !(self.has_overflow() && self.overflow_rect.contains(point)) {
+            return None;
+        }
+        Some(
+            command
+                .filter(|command| command.is_enabled())
+                .and_then(ToolbarCommand::published_address)
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// The bar answers for each command where it draws it ([`Self::action_addresses_at`]): a
+    /// press elsewhere on it reaches none of them.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
     fn control_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
         let mut bindings = Vec::new();
         for (index, item) in self.items.iter().enumerate() {
@@ -3267,5 +3315,113 @@ mod command_state_tests {
             between > 0,
             "some target's least length is one a rect carries a hair shorter"
         );
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    fn bound(action: &'static str) -> tilo_actions::ActionBinding<()> {
+        use tilo_actions::{ActionSpec, EncodedAction, OperationKind, ResourceSpec};
+        let spec = ActionSpec::typed_operation(
+            action,
+            action,
+            "mail",
+            OperationKind::Effect,
+            action,
+            vec![],
+            move |_| EncodedAction::encode_operation(action, &()).unwrap(),
+        );
+        let resource = ResourceSpec::new("test:mail", "test", "Test").with_action(spec.clone());
+        tilo_actions::ActionBinding::new(&resource, &spec, |()| serde_json::Map::new())
+            .expect("the spec is exported")
+    }
+
+    fn reached(tb: &Toolbar, point: Point) -> Option<Vec<String>> {
+        tilo_ui_base::widget::controls::bound_actions_at(tb, point)
+            .map(|actions| actions.into_iter().map(|a| a.action).collect())
+    }
+
+    fn mail_bar() -> Toolbar {
+        Toolbar::new(Orientation::Horizontal)
+            .push_button("Archive", || {})
+            .with_action(bound("archive"))
+            .push_button("Label", || {})
+            .with_action(bound("label"))
+            .push_separator()
+            .push_button("Delete", || {})
+            .with_action(bound("delete"))
+    }
+
+    /// A press on a command the bar draws reaches that command and none beside it; one on the
+    /// bar's blank space reaches nothing.
+    #[test]
+    fn a_press_on_the_bar_reaches_only_the_command_under_it() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut text = TextRenderer::new();
+        let mut tb = mail_bar();
+        tb.lay_out_in(Rect::new(0.0, 0.0, 800.0, 40.0), &mut text, &Theme::dark());
+        assert!(!tb.has_overflow());
+        for (index, action) in [(0, "archive"), (1, "label"), (3, "delete")] {
+            let rect = tb.item_rect(index).expect("the command is drawn");
+            assert_eq!(reached(&tb, rect.center()), Some(vec![action.to_owned()]));
+        }
+        let blank = Point::new(790.0, 20.0);
+        assert_eq!(reached(&tb, blank), None);
+        assert_eq!(
+            tilo_ui_base::widget::controls::bound_actions_at(&tb, blank),
+            None
+        );
+    }
+
+    /// A press in the More menu reaches the command of the row it lands on, and nothing on a
+    /// separator, beside the rows or on the More button.
+    #[test]
+    fn an_overflow_press_reaches_only_the_row_it_lands_on() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::dark();
+        let mut text = TextRenderer::new();
+        let mut tb = mail_bar();
+        tb.viewport = Some(Rect::new(0.0, 0.0, 800.0, 600.0));
+        tb.lay_out_in(Rect::new(0.0, 0.0, 48.0, 40.0), &mut text, &theme);
+        assert!(tb.has_overflow());
+        let more = tb.overflow_rect;
+        assert_eq!(reached(&tb, more.center()), Some(vec![]));
+
+        tb.open_overflow();
+        tb.menu.layout_within(&mut text, &theme);
+        let action_of = |index: usize| match index {
+            0 => "archive",
+            1 => "label",
+            3 => "delete",
+            _ => unreachable!("only commands stand in the menu"),
+        };
+        let mut rows = Vec::new();
+        let mut separators = 0;
+        for (row, index) in tb.menu_indices.clone().into_iter().enumerate() {
+            if let Some(index) = index {
+                let rect = tb.menu.item_rect(row).expect("the row is drawn");
+                assert_eq!(
+                    reached(&tb, rect.center()),
+                    Some(vec![action_of(index).to_owned()])
+                );
+                rows.push(rect);
+            } else {
+                separators += 1;
+                let rule = tb.menu.row_bounds(row).expect("the separator is drawn");
+                assert_eq!(reached(&tb, rule.center()), None);
+            }
+        }
+        assert!(rows.len() >= 2, "the commands fold into the menu");
+        assert_eq!(separators, 1);
+        let beside = Point::new(rows[0].x1 + 300.0, rows[0].center().y);
+        assert_eq!(reached(&tb, beside), None);
+        assert_eq!(reached(&tb, more.center()), Some(vec![]));
+
+        tb.menu.close();
+        for rect in rows {
+            assert_eq!(reached(&tb, rect.center()), None);
+        }
     }
 }

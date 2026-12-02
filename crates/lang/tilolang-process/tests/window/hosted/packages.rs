@@ -115,6 +115,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.lang.views" => "../../../apps/tl/views",
         "so.tilo.lang.grid" => "tests/window/grid",
         "so.tilo.lang.asking" => "tests/window/asking",
+        "so.tilo.lang.reaching" => "tests/window/reaching",
         "so.tilo.lang.interaction" => "tests/window/interaction",
         "so.tilo.lang.mentions" => "tests/window/mentions",
         "so.tilo.lang.ticking" => "tests/window/ticking",

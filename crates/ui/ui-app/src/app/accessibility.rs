@@ -1048,26 +1048,34 @@ impl App {
     /// it (Enter or Space). Only a call of an action that control is bound to names the press
     /// ([`tilo_ui_base::press::reached`]); any other event, a typed character included, reaches
     /// no control, and nothing it queues names one.
+    /// The actions a press at `point` reaches in the window: the control there in the last of
+    /// its presentations that has one, as they stand over one another in the order it draws
+    /// them. A control that runs nothing of its own there (`Some` with none) hides those drawn
+    /// before it; `None` where no presentation has a control.
+    #[must_use]
+    pub fn actions_at(
+        &self,
+        point: vello::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let mut reached = None;
+        for root in self.presentation_roots() {
+            let Ok(_entry) = tilo_ui_base::widget::bound_nodes::enter_widget(root) else {
+                continue;
+            };
+            if let Some(actions) = tilo_ui_base::widget::controls::bound_actions_at(root, point) {
+                reached = Some(actions);
+            }
+        }
+        reached
+    }
+
     pub(super) fn note_reached_controls(&self, event: &WindowEvent) {
         let actions = match event {
             WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) => {
                 let Some(point) = tilo_ui_base::motion::last_pointer() else {
                     return;
                 };
-                // The window's presentations stand over one another in the order it draws them:
-                // the last that reaches a control there is the one the pointer pressed.
-                let mut reached = Vec::new();
-                for root in self.presentation_roots() {
-                    let Ok(_entry) = tilo_ui_base::widget::bound_nodes::enter_widget(root) else {
-                        continue;
-                    };
-                    if let Some(actions) =
-                        tilo_ui_base::widget::controls::bound_actions_at(root, point)
-                    {
-                        reached = actions;
-                    }
-                }
-                reached
+                self.actions_at(point).unwrap_or_default()
             }
             WindowEvent::KeyboardInput { .. } if self.is_activation_key(event) => self
                 .tree()

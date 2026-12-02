@@ -24,7 +24,8 @@ impl ContextMenu {
     }
 
     /// The actions of the row at `point`, in the open nested menu drawn over this one first:
-    /// `None` where no row of either stands, none for a row that runs no action.
+    /// `None` where no row of either stands, none for a row that runs no action: one of the
+    /// menu's own, one that is off, or one that opens a nested menu.
     fn row_actions_at(&self, point: [f64; 2]) -> Option<Vec<tilo_actions::ActionAddress>> {
         if let Some((_, nested)) = &self.submenu
             && let Some(actions) = nested.row_actions_at(point)
@@ -35,6 +36,7 @@ impl ContextMenu {
         Some(
             self.items
                 .get(row)
+                .filter(|item| item.is_enabled() && item.submenu_items().is_none())
                 .and_then(MenuItem::action_address)
                 .into_iter()
                 .collect(),

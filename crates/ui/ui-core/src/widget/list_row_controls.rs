@@ -51,6 +51,79 @@ impl ActionControls for ListRow {
             .find_map(tilo_ui_base::widget::controls::take_control_invocation)
     }
 
+    /// A press on the row reaches the part drawn there and no other: a hover action its own
+    /// action, the check box the check, the row's body its activation, never the actions beside
+    /// it. A swipe that starts on the body is no press of the body: its action is reached only
+    /// by the swipe itself. A trailing control answers for itself; a change the
+    /// row shows runs nothing. A body bound to nothing is no control: what holds the row (a card
+    /// that opens) answers there.
+    fn action_addresses_at(
+        &self,
+        point: tilo_ui_base::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        fn actions(
+            bindings: impl IntoIterator<Item = ControlBindingMetadata>,
+        ) -> Vec<tilo_actions::ActionAddress> {
+            bindings
+                .into_iter()
+                .filter_map(|binding| match binding.kind {
+                    tilo_ui_base::widget::ControlBindingKind::Action(address) => Some(address),
+                    _ => None,
+                })
+                .collect()
+        }
+        if !self.outer().contains(point) {
+            return None;
+        }
+        if let Some(shown) = self
+            .action_rects()
+            .iter()
+            .position(|rect| rect.contains(point))
+        {
+            return Some(
+                self.shown_actions()
+                    .get(shown)
+                    .and_then(|&index| self.actions.get(index))
+                    .and_then(|action| match &action.handler {
+                        ActionHandler::Bound(emitter) => Some(emitter.binding().address().clone()),
+                        ActionHandler::Callback(_) => None,
+                    })
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        if matches!(self.leading, Some(super::Leading::Checkbox { .. }))
+            && self.leading_hit().is_some_and(|rect| rect.contains(point))
+        {
+            return Some(
+                self.check_action
+                    .iter()
+                    .map(|action| action.binding().address().clone())
+                    .collect(),
+            );
+        }
+        if self
+            .trailing
+            .as_ref()
+            .is_some_and(|trailing| trailing.element.get_rect().contains(point))
+        {
+            return None;
+        }
+        if self.activation.state.disabled
+            || self.change_hit().is_some_and(|rect| rect.contains(point))
+        {
+            return Some(Vec::new());
+        }
+        let reached = actions(self.activation.bindings());
+        (!reached.is_empty()).then_some(reached)
+    }
+
+    /// The row answers for each of its parts where it draws it ([`Self::action_addresses_at`]),
+    /// and its children in their own places: none of its bindings is a press elsewhere on it.
+    fn held_action_bindings(&self) -> Vec<ControlBindingMetadata> {
+        ActionControls::action_control_bindings(self)
+    }
+
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         let mut bindings = self.activation.bindings();
         let id = self.activation.id();

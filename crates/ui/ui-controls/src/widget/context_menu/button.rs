@@ -456,6 +456,30 @@ impl tilo_ui_base::widget::controls::ActionControls for MenuButton {
         tilo_ui_base::widget::controls::attach_controls(&mut self.menu, domain, attachment);
     }
 
+    /// A press reaches the row of the open menu under it, which stands outside the button's
+    /// rect, and on the button itself only what the button runs: opening the menu runs none of
+    /// the actions its rows hold. Between the rows (a separator, the menu's edge) it reaches
+    /// nothing.
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if self.menu.is_open()
+            && let Some(row) = tilo_ui_base::widget::controls::ActionControls::action_addresses_at(
+                &self.menu, point,
+            )
+        {
+            return Some(row);
+        }
+        Widget::get_rect(&self.button).contains(point).then(|| {
+            tilo_ui_base::widget::controls::bound_actions_at(&self.button, point)
+                .unwrap_or_default()
+        })
+    }
+
+    /// The button answers where it stands and the menu's rows where the open menu draws them
+    /// ([`Self::action_addresses_at`]): none of its bindings is a press anywhere else.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
     fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
         tilo_ui_base::widget::controls::take_control_invocation(&mut self.button)
             .or_else(|| tilo_ui_base::widget::controls::take_control_invocation(&mut self.menu))

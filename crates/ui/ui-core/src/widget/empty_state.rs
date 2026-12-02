@@ -2415,6 +2415,28 @@ impl tilo_ui_base::widget::controls::ActionControls for EmptyState {
             tilo_ui_base::widget::controls::ActionControls::take_control_invocation(engine)
         })
     }
+    /// A press on the action's button reaches its action; anywhere else on the state no control
+    /// of it stands.
+    fn action_addresses_at(
+        &self,
+        point: vello::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if self.action_label.is_some()
+            && let Some(engine) = &self.engine
+            && Widget::get_rect(engine).contains(point)
+        {
+            return Some(if Widget::is_enabled(engine) {
+                tilo_ui_base::widget::controls::action_addresses(engine)
+            } else {
+                Vec::new()
+            });
+        }
+        None
+    }
+    /// The state answers for its button where it draws it: a press elsewhere on it reaches none.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
     fn control_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
         let mut bindings = if self.action_label.is_none() {
             Vec::new()

@@ -1297,6 +1297,29 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenuArea {
         tilo_ui_base::widget::controls::attach_controls(&mut self.menu, domain, attachment);
     }
 
+    /// A press on the open menu reaches the row under it, wherever the menu stands; one on the
+    /// content reaches the content's control there, never the rows of the menu it may open.
+    /// Where the content holds no control, the area's host answers (a card whose press opens it):
+    /// the area binds nothing of its own ([`Self::held_action_bindings`]).
+    fn action_addresses_at(
+        &self,
+        point: tilo_ui_base::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if self.menu.is_open() {
+            return tilo_ui_base::widget::controls::ActionControls::action_addresses_at(
+                &self.menu, point,
+            )
+            .or_else(|| Some(Vec::new()));
+        }
+        tilo_ui_base::widget::controls::bound_actions_at(&*self.content, point)
+    }
+
+    /// The content answers for itself where it is pressed, and the menu's rows only where the open
+    /// menu draws them: none of their bindings is a press on the area.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::control_action_bindings(self)
+    }
+
     /// A row pressed before the menu closed hands its invocation over here.
     fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
         tilo_ui_base::widget::controls::take_control_invocation(&mut *self.content)
@@ -1395,6 +1418,33 @@ mod tests {
             Some("rows false")
         );
         assert_eq!(area.content().test_id(), Some("rows"));
+    }
+
+    /// A press on content that holds no control reaches nothing, never the rows of the menu
+    /// the area opened before; a press on the open menu reaches the row under it.
+    #[test]
+    fn a_press_on_plain_content_reaches_none_of_the_menus_rows() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut area = ContextMenuArea::new(Box::new(Spacer::fixed(40.0)), |_| {
+            vec![MenuEntry::bound(
+                "Take",
+                tilo_ui_controls::testing::bound_press("test:menu", "take"),
+            )]
+        });
+        tilo_ui_controls::testing::lay_out(&mut area, 40.0, 40.0).expect("the area lays out");
+        let on_content = Point::new(5.0, 5.0);
+        assert!(area.open_at(on_content, false));
+        let mut text = tilo_ui_base::text_render::TextRenderer::new();
+        area.menu.layout_within(&mut text, &Theme::dark());
+        let row = area.menu().item_rect(0).expect("the row is drawn");
+        let reached = |area: &ContextMenuArea, point: Point| {
+            tilo_ui_base::widget::controls::bound_actions_at(area, point)
+                .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+        };
+        assert_eq!(reached(&area, row.center()), Some(vec!["take".to_owned()]));
+        tilo_ui_controls::testing::dispatch(&mut area, &named_key(NamedKey::Escape));
+        assert!(!area.is_open());
+        assert_eq!(reached(&area, on_content), None);
     }
 
     #[test]

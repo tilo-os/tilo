@@ -146,6 +146,31 @@ impl ActionControls for EventActions {
         controls::attach_controls(self.content.as_mut(), domain, attachment);
     }
 
+    /// The control the content draws at `point`, and the actions of this component's events
+    /// when a press there fires them (a choice of its open list), never where it fires none.
+    fn action_addresses_at(
+        &self,
+        point: crate::kurbo::Point,
+    ) -> Option<Vec<tilo_action_types::ActionAddress>> {
+        let content = capability::capability::<dyn ActionControls>(self.content.as_ref());
+        let mut reached = content.and_then(|content| content.action_addresses_at(point));
+        if self.fires_events_at(point) {
+            let reached = reached.get_or_insert_with(Vec::new);
+            for action in &self.actions {
+                let address = action.binding().address();
+                if !reached.contains(address) {
+                    reached.push(address.clone());
+                }
+            }
+        }
+        reached
+    }
+
+    fn fires_events_at(&self, point: crate::kurbo::Point) -> bool {
+        capability::capability::<dyn ActionControls>(self.content.as_ref())
+            .is_some_and(|content| content.fires_events_at(point))
+    }
+
     fn take_control_invocation(&mut self) -> Option<tilo_action_types::ControlInvocation> {
         self.take_attributed_control_invocation()
             .map(|(invocation, _)| invocation)

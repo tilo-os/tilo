@@ -82,13 +82,29 @@ pub trait ActionControls: Widget {
     }
 
     /// The actions a press at `point` in this widget reaches, where the widget draws controls
-    /// that are no widgets of their own (a menu's rows): `None` leaves it to the bindings the
-    /// widget is bound to ([`bound_actions_at`]).
+    /// that are no widgets of their own (a menu's rows): `None` where it draws none there, which
+    /// leaves it to the bindings the widget is bound to ([`bound_actions_at`]); none for a
+    /// control there that runs no action of its own.
     fn action_addresses_at(
         &self,
         _point: crate::kurbo::Point,
     ) -> Option<Vec<tilo_action_types::ActionAddress>> {
         None
+    }
+
+    /// Whether a press at `point` fires the events the widget's component declares (a choice of
+    /// a dropdown's open list fires its change): the actions those events are bound to are
+    /// reached with it, wherever the widget draws what fires them.
+    fn fires_events_at(&self, _point: crate::kurbo::Point) -> bool {
+        false
+    }
+
+    /// The action bindings of what this widget holds, which answer for themselves in their own
+    /// places (its children, the widget it decorates) or nowhere while they are not drawn (a menu
+    /// it keeps shut): none of them is this widget's own, which a press on it reaches
+    /// ([`bound_actions_at`]).
+    fn held_action_bindings(&self) -> Vec<ControlBindingMetadata> {
+        held_action_bindings(self)
     }
 
     /// Inventory action-native and explicitly legacy controls.
@@ -227,9 +243,13 @@ pub fn default_bindings(widget: &(impl Widget + ?Sized)) -> Vec<ControlBindingMe
 /// inner widget is no child of it, and a decorator that keeps its inner widget out of the tree
 /// answers no [`Decorated`](crate::widget::Decorated).
 fn decorated_bindings(widget: &(impl Widget + ?Sized)) -> Option<Vec<ControlBindingMetadata>> {
-    capability::<dyn crate::widget::Decorated>(widget)
-        .and_then(|decorated| capability::<dyn ActionControls>(decorated.decorated()))
-        .map(ActionControls::control_action_bindings)
+    decorated_controls(widget).map(ActionControls::control_action_bindings)
+}
+
+/// The controls of the widget `widget` decorates, however many decorators deep: no child of it,
+/// but met in its place.
+fn decorated_controls(widget: &(impl Widget + ?Sized)) -> Option<&dyn ActionControls> {
+    controls_in_place(capability::<dyn crate::widget::Decorated>(widget)?.decorated())
 }
 
 fn result_to_children(
@@ -349,8 +369,14 @@ pub fn action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAdd
         .collect()
 }
 
-/// The actions of the topmost widget at `point` in `root`'s tree bound to any: the control a
-/// pointer pressed there reaches, `None` where none is. An open modal (a menu, a dialog) takes the
+/// The actions of the topmost control at `point` in `root`'s tree: the control a pointer pressed
+/// there reaches, `None` where none is. A control is what a widget binds itself, never what it
+/// gathers from the widgets it holds (a column's, a list's): a press on a container's blank space
+/// or on a label reaches nothing, and one on a row's title none of the buttons beside it. A widget
+/// that draws several controls of its own answers which one stands at `point`
+/// ([`ActionControls::action_addresses_at`]). `Some` with none is a control there that runs no
+/// action of its own (a menu's button): it hides what is drawn under it, in this tree and in the
+/// presentations of the window drawn before it. An open modal (a menu, a dialog) takes the
 /// window's input as its [`Widget::modal_capture`] says: a press reaches only what it holds, and
 /// a press outside it reaches nothing. Elsewhere a child stands over its parent and what is drawn
 /// later over what is drawn before it: a label inside a button reaches the button holding it.
@@ -364,12 +390,18 @@ pub fn bound_actions_at(
         found: &mut Option<Vec<tilo_action_types::ActionAddress>>,
     ) {
         // A widget that draws its own controls says which one stands at `point`, wherever it
-        // draws them (a menu's nested menu stands beside it).
-        if let Some(actions) = capability::<dyn ActionControls>(widget)
-            .and_then(|controls| controls.action_addresses_at(point))
+        // draws them (a menu's nested menu stands beside it). A control it names there is drawn
+        // over its children (an open menu over the rows it was opened on): the press is that
+        // control's, never a child's under it. One that runs nothing of its own there (a menu's
+        // button, a choice its app answers) stands over what holds it all the same: the press
+        // reaches none of the actions of the parts around it.
+        if let Some(actions) =
+            controls_in_place(widget).and_then(|controls| controls.action_addresses_at(point))
         {
-            if !actions.is_empty() {
-                *found = Some(actions);
+            let named = !actions.is_empty();
+            *found = Some(actions);
+            if named {
+                return;
             }
         } else if widget.get_rect().contains(point) {
             let actions = own_action_addresses(widget);
@@ -398,37 +430,59 @@ pub fn bound_actions_at(
     found
 }
 
-/// The actions `widget` itself is bound to, or the widget it decorates: none of its children's,
-/// which the hit test meets in their own places.
+/// The controls `widget` stands for: its own, or those of the widget it decorates, however
+/// many decorators deep (a described component's host around the control it built).
+fn controls_in_place(widget: &dyn Widget) -> Option<&dyn ActionControls> {
+    if let Some(controls) = capability::<dyn ActionControls>(widget) {
+        return Some(controls);
+    }
+    controls_in_place(capability::<dyn crate::widget::Decorated>(widget)?.decorated())
+}
+
+/// The actions `widget` itself is bound to, and those the widget it decorates is: its bindings less
+/// those of what it holds ([`ActionControls::held_action_bindings`]), which the hit test meets in their own
+/// places. A container that gathers its children's bindings into its own binds none itself.
 fn own_action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAddress> {
-    let bindings = if let Some(controls) = capability::<dyn ActionControls>(widget) {
-        controls.action_control_bindings()
-    } else if let Some(inner) = capability::<dyn crate::widget::Decorated>(widget)
-        && let Some(controls) = capability::<dyn ActionControls>(inner.decorated())
-    {
-        controls.action_control_bindings()
-    } else {
-        return Vec::new();
-    };
-    bindings
-        .into_iter()
-        .filter_map(|binding| match binding.kind {
-            ControlBindingKind::Action(address) => Some(address),
-            _ => None,
-        })
-        .collect()
+    let mut own = Vec::new();
+    if let Some(controls) = capability::<dyn ActionControls>(widget) {
+        let mut held = controls.held_action_bindings();
+        for binding in controls.action_control_bindings() {
+            if let Some(at) = held.iter().position(|theirs| *theirs == binding) {
+                held.swap_remove(at);
+            } else if let ControlBindingKind::Action(address) = binding.kind {
+                own.push(address);
+            }
+        }
+    }
+    // A decorator stands in its widget's place: what that widget binds itself is a press here
+    // too, however many decorators deep (a described component's host around a button).
+    if let Some(decorated) = capability::<dyn crate::widget::Decorated>(widget) {
+        for address in own_action_addresses(decorated.decorated()) {
+            if !own.contains(&address) {
+                own.push(address);
+            }
+        }
+    }
+    own
+}
+
+/// The action bindings of the widget `widget` decorates and of its children: what it holds, which
+/// answer for themselves in their own places ([`ActionControls::held_action_bindings`]).
+pub fn held_action_bindings(widget: &(impl Widget + ?Sized)) -> Vec<ControlBindingMetadata> {
+    let mut held = decorated_controls(widget)
+        .map(ActionControls::action_control_bindings)
+        .unwrap_or_default();
+    widget.for_each_child(&mut |child| held.extend(action_control_bindings(child)));
+    held
 }
 
 /// The action-emitter bindings of `widget`'s exposed children, and of the widget a decorator wraps
 /// — no child of it, but met in its place.
 pub fn children_action_control_bindings(widget: &dyn Widget) -> Vec<ControlBindingMetadata> {
-    let mut bindings = Vec::new();
-    if let Some(inner) = capability::<dyn crate::widget::Decorated>(widget)
-        && let Some(controls) = capability::<dyn ActionControls>(inner.decorated())
-    {
-        bindings.extend(controls.action_control_bindings());
-        return bindings;
+    if let Some(controls) = decorated_controls(widget) {
+        return controls.action_control_bindings();
     }
+    let mut bindings = Vec::new();
     widget.for_each_child(&mut |child| bindings.extend(action_control_bindings(child)));
     bindings
 }
@@ -452,10 +506,7 @@ pub fn has_action_control_bindings(widget: &dyn Widget) -> bool {
 /// Whether any of `widget`'s exposed children contain controls consuming action availability; the
 /// counterpart of [`children_action_control_bindings`].
 pub fn children_have_action_control_bindings(widget: &dyn Widget) -> bool {
-    if capability::<dyn crate::widget::Decorated>(widget)
-        .and_then(|inner| capability::<dyn ActionControls>(inner.decorated()))
-        .is_some_and(ActionControls::has_action_control_bindings)
-    {
+    if decorated_controls(widget).is_some_and(ActionControls::has_action_control_bindings) {
         return true;
     }
     let mut found = false;

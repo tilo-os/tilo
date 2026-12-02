@@ -195,6 +195,19 @@ impl ActionControls for RowMenu {
         }
     }
 
+    /// A press reaches the row of the open menu under it, which runs that row's action.
+    fn action_addresses_at(
+        &self,
+        point: tilo_ui_base::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        ActionControls::action_addresses_at(&self.menu, point)
+    }
+
+    /// Its entries are reached where the open menu draws them, never on the button or beside it.
+    fn held_action_bindings(&self) -> Vec<ControlBindingMetadata> {
+        ActionControls::action_control_bindings(self)
+    }
+
     fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
         self.run_chosen();
         self.entries
@@ -250,15 +263,19 @@ mod tests {
     use super::*;
 
     fn binding() -> tilo_actions::ActionBinding<()> {
+        bound("forget")
+    }
+
+    fn bound(action: &'static str) -> tilo_actions::ActionBinding<()> {
         use tilo_actions::{ActionSpec, EncodedAction, OperationKind, ResourceSpec};
         let spec = ActionSpec::typed_operation(
-            "forget",
-            "Forget",
+            action,
+            action,
             "device",
             OperationKind::Effect,
-            "test.forget",
+            action,
             vec![],
-            |_| EncodedAction::encode_operation("test.forget", &()).unwrap(),
+            move |_| EncodedAction::encode_operation(action, &()).unwrap(),
         );
         let resource = ResourceSpec::new("test:device", "test", "Test").with_action(spec.clone());
         tilo_actions::ActionBinding::new(&resource, &spec, |()| serde_json::Map::new())
@@ -293,5 +310,48 @@ mod tests {
             menu.chosen.set(Some(0));
             assert!(menu.take_control_invocation().is_some());
         }
+    }
+
+    /// A press reaches the action of the row it lands on, and nothing where no row stands: the
+    /// shut button is a control that runs no action of its own.
+    #[test]
+    fn a_press_reaches_only_the_row_it_lands_on() {
+        let mut menu = RowMenu::new("device.more", "More for Headphones")
+            .action("Rename", bound("rename"))
+            .destructive("Forget", bound("forget"));
+        tilo_ui_controls::testing::lay_out(&mut menu, 40.0, 40.0).expect("the button lays out");
+        let reached = |menu: &RowMenu, point: vello::kurbo::Point| {
+            tilo_ui_base::widget::controls::bound_actions_at(menu, point)
+                .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+        };
+        let button = Widget::get_rect(&menu.menu);
+        assert_eq!(reached(&menu, button.center()), Some(vec![]));
+        let away = vello::kurbo::Point::new(button.x1 + 300.0, button.y1 + 300.0);
+        assert_eq!(reached(&menu, away), None);
+
+        menu.menu.open(false);
+        menu.menu.menu_mut().layout_within(
+            &mut tilo_ui_base::text_render::TextRenderer::new(),
+            &tilo_ui_base::theme::Theme::dark(),
+        );
+        let rows: Vec<_> = (0..2)
+            .map(|row| {
+                menu.menu
+                    .menu_mut()
+                    .item_rect(row)
+                    .expect("the row is drawn")
+            })
+            .collect();
+        assert_eq!(
+            reached(&menu, rows[0].center()),
+            Some(vec!["rename".to_owned()])
+        );
+        assert_eq!(
+            reached(&menu, rows[1].center()),
+            Some(vec!["forget".to_owned()])
+        );
+        let beside = vello::kurbo::Point::new(rows[0].x1 + 300.0, rows[0].center().y);
+        assert_eq!(reached(&menu, beside), None);
+        assert_eq!(reached(&menu, button.center()), Some(vec![]));
     }
 }

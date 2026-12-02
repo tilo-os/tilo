@@ -80,6 +80,8 @@ mod place_switch;
 mod places;
 #[path = "hosted/presence.rs"]
 mod presence;
+#[path = "hosted/reaching.rs"]
+mod reaching;
 #[path = "hosted/readings.rs"]
 mod readings;
 #[path = "hosted/remote_form.rs"]

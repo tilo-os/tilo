@@ -1177,3 +1177,44 @@ fn a_short_list_jumps_instead_of_filtering() {
         "the value stays while the list is open"
     );
 }
+
+/// A press on a dropdown's field only opens or shuts its list: it reaches no change, and hides
+/// what stands under it. One on a choice of the open list reaches the change choosing runs.
+#[test]
+fn a_press_on_the_field_reaches_no_change_and_one_on_a_choice_does() {
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut dd = Dropdown::new(opts(), "tz")
+        .on_action(
+            tilo_ui_controls::widget::test_value_action_binding::<String>(
+                tilo_ui::tilo_actions::ParamType::Text,
+            ),
+        )
+        .with_viewport(Rect::new(0.0, 0.0, 800.0, 760.0));
+    tilo_ui_controls::testing::lay_out(&mut dd, 300.0, 40.0).expect("the field lays out");
+    let (doc, root) = doc_with_tz("UTC");
+    dd.sync(&doc, &root);
+    let reached = |dd: &Dropdown, point: Point| {
+        tilo_ui_base::widget::controls::bound_actions_at(dd, point)
+            .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+    };
+    let field = dd.rect_for_tests().center();
+    assert_eq!(reached(&dd, field), Some(vec![]));
+
+    for event in [
+        cursor_moved(field.x, field.y),
+        mouse_press(),
+        mouse_release(),
+    ] {
+        tilo_ui_controls::testing::dispatch(&mut dd, &event);
+    }
+    assert!(dd.is_open(), "a click on the field opens the list");
+    let _ = list_of(&mut dd);
+    let choice = dd
+        .list_for_tests()
+        .row_rect(1)
+        .expect("the second choice is in view")
+        .center();
+    assert_eq!(reached(&dd, choice), Some(vec!["set".to_owned()]));
+    assert_eq!(reached(&dd, field), Some(vec![]));
+}

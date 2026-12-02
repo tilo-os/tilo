@@ -519,4 +519,59 @@ mod tests {
         }
 
     }
+
+    /// A press on a column's blank space, between or beside the controls it holds, reaches none
+    /// of them: the column gathers their bindings but binds nothing itself. A press on a control
+    /// reaches that control alone, and a menu's shut button runs nothing of its own, which hides
+    /// whatever stands under it.
+    #[test]
+    fn a_press_on_a_columns_blank_space_reaches_none_of_its_controls() {
+        use crate::widget::{Button, MenuItem};
+        use vello::kurbo::Rect;
+        let bound = |action: &'static str| {
+            let spec = tilo_actions::ResourceSpec::new("test:column", "test.column", "Column")
+                .with_action(
+                    tilo_actions::ActionSpec::operation(
+                        action,
+                        action,
+                        tilo_actions::OperationKind::Effect,
+                        "test.column",
+                        &action,
+                    )
+                    .expect("a test action"),
+                );
+            tilo_actions::ActionBinding::unit_for(&spec, action).expect("the column publishes it")
+        };
+        let mut column = Column::new()
+            .with_gap(40.0)
+            .push(Box::new(
+                Button::new("archive", "Archive").on_action(bound("archive")),
+            ))
+            .push(Box::new(Button::new("more", "More").with_menu(vec![
+                MenuItem::bound(
+                    "Forget",
+                    crate::testing::bound_press("test:column", "forget"),
+                ),
+            ])))
+            .push(Box::new(
+                Button::new("delete", "Delete").on_action(bound("delete")),
+            ));
+        lay_out(&mut column);
+        let rects: Vec<Rect> = column
+            .children()
+            .iter()
+            .map(|child| child.get_rect())
+            .collect();
+        let reached = |point: Point| {
+            tilo_ui_base::widget::controls::bound_actions_at(&column, point)
+                .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+        };
+        assert_eq!(reached(rects[0].center()), Some(vec!["archive".to_owned()]));
+        assert_eq!(reached(rects[1].center()), Some(vec![]));
+        assert_eq!(reached(rects[2].center()), Some(vec!["delete".to_owned()]));
+        let between = Point::new(rects[0].center().x, (rects[0].y1 + rects[1].y0) / 2.0);
+        assert_eq!(reached(between), None);
+        let beside = Point::new(rects[0].x1 + 200.0, rects[0].center().y);
+        assert_eq!(reached(beside), None);
+    }
 }

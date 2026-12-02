@@ -344,3 +344,89 @@ fn a_choice_waiting_in_the_strips_menu_carries_no_bounds() {
         );
     }
 }
+
+/// A folded strip's press reaches its action on a row a person can choose, and nothing on an
+/// off row, beside the rows or on the picker.
+#[test]
+fn a_folded_strips_press_reaches_only_a_row_that_can_be_chosen() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut g = group_at(
+        vec![
+            Segment::new("Day"),
+            Segment::new("Week").with_enabled(false),
+            Segment::new("Month"),
+        ],
+        0,
+        Rect::new(0.0, 0.0, 120.0, 32.0),
+    )
+    .on_action(
+        tilo_ui_controls::widget::test_value_action_binding::<usize>(
+            crate::tilo_actions::ParamType::Integer,
+        ),
+    );
+    g.folded = true;
+    g.viewport = Some(Rect::new(0.0, 0.0, 800.0, 600.0));
+    let reached = |g: &ToggleGroup, point: Point| {
+        tilo_ui_base::widget::controls::bound_actions_at(g, point)
+            .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+    };
+    let picker = g.rect.center();
+    assert_eq!(reached(&g, picker), Some(vec![]));
+
+    g.open_fold_menu();
+    g.menu
+        .layout_within(&mut TextRenderer::new(), &Theme::dark());
+    let rows: Vec<Rect> = (0..3)
+        .map(|row| g.menu.item_rect(row).expect("the row is drawn"))
+        .collect();
+    let set = Some(vec!["set".to_owned()]);
+    assert_eq!(reached(&g, rows[0].center()), set);
+    assert_eq!(reached(&g, rows[1].center()), Some(vec![]));
+    assert_eq!(reached(&g, rows[2].center()), set);
+    assert_eq!(
+        reached(&g, Point::new(rows[0].x1 + 300.0, rows[0].center().y)),
+        None
+    );
+
+    g.menu.close();
+    for row in rows {
+        assert_eq!(reached(&g, row.center()), None);
+    }
+}
+
+/// A press on a segment of the strip reaches that segment's choice and none of the others'; an
+/// off segment runs nothing.
+#[test]
+fn a_segments_press_reaches_only_its_own_choice() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let press = |action: &'static str| {
+        use crate::tilo_actions::{ActionBinding, ActionSpec, OperationKind, ResourceSpec};
+        let spec = ResourceSpec::new("test:strip", "test.strip", "Strip").with_action(
+            ActionSpec::operation(action, action, OperationKind::Effect, "test.strip", &action)
+                .expect("a test action"),
+        );
+        let binding = ActionBinding::unit_for(&spec, action).expect("the strip publishes it");
+        Press::of(tilo_ui_base::component::Event::Action(
+            tilo_ui_controls::Bind::bound(binding),
+        ))
+    };
+    let mut g = group_at(
+        vec![
+            Segment::new("Day"),
+            Segment::new("Week"),
+            Segment::new("Month").with_enabled(false),
+        ],
+        0,
+        Rect::new(0.0, 0.0, 300.0, 32.0),
+    );
+    g.set_presses(vec![press("day"), press("week"), press("month")]);
+    let reached = |g: &ToggleGroup, point: Point| {
+        tilo_ui_base::widget::controls::bound_actions_at(g, point)
+            .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+    };
+    let centre = |segment: usize| g.segment_rects[segment].center();
+    assert_eq!(reached(&g, centre(0)), Some(vec!["day".to_owned()]));
+    assert_eq!(reached(&g, centre(1)), Some(vec!["week".to_owned()]));
+    assert_eq!(reached(&g, centre(2)), Some(vec![]));
+    assert_eq!(reached(&g, Point::new(150.0, 300.0)), None);
+}

@@ -2872,6 +2872,44 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
             }
         }
     }
+    /// A press on a segment reaches that segment's choice and no other; one on the folded
+    /// strip's open menu, the choice of the row under it, which stands outside the strip. The
+    /// folded picker and the gaps between segments run nothing of their own.
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<crate::tilo_actions::ActionAddress>> {
+        let row = match self.menu.item_at([point.x, point.y]) {
+            Some(row) => row,
+            None if !self.rect.contains(point) => return None,
+            None if self.folded => return Some(Vec::new()),
+            None => match self
+                .segment_rects
+                .iter()
+                .position(|rect| rect.contains(point))
+            {
+                Some(segment) => segment,
+                None => return Some(Vec::new()),
+            },
+        };
+        if !self.enabled
+            || self
+                .segments
+                .get(row)
+                .is_none_or(|segment| segment.disabled)
+        {
+            return Some(Vec::new());
+        }
+        let segment = self.segment_id(row);
+        Some(
+            self.segment_bindings()
+                .into_iter()
+                .filter(|binding| binding.control_id == segment)
+                .filter_map(|binding| match binding.kind {
+                    tilo_ui_base::widget::ControlBindingKind::Action(address) => Some(address),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         let segments = self.segment_bindings();
         if !self.folded {

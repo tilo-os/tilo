@@ -78,3 +78,29 @@ fn a_notes_paragraph_an_agent_edits_is_drawn_again() {
         "the window draws the paragraph the agent wrote: {said:?}"
     );
 }
+
+/// A person opens File and clicks New sub-note: the click is theirs, so the sub-note is made with
+/// nothing asked, as any press of theirs runs the action at once.
+#[test]
+fn a_sub_note_clicked_in_the_file_menu_is_made_without_asking() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(NOTES, "ada", Window::live);
+    let new_note = session.control(&session.doing("Notebook", "new_note"));
+    session.window.click_at(new_note.0, new_note.1);
+    session.settle();
+    session.window.press_named("File");
+    session.settle();
+    session.window.press_named("New sub-note");
+    session.settle();
+    assert!(
+        session.asked().is_empty(),
+        "the person's click asks nothing: {:?}",
+        session.asked()
+    );
+    assert_eq!(
+        session.titles().len(),
+        2,
+        "the sub-note stands beside its parent: {:?}",
+        session.titles()
+    );
+}

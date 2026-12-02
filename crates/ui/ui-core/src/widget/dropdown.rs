@@ -1669,6 +1669,24 @@ impl tilo_ui_base::widget::controls::ActionControls for Dropdown {
     fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
         self.action.as_mut().and_then(ActionEmitter::take)
     }
+    /// A press on a choice of the open list, which stands outside the field, reaches the action
+    /// choosing runs; between the choices it reaches nothing. The field only opens and shuts
+    /// the list: a press on it runs nothing of its own.
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if self.fires_events_at(point) {
+            return Some(
+                self.action
+                    .iter()
+                    .map(|action| action.binding().address().clone())
+                    .collect(),
+            );
+        }
+        Widget::get_rect(self).contains(point).then(Vec::new)
+    }
+    /// A choice of the open list fires the change the component declares.
+    fn fires_events_at(&self, point: Point) -> bool {
+        self.open && self.list.row_at(self.list_pose.to_local(point)).is_some()
+    }
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         let control_id = self.test_id().unwrap_or("dropdown");
         tilo_ui_base::widget::controls::value_control_bindings(

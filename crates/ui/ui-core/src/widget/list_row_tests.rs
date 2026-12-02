@@ -775,3 +775,59 @@ fn a_lifted_row_keeps_the_edge_of_the_panel_that_holds_it() {
     assert!(squeezed.width() >= 0.0);
     assert!(squeezed.x0 >= 0.0 && squeezed.x1 <= 1.0);
 }
+
+/// A press on a row's title reaches the row's opening and none of the actions beside it, nor the
+/// swipe that may start there; one on an action reaches that action alone. A row that is off
+/// opens nothing.
+#[test]
+fn a_press_on_a_rows_title_reaches_none_of_its_actions() {
+    use crate::tilo_actions::{ActionBinding, ActionSpec, OperationKind};
+    let bound = |action: &'static str| {
+        let spec = crate::tilo_actions::ResourceSpec::new("test:row", "test.row", "Row")
+            .with_action(
+                ActionSpec::operation(action, action, OperationKind::Effect, "test.row", &action)
+                    .expect("a test action"),
+            );
+        ActionBinding::unit_for(&spec, action).expect("the row publishes it")
+    };
+    let theme = Theme::dark();
+    let rect = Rect::new(0.0, 0.0, 400.0, 48.0);
+    let mut row = ListRow::new("note-1", "Ada")
+        .selected(true)
+        .on_action(bound("open"))
+        .action_binding(Icon::Trash, "Delete", bound("delete"))
+        .swipe_binding(Icon::Archive, "Archive", false, bound("archive"));
+    let offered: std::collections::HashSet<_> =
+        tilo_ui_base::widget::controls::action_addresses(&row)
+            .into_iter()
+            .collect();
+    tilo_ui_base::widget::controls::refresh_control_action_availability(&mut row, &offered);
+    row.set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    row.metrics = Some(RowMetrics::new(&theme));
+    row.theme = Some(theme.clone());
+    row.rect = rect;
+    let reached = |row: &ListRow, point: Point| {
+        tilo_ui_base::widget::controls::bound_actions_at(row, point)
+            .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+    };
+    let delete = row.action_rects();
+    assert_eq!(delete.len(), 1, "the row shows its action");
+    assert_eq!(
+        reached(&row, delete[0].center()),
+        Some(vec!["delete".to_owned()])
+    );
+    assert_eq!(
+        reached(&row, Point::new(24.0, 24.0)),
+        Some(vec!["open".to_owned()])
+    );
+    assert_eq!(reached(&row, Point::new(24.0, 200.0)), None);
+    assert!(
+        tilo_ui_base::widget::controls::action_addresses(&row)
+            .iter()
+            .any(|address| address.action == "archive"),
+        "the row binds its swipe"
+    );
+
+    row.set_enabled(false);
+    assert_eq!(reached(&row, Point::new(24.0, 24.0)), Some(vec![]));
+}
