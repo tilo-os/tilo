@@ -610,28 +610,29 @@ impl Workspaces {
         request: Option<&InvokeRequest>,
     ) -> Result<bool, ActionCallError> {
         match (caller.acting().app(), request) {
-            (Some(app), Some(request)) if continues_a_press(caller, request) => {
-                self.press_admitted(workspace, app.as_str(), caller, request)?;
-                Ok(app.as_str() == store.app)
-            }
+            (Some(app), Some(request)) if continues_a_press(caller, request) => Ok(self
+                .press_admitted(workspace, app.as_str(), caller, request)?
+                && app.as_str() == store.app),
             _ => Ok(false),
         }
     }
 
     /// Check the press `request` continues, which `caller` makes through `app` in `workspace`
     /// ([`tilo_server_protocol::invocation::verify_press`]), and spend it on this call's action: a
-    /// second call taking the same action on it is refused ([`PressesSpent`]).
+    /// second call taking the same action on it is refused ([`PressesSpent`]). A press too old or
+    /// dated too far ahead to admit anything is no press: `false`, and the call is decided as the
+    /// app's own, so it asks the person rather than failing.
     ///
     /// # Errors
     /// [`ActionCallError::Refused`], saying why, for a press that is not the person's, not made
-    /// in this app, stale, or spent.
+    /// in this app, or spent.
     fn press_admitted(
         &self,
         workspace: &str,
         app: &str,
         caller: &Caller,
         request: &InvokeRequest,
-    ) -> Result<(), ActionCallError> {
+    ) -> Result<bool, ActionCallError> {
         use tilo_server_protocol::invocation::InvocationError;
         let refused = |error: InvocationError| ActionCallError::Refused {
             reason: format!("{}: {error}", error.code()),
@@ -641,14 +642,17 @@ impl Workspaces {
             return Err(refused(InvocationError::NotInvoker));
         };
         let now = tilo_clock::unix_now_ns();
-        tilo_server_protocol::invocation::verify_press(
+        match tilo_server_protocol::invocation::verify_press(
             workspace,
             request,
             (app, person, device),
             &self.revocations(),
             now,
-        )
-        .map_err(refused)?;
+        ) {
+            Ok(_) => {}
+            Err(InvocationError::Stale) => return Ok(false),
+            Err(error) => return Err(refused(error)),
+        }
         let press = request
             .signed
             .as_deref()
@@ -656,7 +660,7 @@ impl Workspaces {
         if !self.inner.presses_spent.spend(press, request, now) {
             return Err(refused(InvocationError::Replayed));
         }
-        Ok(())
+        Ok(true)
     }
 }
 

@@ -2129,7 +2129,11 @@ impl StatePeer {
             };
             let certificate = tilo_server_protocol::invocation::verify_carried(
                 call,
-                (&self.core.workspace, keeper),
+                (
+                    &self.core.workspace,
+                    keeper,
+                    crate::state::now_ns(envelope.timestamp),
+                ),
                 &document,
                 claim,
                 &self.core.revocations,
@@ -2287,7 +2291,10 @@ impl StatePeer {
             &context,
             (&self.core.workspace, app_id, keeper),
             &self.core.revocations,
-            crate::state::now_ns(authorization_time),
+            (
+                crate::state::now_ns(authorization_time),
+                crate::state::now_ns(envelope.timestamp),
+            ),
             Some(&published_name),
         )
         .map_err(|error| {

@@ -37,6 +37,11 @@ pub const PRESS_ACT: &str = "act";
 /// clocks of a phone and a server to disagree; an older statement is refused
 /// as stale, and within the window the invocation id names the one run.
 pub const INVOCATION_SIGNATURE_TOLERANCE_NS: u64 = 5 * 60 * 1_000_000_000;
+/// How long a press covers what its run writes, from the time its person's device signed it to
+/// the time a change it keeps was written: thirty minutes. A device that did not see the run
+/// checks this on signed times alone, so it bounds the longest run a press may start and wait
+/// on, such as an install. A change written later reads as no press.
+pub const PRESS_RUN_LIMIT_NS: u64 = 30 * 60 * 1_000_000_000;
 
 /// The largest signer certificate an envelope carries: a certificate and
 /// its issuer's, with room for long labels.

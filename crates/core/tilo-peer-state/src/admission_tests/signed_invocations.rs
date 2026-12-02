@@ -1862,3 +1862,55 @@ tilo_test_env::scenario! {
         assert!(tree_value(&receiver).contains("seed"), "never applied: {}", tree_value(&receiver));
     }
 }
+
+/// What a person's press in `APP`'s window keeps on a write of the app's records: the act their
+/// device `cert` signed at `at`, with no verb, as a store's write keeps it.
+fn pressed(cert: &DeviceCert, key: &SigningKey, at: SystemTime) -> ActionContext {
+    let act = serde_json::json!({"key": "save", "event": "press"});
+    let call = tilo_server_protocol::invocation::sign_act_now(
+        (WORKSPACE, APP),
+        act.as_object().unwrap().clone(),
+        cert,
+        key,
+        now_ns(at),
+    )
+    .unwrap();
+    ActionContext {
+        invoker: Some(caller_invoker(cert)),
+        source_invocation: Some(call.signed.statement().invocation),
+        signed: Some(Box::new(call)),
+        ..ActionContext::default()
+    }
+}
+
+/// A press covers a change written within thirty minutes of it, by the time the change's own
+/// envelope says it was written, not the time it arrives: one dated two minutes ahead of the
+/// receiver's clock, thirty-one minutes after the press, is refused, though the press is only
+/// twenty-nine minutes old where it arrives.
+#[test]
+fn a_press_covers_what_its_envelope_dates_within_thirty_minutes() {
+    let minute = std::time::Duration::from_secs(60);
+    {
+        let (mut receiver, a, ac, b, _bc, now) = seeded_with(RevocationList::new());
+        let context = pressed(&ac, &a, now - 29 * minute);
+        let message = written(&receiver, &b, &context, "in time", now);
+        take(&mut receiver, message, now).expect("written twenty-nine minutes after the press");
+        assert!(value(&receiver).contains("in time"));
+    }
+    {
+        let (mut receiver, a, ac, b, _bc, now) = seeded_with(RevocationList::new());
+        let context = pressed(&ac, &a, now - 29 * minute);
+        let message = written(&receiver, &b, &context, "late", now + 2 * minute);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(
+            refused.reason.contains("freshness window"),
+            "{}",
+            refused.reason
+        );
+        assert!(
+            value(&receiver).contains("seed"),
+            "never applied: {}",
+            value(&receiver)
+        );
+    }
+}

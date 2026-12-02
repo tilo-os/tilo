@@ -22,7 +22,7 @@ use collab_types::signer::DeviceSigner;
 use tilo_actions::remote::InvokeRequest;
 use tilo_actions::remote::signed_invocation::{
     INVOCATION_SIGNATURE_TOLERANCE_NS, InvocationStatement, MAX_SIGNER_CERT_BYTES,
-    StatementMismatch, signed_through,
+    PRESS_RUN_LIMIT_NS, StatementMismatch, signed_through,
 };
 use tilo_user_identity::{DeviceCert, DeviceCertError, RevocationList, verify_device_cert_at};
 
@@ -377,16 +377,20 @@ pub fn verify_served(
 /// that reads the change, now or years later, reaches the same verdict on it, and
 /// a device revoked afterwards does not take back what it asked for before.
 ///
+/// A press is checked against `written_ns`, the time the change's signed envelope
+/// says it was written ([`within_press_run`]).
+///
 /// # Errors
 ///
 /// The first check that fails, as [`InvocationError`]:
 /// [`InvocationError::NotInvoker`] when the person who signed is none the
-/// change names.
+/// change names; [`InvocationError::Stale`] for a press the change was written
+/// outside of.
 pub fn verify_recorded(
     context: &tilo_actions::ActionContext,
     (workspace, app, keeper): (&str, &str, Option<RecordHost<'_>>),
     revocations: &RevocationList,
-    at_ns: u64,
+    (at_ns, written_ns): (u64, u64),
     published_name: Option<PublishedName<'_>>,
 ) -> Result<Option<DeviceCert>, InvocationError> {
     let invoker = context.invoker.as_ref().map(|invoker| &invoker.acting);
@@ -409,6 +413,7 @@ pub fn verify_recorded(
     if statement.workspace != workspace {
         return Err(StatementMismatch::Workspace.into());
     }
+    within_press_run(signed, written_ns)?;
     if context.source_invocation != Some(statement.invocation) {
         return Err(StatementMismatch::Invocation.into());
     }
@@ -751,14 +756,16 @@ fn declares(
 /// verify and not be revoked; and the person who signed must be the member the
 /// claim names, under the same rules a change's kept invocation is checked by
 /// ([`verify_recorded`]). Freshness is not checked: a key-less device keeps and
-/// forwards a sealed op long after it was written.
+/// forwards a sealed op long after it was written. A press is checked against
+/// `written_ns`, the time the op's signed envelope says it was written
+/// ([`within_press_run`]).
 ///
 /// # Errors
 ///
 /// The first check that fails, as [`InvocationError`].
 pub fn verify_carried(
     signed: &SignedInvocation,
-    (workspace, keeper): (&str, Option<&[u8; 32]>),
+    (workspace, keeper, written_ns): (&str, Option<&[u8; 32]>, u64),
     record: &collab_types::receipt::WrittenDocument<'_>,
     claim: &collab_types::claim::ChangeClaim,
     revocations: &RevocationList,
@@ -776,6 +783,7 @@ pub fn verify_carried(
     if statement.workspace != workspace {
         return Err(StatementMismatch::Workspace.into());
     }
+    within_press_run(signed, written_ns)?;
     // The call names the record the change is of — or the app, or the kind of
     // it, which a caller that knows only the app names — and every action the
     // claim names is the one the caller asked for: a change claiming two verbs
@@ -1059,6 +1067,28 @@ pub fn verify_page_call(
         signer_of(signed, workspace, revocations, (now_ns, None))?,
         act.call,
     ))
+}
+
+/// Check that a change written at `written_ns` lies within the press `signed` that it keeps,
+/// when `signed` is a press ([`SignedInvocation::pressed_in`]). The change must be written no
+/// later than [`PRESS_RUN_LIMIT_NS`] after the press was signed, and no earlier than the clocks'
+/// tolerance allows ([`INVOCATION_SIGNATURE_TOLERANCE_NS`]). Both times are signed, so every
+/// device that reads the change, now or years later, reaches the same verdict. A call that is
+/// not a press passes.
+///
+/// # Errors
+/// [`InvocationError::Stale`] for a change written after the press's run limit, or for a press
+/// dated later than the change it covers.
+pub fn within_press_run(signed: &SignedInvocation, written_ns: u64) -> Result<(), InvocationError> {
+    if signed.pressed_in().is_none() {
+        return Ok(());
+    }
+    let issued = signed.statement().issued_at_ns;
+    let future = issued > written_ns.saturating_add(INVOCATION_SIGNATURE_TOLERANCE_NS);
+    if future || written_ns.saturating_sub(issued) > PRESS_RUN_LIMIT_NS {
+        return Err(InvocationError::Stale);
+    }
+    Ok(())
 }
 
 /// Sign, as the device `cert` names, the call its person makes with one press in a window of
@@ -1915,7 +1945,7 @@ mod tests {
                     },
                     (WORKSPACE, "so.tilo.notes", None),
                     &RevocationList::new(),
-                    NOW,
+                    (NOW, NOW),
                     None,
                 )
             };
@@ -1983,7 +2013,7 @@ mod tests {
             let none = RevocationList::new();
             // The call's own resource and action are inside it; another of either is not.
             assert_eq!(
-                verify_recorded(&change("note:1", "note", "rename"), (WORKSPACE, "so.tilo.notes", None), &none, NOW, None),
+                verify_recorded(&change("note:1", "note", "rename"), (WORKSPACE, "so.tilo.notes", None), &none, (NOW, NOW), None),
                 Ok(Some(cert))
             );
             for outside in [
@@ -1991,7 +2021,7 @@ mod tests {
                 change("note:1", "note", "delete"),
             ] {
                 assert_eq!(
-                    verify_recorded(&outside, (WORKSPACE, "so.tilo.notes", None), &none, NOW, None),
+                    verify_recorded(&outside, (WORKSPACE, "so.tilo.notes", None), &none, (NOW, NOW), None),
                     Err(InvocationError::Mismatch(StatementMismatch::Target))
                 );
             }
@@ -2090,13 +2120,13 @@ mod tests {
             let none = RevocationList::new();
             let host = [7; 32];
             let keeper = |app| RecordHost { app, device: &host };
-            let kept_by = |keeper| verify_recorded(&step("keep-sealed"), (WORKSPACE, "so.tilo.passwords", keeper), &none, NOW, None);
+            let kept_by = |keeper| verify_recorded(&step("keep-sealed"), (WORKSPACE, "so.tilo.passwords", keeper), &none, (NOW, NOW), None);
             assert_eq!(kept_by(Some(keeper("so.tilo.passwords"))), Ok(Some(cert)));
             let refused = Err(InvocationError::Mismatch(StatementMismatch::Target));
             assert_eq!(kept_by(None), refused);
             assert_eq!(kept_by(Some(keeper("so.tilo.notes"))), refused);
             assert_eq!(
-                verify_recorded(&step("remove-sealed"), (WORKSPACE, "so.tilo.passwords", Some(keeper("so.tilo.passwords"))), &none, NOW, None),
+                verify_recorded(&step("remove-sealed"), (WORKSPACE, "so.tilo.passwords", Some(keeper("so.tilo.passwords"))), &none, (NOW, NOW), None),
                 refused
             );
         }
@@ -2147,11 +2177,11 @@ mod tests {
             let used = step("keep-uses", &agent);
             assert!(declared_effect(&used, "so.tilo.passwords", None));
             assert_eq!(
-                verify_recorded(&used, (WORKSPACE, "so.tilo.passwords", keeper(&host.device_public_key)), &none, NOW, None),
+                verify_recorded(&used, (WORKSPACE, "so.tilo.passwords", keeper(&host.device_public_key)), &none, (NOW, NOW), None),
                 Ok(Some(host.clone()))
             );
             assert!(
-                verify_recorded(&used, (WORKSPACE, "so.tilo.passwords", keeper(&[9; 32])), &none, NOW, None).is_err(),
+                verify_recorded(&used, (WORKSPACE, "so.tilo.passwords", keeper(&[9; 32])), &none, (NOW, NOW), None).is_err(),
                 "another device than the keeper signed it"
             );
             assert_eq!(
@@ -2159,7 +2189,7 @@ mod tests {
                     &step("keep-sealed", &agent),
                     (WORKSPACE, "so.tilo.passwords", keeper(&host.device_public_key)),
                     &none,
-                    NOW,
+                    (NOW, NOW),
                     None
                 ),
                 Err(InvocationError::Mismatch(StatementMismatch::Target)),
@@ -2170,7 +2200,7 @@ mod tests {
                     &step("keep-uses", &Acting::person(ada)),
                     (WORKSPACE, "so.tilo.passwords", keeper(&host.device_public_key)),
                     &none,
-                    NOW,
+                    (NOW, NOW),
                     None
                 ),
                 Err(InvocationError::NotInvoker),
@@ -2240,7 +2270,7 @@ mod tests {
                     context,
                     (WORKSPACE, app, keeper.map(|app| RecordHost { app, device: &host })),
                     &none,
-                    NOW,
+                    (NOW, NOW),
                     None,
                 )
             };
@@ -2292,7 +2322,7 @@ mod tests {
                     },
                     (WORKSPACE, "so.tilo.notes", None),
                     &RevocationList::new(),
-                    NOW,
+                    (NOW, NOW),
                     None,
                 )
             };
@@ -2479,15 +2509,113 @@ mod tests {
             let in_note = typed(press("so.tilo.scratchpad"));
             for keeper in [keeper, None] {
                 assert_eq!(
-                    verify_recorded(&in_note, (WORKSPACE, "so.tilo.scratchpad", keeper), &none, NOW, None),
+                    verify_recorded(&in_note, (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
                     Ok(Some(cert.clone())),
                     "a press in Scratchpad covers the note it types into"
                 );
             }
             assert!(!declared_effect(&in_note, "so.tilo.scratchpad", None), "the press's own write");
             assert_eq!(
-                verify_recorded(&typed(press("so.tilo.chat")), (WORKSPACE, "so.tilo.scratchpad", keeper), &none, NOW, None),
+                verify_recorded(&typed(press("so.tilo.chat")), (WORKSPACE, "so.tilo.scratchpad", keeper), &none, (NOW, NOW), None),
                 Err(InvocationError::Mismatch(StatementMismatch::Target))
+            );
+        }
+
+        phase a_press_covers_only_what_is_written_within_its_run;
+        {
+            let (root, _) = UserIdentity::generate("Alice", 1);
+            let person = hex::encode(root.verifying_key().to_bytes());
+            let key = SigningKey::from_bytes(&[7; 32]);
+            let cert = cert_of(&root, &key, None);
+            let press_at = |at: u64| {
+                sign_act_now(
+                    (WORKSPACE, "so.tilo.chat"),
+                    serde_json::json!({"key": "send", "event": "press"}).as_object().unwrap().clone(),
+                    &cert,
+                    &key,
+                    at,
+                )
+                .unwrap()
+            };
+            // A write in the app's records under the press: a store's change names no verb.
+            let written = |call: &tilo_actions::remote::SignedCall, at: u64| {
+                verify_recorded(
+                    &tilo_actions::ActionContext {
+                        source_invocation: Some(call.signed.statement().invocation),
+                        signed: Some(Box::new(call.clone())),
+                        invoker: Some(tilo_actions::ActionInvoker::admitted(&Acting::person(person.clone()))),
+                        ..tilo_actions::ActionContext::default()
+                    },
+                    (WORKSPACE, "so.tilo.chat", None),
+                    &RevocationList::new(),
+                    (at, at),
+                    None,
+                )
+            };
+            const MINUTE: u64 = 60 * 1_000_000_000;
+            const HOUR: u64 = 60 * MINUTE;
+            let press = press_at(NOW);
+            assert_eq!(PRESS_RUN_LIMIT_NS, 30 * MINUTE);
+            assert_eq!(written(&press, NOW), Ok(Some(cert.clone())));
+            assert_eq!(written(&press, NOW + 30 * MINUTE), Ok(Some(cert.clone())));
+            assert_eq!(written(&press, NOW + 30 * MINUTE + 1), Err(InvocationError::Stale));
+            // A press kept to write with fifty hours later is no press.
+            assert_eq!(written(&press, NOW + 50 * HOUR), Err(InvocationError::Stale));
+            // A press dated after the write, beyond the clocks' tolerance, is no press.
+            let ahead = press_at(NOW + INVOCATION_SIGNATURE_TOLERANCE_NS);
+            assert_eq!(written(&ahead, NOW), Ok(Some(cert.clone())));
+            let future = press_at(NOW + INVOCATION_SIGNATURE_TOLERANCE_NS + 1);
+            assert_eq!(written(&future, NOW), Err(InvocationError::Stale));
+            // A sealed op is checked on the same signed times, by a holder that keeps no key.
+            let record = collab_types::receipt::WrittenDocument {
+                workspace: WORKSPACE,
+                app: "so.tilo.chat",
+                document: "root-Channel",
+            };
+            let claim = collab_types::claim::ChangeClaim {
+                change: [0; 32],
+                action: collab_types::claim::ClaimedAction::Edit {
+                    kind: "tl.so.tilo.chat.Channel".into(),
+                    path: Vec::new(),
+                },
+                units: Vec::new(),
+                invoker: None,
+                call: None,
+            };
+            let sealed = |at: u64| {
+                verify_carried(&press.signed, (WORKSPACE, None, at), &record, &claim, &RevocationList::new(), None)
+            };
+            assert_ne!(sealed(NOW + 30 * MINUTE), Err(InvocationError::Stale));
+            assert_eq!(sealed(NOW + 30 * MINUTE + 1), Err(InvocationError::Stale));
+            assert_eq!(within_press_run(&press.signed, NOW + 50 * HOUR), Err(InvocationError::Stale));
+            assert_eq!(within_press_run(&future.signed, NOW), Err(InvocationError::Stale));
+            // A write of a press's run its writer no longer took as the person's (past the
+            // press's freshness, as a job's end long after) is the app's own, and still keeps the
+            // press: no holder takes it as anyone's. Within the run limit the app is no person
+            // the press names; past it the press is stale.
+            let own = |at: u64| {
+                verify_recorded(
+                    &tilo_actions::ActionContext {
+                        source_invocation: Some(press.signed.statement().invocation),
+                        signed: Some(Box::new(press.clone())),
+                        invoker: Some(tilo_actions::ActionInvoker::admitted(
+                            &Acting::by_app("so.tilo.chat").in_app("so.tilo.chat"),
+                        )),
+                        ..tilo_actions::ActionContext::default()
+                    },
+                    (WORKSPACE, "so.tilo.chat", None),
+                    &RevocationList::new(),
+                    (at, at),
+                    None,
+                )
+            };
+            assert_eq!(own(NOW + 10 * MINUTE), Err(InvocationError::NotInvoker));
+            assert_eq!(own(NOW + 40 * MINUTE), Err(InvocationError::Stale));
+            // A call that is no press keeps the earlier rule: a change is read long after.
+            let called = signed(&request(), &cert, &key, NOW);
+            assert_eq!(
+                within_press_run(&called.signed.unwrap(), NOW + 50 * HOUR),
+                Ok(())
             );
         }
     }
@@ -2603,7 +2731,13 @@ mod tests {
         assert_eq!(parts(&read), ["/title"]);
         assert_eq!(parts(&other), ["/note"]);
         let check = |entry: &tilo_actions::ActionContext| {
-            verify_recorded(entry, (WORKSPACE, "so.tilo.notes", None), &none, NOW, None)
+            verify_recorded(
+                entry,
+                (WORKSPACE, "so.tilo.notes", None),
+                &none,
+                (NOW, NOW),
+                None,
+            )
         };
         assert_eq!(check(&read), Ok(Some(cert.clone())));
         assert_eq!(check(&other), Ok(Some(cert)));
@@ -2639,6 +2773,7 @@ mod tests {
         use tilo_actions::stamp::{CallUnresolved, KeptCalls, Stamp};
         let (asked, cert) = parted();
         let none = RevocationList::new();
+        let now = (NOW, NOW);
         assert_eq!(
             verify_invocation(WORKSPACE, &asked, &none, NOW),
             Ok(cert.clone())
@@ -2666,7 +2801,7 @@ mod tests {
                 &read.action_context(),
                 (WORKSPACE, "so.tilo.notes", None),
                 &none,
-                NOW,
+                now,
                 None
             ),
             Ok(Some(cert.clone()))
@@ -2690,7 +2825,7 @@ mod tests {
                 .is_some_and(|call| call.argument.is_none() && call.salt.is_none())
         );
         assert_eq!(
-            verify_recorded(&entry, (WORKSPACE, "so.tilo.notes", None), &none, NOW, None),
+            verify_recorded(&entry, (WORKSPACE, "so.tilo.notes", None), &none, now, None),
             Ok(Some(cert.clone()))
         );
 

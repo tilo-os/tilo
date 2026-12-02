@@ -3120,6 +3120,94 @@ fn press_in(
     .signed
 }
 
+/// A press long past is no press: Passwords' call under it asks her, as one with no press does.
+/// Her yes keeps the login, and every holder of the vault takes the change she approved: what
+/// it keeps names no press too old to cover it.
+#[tokio::test]
+async fn a_stale_press_asks_and_her_yes_keeps_what_every_holder_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (_, workspace_id, service) = hosted(workspaces).await;
+    let ada = owner.clone();
+    let passwords = caller(&ada).through_app(tilo_app_id::apps::PASSWORDS);
+    let fifty_hours = 50 * 60 * 60 * 1_000_000_000;
+    let old = press_in(
+        (workspace_id, tilo_app_id::apps::PASSWORDS),
+        (&ada, &key),
+        "add",
+        tilo_clock::unix_now_ns() - fifty_hours,
+    );
+    let request = pressed_request(
+        &old,
+        workspace_vault::target(workspace_vault::ADD),
+        a_login("https://yes.example"),
+    );
+    let asked = sent(&service, workspace_id, (&ada, &passwords), &request).await;
+    assert!(
+        matches!(&asked, Err(ActionCallError::ConfirmationRequired(_))),
+        "a press fifty hours old asks: {asked:?}"
+    );
+    let kept = crate::waiting::answered_by(
+        &service.device_page(workspace_id, &ada),
+        &caller(&ada),
+        (&passwords, &request),
+        tilo_actions::remote::asked::Offer::Approve,
+    )
+    .await
+    .expect("her yes keeps the login");
+    assert!(kept["reference"].is_string(), "{kept}");
+
+    // Every change of the vault, read as a holder that keeps its key reads it.
+    let bytes = workspaces
+        .resource_document(
+            &workspace_id.to_string(),
+            tilo_app_id::apps::PASSWORDS,
+            tilo_app_id::passwords::VAULT_RECORD,
+        )
+        .await
+        .unwrap()
+        .expect("the workspace keeps its vault");
+    let doc = automerge::Automerge::load(&bytes).unwrap();
+    let now = tilo_clock::unix_now_ns();
+    let approved: Vec<_> = doc
+        .get_changes(&[])
+        .into_iter()
+        .filter_map(|change| {
+            change
+                .message()
+                .and_then(tilo_actions::ActionContext::from_change_message)
+        })
+        .collect();
+    assert!(
+        !approved.is_empty(),
+        "the vault keeps the change she approved"
+    );
+    for context in &approved {
+        assert!(
+            context
+                .signed
+                .as_deref()
+                .is_none_or(|call| call.signed.pressed_in().is_none()),
+            "no change of the vault keeps a press: {context:?}"
+        );
+        tilo_server_protocol::invocation::verify_recorded(
+            context,
+            (
+                &workspace_id.to_string(),
+                tilo_app_id::apps::PASSWORDS,
+                None,
+            ),
+            &tilo_user_identity::RevocationList::new(),
+            (now, now),
+            None,
+        )
+        .expect("a holder takes every change of the vault");
+    }
+    server.shutdown().await;
+}
+
 /// `target` with `argument`, as a call the press `press` made: it continues the press and carries
 /// it as its proof, as the app's host hands it on.
 fn pressed_request(
@@ -3157,8 +3245,9 @@ async fn sent(
 /// The person's press of Add in Passwords' window keeps the login with nobody asked: the call is
 /// theirs through Passwords, on Passwords' own vault, and the vault's history says Passwords did
 /// it for them. Passwords calling by itself, with no press of theirs, is asked of them as any app
-/// is. A press made once is spent on its call; a press too old, or one made in another app's
-/// window, is refused; and another app's own press asks, since the vault is not its own.
+/// is. A press made once is spent on its call; a press too old or dated ahead is no press, so it
+/// asks; one made in another app's window is refused; and another app's own press asks, since
+/// the vault is not its own.
 #[tokio::test]
 async fn a_press_in_passwords_keeps_a_login_as_its_person_and_nothing_else_does() {
     let dir = tempfile::tempdir().unwrap();
@@ -3258,24 +3347,35 @@ async fn a_press_in_passwords_keeps_a_login_as_its_person_and_nothing_else_does(
         "a replayed press: {again:?}"
     );
 
-    // A press older than any call it could make now is refused.
-    let old = press_in(
-        (workspace_id, tilo_app_id::apps::PASSWORDS),
-        her_device,
-        "add",
-        now.saturating_sub(10 * 60 * 1_000_000_000),
-    );
-    let stale = sent(
-        &service,
-        workspace_id,
-        (&ada, &passwords),
-        &pressed_request(&old, add.clone(), a_login("https://stale.example")),
-    )
-    .await;
-    assert!(
-        matches!(&stale, Err(ActionCallError::Refused { reason }) if reason.contains("invocation_stale")),
-        "a stale press: {stale:?}"
-    );
+    // A press older than any call it could make now is no press, and one dated ahead of now
+    // beyond the clocks' tolerance is none either: Passwords calls by itself, so she is asked.
+    let minutes = |n: u64| n * 60 * 1_000_000_000;
+    for (at, site) in [
+        (now.saturating_sub(minutes(10)), "https://stale.example"),
+        (
+            now.saturating_sub(minutes(50 * 60)),
+            "https://fifty-hours.example",
+        ),
+        (now + minutes(10), "https://future.example"),
+    ] {
+        let press = press_in(
+            (workspace_id, tilo_app_id::apps::PASSWORDS),
+            her_device,
+            "add",
+            at,
+        );
+        let unpressed = sent(
+            &service,
+            workspace_id,
+            (&ada, &passwords),
+            &pressed_request(&press, add.clone(), a_login(site)),
+        )
+        .await;
+        assert!(
+            matches!(&unpressed, Err(ActionCallError::ConfirmationRequired(_))),
+            "a press outside its time asks for {site}: {unpressed:?}"
+        );
+    }
 
     // A press made in another app's window proves nothing of Passwords' call: refused.
     let elsewhere = press_in((workspace_id, "so.tilo.notes"), her_device, "add", now);
