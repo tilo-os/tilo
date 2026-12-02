@@ -517,7 +517,12 @@ fn a_checked_checkpoints_fold_lets_go_the_parts_kept_of_the_run_before() {
         "the history leads with its checkpoint"
     );
     let history = super::backend::SealedLog::of(
-        document.sealed.iter().skip(1).cloned().collect::<Vec<_>>(),
+        document
+            .sealed
+            .iter()
+            .skip(1)
+            .map(std::borrow::Cow::into_owned)
+            .collect::<Vec<_>>(),
         |_| true,
     );
     document.fold_sealed(history, |_| true, true).unwrap();

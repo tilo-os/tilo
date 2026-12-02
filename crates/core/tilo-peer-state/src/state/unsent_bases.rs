@@ -81,10 +81,8 @@ impl HeldThrough {
             }
         }
         let mut held: HashMap<[u8; 32], BTreeSet<u64>> = HashMap::new();
-        for op in document.sealed.iter() {
-            held.entry(*op.author.as_bytes())
-                .or_default()
-                .insert(op.seq);
+        for op in document.sealed.written() {
+            held.entry(op.author).or_default().insert(op.seq);
         }
         let mut through = floors;
         for (author, seqs) in held {

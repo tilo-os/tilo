@@ -83,7 +83,7 @@ impl StatePeer {
             return;
         }
         let mut history = document.kept_beside();
-        history.extend(document.sealed.iter().cloned());
+        history.extend(document.sealed.iter().map(std::borrow::Cow::into_owned));
         let history = SealedLog::of(history, |op| {
             route.sealed_before_reader_sets(&workspace, op)
         });
@@ -144,13 +144,14 @@ pub(super) fn leave_once_whole(document: &mut StoredDocument) {
             reach(*author.as_bytes(), *seq);
         }
     }
-    for op in document
-        .sealed
-        .iter()
-        .chain(document.resealed.iter())
-        .chain(document.checkpoint_writes.iter())
-    {
-        reach(*op.author.as_bytes(), op.seq);
+    for op in document.sealed.written().chain(
+        document
+            .resealed
+            .iter()
+            .chain(document.checkpoint_writes.iter())
+            .map(super::backend::Written::of),
+    ) {
+        reach(op.author, op.seq);
     }
     let whole = !document.sealed.is_empty()
         && document

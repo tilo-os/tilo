@@ -561,14 +561,14 @@ impl StatePeer {
         let folded = self.core.exact_admissions.mark(&key);
         if document
             .sealed
-            .iter()
+            .written()
             .any(|held| held.signature == envelope.signature)
         {
             let kept: Vec<SignedOp> = document
                 .sealed
                 .iter()
                 .filter(|held| held.signature != envelope.signature)
-                .cloned()
+                .map(std::borrow::Cow::into_owned)
                 .collect();
             // The author's floor falls back to its last write the record still holds, never
             // below the writes a compaction folded: a write numbered under them would be one the

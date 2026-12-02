@@ -532,7 +532,7 @@ impl StatePeer {
                         .sealed
                         .iter()
                         .filter_map(|held| {
-                            collab_types::SealedCheckpoint::floor_of(held, &envelope.author).ok()
+                            collab_types::SealedCheckpoint::floor_of(&held, &envelope.author).ok()
                         })
                         .fold(seen, u64::max)
                 } else {

@@ -2,7 +2,7 @@
 use super::{
     AcceptedCheckpoint, BTreeMap, CachedDocument, DeviceCert, DeviceRow, ExactAdmissions,
     InboundState, NeighbourMsg, RedemptionReceipt, RevocationList, Role, Route, SystemTime,
-    VecDeque, VerifiedCertificate, err, now_ns,
+    VecDeque, VerifiedCertificate, now_ns,
 };
 use crate::shared::Shared;
 use std::sync::{Arc, OnceLock};
@@ -13,7 +13,9 @@ pub(super) mod member;
 mod pending;
 pub(super) use pending::validate as validate_pending;
 pub(super) mod revocations;
+mod sealed_log;
 pub(super) use revocations::restore as restore_revocation_union;
+pub(crate) use sealed_log::{SealedLog, Written};
 mod roster;
 pub(super) use roster::restore as restore_certificate_roster;
 
@@ -77,12 +79,12 @@ impl PeerDocument {
         checked: bool,
     ) -> Result<(), String> {
         let kept: std::collections::HashSet<[u8; 64]> =
-            history.iter().map(|op| op.signature.0).collect();
+            history.written().map(|op| op.signature.0).collect();
         let folded: Vec<collab_types::SignedOp> = self
             .sealed
             .iter()
             .filter(|op| !kept.contains(&op.signature.0))
-            .cloned()
+            .map(std::borrow::Cow::into_owned)
             .collect();
         let originals: Vec<collab_types::SignedOp> = folded
             .iter()
@@ -292,7 +294,7 @@ impl PeerDocument {
             return quarantine.history.to_vec();
         }
         let mut ops = self.kept_beside();
-        ops.extend(self.sealed.iter().cloned());
+        ops.extend(self.sealed.iter().map(std::borrow::Cow::into_owned));
         ops
     }
 
@@ -308,269 +310,6 @@ impl PeerDocument {
     }
 }
 
-/// A record's sealed writes in admission order. Every admission decides in
-/// a copy of the state, and a busy record's history holds thousands of
-/// writes: it is kept in shared chunks, so a copy costs a pointer per chunk
-/// and a write copies at most the chunk it joins, not the whole history.
-/// Each chunk keeps its encoding once made, so a durable copy of the history
-/// encodes only the chunk a write joined.
-#[derive(Clone, Default)]
-pub(crate) struct SealedLog {
-    chunks: Vec<Arc<SealedChunk>>,
-    len: usize,
-    /// The payload bytes of every write held.
-    bytes: usize,
-    /// The ops and payload bytes of the compaction set it starts with: its
-    /// leading compaction and the segments it names.
-    set: (usize, usize),
-    /// Whether any write it holds was sealed before reader sets, that no key
-    /// holder has sealed again under the document's own scope yet
-    /// ([`collab_types::sealed_before_reader_sets`]): kept as the writes join,
-    /// so asking costs no walk of the history.
-    before_reader_sets: bool,
-}
-
-#[derive(Default)]
-struct SealedChunk {
-    ops: Vec<collab_types::SignedOp>,
-    /// The concatenated postcard encoding of `ops`, once asked for.
-    encoded: OnceLock<Arc<[u8]>>,
-    /// The length and digest of that encoding, once asked for: what a durable hash folds in,
-    /// taken without keeping the bytes.
-    digest: OnceLock<(u64, [u8; 32])>,
-}
-impl Clone for SealedChunk {
-    /// A copy is only ever made to be changed: it starts unencoded.
-    fn clone(&self) -> Self {
-        Self {
-            ops: self.ops.clone(),
-            encoded: OnceLock::new(),
-            digest: OnceLock::new(),
-        }
-    }
-}
-
-/// Writes one shared chunk of a [`SealedLog`] holds.
-const SEALED_CHUNK: usize = 64;
-
-impl SealedLog {
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-    pub(crate) fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-    /// The payload bytes of every write held.
-    pub(crate) fn bytes(&self) -> usize {
-        self.bytes
-    }
-    /// The writes held since the compaction set it starts with, and their
-    /// payload bytes.
-    pub(crate) fn writes(&self) -> (usize, usize) {
-        (
-            self.len.saturating_sub(self.set.0),
-            self.bytes.saturating_sub(self.set.1),
-        )
-    }
-    /// Whether the history is within its bounds: its compaction set within
-    /// the set's, the writes after it within theirs.
-    pub(crate) fn within_bounds(&self) -> bool {
-        super::sealed_within_bounds(self.set, self.writes())
-    }
-    /// Whether a write of `payload` bytes after the history keeps it within
-    /// its bounds.
-    pub(crate) fn takes(&self, payload: usize) -> bool {
-        let (writes, bytes) = self.writes();
-        writes < super::MAX_SEALED_OPS && bytes.saturating_add(payload) <= super::MAX_SEALED_BYTES
-    }
-    /// Whether the writes since the last compaction have used three quarters
-    /// of their bound.
-    pub(crate) fn due(&self) -> bool {
-        let (writes, bytes) = self.writes();
-        writes >= super::MAX_SEALED_OPS / 4 * 3 || bytes >= super::MAX_SEALED_BYTES / 4 * 3
-    }
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &collab_types::SignedOp> {
-        self.chunks.iter().flat_map(|chunk| chunk.ops.iter())
-    }
-    pub(crate) fn first(&self) -> Option<&collab_types::SignedOp> {
-        self.iter().next()
-    }
-    /// The write admitted last.
-    pub(crate) fn last(&self) -> Option<&collab_types::SignedOp> {
-        self.chunks.last()?.ops.last()
-    }
-    pub(crate) fn to_vec(&self) -> Vec<collab_types::SignedOp> {
-        self.iter().cloned().collect()
-    }
-    /// Whether any write held was sealed before reader sets
-    /// ([`collab_types::sealed_before_reader_sets`]): a key holder seals its content again under
-    /// the document's own scope, and a compaction is due for it.
-    pub(crate) fn holds_before_reader_sets(&self) -> bool {
-        self.before_reader_sets
-    }
-    /// `ops` as a history, `before_reader_sets` deciding of each write whether it was sealed
-    /// before reader sets: taken once, as the writes join.
-    pub(crate) fn of(
-        ops: Vec<collab_types::SignedOp>,
-        before_reader_sets: impl Fn(&collab_types::SignedOp) -> bool,
-    ) -> Self {
-        let mut log = Self::default();
-        for op in ops {
-            let before = before_reader_sets(&op);
-            log.push(op, before);
-        }
-        log
-    }
-    pub(crate) fn push(&mut self, op: collab_types::SignedOp, before_reader_sets: bool) {
-        self.len = self.len.saturating_add(1);
-        self.before_reader_sets |= before_reader_sets;
-        self.bytes = self.bytes.saturating_add(op.payload.len());
-        // Only a compaction leads a history, and only its segments follow it.
-        if op.kind == collab_types::OpKind::Compaction && self.set.0 == self.len.saturating_sub(1) {
-            self.set = (self.len, self.set.1.saturating_add(op.payload.len()));
-        }
-        match self.chunks.last_mut() {
-            Some(chunk) if chunk.ops.len() < SEALED_CHUNK => {
-                let chunk = Arc::make_mut(chunk);
-                chunk.encoded = OnceLock::new();
-                chunk.digest = OnceLock::new();
-                chunk.ops.push(op);
-            }
-            _ => self.chunks.push(Arc::new(SealedChunk {
-                ops: vec![op],
-                encoded: OnceLock::new(),
-                digest: OnceLock::new(),
-            })),
-        }
-    }
-    /// Writes one part of the runs a record keeps beside its sealed history holds.
-    pub(super) const BESIDE_PART: usize = 64;
-
-    /// The head of a document's entry of the durable sealed histories, `(route, count)` as
-    /// postcard writes it. A restore tells the writes after it apart by what they are
-    /// ([`super::sealed_history::restore`]): writes sealed before reader sets ahead of a
-    /// compaction sealed since.
-    pub(super) fn head_of(route: &Route, count: usize) -> Result<Vec<u8>, String> {
-        postcard::to_allocvec(&(route, count)).map_err(err)
-    }
-
-    /// `ops` in parts of [`Self::BESIDE_PART`] writes each, encoded: the writes past the parts a
-    /// run already holds.
-    pub(super) fn encoded(ops: &[collab_types::SignedOp]) -> Result<Vec<Arc<[u8]>>, String> {
-        ops.chunks(Self::BESIDE_PART)
-            .map(|chunk| {
-                let mut encoded = Vec::new();
-                for op in chunk {
-                    encoded = postcard::to_extend(op, encoded).map_err(err)?;
-                }
-                Ok(encoded.into())
-            })
-            .collect()
-    }
-
-    /// The whole parts of `ops` past `covered`, encoded: what a run gained since its last part.
-    pub(super) fn encoded_whole(
-        ops: &[collab_types::SignedOp],
-        covered: usize,
-    ) -> Result<Vec<Arc<[u8]>>, String> {
-        let whole = (ops.len() / Self::BESIDE_PART).saturating_mul(Self::BESIDE_PART);
-        if whole <= covered {
-            return Ok(Vec::new());
-        }
-        Self::encoded(ops.get(covered..whole).unwrap_or_default())
-    }
-
-    /// The lengths and digests of [`Self::encoded`]'s parts.
-    pub(super) fn digests(
-        ops: &[collab_types::SignedOp],
-    ) -> Result<Vec<super::StretchDigest>, String> {
-        Self::encoded(ops).map(|parts| {
-            parts
-                .iter()
-                .map(|part| {
-                    (
-                        u64::try_from(part.len()).unwrap_or(u64::MAX),
-                        *blake3::hash(part).as_bytes(),
-                    )
-                })
-                .collect()
-        })
-    }
-
-    /// Append the parts of the writes held to `parts`.
-    fn append_encoded(&self, parts: &mut Vec<Arc<[u8]>>) -> Result<(), String> {
-        for chunk in &self.chunks {
-            if let Some(encoded) = chunk.encoded.get() {
-                parts.push(Arc::clone(encoded));
-                continue;
-            }
-            let mut encoded = Vec::new();
-            for op in &chunk.ops {
-                encoded = postcard::to_extend(op, encoded).map_err(err)?;
-            }
-            let _ = chunk.digest.set((
-                u64::try_from(encoded.len()).unwrap_or(u64::MAX),
-                *blake3::hash(&encoded).as_bytes(),
-            ));
-            parts.push(Arc::clone(chunk.encoded.get_or_init(|| encoded.into())));
-        }
-        Ok(())
-    }
-
-    /// Append the lengths and digests of the writes held to `digests`.
-    fn append_digests(&self, digests: &mut Vec<super::StretchDigest>) -> Result<(), String> {
-        for chunk in &self.chunks {
-            if let Some(stretch) = chunk.digest.get() {
-                digests.push(*stretch);
-                continue;
-            }
-            let mut encoded = Vec::new();
-            for op in &chunk.ops {
-                encoded = postcard::to_extend(op, encoded).map_err(err)?;
-            }
-            let stretch = (
-                u64::try_from(encoded.len()).unwrap_or(u64::MAX),
-                *blake3::hash(&encoded).as_bytes(),
-            );
-            let _ = chunk.digest.set(stretch);
-            digests.push(stretch);
-        }
-        Ok(())
-    }
-
-    /// The lengths and digests of [`Self::encode_parts`], taken without keeping the parts: a
-    /// session that stores nothing hashes its records' histories instead of holding a second
-    /// copy of every one.
-    pub(super) fn digested_parts(
-        &self,
-        route: &Route,
-    ) -> Result<Vec<super::StretchDigest>, String> {
-        let head = Self::head_of(route, self.len)?;
-        let mut digests = vec![(
-            u64::try_from(head.len()).unwrap_or(u64::MAX),
-            *blake3::hash(&head).as_bytes(),
-        )];
-        self.append_digests(&mut digests)?;
-        Ok(digests)
-    }
-
-    /// What `postcard` makes of `(route, every write held)`, in parts: the route and count, then
-    /// each chunk, encoded once per state of it and the same allocation while it lasts. A write
-    /// changes the last chunk alone.
-    pub(super) fn encode_parts(&self, route: &Route) -> Result<Vec<Arc<[u8]>>, String> {
-        let mut parts: Vec<Arc<[u8]>> = vec![Self::head_of(route, self.len)?.into()];
-        self.append_encoded(&mut parts)?;
-        Ok(parts)
-    }
-}
-
-impl<'a> IntoIterator for &'a SealedLog {
-    type Item = &'a collab_types::SignedOp;
-    type IntoIter = Box<dyn Iterator<Item = &'a collab_types::SignedOp> + 'a>;
-    fn into_iter(self) -> Self::IntoIter {
-        Box::new(self.iter())
-    }
-}
 /// A record as a peer keeps it: shared between copies of the peer until one
 /// changes it, with its durable encoding made at most once per state of it.
 /// Mutable access (`DerefMut`) detaches a shared copy and drops the
@@ -974,40 +713,5 @@ mod tests {
             peer.core.certificate_typed(&source, now),
             Err(CertificateLookupError::Revoked)
         );
-    }
-
-    /// A copy of a long sealed history shares its chunks; a write to the
-    /// copy copies only the chunk it joins, and both read in order.
-    #[test]
-    fn a_sealed_log_copy_shares_its_chunks_and_keeps_order() {
-        let op = |seq: u64| {
-            collab_types::SignedOp::new_unsigned(
-                vec![0; 10],
-                collab_types::ArtifactId::new(),
-                collab_types::Ed25519PublicKey::from_bytes([1; 32]),
-                collab_types::AttestationId::new(),
-                collab_types::OpKind::Change,
-                web_time::SystemTime::UNIX_EPOCH,
-                seq,
-            )
-        };
-        let log = SealedLog::of((1..=200).map(op).collect::<Vec<_>>(), |_| false);
-        let mut copy = log.clone();
-        copy.push(op(201), false);
-        let shared = log
-            .chunks
-            .iter()
-            .zip(&copy.chunks)
-            .filter(|(a, b)| std::sync::Arc::ptr_eq(a, b))
-            .count();
-        assert_eq!(
-            shared,
-            log.chunks.len() - 1,
-            "only the last chunk is copied"
-        );
-        assert_eq!((log.len(), copy.len()), (200, 201));
-        assert_eq!((log.bytes(), copy.bytes()), (2000, 2010));
-        let seqs: Vec<u64> = copy.iter().map(|op| op.seq).collect();
-        assert_eq!(seqs, (1..=201).collect::<Vec<_>>());
     }
 }

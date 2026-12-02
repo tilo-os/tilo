@@ -92,7 +92,7 @@ impl StatePeer {
                 cluster_id: self.core.workspace.clone(),
                 document_id: record.into(),
                 readers: None,
-                envelope: Box::new(write.clone()),
+                envelope: Box::new(write.into_owned()),
             })
             .collect()
     }

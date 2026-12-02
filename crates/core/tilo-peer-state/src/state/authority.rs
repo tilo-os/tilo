@@ -985,7 +985,7 @@ impl StatePeer {
                         .filter(|write| {
                             write.author == author && write.kind == collab_types::OpKind::Compaction
                         })
-                        .filter_map(|write| self.write_id(app, document_id, write))
+                        .filter_map(|write| self.write_id(app, document_id, &write))
                         .collect(),
                 };
                 (held != crate::removals::Held::default())

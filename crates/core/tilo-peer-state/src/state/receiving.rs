@@ -323,13 +323,14 @@ impl StatePeer {
             && !document
                 .checkpoint_writes
                 .iter()
-                .chain(document.sealed.iter())
+                .map(super::backend::Written::of)
+                .chain(document.sealed.written())
                 // A write of a sequence kept already is that write again, or a second write of
                 // its sequence: either way the checkpoint lacks nothing of it. A checkpoint takes
                 // the number of a write of its author it folds, and is never that write.
                 .any(|kept| {
                     kept.kind == collab_types::OpKind::Change
-                        && kept.author == op.author
+                        && kept.author == *op.author.as_bytes()
                         && kept.seq == op.seq
                 })
     }
@@ -351,7 +352,7 @@ impl StatePeer {
                     .sealed
                     .iter()
                     .filter(|write| write.kind != collab_types::OpKind::Compaction)
-                    .any(|write| wrapper.covers(write))
+                    .any(|write| wrapper.covers(&write))
             })
     }
 

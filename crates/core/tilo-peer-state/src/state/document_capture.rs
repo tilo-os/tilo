@@ -385,7 +385,7 @@ impl Opened {
         document.doc.committed_document().get_heads() == self.base
             && document.sealed.len() >= self.count
             && self.count.checked_sub(1).is_none_or(|last| {
-                document.sealed.iter().nth(last).map(|op| &op.signature) == self.last.as_ref()
+                document.sealed.written().nth(last).map(|op| op.signature) == self.last
             })
     }
 }
@@ -973,15 +973,17 @@ fn open_history<'a>(
     // write may carry, and the next read goes on from there.
     let in_turns = crate::opening::in_a_turn();
     let mut writes = std::mem::take(&mut opened.waiting);
+    let from = opened.count;
     let mut ops = document
         .sealed
-        .iter()
+        .iter_from(from)
         .enumerate()
-        .skip(opened.count)
+        .map(|(at, op)| (at.saturating_add(from), op))
         .peekable();
     // A write too large for one frame was written as segments, each a sealed write of its own:
     // it is read once all of them are held.
     while let Some((index, op)) = ops.next() {
+        let op: &SignedOp = &op;
         let plaintext = match open(op) {
             Ok(plaintext) => plaintext,
             // A write whose key has not reached this reader yet is read without, with every write

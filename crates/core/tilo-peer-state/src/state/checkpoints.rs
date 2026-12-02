@@ -670,7 +670,7 @@ impl PeerPublication<'_> {
             .sealed
             .iter()
             .take_while(|op| op.signature == head.signature || segment_of(op, &wrapper))
-            .cloned()
+            .map(std::borrow::Cow::into_owned)
             .collect();
         let mut transfers = collab_types::Transfers::default();
         let mut opened = None;

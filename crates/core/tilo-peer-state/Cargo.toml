@@ -101,8 +101,9 @@ tilo-actions = { path = "../actions", features = ["test-support"] }
 # The producers of invitation and proof layouts earlier builds wrote: the
 # restore tests replay a record as such a build left it.
 tilo-workspace-join = { path = "../workspace-join", features = ["test-support"] }
-# The sanctioned patch-log-free way to take changes into an AutoCommit (clippy.toml).
-tilo-automerge.workspace = true
+# The sanctioned patch-log-free way to take changes into an AutoCommit (clippy.toml), and the
+# heap counting the held-memory tests read.
+tilo-automerge = { workspace = true, features = ["heap-probe"] }
 # Thread CPU time measurement for the concurrent write benchmark.
 tilo-rt.workspace = true
 tempfile.workspace = true

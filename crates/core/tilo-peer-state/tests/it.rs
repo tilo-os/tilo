@@ -43,3 +43,9 @@ mod private_first_write;
 mod renewed_enrollment;
 #[path = "sealed_draft_cost.rs"]
 mod sealed_draft_cost;
+#[path = "sealed_held_memory.rs"]
+mod sealed_held_memory;
+
+// Bytes held are counted per thread for the held-memory tests.
+#[global_allocator]
+static HEAP: tilo_automerge::heap::ThreadCounting = tilo_automerge::heap::ThreadCounting;

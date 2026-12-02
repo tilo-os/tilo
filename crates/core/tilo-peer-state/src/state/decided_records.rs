@@ -158,20 +158,17 @@ impl StatePeer {
             .iter()
             .map(|(index, _)| *index)
             .collect();
-        let sealed: Vec<&SignedOp> = document.sealed.iter().collect();
+        let sealed: Vec<super::backend::Written> = document.sealed.written().collect();
         let mut verdicts = Vec::new();
         for (index, refusal) in decided.kept.verdicts() {
             let Some(write) = sealed.get(*index) else {
                 continue;
             };
-            let author = *write.author.as_bytes();
             let written_past = sealed.iter().enumerate().any(|(at, later)| {
-                *later.author.as_bytes() == author
-                    && later.seq > write.seq
-                    && !refused.contains(&at)
+                later.author == write.author && later.seq > write.seq && !refused.contains(&at)
             });
-            if !written_past {
-                verdicts.push(((*write).clone(), refusal.clone()));
+            if !written_past && let Some(write) = document.sealed.get(*index) {
+                verdicts.push((write.into_owned(), refusal.clone()));
             }
         }
         verdicts

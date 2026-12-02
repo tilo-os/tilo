@@ -131,23 +131,15 @@ impl<'peer> PeerPublication<'peer> {
     #[must_use]
     pub fn has_sealed_write(self, app: &str, record: &str, envelope: &SignedOp) -> bool {
         self.document((app, record))
-            .is_ok_and(|document| document.sealed.iter().any(|held| held == envelope))
+            .is_ok_and(|document| document.sealed.holds(envelope))
     }
 
     /// Once a document starts using its own group, keep it scoped through
     /// subsequent writes and compaction.
     #[must_use]
     pub fn has_document_keys(self, app: &str, document_id: &str) -> bool {
-        self.document((app, document_id)).is_ok_and(|document| {
-            document.sealed.iter().any(|op| {
-                op.encryption.is_some_and(|metadata| {
-                    matches!(
-                        metadata.scheme,
-                        collab_types::EncryptionScheme::DocumentContentKey { .. }
-                    )
-                })
-            })
-        })
+        self.document((app, document_id))
+            .is_ok_and(|document| document.sealed.holds_document_keys())
     }
 
     /// The epochs the sealed history this replica holds of `resource` of `app` was sealed under,
@@ -489,7 +481,7 @@ impl PeerPublicationMut<'_> {
                     .filter(|write| {
                         write.kind != OpKind::Compaction && !wrapper.covers(write) && !folded(write)
                     })
-                    .cloned(),
+                    .map(std::borrow::Cow::into_owned),
             )
             .collect::<Vec<_>>();
         let history = super::backend::SealedLog::of(history, |op| {
@@ -626,7 +618,7 @@ impl PeerPublicationMut<'_> {
                 return Err("the history holds nothing a compaction could be behind".into());
             }
             if history
-                .iter()
+                .written()
                 .any(|write| write.signature == compaction.signature)
             {
                 return Err("the history holds this compaction already".into());
@@ -634,7 +626,7 @@ impl PeerPublicationMut<'_> {
             history
                 .iter()
                 .filter(|write| write.kind == OpKind::Compaction || wrapper.covers(write))
-                .cloned()
+                .map(std::borrow::Cow::into_owned)
                 .collect()
         };
         if sealed_under_a_stale_epoch(&compaction, &replaced) {
@@ -745,9 +737,9 @@ pub(super) fn merge_sealed(
 /// `merge_sealed` of `writes`, writes of `document`'s sealed history in its order, unsaved, with
 /// `settled` saying whether every device with the record's keys checked a checkpoint, which is
 /// then read as itself when the writes it stands in for are not here.
-pub(super) fn merge_sealed_reading<'w>(
+pub(super) fn merge_sealed_reading(
     document: &super::Document,
-    writes: impl IntoIterator<Item = &'w SignedOp>,
+    writes: impl IntoIterator<Item = impl std::borrow::Borrow<SignedOp>>,
     open: &mut dyn FnMut(&SignedOp) -> Result<Vec<u8>, String>,
     check: &mut CheckOpened<'_>,
     settled: &dyn Fn(&SignedOp) -> bool,
@@ -759,6 +751,7 @@ pub(super) fn merge_sealed_reading<'w>(
     let mut record = (*document.doc).clone();
     let mut waiting = Vec::new();
     for (index, write) in writes.into_iter().enumerate() {
+        let write: &SignedOp = std::borrow::Borrow::borrow(&write);
         let Some(mutation) = transfers.take(*write.author.as_bytes(), &open(write)?)? else {
             continue;
         };
@@ -1120,7 +1113,7 @@ impl RefusedChanges {
             DESKTOP_DOCUMENT,
         );
         let is_desktop = document.channel.artifacts.contains_key(&desktop)
-            || document.sealed.iter().any(|op| op.artifact == desktop);
+            || document.sealed.written().any(|op| op.artifact == desktop);
         let rule: Option<ContentRule> = is_desktop.then_some(|doc, change| {
             tilo_desktop_model::shared_resource::guard::change_renames_claimed(doc, change)
                 .map_err(|refusal| refusal.to_string())
@@ -1543,7 +1536,7 @@ type Unchanged = Box<(OpenedDocument, Option<MergedDocument>)>;
 /// what the last read made, as the opening (`Err`).
 fn continued(
     document: &super::Document,
-    sealed: &[&SignedOp],
+    sealed: &super::backend::SealedLog,
     base: &[automerge::ChangeHash],
     prior: Option<MergedDocument>,
 ) -> Result<(usize, AutoCommit), Unchanged> {
@@ -1616,16 +1609,16 @@ pub(super) fn open_sealed_after(
     settled: &dyn Fn(&SignedOp) -> bool,
     waits: &WaitsForAction<'_>,
 ) -> Result<(OpenedDocument, Option<MergedDocument>), OpenSealedError> {
-    let sealed: Vec<&SignedOp> = document.sealed.iter().collect();
+    let sealed = &document.sealed;
     let base = document.doc.committed_document().get_heads();
-    let (from, mut merged) = match continued(document, &sealed, &base, prior) {
+    let (from, mut merged) = match continued(document, sealed, &base, prior) {
         Ok(continued) => continued,
         Err(unchanged) => return Ok(*unchanged),
     };
     let signed: Vec<super::unsent_bases::Signed> = sealed
-        .iter()
+        .written()
         .map(|op| super::unsent_bases::Signed {
-            author: *op.author.as_bytes(),
+            author: op.author,
             seq: op.seq,
         })
         .collect();
@@ -1645,7 +1638,12 @@ pub(super) fn open_sealed_after(
     // From a write whose action is not whole here on, the record reads without its writes, as a
     // read in turns does ([`super::document_capture`]).
     let mut waiting: Option<String> = None;
-    for (index, write) in sealed.iter().enumerate().skip(from) {
+    for (index, write) in sealed
+        .iter_from(from)
+        .enumerate()
+        .map(|(at, write)| (at.saturating_add(from), write))
+    {
+        let write: &SignedOp = &write;
         let opened = open(write).and_then(|plain| {
             if waiting.is_none() {
                 waiting = waits(write, &plain)?;
@@ -1720,9 +1718,9 @@ pub(super) fn open_sealed_after(
     });
     let next = (unmerged.is_empty() && transfers.is_empty()).then(|| MergedDocument {
         base,
-        first: sealed.first().map(|write| Mark::of(write)),
+        first: sealed.first().map(Mark::of),
         through: sealed.len(),
-        last: sealed.last().map(|write| Mark::of(write)),
+        last: sealed.last().map(Mark::of),
         saved: saved.clone(),
         merged: Some(merged),
     });
@@ -1731,9 +1729,9 @@ pub(super) fn open_sealed_after(
         unmerged: beside
             .into_iter()
             .chain(unmerged.into_iter().filter_map(|(index, reason)| {
-                let write = sealed.get(index)?;
+                let write = signed.get(index)?;
                 Some(UnmergedWrite {
-                    author: *write.author.as_bytes(),
+                    author: write.author,
                     seq: write.seq,
                     reason,
                 })
@@ -1815,15 +1813,19 @@ impl MergedDocument {
     /// Whether the document with base heads `base` and history `sealed` is this one with only
     /// writes added after it: a compaction replaces the history's start, and a new base is
     /// another state of it.
-    fn continued_by(&self, base: &[automerge::ChangeHash], sealed: &[&SignedOp]) -> bool {
+    fn continued_by(
+        &self,
+        base: &[automerge::ChangeHash],
+        sealed: &super::backend::SealedLog,
+    ) -> bool {
         if self.base != base || sealed.len() < self.through {
             return false;
         }
         let Some(last) = self.through.checked_sub(1) else {
             return true;
         };
-        sealed.first().map(|write| Mark::of(write)) == self.first
-            && sealed.get(last).map(|write| Mark::of(write)) == self.last
+        sealed.first().map(Mark::of) == self.first
+            && sealed.written().nth(last).map(Mark::written) == self.last
     }
 }
 
@@ -1835,6 +1837,10 @@ struct Mark([u8; 32], u64, collab_types::crypto::Signature);
 impl Mark {
     fn of(write: &SignedOp) -> Self {
         Self(*write.author.as_bytes(), write.seq, write.signature)
+    }
+
+    fn written(write: super::backend::Written) -> Self {
+        Self(write.author, write.seq, write.signature)
     }
 }
 
@@ -1977,6 +1983,7 @@ impl PeerPublication<'_> {
                 .sealed
                 .iter()
                 .filter_map(|write| {
+                    let write: &SignedOp = &write;
                     let mutation = open(write)
                         .and_then(|plain| transfers.take(*write.author.as_bytes(), &plain))
                         .transpose()?;
@@ -2232,26 +2239,37 @@ impl StatePeer {
             if prior.is_some_and(|prior| super::backend::StoredDocument::ptr_eq(prior, document)) {
                 continue;
             }
-            let published: Vec<&SignedOp> = prior
+            // A write is told apart by what it is signed as, read without decoding the history.
+            let own = |written: &super::backend::Written| written.author == *author.as_bytes();
+            let published: std::collections::HashSet<collab_types::crypto::Signature> = prior
                 .map(|prior| {
                     prior
                         .sealed
-                        .iter()
-                        .filter(|op| op.author == author)
+                        .written()
+                        .filter(own)
+                        .map(|written| written.signature)
                         .collect()
                 })
                 .unwrap_or_default();
-            for op in document.sealed.iter().filter(|op| op.author == author) {
-                if !published.contains(&op) {
-                    messages.push(NeighbourMsg::AppDocument {
-                        peer: peer_handle(author.as_bytes()),
-                        app_id: route.app.clone(),
-                        cluster_id: self.core.workspace.clone(),
-                        document_id: route.record.clone(),
-                        envelope: Box::new(op.clone()),
-                        readers: None,
-                    });
-                }
+            let new: Vec<usize> = document
+                .sealed
+                .written()
+                .enumerate()
+                .filter(|(_, written)| own(written) && !published.contains(&written.signature))
+                .map(|(at, _)| at)
+                .collect();
+            for at in new {
+                let Some(op) = document.sealed.get(at) else {
+                    continue;
+                };
+                messages.push(NeighbourMsg::AppDocument {
+                    peer: peer_handle(author.as_bytes()),
+                    app_id: route.app.clone(),
+                    cluster_id: self.core.workspace.clone(),
+                    document_id: route.record.clone(),
+                    envelope: Box::new(op.into_owned()),
+                    readers: None,
+                });
             }
         }
         messages
