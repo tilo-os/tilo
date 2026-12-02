@@ -2474,6 +2474,46 @@ mod settled_read_tests {
             "a read of settled content waited for a blocking-pool slot"
         );
     }
+
+    /// The window's barrier syncs what was written while the daemon's blocking pool is full, as
+    /// the pushes of a copy fill it: a barrier queued there left the store's log to grow until a
+    /// close wrote it into the database itself, stalling the copy.
+    #[test]
+    fn the_window_syncs_writes_while_the_blocking_pool_is_full() {
+        let rt = runtime();
+        let handle = rt.handle().clone();
+        let dir = tempfile::tempdir().unwrap();
+        let (fs, store) = service(dir.path(), &handle, None);
+        let (took_tx, took_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        for _ in 0..32 {
+            let took_tx = took_tx.clone();
+            let release_rx = Arc::clone(&release_rx);
+            handle.spawn_blocking(move || {
+                let _ = took_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+            });
+        }
+        for _ in 0..32 {
+            took_rx
+                .recv_timeout(tilo_test_env::hang_bound())
+                .expect("a blocking thread");
+        }
+        let synced = store.write_syncs();
+        let _entered = handle.enter();
+        settled(&fs, "written.txt", &pseudo(4096, 3));
+        let until = std::time::Instant::now() + tilo_test_env::hang_bound();
+        while store.write_syncs() == synced && std::time::Instant::now() < until {
+            std::thread::sleep(SYNC_WINDOW / 4);
+        }
+        let barriers = store.write_syncs().saturating_sub(synced);
+        drop(release_tx);
+        assert!(
+            barriers > 0,
+            "no barrier synced the write while the blocking pool was full"
+        );
+    }
 }
 
 mod shipped_access_tests {

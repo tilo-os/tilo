@@ -1581,6 +1581,7 @@ impl QuickFS {
     /// The window ends with the mount. Must be called on a tokio runtime.
     pub fn sync_on_window(&self, content: Arc<crate::ContentStore>, names: Option<DurabilityHook>) {
         content.set_sync_writes(false);
+        let unwindowed = Arc::clone(&content);
         let barrier: DurabilityHook = Arc::new(move || {
             content.sync_pending()?;
             if let Some(names) = &names {
@@ -1590,20 +1591,28 @@ impl QuickFS {
         });
         let window = Arc::downgrade(&barrier);
         self.set_durability_hook(barrier);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(SYNC_WINDOW).await;
-                let Some(barrier) = window.upgrade() else {
-                    break;
-                };
-                let error = match tokio::task::spawn_blocking(move || barrier()).await {
-                    Ok(Ok(())) => continue,
-                    Ok(Err(error)) => error.to_string(),
-                    Err(error) => error.to_string(),
-                };
-                eprintln!("the workspace's writes could not be synced: {error}");
-            }
-        });
+        // The barrier has a thread of its own: in the runtime's blocking pool it queued behind
+        // whatever filled the pool (the pushes a copy starts read there), and the area's log
+        // grew until a close wrote it into the database itself.
+        let runtime = tokio::runtime::Handle::current();
+        let spawned = std::thread::Builder::new()
+            .name("tilo-fs-window".into())
+            .spawn(move || {
+                let _entered = runtime.enter();
+                loop {
+                    std::thread::sleep(SYNC_WINDOW);
+                    let Some(barrier) = window.upgrade() else {
+                        break;
+                    };
+                    if let Err(error) = barrier() {
+                        eprintln!("the workspace's writes could not be synced: {error}");
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            eprintln!("the workspace's writes have no window ({error}): each waits for the disk");
+            unwindowed.set_sync_writes(true);
+        }
     }
 
     /// `release` of kernel handle `fh`: commit a writable handle's bytes if `flush` did

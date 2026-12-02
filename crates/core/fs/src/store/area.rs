@@ -691,8 +691,16 @@ impl FileArea {
         if sync {
             self.sync_log()?;
         }
-        if (sync && due) || behind {
-            self.checkpoint()?;
+        // A checkpoint already under way takes this log's commits soon after; waiting for it
+        // would hold a close for the database's whole write.
+        if ((sync && due) || behind)
+            && let Some(one) = match self.checkpoints.try_lock() {
+                Ok(one) => Some(one),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            }
+        {
+            self.checkpoint_holding(one, None)?;
         }
         Ok(removed)
     }
@@ -724,7 +732,17 @@ impl FileArea {
     /// The database could not be written. The layer stays, and the log that holds it: the next
     /// checkpoint writes it again.
     fn checkpoint(&self) -> io::Result<()> {
-        let _one = self.checkpoints.lock_recover();
+        self.checkpoint_holding(self.checkpoints.lock_recover(), None)
+    }
+
+    /// [`Self::checkpoint`] with its lock (`_one`) taken. A barrier hands over the commit lock
+    /// it holds as `commit`: it is let go once the log is set aside, so the database's write,
+    /// which takes only what the log already holds, never holds up a commit.
+    fn checkpoint_holding(
+        &self,
+        _one: MutexGuard<'_, ()>,
+        commit: Option<MutexGuard<'_, ()>>,
+    ) -> io::Result<()> {
         let _checkpoints = tracing::trace_span!("area.checkpoint").entered();
         let left = self.overlay.read_recover().checkpointing.clone();
         let layer = if let Some(layer) = left {
@@ -746,6 +764,7 @@ impl FileArea {
             drop(log);
             layer
         };
+        drop(commit);
         if !layer.is_empty() {
             let mut txn = self.database()?.begin_write().map_err(db_error)?;
             txn.set_durability(redb::Durability::Immediate)
@@ -772,7 +791,7 @@ impl FileArea {
     pub fn sync_db(&self) -> io::Result<()> {
         let _syncs = tracing::trace_span!("area.sync_db").entered();
         let dead = self.take_dead_packs();
-        if let Err(error) = self.sync_index() {
+        if let Err(error) = self.sync_index(None) {
             self.lock().dead_packs.extend(dead);
             return Err(error);
         }
@@ -780,21 +799,23 @@ impl FileArea {
         self.compact_packs().map(drop)
     }
 
-    /// Makes every commit so far durable: [`Self::sync_db`] without what it does to packs.
-    fn sync_index(&self) -> io::Result<()> {
+    /// Makes every commit so far durable: [`Self::sync_db`] without what it does to packs. A
+    /// barrier holding the commit lock hands it over as `commit`, let go once nothing more can
+    /// join what this makes durable ([`Self::checkpoint_holding`]).
+    fn sync_index(&self, commit: Option<MutexGuard<'_, ()>>) -> io::Result<()> {
         self.sync_log()?;
         let due = self
             .log
             .lock_recover()
             .as_ref()
             .is_some_and(|log| log.due(1));
-        if due {
-            return self.checkpoint();
+        // A checkpoint under way is waited for: the commits it took are durable once the
+        // database holds them.
+        let one = self.checkpoints.lock_recover();
+        if due || self.overlay.read_recover().checkpointing.is_some() {
+            return self.checkpoint_holding(one, commit);
         }
-        drop(self.checkpoints.lock_recover());
-        if self.overlay.read_recover().checkpointing.is_some() {
-            return self.checkpoint();
-        }
+        drop(one);
         Ok(())
     }
 
@@ -2052,13 +2073,14 @@ impl FileArea {
             self.written.lock_recover().extend(unsynced);
             return Err(error);
         }
-        // The bytes are on the disk before any record naming them is made durable.
+        // The bytes are on the disk before any record naming them is made durable. The commit
+        // lock goes once the log that names them is synced and set aside: writing that into the
+        // database adds nothing a later commit could slip into.
         let dead = self.take_dead_packs();
-        if let Err(error) = self.sync_index() {
+        if let Err(error) = self.sync_index(Some(commit)) {
             self.lock().dead_packs.extend(dead);
             return Err(error);
         }
-        drop(commit);
         self.remove_dead_packs(dead);
         self.compact_packs()?;
         Ok(true)
