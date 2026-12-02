@@ -63,34 +63,24 @@ fn shown_for_a_person(kind: &str, value: &str) -> String {
     )
 }
 
-/// A byte count as the person reads a size (`999 B`, `38.4 MB`, or `1,024 MiB` for a limit):
-/// routes through the toolkit's one size formatter (`tilo_ui_base::format`), on the region
-/// formats and language this process reads by, as [`shown_for_a_person`] does for dates.
-fn size_for_a_person(bytes: u64, binary: bool) -> String {
-    if binary {
-        tilo_ui_base::format::mebibytes(bytes)
-    } else {
-        tilo_ui_base::format::size(bytes)
-    }
+/// A byte count as the person reads a size (`999 B`, `38.4 MB`, or the binary `1.2 GiB`), in the
+/// units chosen: routes through the toolkit's one size formatter (`tilo_ui_base::format`), on
+/// the region formats and language this process reads by, as [`shown_for_a_person`] does for
+/// dates.
+fn size_for_a_person(bytes: u64, units: u8) -> String {
+    tilo_ui_base::format::sized(bytes, tilo_formats::Units::from_code(i64::from(units)))
 }
 
-/// Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`): routes through
-/// the toolkit's one size formatter and words (`tilo_ui_base::format::size_of`), on the region
-/// formats and language this process reads by, as [`size_for_a_person`] does for one size.
-fn size_of_for_a_person(part: u64, whole: u64) -> String {
-    tilo_ui_base::format::size_of(part, whole)
-}
-
-/// A byte count of memory as the person reads it (`1.2 GiB`): routes through the toolkit's one
-/// IEC formatter (`tilo_ui_base::format::memory`), on the language this process reads by.
-fn memory_for_a_person(bytes: u64) -> String {
-    tilo_ui_base::format::memory(bytes)
-}
-
-/// Two memory sizes of one thing as the person reads them (`1.2 GiB of 16 GiB`): routes through
-/// the toolkit's one formatter and words (`tilo_ui_base::format::memory_of`).
-fn memory_of_for_a_person(part: u64, whole: u64) -> String {
-    tilo_ui_base::format::memory_of(part, whole)
+/// Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, `1.2 GiB von
+/// 16 GiB`): routes through the toolkit's one size formatter and words
+/// (`tilo_ui_base::format::sized_of`), on the region formats and language this process reads by,
+/// as [`size_for_a_person`] does for one size.
+fn size_of_for_a_person(part: u64, whole: u64, units: u8) -> String {
+    tilo_ui_base::format::sized_of(
+        part,
+        whole,
+        tilo_formats::Units::from_code(i64::from(units)),
+    )
 }
 
 /// How a day or a time of day named in a sentence a person reads (`"{d}"`) reads: routes through
@@ -423,8 +413,6 @@ impl Task {
         session.set_sentence_by(sentence_for_a_person);
         session.set_size_by(size_for_a_person);
         session.set_size_of_by(size_of_for_a_person);
-        session.set_memory_by(memory_for_a_person);
-        session.set_memory_of_by(memory_of_for_a_person);
         // An app whose payload did not read is reported as one whose package does not load: a
         // program naming it reads that it can't be reached, and the task runs every other app.
         for gone in &apps.unreachable {

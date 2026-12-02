@@ -155,15 +155,15 @@ impl Core {
         self.ret_h(Value::Text(format!("{open}{text}{close}")))
     }
 
-    /// A byte count as the person reads a size (`Imp::SizeText`), in SI units or, for a `binary`
-    /// count, IEC memory units: the toolkit's one size formatter, on the person's formats and
-    /// language. A view reads it, so it runs again when the person picks another number style or
-    /// language.
+    /// A byte count as the person reads a size (`Imp::SizeText`), in the units the caller chose
+    /// (decimal, binary or mebibytes): the toolkit's one size formatter, on the person's formats
+    /// and language. A view reads it, so it runs again when the person picks another number
+    /// style or language.
     pub(crate) fn size_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         self.read_person();
         let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
-        let binary = a.h(1)? != 0;
-        self.ret_text(self.size_text(bytes, binary))
+        let units = units(a.long(1)?);
+        self.ret_text(self.size_text(bytes, units))
     }
 
     /// Two byte counts of one thing as the person reads them (`Imp::SizeOf`): what has been done
@@ -173,25 +173,8 @@ impl Core {
         self.read_person();
         let part = u64::try_from(a.long(0)?).unwrap_or(0);
         let whole = u64::try_from(a.long(1)?).unwrap_or(0);
-        self.ret_text(self.size_of_text(part, whole))
-    }
-
-    /// A byte count of memory as the person reads it (`Imp::MemoryText`), in the IEC units memory
-    /// is measured in: the toolkit's one formatter, on the person's formats and language. A view
-    /// reads it, so it runs again when the person picks another number style or language.
-    pub(crate) fn memory_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
-        self.read_person();
-        let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
-        self.ret_text(self.memory_text(bytes))
-    }
-
-    /// Two memory sizes of one thing as the person reads them (`Imp::MemoryOfText`): what is in
-    /// use of what there is, through the toolkit's one formatter and the reader's words.
-    pub(crate) fn memory_of_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
-        self.read_person();
-        let part = u64::try_from(a.long(0)?).unwrap_or(0);
-        let whole = u64::try_from(a.long(1)?).unwrap_or(0);
-        self.ret_text(self.memory_of_text(part, whole))
+        let units = units(a.long(2)?);
+        self.ret_text(self.size_of_text(part, whole, units))
     }
 
     fn ago_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
@@ -872,4 +855,10 @@ fn compare_keys(a: &Value, b: &Value) -> Result<std::cmp::Ordering, String> {
 /// none before it has ([`Core::coll_counted`]).
 fn option_int(count: Option<usize>) -> Value {
     count.map_or_else(Value::none, |n| Value::some(Value::Int(len_to_i64(n))))
+}
+
+/// A size's units as the import carries them: `0` decimal, `1` binary, `2` mebibytes, anything
+/// else decimal.
+fn units(code: i64) -> u8 {
+    u8::try_from(code).unwrap_or(0)
 }

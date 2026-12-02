@@ -393,7 +393,7 @@ d-epn7dy5e = Agent models pane
     .w-set-up-the-accelerator-this-computer = Den Beschleuniger einrichten, den dieser Rechner braucht
     .w-preparing-the-accelerator-this-computer-needs = Der Beschleuniger, den dieser Rechner braucht, wird vorbereitet.
     .w-the-accelerator-is-ready-after-this = Der Beschleuniger ist nach einem Neustart dieses Rechners bereit.
-    .w-to-download = { $memory } zum Herunterladen
+    .w-to-download = { $size } zum Herunterladen
     .w-install = Installieren
     .w-at-its-licence-page = { $license }, auf seiner Lizenzseite
     .w-the-model-s-licence = Die Lizenz des Modells
@@ -424,7 +424,7 @@ d-jzowamau = Worte zur lokalen Eignung
     .w-too-large-for-this-computer = Zu groß für diesen Rechner
 
 d-ytalmtyb = Worte zum lokalen Fortschritt
-    .w-downloading = { $memory_of } werden heruntergeladen
+    .w-downloading = { $size_of } werden heruntergeladen
     .w-installing = Wird installiert
     .w-running = Läuft
     .w-running-at = Läuft unter { $endpoint }

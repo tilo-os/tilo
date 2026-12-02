@@ -115,16 +115,16 @@ impl Checker<'_> {
                     if name.name == "ago" {
                         return self.builtin_ago(args, span);
                     }
-                    // `std.size_text(bytes, binary)`: a byte count as the person reads a size,
-                    // through the toolkit's one formatter; `binary` reads it in mebibytes rather
-                    // than the SI units disks are sold by. It is the standard library's own: an
-                    // app calls `std.size` or `std.mib`.
+                    // `std.size_text(bytes, units)`: a byte count as the person reads a size,
+                    // through the toolkit's one formatter, in the units chosen (SI decimal, IEC
+                    // binary or mebibytes). It is the standard library's own: an app calls
+                    // `std.size`, `std.mib` or `std.size_of`.
                     if name.name == "size_text" {
                         if self.env.app != crate::stdlib::APP {
                             self.err(
                                 "E022",
                                 span,
-                                "`std.size_text` is the standard library's own: call `std.size` or `std.mib`",
+                                "`std.size_text` is the standard library's own: call `std.size`, `std.mib` or `std.size_of`",
                             );
                             for a in args {
                                 let _ = self.expr(&a.value, None);
@@ -133,9 +133,10 @@ impl Checker<'_> {
                         }
                         return self.builtin_size_text(args, span);
                     }
-                    // `std.size_of_text(part, whole)`: two byte counts of one thing as the person
-                    // reads them (`2.2 MB of 3.6 MB`), joined in their language's words. It is
-                    // the standard library's own: an app calls `std.size_of`.
+                    // `std.size_of_text(part, whole, units)`: two byte counts of one thing as
+                    // the person reads them (`2.2 MB of 3.6 MB`), joined in their language's
+                    // words, in the units chosen. It is the standard library's own: an app calls
+                    // `std.size_of`.
                     if name.name == "size_of_text" {
                         if self.env.app != crate::stdlib::APP {
                             self.err(
@@ -149,40 +150,6 @@ impl Checker<'_> {
                             return Ex::error();
                         }
                         return self.builtin_size_of_text(args, span);
-                    }
-                    // `std.memory_text(bytes)`: a byte count of memory as the person reads it,
-                    // in the IEC units memory is measured in. It is the standard library's own:
-                    // an app calls `std.memory`.
-                    if name.name == "memory_text" {
-                        if self.env.app != crate::stdlib::APP {
-                            self.err(
-                                "E022",
-                                span,
-                                "`std.memory_text` is the standard library's own: call `std.memory`",
-                            );
-                            for a in args {
-                                let _ = self.expr(&a.value, None);
-                            }
-                            return Ex::error();
-                        }
-                        return self.builtin_memory_text(args, span);
-                    }
-                    // `std.memory_of_text(part, whole)`: two memory sizes of one thing as the
-                    // person reads them, joined in their language's words. It is the standard
-                    // library's own: an app calls `std.memory_of`.
-                    if name.name == "memory_of_text" {
-                        if self.env.app != crate::stdlib::APP {
-                            self.err(
-                                "E022",
-                                span,
-                                "`std.memory_of_text` is the standard library's own: call `std.memory_of`",
-                            );
-                            for a in args {
-                                let _ = self.expr(&a.value, None);
-                            }
-                            return Ex::error();
-                        }
-                        return self.builtin_memory_of_text(args, span);
                     }
                     // `std.quote(text)`: the words set in the quotation marks the reader's
                     // language sets them in (`“text”`, `„text“`), as a panel quoting what
@@ -3320,17 +3287,18 @@ impl Checker<'_> {
         Ex::host(Imp::RelativeAgo, vec![seconds], Ty::Text)
     }
 
-    /// `std.size_text(bytes, binary)`: a byte count as the person reads a size (`999 B`,
-    /// `38.4 MB`, or in mebibytes `1,024 MiB`), through the toolkit's one formatter. `binary`
-    /// reads it in mebibytes rather than the SI units disks are sold by. The standard library's
-    /// own: an app calls `std.size` or `std.mib`. No effect: a view that shows it runs again when
-    /// the person picks another number style or language.
+    /// `std.size_text(bytes, units)`: a byte count as the person reads a size (`999 B`,
+    /// `38.4 MB`, or the IEC `1.2 GiB`), through the toolkit's one formatter. `units` is the
+    /// choice: 0 the SI units disks are sold by, 1 the binary units memory is kept in, 2
+    /// mebibytes never rescaled. The standard library's own: an app calls `std.size`, `std.mib`
+    /// or `std.size_of`. No effect: a view that shows it runs again when the person picks
+    /// another number style or language.
     fn builtin_size_text(&mut self, args: &[ast::Arg], span: Span) -> Ex {
         if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
             self.err(
                 "E022",
                 span,
-                "`std.size_text` takes a byte count and whether it is memory: `std.size_text(bytes, binary)`",
+                "`std.size_text` takes a byte count and its units: `std.size_text(bytes, units)`",
             );
             for a in args {
                 let _ = self.expr(&a.value, None);
@@ -3338,20 +3306,21 @@ impl Checker<'_> {
             return Ex::error();
         }
         let bytes = self.expr_as(&args[0].value, &Ty::Int);
-        let binary = self.expr_as(&args[1].value, &Ty::Bool);
-        Ex::host(Imp::SizeText, vec![bytes, binary], Ty::Text)
+        let units = self.expr_as(&args[1].value, &Ty::Int);
+        Ex::host(Imp::SizeText, vec![bytes, units], Ty::Text)
     }
 
-    /// `std.size_of_text(part, whole)`: two byte counts of one thing as the person reads them
-    /// (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`), through the toolkit's one size formatter and
-    /// the reader's words. The standard library's own: an app calls `std.size_of`. No effect: a
-    /// view that shows it runs again when the person picks another number style or language.
+    /// `std.size_of_text(part, whole, units)`: two byte counts of one thing as the person reads
+    /// them (`2.2 MB of 3.6 MB`, `1.2 GiB of 16 GiB`), through the toolkit's one formatter and
+    /// the reader's words, in the units chosen. The standard library's own: an app calls
+    /// `std.size_of`. No effect: a view that shows it runs again when the person picks another
+    /// number style or language.
     fn builtin_size_of_text(&mut self, args: &[ast::Arg], span: Span) -> Ex {
-        if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
+        if args.len() != 3 || args.iter().any(|a| a.name.is_some()) {
             self.err(
                 "E022",
                 span,
-                "`std.size_of_text` takes two byte counts: `std.size_of_text(part, whole)`",
+                "`std.size_of_text` takes two byte counts and their units: `std.size_of_text(part, whole, units)`",
             );
             for a in args {
                 let _ = self.expr(&a.value, None);
@@ -3360,48 +3329,8 @@ impl Checker<'_> {
         }
         let part = self.expr_as(&args[0].value, &Ty::Int);
         let whole = self.expr_as(&args[1].value, &Ty::Int);
-        Ex::host(Imp::SizeOf, vec![part, whole], Ty::Text)
-    }
-
-    /// `std.memory_text(bytes)`: a byte count of memory as the person reads it (`1.2 GiB`,
-    /// `512 MiB`), in the IEC units memory is measured in. The standard library's own: an app
-    /// calls `std.memory`. No effect: a view that shows it runs again when the person picks
-    /// another number style or language.
-    fn builtin_memory_text(&mut self, args: &[ast::Arg], span: Span) -> Ex {
-        if args.len() != 1 || args.iter().any(|a| a.name.is_some()) {
-            self.err(
-                "E022",
-                span,
-                "`std.memory_text` takes a byte count: `std.memory_text(bytes)`",
-            );
-            for a in args {
-                let _ = self.expr(&a.value, None);
-            }
-            return Ex::error();
-        }
-        let bytes = self.expr_as(&args[0].value, &Ty::Int);
-        Ex::host(Imp::MemoryText, vec![bytes], Ty::Text)
-    }
-
-    /// `std.memory_of_text(part, whole)`: two memory sizes of one thing as the person reads them
-    /// (`1.2 GiB of 16 GiB`), joined in their language's words. The standard library's own: an
-    /// app calls `std.memory_of`. No effect: a view that shows it runs again when the person
-    /// picks another number style or language.
-    fn builtin_memory_of_text(&mut self, args: &[ast::Arg], span: Span) -> Ex {
-        if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
-            self.err(
-                "E022",
-                span,
-                "`std.memory_of_text` takes two byte counts: `std.memory_of_text(part, whole)`",
-            );
-            for a in args {
-                let _ = self.expr(&a.value, None);
-            }
-            return Ex::error();
-        }
-        let part = self.expr_as(&args[0].value, &Ty::Int);
-        let whole = self.expr_as(&args[1].value, &Ty::Int);
-        Ex::host(Imp::MemoryOfText, vec![part, whole], Ty::Text)
+        let units = self.expr_as(&args[2].value, &Ty::Int);
+        Ex::host(Imp::SizeOf, vec![part, whole, units], Ty::Text)
     }
 
     /// A method that stands on a type instead of a value: `Date.parse` and `Time.parse` (the day or

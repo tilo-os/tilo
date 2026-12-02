@@ -212,30 +212,19 @@ impl Installed {
         app.host.set_words(Toolkit);
         // The host's sizes read in German too: a host that runs no window keeps no person's
         // formats, so the test hands it the same formatter a task host sets.
-        app.host.runtime().set_size_by(|bytes, binary| {
-            let formats = tilo_formats::RegionFormats::default();
-            if binary {
-                tilo_formats::mebibytes(bytes, formats, "de-DE")
-            } else {
-                tilo_formats::size(bytes, formats, "de-DE")
-            }
-        });
-        app.host.runtime().set_size_of_by(|part, whole| {
-            tilo_formats::size_of(
-                part,
-                whole,
+        app.host.runtime().set_size_by(|bytes, units| {
+            tilo_formats::sized(
+                bytes,
+                tilo_formats::Units::from_code(i64::from(units)),
                 tilo_formats::RegionFormats::default(),
                 "de-DE",
-                tilo_ui_base::format::words(),
             )
         });
-        app.host.runtime().set_memory_by(|bytes| {
-            tilo_formats::memory(bytes, tilo_formats::RegionFormats::default(), "de-DE")
-        });
-        app.host.runtime().set_memory_of_by(|part, whole| {
-            tilo_formats::memory_of(
+        app.host.runtime().set_size_of_by(|part, whole, units| {
+            tilo_formats::sized_of(
                 part,
                 whole,
+                tilo_formats::Units::from_code(i64::from(units)),
                 tilo_formats::RegionFormats::default(),
                 "de-DE",
                 tilo_ui_base::format::words(),

@@ -14,9 +14,9 @@ default view backup_view for Backup
 /// person is the sizes: the mark, the words and the language are the sizes', not the page's.
 view backup_view(b: Backup) {
     stack {
-        ui.Text("{std.size(b.sent)} / {std.size(b.total)}", role: .body)
-        ui.Text("{std.size_of(b.sent, b.total)}", role: .body)
-        ui.Text("{std.memory(b.sent)}", role: .body)
-        ui.Text("{std.memory_of(b.sent, b.total)}", role: .body)
+        ui.Text("{std.size(b.sent, false)} / {std.size(b.total, false)}", role: .body)
+        ui.Text("{std.size_of(b.sent, b.total, false)}", role: .body)
+        ui.Text("{std.size(b.sent, true)}", role: .body)
+        ui.Text("{std.size_of(b.sent, b.total, true)}", role: .body)
     }
 }

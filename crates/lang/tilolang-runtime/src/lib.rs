@@ -104,8 +104,7 @@ pub use blob::{BlobHost, FileRequest, FileValue, SaveRequest};
 pub use canvas::CanvasHost;
 pub use catalogue::{Signature, SignatureKind, catalogue};
 pub use core::{
-    Delivery, ModelHost, NameHost, OutsideSink, ShownHost, source_memory, source_memory_of,
-    source_size, source_size_of,
+    Delivery, ModelHost, NameHost, OutsideSink, ShownHost, source_size, source_size_of,
 };
 pub use cost::{Costs, Reads, Unit, UnitCost, UnitKind, assert_costs};
 pub use engine::{

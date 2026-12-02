@@ -402,7 +402,7 @@ view results_column(st: SpeedTest, run: Option<Run>, phase: Text) {
                 }
                 if let r = run {
                     if r.bytes > 0 {
-                        ui.Property("Data used", std.size(r.bytes))
+                        ui.Property("Data used", std.size(r.bytes, false))
                     }
                 }
             }

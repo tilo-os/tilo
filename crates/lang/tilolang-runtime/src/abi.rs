@@ -533,17 +533,13 @@ imports! {
     (Quoted, "quoted", "i", "i"),
     // The agent a member is: its own id, or empty for anyone who is not one.
     (ActorAgent, "actor_agent", "i", "i"),
-    // A byte count as the person reads a size, through the toolkit's one formatter (`1,024 MiB`
-    // when `binary`): the standard library's own, which `std.size` and `std.mib` call.
-    (SizeText, "size_text", "li", "i"),
+    // A byte count as the person reads a size, through the toolkit's one formatter, in the units
+    // chosen (`li`: the count, then 0 decimal, 1 binary or 2 mebibytes): the standard library's
+    // own, which `std.size`, `std.mib` and `std.size_of` call.
+    (SizeText, "size_text", "ll", "i"),
     // Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, joined in their
     // language's words): the standard library's own, which `std.size_of` calls.
-    (SizeOf, "size_of", "ll", "i"),
-    // A byte count of memory in the IEC units memory is measured in (`1.2 GiB`, `512 MiB`), and
-    // two of them joined in the person's words: the standard library's own, which `std.memory`
-    // and `std.memory_of` call.
-    (MemoryText, "memory_text", "l", "i"),
-    (MemoryOfText, "memory_of_text", "ll", "i"),
+    (SizeOf, "size_of", "lll", "i"),
 }
 
 /// The import with this table index.

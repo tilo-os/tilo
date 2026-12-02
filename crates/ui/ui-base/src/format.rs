@@ -124,13 +124,25 @@ impl Formats {
         tilo_formats::size(n, self.region, &crate::i18n::I18nManager::window_locale())
     }
 
-    /// Two sizes of one thing: what has been done of what is to do (`2.2 MB of 3.6 MB`,
-    /// `2,2 MB von 3,6 MB`).
+    /// A byte count in the units chosen, the one formatter behind every size.
     #[must_use]
-    pub fn size_of(&self, part: u64, whole: u64) -> String {
-        tilo_formats::size_of(
+    pub fn sized(&self, n: u64, units: tilo_formats::Units) -> String {
+        tilo_formats::sized(
+            n,
+            units,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+        )
+    }
+
+    /// Two sizes of one thing: what has been done of what is to do (`2.2 MB of 3.6 MB`,
+    /// `1,2 GiB von 16 GiB`).
+    #[must_use]
+    pub fn sized_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
+        tilo_formats::sized_of(
             part,
             whole,
+            units,
             self.region,
             &crate::i18n::I18nManager::window_locale(),
             words(),
@@ -142,19 +154,6 @@ impl Formats {
     #[must_use]
     pub fn memory(&self, n: u64) -> String {
         tilo_formats::memory(n, self.region, &crate::i18n::I18nManager::window_locale())
-    }
-
-    /// Two memory sizes of one thing: what is in use of what there is (`1.2 GiB of 16 GiB`,
-    /// `1,2 GiB von 16 GiB`), in IEC units and the reader's words.
-    #[must_use]
-    pub fn memory_of(&self, part: u64, whole: u64) -> String {
-        tilo_formats::memory_of(
-            part,
-            whole,
-            self.region,
-            &crate::i18n::I18nManager::window_locale(),
-            words(),
-        )
     }
 
     /// The **mebibyte** style: a byte count in mebibytes, never rescaled (`1024 MiB`,
@@ -675,15 +674,24 @@ pub fn size(n: u64) -> String {
     Formats::current().size(n)
 }
 
-/// Two sizes of one thing: `2.2 MB of 3.6 MB`. See [`Formats::size_of`].
+/// A byte count in the units chosen: `1.2 GiB`. See [`Formats::sized`].
+#[must_use]
+pub fn sized(n: u64, units: tilo_formats::Units) -> String {
+    Formats::current().sized(n, units)
+}
+
+/// Two sizes of one thing: `2.2 MB of 3.6 MB`. See [`Formats::sized_of`].
 ///
 /// ```
-/// use tilo_ui_base::format::size_of;
-/// assert_eq!(size_of(2_202_009, 3_565_158), "2.2 MB of 3.6 MB");
+/// use tilo_ui_base::format::{sized_of, Units};
+/// assert_eq!(
+///     sized_of(2_202_009, 3_565_158, Units::Decimal),
+///     "2.2 MB of 3.6 MB"
+/// );
 /// ```
 #[must_use]
-pub fn size_of(part: u64, whole: u64) -> String {
-    Formats::current().size_of(part, whole)
+pub fn sized_of(part: u64, whole: u64, units: tilo_formats::Units) -> String {
+    Formats::current().sized_of(part, whole, units)
 }
 
 /// The **memory** style: `5 MiB`. See [`Formats::memory`].
@@ -697,17 +705,6 @@ pub fn size_of(part: u64, whole: u64) -> String {
 #[must_use]
 pub fn memory(n: u64) -> String {
     Formats::current().memory(n)
-}
-
-/// Two memory sizes of one thing: `1.2 GiB of 16 GiB`. See [`Formats::memory_of`].
-///
-/// ```
-/// use tilo_ui_base::format::memory_of;
-/// assert_eq!(memory_of(1_288_490_188, 17_179_869_184), "1.2 GiB of 16 GiB");
-/// ```
-#[must_use]
-pub fn memory_of(part: u64, whole: u64) -> String {
-    Formats::current().memory_of(part, whole)
 }
 
 /// The **mebibyte** style: `1024 MiB`. See [`Formats::mebibytes`].

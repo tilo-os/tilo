@@ -627,7 +627,7 @@ view agent_models_pane() {
                 if let package = local.recommendation {
                     ui.ListRow(
                         package.name,
-                        secondary: "{std.memory(package.download_bytes)} to download",
+                        secondary: "{std.size(package.download_bytes, true)} to download",
                         icon: .download,
                     ) {
                         trailing: {
@@ -798,7 +798,7 @@ view agent_models_pane() {
             for variant in offer.variants {
                 ui.ListRow(
                     variant.variant,
-                    secondary: "{variant.format} · {std.memory(variant.size_bytes)} · {local_fit_words(variant.fit)}",
+                    secondary: "{variant.format} · {std.size(variant.size_bytes, true)} · {local_fit_words(variant.fit)}",
                     icon: .download,
                 ) {
                     trailing: {
@@ -920,7 +920,7 @@ fn local_fit_words(fit: Text) -> Text {
 fn local_phase_words(model: models.LocalModel) -> Text {
     let phase = model.phase
     if phase.state == "downloading" {
-        "Downloading {std.memory_of(phase.downloaded_bytes, phase.total_bytes)}"
+        "Downloading {std.size_of(phase.downloaded_bytes, phase.total_bytes, true)}"
     } else if phase.state == "installing" {
         if phase.message != "" { phase.message } else { "Installing" }
     } else if phase.state == "ready" {

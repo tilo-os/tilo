@@ -2129,7 +2129,7 @@ template view file_picker(
                                 ui.ListRow(
                                     title: e.name,
                                     icon: if e.folder { .folder } else { .file },
-                                    meta: if e.folder { "Folder" } else { size(e.size) },
+                                    meta: if e.folder { "Folder" } else { size(e.size, false) },
                                 ) {
                                     on activate: if e.folder {
                                         set(at_recent, false).then(set(chosen, [])).then(go(e.path))
@@ -2311,13 +2311,10 @@ fn picker_place_icon(path: Text, home: Text) -> Text {
     } else if name == "Videos" { "video" } else if name == "Desktop" { "monitor" } else { "folder" }
 }
 
-/// A size in bytes as a person reads it, in the decimal units disks are sold by: `999 B`,
-/// `1.5 kB`, `84.2 GB`, and `38,4 MB` where the person reads a comma. A whole unit keeps no
-/// decimal (`1 kB`), and a tenth rounds towards the nearest: what a file takes, what a folder
-/// holds, what a disk has left. The host writes it, on the person's formats and language, through
-/// the same formatter the toolkit's own sizes use.
-fn size(bytes: Int) -> Text {
-    std.size_text(bytes, false)
+/// A byte count as the person reads a size: `999 B`, `38.4 MB`, or in the binary units
+/// `binary` asks for (`1.2 GiB`); the SI units disks are sold by otherwise.
+fn size(bytes: Int, binary: Bool) -> Text {
+    std.size_text(bytes, if binary { 1 } else { 0 })
 }
 
 /// A size in bytes as a limit set in mebibytes reads it: `25 MiB`, `1.5 MiB`, and `1.024 MiB`
@@ -2325,26 +2322,14 @@ fn size(bytes: Int) -> Text {
 /// limit, the field that edits it and a refusal past it read in the same unit, and a tenth reads
 /// the person's way (`1,5 MiB`).
 fn mib(bytes: Int) -> Text {
-    std.size_text(bytes, true)
+    std.size_text(bytes, 2)
 }
 
 /// Two sizes of one thing as the person reads them: what has been done of what is to do, a
-/// container's memory of its limit (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`). The joining words
-/// follow the reader's language.
-fn size_of(part: Int, whole: Int) -> Text {
-    std.size_of_text(part, whole)
-}
-
-/// A byte count of memory as the person reads it: `1.2 GiB`, `512 MiB`, `184 KiB`, in the IEC
-/// units memory is measured in, which a machine's own readings are kept in.
-fn memory(bytes: Int) -> Text {
-    std.memory_text(bytes)
-}
-
-/// Two memory sizes of one thing as the person reads them: what is in use of what there is
-/// (`1.2 GiB of 16 GiB`, `1,2 GiB von 16 GiB`). The joining words follow the reader's language.
-fn memory_of(part: Int, whole: Int) -> Text {
-    std.memory_of_text(part, whole)
+/// container's memory of its limit (`2.2 MB of 3.6 MB`, `1,2 GiB von 16 GiB`), in the binary
+/// units `binary` asks for. The joining words follow the reader's language.
+fn size_of(part: Int, whole: Int, binary: Bool) -> Text {
+    std.size_of_text(part, whole, if binary { 1 } else { 0 })
 }
 
 /// Reads a JSON document's own shape.

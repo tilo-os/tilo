@@ -527,7 +527,7 @@ view measuring_page(a: Analyzer) {
                     ui.ProgressBar(label: "Measuring {a.label}")
                     ui.Text(
                         if a.seen_files > 0 {
-                            "{std.size(a.seen_bytes)} in {files_text(a.seen_files)} so far"
+                            "{std.size(a.seen_bytes, false)} in {files_text(a.seen_files)} so far"
                         } else { "Reading the folders…" },
                         role: .caption,
                         secondary: true,
@@ -575,7 +575,7 @@ view measured_page(a: Analyzer) {
                         shares(a),
                         title: .some(a.label),
                         ring: true,
-                        total: .some(std.size(a.total)),
+                        total: .some(std.size(a.total, false)),
                         unit: .some(files_text(a.files)),
                     )
                     if not a.notice.is_empty() {
@@ -614,11 +614,16 @@ view measure_row(a: Analyzer, m: Measure) {
         ui.ListRow(
             m.name,
             secondary: files_text(m.files),
-            meta: std.size(m.bytes),
+            meta: std.size(m.bytes, false),
             icon: .chart_pie,
         )
     } else {
-        ui.ListRow(m.name, secondary: files_text(m.files), meta: std.size(m.bytes), icon: .folder) {
+        ui.ListRow(
+            m.name,
+            secondary: files_text(m.files),
+            meta: std.size(m.bytes, false),
+            icon: .folder,
+        ) {
             on activate: drill(a, m)
         }
     }

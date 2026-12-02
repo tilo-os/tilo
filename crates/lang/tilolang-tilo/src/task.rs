@@ -431,27 +431,16 @@ impl TaskSession {
     }
 
     /// How a byte count reads as a size (`std.size`): the person's formats, which a reply the
-    /// person reads takes. `read` answers `(bytes, binary)`, `binary` for the IEC units memory is
-    /// kept in; until it is set, the source formats.
-    pub fn set_size_by(&self, read: impl Fn(u64, bool) -> String + 'static) {
+    /// person reads takes. `read` answers `(bytes, units)`; until it is set, the source formats.
+    pub fn set_size_by(&self, read: impl Fn(u64, u8) -> String + 'static) {
         self.runtime.set_size_by(read);
     }
 
     /// How two byte counts of one thing read as sizes (`std.size_of`): the person's formats and
     /// words, which a reply the person reads takes. `read` answers `(part, whole)`; until it is
     /// set, the source formats and words.
-    pub fn set_size_of_by(&self, read: impl Fn(u64, u64) -> String + 'static) {
+    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, u8) -> String + 'static) {
         self.runtime.set_size_of_by(read);
-    }
-
-    /// How a byte count of memory reads (`std.memory`), in the IEC units memory is measured in.
-    pub fn set_memory_by(&self, read: impl Fn(u64) -> String + 'static) {
-        self.runtime.set_memory_by(read);
-    }
-
-    /// How two memory sizes of one thing read (`std.memory_of`): the person's formats and words.
-    pub fn set_memory_of_by(&self, read: impl Fn(u64, u64) -> String + 'static) {
-        self.runtime.set_memory_of_by(read);
     }
 
     /// Run `source`, written by `author`, provisionally: its invocations are listed, not sent.

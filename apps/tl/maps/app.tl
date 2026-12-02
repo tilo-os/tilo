@@ -2920,7 +2920,7 @@ view offline_sheet(
         }
         if a.estimate_bytes > 0 {
             ui.Text(
-                "About {std.size(a.estimate_bytes)} to download",
+                "About {std.size(a.estimate_bytes, false)} to download",
                 role: .caption,
                 secondary: true,
             )
@@ -2991,7 +2991,7 @@ view area_row(a: Atlas, area: KeptArea) {
             ui.ProgressBar(done.to_float() / total.to_float())
         }
         if area.bytes > 0 {
-            ui.Text("{std.size(area.bytes)} on this device", role: .caption, secondary: true)
+            ui.Text("{std.size(area.bytes, false)} on this device", role: .caption, secondary: true)
         }
         if area.stopped {
             ui.Text(

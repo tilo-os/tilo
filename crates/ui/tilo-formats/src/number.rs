@@ -36,6 +36,39 @@ pub fn decimal(value: f64, digits: usize, formats: RegionFormats, language: &str
     out
 }
 
+/// The units a byte count is read in: the SI decimal units sizes are sold in, the IEC binary
+/// units memory is kept in, or mebibytes, never rescaled, where a limit is set. The import
+/// carries the choice as a number; [`Units::from_code`] reads it, so one formatter serves all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Units {
+    Decimal,
+    Binary,
+    Mebibytes,
+}
+
+impl Units {
+    /// The units an import's flag names: `0` decimal, `1` binary, `2` mebibytes, and decimal for
+    /// anything else.
+    #[must_use]
+    pub const fn from_code(code: i64) -> Self {
+        match code {
+            1 => Self::Binary,
+            2 => Self::Mebibytes,
+            _ => Self::Decimal,
+        }
+    }
+}
+
+/// A byte count in the units chosen: one formatter for every size a person reads.
+#[must_use]
+pub fn sized(bytes: u64, units: Units, formats: RegionFormats, language: &str) -> String {
+    match units {
+        Units::Decimal => size(bytes, formats, language),
+        Units::Binary => memory(bytes, formats, language),
+        Units::Mebibytes => mebibytes(bytes, formats, language),
+    }
+}
+
 /// The **size** style: bytes stored or transferred, in SI decimal units (`999 B`, `1 kB`,
 /// `1.5 MB`, `38,4 MB` in German).
 #[must_use]
@@ -102,18 +135,19 @@ fn as_float(n: u64) -> f64 {
 }
 
 /// Two sizes of one thing as a person reads them: what has been done of what is to do
-/// (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`). The joining words are the catalogue's
+/// (`2.2 MB of 3.6 MB`, `1.2 GiB von 16 GiB`). The joining words are the catalogue's
 /// (`size-of`), so every language says the relation its own way.
 #[must_use]
-pub fn size_of(
+pub fn sized_of(
     part: u64,
     whole: u64,
+    units: Units,
     formats: RegionFormats,
     language: &str,
     words: &dyn Words,
 ) -> String {
-    let part = size(part, formats, language);
-    let whole = size(whole, formats, language);
+    let part = sized(part, units, formats, language);
+    let whole = sized(whole, units, formats, language);
     words.word(
         "size-of",
         &[("part", Word::Text(part)), ("whole", Word::Text(whole))],
@@ -123,40 +157,12 @@ pub fn size_of(
 /// Two sizes of one thing in the catalogues' source language, for a host whose catalogue holds
 /// no message for it: `2.2 MB of 3.6 MB`.
 #[must_use]
-pub fn size_of_source(part: u64, whole: u64, formats: RegionFormats, language: &str) -> String {
+pub fn sized_of_source(part: u64, whole: u64, units: Units) -> String {
+    let formats = RegionFormats::default();
     format!(
         "{} of {}",
-        size(part, formats, language),
-        size(whole, formats, language)
-    )
-}
-
-/// Two memory sizes of one thing as a person reads them: what is in use of what there is
-/// (`1.2 GiB of 16 GiB`), in IEC units and joined in the reader's words.
-#[must_use]
-pub fn memory_of(
-    part: u64,
-    whole: u64,
-    formats: RegionFormats,
-    language: &str,
-    words: &dyn Words,
-) -> String {
-    let part = memory(part, formats, language);
-    let whole = memory(whole, formats, language);
-    words.word(
-        "size-of",
-        &[("part", Word::Text(part)), ("whole", Word::Text(whole))],
-    )
-}
-
-/// Two memory sizes of one thing in the catalogues' source language, for a host whose catalogue
-/// holds no message for it: `1.2 GiB of 16 GiB`.
-#[must_use]
-pub fn memory_of_source(part: u64, whole: u64, formats: RegionFormats, language: &str) -> String {
-    format!(
-        "{} of {}",
-        memory(part, formats, language),
-        memory(whole, formats, language)
+        sized(part, units, formats, "en"),
+        sized(whole, units, formats, "en")
     )
 }
 
@@ -200,6 +206,30 @@ mod tests {
     }
 
     #[test]
+    fn one_formatter_reads_both_units() {
+        assert_eq!(
+            sized(38_400_000, Units::Decimal, english(), "de-DE"),
+            "38,4 MB"
+        );
+        assert_eq!(
+            sized(1_288_490_188, Units::Binary, english(), "en-US"),
+            "1.2 GiB"
+        );
+        assert_eq!(
+            sized(1_288_490_188, Units::Binary, english(), "de-DE"),
+            "1,2 GiB"
+        );
+        assert_eq!(
+            sized(1_073_741_824, Units::Mebibytes, english(), "de-DE"),
+            "1.024 MiB"
+        );
+        assert_eq!(Units::from_code(0), Units::Decimal);
+        assert_eq!(Units::from_code(1), Units::Binary);
+        assert_eq!(Units::from_code(2), Units::Mebibytes);
+        assert_eq!(Units::from_code(7), Units::Decimal);
+    }
+
+    #[test]
     fn two_sizes_of_one_thing_read_in_the_languages_words() {
         struct Joining(&'static str);
 
@@ -215,38 +245,32 @@ mod tests {
         }
 
         assert_eq!(
-            size_of(2_202_009, 3_565_158, english(), "en-US", &Joining("of")),
+            sized_of(
+                2_202_009,
+                3_565_158,
+                Units::Decimal,
+                english(),
+                "en-US",
+                &Joining("of")
+            ),
             "2.2 MB of 3.6 MB"
         );
         assert_eq!(
-            size_of(2_202_009, 3_565_158, english(), "de-DE", &Joining("von")),
+            sized_of(
+                2_202_009,
+                3_565_158,
+                Units::Decimal,
+                english(),
+                "de-DE",
+                &Joining("von")
+            ),
             "2,2 MB von 3,6 MB"
         );
         assert_eq!(
-            size_of_source(38_400_000, 92_200_000, english(), "en-US"),
-            "38.4 MB of 92.2 MB"
-        );
-    }
-
-    #[test]
-    fn two_memory_sizes_of_one_thing_read_in_the_languages_words() {
-        struct Joining(&'static str);
-
-        impl crate::Words for Joining {
-            fn word(&self, key: &str, args: &[(&str, crate::Word)]) -> String {
-                assert_eq!(key, "size-of");
-                let said = |name: &str| match args.iter().find(|(key, _)| *key == name) {
-                    Some((_, crate::Word::Text(text))) => text.clone(),
-                    other => panic!("{name}: {other:?}"),
-                };
-                format!("{} {} {}", said("part"), self.0, said("whole"))
-            }
-        }
-
-        assert_eq!(
-            memory_of(
+            sized_of(
                 1_288_490_188,
                 17_179_869_184,
+                Units::Binary,
                 english(),
                 "en-US",
                 &Joining("of")
@@ -254,9 +278,10 @@ mod tests {
             "1.2 GiB of 16 GiB"
         );
         assert_eq!(
-            memory_of(
+            sized_of(
                 1_288_490_188,
                 17_179_869_184,
+                Units::Binary,
                 english(),
                 "de-DE",
                 &Joining("von")
@@ -264,8 +289,12 @@ mod tests {
             "1,2 GiB von 16 GiB"
         );
         assert_eq!(
-            memory_of_source(1_288_490_188, 17_179_869_184, english(), "de-DE"),
-            "1,2 GiB of 16 GiB"
+            sized_of_source(38_400_000, 92_200_000, Units::Decimal),
+            "38.4 MB of 92.2 MB"
+        );
+        assert_eq!(
+            sized_of_source(1_288_490_188, 17_179_869_184, Units::Binary),
+            "1.2 GiB of 16 GiB"
         );
     }
 

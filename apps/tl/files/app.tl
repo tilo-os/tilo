@@ -3712,9 +3712,9 @@ view keeping(f: Files, s: Session, e: Entry) {
                         ui.Property(
                             "On this device",
                             if k.local {
-                                std.size(k.local_bytes)
+                                std.size(k.local_bytes, false)
                             } else if k.local_bytes > 0 {
-                                "Partly, {std.size_of(k.local_bytes, k.bytes)}"
+                                "Partly, {std.size_of(k.local_bytes, k.bytes, false)}"
                             } else { "Not yet" },
                         )
                         ui.Property("Keeping", if k.pinned { "Kept offline" } else { "Automatic" })
@@ -3734,7 +3734,7 @@ view keeping(f: Files, s: Session, e: Entry) {
                             )
                         }
                         if k.reclaimable_bytes > 0 {
-                            ui.Property("Can be freed", std.size(k.reclaimable_bytes))
+                            ui.Property("Can be freed", std.size(k.reclaimable_bytes, false))
                         }
                     }
                     row(gap: .related, align: .center, wrap: true) {
@@ -3749,7 +3749,7 @@ view keeping(f: Files, s: Session, e: Entry) {
                         }
                         if k.reclaimable_bytes > 0 {
                             ui.Button(
-                                "Free {std.size(k.reclaimable_bytes)} here",
+                                "Free {std.size(k.reclaimable_bytes, false)} here",
                                 icon: .trash,
                                 role: .destructive,
                                 size: .small,
@@ -4043,7 +4043,7 @@ view transfer_row(f: Files, t: Transfer) {
             title: t.label,
             secondary: if t.failed != "" {
                 t.failed
-            } else if t.total > 0 { "{std.size_of(t.done, t.total)}" } else { t.current },
+            } else if t.total > 0 { "{std.size_of(t.done, t.total, false)}" } else { t.current },
             mark: if t.failed != "" { .triangle_alert } else { .copy },
         )
         if t.failed == "" {
@@ -4140,7 +4140,7 @@ view entry_card(s: Session, e: Entry) {
             )
         }
         if not e.folder {
-            text(std.size(e.size), role: .caption, secondary: true)
+            text(std.size(e.size, false), role: .caption, secondary: true)
         }
     }
 }
@@ -4178,7 +4178,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                 ui.ListRow(
                     title: item.name,
                     icon: if item.folder { .folder } else { .file },
-                    secondary: if item.folder { "Folder" } else { std.size(item.size) },
+                    secondary: if item.folder { "Folder" } else { std.size(item.size, false) },
                     mark: .check,
                 ) {
                     on activate: if item.folder {
@@ -4189,7 +4189,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                 ui.ListRow(
                     title: item.name,
                     icon: if item.folder { .folder } else { .file },
-                    secondary: if item.folder { "Folder" } else { std.size(item.size) },
+                    secondary: if item.folder { "Folder" } else { std.size(item.size, false) },
                 ) {
                     on activate: if item.folder {
                         enter_cloud(f, item.key, item.name)
@@ -4226,7 +4226,7 @@ view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
         } else if is_text(e.name) { .file_text } else { .file },
         picture: if smaller { "" } else { picture_url(s, e) },
         meta: e.modified,
-        value: if e.folder { "" } else { std.size(e.size) },
+        value: if e.folder { "" } else { std.size(e.size, false) },
         dense: smaller,
     ) {
         // A preview of what it is, where the device made one from the entry as it stands: the row
@@ -4328,7 +4328,7 @@ view inspected(f: Files, s: Session, entries: List<Entry>) {
             ui.PropertyList {
                 ui.Property("Type", kind_of(e))
                 if not e.folder {
-                    ui.Property("Size", std.size(e.size))
+                    ui.Property("Size", std.size(e.size, false))
                 }
                 if let x = s.facts {
                     if x.width > 0 {

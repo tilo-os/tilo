@@ -1063,43 +1063,25 @@ impl Platform for HostPlatform {
         Some(self)
     }
 
-    /// A byte count as the person reads a size: the window's language, so a size reads in the
-    /// language its words do, and the person's number style over it. `binary` reads it in
-    /// mebibytes, the unit a host's limits are set in. The toolkit's one size formatter draws
-    /// both.
-    fn size(&self, bytes: u64, binary: bool) -> String {
-        let formats = self.formats.get();
-        let language = self.phrases.locale();
-        if binary {
-            tilo_formats::mebibytes(bytes, formats, &language)
-        } else {
-            tilo_formats::size(bytes, formats, &language)
-        }
-    }
-
-    /// Two byte counts of one thing as the window reads them: the window's language joins them
-    /// (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`) over the person's number style.
-    fn size_of(&self, part: u64, whole: u64) -> String {
-        tilo_formats::size_of(
-            part,
-            whole,
+    /// A byte count as the window reads a size, in the units chosen: the window's language, so a
+    /// size reads in the language its words do, over the person's number style. The toolkit's one
+    /// size formatter draws all of them.
+    fn size(&self, bytes: u64, units: u8) -> String {
+        tilo_formats::sized(
+            bytes,
+            tilo_formats::Units::from_code(i64::from(units)),
             self.formats.get(),
             &self.phrases.locale(),
-            self.phrases.as_ref(),
         )
     }
 
-    /// A byte count of memory as the window reads it: the IEC units a machine's readings are
-    /// kept in, over the person's number style.
-    fn memory(&self, bytes: u64) -> String {
-        tilo_formats::memory(bytes, self.formats.get(), &self.phrases.locale())
-    }
-
-    /// Two memory sizes of one thing as the window reads them, joined in its words.
-    fn memory_of(&self, part: u64, whole: u64) -> String {
-        tilo_formats::memory_of(
+    /// Two byte counts of one thing as the window reads them, joined in its words, in the units
+    /// chosen.
+    fn size_of(&self, part: u64, whole: u64, units: u8) -> String {
+        tilo_formats::sized_of(
             part,
             whole,
+            tilo_formats::Units::from_code(i64::from(units)),
             self.formats.get(),
             &self.phrases.locale(),
             self.phrases.as_ref(),

@@ -100,7 +100,7 @@ view drives_pane() {
 
 /// What a drive is, in a line: its size, where it sits, and whether it is open.
 fn drive_words(drive: device.DriveVolume) -> Text {
-    let size = std.size(drive.size_bytes)
+    let size = std.size(drive.size_bytes, false)
     let where_ = if drive.placement == .external { "external" } else { "inside this computer" }
     if let mounted = drive.mounted {
         let path = mounted.path

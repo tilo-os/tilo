@@ -328,20 +328,12 @@ impl crate::runtime::ShownHost for PlatformShown {
         self.0.clock(hour, minute)
     }
 
-    fn size(&self, bytes: u64, binary: bool) -> String {
-        self.0.size(bytes, binary)
+    fn size(&self, bytes: u64, units: u8) -> String {
+        self.0.size(bytes, units)
     }
 
-    fn size_of(&self, part: u64, whole: u64) -> String {
-        self.0.size_of(part, whole)
-    }
-
-    fn memory(&self, bytes: u64) -> String {
-        self.0.memory(bytes)
-    }
-
-    fn memory_of(&self, part: u64, whole: u64) -> String {
-        self.0.memory_of(part, whole)
+    fn size_of(&self, part: u64, whole: u64, units: u8) -> String {
+        self.0.size_of(part, whole, units)
     }
 }
 

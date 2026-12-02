@@ -157,7 +157,7 @@ fn progress_words(p: plans.Plan) -> Text {
     if p.total_items == 0 {
         "Starting on {working_device(p)}"
     } else {
-        "{p.done_items} of {p.total_items} items, {std.size_of(p.done_bytes, p.total_bytes)}, on {working_device(p)}"
+        "{p.done_items} of {p.total_items} items, {std.size_of(p.done_bytes, p.total_bytes, false)}, on {working_device(p)}"
     }
 }
 
@@ -962,7 +962,7 @@ view plan_page(b: Backups, p: plans.Plan) {
         ui.StatTile("Last backup", last_run_line(p))
         ui.StatTile("Next run", next_run_line(p))
         ui.StatTile("Runs", "{p.runs.len()}")
-        ui.StatTile("Stored", std.size(p.stored_bytes))
+        ui.StatTile("Stored", std.size(p.stored_bytes, false))
         if damaged(p) > 0 {
             ui.StatTile("Need a look", "{damaged(p)}", tone: .warning)
         }
@@ -1038,7 +1038,7 @@ view plan_page(b: Backups, p: plans.Plan) {
 view run_row(b: Backups, r: plans.RunRow) {
     ui.ListRow(
         title: run_title(r),
-        secondary: "{records_text(r.documents)}, {files_text(r.files)}, {std.size(r.bytes)}; {std.size(r.sent_bytes)} sent",
+        secondary: "{records_text(r.documents)}, {files_text(r.files)}, {std.size(r.bytes, false)}; {std.size(r.sent_bytes, false)} sent",
         meta: if r.damaged {
             "Damaged"
         } else if r.keep {
@@ -1142,9 +1142,9 @@ view run_sheet(b: Backups, p: plans.Plan, r: plans.RunRow) {
                 ui.Property("Kept", if r.keep { "Until removed" } else { "As the plan keeps runs" })
                 ui.Property(
                     "Holds",
-                    "{records_text(r.documents)}, {files_text(r.files)}, {std.size(r.bytes)}",
+                    "{records_text(r.documents)}, {files_text(r.files)}, {std.size(r.bytes, false)}",
                 )
-                ui.Property("Sent", std.size(r.sent_bytes))
+                ui.Property("Sent", std.size(r.sent_bytes, false))
                 ui.Property("State", if r.damaged { "Damaged" } else { "Complete" })
             }
             ui.Section(title: "Restore as a new workspace") {
@@ -1213,7 +1213,7 @@ view shown_row(b: Backups, entry: plans.Shown) {
             icon: if b.picked.find(one -> one.path == entry.path) != .none {
                 .circle_check
             } else { .square },
-            meta: .some(std.size(entry.size)),
+            meta: .some(std.size(entry.size, false)),
             dense: true,
         ) {
             on activate: pick(b, entry.path)
@@ -1232,7 +1232,7 @@ view shown_row(b: Backups, entry: plans.Shown) {
             title: entry.title,
             prefix: if depth_of(entry.path) > 0 { "└" } else { "" },
             icon: .file,
-            meta: .some(std.size(entry.size)),
+            meta: .some(std.size(entry.size, false)),
             dense: true,
         )
     }
@@ -1341,7 +1341,7 @@ view setup_sheet(b: Backups) {
                             let uuid = part.uuid ?? ""
                             ui.ListRow(
                                 title: named,
-                                secondary: "{std.size_of(part.size_bytes - (part.used_bytes ?? 0), part.size_bytes)} free",
+                                secondary: "{std.size_of(part.size_bytes - (part.used_bytes ?? 0), part.size_bytes, false)} free",
                                 icon: if b.draft_place == "drive" and b.draft_account == uuid {
                                     .circle_check
                                 } else { .hard_drive },

@@ -489,7 +489,7 @@ view processes_pane(
         }
         ui.StatTile(
             "Memory in use",
-            std.memory(machine.memory.total - machine.memory.available),
+            std.size(machine.memory.total - machine.memory.available, true),
             samples: machine.memory.history,
         )
         ui.StatTile(
@@ -553,7 +553,7 @@ view process_row(line: Row, chosen: State<Text>, closed: State<List<Int>>) {
         indent(line.depth) + branch + process.name,
         secondary: process.user,
         value: percent_words(line.cpu),
-        meta: std.memory(line.memory_bytes),
+        meta: std.size(line.memory_bytes, true),
         dense: true,
         selected: chosen == lifetime(process),
     ) {
@@ -600,7 +600,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
     ui.ObjectHeader(process.name, caption: process.user, icon: .activity)
     ui.StatGroup {
         ui.StatTile("CPU", "{process.cpu.to_int()}", unit: "%", samples: process.cpu_history)
-        ui.StatTile("Memory (RSS)", std.memory(process.memory_bytes))
+        ui.StatTile("Memory (RSS)", std.size(process.memory_bytes, true))
     }
     ui.PropertyList {
         if with_children and has_descendants(now.processes, process) {
@@ -610,7 +610,10 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
             )
             ui.Property(
                 "Memory with children",
-                std.memory(process.memory_bytes + subtree_memory(now.processes, process.pid, 0)),
+                std.size(
+                    process.memory_bytes + subtree_memory(now.processes, process.pid, 0),
+                    true,
+                ),
             )
         }
         ui.Property("PID", "{process.pid}", copyable: true)
@@ -623,7 +626,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
             ui.Property("Parent", parent.name)
         }
         ui.Property("Threads", "{process.threads}")
-        ui.Property("Virtual memory", std.memory(process.virtual_bytes))
+        ui.Property("Virtual memory", std.size(process.virtual_bytes, true))
         ui.Property("Running for", uptime_words(process.run_secs))
         if let cmd = process.cmd {
             ui.Property("Command line", cmd, copyable: true)
@@ -676,7 +679,7 @@ view resources_pane(now: device.Processes) {
                 (machine.memory.total - machine.memory.available).to_float() / machine.memory.total.to_float()
             } else { 0.0 },
             label: "RAM",
-            readout: "{std.memory_of(machine.memory.total - machine.memory.available, machine.memory.total)}",
+            readout: "{std.size_of(machine.memory.total - machine.memory.available, machine.memory.total, true)}",
             warning: 0.75,
             danger: 0.9,
         )
@@ -685,7 +688,7 @@ view resources_pane(now: device.Processes) {
                 (machine.memory.swap_total - machine.memory.swap_free).to_float() / machine.memory.swap_total.to_float()
             } else { 0.0 },
             label: "Swap",
-            readout: "{std.memory_of(machine.memory.swap_total - machine.memory.swap_free, machine.memory.swap_total)}",
+            readout: "{std.size_of(machine.memory.swap_total - machine.memory.swap_free, machine.memory.swap_total, true)}",
             warning: 0.75,
             danger: 0.9,
         )
@@ -729,10 +732,13 @@ view resources_pane(now: device.Processes) {
                 if let mount = disk.mount {
                     ui.Property(
                         disk.device,
-                        "{std.size_of(disk.used_bytes, disk.total_bytes)} at {mount}",
+                        "{std.size_of(disk.used_bytes, disk.total_bytes, false)} at {mount}",
                     )
                 } else {
-                    ui.Property(disk.device, "{std.size_of(disk.used_bytes, disk.total_bytes)}")
+                    ui.Property(
+                        disk.device,
+                        "{std.size_of(disk.used_bytes, disk.total_bytes, false)}",
+                    )
                 }
             }
         }
