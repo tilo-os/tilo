@@ -387,6 +387,40 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_person_who_names_themselves_is_named_in_the_very_next_reading;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        // A person alone, whom nobody named yet: their card is where they name themselves.
+        let sync = crate::common::untethered("");
+        let mut session = Session::headless(
+            Options {
+                sync: Some(std::rc::Rc::clone(&sync)),
+                ..options()
+            },
+            &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        )
+        .expect("session");
+        session.step(Duration::from_millis(16)).expect("step");
+        // Read twice, so the second is the reading the session kept while nothing moved.
+        for _ in 0..2 {
+            assert_eq!(
+                session.layout_reading().person,
+                "",
+                "nobody named them yet"
+            );
+        }
+        // Naming themselves gives their own presence the name, as their card's field does; no
+        // other part of the session moves with it.
+        let mut own = sync.own();
+        "Ada".clone_into(&mut own.label);
+        sync.set_own(own);
+        assert_eq!(
+            session.layout_reading().person,
+            "Ada",
+            "the very next reading names them"
+        );
+    }
+
     phase the_bar_shows_the_time_the_workspace_its_strip_and_the_person_the_session_publishes;
     {
         let _settled = tilo_ui_base::motion::testing::settled();

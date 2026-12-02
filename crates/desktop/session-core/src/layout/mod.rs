@@ -1314,7 +1314,6 @@ impl Layout {
         let mut reading = self
             .handle
             .read(|tree| reading_of(tree, &records, &catalog, &self.names));
-        reading.person = self.person_name();
         // How far the row in front is scrolled, as the desktop beside the tree presents it: the
         // shell draws that row at this offset, and what the person's wheel or fingers ask of it
         // goes back as the `pan` verb. A page showing a workspace on the web has no desktop
@@ -1407,18 +1406,6 @@ impl Layout {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| person.to_owned())
-    }
-
-    /// The person's name as the workspace in front lists them: empty where it lists no name,
-    /// which no view shows as their key. A person nobody named yet reads as "You".
-    pub fn person_name(&self) -> String {
-        self.handle
-            .read(|tree| {
-                tree.active_workspace()?
-                    .person_name(&self.person)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_default()
     }
 
     /// The query `place` shows, if it shows one.

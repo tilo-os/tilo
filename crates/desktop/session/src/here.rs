@@ -27,13 +27,17 @@ impl Shared {
         let in_front = self.handle.read(|tree| tree.active);
         if self.awaited_workspace() == Some(in_front) {
             return tilo_session_core::shell::LayoutReading {
-                person: self.layout.borrow().person_name(),
+                person: self.own_name(),
                 waiting: true,
                 hosted_at: self.hosted_at.clone(),
                 ..Default::default()
             };
         }
+        // The person's own name is read where their face reads it, which no revision above
+        // moves: naming themselves on their card shows on the bar at once.
+        let person = self.own_name();
         let key = (
+            person.clone(),
             self.handle.navigation_revision(),
             self.layout.borrow().catalog_revision(),
             self.sync.as_ref().map_or(0, |sync| sync.people_revision()),
@@ -47,6 +51,7 @@ impl Shared {
             return seen.reading.clone();
         }
         let mut reading = self.layout.borrow().reading();
+        reading.person = person;
         reading.hosted_at.clone_from(&self.hosted_at);
         if let Some(sync) = &self.sync {
             reading.people = self
@@ -70,6 +75,14 @@ impl Shared {
             });
         }
         reading
+    }
+
+    /// The person's name as their own face says it: the one name their bar, their card and their
+    /// presence carry ([`crate::people::own_face`]).
+    #[cfg(target_os = "linux")]
+    fn own_name(&self) -> String {
+        let own = self.sync.as_ref().map(|sync| sync.own());
+        crate::people::own_face(own.as_ref(), &self.person).0
     }
 
     /// Who is in each workspace now, and the calls in progress there, as the shell's member list and

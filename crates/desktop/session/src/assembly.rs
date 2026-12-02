@@ -51,7 +51,7 @@ pub(crate) type AskedDeletion = (
 /// them in.
 #[cfg(target_os = "linux")]
 pub(crate) struct LayoutReadingSeen {
-    pub(crate) key: (u64, u64, u64, u64),
+    pub(crate) key: (String, u64, u64, u64, u64),
     pub(crate) reading: tilo_session_core::shell::LayoutReading,
 }
 
