@@ -347,3 +347,40 @@ fn a_compile_that_dies_releases_the_entry_lock() {
     );
     assert!(open_for(&entry, &wasm).is_ok());
 }
+
+/// Work nobody waits on compiles a module without taking its turn: with the module's entry lock
+/// and its stripe both held, as an open compiling it on demand holds them, the idle compile still
+/// finishes, and the open then reads its entry rather than compiling again. An open therefore
+/// never waits behind an idle compile, which holds neither.
+#[cfg(all(feature = "compile", unix))]
+#[test]
+fn an_idle_compile_never_holds_up_an_open_of_the_same_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = std::sync::Arc::new(Cache::at(dir.path()).unwrap());
+    let wasm = app_sized_module();
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let lock = dir.path().join(cache.lock_name(&wasm));
+    let held = advisory_lock::FileLock::open(&lock, advisory_lock::LockMode::Exclusive).unwrap();
+    let turn = cache.stripe(&wasm).unwrap().lock().unwrap();
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let idle = std::sync::Arc::clone(&cache);
+    let module = wasm.clone();
+    std::thread::spawn(move || done.send(idle.prepare(&module)).unwrap());
+    let prepared = finished
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the idle compile finished while the open held the module's turn")
+        .unwrap();
+
+    drop(turn);
+    drop(held);
+    // An entry compiled again is renamed into place as a new file: the same file means it was read.
+    let entry = dir.path().join(cache.name(&wasm));
+    let file = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&entry).unwrap());
+    let written = file();
+    assert_eq!(cache.ensure(&wasm).unwrap(), prepared);
+    assert_eq!(file(), written, "the open read the idle compile's entry");
+    // A module the cache holds is read, not compiled, by the idle pass too.
+    assert_eq!(cache.prepare(&wasm).unwrap(), prepared);
+    assert_eq!(file(), written);
+}

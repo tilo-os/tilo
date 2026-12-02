@@ -930,7 +930,7 @@ fn a_start_compiles_the_packages_installed_before_it() {
             "the device that starts over the store compiled nothing yet"
         );
     }
-    package_actions::compiled::compile_installed(&root);
+    package_actions::compiled::compile_installed(&root, package_actions::compiled::Pace::Now);
     for module in &modules {
         assert!(
             tilo_wasm_aot::kept_in(&start, module).is_some(),

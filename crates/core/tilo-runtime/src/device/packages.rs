@@ -534,13 +534,24 @@ impl PackageCache {
         let cache =
             Arc::clone(CACHE.get_or_init(|| Arc::new(Self::new(device, personal, &root, content))));
         // The packages installed here before this daemon ran are compiled now, on a thread of
-        // their own: an app a test device or another process installed opens on machine code,
-        // as one this daemon installed does, and the start waits for no compile.
+        // their own at idle priority: an app a test device or another process installed opens
+        // on machine code, as one this daemon installed does, while the start, a join and
+        // whatever the person opens first take the cores. An open of a module this has not
+        // reached compiles it itself, at its own priority.
         if COMPILED_AT_START.set(()).is_ok() {
             let installed = Arc::clone(&cache);
             if let Err(error) = std::thread::Builder::new()
                 .name("tilolang-installed".into())
-                .spawn(move || package_actions::compiled::compile_installed(&installed.writer.root))
+                .spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    if let Err(error) = launcher::performance::apply_idle_hints() {
+                        tracing::warn!(%error, "the start's compile of installed apps runs at normal priority");
+                    }
+                    package_actions::compiled::compile_installed(
+                        &installed.writer.root,
+                        package_actions::compiled::Pace::Idle,
+                    );
+                })
             {
                 tracing::warn!(%error, "no thread compiles the packages installed before this start");
             }
@@ -667,6 +678,7 @@ pub fn compile_installed_at(root: &Path, data_home: &Path) {
     for package in packages {
         package_actions::compiled::compile_package(
             &compiler,
+            package_actions::compiled::Pace::Now,
             &package.id,
             &package.manifest_path,
             &package.payload_root,

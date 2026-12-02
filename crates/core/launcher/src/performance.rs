@@ -9,6 +9,8 @@ const IOPRIO_WHO_PROCESS: libc::c_int = 1;
 const IOPRIO_CLASS_SHIFT: libc::c_int = 13;
 #[cfg(target_os = "linux")]
 const IOPRIO_CLASS_BEST_EFFORT: libc::c_int = 2;
+#[cfg(target_os = "linux")]
+const IOPRIO_CLASS_IDLE: libc::c_int = 3;
 /// 25% of the kernel's 0..=1024 utilization scale.
 pub const GAME_UTIL_MIN: u32 = 256;
 /// One microsecond.
@@ -112,6 +114,32 @@ pub fn apply_background_hints() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Make the calling thread, and the threads it starts from now on, idle work: it runs only on a
+/// core nothing else wants (`SCHED_IDLE`), and its reads and writes wait for every other's (the
+/// idle I/O class). What a device does for later, such as compiling the apps it already holds
+/// at its start, never takes a core from what the person or the device's own start waits on.
+#[cfg(target_os = "linux")]
+pub fn apply_idle_hints() -> std::io::Result<()> {
+    let param = libc::sched_param { sched_priority: 0 };
+    // SAFETY: `param` is a live sched_param; pid 0 names the calling thread.
+    if unsafe { libc::sched_setscheduler(0, libc::SCHED_IDLE, &raw const param) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: ioprio_set consumes scalar values only.
+    if unsafe {
+        libc::syscall(
+            libc::SYS_ioprio_set,
+            IOPRIO_WHO_PROCESS,
+            0,
+            IOPRIO_CLASS_IDLE << IOPRIO_CLASS_SHIFT,
+        )
+    } != 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Apply the bounded game scheduling profile to this process and its children.
 #[cfg(target_os = "linux")]
 pub fn apply_game_performance_hints() -> std::io::Result<()> {
@@ -146,6 +174,34 @@ mod tests {
     use tilo_test_env::SpawnUnderEnvLock as _;
 
     const EXEC_PROBE_ENV: &str = "TILO_GAME_HINT_EXEC_PROBE";
+
+    /// Idle work is the thread's that asked for it and the threads it starts, never the rest of
+    /// the process.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn idle_work_is_the_asking_threads_and_its_childrens_alone() {
+        // SAFETY: pid 0 names the calling thread; the call reads no memory.
+        let policy = || unsafe { libc::sched_getscheduler(0) };
+        let before = policy();
+        let (inside, started) = std::thread::spawn(move || {
+            apply_idle_hints().unwrap();
+            let started = std::thread::spawn(policy).join().unwrap();
+            (policy(), started)
+        })
+        .join()
+        .unwrap();
+        assert_eq!(inside, libc::SCHED_IDLE);
+        assert_eq!(
+            started,
+            libc::SCHED_IDLE,
+            "a thread idle work starts is idle too"
+        );
+        assert_eq!(
+            policy(),
+            before,
+            "the rest of the process keeps its priority"
+        );
+    }
 
     #[cfg(target_os = "linux")]
     fn current_uclamp_min() -> Option<u32> {

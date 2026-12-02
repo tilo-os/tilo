@@ -117,12 +117,25 @@ pub fn module_parts(manifest: &Path, payload: &Path, runtimes: &Path) -> Vec<Vec
     modules
 }
 
-/// Compile `package`'s modules into `cache`: the ones it does not hold yet, side by side. A
-/// module that does not compile is said and left to run interpreted. Answers how many modules
-/// the package carries and how many the cache lacked, so a caller can say what an install or an
-/// open compiled.
+/// Whether a compile is one something waits on, or work for later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// An install, or anything else a person or a program waits on: each module takes its turn,
+    /// so a module compiles once and the rest read it.
+    Now,
+    /// Work for later, at idle priority: a module is compiled without taking its turn, so an
+    /// open that needs it meanwhile compiles it at its own priority instead of waiting behind
+    /// this ([`tilo_wasm_aot::Cache::prepare`]).
+    Idle,
+}
+
+/// Compile `package`'s modules into `cache`: the ones it does not hold yet, side by side, or at
+/// `pace`. A module that does not compile is said and left to run interpreted. Answers how many
+/// modules the package carries and how many the cache lacked, so a caller can say what an
+/// install or an open compiled.
 pub fn compile_package(
     cache: &tilo_wasm_aot::Cache,
+    pace: Pace,
     app: &str,
     manifest: &Path,
     payload: &Path,
@@ -138,7 +151,10 @@ pub fn compile_package(
         .count();
     let parts: Vec<&[u8]> = modules.iter().map(Vec::as_slice).collect();
     let began = std::time::Instant::now();
-    let entries = cache.ensure_all(&parts);
+    let entries = match pace {
+        Pace::Now => cache.ensure_all(&parts),
+        Pace::Idle => parts.iter().map(|part| cache.prepare(part)).collect(),
+    };
     for (index, entry) in entries.iter().enumerate() {
         if let Err(error) = entry {
             tracing::warn!(
@@ -169,12 +185,11 @@ pub fn compile_package(
     (parts.len(), cold)
 }
 
-/// Compile every package the store at `root` holds into this device's cache, as an install
-/// does: a store whose cache was cleared, or one another process filled, is machine code by the
-/// time its first open asks rather than a parse the running app pays for. A module the cache
-/// already holds is a lookup, and one the runtime carries afresh — an OS update's standard
-/// library — is compiled now.
-pub fn compile_installed(root: &Path) {
+/// Compile every package the store at `root` holds into this device's cache, at `pace`: a store
+/// whose cache was cleared, or one another process filled, is machine code by the time its first
+/// open asks rather than a parse the running app pays for. A module the cache already holds is a
+/// lookup, and one the runtime carries afresh — an OS update's standard library — is compiled.
+pub fn compile_installed(root: &Path, pace: Pace) {
     let Some(compiler) = compiler() else {
         return;
     };
@@ -186,6 +201,7 @@ pub fn compile_installed(root: &Path) {
     for package in packages {
         compile_package(
             &compiler,
+            pace,
             &package.id,
             &package.manifest_path,
             &package.payload_root,
@@ -214,6 +230,7 @@ pub(crate) fn compile_new_installed(
         }
         compile_package(
             &compiler,
+            Pace::Now,
             &package.id,
             &package.manifest_path,
             &package.payload_root,

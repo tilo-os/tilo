@@ -302,6 +302,28 @@ impl Cache {
         {
             return Ok(bytes);
         }
+        self.compile_into(&path, module)
+    }
+
+    /// The compiled entry for `module`, compiled for later by work nobody waits on: from the
+    /// cache when it holds one, else compiled without taking the module's turn. An open that
+    /// needs the module meanwhile compiles it at its own priority ([`Self::ensure`]) instead of
+    /// waiting behind this one; whichever finishes first is the entry, renamed into place whole.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::ensure`].
+    pub fn prepare(&self, module: &[u8]) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = self.kept(module) {
+            return Ok(bytes);
+        }
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|error| format!("{}: {error}", self.dir.display()))?;
+        self.compile_into(&self.dir.join(self.name(module)), module)
+    }
+
+    /// Compile `module` and rename its sealed entry into `path` whole.
+    fn compile_into(&self, path: &Path, module: &[u8]) -> Result<Vec<u8>, String> {
         let compiled = wasmtime::Module::new(&self.engine, module)
             .map_err(|error| format!("the module does not compile: {error}"))?;
         COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -315,7 +337,7 @@ impl Cache {
             .and_then(|()| written.as_file().sync_all())
             .map_err(|error| format!("{}: {error}", path.display()))?;
         written
-            .persist(&path)
+            .persist(path)
             .map_err(|error| format!("{}: {}", path.display(), error.error))?;
         Ok(entry)
     }
