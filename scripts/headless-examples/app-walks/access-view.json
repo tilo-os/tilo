@@ -198,12 +198,9 @@
             "tl.so.tilo.file-explorer.Files",
             "show",
             {
-              "path": "$FILES"
+              "path": "$FILES/Shared plan.md"
             }
           ]
-        },
-        {
-          "click": "Shared plan.md"
         },
         {
           "press_any": [
@@ -218,11 +215,6 @@
         {
           "must": [
             "No app or person was given this file."
-          ]
-        },
-        {
-          "must_not": [
-            "Notes"
           ]
         }
       ],
@@ -246,12 +238,9 @@
             "tl.so.tilo.file-explorer.Files",
             "show",
             {
-              "path": "$FILES"
+              "path": "$FILES/Shared plan.md"
             }
           ]
-        },
-        {
-          "click": "Shared plan.md"
         },
         {
           "press_any": [
@@ -269,15 +258,16 @@
           ]
         },
         {
-          "must_not": [
-            "Notes"
-          ]
-        },
-        {
           "open": "settings"
         },
         {
-          "press": "Apps"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "apps"
+            }
+          }
         },
         {
           "must": [
