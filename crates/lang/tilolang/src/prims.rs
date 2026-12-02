@@ -352,6 +352,21 @@ pub fn unknown_icon(snake: &str) -> String {
     format!("there is no icon `.{snake}`{hint}")
 }
 
+/// [`unknown_icon`] for an icon named as text (`icon: "rotate-cw"`), the way such text names one.
+pub fn unknown_icon_name(name: &str) -> String {
+    let close: Vec<String> = icon_suggestions(&name.replace('-', "_"))
+        .iter()
+        .map(|dot| format!("\"{}\"", dot.trim_start_matches('.').replace('_', "-")))
+        .collect();
+    let hint = if close.is_empty() {
+        "; icons are the platform's icon set, such as \"plus\", \"pin\" or \"more-horizontal\""
+            .to_string()
+    } else {
+        format!("; close ones: {}", close.join(", "))
+    };
+    format!("there is no icon \"{name}\"{hint}")
+}
+
 fn icon_suggestions(snake: &str) -> Vec<String> {
     let words: Vec<&str> = snake.split('_').filter(|w| w.len() > 2).collect();
     let mut out: Vec<String> = icons()

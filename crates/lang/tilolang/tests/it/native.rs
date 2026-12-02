@@ -870,6 +870,25 @@ tilo_test_env::scenario! {
         ok(&row("Text"));
         ok(&row("Option<Text>"));
         expect("E097", &row("Int"));
+        // Written out as text, a record's `icon` names one of the set, or none when empty: a name
+        // the set lacks would draw its button without a glyph.
+        let made = |icon: &str| {
+            format!(
+                "type R {{\n    label: Text\n    icon: Text\n}}\ntype Rs {{\n    rs: Collection<R>\n}}\naction a(x: Rs) {{\n    x.rs.insert(R(label: \"Again\", icon: \"{icon}\"))\n}}"
+            )
+        };
+        ok(&made("rotate-cw"));
+        ok(&made("more_horizontal"));
+        ok(&made(""));
+        expect("E091", &made("refresh-cw"));
+        let err = tilolang::compile_package(
+            &format!("app t.x \"X\"\n{}\n", made("refresh-cw")),
+            &tilolang::IdsLock::new(),
+            &[],
+        )
+        .expect_err("fails");
+        assert_eq!(err[0].code, "E091");
+        assert!(err[0].message.contains("\"refresh-cw\""), "{}", err[0].message);
     }
 
     phase a_field_is_its_name_its_type_and_its_default;

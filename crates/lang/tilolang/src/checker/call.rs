@@ -1415,6 +1415,9 @@ impl Checker<'_> {
                 );
             }
             self.refuse_who_acted(key, f, &a.value, a.value.span);
+            if f.name == "icon" {
+                self.icon_text(&a.value);
+            }
             let v = self.expr_as(&a.value, &f.ty);
             let (imp, c) = store_op(&f.ty, Imp::RecSetI, Imp::RecSetF, Imp::RecSetH);
             stmts.push(Stmt::Eval(Ex::host(
@@ -1430,6 +1433,25 @@ impl Checker<'_> {
         // A record field it leaves out starts holding a record of its own when it is made.
         self.check_held(key, &given, span);
         Ex::new(Ek::Seq(stmts, Box::new(Ex::local(tmp, ty.clone()))), ty)
+    }
+
+    /// A record's `icon` written out as text (`NoticeAction(icon: "rotate-cw")`) names the glyph
+    /// its button shows, so a name the icon set lacks is refused here rather than drawing a
+    /// button without it. Empty text is no icon.
+    fn icon_text(&mut self, e: &ast::Expr) {
+        let ExprKind::Str(parts) = &e.kind else {
+            return;
+        };
+        let mut name = String::new();
+        for part in parts {
+            match part {
+                ast::StrPart::Lit(text) => name.push_str(text),
+                ast::StrPart::Interp(_) => return,
+            }
+        }
+        if !name.is_empty() && prims::icon(&name).is_none() {
+            self.err("E091", e.span, prims::unknown_icon_name(&name));
+        }
     }
 
     /// `person("Mia")` in a scenario: an actor whose id is `scenario:Mia`; nothing else makes

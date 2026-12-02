@@ -175,6 +175,8 @@ impl Described for Button {
                 Self::icon_only(key, icon, name)
             }
             Some(icon) => Self::new(key, &label).with_icon(icon),
+            // Without its glyph (an icon the set lacks), an icon-only button says its name.
+            None if label.is_empty() => Self::new(key, accessible_name.as_deref().unwrap_or("")),
             None => Self::new(key, &label),
         };
         if let Some(name) = accessible_name {

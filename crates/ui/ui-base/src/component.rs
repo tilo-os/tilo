@@ -153,6 +153,12 @@ pub trait PropType: Sized {
         let _ = source;
         Self::from_value(value)
     }
+
+    /// The value where its prop is optional (`Option<Self>`): what [`Self::read`] reads, unless a
+    /// type has a way to stand without one, as an icon the set lacks does.
+    fn read_optional(value: &Value, source: &mut dyn Source) -> Result<Option<Self>, String> {
+        Self::read(value, source).map(Some)
+    }
 }
 
 /// The field `name` of a case's `fields`, read as a `T`: `None` when the case leaves it out or holds
@@ -287,7 +293,7 @@ impl<T: PropType> PropType for Option<T> {
     fn read(value: &Value, source: &mut dyn Source) -> Result<Self, String> {
         match value {
             Value::None => Ok(None),
-            other => T::read(other, source).map(Some),
+            other => T::read_optional(other, source),
         }
     }
 }
@@ -416,6 +422,21 @@ impl PropType for Icon {
             Value::Icon(name) | Value::Text(name) => Self::from_name(&name.replace('_', "-"))
                 .ok_or_else(|| format!("names no icon: {name}")),
             other => Err(wrong(&Self::ty(), other)),
+        }
+    }
+
+    /// A control's optional icon that names none of the set (a name only known at run time: a
+    /// notice's action, another device's data) leaves the control without its glyph, and the
+    /// control says what it does in words; it is never dropped from the view. A name written out
+    /// in the source is refused when the app is built.
+    fn read_optional(value: &Value, _source: &mut dyn Source) -> Result<Option<Self>, String> {
+        match Self::from_value(value) {
+            Ok(icon) => Ok(Some(icon)),
+            Err(error) if matches!(value, Value::Icon(_) | Value::Text(_)) => {
+                tracing::warn!(%error, "a control's icon is not in the set; it shows its label");
+                Ok(None)
+            }
+            Err(error) => Err(error),
         }
     }
 }

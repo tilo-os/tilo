@@ -168,6 +168,41 @@ fn own_device_effects_run_for_guests_and_refusals_are_said() {
 }
 
 #[test]
+fn a_button_whose_icon_is_not_in_the_set_still_says_what_it_does() {
+    let given = |icon: &str| {
+        tilo_ui_app::component_testing::given(
+            "retry",
+            &[
+                ("label", Value::Text("Try again".into())),
+                ("icon", Value::Text(icon.into())),
+                ("icon_only", Value::Bool(true)),
+            ],
+        )
+    };
+    // The view builds it: a name the set lacks costs the glyph, never the button.
+    let registry = Registry::of(&[&tilo_ui_controls::COMPONENTS]);
+    if let Err(error) = registry.build("Button", &mut given("refresh-cw")) {
+        panic!("the view drops the button: {error}");
+    }
+    let shown = |icon: &str| {
+        let props =
+            <ButtonProps as tilo_ui_base::component::Component>::from_source(&mut given(icon))
+                .expect("reads");
+        let button = <Button as Described>::from_props("retry", props);
+        (button.glyph(), measured_button_rect(button, 1.0))
+    };
+    let (glyph, unknown) = shown("refresh-cw");
+    let (known_glyph, known) = shown("rotate-cw");
+    assert_eq!(known_glyph, Some(Icon::RotateCw));
+    assert_eq!(known.width(), 32.0, "a glyph alone is square: {known:?}");
+    assert_eq!(glyph, None);
+    assert!(
+        unknown.width() > 2.0 * known.width(),
+        "without its glyph the button says \"Try again\": {unknown:?}"
+    );
+}
+
+#[test]
 fn intrinsic_buttons_remeasure_and_size_from_their_control_size() {
     fn intrinsic_width_holds_the_whole_label() {
         let mut text = TextRenderer::new();
