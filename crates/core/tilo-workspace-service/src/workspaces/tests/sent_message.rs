@@ -271,7 +271,7 @@ async fn content_is_named_by_the_resources_its_reader_reads_as_writes_leave_them
         );
         async move {
             workspaces
-                .store_naming_content(&workspace, &reader, &address)
+                .store_naming_content(&workspace, &reader, &address, Asked::Here)
                 .await
         }
     };
@@ -427,23 +427,23 @@ async fn a_picture_in_a_documents_words_is_named_for_the_documents_readers() {
     }];
     assert_eq!(
         workspaces
-            .store_naming_content(&workspace, &person, PICTURE)
+            .store_naming_content(&workspace, &person, PICTURE, Asked::Here)
             .await,
         document,
         "the document's reader finds it naming the picture in its words"
     );
     assert_eq!(
         workspaces
-            .store_naming_content(&workspace, &stranger, PICTURE)
+            .store_naming_content(&workspace, &stranger, PICTURE, Asked::Here)
             .await,
         workspaces
-            .store_naming_content(&workspace, &stranger, &"e5".repeat(32))
+            .store_naming_content(&workspace, &stranger, &"e5".repeat(32), Asked::Here)
             .await,
         "whoever the document is sealed from finds what they find of content nothing names"
     );
     assert!(
         workspaces
-            .store_naming_content(&workspace, &stranger, PICTURE)
+            .store_naming_content(&workspace, &stranger, PICTURE, Asked::Here)
             .await
             .is_empty()
     );
@@ -458,7 +458,7 @@ async fn a_picture_in_a_documents_words_is_named_for_the_documents_readers() {
     .expect("the words are cleared");
     assert!(
         workspaces
-            .store_naming_content(&workspace, &person, PICTURE)
+            .store_naming_content(&workspace, &person, PICTURE, Asked::Here)
             .await
             .is_empty(),
         "words that no longer hold the picture name nothing"

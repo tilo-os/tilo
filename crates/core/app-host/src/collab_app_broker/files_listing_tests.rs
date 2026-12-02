@@ -14,7 +14,7 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{InvocationId, InvocationUpdate};
 
-use tilo_workspace_service::workspaces::{NamingResource, SentMessage};
+use tilo_workspace_service::workspaces::{Asked, NamingResource, SentMessage};
 
 use crate::services::{FilesEntry, FilesTreePuts};
 use crate::test_support::{WorkspaceId, WorkspaceTree};
@@ -127,13 +127,20 @@ impl FilesTreePuts for Recorder {
         workspace: WorkspaceId,
         reader: &str,
         address: &str,
+        asked: Asked,
     ) -> Vec<NamingResource> {
+        // A reader set that stays on this device reads nothing asked from another.
+        let here = format!("{}{reader}", collab_types::DEVICE_READERS);
         self.2
             .lock()
             .unwrap()
             .iter()
             .filter(|named| named.workspace == workspace.to_string() && named.address == address)
-            .filter(|named| named.readers.iter().any(|one| one == "*" || one == reader))
+            .filter(|named| {
+                named.readers.iter().any(|one| {
+                    one == "*" || one == reader || (asked == Asked::Here && *one == here)
+                })
+            })
             .map(|named| named.resource.clone())
             .collect()
     }
@@ -685,13 +692,15 @@ const SECRETS: &str = "test.secrets";
 
 /// Contents the workspace's resources name: a file a message carries, read by every member; one
 /// sealed to the owner; one sealed to Bo; one kept by the secrets app, read by every member; one
-/// only another workspace names; and one nothing names.
+/// only another workspace names; one the owner reads on this device alone; and one nothing names.
 const SHARED: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const OWNERS: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const BOS: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 const SECRET: &str = "4444444444444444444444444444444444444444444444444444444444444444";
 const ELSEWHERE: &str = "5555555555555555555555555555555555555555555555555555555555555555";
 const UNKNOWN: &str = "6666666666666666666666666666666666666666666666666666666666666666";
+/// Content only a resource the owner reads on this device alone names.
+const KEPT_HERE: &str = "7777777777777777777777777777777777777777777777777777777777777777";
 
 /// The resources of the workspace `workspace` (and one of another) that name content.
 fn naming(workspace: &str) -> Vec<Named> {
@@ -712,6 +721,11 @@ fn naming(workspace: &str) -> Vec<Named> {
         named(OWNERS, (CHAT, "owners"), &[&owner_id()]),
         named(BOS, (CHAT, "bos"), &[BO]),
         named(SECRET, (SECRETS, "secret"), &["*"]),
+        named(
+            KEPT_HERE,
+            (CHAT, "kept-here"),
+            &[&format!("{}{}", collab_types::DEVICE_READERS, owner_id())],
+        ),
         elsewhere,
     ]
 }
@@ -875,4 +889,34 @@ async fn content_is_read_by_its_address_only_through_a_resource_its_reader_reads
         .unwrap()
         .retain(|named| named.address != SHARED);
     refused_as_unknown(&fixture, &bo, SHARED, "Bo, once nothing names the file").await;
+}
+
+/// Content a resource names that its person reads on this device alone is read by its address
+/// on this device, and refused to that person's call from another of their devices exactly as
+/// content nothing names, while what they read everywhere reaches them there too.
+#[tokio::test]
+async fn content_kept_on_this_device_alone_is_refused_to_a_call_from_another() {
+    let workspace = WorkspaceId::from_u128(71).to_string();
+    let fixture = fixture_with(
+        Recorder(Mutex::default(), Vec::new(), Mutex::new(naming(&workspace))),
+        |_| {},
+    );
+    let here = owner(&workspace);
+    reads(&fixture, &here, KEPT_HERE, "the owner, on this device").await;
+
+    let elsewhere = owner(&workspace).from_another_device();
+    reads(
+        &fixture,
+        &elsewhere,
+        SHARED,
+        "the owner, from another device, of a message's file",
+    )
+    .await;
+    refused_as_unknown(
+        &fixture,
+        &elsewhere,
+        KEPT_HERE,
+        "the owner, from another device, of a file kept on this one",
+    )
+    .await;
 }

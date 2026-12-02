@@ -312,11 +312,12 @@ impl AppBrokerState {
             return false;
         };
         let reader = tilo_workspace_service::workspaces::person_reading(caller);
+        let asked = tilo_workspace_service::workspaces::Asked::by(caller);
         let naming = |address: &str| {
             // The index is read on a thread of its own, as the folder's reads are: it waits for
             // the workspace's records, which this device's runtime serves meanwhile.
             let (puts, reader, address) = (puts.clone(), reader.clone(), address.to_owned());
-            std::thread::spawn(move || puts.naming_content(id, &reader, &address))
+            std::thread::spawn(move || puts.naming_content(id, &reader, &address, asked))
                 .join()
                 .unwrap_or_default()
                 .into_iter()

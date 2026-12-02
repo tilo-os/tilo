@@ -3133,16 +3133,19 @@ impl Workspaces {
     /// and its id. Read from the store's index of what each resource names, as every write leaves
     /// it: whoever may read one of them may read that content by its address, and nobody else.
     /// None where this device does not hold the workspace, or nothing `reader` reads names it.
+    /// Asked from another device, a resource that stays on this device names nothing
+    /// ([`Self::naming_content_in`]).
     pub async fn store_naming_content(
         &self,
         workspace: &str,
         reader: &str,
         address: &str,
+        asked: Asked,
     ) -> Vec<NamingResource> {
         let Ok(reading) = self.reading_now(workspace).await else {
             return Vec::new();
         };
-        self.naming_content_in(&reading, reader, address, Asked::Here)
+        self.naming_content_in(&reading, reader, address, asked)
     }
 
     /// [`Self::store_naming_content`] from `reading`, the copy a link's answer holds already: read
@@ -4402,7 +4405,21 @@ impl Workspaces {
 /// Where content asked for by its address is asked from: this device, or another one, which
 /// reads no resource that stays on this device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Asked {
+pub enum Asked {
+    /// On this device.
     Here,
+    /// By another device, over its link to this one.
     FromAnotherDevice,
+}
+
+impl Asked {
+    /// Where `caller`'s call was asked from.
+    #[must_use]
+    pub const fn by(caller: &tilo_actions::remote::Caller) -> Self {
+        if caller.is_from_another_device() {
+            Self::FromAnotherDevice
+        } else {
+            Self::Here
+        }
+    }
 }

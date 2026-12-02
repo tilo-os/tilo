@@ -15,7 +15,7 @@ use neighbour_wire::content::Wanted;
 use tilo_broker_core::route::CrdtRoute;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_workspace_service::content::{ContentScope, ContentShelf};
-use tilo_workspace_service::workspaces::fixtures;
+use tilo_workspace_service::workspaces::{Asked, fixtures};
 
 use crate::device::two_devices_tests::{TwoDevices, founding_and_desk};
 
@@ -159,14 +159,19 @@ async fn bytes_named_only_by_a_record_kept_on_the_laptop_alone_are_lacking_to_th
     let person = hex::encode(devices.person);
     let readers = format!("{}{person}", collab_types::DEVICE_READERS);
     let kept = kept_on_the_laptop(&devices, &readers).await;
-    assert!(
-        !devices
+    let named = |asked| {
+        devices
             .first
             .copies()
-            .store_naming_content(&kept.own, &person, &kept.hash)
-            .await
-            .is_empty(),
+            .store_naming_content(&kept.own, &person, &kept.hash, asked)
+    };
+    assert!(
+        !named(Asked::Here).await.is_empty(),
         "on the laptop, the record names the picture"
+    );
+    assert!(
+        named(Asked::FromAnotherDevice).await.is_empty(),
+        "to a call from another device, an app's read by the picture's address, it names nothing"
     );
 
     assert_eq!(

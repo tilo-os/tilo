@@ -458,7 +458,8 @@ pub trait FilesTreePuts: Send + Sync {
     }
 
     /// The resources of `workspace` that name the content at `address` (its lowercase hash) and
-    /// that `reader` (a person's key, hex) is among the readers of, each by its app, kind and id,
+    /// that `reader` (a person's key, hex) is among the readers of, asked from where `asked` says
+    /// (another device reads no resource that stays on this one), each by its app, kind and id,
     /// read from the workspace's index of what its resources name: who may read that content by
     /// its address is whoever may read one of them. None where a host holds no records to read
     /// them from.
@@ -467,6 +468,7 @@ pub trait FilesTreePuts: Send + Sync {
         _workspace: tilo_server_protocol::WorkspaceId,
         _reader: &str,
         _address: &str,
+        _asked: tilo_workspace_service::workspaces::Asked,
     ) -> Vec<tilo_workspace_service::workspaces::NamingResource> {
         Vec::new()
     }
@@ -529,8 +531,11 @@ impl FilesTreePuts for tilo_workspace_service::files::OpenedFiles {
         workspace: tilo_server_protocol::WorkspaceId,
         reader: &str,
         address: &str,
+        asked: tilo_workspace_service::workspaces::Asked,
     ) -> Vec<tilo_workspace_service::workspaces::NamingResource> {
-        tilo_workspace_service::files::OpenedFiles::naming_content(self, workspace, reader, address)
+        tilo_workspace_service::files::OpenedFiles::naming_content(
+            self, workspace, reader, address, asked,
+        )
     }
 }
 
