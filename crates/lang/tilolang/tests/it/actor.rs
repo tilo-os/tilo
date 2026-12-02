@@ -15,7 +15,7 @@ tilo_test_env::scenario! {
         let c = compile_body(&format!(
             "{MESSAGE}action post(r: Room, text: Text) {{\n    let m = r.messages.insert(Message(author: invoker))\n    let p = m.parts.insert(Part(body: text))\n    run_block(p, text)\n}}\n\
 fn mine(m: Message, p: Actor) -> Bool {{\n    return m.author == p\n}}\n\
-view v(m: Message) {{\n    text(m.author.name())\n    text(\"by {{m.author}}\")\n}}"
+view v(m: Message) {{\n    text(m.author.name() ?? \"unnamed\")\n    text(\"by {{m.author}}\")\n}}"
         ));
         validate(&c.wasm);
         let post = c
@@ -49,7 +49,14 @@ view v(m: Message) {{\n    text(m.author.name())\n    text(\"by {{m.author}}\")\
 
     phase an_action_and_a_view_read_the_invoker;
     {
-        assert!(codes("view v() {\n    text(invoker.name())\n}").is_empty());
+        assert!(
+            codes("view v() {\n    text(invoker.name() ?? \"unnamed\")\n}").is_empty(),
+            "a view words the unnamed member itself"
+        );
+        assert!(
+            !codes("fn f() -> Text {\n    return invoker.name()\n}").is_empty(),
+            "the invoker's name is optional, never a text of its own"
+        );
         assert_eq!(
             codes("fn f() -> Actor {\n    return invoker\n}"),
             vec!["E049"]
@@ -74,7 +81,9 @@ view v(m: Message) {{\n    text(m.author.name())\n    text(\"by {{m.author}}\")\
             "a person the action acts on; who acts is `invoker`"
         );
         assert!(codes("fn f(p: Actor) -> Actor {\n    return p\n}").is_empty());
-        assert!(codes("view v(p: Actor) {\n    text(p.name())\n}").is_empty());
+        assert!(
+            codes("view v(p: Actor) {\n    text(p.name() ?? \"unnamed\")\n}").is_empty()
+        );
     }
 
     phase run_block_needs_a_part_with_an_invocation_field;
