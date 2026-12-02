@@ -43,9 +43,17 @@ class GatewayFeaturesTests(unittest.TestCase):
         Named flags, not positions: with CI set a run that names its packages
         builds them beside the family's `unify` member, and a test run takes
         CI's profile and the no-fail-fast the timings need. Features are never
-        added this way; they come through that member's manifest.
+        added this way; they come through that member's manifest. A nextest run's
+        filter is composed with the leave-outs every run takes, so its value is
+        the one the caller gave and those terms.
         """
-        self.assertEqual(argv[:len(command)], command)
+        self.assertGreaterEqual(len(argv), len(command))
+        filter_at = command.index("-E") + 1 if "-E" in command else None
+        for at, (got, want) in enumerate(zip(argv, command)):
+            if at == filter_at:
+                self.assertTrue(got.startswith(f"({want}) & ("), got)
+            else:
+                self.assertEqual(got, want, f"argument {at}")
         extra = list(argv[len(command):])
         for flag, value in (("-p", "workspace-unify"), ("--profile", "ci")):
             if flag in extra:
@@ -61,8 +69,11 @@ class GatewayFeaturesTests(unittest.TestCase):
             root = Path(directory)
             ci = root / "tools/ci"
             ci.mkdir(parents=True)
-            for name in ("nextest.sh", "handed.sh", "package_features.py"):
+            for name in ("nextest.sh", "handed.sh", "package_features.py", "nextest_filters.py"):
                 shutil.copy(ROOT / "tools/ci" / name, ci / name)
+            (root / ".config").mkdir()
+            for name in ("nextest-filters.toml", "nextest.toml"):
+                shutil.copy(ROOT / ".config" / name, root / ".config" / name)
             # A nextest run executes as given (its profile sets up the test
             # environment); other commands run under tools/test-env.sh.
             (root / "tools/test-env.sh").write_text(

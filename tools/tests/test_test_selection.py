@@ -91,9 +91,9 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         # A run handed none of the programs its package's tests start builds them first.
         self.assertTrue(ran[-1].startswith("nextest run"), ran)
+        self.assertIn("(test(workspace_actions::flow_customer_workspaces::)) & (not (", ran[-1])
         self.assertIn(
-            "(test(workspace_actions::flow_customer_workspaces::)) & "
-            "(test(/(?:^|::)workspace_actions::flow_customer_workspaces::one(?:$|::)/))",
+            "& (test(/(?:^|::)workspace_actions::flow_customer_workspaces::one(?:$|::)/))",
             ran[-1],
         )
 
@@ -108,10 +108,11 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("-E (not (", ran[-1], "beside the shared filters")
         self.assertIn("& (test(/(?:^|::)x::y(?:$|::)/))", ran[-1])
 
-    def test_a_run_with_no_selection_is_its_command_unchanged(self) -> None:
+    def test_a_run_with_no_selection_gets_no_selection_filter(self) -> None:
         result, ran = self.run_wrapper("", self.RUN)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("-E test(workspace_actions::flow_customer_workspaces::)", ran[-1])
+        # Its own filter, composed with the leave-outs every run takes, and nothing more.
+        self.assertIn("-E (test(workspace_actions::flow_customer_workspaces::)) & (", ran[-1])
         self.assertNotIn("(?:^|::)", ran[-1])
 
 

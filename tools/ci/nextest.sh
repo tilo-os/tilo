@@ -15,13 +15,15 @@
 # helper, the PAM module) is a setup step of that profile too: in this
 # wrapper's environment every one of them would key each build script's and
 # proc macro's cache entry, so jobs testing different packages would share no
-# build. Without an -E of its
-# own, the run leaves out the visual goldens (they run alone, on their image) and
-# the flows (their own check), as .config/nextest-filters.toml says. With one the
-# filter is left as given, but for the tests whose capability this machine lacks
-# (.config/nextest-capabilities.toml): those are left out of every run, the
-# probe of them taken here, where the tests run, so a workflow's run and a job
-# t shards leave them out alike.
+# build. Every run leaves out the visual goldens (they run alone, on their
+# image), the flows and the timed budgets (their own checks), as
+# .config/nextest-filters.toml says: the leave-out is composed with any -E the
+# run names, because t hands each shard an -E of its own. A check that runs one
+# of those groups itself names it in T_NEXTEST_RUNS (its t.toml command), and that
+# group's leave-out is not added. So are the tests whose capability this machine
+# lacks (.config/nextest-capabilities.toml) left out of every run, the probe of
+# them taken here, where the tests run, so a workflow's run and a job t shards
+# leave them out alike.
 # A run narrowed by `t test <check> --test <name>` is handed the names in T_TESTS,
 # one per line, by the check that declares `tests = "env"` (t.toml); every nextest
 # run it wraps is intersected with them (tools/ci/test_selection.py names them as
@@ -57,7 +59,6 @@ fi
 ulimit -c 0
 
 tested=" "
-explicit=0
 nextest=0
 [[ ${1:-} == cargo && ${2:-} == nextest ]] && nextest=1
 # Whether the command starts tests. t's build of a test family lists the test binaries (`cargo
@@ -95,7 +96,6 @@ named_features=0
 for (( index = 0; index < ${#arguments[@]}; index++ )); do
     case ${arguments[index]} in
         -p|--package) tested+="$(package_name "${arguments[index + 1]}") " ;;
-        -E|--filterset|--filter-expr) explicit=1 ;;
         --features|--features=*|-F|-F?*|--all-features) named_features=1 ;;
     esac
 done
@@ -155,7 +155,29 @@ if (( runs_tests )) && tests tilo-agent-session tilo-session; then
     [[ -n $path ]] || cargo build --locked -p tilolang-process --bin tilolang-process
 fi
 
-if (( nextest && ! explicit )); then
+# Compose a leave-out with the run's own filterset, if it names one: nextest takes one filterset,
+# and the run is narrowed by the terms its -E names and the leave-out alike. A run that names none
+# gets the leave-out as its filter.
+compose_filter() {
+    local added=$1 index merged=0
+    for (( index = 0; index < ${#arguments[@]}; index++ )); do
+        case ${arguments[index]} in
+            -E|--filterset|--filter-expr)
+                arguments[index + 1]="(${arguments[index + 1]}) & ($added)"
+                merged=1
+                ;;
+        esac
+    done
+    (( merged )) || arguments+=(-E "$added")
+}
+
+# Whether this run is one of the checks that runs `group`'s tests itself, named in its T_NEXTEST_RUNS
+# (its t.toml command): its leave-out is then not added.
+runs_group() {
+    [[ ",${T_NEXTEST_RUNS:-}," == *",$1,"* ]]
+}
+
+if (( nextest )) && [[ ${3:-} == run ]]; then
     # shellcheck disable=SC1090
     source <(python3 - "$root/tools/ci" <<'PY'
 import shlex, sys
@@ -165,15 +187,24 @@ for name, value in nextest_filters.filters().items():
     print(f"{name}={shlex.quote(value)}")
 PY
 )
-    left_out="not (${GOLDEN_FILTER:-})"
+    # The leave-out is composed with any -E the run names. t hands each shard an -E of its own, so
+    # leaving the run as given whenever it named one let a shard run these tests: the budgets then
+    # failed on the timed programs a shard is not handed, and the goldens and flows ran beside the
+    # tests of a package rather than in their own check.
+    left_out=""
+    add_leave_out() {
+        [[ -z $1 ]] || left_out="${left_out:+${left_out} & }not (${1})"
+    }
+    # The visual goldens run alone, on their image (the `goldens` family).
+    runs_group goldens || add_leave_out "${GOLDEN_FILTER:-}"
     # The flows (docs/architecture/flows.md) are the `flows` check's to run, tests whose name
     # carries a `flow_<name>` module: an ordinary run of their package leaves them out, so a flow
     # still being built stays red without turning the package's own test check red. A tree whose
     # shared filters know none (an older rev) leaves them in, as it did before they existed.
-    [[ -z ${FLOWS_FILTER:-} ]] || left_out+=" & not (${FLOWS_FILTER})"
+    runs_group flows || add_leave_out "${FLOWS_FILTER:-}"
     # The budgets over optimised builds are the `app-open-budget` check's, which builds them.
-    [[ -z ${BUDGETS_FILTER:-} ]] || left_out+=" & not (${BUDGETS_FILTER})"
-    arguments+=(-E "$left_out")
+    runs_group budgets || add_leave_out "${BUDGETS_FILTER:-}"
+    [[ -z $left_out ]] || compose_filter "$left_out"
 fi
 # A test whose capability the ci profile's setup promises (tools/test-env-setup.sh sets every
 # mapped capability's TILO_REQUIRE_*) fails where this machine lacks it, so the run leaves that
@@ -204,18 +235,7 @@ if (( nextest )) && [[ ${3:-} == run && -f $root/.config/nextest-capabilities.to
         # shellcheck disable=SC2086 # one package per word, as the runners name them
         left_out=$(python3 "$root/tools/ci/capability_filter.py" --packages $runtime_packages)
     fi
-    if [[ -n $left_out ]]; then
-        merged=0
-        for (( index = 0; index < ${#arguments[@]}; index++ )); do
-            case ${arguments[index]} in
-                -E|--filterset|--filter-expr)
-                    arguments[index + 1]="(${arguments[index + 1]}) & ($left_out)"
-                    merged=1
-                    ;;
-            esac
-        done
-        (( merged )) || arguments+=(-E "$left_out")
-    fi
+    [[ -z $left_out ]] || compose_filter "$left_out"
 fi
 # The tests a run names (`t test <check> --test`): a check whose t.toml declares `tests = "env"`
 # is handed them in T_TESTS, one per line, and runs those alone. A command the check runs is
@@ -226,16 +246,7 @@ fi
 # package's tests.
 if (( nextest )) && [[ ${3:-} == run ]] && [[ -n ${T_TESTS:-} ]]; then
     selection=$(python3 "$root/tools/ci/test_selection.py")
-    merged=0
-    for (( index = 0; index < ${#arguments[@]}; index++ )); do
-        case ${arguments[index]} in
-            -E|--filterset|--filter-expr)
-                arguments[index + 1]="(${arguments[index + 1]}) & ($selection)"
-                merged=1
-                ;;
-        esac
-    done
-    (( merged )) || arguments+=(-E "$selection")
+    compose_filter "$selection"
 fi
 # A package whose sources declare no test at all (a load generator, a bin-only
 # tool) passes with none run: run alone, nextest would answer "no tests to run",

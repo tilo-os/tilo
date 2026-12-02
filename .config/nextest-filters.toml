@@ -24,7 +24,8 @@ push_only = """
 # carries a `flow_<name>` module, kept in the tests of the package that serves
 # it; the `flows` check in t.toml runs one flow's tests at a time, so a flow
 # still being built stays red without turning its package's own test check
-# red. Every run that names no filter of its own leaves them out.
+# red. Every run leaves them out, except the check that names them itself
+# (the flows check's T_NEXTEST_RUNS, tools/ci/nextest.sh).
 # A module whose name merely starts with `flow_` (`flow_tests`) would match too
 # and run nowhere, so no other test module is named that way.
 flows = """
@@ -35,7 +36,7 @@ test(/^flow_[a-z0-9_]+::/) or test(/::flow_[a-z0-9_]+::/)
 # takes on the session, launcher and tilolang runtime built as a person runs them; the daemon's
 # start budget times an app's first call with no window, which only means something on a machine
 # with room. The `app-open-budget` check in t.toml builds what they start and runs them where t has
-# room; every run that names no filter of its own leaves them out, so the `test` family builds no
+# room; every run leaves them out, except that check, so the `test` family builds no
 # optimised program and a loaded shard fails no timing.
 budgets = """
 (package(tilo-session) and binary(it) and test(app_open_budget::)) or

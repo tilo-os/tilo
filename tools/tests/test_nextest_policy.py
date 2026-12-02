@@ -383,7 +383,7 @@ class NextestPolicyTests(unittest.TestCase):
         text = T_NEXTEST.read_text(encoding="utf-8")
         self.assertIn("tools/ci/capability_filter.py", text)
         # Into the filter the run was given, not beside it: nextest takes one.
-        self.assertIn('(${arguments[index + 1]}) & ($left_out)', text)
+        self.assertIn('compose_filter "$left_out"', text)
 
     def test_every_capability_names_a_test_that_exists(self) -> None:
         # nextest reads `test(=NAME)` as the whole test name, the module path
@@ -439,7 +439,7 @@ class NextestPolicyTests(unittest.TestCase):
         families = tomllib.loads(T_TOML.read_text(encoding="utf-8"))["cargo"]
         unified = 0
         for family in families:
-            if "tools/ci/nextest.sh" not in family.get("wrapper", []):
+            if not any("tools/ci/nextest.sh" in part for part in family.get("wrapper", [])):
                 continue
             args = family["args"]
             given = [args[i + 1] for i, arg in enumerate(args) if arg in ("--features", "-F")]
@@ -705,8 +705,13 @@ class WrapperHandedProgramTests(unittest.TestCase):
     carries none of them into a build (tools/tests/test_test_environment.py).
     """
 
+    # The shared filters an ordinary t shard leaves out of its run, composed into the -E t gave it.
+    LEAVE_OUT = " & ".join(
+        f"not ({nextest_filters.filters()[name]})"
+        for name in ("GOLDEN_FILTER", "FLOWS_FILTER", "BUDGETS_FILTER")
+    )
     # The run's cargo argv, as the fake cargo records it: everything after `cargo`.
-    RUN = "nextest run --locked --profile ci -E all() --test it --no-fail-fast"
+    RUN = f"nextest run --locked --profile ci -E (all()) & ({LEAVE_OUT}) --test it --no-fail-fast"
     # Each program a package's tests need, and the build a shard that was handed none makes.
     BUILDS = {
         "app": "build --locked -p package-actions --bin app",
@@ -727,9 +732,14 @@ class WrapperHandedProgramTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             tree, programs = Path(work) / "tree", Path(work) / "bin"
             (tree / "tools" / "ci").mkdir(parents=True)
+            (tree / ".config").mkdir()
             programs.mkdir()
             shutil.copy(T_NEXTEST, tree / "tools" / "ci" / "nextest.sh")
             shutil.copy(T_NEXTEST.parent / "handed.sh", tree / "tools" / "ci" / "handed.sh")
+            shutil.copy(T_NEXTEST.parent / "nextest_filters.py",
+                        tree / "tools" / "ci" / "nextest_filters.py")
+            for name in ("nextest-filters.toml", "nextest.toml"):
+                shutil.copy(REPO / ".config" / name, tree / ".config" / name)
             (tree / "tools" / "test-env.sh").write_text(
                 '#!/bin/sh\nprintf "test-env\\n" >>"$GIVEN"\nexec "$@"\n'
             )
@@ -773,6 +783,36 @@ class WrapperHandedProgramTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(ran, [*(self.BUILDS[program] for program in programs), self.RUN])
 
+    def test_a_run_that_names_no_filter_gets_the_leave_out_alone(self):
+        # A developer's run names no -E: the shared filters are the filter.
+        command = ("cargo", "nextest", "run", "--locked", "--profile", "ci", "--test", "it")
+        result, ran, _ = self.run_wrapper("tilo-collab-types", command=command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            ran,
+            [f"nextest run --locked --profile ci --test it -E {self.LEAVE_OUT} --no-fail-fast"],
+        )
+
+    def test_the_check_that_runs_a_group_keeps_it(self):
+        # A run whose check runs the goldens, the flows or the timed budgets itself names the group
+        # in T_NEXTEST_RUNS (its t.toml command), and only that group's leave-out is not added.
+        filters = nextest_filters.filters()
+        groups = {"goldens": "GOLDEN_FILTER", "flows": "FLOWS_FILTER", "budgets": "BUDGETS_FILTER"}
+        for group, kept in groups.items():
+            with self.subTest(group=group):
+                left_out = " & ".join(
+                    f"not ({filters[name]})" for name in groups.values() if name != kept
+                )
+                result, ran, _ = self.run_wrapper("tilo-collab-types", T_NEXTEST_RUNS=group)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    ran,
+                    [
+                        "nextest run --locked --profile ci -E (all()) & "
+                        f"({left_out}) --test it --no-fail-fast"
+                    ],
+                )
+
     def test_a_family_build_through_the_wrapper_starts_no_test(self):
         # t's build of a family lists its test binaries and then builds the programs their tests
         # start, both through this wrapper. Neither starts a test: the listing builds no program
@@ -804,7 +844,12 @@ class WrapperHandedProgramTests(unittest.TestCase):
                                                   CI="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 (argv,) = ran
-                self.assertTrue(argv.startswith(" ".join((command + features)[1:])), argv)
+                # The caller's own arguments, around the filter the leave-outs are composed into.
+                head, _, filtered = argv.partition(" -E ")
+                self.assertEqual(head, " ".join((command + features)[1:command.index("-E")]), argv)
+                self.assertTrue(filtered.startswith("(all()) & ("), argv)
+                tail = " ".join((command + features)[command.index("-E") + 2:])
+                self.assertTrue(filtered.endswith(f") {tail} --no-fail-fast"), argv)
                 self.assertNotIn("workspace-unify", argv)
         # Without one it is added, as every CI run of named packages has it.
         result, ran, _ = self.run_wrapper("tilo-collab-types", command=command, CI="1")
@@ -835,9 +880,14 @@ class WrapperHandedProgramTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             tree, programs = Path(work) / "tree", Path(work) / "bin"
             (tree / "tools" / "ci").mkdir(parents=True)
+            (tree / ".config").mkdir()
             programs.mkdir()
             shutil.copy(T_NEXTEST, tree / "tools" / "ci" / "nextest.sh")
             shutil.copy(T_NEXTEST.parent / "handed.sh", tree / "tools" / "ci" / "handed.sh")
+            shutil.copy(T_NEXTEST.parent / "nextest_filters.py",
+                        tree / "tools" / "ci" / "nextest_filters.py")
+            for name in ("nextest-filters.toml", "nextest.toml"):
+                shutil.copy(REPO / ".config" / name, tree / ".config" / name)
             dumped = Path(work) / "env"
             (programs / "cargo").write_text(f'#!/bin/sh\npython3 -c \'{DUMP}\' >"{dumped}"\n')
             (programs / "cargo").chmod(0o755)

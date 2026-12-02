@@ -284,7 +284,7 @@ on = ["dispatch"]
 # The flows of docs/architecture/flows.md, one check per flow so a flow still being built can stay
 # red without turning an ordinary package's test check red: a flow test is a test whose name
 # carries a `flow_<name>` module, and the shared filters (.config/nextest-filters.toml, `flows`)
-# leave those out of every run that names no filter of its own. Each entry runs exactly that flow's
+# leave those out of every run but this check's. Each entry runs exactly that flow's
 # tests, in the package whose tests they are and the way that package's family runs them: a default
 # check, so every change it reaches runs it.
 #
@@ -319,15 +319,15 @@ flow = ["customer-workspaces", "four-devices", "laptop-phone-server"]
 
 [[check.matrix.set]]
 when = { flow = "customer-workspaces" }
-run = "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-/target}\"\ntarget=\"$CARGO_TARGET_DIR\"\ncargo build --locked --profile test -p launcher --bin tilo-launcher --features launcher/dev-overrides\ncargo build --locked --profile test -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch\n# The build's own copies, so the bundle reads regular files beside the tests.\nmkdir -p \"$target/flow-programs\"\ncp -L \"$target/debug/tilo-launcher\" \"$target/debug/tilolang-process\" \"$target/flow-programs/\"\n# The programs this flow's device installs Tasks on, as the ones this run built: a copy each,\n# which the runtime bundle takes as a regular file.\nexport TILO_SIBLING_BIN_tilo_launcher=\"$target/flow-programs/tilo-launcher\"\nexport TILO_SIBLING_BIN_tilolang_process=\"$target/flow-programs/tilolang-process\"\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=fail -p tilo-daemon --test it -E 'test(language::customer_workspaces::)'\n"
+run = "export T_NEXTEST_RUNS=flows\nexport CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-/target}\"\ntarget=\"$CARGO_TARGET_DIR\"\ncargo build --locked --profile test -p launcher --bin tilo-launcher --features launcher/dev-overrides\ncargo build --locked --profile test -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch\n# The build's own copies, so the bundle reads regular files beside the tests.\nmkdir -p \"$target/flow-programs\"\ncp -L \"$target/debug/tilo-launcher\" \"$target/debug/tilolang-process\" \"$target/flow-programs/\"\n# The programs this flow's device installs Tasks on, as the ones this run built: a copy each,\n# which the runtime bundle takes as a regular file.\nexport TILO_SIBLING_BIN_tilo_launcher=\"$target/flow-programs/tilo-launcher\"\nexport TILO_SIBLING_BIN_tilolang_process=\"$target/flow-programs/tilolang-process\"\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=fail -p tilo-daemon --test it -E 'test(language::customer_workspaces::)'\n"
 
 [[check.matrix.set]]
 when = { flow = "four-devices" }
-run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session --test it -E 'test(flow_four_devices::)'\n"
+run = "export T_NEXTEST_RUNS=flows\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session --test it -E 'test(flow_four_devices::)'\n"
 
 [[check.matrix.set]]
 when = { flow = "laptop-phone-server" }
-run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-runtime --lib -E 'test(flow_laptop_phone_server::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_laptop_phone_server::)'\n"
+run = "export T_NEXTEST_RUNS=flows\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-runtime --lib -E 'test(flow_laptop_phone_server::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_laptop_phone_server::)'\n"
 
 # The clippy families run when t has room on main, at every stable head and when asked, not
 # with every push: main is the integration branch and gets minimal testing, and the pre-push
@@ -544,7 +544,11 @@ name = "app-open-budget"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "nextest"
 requires = ["arch=x86_64"]
-wrapper = ["bash", "tools/ci/nextest.sh"]
+# This is the check that runs the timed tests: the shared filters leave them out of every other
+# run. It names its ownership for the test runs alone, in the wrapper's shell, not in the family's
+# environment: a family's environment keys every unit it builds, and this family's test binary is
+# the `test` family's build.
+wrapper = ["bash", "-c", "T_NEXTEST_RUNS=budgets exec bash tools/ci/nextest.sh \"$@\"", "budgets"]
 unify = "workspace-unify"
 packages = ["tilo-session", "tilo-daemon"]
 args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::)) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]

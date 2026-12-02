@@ -17,6 +17,7 @@ def load(name: str, path: Path):
 
 
 TOOLS = Path(__file__).parents[1]
+REPO = TOOLS.parent
 capability = load("capability", TOOLS / "ci/capability_filter.py")
 # What a t.toml family tests, as tools/tests/families.py reads it.
 families = load("families_test", TOOLS / "tests/families.py")
@@ -191,12 +192,21 @@ class WrapperTests(unittest.TestCase):
             programs.mkdir()
             shutil.copy(TOOLS / "ci/nextest.sh", tree / "tools/ci/nextest.sh")
             shutil.copy(TOOLS / "ci/handed.sh", tree / "tools/ci/handed.sh")
+            shutil.copy(TOOLS / "ci/nextest_filters.py", tree / "tools/ci/nextest_filters.py")
             shutil.copy(capability.MANIFEST, tree / ".config/nextest-capabilities.toml")
+            for name in ("nextest-filters.toml", "nextest.toml"):
+                shutil.copy(REPO / ".config" / name, tree / ".config" / name)
             given, asked = Path(work) / "cargo", Path(work) / "python"
             asked.touch()
             (programs / "cargo").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >"{given}"\n')
-            # The tool's answer for a machine that lacks nothing: no filter.
-            (programs / "python3").write_text(f'#!/bin/sh\necho "$*" >>"{asked}"\n')
+            # The tool's answer for a machine that lacks nothing: no filter. The wrapper's own read
+            # of the shared filters is an interpreter too (`python3 - <dir>`), and is served by the
+            # real one: only the capability probe is counted.
+            real_python = shutil.which("python3")
+            (programs / "python3").write_text(
+                f'#!/bin/sh\nif [ "$1" = "-" ]; then exec "{real_python}" "$@"; fi\n'
+                f'echo "$*" >>"{asked}"\n'
+            )
             for program in programs.iterdir():
                 program.chmod(0o755)
             env = {"PATH": f"{programs}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
@@ -208,8 +218,15 @@ class WrapperTests(unittest.TestCase):
             result = subprocess.run(["bash", str(tree / "tools/ci/nextest.sh"), *command],
                                     env=env, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(given.read_text().splitlines()[:len(command) - 1], command[1:])
-            return given.read_text().splitlines(), asked.read_text().splitlines()
+            gave = given.read_text().splitlines()
+            # The command up to its filter is the caller's; the filter is composed with the
+            # leave-outs every run takes; the rest of the command follows it.
+            filter_at = command.index("-E")
+            self.assertEqual(gave[:filter_at], command[1:filter_at + 1])
+            self.assertTrue(gave[filter_at].startswith("(all()) & ("), gave[filter_at])
+            self.assertEqual(gave[filter_at + 1:filter_at + 1 + len(command) - filter_at - 2],
+                             command[filter_at + 2:])
+            return gave, asked.read_text().splitlines()
 
     def test_an_ordinary_run_starts_no_interpreter_to_hear_it_probes_nothing(self):
         # Every job of a suite goes through the wrapper, and all but a handful test a
