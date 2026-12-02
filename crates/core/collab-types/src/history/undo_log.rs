@@ -83,9 +83,8 @@ pub struct UndoLog {
     /// history.
     next: std::cell::RefCell<HashMap<NextQuery, (HistoryMoment, Option<UndoEntry>)>>,
     /// Whether a change an author made on another of their devices is a step
-    /// of theirs too: their actor names them
-    /// ([`authors::device_actor`]), where a window's history counts only what
-    /// this device wrote.
+    /// of theirs too, as its stamp names them, where a window's history counts
+    /// only what this device wrote.
     any_device: bool,
 }
 
@@ -184,8 +183,9 @@ fn bracket(doc: &AutoCommit, step: &[Version]) -> (Vec<ChangeHash>, Vec<ChangeHa
     (before, after)
 }
 
-/// What a history may take back: not the open step, and only what this device — or, where it
-/// follows a person onto their other devices, they — wrote.
+/// What a history may take back: not the open step, and in a window's history only what this
+/// device wrote; one that follows a person onto their other devices takes what their stamps name,
+/// wherever it was written.
 struct Reach {
     open: HashSet<ChangeHash>,
     device: authors::DeviceActors,
@@ -295,8 +295,7 @@ impl UndoLog {
 
     /// Count an author's changes on their other devices as steps of theirs:
     /// the document is one several of their devices write, and what they did
-    /// there is theirs to take back here. A change whose actor names no
-    /// person ([`authors::actor_handle`]) is only this device's.
+    /// there, as its stamp names them, is theirs to take back here.
     #[must_use]
     pub fn on_any_device(mut self) -> Self {
         self.any_device = true;
@@ -408,15 +407,12 @@ impl UndoLog {
                 None => presented.is_some(),
             },
         };
-        // Only what was done here, or — where the history follows the
-        // person across their devices — what their actor names them as the
-        // author of. Another person's step on this device is not.
-        let theirs = presented.is_some()
-            || reach.device.wrote_here(&version.actor)
-            || (self.any_device
-                && author.is_some_and(|author| {
-                    authors::writes_as(&version.actor, &author.actor_bytes())
-                }));
+        // Whose step it is, `by`, is what its stamp names alone, never its actor, which whoever
+        // writes a change sets. The writer only keeps a window's history to what was done on
+        // this device; where the history follows the person across their devices, that is
+        // every step their stamp names.
+        let theirs =
+            presented.is_some() || self.any_device || reach.device.wrote_here(&version.actor);
         by && instance
             .is_none_or(|instance| presented.is_none_or(|step| step.instance_id == Some(instance)))
             && theirs
@@ -437,8 +433,8 @@ impl UndoLog {
     }
 
     /// What this history can take back in `doc`: not the changes since it
-    /// began that it never closed a step over, and only what this device
-    /// wrote.
+    /// began that it never closed a step over, and the writers that tell
+    /// what this device wrote, which a window's history keeps to.
     fn open_changes(&self, doc: &AutoCommit) -> Reach {
         // Changes made since this history began that it never closed a step
         // over (the open step, an unrecorded raw write) are nobody's step.

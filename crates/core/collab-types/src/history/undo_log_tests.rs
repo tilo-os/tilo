@@ -7,6 +7,8 @@ use crate::MemberId;
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ROOT};
 
+use tilo_automerge::ApplyIncoming as _;
+
 use super::{READ, UndoLog};
 
 const WINDOW: super::InstanceId = 1;
@@ -115,4 +117,86 @@ fn a_step_an_agent_made_for_the_person_is_theirs_to_take_back() {
             .is_none(),
         "and it is no one else's"
     );
+}
+
+/// Whether `doc` holds the root key `key`.
+fn holds(doc: &AutoCommit, key: &str) -> bool {
+    use automerge::ReadDoc as _;
+    doc.get(ROOT, key).unwrap().is_some()
+}
+
+/// Whose step a change is, is what its stamp names: another member writing under the person's
+/// handle, or under this device's own writer, writes no step of theirs, so the person's undo
+/// walks past it to their own and their redo brings that back, in a window's history and in one
+/// that follows them across their devices. That one takes back her own change from another of her
+/// devices, whatever writer it was written under there.
+#[test]
+fn a_change_forged_under_the_persons_actor_is_not_theirs_to_take_back() {
+    let ada = MemberId::person("ada");
+    let device = automerge::ActorId::from(vec![7_u8; 16]);
+    let mut doc = AutoCommit::new().with_actor(device);
+    doc.put(ROOT, "hers", true).unwrap();
+    commit_as(&mut doc, &tilo_actions::Acting::person("ada"));
+    let hers = doc.get_heads();
+    let posing = [
+        automerge::ActorId::from(crate::actors::device_actor(
+            &ada.actor_bytes(),
+            &automerge::ActorId::random(),
+        )),
+        automerge::ActorId::from([&[7_u8; 4][..], &[9_u8; 12]].concat()),
+    ];
+    for (at, actor) in posing.into_iter().enumerate() {
+        let mut forged = doc.fork().with_actor(actor);
+        forged.put(ROOT, format!("forged {at}"), true).unwrap();
+        commit_as(&mut forged, &tilo_actions::Acting::person("bo"));
+        doc.merge_incoming(&mut forged).unwrap();
+    }
+    // Her own change on another of her devices, under whatever writer it has there.
+    let mut elsewhere = doc.fork().with_actor(automerge::ActorId::random());
+    elsewhere.put(ROOT, "elsewhere", true).unwrap();
+    commit_as(&mut elsewhere, &tilo_actions::Acting::person("ada"));
+    let hers_elsewhere = elsewhere.get_heads();
+    doc.merge_incoming(&mut elsewhere).unwrap();
+    let forged_stay = |doc: &AutoCommit| holds(doc, "forged 0") && holds(doc, "forged 1");
+
+    // The history that follows her across her devices.
+    let mut across = doc.clone();
+    let mut history = UndoLog::new(&mut across).on_any_device();
+    let undone = history
+        .undo_as(&mut across, Some(&ada), None, None)
+        .expect("her change from her other device is hers to take back");
+    assert_eq!(
+        undone.after, hers_elsewhere,
+        "her undo takes back her newest change"
+    );
+    assert!(!holds(&across, "elsewhere") && forged_stay(&across));
+    let next = history.next_undo_as(&across, Some(&ada)).unwrap();
+    assert_eq!(next.after, hers, "the forged changes are walked past");
+    history
+        .redo_as(&mut across, Some(&ada), None, None)
+        .expect("what she took back she brings back");
+    assert!(holds(&across, "elsewhere") && forged_stay(&across));
+
+    // A window's history, which keeps to what was done on this device.
+    let mut on_device = doc.clone();
+    let mut history = UndoLog::new(&mut on_device);
+    let next = history.next_undo_in(&on_device, &ada, WINDOW).unwrap();
+    assert_eq!(
+        next.after, hers,
+        "the window takes back her change made here"
+    );
+    let undone = history
+        .undo_in(&mut on_device, &ada, WINDOW, None, None)
+        .unwrap();
+    assert_eq!(undone.after, hers);
+    assert!(!holds(&on_device, "hers") && forged_stay(&on_device));
+    assert!(
+        history.next_undo_in(&on_device, &ada, WINDOW).is_none(),
+        "nothing forged under this device's writer is hers"
+    );
+    assert!(history.next_redo_in(&on_device, &ada, WINDOW).is_some());
+    history
+        .redo_in(&mut on_device, &ada, WINDOW, None, None)
+        .unwrap();
+    assert!(holds(&on_device, "hers") && forged_stay(&on_device));
 }
