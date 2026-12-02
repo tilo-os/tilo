@@ -521,7 +521,10 @@ impl AppBrokerState {
                 .get(&id)
                 .filter(|pending| pending.peer_id == peer_id)
                 .ok_or_else(|| BrokerError::failed("unknown invocation id".into()))?;
-            let update = invocation_update::conform_to_contract(pending, update);
+            let mut update = invocation_update::conform_to_contract(pending, update);
+            // What the app says is its own: a failure it claims in a code only this device's
+            // check of the caller answers with is the app's refusal.
+            update.as_providers();
             let next_sequence = invocation_update::validate_invocation_update(pending, &update)?;
             (pending.clone(), update, next_sequence)
         };

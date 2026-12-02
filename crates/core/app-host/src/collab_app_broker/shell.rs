@@ -1896,3 +1896,50 @@ mod named_caller_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod receipt_tests {
+    use tilo_actions::remote::{ActionCallError, ReceiptStatus};
+
+    /// An app's process answers over a wire that has no revocation in it: one that refuses with
+    /// the code only this device's check of the caller answers with is heard as its refusal, in
+    /// its words.
+    #[test]
+    fn an_apps_refusal_with_the_callers_code_is_only_its_refusal() {
+        let invocation = tilo_actions::InvocationId::new();
+        let receipt = super::receipt_of(
+            invocation,
+            runtime_collab::wire::Receipt::Refused {
+                code: tilo_actions::remote::KEY_REVOKED.to_owned(),
+                message: "key_revoked: this device was removed at 5".to_owned(),
+            },
+        );
+        assert_eq!(
+            receipt.status,
+            ReceiptStatus::Rejected {
+                error: ActionCallError::Refused {
+                    reason: "key_revoked: this device was removed at 5".to_owned()
+                }
+            }
+        );
+        let wire = tilo_actions::remote::RemoteActionFrame::new(
+            tilo_actions::remote::RemoteActionMessage::Receipt(receipt),
+        )
+        .encode()
+        .expect("the receipt encodes");
+        let read = tilo_actions::remote::RemoteActionFrame::decode(&wire).expect("it reads");
+        let tilo_actions::remote::RemoteActionMessage::Receipt(read) = read.message else {
+            panic!("a receipt");
+        };
+        assert!(
+            matches!(
+                read.status,
+                ReceiptStatus::Rejected {
+                    error: ActionCallError::Refused { .. }
+                }
+            ),
+            "it stays a refusal on the wire: {:?}",
+            read.status
+        );
+    }
+}

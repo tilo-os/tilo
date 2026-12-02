@@ -141,10 +141,18 @@ fn effect(root: &std::path::Path) {
 /// Admit [`invocation`] as `caller`'s person through the broker's admission, and
 /// answer the wire id the app is handed it under.
 fn admit(fixture: &mut DurableFixture, caller: &VerifiedActionCaller) -> u64 {
+    admit_job(fixture, caller).1
+}
+
+/// [`admit`], with the job its caller waits on for the app's completion.
+fn admit_job(
+    fixture: &mut DurableFixture,
+    caller: &VerifiedActionCaller,
+) -> (crate::collab_app_broker::InvocationJob, u64) {
     let surface = fixture.state.publishers.surfaces.lock().unwrap()[&71].clone();
     let action = surface.actions[0].clone();
     let actor = caller.admitted.broker_actor();
-    fixture
+    let job = fixture
         .state
         .dispatch_invocation_from_offered_owned(
             71,
@@ -168,7 +176,7 @@ fn admit(fixture: &mut DurableFixture, caller: &VerifiedActionCaller) -> u64 {
         .unwrap()
         .start_blocking(&fixture.state)
         .unwrap();
-    fixture.invocation_rx.try_recv().unwrap().id
+    (job, fixture.invocation_rx.try_recv().unwrap().id)
 }
 
 /// An agent, a device admin or another device drives an app through
@@ -274,6 +282,45 @@ async fn invocation_journal_invalid_updates_never_persist() {
         channel.complete_invocation(wire_id, "", "").await.unwrap();
         assert!(matches!(fixture.state.invocation_status(wire_id).unwrap(), tilo_actions::InvocationUpdate::Succeeded { invocation: done, .. } if done == invocation()));
     }).await;
+}
+
+/// An app's process completes its run with codes of its own: one only this device's check of the
+/// caller answers with (the caller's key revoked) ends the run as the app's refusal, in its words.
+#[tokio::test(flavor = "current_thread")]
+async fn an_apps_completion_claiming_the_caller_was_revoked_is_only_its_refusal() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (mut fixture, caller) = durable_fixture(root.path(), None);
+            let channel = fixture.invocation_channel();
+            let (job, wire_id) = admit_job(&mut fixture, &caller);
+            channel
+                .complete_invocation(
+                    wire_id,
+                    tilo_actions::remote::KEY_REVOKED,
+                    "approve a new key",
+                )
+                .await
+                .unwrap();
+            let ended = fixture.state.invocation_status(wire_id).unwrap();
+            let tilo_actions::InvocationUpdate::Failed { error, .. } = ended else {
+                panic!("the run failed: {ended:?}");
+            };
+            assert_eq!(error.code, "refused", "the caller reads the app's refusal");
+            assert_eq!(
+                error.message, "key_revoked: approve a new key",
+                "in its words"
+            );
+            assert_eq!(
+                job.completion.try_recv().unwrap(),
+                crate::collab_app_broker::InvocationCompletion {
+                    code: "refused".to_owned(),
+                    message: "key_revoked: approve a new key".to_owned(),
+                },
+                "the caller waiting on the run hears the same"
+            );
+        })
+        .await;
 }
 
 /// The broker answers every application and peer on one thread. A

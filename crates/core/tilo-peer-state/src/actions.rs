@@ -2494,8 +2494,10 @@ impl Device {
             Some((host, message)) => Box::pin(self.either(host, &message, &bytes)).await?,
             None => self.exchange(&bytes).await?,
         };
+        // What the device answered is its own: whether this device or a key was revoked is this
+        // device's to decide ([`RemoteActionMessage::as_providers`]).
         RemoteActionFrame::decode(&answer)
-            .map(|frame| frame.message)
+            .map(|frame| frame.message.as_providers())
             .map_err(|error| tilo_actions::remote::ActionCallError::unavailable(error.to_string()))
     }
 

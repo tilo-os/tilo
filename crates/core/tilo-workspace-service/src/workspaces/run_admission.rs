@@ -92,7 +92,9 @@ impl From<Refusal> for tilo_actions::remote::ActionCallError {
             Refusal::Revoked {
                 revoked_ms,
                 device: true,
-            } => Self::DeviceRemoved { revoked_ms },
+            } => Self::DeviceRemoved {
+                revoked_ms: Some(revoked_ms),
+            },
             Refusal::Revoked {
                 revoked_ms,
                 device: false,

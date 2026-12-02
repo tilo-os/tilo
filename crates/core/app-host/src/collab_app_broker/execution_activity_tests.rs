@@ -199,6 +199,46 @@ async fn only_admitted_execution_and_validated_terminal_emit_activity() {
     assert!(events.try_recv().is_err());
 }
 
+/// An app's process says only what it decided: a run it ends failed with the code only this
+/// device's check of the caller answers with (the caller's key revoked) reaches the caller as the
+/// app's refusal, in its words, never as the caller's own revocation.
+#[tokio::test]
+async fn an_apps_failure_claiming_the_caller_was_revoked_is_only_its_refusal() {
+    let (state, caller, mut app) = fixture();
+    let request = request();
+    assert!(
+        crate::collab_app_broker::answered(state.action_invoke(&caller, None, None, &request))
+            .is_ok()
+    );
+    let delivered = app.try_recv().unwrap();
+    state
+        .apply_invocation_update(
+            7,
+            delivered.id,
+            tilo_actions::InvocationUpdate::Failed {
+                invocation: delivered.invocation,
+                error: tilo_actions::ActionFailure {
+                    code: tilo_actions::remote::KEY_REVOKED.into(),
+                    message: "approve a new key".into(),
+                    details: None,
+                    retryable: false,
+                },
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let ended = state.action_observe(&caller, &request.invocation).unwrap();
+    let tilo_actions::InvocationUpdate::Failed { error, .. } = ended.update else {
+        panic!("the run failed: {ended:?}");
+    };
+    assert_eq!(error.code, "refused", "the caller reads the app's refusal");
+    assert_eq!(
+        error.message, "key_revoked: approve a new key",
+        "in its words"
+    );
+}
+
 /// An invocation of an action whose contract declares untrusted content (a
 /// web page's text) is observed as untrusted while it runs and once it has
 /// finished, so every caller reading its answer can tell; any other

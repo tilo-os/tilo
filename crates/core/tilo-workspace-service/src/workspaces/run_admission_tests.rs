@@ -456,7 +456,9 @@ fn a_revoked_runs_refusal_names_a_device_or_a_key() {
     };
     assert_eq!(
         ActionCallError::from(device.clone()),
-        ActionCallError::DeviceRemoved { revoked_ms: 7 }
+        ActionCallError::DeviceRemoved {
+            revoked_ms: Some(7)
+        }
     );
     assert_eq!(
         device.message(),

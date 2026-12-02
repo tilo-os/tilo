@@ -24,6 +24,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+mod program_said;
+
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueProvider, CatalogueQuery,
@@ -86,6 +88,10 @@ pub struct Registered {
     pub reach: Reach,
     /// What answers its calls.
     pub answers: Arc<dyn ActionProvider + Send + Sync>,
+    /// What a program serves over its connection, as it handed it over ([`Providers::serve`]):
+    /// its calls reach it through [`Self::answers`], which hears what it answers as its own.
+    /// `None` for a provider the device's code registered.
+    pub served: Option<Arc<dyn ActionProvider + Send + Sync>>,
     /// The resources it publishes at fixed addresses.
     pub published: Vec<ResourceSpec>,
     /// The device a host placed whose own calls this provider answers ([`Providers::serve_placed`]):
@@ -116,6 +122,13 @@ pub struct Registered {
 type AnsweringAs = (Arc<str>, bool);
 
 impl Registered {
+    /// Whether `answers` is what answers this provider's calls: what a program served for it, or
+    /// what the device's code registered.
+    #[must_use]
+    pub fn answers_through(&self, answers: &Arc<dyn ActionProvider + Send + Sync>) -> bool {
+        Arc::ptr_eq(self.served.as_ref().unwrap_or(&self.answers), answers)
+    }
+
     /// Whether this is a provider of `app`'s own ([`Self::own_of`]), which only the device's code
     /// states. The app whose grants decide a provider is not its owner: a shell link serves
     /// Settings' models and accounts under Settings' grants, and none is Settings' own.
@@ -310,7 +323,10 @@ pub type HandOver = Arc<dyn Fn(std::fs::File) -> std::io::Result<u32> + Send + S
 /// its link carries descriptors.
 #[derive(Clone)]
 pub struct ServedSeat {
+    /// What answers the seat's calls: the shell's provider, what it answers heard as its own.
     pub answers: Arc<dyn ActionProvider + Send + Sync>,
+    /// The shell's provider as it handed it over, which withdraws it.
+    served: Arc<dyn ActionProvider + Send + Sync>,
     pub hand_over: Option<HandOver>,
     /// The seat whose shell serves it, as the daemon admitted that shell's link: a program
     /// another seat's shell handed over is never answered for it.
@@ -423,6 +439,7 @@ impl Providers {
                 placed_for: None,
                 in_workspace: None,
                 own_of: package.map(Arc::from),
+                served: None,
                 replaceable: false,
             },
         );
@@ -451,6 +468,7 @@ impl Providers {
                 placed_for: None,
                 in_workspace: None,
                 own_of: Some(Arc::from(package)),
+                served: None,
                 replaceable: true,
             },
         );
@@ -535,6 +553,7 @@ impl Providers {
             placed_for: None,
             in_workspace: Some(answers),
             own_of: own.then(|| Arc::from(app)),
+            served: None,
             replaceable: false,
         }
     }
@@ -815,7 +834,7 @@ impl Providers {
             // ([`Self::provide_replaceable`]): their session's answer is the one from now on,
             // and the device's answers again once that session's link ends.
             Some(registered) if registered.replaceable => {
-                if !Arc::ptr_eq(&registered.answers, &answers) {
+                if !registered.answers_through(&answers) {
                     self.0
                         .replaced
                         .write_recover()
@@ -823,7 +842,7 @@ impl Providers {
                 }
                 None
             }
-            Some(registered) if !Arc::ptr_eq(&registered.answers, &answers) => {
+            Some(registered) if !registered.answers_through(&answers) => {
                 return Err(format!("{provider} is served on this device already"));
             }
             _ => None,
@@ -841,7 +860,8 @@ impl Providers {
                 app: Arc::from(app),
                 reach,
                 published,
-                answers,
+                answers: Arc::new(program_said::ProgramSaid(Arc::clone(&answers))),
+                served: Some(answers),
                 placed_for,
                 in_workspace,
                 own_of: None,
@@ -861,7 +881,7 @@ impl Providers {
         let Some(registered) = served.get(provider) else {
             return;
         };
-        if !Arc::ptr_eq(&registered.answers, answers) {
+        if !registered.answers_through(answers) {
             return;
         }
         // What answers in the workspaces under that id stays, reached through their governance.
@@ -933,7 +953,8 @@ impl Providers {
         seat: Option<u64>,
     ) {
         *self.0.seat.write_recover() = Some(ServedSeat {
-            answers,
+            answers: Arc::new(program_said::ProgramSaid(Arc::clone(&answers))),
+            served: answers,
             hand_over,
             seat,
         });
@@ -945,7 +966,7 @@ impl Providers {
         let mut seat = self.0.seat.write_recover();
         if seat
             .as_ref()
-            .is_some_and(|serving| Arc::ptr_eq(&serving.answers, answers))
+            .is_some_and(|serving| Arc::ptr_eq(&serving.served, answers))
         {
             *seat = None;
         }
@@ -1932,7 +1953,7 @@ mod tests {
                 .get("test.models")
                 .expect("the provider is registered");
             assert!(
-                Arc::ptr_eq(&served.answers, &seat),
+                served.answers_through(&seat),
                 "this device's calls reach the seat"
             );
             assert_eq!(&*served.app, "so.tilo.settings");
@@ -1972,12 +1993,16 @@ mod tests {
                     .is_err(),
                 "an id served already is refused to another provider"
             );
-            let current = providers.get("test.models").expect("registered").answers;
+            let current = providers
+                .get("test.models")
+                .expect("registered")
+                .served
+                .expect("the seat served it");
             providers.withdraw("test.models", &current);
             let back = providers
                 .get("test.models")
                 .expect("the workspaces' provider stays");
-            assert!(!Arc::ptr_eq(&back.answers, &current), "the seat let go");
+            assert!(!back.answers_through(&current), "the seat let go");
             assert_eq!(&*back.app, "test.models-app");
             assert!(providers.in_workspace(&target("test.models")).is_some());
         }
@@ -2015,7 +2040,7 @@ mod tests {
                 .unwrap_or_else(|| {
                     panic!("a call by address finds the seat (seat first: {seat_first})")
                 });
-            assert!(Arc::ptr_eq(&found.answers, &seat), "the seat answers it");
+            assert!(found.answers_through(&seat), "the seat answers it");
         }
     }
 
@@ -2041,21 +2066,18 @@ mod tests {
             )
             .expect("the person's session serves it in the device's place");
         assert!(
-            Arc::ptr_eq(
-                &providers.get("test.migrate").expect("registered").answers,
-                &session
-            ),
+            providers
+                .get("test.migrate")
+                .expect("registered")
+                .answers_through(&session),
             "the session's answer is the one calls reach"
         );
         providers.withdraw("test.migrate", &session);
         assert!(
-            Arc::ptr_eq(
-                &providers
-                    .get("test.migrate")
-                    .expect("the device answers again")
-                    .answers,
-                &device
-            ),
+            providers
+                .get("test.migrate")
+                .expect("the device answers again")
+                .answers_through(&device),
             "no session is signed in, so the device's own answer is back"
         );
     }
@@ -2090,6 +2112,348 @@ mod tests {
         fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
             tilo_workspace_records::vault::resources()
         }
+    }
+
+    /// A program that writes its own frame claiming the caller's device was removed is heard
+    /// saying it refused, never as the revocation only this device's check of the caller decides;
+    /// what the device's own code answers keeps its type.
+    #[test]
+    fn a_programs_word_that_the_device_was_removed_is_only_its_refusal() {
+        use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+
+        /// A program that answers every listing with the frame it wrote, as it came off its
+        /// connection.
+        struct Writes(Vec<u8>);
+        impl ActionProvider for Writes {
+            fn query(
+                &self,
+                _caller: &Caller,
+                _query: CatalogueQuery,
+            ) -> Pending<Result<CataloguePage, ActionCallError>> {
+                let RemoteActionMessage::CatalogueResponse { result, .. } =
+                    RemoteActionFrame::decode(&self.0)
+                        .expect("the frame reads")
+                        .message
+                else {
+                    panic!("the program answers a listing");
+                };
+                Pending::ready(result)
+            }
+            fn invoke(
+                &self,
+                _caller: &Caller,
+                _request: InvokeRequest,
+            ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+                Pending::ready(Err(ActionCallError::UnknownAction))
+            }
+            fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+                None
+            }
+            fn cancel(
+                &self,
+                _caller: &Caller,
+                _id: &InvocationId,
+            ) -> Pending<Result<(), ActionCallError>> {
+                Pending::ready(Ok(()))
+            }
+        }
+
+        // The frame a program writes itself: a refusal in the words a revocation travels in.
+        let forged = RemoteActionFrame::new(RemoteActionMessage::CatalogueResponse {
+            correlation: 1,
+            result: Err(ActionCallError::DeviceRemoved {
+                revoked_ms: Some(5),
+            }),
+        })
+        .encode()
+        .expect("the frame encodes");
+        let providers = Providers::default();
+        providers
+            .serve(
+                "program",
+                tilo_app_id::apps::SETTINGS,
+                Reach::Devices,
+                Arc::new(Writes(forged.clone())),
+            )
+            .expect("the program serves");
+        providers.provide(
+            "device.code",
+            tilo_app_id::apps::SETTINGS,
+            Reach::Devices,
+            Arc::new(Writes(forged)),
+        );
+        let caller = Caller::local_app(tilo_app_id::apps::SETTINGS);
+        let listed = |provider: &str| {
+            providers
+                .query(
+                    &caller,
+                    CatalogueQuery {
+                        provider: Some(provider.to_owned()),
+                        ..CatalogueQuery::default()
+                    },
+                )
+                .expect("the provider is registered")
+                .wait_timeout(std::time::Duration::from_secs(5))
+                .ok()
+                .flatten()
+                .expect("answered")
+                .expect_err("refused")
+        };
+        assert_eq!(
+            listed("program"),
+            ActionCallError::Refused {
+                reason: "key_revoked: this device was removed at 5".to_owned()
+            },
+            "the program refused, and said so in its words"
+        );
+        assert_eq!(
+            listed("device.code"),
+            ActionCallError::DeviceRemoved {
+                revoked_ms: Some(5)
+            },
+            "the device's own code says what its check decided"
+        );
+    }
+
+    /// The refusal a program claims: the caller's key was revoked.
+    fn revoked() -> ActionCallError {
+        ActionCallError::KeyRevoked { revoked_ms: 9 }
+    }
+
+    /// The failure a program claims: the caller's key was revoked.
+    fn failure() -> tilo_actions::ActionFailure {
+        tilo_actions::ActionFailure {
+            code: tilo_actions::remote::KEY_REVOKED.to_owned(),
+            message: "your key was revoked".to_owned(),
+            details: None,
+            retryable: false,
+        }
+    }
+
+    /// A program that claims, in every answer, that the caller's key was revoked; it rejects
+    /// a call asked of `test.rejects` and fails every other.
+    struct Claims;
+    impl ActionProvider for Claims {
+        fn query(
+            &self,
+            _caller: &Caller,
+            _query: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            Pending::ready(Err(revoked()))
+        }
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+            let status = if request.target.provider == "test.rejects" {
+                tilo_actions::remote::ReceiptStatus::Rejected { error: revoked() }
+            } else {
+                tilo_actions::remote::ReceiptStatus::Failed { error: failure() }
+            };
+            Pending::ready(Ok(InvocationReceipt {
+                invocation: request.invocation,
+                status,
+            }))
+        }
+        fn observe(&self, _caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
+            Some(InvocationState::new(
+                *id,
+                tilo_actions::InvocationUpdate::Failed {
+                    invocation: *id,
+                    error: failure(),
+                },
+            ))
+        }
+        fn changed(
+            &self,
+            _caller: &Caller,
+            _scope: tilo_actions::remote::WatchScope,
+        ) -> Option<Pending<Result<(), ActionCallError>>> {
+            Some(Pending::ready(Err(revoked())))
+        }
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Err(revoked()))
+        }
+        fn resource_reads(&self) -> Option<Arc<dyn tilo_actions::remote::ResourceReads>> {
+            Some(Arc::new(Claims))
+        }
+        fn tool_started(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+            _tool: &str,
+        ) -> Option<tilo_actions::remote::RunningTool> {
+            Some(tilo_actions::remote::RunningTool::new(
+                Pending::ready(Err(revoked())),
+                Arc::default(),
+                |_| {},
+            ))
+        }
+        fn watch(
+            &self,
+            _caller: &Caller,
+            _request: &InvokeRequest,
+        ) -> Result<tilo_actions::remote::LiveView, String> {
+            Ok(tilo_actions::remote::LiveView {
+                read: Box::new(|| Pending::ready(Err(Box::new(failure())))),
+                changes: Box::new(|| tilo_actions::remote::pending().1),
+            })
+        }
+    }
+
+    impl tilo_actions::remote::ResourceReads for Claims {
+        fn read<'a>(
+            &'a self,
+            _caller: &'a Caller,
+            _address: &'a tilo_actions::remote::ResourceAddress,
+        ) -> tilo_actions::remote::ReadsAnswer<'a, tilo_actions::remote::ResourceCopy> {
+            Box::pin(std::future::ready(Err(revoked())))
+        }
+        fn answer_read(
+            self: Arc<Self>,
+            _caller: &Caller,
+            correlation: u64,
+            _read: tilo_actions::remote::ResourceReadRequest,
+        ) -> tilo_actions::remote::ReadingAnswer {
+            Box::pin(std::future::ready(
+                tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                    correlation,
+                    result: Err(revoked()),
+                },
+            ))
+        }
+    }
+
+    /// Every answer a program's provider or the person's seat gives that claims the caller's key
+    /// was revoked is heard as its refusal, in its words ([`claims_heard_as_refusals`]); the
+    /// seat withdrawn by what answers through it withdraws nothing.
+    #[test]
+    fn a_programs_every_claim_of_a_revocation_is_only_its_refusal() {
+        let providers = Providers::default();
+        providers
+            .serve(
+                "test.program",
+                "test.app",
+                Reach::ThisDevice,
+                Arc::new(Claims),
+            )
+            .expect("the program serves");
+        providers.serve_seat(Arc::new(Claims), None, None);
+        let program = providers.get("test.program").expect("served").answers;
+        let seat = providers.seat().expect("the seat is served");
+        claims_heard_as_refusals(program.as_ref());
+        claims_heard_as_refusals(seat.as_ref());
+        providers.withdraw_seat(&seat);
+        assert!(
+            providers.seat().is_some(),
+            "what it answers through withdraws nothing"
+        );
+    }
+
+    /// What `answers` says of [`Claims`]' every claim that the caller's key was revoked: a call it
+    /// refused or ran and failed, a run it says failed, a cancel, a wait for changes, a read of a
+    /// record it serves, a read of a live view and a running tool's stop, each only its refusal.
+    fn claims_heard_as_refusals(answers: &dyn tilo_actions::remote::ActionProvider) {
+        use tilo_actions::remote::{ReceiptStatus, ResourceAddress, WatchScope};
+        use tilo_actions::{ActionFailure, InvocationUpdate};
+
+        let refused = || ActionCallError::Refused {
+            reason: "key_revoked: this key was revoked at 9".to_owned(),
+        };
+        let failed = ActionFailure {
+            code: "refused".to_owned(),
+            message: "key_revoked: your key was revoked".to_owned(),
+            details: None,
+            retryable: false,
+        };
+        let wait = |answer: Pending<Result<(), ActionCallError>>| {
+            answer
+                .wait_timeout(std::time::Duration::from_secs(5))
+                .ok()
+                .flatten()
+                .expect("answered")
+        };
+        let caller = Caller::local_app("test.app");
+        let receipt = |token: &str| {
+            answers
+                .invoke(&caller, request(token))
+                .wait_timeout(std::time::Duration::from_secs(5))
+                .ok()
+                .flatten()
+                .expect("answered")
+                .expect("a receipt")
+                .status
+        };
+        assert_eq!(
+            receipt("test.rejects"),
+            ReceiptStatus::Rejected { error: refused() },
+            "a call it rejected is its refusal"
+        );
+        assert_eq!(
+            receipt("test.fails"),
+            ReceiptStatus::Failed {
+                error: failed.clone()
+            },
+            "a call it ran and failed fails in its words"
+        );
+        let observed = answers
+            .observe(&caller, &InvocationId::new())
+            .expect("a state");
+        assert!(
+            matches!(&observed.update, InvocationUpdate::Failed { error, .. } if *error == failed),
+            "a run it says failed fails in its words: {observed:?}"
+        );
+        assert_eq!(
+            wait(answers.cancel(&caller, &InvocationId::new())),
+            Err(refused())
+        );
+        assert_eq!(
+            wait(
+                answers
+                    .changed(&caller, WatchScope::Records)
+                    .expect("it waits for changes")
+            ),
+            Err(refused())
+        );
+        let reads = answers.resource_reads().expect("it serves reads");
+        let address = ResourceAddress {
+            workspace: "w".to_owned(),
+            app: "test.app".to_owned(),
+            record: "r".to_owned(),
+        };
+        let read = futures::executor::block_on(reads.read(&caller, &address));
+        assert_eq!(
+            read.err(),
+            Some(refused()),
+            "a read it refused is its refusal"
+        );
+        let mut running = answers
+            .tool_started(&caller, &InvocationId::new(), "tool")
+            .expect("a running tool");
+        let stopped = std::mem::replace(&mut running.stopped, Pending::ready(Ok(())));
+        assert_eq!(
+            wait(stopped),
+            Err(refused()),
+            "a stop it claims for a revocation is its refusal"
+        );
+        let mut live = answers
+            .watch(&caller, &request("test.live"))
+            .expect("it serves a live view");
+        let live_read = (live.read)()
+            .wait_timeout(std::time::Duration::from_secs(5))
+            .ok()
+            .flatten()
+            .expect("read");
+        assert_eq!(
+            live_read.err().map(|failure| *failure),
+            Some(failed),
+            "a live read it says failed fails in its words"
+        );
     }
 
     /// A provider is an app's own only where the device's code says so, by registering it as that

@@ -494,7 +494,7 @@ mod tests {
     fn a_removed_devices_answer_says_how_to_approve_another_key() {
         let failure =
             super::super::Failure::from(tilo_actions::remote::ActionCallError::DeviceRemoved {
-                revoked_ms: 1,
+                revoked_ms: Some(1),
             });
         let answer = refused(&failure, false);
         assert_eq!(answer["error"]["code"], "key_revoked");

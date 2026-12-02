@@ -968,6 +968,40 @@ pub fn provider_workspace(provider: &str) -> Option<&str> {
         .and_then(|rest| rest.strip_prefix(':'))
 }
 
+impl InvocationReceipt {
+    /// This receipt as a provider's own ([`ActionCallError::as_providers`]): a call it refused is
+    /// refused in its words, and one it ran and failed fails in them
+    /// ([`ActionFailure::as_providers`]).
+    pub fn as_providers(&mut self) {
+        match &mut self.status {
+            ReceiptStatus::Rejected { error } => {
+                *error = std::mem::replace(error, ActionCallError::NotReady).as_providers();
+            }
+            ReceiptStatus::Failed { error } => error.as_providers(),
+            ReceiptStatus::Accepted
+            | ReceiptStatus::Completed { .. }
+            | ReceiptStatus::Cancelled { .. } => {}
+        }
+    }
+}
+
+impl InvocationState {
+    /// This state as a provider's own: a run it says failed fails in its words
+    /// ([`ActionFailure::as_providers`]).
+    pub fn as_providers(&mut self) {
+        self.update.as_providers();
+    }
+}
+
+/// The codes only this device's own check of a caller answers with: that the caller's device was
+/// removed, or its key revoked. A provider, a program or another device answering one says only
+/// what it decided, so what it claims is heard as its own refusal
+/// ([`ActionCallError::as_providers`], [`ActionFailure::as_providers`]).
+#[must_use]
+pub fn callers_own(code: &str) -> bool {
+    code == KEY_REVOKED
+}
+
 /// Where an invocation stands, as reported to its caller.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ReceiptStatus {
@@ -1228,9 +1262,10 @@ pub enum ActionCallError {
     #[error("the change is the caller's device's to sign")]
     SignatureRequired(Box<SignFacts>),
     /// The caller's device is one its person's root removed from their devices (revoked its
-    /// key) at `revoked_ms`: nothing it asks is answered until they approve another.
+    /// key) at `revoked_ms`, `None` where the refusal does not say when: nothing it asks is
+    /// answered until they approve another.
     #[error("{}", device_removed())]
-    DeviceRemoved { revoked_ms: u64 },
+    DeviceRemoved { revoked_ms: Option<u64> },
     /// The key the caller acts under (an agent's, a service's, or one a device issued) was
     /// revoked at `revoked_ms`, by its person or with the device that issued it.
     #[error("{}", key_revoked())]
@@ -1336,6 +1371,38 @@ impl ActionCallError {
         }
     }
 
+    /// This refusal as a provider's own answer: a provider says only what it decided, and never
+    /// that the caller's device or key was revoked, which this device's own check of the caller
+    /// decides alone. A revocation a provider claims reads as its refusal in the words it
+    /// travelled as, and every other answer is its own.
+    #[must_use]
+    pub fn as_providers(self) -> Self {
+        if !callers_own(self.code()) {
+            return self;
+        }
+        match self {
+            Self::DeviceRemoved { revoked_ms } => Self::Refused {
+                reason: device_removed_reason(revoked_ms),
+            },
+            Self::KeyRevoked { revoked_ms } => Self::Refused {
+                reason: format!("{KEY_REVOKED_REASON}{revoked_ms}"),
+            },
+            other @ (Self::Unavailable { .. }
+            | Self::UnknownAction
+            | Self::NotPermitted
+            | Self::ConfirmationRequired(_)
+            | Self::InvalidRequest { .. }
+            | Self::StaleRevision
+            | Self::UnknownInvocation
+            | Self::InvocationConflict
+            | Self::NotCancellable { .. }
+            | Self::Refused { .. }
+            | Self::NotReady
+            | Self::SignatureRequired(_)
+            | Self::Unanswered) => other,
+        }
+    }
+
     /// This refusal as a caller is told it: the code the API documents
     /// (`docs/tilo-sh/errors.md`), then what happened, so a caller reading the
     /// typed answer gets the code and one reading the text still reads a
@@ -1407,9 +1474,22 @@ pub const SIGNATURE_REQUIRED_REASON: &str = "signature_required: ";
 /// the refusal it always read.
 pub const KEY_REVOKED_REASON: &str = "key_revoked: this key was revoked at ";
 
-/// How [`ActionCallError::DeviceRemoved`] travels, as [`KEY_REVOKED_REASON`] does: a peer that
-/// predates it matches the same code.
-pub const DEVICE_REMOVED_REASON: &str = "key_revoked: this device was removed at ";
+/// How [`ActionCallError::DeviceRemoved`] travels, as [`KEY_REVOKED_REASON`] does, followed by
+/// [`REMOVED_AT`] and the moment where the refusal says when: a peer that predates it matches the
+/// same code.
+pub const DEVICE_REMOVED_REASON: &str = "key_revoked: this device was removed";
+
+/// What comes between [`DEVICE_REMOVED_REASON`] and the moment of the removal, where it is known.
+const REMOVED_AT: &str = " at ";
+
+/// How [`ActionCallError::DeviceRemoved`] travels: [`DEVICE_REMOVED_REASON`], and when, where
+/// that is known.
+fn device_removed_reason(revoked_ms: Option<u64>) -> String {
+    revoked_ms.map_or_else(
+        || DEVICE_REMOVED_REASON.to_owned(),
+        |at| format!("{DEVICE_REMOVED_REASON}{REMOVED_AT}{at}"),
+    )
+}
 
 /// What a free-text refusal travels behind when its words begin as one of the typed refusals'
 /// would ([`SIGNATURE_REQUIRED_REASON`], [`KEY_REVOKED_REASON`], [`DEVICE_REMOVED_REASON`]), or
@@ -1556,7 +1636,7 @@ impl From<ActionCallError> for WireActionCallError {
                 ),
             },
             ActionCallError::DeviceRemoved { revoked_ms } => Self::Refused {
-                reason: format!("{DEVICE_REMOVED_REASON}{revoked_ms}"),
+                reason: device_removed_reason(revoked_ms),
             },
             ActionCallError::KeyRevoked { revoked_ms } => Self::Refused {
                 reason: format!("{KEY_REVOKED_REASON}{revoked_ms}"),
@@ -1592,7 +1672,10 @@ impl From<WireActionCallError> for ActionCallError {
                     Self::SignatureRequired(Box::new(facts))
                 } else if let Some(revoked_ms) = reason
                     .strip_prefix(DEVICE_REMOVED_REASON)
-                    .and_then(|at| at.parse().ok())
+                    .and_then(|at| match at.strip_prefix(REMOVED_AT) {
+                        Some(at) => at.parse().ok().map(Some),
+                        None => at.is_empty().then_some(None),
+                    })
                 {
                     Self::DeviceRemoved { revoked_ms }
                 } else if let Some(revoked_ms) = reason
@@ -2411,6 +2494,83 @@ impl ReadAnswer {
 }
 
 impl RemoteActionMessage {
+    /// This answer as a provider's own ([`ActionCallError::as_providers`]): what another device
+    /// or a program answered never says the caller's device or key was revoked, which only this
+    /// device's check of the caller decides.
+    #[must_use]
+    pub fn as_providers(mut self) -> Self {
+        fn heard<T>(result: &mut Result<T, ActionCallError>) {
+            if let Err(error) = result {
+                *error = std::mem::replace(error, ActionCallError::NotReady).as_providers();
+            }
+        }
+        match &mut self {
+            Self::CatalogueResponse { result, .. } => heard(result),
+            Self::CancelResponse { result, .. }
+            | Self::ChangedResponse { result, .. }
+            | Self::CallCarryResponse { result, .. }
+            | Self::CallReportResponse { result, .. }
+            | Self::PresenceSaidResult { result, .. } => heard(result),
+            Self::ConfirmationResponse { result, .. } => heard(result),
+            Self::ContentPutResponse { result, .. } => heard(result),
+            Self::ContentGetResponse { result, .. } => heard(result),
+            Self::ResourceReading { result, .. } => heard(result),
+            Self::ChangesResponse { result, .. } => heard(result),
+            Self::SurfaceResponse { result, .. } => heard(result),
+            Self::ContentLinkResponse { result, .. } => heard(result),
+            Self::ShownActionsResponse { result, .. } => heard(result),
+            Self::AudioOutputResponse { result, .. } => heard(result),
+            Self::StoreResponse { result, .. } => heard(result),
+            Self::CallMediaResult { result, .. } => heard(result),
+            Self::ShellOpenResponse { result, .. } => heard(result),
+            Self::ApiResponse { result, .. } => heard(result),
+            Self::WebResponse { result, .. } => heard(result),
+            Self::Receipt(receipt) => receipt.as_providers(),
+            Self::Update { state, .. } => {
+                if let Some(state) = state {
+                    state.as_providers();
+                }
+            }
+            // Asks, and what carries no answer of the caller's standing.
+            Self::CatalogueRequest { .. }
+            | Self::Invoke(_)
+            | Self::Observe { .. }
+            | Self::Cancel { .. }
+            | Self::ConfirmationRequest { .. }
+            | Self::CatalogueChanged { .. }
+            | Self::ContentPutRequest { .. }
+            | Self::ContentGetRequest { .. }
+            | Self::ResourceRead { .. }
+            | Self::ChangesRequest { .. }
+            | Self::SurfaceRequest { .. }
+            | Self::ContentLinkRequest { .. }
+            | Self::ChangedRequest { .. }
+            | Self::ShownActionsRequest { .. }
+            | Self::CallCarryRequest { .. }
+            | Self::CallReport { .. }
+            | Self::CallHeard(_)
+            | Self::CallSaid(_)
+            | Self::CallStatus(_)
+            | Self::AudioOutputRequest { .. }
+            | Self::StoreRequest { .. }
+            | Self::CallMediaRequest { .. }
+            | Self::PresenceSaid { .. }
+            | Self::PresenceHeard { .. }
+            | Self::ShellOpenRequest { .. }
+            | Self::ShellInput(_)
+            | Self::ShellResize { .. }
+            | Self::ShellClose { .. }
+            | Self::ShellOutput(_)
+            | Self::ShellEnded(_)
+            | Self::ApiRequest { .. }
+            | Self::ApiBody(_)
+            | Self::ApiEnd { .. }
+            | Self::WebRequest { .. }
+            | Self::WebEnd { .. }
+            | Self::WebCancel { .. } => {}
+        }
+        self
+    }
     /// Ask for `invocation`'s state as it is now.
     #[must_use]
     pub const fn observe(invocation: InvocationId) -> Self {
@@ -2961,7 +3121,7 @@ mod tests {
     #[test]
     fn a_removed_devices_refusal_crosses_the_wire_unchanged_and_typed() {
         let removed = ActionCallError::DeviceRemoved {
-            revoked_ms: 1_700_000_000_123,
+            revoked_ms: Some(1_700_000_000_123),
         };
         let framed = postcard::to_allocvec(&removed).expect("a refusal frames");
         let as_older_peers_read = postcard::to_allocvec(&WireActionCallError::Refused {
@@ -2983,6 +3143,16 @@ mod tests {
             read.said(),
             "key_revoked: This device was removed from your devices."
         );
+        // A refusal that does not say when travels without a time, and reads back as one.
+        let unknown = ActionCallError::DeviceRemoved { revoked_ms: None };
+        let framed = postcard::to_allocvec(&unknown).expect("a refusal frames");
+        let as_peers_read = postcard::to_allocvec(&WireActionCallError::Refused {
+            reason: "key_revoked: this device was removed".to_owned(),
+        })
+        .expect("a refusal frames");
+        assert_eq!(framed, as_peers_read, "no time is made up for it");
+        let read: ActionCallError = postcard::from_bytes(&framed).expect("the frame reads");
+        assert_eq!(read, unknown);
     }
 
     /// A revoked key that is not a device's own (an agent's, a service's) crosses the wire as the

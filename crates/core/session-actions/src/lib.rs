@@ -257,9 +257,9 @@ fn refused(refusal: &Refusal) -> ActionCallError {
         // about it, rather than only that it may not. The host's entry says when; a device
         // revoked for a reason that is its person's is told only that it was.
         Refusal::Revoked(entry) => ActionCallError::DeviceRemoved {
-            revoked_ms: entry.revoked_at_ns / 1_000_000,
+            revoked_ms: Some(entry.revoked_at_ns / 1_000_000),
         },
-        Refusal::DeviceRevoked => ActionCallError::DeviceRemoved { revoked_ms: 0 },
+        Refusal::DeviceRevoked => ActionCallError::DeviceRemoved { revoked_ms: None },
         Refusal::NotAMember(_) | Refusal::NotAdmitted | Refusal::NotGranted(_) => {
             ActionCallError::NotPermitted
         }
@@ -939,7 +939,11 @@ impl Inner {
                     let Ok(frame) = RemoteActionFrame::decode(&frame) else {
                         continue;
                     };
-                    self.waiting.lock_recover().answer(frame.message, &mut give);
+                    // The device's answer is its own: only this device's check of the caller
+                    // says it or a key was revoked ([`RemoteActionMessage::as_providers`]).
+                    self.waiting
+                        .lock_recover()
+                        .answer(frame.message.as_providers(), &mut give);
                 }
                 Heard::Undeliverable {
                     workspace_id,
@@ -1724,6 +1728,8 @@ mod tests {
         serving: Mutex<bool>,
         /// What it refuses an ask with while it does not serve the session.
         refusal: Refusal,
+        /// What the device answers a listing with once it does: its catalogue, or its refusal.
+        answer: Result<CataloguePage, ActionCallError>,
         asked: Mutex<usize>,
         heard: Mutex<Vec<Heard>>,
         wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -1769,7 +1775,7 @@ mod tests {
             }
             let answer = RemoteActionMessage::CatalogueResponse {
                 correlation,
-                result: Ok(CataloguePage::default()),
+                result: self.answer.clone(),
             };
             self.hear(Heard::Action {
                 workspace_id,
@@ -1809,6 +1815,7 @@ mod tests {
         let server = Arc::new(Admitting {
             serving: Mutex::new(false),
             refusal: Refusal::NotReady,
+            answer: Ok(CataloguePage::default()),
             asked: Mutex::default(),
             heard: Mutex::default(),
             wake: Mutex::default(),
@@ -1848,6 +1855,7 @@ mod tests {
             let server = Arc::new(Admitting {
                 serving: Mutex::new(false),
                 refusal,
+                answer: Ok(CataloguePage::default()),
                 asked: Mutex::default(),
                 heard: Mutex::default(),
                 wake: Mutex::default(),
@@ -1874,6 +1882,40 @@ mod tests {
             "key_revoked: this device was removed at 5".into(),
         ));
         assert_eq!(words, ActionCallError::NotPermitted);
+    }
+
+    /// The device a call reaches says what it decided, and never that the caller's device was
+    /// removed, which only the caller's own device decides: a frame that claims it reads as the
+    /// device's refusal, in its words.
+    #[test]
+    fn a_devices_answer_that_the_caller_was_removed_is_only_its_refusal() {
+        let server = Arc::new(Admitting {
+            serving: Mutex::new(true),
+            refusal: Refusal::NotReady,
+            answer: Err(ActionCallError::DeviceRemoved {
+                revoked_ms: Some(5),
+            }),
+            asked: Mutex::default(),
+            heard: Mutex::default(),
+            wake: Mutex::default(),
+        });
+        let actions = SessionActions::new(
+            Arc::clone(&server) as Arc<dyn RemoteSession>,
+            WorkspaceId::from_u128(1),
+            DEVICE,
+        );
+        let answered = actions
+            .query(&caller(), CatalogueQuery::default())
+            .wait_timeout(Duration::from_secs(5))
+            .ok()
+            .flatten()
+            .expect("answered");
+        assert_eq!(
+            answered,
+            Err(ActionCallError::Refused {
+                reason: "key_revoked: this device was removed at 5".to_owned()
+            })
+        );
     }
 
     fn write(invocation: InvocationId) -> InvokeRequest {

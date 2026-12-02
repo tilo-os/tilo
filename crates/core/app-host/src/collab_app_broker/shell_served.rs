@@ -667,4 +667,74 @@ mod tests {
             _ => panic!("another seat's program is refused at once"),
         }
     }
+
+    /// A shell's link answers over the line the device's own answers travel on, and can write any
+    /// answer there: one that says the caller's key was revoked is heard as the shell's refusal, in
+    /// its words, since only this device's check of the caller decides that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shells_word_that_the_caller_was_revoked_is_only_its_refusal() {
+        use tilo_actions::remote::{InvocationReceipt, ReceiptStatus, RemoteActionMessage};
+
+        let providers = Providers::default();
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let link = tilo_action_line::link::Link::answering(
+            ours,
+            std::sync::Arc::new(|_| tilo_actions::remote::pending().1),
+            Box::new(|| {}),
+        )
+        .unwrap();
+        // The shell's end, which answers every call that the caller's key was revoked.
+        let _shell = tilo_action_line::link::Link::answering(
+            theirs,
+            std::sync::Arc::new(|frame: tilo_actions::remote::RemoteActionFrame| {
+                tilo_actions::remote::Pending::ready(match frame.message {
+                    RemoteActionMessage::Invoke(request) => {
+                        RemoteActionMessage::Receipt(InvocationReceipt {
+                            invocation: request.invocation,
+                            status: ReceiptStatus::Rejected {
+                                error: ActionCallError::KeyRevoked { revoked_ms: 3 },
+                            },
+                        })
+                    }
+                    other => panic!("the shell is asked only to run a call: {other:?}"),
+                })
+            }),
+            Box::new(|| {}),
+        )
+        .unwrap();
+        let catalogue =
+            CataloguePage::from_rows(String::new(), Vec::new(), &CatalogueQuery::default());
+        let _served = super::Served::register(
+            &providers,
+            (crate::seat::PROVIDER.to_owned(), catalogue),
+            link,
+            None,
+            None,
+            None,
+        )
+        .expect("the shell serves the seat");
+        let seat = providers.seat().expect("the seat is served");
+        let request: InvokeRequest = serde_json::from_value(serde_json::json!({
+            "invocation": tilo_actions::InvocationId::new(),
+            "target": RemoteActionTarget {
+                provider: crate::seat::PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new("settings.appearance", "set"),
+            },
+        }))
+        .unwrap();
+        let called = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            seat.invoke(&Caller::local_app("so.tilo.settings"), request),
+        )
+        .await
+        .expect("the shell answers")
+        .expect("the call is not dropped");
+        assert_eq!(
+            called.map(|receipt| receipt.status),
+            Err(ActionCallError::Refused {
+                reason: "key_revoked: this key was revoked at 3".to_owned()
+            }),
+            "the shell refused, in its words"
+        );
+    }
 }

@@ -1205,7 +1205,9 @@ impl JoinedChannel {
                         output: tilo_actions::ActionOutput::default(),
                     }
                 } else {
-                    tilo_actions::InvocationUpdate::Failed {
+                    // The app's code is its own: one only this device's check of the caller
+                    // answers with fails as the app's refusal.
+                    let mut failed = tilo_actions::InvocationUpdate::Failed {
                         invocation,
                         error: tilo_actions::ActionFailure {
                             code: completion.code.clone(),
@@ -1213,9 +1215,19 @@ impl JoinedChannel {
                             details: None,
                             retryable: false,
                         },
-                    }
+                    };
+                    failed.as_providers();
+                    failed
                 };
                 (pending.clone(), update)
+            };
+            // What the app's caller hears is what the broker made of its code.
+            let completion = match &update {
+                tilo_actions::InvocationUpdate::Failed { error, .. } => InvocationCompletion {
+                    code: error.code.clone(),
+                    message: error.message.clone(),
+                },
+                _ => completion,
             };
             state
                 .commit_effect_before_terminal(&staged, &update)

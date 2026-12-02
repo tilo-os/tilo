@@ -144,6 +144,16 @@ pub struct ActionFailure {
 read_through_json_value!(ActionFailure);
 
 impl ActionFailure {
+    /// This failure as a provider's own: one that claims a code only this device's check of the
+    /// caller answers with ([`crate::remote::callers_own`]) fails as the provider's refusal,
+    /// in its words after the code it claimed, and every other failure is its own.
+    pub fn as_providers(&mut self) {
+        if crate::remote::callers_own(&self.code) {
+            self.message = format!("{}: {}", self.code, self.message);
+            "refused".clone_into(&mut self.code);
+        }
+    }
+
     /// The failure a run answers with when what it reached needs the person's yes: its caller
     /// is refused for want of their answer, showing them `facts`
     /// ([`crate::remote::ActionCallError::ConfirmationRequired`]), and their approve sends the
@@ -198,6 +208,14 @@ pub enum InvocationUpdate {
 read_through_json_value!(InvocationUpdate);
 
 impl InvocationUpdate {
+    /// This update as a provider's own: a run it says failed fails in its words
+    /// ([`ActionFailure::as_providers`]).
+    pub fn as_providers(&mut self) {
+        if let Self::Failed { error, .. } = self {
+            error.as_providers();
+        }
+    }
+
     pub fn invocation(&self) -> InvocationId {
         match self {
             Self::Accepted { invocation }

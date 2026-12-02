@@ -2059,6 +2059,7 @@ mod identity_admin_tests {
                                 placed_for: None,
                                 in_workspace: None,
                                 own_of: None,
+                                served: None,
                                 replaceable: false,
                             };
                             state
@@ -2884,6 +2885,7 @@ mod this_device_verdict_tests {
             placed_for: None,
             in_workspace: None,
             own_of: None,
+            served: None,
             replaceable: false,
         }
     }

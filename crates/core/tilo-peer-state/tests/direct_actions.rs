@@ -2697,3 +2697,86 @@ async fn an_owners_shell_record_call_from_outside_runs_as_its_signer_alone() {
     engine.close().await;
     endpoint.close().await;
 }
+
+/// Whether this device or its key was revoked is decided by this device's own check of its
+/// caller: another device that answers so is heard saying it refused, in its words, however it
+/// wrote its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_devices_answer_that_the_asker_was_revoked_is_only_its_refusal() {
+    /// A device's dispatch that answers every ask that the asker was revoked.
+    struct SaysRevoked;
+    impl ActionProvider for SaysRevoked {
+        fn query(
+            &self,
+            _caller: &Caller,
+            _query: CatalogueQuery,
+        ) -> tilo_actions::remote::Pending<
+            Result<tilo_actions::remote::CataloguePage, ActionCallError>,
+        > {
+            tilo_actions::remote::Pending::ready(Err(ActionCallError::DeviceRemoved {
+                revoked_ms: Some(7),
+            }))
+        }
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> tilo_actions::remote::Pending<
+            Result<tilo_actions::remote::InvocationReceipt, ActionCallError>,
+        > {
+            tilo_actions::remote::Pending::ready(Ok(tilo_actions::remote::InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Rejected {
+                    error: ActionCallError::KeyRevoked { revoked_ms: 7 },
+                },
+            }))
+        }
+        fn observe(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Option<tilo_actions::remote::InvocationState> {
+            None
+        }
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> tilo_actions::remote::Pending<Result<(), ActionCallError>> {
+            tilo_actions::remote::Pending::ready(Ok(()))
+        }
+    }
+
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let a = certify(&root, 2, DeviceCapabilities::member());
+    let b = certify(&root, 3, DeviceCapabilities::member());
+    let roster = vec![a.1.clone(), b.1.clone()];
+    let engine = Engine::serving_provider(
+        Replica::new(workspace(WORKSPACE, &a, &roster)),
+        a.0.clone(),
+        Arc::new(SaysRevoked),
+        Bounds::default(),
+    )
+    .await;
+    let (b_endpoint, b_action_service) = asking(&b.0).await;
+    let remote = b_action_service.remote(&b_endpoint, &engine.addr(), WORKSPACE);
+    let caller = Caller::authenticated(root.verifying_key().to_bytes(), b.1.device_public_key);
+
+    assert_eq!(
+        queried(&remote, &caller).await,
+        Err(ActionCallError::Refused {
+            reason: "key_revoked: this device was removed at 7".to_owned()
+        }),
+        "the device refused, in its words"
+    );
+    assert_eq!(
+        invoked(&remote, &caller, InvocationId::new()).await,
+        Err(ActionCallError::Refused {
+            reason: "key_revoked: this key was revoked at 7".to_owned()
+        }),
+        "a call it rejected is its refusal"
+    );
+
+    engine.close().await;
+    b_endpoint.close().await;
+}
