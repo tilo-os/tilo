@@ -342,6 +342,17 @@ fn preference_at(resource: &str, action: &str) -> Option<(&'static str, String, 
     Some((section, app.to_owned(), preference))
 }
 
+/// `resource`, with the placeholder a view names a device's settings with
+/// (`devices/{device}/settings/...`) standing at the device this session runs on: a change a
+/// process outside the session sends before the device is published is this device's own.
+fn at_this_device(resource: &str) -> String {
+    resource.replacen(
+        tilo_actions::remote::settings_resources::DEVICE_KEY,
+        &ui::settings_device::settings_device(),
+        1,
+    )
+}
+
 /// What stands at `address` though `published` holds no such action: the setter of a section of
 /// another of the person's devices, as this device's same section publishes it (so a later lock
 /// there asks first as it does here), or the setter of an app's preference that none of its
@@ -494,6 +505,8 @@ impl Service for SettingsService {
                 "the session has not said who sits here".to_owned(),
             ));
         };
+        let normalized = at_this_device(resource);
+        let resource = normalized.as_str();
         // The agent model choice is one step over both provider sections:
         // what it writes, and what its undo takes back, is theirs.
         if resource == agent_models::RESOURCE {

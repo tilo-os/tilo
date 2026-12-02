@@ -254,17 +254,16 @@ impl SettingsSource for Outside {
         let refused =
             |words: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, words);
         // A device's section is addressed by the device the session names in the settings it left.
-        // Before it has left any, the section names no device yet: the change is kept for the
-        // session instead ([`set_on_this_device`]), which takes what waits as it publishes its
-        // settings, and lands there. Addressing it for no device would put it where no device
-        // reads it.
-        let device = self.left().device;
-        let unknown_device =
-            placement::holder(name) == placement::Holder::Device && device.is_empty();
-        let setter: &Setter = if unknown_device {
-            &set_on_this_device
+        // Before it has left any, it is addressed by the placeholder a view names a device's
+        // settings with: the session answers it with its own device and applies the change in the
+        // same request. Where no session serves at all, the same address is kept for the session
+        // that starts, which reads it as it holds the settings.
+        let published = self.left().device;
+        let device = if placement::holder(name) == placement::Holder::Device && published.is_empty()
+        {
+            tilo_actions::remote::settings_resources::DEVICE_KEY.to_owned()
         } else {
-            self.set.as_ref()
+            published
         };
         if placement::per_app(name) {
             for (app, preferences) in values {
@@ -273,14 +272,15 @@ impl SettingsSource for Outside {
                 };
                 let resource = placement::address(name, Some(&app), &device).id;
                 for (field, value) in preferences {
-                    setter(&resource, &crate::workspace::verb(&field), &value).map_err(refused)?;
+                    (self.set)(&resource, &crate::workspace::verb(&field), &value)
+                        .map_err(refused)?;
                 }
             }
             return Ok(());
         }
         let resource = placement::address(name, None, &device).id;
         for (field, value) in values {
-            setter(&resource, &crate::workspace::verb(&field), &value).map_err(refused)?;
+            (self.set)(&resource, &crate::workspace::verb(&field), &value).map_err(refused)?;
         }
         Ok(())
     }
@@ -528,37 +528,21 @@ mod tests {
         );
     }
 
-    /// A device's section is addressed by the device the session names in the settings it left.
-    /// Before it has left any, the change is kept for the session — even where a socket serves —
-    /// which takes what waits as it publishes its settings; it is never addressed for no device.
-    /// The person's own sections name no device and go through the socket as they always did.
+    /// A device's section with no device left yet is addressed by the placeholder a view names a
+    /// device's settings with (`devices/{device}/settings/<section>`): a session that serves
+    /// answers it with its own device and applies the change in the request. Where no session
+    /// serves at all the same change is kept, under that address, for the session that starts.
     #[test]
-    fn a_device_setting_written_before_the_session_left_its_settings_waits_for_it() {
+    fn a_device_setting_written_before_the_session_left_its_settings_names_the_devices_placeholder()
+    {
         let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("control.sock");
         let mut env = tilo_test_env::ScopedEnv::new();
-        env.set(tilo_control::TEST_CONTROL_ENV, &socket)
-            .set("HOME", dir.path())
-            .set("XDG_CONFIG_HOME", dir.path().join("config"));
-        std::fs::write(&socket, b"").unwrap();
-        let left = Outside::at(
-            Some(dir.path().join(FILE)),
-            Box::new(run_through_control_socket),
-        );
-        left.update_section(
-            "power",
-            Map::from_iter([("lock_minutes".to_owned(), Value::from(3))]),
-        )
-        .expect("a device's setting is kept for the session that is starting");
-        let waiting =
-            crate::workspace::waiting(&crate::config_path(Path::new(WAITING)).expect("a profile"));
-        assert_eq!(waiting.len(), 1, "{waiting:?}");
-        assert_eq!(
-            waiting[0].sections["power"]["lock_minutes"],
-            Value::from(3),
-            "the device's section names no device yet and waits for the one that names it"
-        );
-        // A person's setting is addressed and sent through the session as before.
+        env.set("HOME", dir.path())
+            .set("XDG_CONFIG_HOME", dir.path().join("config"))
+            .set(
+                tilo_control::TEST_CONTROL_ENV,
+                dir.path().join("no-session.sock"),
+            );
         let addressed: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let set: Box<Setter> = {
             let addressed = Arc::clone(&addressed);
@@ -570,18 +554,45 @@ mod tests {
                 Ok(())
             })
         };
-        Outside::at(Some(dir.path().join(FILE)), set)
-            .update_section(
-                "appearance",
-                Map::from_iter([("mode".to_owned(), Value::from("dark"))]),
-            )
-            .expect("the person's setting is sent to the session");
+        let left = Outside::at(Some(dir.path().join(FILE)), set);
+        left.update_section(
+            "power",
+            Map::from_iter([("lock_minutes".to_owned(), Value::from(3))]),
+        )
+        .expect("the device's setting is addressed");
+        left.update_section(
+            "appearance",
+            Map::from_iter([("mode".to_owned(), Value::from("dark"))]),
+        )
+        .expect("the person's setting is addressed");
         assert_eq!(
             addressed
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_slice(),
-            ["settings/appearance"]
+            [
+                format!(
+                    "devices/{}/settings/power",
+                    tilo_actions::remote::settings_resources::DEVICE_KEY
+                ),
+                "settings/appearance".to_owned()
+            ],
+            "the device's section names no device yet, so it names the placeholder; the person's stays as it was"
         );
+        // With no session serving, the same change is kept for the one that starts.
+        let waiting = Outside::at(
+            Some(dir.path().join(FILE)),
+            Box::new(run_through_control_socket),
+        );
+        waiting
+            .update_section(
+                "power",
+                Map::from_iter([("lock_minutes".to_owned(), Value::from(3))]),
+            )
+            .expect("kept for the session that starts");
+        let kept =
+            crate::workspace::waiting(&crate::config_path(Path::new(WAITING)).expect("a profile"));
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].sections["power"]["lock_minutes"], Value::from(3));
     }
 }

@@ -229,6 +229,39 @@ fn turning_off_a_switch_that_guards_the_lock_asks_first() {
     );
 }
 
+/// A view names a device's settings with no device in it (`devices/{device}/settings/power`).
+/// The session answers such an address with its own device, so a process outside it — writing
+/// while the device is still unpublished — reaches this device's settings in the same request.
+#[test]
+fn a_device_sections_setter_is_resolved_for_a_view_that_names_no_device() {
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let _settings = crate::in_memory::scoped();
+    let mut service = own_person("ada");
+    let (resource, timer) = verb(&service.resources(), "power.lock_after").unwrap();
+    let view = resource.replacen(
+        DEVICE,
+        tilo_actions::remote::settings_resources::DEVICE_KEY,
+        1,
+    );
+    assert_eq!(view, "devices/{device}/settings/power");
+    assert!(
+        service
+            .resolve(&tilo_actions::ActionAddress::new(
+                view.as_str(),
+                timer.id.as_str()
+            ))
+            .is_some(),
+        "the session answers a view's device with its own"
+    );
+    service
+        .invoke(&view, &timer.id, &arguments(json!({ "value": 1 })))
+        .expect("the session applies the change in the request");
+    assert_eq!(
+        service.read(&section("power")).unwrap()["lock_minutes"],
+        json!(1)
+    );
+}
+
 #[test]
 fn a_choice_names_each_value_and_says_which_it_holds() {
     let _home = tilo_test_env::TestHome::new().unwrap();

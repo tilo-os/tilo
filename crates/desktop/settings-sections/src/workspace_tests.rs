@@ -575,57 +575,6 @@ fn a_kept_change_is_undone_after_a_restart() {
     }
 }
 
-/// A change kept for the session after it started — by a process outside it, in the moment
-/// before it publishes its settings — is taken when it publishes: applied once, carried with the
-/// rest, and a second take, or a later one, takes nothing twice. A change that lands after a take
-/// but before the publish is taken too.
-#[test]
-fn a_change_kept_before_the_session_publishes_is_taken_once() {
-    let dir = tempfile::tempdir().expect("a directory");
-    let file = dir.path().join("settings-waiting.json");
-    let settings = WorkspaceSettings::kept_in(file.clone());
-    assert_eq!(mode(&settings), None);
-    let mut steps = settings_store::workspace::waiting(&file);
-    steps.push(settings_store::workspace::WaitingStep {
-        sections: BTreeMap::from([("appearance".to_owned(), object(json!({ "mode": "dark" })))]),
-        actor: None,
-        action: Some("settings/appearance#set-mode".to_owned()),
-    });
-    settings_store::workspace::keep_waiting(&file, &steps).expect("kept");
-    settings.take_kept();
-    assert_eq!(
-        mode(&settings),
-        Some(json!("dark")),
-        "a change kept before the session published is the session's"
-    );
-    let revision = settings.revision();
-    settings.take_kept();
-    assert_eq!(settings.revision(), revision, "a second take takes nothing");
-    // What lands after the take, before the publish, is taken on the next look.
-    let mut steps = settings_store::workspace::waiting(&file);
-    steps.push(settings_store::workspace::WaitingStep {
-        sections: BTreeMap::from([(
-            "appearance".to_owned(),
-            object(json!({ "high_contrast": true })),
-        )]),
-        actor: None,
-        action: Some("settings/appearance#set-high-contrast".to_owned()),
-    });
-    settings_store::workspace::keep_waiting(&file, &steps).expect("kept");
-    settings.take_kept();
-    assert_eq!(
-        settings
-            .load()
-            .get("appearance")
-            .and_then(|held| held.get("high_contrast")),
-        Some(&json!(true)),
-        "a change made after the take is still the session's"
-    );
-    let revision = settings.revision();
-    settings.take_kept();
-    assert_eq!(settings.revision(), revision, "and is taken once");
-}
-
 /// The settings channel's write of a read-only field is refused where it is admitted, and the
 /// section keeps its value: the appearance's `theme_package` is written by the action that
 /// applies a theme, never by an app's record change naming it.
