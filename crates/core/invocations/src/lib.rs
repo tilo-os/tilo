@@ -285,6 +285,11 @@ impl ActionProvider for ToolRoute {
     }
 }
 
+/// Where a read or a listing takes up the work it does past the device's lock, as a test
+/// watches it ([`Invocations::past_the_lock`]): the device whose lock it is.
+#[cfg(test)]
+type PastTheLock = Arc<dyn Fn(&Invocations) + Send + Sync>;
+
 /// The invocations one device was asked for.
 #[derive(Default)]
 pub struct Invocations {
@@ -298,6 +303,10 @@ pub struct Invocations {
     /// This device's key, once its embedder named it ([`Self::runs_on`]): what every call it
     /// runs names as the device that carries it out.
     device: std::sync::OnceLock<[u8; 32]>,
+    /// What a test watches a read or a listing take up where it no longer holds the device's
+    /// lock ([`Self::past_the_lock`]): production sets none.
+    #[cfg(test)]
+    past_the_lock: Option<PastTheLock>,
 }
 
 #[derive(Default)]
@@ -411,6 +420,25 @@ impl Invocations {
     fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Where a read or a listing takes up the work it does past the device's lock: deciding
+    /// the caller it continues, copying the records and routes it answers with. A test's hook
+    /// runs here and finds the lock free.
+    #[cfg(test)]
+    fn past_the_lock(&self) {
+        if let Some(hook) = &self.past_the_lock {
+            hook(self);
+        }
+    }
+
+    /// Where a read or a listing takes up the work it does past the device's lock: production
+    /// has nothing to do there.
+    #[cfg(not(test))]
+    #[expect(
+        clippy::unused_self,
+        reason = "a read and a listing call it the same in a test and out of one"
+    )]
+    fn past_the_lock(&self) {}
 
     /// Keep none of the arguments `secrets` names for a call's action, from now on: they reach
     /// the provider in the call alone, and one run again from its record is refused for want
@@ -742,9 +770,15 @@ impl Invocations {
     #[must_use]
     pub fn get(&self, caller: &Caller, id: &InvocationId) -> Option<Recorded> {
         let recorded = self.kept().record(id);
-        // Whether `caller` continues the record's caller is settled past the lock: it copies
-        // both callers to compare them without their names, and no read holds the device while
-        // that runs.
+        self.readable(caller, recorded)
+    }
+
+    /// `recorded` as `caller` reads it, decided and copied past the device's lock: whether
+    /// `caller` continues the record's caller copies both callers to compare them without
+    /// their names, and a read that did that under the lock would hold it against every call
+    /// the device carries.
+    fn readable(&self, caller: &Caller, recorded: Option<Arc<Recorded>>) -> Option<Recorded> {
+        self.past_the_lock();
         recorded
             .filter(|recorded| caller.continues(&recorded.caller))
             .map(|recorded| (*recorded).clone())
@@ -792,9 +826,16 @@ impl Invocations {
                 let kept = self.kept();
                 batch.iter().filter_map(|id| kept.record(id)).collect()
             };
-            listed.extend(records.into_iter().map(|recorded| (*recorded).clone()));
+            listed.extend(records.iter().map(|recorded| self.copied(recorded)));
         }
         listed
+    }
+
+    /// `recorded` copied, past the device's lock: what a listing answers with, a batch of
+    /// records taken under the lock and their copies made once it is back.
+    fn copied(&self, recorded: &Recorded) -> Recorded {
+        self.past_the_lock();
+        recorded.clone()
     }
 
     /// Note that the model call `id` made cost `spend`: what the model endpoint writes as it
@@ -885,6 +926,7 @@ impl Invocations {
         };
         let mut going = Vec::with_capacity(asking.len());
         for (id, recorded) in asking {
+            self.past_the_lock();
             match recorded.route.clone() {
                 Some(route) => going.push((id, route, recorded.secret, recorded.told)),
                 // No device runs it any more: nothing is asked, and nothing waits on an ask.
@@ -2506,8 +2548,9 @@ mod tests {
         kept
     }
 
-    /// A provider that holds every ask how a call stands until `release`: what keeps a
-    /// listing's answers out of the time its own selection is measured.
+    /// A provider that holds every ask how a call stands until `release`: a listing's asks
+    /// stay unanswered, so its refresh thread asks on and never takes the device's lock while
+    /// the listing itself copies records.
     struct Blocks {
         release: Arc<AtomicBool>,
     }
@@ -2543,46 +2586,35 @@ mod tests {
         }
     }
 
-    /// The share of `work`'s running time the device's own lock was held, as a probe trying it
-    /// in a loop saw it: the lock a call and a listing must leave free while they only copy.
-    fn held_share(invocations: &Arc<Invocations>, work: impl FnOnce() + Send) -> (u64, u64) {
-        let begun = Arc::new(AtomicBool::new(false));
-        let done = Arc::new(AtomicBool::new(false));
-        let held = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let tries = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        std::thread::scope(|scope| {
-            let probe = {
-                let invocations = Arc::clone(invocations);
-                let begun = Arc::clone(&begun);
-                let done = Arc::clone(&done);
-                let held = Arc::clone(&held);
-                let tries = Arc::clone(&tries);
-                scope.spawn(move || {
-                    while !begun.load(Ordering::Relaxed) {
-                        std::hint::spin_loop();
-                    }
-                    while !done.load(Ordering::Relaxed) {
-                        tries.fetch_add(1, Ordering::Relaxed);
-                        if invocations.kept.try_lock().is_err() {
-                            held.fetch_add(1, Ordering::Relaxed);
-                        }
-                        std::hint::spin_loop();
-                    }
-                })
-            };
-            let working = {
-                let begun = Arc::clone(&begun);
-                let done = Arc::clone(&done);
-                scope.spawn(move || {
-                    begun.store(true, Ordering::Relaxed);
-                    work();
-                    done.store(true, Ordering::Relaxed);
-                })
-            };
-            probe.join().expect("the probe's thread");
-            working.join().expect("the worker's thread");
-        });
-        (held.load(Ordering::Relaxed), tries.load(Ordering::Relaxed))
+    /// A device that notes, each time a read or a listing takes up the work it does past the
+    /// device's lock, whether it found the lock free then, and what it noted.
+    fn watching() -> (Invocations, Arc<Mutex<Vec<bool>>>) {
+        let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let hook = {
+            let seen = Arc::clone(&seen);
+            move |device: &Invocations| {
+                let free = !matches!(
+                    device.kept.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                );
+                seen.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(free);
+            }
+        };
+        (
+            Invocations {
+                past_the_lock: Some(Arc::new(hook)),
+                ..Invocations::default()
+            },
+            seen,
+        )
+    }
+
+    /// What a watcher's device noted, taken: each `true` a point where it found the device's
+    /// lock free as it took up work past it.
+    fn noted(seen: &Mutex<Vec<bool>>) -> Vec<bool> {
+        std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// A device keeps as many calls as it was asked for: a reader listing them all is not a
@@ -2670,41 +2702,40 @@ mod tests {
 
     /// A device keeps the calls it was asked for however many they are: reading one, and
     /// listing them all, copy what they hold and ask their providers only once the device's
-    /// lock is back. A probe takes that lock in a loop while each runs and mostly finds it
-    /// free: a read or a listing that copies its caller or its routes under the lock holds it
-    /// against every call the device is carrying.
+    /// lock is back. Each of them notes every point where it takes that work up, and finds the
+    /// lock free there: a read or a listing that copies its caller or its routes under the
+    /// lock holds it against every call the device is carrying.
     #[test]
     fn a_read_and_a_listing_do_not_hold_the_device_lock() {
         const CALLER: usize = 16 * 1024 * 1024;
         const RECORDS: usize = 2_000;
-        const TRIALS: usize = 25;
-        /// The share of a read's or a listing's time the device's lock may be held, averaged
-        /// over the trials: only taking a record, never copying or asking about one.
-        const HELD_PERCENT: u64 = 12;
         let heavy = invited_caller(CALLER);
         let runs = Arc::new(Runs::default());
 
-        // One call, whose caller is large: what a follower reads.
-        let reading_device = Arc::new(Invocations::default());
+        // One call, whose caller is large: what a follower reads. Deciding whether the reader
+        // continues it copies both callers, and copying the record copies it once more.
+        let (reading_device, reading_lock) = watching();
+        let reading_device = Arc::new(reading_device);
         let reading_id = keeping(
             &mut reading_device.kept(),
             kept_record(&heavy, Some((Arc::clone(&runs) as _, heavy.clone()))),
         );
-        let mut reading = (0u64, 0u64);
-        for _ in 0..TRIALS {
-            let (held, tries) = held_share(&reading_device, || {
-                assert!(reading_device.get(&heavy, &reading_id).is_some());
-            });
-            reading = (reading.0 + held, reading.1 + tries);
-        }
+        assert!(reading_device.get(&heavy, &reading_id).is_some());
+        assert_eq!(
+            noted(&reading_lock),
+            vec![true],
+            "a read copied its caller under the device's lock"
+        );
 
         // Many calls, one made by the large caller, all running at a provider that holds its
-        // answers: what a listing reads is timed without its answers arriving.
+        // answers: the listing's refresh thread asks on, and never takes the device's lock
+        // while the listing copies.
         let release = Arc::new(AtomicBool::new(false));
         let blocks = Arc::new(Blocks {
             release: Arc::clone(&release),
         });
-        let listing_device = Arc::new(Invocations::default());
+        let (listing_device, listing_lock) = watching();
+        let listing_device = Arc::new(listing_device);
         let small = Caller::local_person("ada")
             .in_workspace("w1")
             .in_new_execution();
@@ -2713,31 +2744,20 @@ mod tests {
             &mut listing_device.kept(),
             kept_record(&heavy, Some((Arc::clone(&blocks) as _, heavy.clone()))),
         );
-        let mut listing = (0u64, 0u64);
-        for _ in 0..TRIALS {
-            let (held, tries) = held_share(&listing_device, || {
-                assert!(listing_device.listed("w1").len() > RECORDS);
-            });
-            listing = (listing.0 + held, listing.1 + tries);
-        }
+        assert!(listing_device.listed("w1").len() > RECORDS);
         release.store(true, Ordering::Relaxed);
-
-        let percent = |(held, tries): (u64, u64)| held.saturating_mul(100) / tries.max(1);
-        let reading_percent = percent(reading);
-        let listing_percent = percent(listing);
+        let listing = noted(&listing_lock);
+        // Each record's route is taken for its provider, and each record is copied for the
+        // answer: every one of them without the lock.
         assert!(
-            reading_percent < HELD_PERCENT,
-            "a read held the device's lock {reading_percent}% of its time ({} of {} tries): it \\
-             copies the caller it continues past the lock",
-            reading.0,
-            reading.1
+            listing.len() > RECORDS,
+            "a listing took up the work of {} records past the lock, fewer than the {} it lists",
+            listing.len(),
+            RECORDS + 1
         );
         assert!(
-            listing_percent < HELD_PERCENT,
-            "a listing held the device's lock {listing_percent}% of its time ({} of {} tries): \\
-             it copies the routes it asks past the lock",
-            listing.0,
-            listing.1
+            listing.iter().all(|free| *free),
+            "a listing copied its routes or its records under the device's lock"
         );
     }
 }
