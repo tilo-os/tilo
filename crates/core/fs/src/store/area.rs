@@ -1278,7 +1278,10 @@ impl FileArea {
             for (_, file) in &synced {
                 self.sync(file)?;
             }
-            if std::mem::take(&mut self.lock().packs_dir_unsynced) {
+            // The flag is left set: the next barrier syncs the name again before it makes the
+            // records of other closes into that pack durable, which this sync may not cover.
+            let new_pack = self.lock().packs_dir_unsynced;
+            if new_pack {
                 tilo_files::native::atomic::sync_directory(&self.packs)?;
             }
             Ok::<_, io::Error>(())
