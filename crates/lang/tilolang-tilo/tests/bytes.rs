@@ -219,7 +219,7 @@ tilo_test_env::scenario! {
             Value::Bytes(Rc::new(printed.clone()))
         );
         match stored(&host, &run, &package) {
-            BytesData::Kept { hash, len } => {
+            BytesData::Kept { hash, len, .. } => {
                 assert_eq!(len, u64::try_from(printed.len()).unwrap());
                 assert_eq!(
                     blobs.read(&hash).as_deref(),
