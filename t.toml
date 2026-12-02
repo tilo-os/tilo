@@ -436,7 +436,7 @@ packages = [
 # list. No `unify`: the default feature set is the point.
 [[cargo]]
 name = "clippy-shipped"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=any"]
 tool = "clippy"
@@ -521,7 +521,7 @@ args = ["--locked", "--profile", "ci", "--tests", "--no-tests=pass", "-E", "(pac
 # The tests resolve their pixel baselines through tools/test-assets.py, and tools/test-env.sh
 # prepares the fonts they are set in: the family's jobs are given both seeds.
 needs = ["font-seed", "test-assets"]
-on = ["schedule:0 3 * * *", "idle", "stable"]
+on = ["schedule:0 3 * * *", "idle:240m", "stable"]
 
 # The app-open budget: the session opens every installed app and holds each open to the splash
 # budget its manifest declares, counted as the work the session, the launcher and the app run
@@ -559,7 +559,7 @@ needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
 starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "package-actions:app", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"] }
 heavy = true
 timed = true
-on = ["idle"]
+on = ["idle:120m"]
 
 # The repository policy suite, one check per step of `tools/policy/steps.toml`: the step's own
 # command, so `t test policy` runs the suite and `t test policy/<step>` one step. That file is the
@@ -1081,7 +1081,7 @@ default = false
 # the other.
 [[cargo]]
 name = "workspace-write-cost"
-on = ["idle"]
+on = ["idle:120m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 timed = true
 # The budgets of a start are measured with the device keys a host holds.
@@ -2252,7 +2252,7 @@ name = "throughput"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "nextest"
 timed = true
-on = ["idle"]
+on = ["idle:120m"]
 requires = ["arch=x86_64"]
 wrapper = ["bash", "tools/ci/nextest.sh"]
 args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--tests", "--run-ignored", "only", "-E", "test(=language::throughput::a_workspace_takes_records_and_files_at_the_same_speed_however_full) | test(=language::import_rate::an_import_lands_at_its_floor_while_the_person_works_beside_it) | test(=language::api_beside_import::an_import_into_another_app_never_slows_a_keys_listings)", "--test-threads", "1"]
@@ -4377,6 +4377,7 @@ name = "layout-check-tool"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/test-env.sh --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check"
 cargo = "build --locked -p tilo-layout-check --bin tilo-layout-check"
+env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 outputs = ["/target/debug/tilo-layout-check"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
