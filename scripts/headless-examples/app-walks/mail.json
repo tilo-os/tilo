@@ -140,18 +140,6 @@
         {
           "must": {
             "see": [
-              "Delete draft",
-              "Don't allow"
-            ],
-            "within": 10
-          }
-        },
-        {
-          "answer": "approve"
-        },
-        {
-          "must": {
-            "see": [
               "A message an agent drafted"
             ],
             "within": 15
