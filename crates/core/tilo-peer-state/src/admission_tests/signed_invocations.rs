@@ -1933,6 +1933,10 @@ fn unasked(
     context
 }
 
+/// The workspace's files, as their tree's app and kind name them.
+const FILES_APP_ID: &str = tilo_app_id::apps::FILE_EXPLORER;
+const FILES_TREE_KIND: &str = collab_types::FILES_TREE_KIND;
+
 /// The verb `nightly`'s one step takes on the record.
 const STEP_VERB: &str = "stamp";
 
@@ -2016,6 +2020,20 @@ fn run_step(mut context: ActionContext, verb: &str) -> ActionContext {
     context
 }
 
+/// `context` taking a field edit of the record and nothing beside it.
+fn run_editing(mut context: ActionContext) -> ActionContext {
+    context.what = Some(Did::Edit(FieldEdit {
+        ty: KIND.into(),
+        field: "value".into(),
+        path: vec![PathStep::Field("value".into())],
+        op: EditOp::Set,
+        old: None,
+        new: None,
+        args: std::collections::BTreeMap::new(),
+    }));
+    context
+}
+
 /// `context` taking the verb `step` and, in the same change, a field edit of the record: what
 /// an action that records the fields it sets writes.
 fn run_step_editing(mut context: ActionContext, step: tilo_actions::ActionKey) -> ActionContext {
@@ -2083,10 +2101,11 @@ fn name_host(
 }
 
 /// The address the host `cert` signs with `key`, saying it runs the workspace's work and, when
-/// `members`, its members' too.
+/// `members`, its members' too. Signed as the host signed it while its certificate was current,
+/// whatever the clock of the test reads.
 fn address((key, cert): (&SigningKey, &DeviceCert), members: bool) -> crate::join::TransportHint {
     let workspace = tilo_server_protocol::WorkspaceId::parse(WORKSPACE).unwrap();
-    tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
+    let hint = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
         version: 1,
         holds_keys: true,
         runs_work: true,
@@ -2101,8 +2120,14 @@ fn address((key, cert): (&SigningKey, &DeviceCert), members: bool) -> crate::joi
         user_public_key: cert.user_public_key,
         device_certificate: cert.clone(),
         packet_relay_url: "iroh:direct".into(),
-    }
-    .transport_hint(key)
+    };
+    tilo_workspace_join::sign_transport_hint(
+        tilo_workspace_join::TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1,
+        serde_json::to_string(&hint).unwrap(),
+        cert.clone(),
+        cert.device_public_key,
+        key,
+    )
     .unwrap()
 }
 
@@ -2264,6 +2289,76 @@ tilo_test_env::scenario! {
         assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
     }
 
+    phase a_run_beyond_its_shortcuts_rules_is_refused_in_the_clear_and_sealed;
+    {
+        // The shortcut's saved rules reach another app only: its own step is beyond them.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        let mut shortcut = nightly(step_verb(), rules_of("elsewhere.app"));
+        crate::workspace::sign_saved_shortcut(WORKSPACE, &mut shortcut, &bc, &b).unwrap();
+        save(&mut receiver, (&bc, &b), shortcut, now);
+        let context = run_step(unasked((&cert, &key), &nightly_for(&bc), now), STEP_VERB);
+        let message = written(&receiver, &key, &context, "beyond the rules", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains(crate::RunRefused::BeyondRules.reason()), "{}", refused.reason);
+        assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
+        let (message, _) = sealed(
+            &receiver,
+            &key,
+            &context.entry_in(&automerge::AutoCommit::new()).unwrap(),
+            "beyond sealed",
+            now,
+        );
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains(crate::RunRefused::BeyondRules.reason()), "{}", refused.reason);
+    }
+
+    phase a_runs_field_edits_of_a_record_its_rules_do_not_reach_are_refused_in_the_clear_and_sealed;
+    {
+        // The shortcut's saved rules reach one other record of the kind: field edits of this
+        // one, with no verb beside them, are beyond them.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        let other = vec![tilo_action_policy::Rule::new(
+            tilo_action_policy::TreePath::workspace(WORKSPACE)
+                .app(APP)
+                .kind(KIND)
+                .resource("another-record"),
+            tilo_action_types::KindSet::ALL,
+            tilo_action_policy::Answer::Allow,
+        )];
+        let mut shortcut = nightly(step_verb(), other);
+        crate::workspace::sign_saved_shortcut(WORKSPACE, &mut shortcut, &bc, &b).unwrap();
+        save(&mut receiver, (&bc, &b), shortcut, now);
+        let context = run_editing(unasked((&cert, &key), &nightly_for(&bc), now));
+        let message = written(&receiver, &key, &context, "edited elsewhere", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains(crate::RunRefused::BeyondRules.reason()), "{}", refused.reason);
+        let (message, _) = sealed(
+            &receiver,
+            &key,
+            &context.entry_in(&automerge::AutoCommit::new()).unwrap(),
+            "edited elsewhere sealed",
+            now,
+        );
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains(crate::RunRefused::BeyondRules.reason()), "{}", refused.reason);
+        assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
+    }
+
+    phase a_runs_field_edits_with_no_step_verb_beside_them_are_refused;
+    {
+        // Within the rules and on the step's own record, field edits alone take no step.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let context = run_editing(unasked((&cert, &key), &nightly_for(&bc), now));
+        let message = written(&receiver, &key, &context, "edited alone", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains(crate::RunRefused::OutsideSteps.reason()), "{}", refused.reason);
+        assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
+    }
+
     phase a_run_editing_what_no_step_takes_is_refused_in_the_clear_and_sealed;
     {
         // The step's verb is on another kind than the record's: the run's field edit of the
@@ -2314,7 +2409,7 @@ tilo_test_env::scenario! {
     {
         let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
         let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
-        let held = receiver.workspace_heads().unwrap();
+        let had = receiver.workspace_heads().unwrap();
         let mut host = receiver.clone();
         save_nightly(&mut host, (&bc, &b), now);
         let context = run_step(unasked((&cert, &key), &nightly_for(&bc), now), STEP_VERB);
@@ -2326,7 +2421,7 @@ tilo_test_env::scenario! {
             .receive_from(
                 TransportOrigin::ServerDelta(bc.device_public_key),
                 NeighbourMsg::SyncResp {
-                    changes: host.workspace_changes_since(&held),
+                    changes: host.workspace_changes_since(&had),
                     workspace: receiver.workspace_id().to_owned(),
                 },
                 now,
@@ -2358,6 +2453,135 @@ tilo_test_env::scenario! {
         let message = written_under(&receiver, &key, &context, ("ran after", &deleted), now);
         let refused = take(&mut receiver, message, now).unwrap_err();
         assert!(refused.reason.contains(crate::RunRefused::NotSaved.reason()), "{}", refused.reason);
+    }
+
+    phase a_hosts_address_is_judged_at_the_time_of_the_run;
+    {
+        // The host's certificate lasts an hour past the run's time, and is long expired by the
+        // clock of whoever reads the run now: the address it signed is judged at the run's
+        // time, as every device judging that run judges it.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let key = crate::fixture::key(32);
+        let hour = std::time::Duration::from_secs(3600);
+        let cert = labelled_with(
+            &crate::fixture::key(31),
+            &key,
+            "host",
+            DeviceCapabilities::member(),
+            1,
+            Some(now_ns(now + hour)),
+        );
+        assert!(crate::fixture::join(&mut receiver, &a, (&key, &cert), 32, now));
+        name_host(&mut receiver, (&key, &cert), &b, true, now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let context = run_step(unasked((&cert, &key), &nightly_for(&bc), now), STEP_VERB);
+        let message = written(&receiver, &key, &context, "within the hour", now);
+        take(&mut receiver, message, now).expect("a host the run's time finds certified");
+        assert!(value(&receiver).contains("within the hour"), "{}", value(&receiver));
+        // Written after the certificate expired, the run is refused.
+        let later = now + hour * 2;
+        let context = run_step(unasked((&cert, &key), &nightly_for(&bc), later), STEP_VERB);
+        let message = written(&receiver, &key, &context, "past the hour", later);
+        assert!(
+            receiver
+                .receive_from(TransportOrigin::ServerDelta(*key.verifying_key().as_bytes()), message, later)
+                .is_err()
+        );
+        assert!(!value(&receiver).contains("past the hour"), "{}", value(&receiver));
+    }
+
+    phase a_file_shortcut_within_its_rules_runs;
+    {
+        // A shortcut whose step writes to the workspace's files, saved with rules over the file
+        // tree as the published tree names it: a file action its host signs, on the record every
+        // receiver judges it on, is the step.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (_key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        let tree = collab_types::receipt::published_resource(&collab_types::person_document_id(
+            FILES_TREE_KIND,
+        ));
+        let write = tilo_actions::ActionKey::new(FILES_APP_ID, FILES_TREE_KIND, "write");
+        let mut shortcut = nightly(
+            write.clone(),
+            vec![tilo_action_policy::Rule::new(
+                tilo_action_policy::TreePath::workspace(WORKSPACE)
+                    .app(FILES_APP_ID)
+                    .kind(FILES_TREE_KIND)
+                    .resource(tree.as_str()),
+                tilo_action_types::KindSet::ALL,
+                tilo_action_policy::Answer::Allow,
+            )],
+        );
+        if let tilo_automation::StepKind::Invoke { resource, .. } = &mut shortcut.steps[0].kind {
+            *resource = tilo_automation::Selector::Fixed(tree.clone());
+        }
+        crate::workspace::sign_saved_shortcut(WORKSPACE, &mut shortcut, &bc, &b).unwrap();
+        save(&mut receiver, (&bc, &b), shortcut, now);
+        let takes = [crate::Taken::on_record(
+            write,
+            &collab_types::person_document_id(FILES_TREE_KIND),
+        )];
+        let node = tilo_action_policy::TreePath::workspace(WORKSPACE)
+            .app(FILES_APP_ID)
+            .kind(FILES_TREE_KIND)
+            .resource(tree.as_str())
+            .action("write");
+        let access = receiver.permissions(cert.device_public_key, now).unwrap();
+        assert!(receiver.decides_invoked(
+            &nightly_for(&bc),
+            (&cert.device_public_key, &access),
+            &takes,
+            (&node, tilo_action_types::ActionKind::Undoable),
+            now,
+        ));
+    }
+
+    phase a_claims_edit_borrows_no_verb_of_another_claim;
+    {
+        // A signer decides each claim of a write by what it takes alone, as receivers decide
+        // each change: a claim of field edits only is no step, beside whatever verb another
+        // claim of the same write takes.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (_key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let claim = |action| collab_types::claim::ChangeClaim {
+            change: [0; 32],
+            action,
+            units: Vec::new(),
+            invoker: None,
+            call: None,
+        };
+        let verb = collab_types::claim::ClaimedAction::Verb {
+            action: step_verb(),
+            item: None,
+        };
+        let edit = collab_types::claim::ClaimedAction::Edit {
+            kind: KIND.into(),
+            path: vec![PathStep::Field("value".into())],
+        };
+        let node = tilo_action_policy::TreePath::workspace(WORKSPACE)
+            .app(APP)
+            .kind(KIND)
+            .resource(RECORD)
+            .action(STEP_VERB);
+        let access = receiver.permissions(cert.device_public_key, now).unwrap();
+        let decided = |claims: &[&collab_types::claim::ChangeClaim]| {
+            receiver.decides_claims_invoked(
+                &nightly_for(&bc),
+                (&cert.device_public_key, &access),
+                (APP, RECORD, claims),
+                (&node, tilo_action_types::ActionKind::Undoable),
+                now,
+            )
+        };
+        let (verb_claim, edit_claim) = (claim(verb.clone()), claim(edit.clone()));
+        let both = claim(collab_types::claim::ClaimedAction::Group(vec![verb, edit]));
+        assert!(decided(&[&verb_claim]), "the step's verb");
+        assert!(decided(&[&both]), "its verb with the edits it records");
+        assert!(
+            !decided(&[&verb_claim, &edit_claim]),
+            "edits alone in a claim of their own borrow no verb"
+        );
     }
 
     phase a_run_is_decided_within_its_rules_and_its_hosts_own_access;

@@ -253,7 +253,7 @@ impl WorkspaceDeviceHintV1 {
         &self,
         device_key: &dyn collab_types::signer::DeviceSigner,
     ) -> Result<TransportHint, WorkspaceJoinError> {
-        self.validate()?;
+        self.validate(tilo_clock::unix_now_ns())?;
         sign_transport_hint(
             TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1,
             serde_json::to_string(self)
@@ -265,8 +265,18 @@ impl WorkspaceDeviceHintV1 {
         .map_err(WorkspaceJoinError::Protocol)
     }
 
-    /// Parse and verify a signed Iroh address of a workspace's device.
+    /// Parse and verify a signed Iroh address of a workspace's device, its certificate as it
+    /// stands now.
     pub fn from_transport_hint(hint: &TransportHint) -> Result<Self, WorkspaceJoinError> {
+        Self::from_transport_hint_at(hint, tilo_clock::unix_now_ns())
+    }
+
+    /// [`Self::from_transport_hint`], its certificate judged at `at_ns`: the time of the write
+    /// that reads the address, so every device judging that write reads it alike.
+    pub fn from_transport_hint_at(
+        hint: &TransportHint,
+        at_ns: u64,
+    ) -> Result<Self, WorkspaceJoinError> {
         if hint.kind != TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1 {
             return Err(WorkspaceJoinError::Protocol(
                 "transport hint is not an Iroh address of a workspace's device".into(),
@@ -293,7 +303,7 @@ impl WorkspaceDeviceHintV1 {
                 "workspace service pin does not match its Iroh endpoint".into(),
             ));
         }
-        value.validate()?;
+        value.validate(at_ns)?;
         Ok(value)
     }
 
@@ -353,7 +363,7 @@ impl WorkspaceDeviceHintV1 {
         }
     }
 
-    fn validate(&self) -> Result<(), WorkspaceJoinError> {
+    fn validate(&self, at_ns: u64) -> Result<(), WorkspaceJoinError> {
         if self.version != 1
             || self.workspace_id.is_nil()
             || self.device_certificate.user_public_key != self.user_public_key
@@ -362,8 +372,7 @@ impl WorkspaceDeviceHintV1 {
                 "workspace address identity is inconsistent".into(),
             ));
         }
-        let now_ns = tilo_clock::unix_now_ns();
-        tilo_user_identity::verify_device_cert_at(&self.device_certificate, now_ns)
+        tilo_user_identity::verify_device_cert_at(&self.device_certificate, at_ns)
             .map_err(|error| WorkspaceJoinError::Protocol(error.to_string()))?;
         if self.holds_keys && !self.device_certificate.capabilities.can_own_workspaces {
             return Err(WorkspaceJoinError::Protocol(

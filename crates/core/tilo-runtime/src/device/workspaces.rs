@@ -659,12 +659,7 @@ impl ServiceWorkspaces {
     ) -> Box<tilo_fs::admission::Decides> {
         let copies = self.copies().clone();
         Box::new(move |access, invoker, action, at| {
-            // A file action is a change of the workspace's file tree, the record every receiver
-            // judges it on.
-            let takes = [tilo_peer_state::Taken::Verb {
-                action: action.clone(),
-                record: Some(fs_protocol::tree::document_id()),
-            }];
+            let takes = file_action_takes(action);
             decided_here(
                 copies.copy_now(workspace).as_ref().map(|copy| &*copy.peer),
                 (&device, access),
@@ -1052,28 +1047,26 @@ impl WorkspaceMembership for ServiceWorkspaces {
         (app, record, claims): (&str, &str, &[&collab_types::claim::ChangeClaim]),
         at: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
     ) -> bool {
-        let copy = self.copies().copy_now(*workspace);
-        let decided = |takes: &[tilo_peer_state::Taken]| {
-            decided_here(
-                copy.as_ref().map(|copy| &*copy.peer),
-                signer,
+        match self.copies().copy_now(*workspace) {
+            Some(copy) => copy.peer.decides_claims_invoked(
                 invoker,
-                takes,
+                signer,
+                (app, record, claims),
                 at,
-            )
-        };
-        // Each claim is a change of its own, and every receiver decides each change by what it
-        // takes: one claim's steps never cover another's.
-        if claims.is_empty() {
-            return decided(&[]);
+                tilo_clock::wall(),
+            ),
+            None => decided_here(None, signer, invoker, &[], at),
         }
-        claims.iter().all(|claim| {
-            decided(&tilo_peer_state::Taken::of_claim(
-                claim,
-                (app, Some(record)),
-            ))
-        })
     }
+}
+
+/// What a file action `action` takes, as every receiver of its change reads it: its verb, on the
+/// workspace's file tree, the record a file action changes and the resource rules name it by.
+fn file_action_takes(action: &tilo_actions::ActionKey) -> [tilo_peer_state::Taken; 1] {
+    [tilo_peer_state::Taken::on_record(
+        action.clone(),
+        &fs_protocol::tree::document_id(),
+    )]
 }
 
 /// How a change `signer` signs naming `invoker`, taking `takes`, is decided at `at`: by the

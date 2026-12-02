@@ -50,10 +50,12 @@ pub fn keeping_devices_of(doc: &automerge::AutoCommit) -> Vec<TransportHint> {
 /// device's own entry, which it signed again, saying no more than before. It may run none of the
 /// workspace's work, or none of its members', where it ran it; everything else it says of itself
 /// stays as it was. What a host may write whatever its person's role: an administrator naming a
-/// host is the workspace's trust in it, and it only takes back some of what it offered.
+/// host is the workspace's trust in it, and it only takes back some of what it offered. Its
+/// certificate is judged at `at_ns`, the time of the write.
 pub(crate) fn narrows_own_entry(
     (at, after): (&automerge::AutoCommit, &automerge::AutoCommit),
     author: &[u8; 32],
+    at_ns: u64,
 ) -> bool {
     use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
     let copies = |doc: &automerge::AutoCommit| {
@@ -90,7 +92,7 @@ pub(crate) fn narrows_own_entry(
         keeping_devices_of(doc)
             .into_iter()
             .find(|hint| hint.host.device_public_key == *author)
-            .and_then(|hint| WorkspaceDeviceHintV1::from_transport_hint(&hint).ok())
+            .and_then(|hint| WorkspaceDeviceHintV1::from_transport_hint_at(&hint, at_ns).ok())
     };
     let (Some(named), Some(written)) = (address(at), address(after)) else {
         return false;

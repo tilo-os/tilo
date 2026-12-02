@@ -860,7 +860,11 @@ fn rows_permitted(
             // A host signs its own address anew to take less than it offered, whatever its
             // person's role: offering more is the administrators' to allow.
             if *row == GovernanceRow::Hosts
-                && crate::state::narrows_own_entry((at, after), &op.author.device_public_key)
+                && crate::state::narrows_own_entry(
+                    (at, after),
+                    &op.author.device_public_key,
+                    op.at_ns,
+                )
             {
                 continue;
             }

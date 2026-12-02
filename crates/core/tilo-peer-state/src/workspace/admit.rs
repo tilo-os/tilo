@@ -500,7 +500,7 @@ fn narrows_own_address(input: &WorkspaceAdmission<'_>, candidate: &AutoCommit) -
             crate::state::WORKSPACE_KEEPING_DEVICES_KEY,
             crate::members::MEMBERS_KEY,
         ],
-    ) && crate::state::narrows_own_entry((before, candidate), &device)
+    ) && crate::state::narrows_own_entry((before, candidate), &device, input.now_ns)
 }
 
 /// What a governance batch from a sender holding no role may change: the

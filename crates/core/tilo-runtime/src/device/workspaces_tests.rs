@@ -1246,3 +1246,32 @@ fn an_open_whose_runtime_is_held_fails_saying_what_did_not_finish() {
     assert_eq!(opened, "opened");
     part.end(Duration::from_secs(1));
 }
+
+/// A file action this device signs is decided on the record every receiver of its change judges
+/// it on, as the rules a shortcut saved for files name it: the workspace's file tree, by the
+/// resource its node in the published tree has.
+#[test]
+fn a_file_action_takes_its_verb_on_the_file_trees_record() {
+    let action = tilo_actions::ActionKey::new(
+        fs_protocol::tree::FILES_APP,
+        fs_protocol::file_action::FILE_ACTION_TYPE,
+        fs_protocol::file_action::verbs::WRITE,
+    );
+    let tree = fs_protocol::file_action::tree_node();
+    let resource = tree.segments().last().and_then(|segment| segment.id());
+    let [
+        tilo_peer_state::Taken::Verb {
+            action: taken,
+            record,
+        },
+    ] = super::file_action_takes(&action)
+    else {
+        panic!("a file action takes its verb");
+    };
+    assert_eq!(taken, action);
+    assert_eq!(
+        record.as_deref(),
+        resource,
+        "the tree's node names the record: {tree}"
+    );
+}
