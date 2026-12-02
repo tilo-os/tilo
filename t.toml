@@ -125,7 +125,7 @@ env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "
 # and the `flows` check runs each flow alone.
 [[cargo]]
 name = "test"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:15m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=any"]
 tool = "nextest"
@@ -191,7 +191,7 @@ starts = { tilo-app-launch = ["launcher:tilo-launcher=dev-overrides"], tilo-daem
 # each flow alone.
 [[cargo]]
 name = "test-{arch}"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:30m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "nextest"
 requires = ["arch={arch}"]
@@ -233,7 +233,7 @@ args = ["--locked", "--profile", "ci", "--tests"]
 unify = "workspace-unify"
 packages = []
 heavy = true
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 
 # The property tests, with more cases: where a rarer failure is worth the time, when dispatched,
 # and by name. The count is the `deep` profile's (.config/nextest.toml), which inherits `ci` and
@@ -345,7 +345,7 @@ run = "export T_NEXTEST_RUNS=flows\nbash tools/ci/nextest.sh cargo nextest run -
 # with x86's `test` and `check` while x86 can take it.
 [[cargo]]
 name = "clippy"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:15m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=any"]
 tool = "clippy"
@@ -374,14 +374,14 @@ unify = "workspace-unify"
 trailing = ["-D", "warnings"]
 packages = ["tilo-messaging-protocol"]
 heavy = true
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 
 # The same packages' lints once per architecture, and the same `unify` as `clippy`: their shared
 # libraries resolve with the features every family that declares workspace-unify gives them, so a
 # run asking for one package lints what the family's whole build lints.
 [[cargo]]
 name = "clippy-{arch}"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:30m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "clippy"
 requires = ["arch={arch}"]
@@ -412,7 +412,7 @@ matrix = { arch = ["x86_64", "aarch64"] }
 # family runs there.
 [[cargo]]
 name = "clippy-page"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:30m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "clippy"
 requires = ["arch=x86_64"]
@@ -640,13 +640,13 @@ when = { step = "words-that-go" }
 git = true
 # It lexes every source of the tree, about a minute of a job's core: main runs it when t has
 # room, and every head of stable runs it.
-on = ["idle", "stable"]
+on = ["idle:15m", "stable"]
 
 # The copy judge reads every catalogue and every surface's words, minutes of a job's cores: main
 # runs it when t has room, and every head of stable runs it.
 [[check.matrix.set]]
 when = { step = "copy-language" }
-on = ["idle", "stable"]
+on = ["idle:15m", "stable"]
 
 # Two steps read every package's words through `tilolang catalogue`, which otherwise builds the
 # compiler for each job. They read the headless `app-surfaces-tool` build instead (no UI deps).
@@ -807,7 +807,7 @@ isolation = "vm"
 # seed, as this group runs without network.
 needs = ["vm-test-binaries", "font-seed"]
 env = { PATH = "/usr/local/rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin", TILO_STAGING_HANDOFF_BIN = "/target/debug/tilo-staging-handoff", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:30m", "stable"]
 heavy = true
 
 [[check.matrix.set]]
@@ -851,7 +851,7 @@ default = false
 # it no package, and run here.
 [[check]]
 name = "test-packaged-model"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "set -euo pipefail\nbash tools/ci/pack-model-tapp.sh /target/packaged-model db-client\nTILO_APP_PACKAGE=/target/packaged-model/so.tilo.db-client.tapp cargo test --locked -p tilolang-tilo --test it_windows packaged_app -- --ignored\n"
 
@@ -869,7 +869,7 @@ fix = "python3 -I tools/docs/codemap.py"
 # The site publishes what these write.
 [[check]]
 name = "docs-reference"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 # The `tilo` and `tilo-runtime` it runs are the ones the tilo.sh stack's checks run
 # (lounge-check-cli), not a debug build of their own: a release that publishes the site builds
@@ -891,7 +891,7 @@ outputs = [
 # image carries (sdk-typescript's image).
 [[check]]
 name = "docs-reference-sdk"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 run = "bash tools/ci/docs-reference-sdk.sh"
 needs = ["sdk-gen"]
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
@@ -903,7 +903,7 @@ outputs = ["/target/docs/generated/typescript-sdk.md"]
 # web entry's image ships the docs of the commit it is built from.
 [[check]]
 name = "docs-site"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/docs/build-site.sh /target/docs/site /target/docs/generated"
 # The site is generated from documents its needs left; nothing of the node's architecture is in
@@ -1011,7 +1011,7 @@ run = "/target/debug/tilolang check --lint --all"
 needs = ["app-surfaces-tool", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 
 # The shell package against the session's declared actions (apps/tl/session/surface.json), the
@@ -1041,7 +1041,7 @@ run = "/target/debug/tilolang check --lint apps/tl/{app} && /target/debug/tilola
 needs = ["app-surfaces-tool", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:30m", "stable"]
 [check.matrix]
 app = ["activity", "api-tester", "assistant", "backups", "board", "browser", "calculator", "calendar", "camera", "canvas", "captures", "chat", "chip-design", "clocks", "code-editor", "console", "contacts", "containers", "counter", "db-client", "diffmerge", "discord", "discussion", "disk-usage", "disks", "ebook", "feeds", "files", "firewall", "gallery", "git-client", "hex-editor", "lock", "logs", "mail", "maps", "messages", "migrate", "monitor", "music", "notes", "onboarding", "osk", "passwords", "pdf", "photos", "playback", "poker", "print-centre", "publisher", "remote", "scratchpad", "settings", "sheets", "shell", "shortcuts", "slides", "snippets", "speed-test", "store", "tasks", "terminal", "today", "totp", "tube", "typst-editor", "video", "video-editor", "views", "weather", "windows", "word-processor"]
 
@@ -1303,7 +1303,7 @@ arch = ["x86_64", "aarch64"]
 # for it the way a workspace-wide build unifies features. `tilo-app` with every feature off is the
 # app layer's own floor.
 name = "portable"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 requires = ["arch=any"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "for feature in '' $(python3 -c 'import tomllib; print(*tomllib.load(open(\"crates/ui/ui-base/Cargo.toml\", \"rb\"))[\"features\"])'); do\n  cargo check --locked -p tilo-ui-base --no-default-features --features \"$feature\" --lib || failed=\"$failed ${feature:-none}\"\ndone\ntest -z \"$failed\" || { echo \"tilo-ui-base does not build with only:$failed\" >&2; exit 1; }\ncargo check --locked -p tilo-ui --lib\ncargo check --locked -p tilo-ui --no-default-features --lib\ncargo check --locked --target wasm32-unknown-unknown -p tilo-ui --no-default-features --lib\ncargo check --locked -p tilo-app --no-default-features --lib\n"
@@ -1319,7 +1319,7 @@ heavy = true
 # builds' features are the point, so their units are their own.
 [[check]]
 name = "workspace-service-features"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:60m", "stable"]
 requires = ["arch=any"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "for features in '' device-keys apps agents apps,agents apps,test-support agents,test-support; do\n    cargo check --locked -p tilo-workspace-service --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' device-keys apps agents test-support agents,test-support; do\n    cargo check --locked -p tilo-person-services --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' agents files agents,files test-support agents,test-support; do\n    cargo check --locked -p tilo-app-host --all-targets ${features:+--features \"$features\"} || exit 1\ndone\n"
@@ -1478,7 +1478,7 @@ needs = ["signing-tools"]
 
 [[check]]
 name = "vendored"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:60m", "stable"]
 requires = ["arch=any"]
 # Resolves against crates.io.
 egress = { to = ["index.crates.io:443", "static.crates.io:443"] }
@@ -1518,7 +1518,7 @@ default = false
 # one.
 [[check]]
 name = "sdk-python"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 run = "bash tools/ci/sdk-python.sh"
 needs = ["sdk-gen"]
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
@@ -1526,7 +1526,7 @@ requires = ["arch=x86_64"]
 
 [[check]]
 name = "sdk-typescript"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 run = "bash tools/ci/sdk-typescript.sh"
 needs = ["sdk-gen"]
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
@@ -1540,7 +1540,7 @@ requires = ["arch=x86_64"]
 # reruns it.
 [[check]]
 name = "discord-bridge"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 run = "set -eu\nfind apps/tl/discord -type f -exec cat {} + >/dev/null\ncd apps/tl/discord && bun test\n"
 needs = ["runtime-package-bun-x86_64"]
 env = { TILO_SDK = "/target/os/x86_64/runtime-packages/bun/node_modules/tilo-sdk/dist/index.js" }
@@ -1599,7 +1599,7 @@ run = "bash tools/ci/publish/sdks.sh check"
 needs = ["sdk-gen", "sdk-python", "sdk-typescript"]
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
 requires = ["arch=x86_64"]
-on = ["idle", "stable", "dispatch"]
+on = ["idle:60m", "stable", "dispatch"]
 
 [[check]]
 name = "publish-sdks"
@@ -1759,7 +1759,7 @@ run = "bash tools/ci/publish/tilolang-npm.sh check /target/publish/tilolang-npm"
 needs = ["tilolang-npm"]
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
 requires = ["arch=x86_64"]
-on = ["idle", "stable", "dispatch"]
+on = ["idle:60m", "stable", "dispatch"]
 
 [[check]]
 name = "publish-npm-tilolang"
@@ -1803,7 +1803,7 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "cargo build --locked --release -p ui-examples --example ui-perf\ntest -r \"$VK_DRIVER_FILES\"\npython3 scripts/perf/render_bench.py counters \"$CARGO_TARGET_DIR/release/examples/ui-perf\" --out \"$TMPDIR/render-counters\"\n"
 env = { CARGO_PROFILE_RELEASE_LTO = "thin", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", VK_DRIVER_FILES = "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json" }
 requires = ["arch=x86_64"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 
 [[check]]
@@ -2332,7 +2332,7 @@ name = "apple-client-compile-macos"
 run = "set -eu\nif ! xcrun --find swift >/dev/null 2>&1; then\n  echo 'this Mac has no Swift toolchain, so nothing of the Swift client in dist/apple can be compiled here' >&2\n  exit 1\nfi\ncd dist/apple\nbuild() { xcrun swift build --scratch-path ../target/apple.noindex/swiftpm-mac --target \"$1\"; }\n# The package's own targets, as it names them, so one that has not landed yet is not an error.\ntargets=$(xcrun swift package describe --type json | python3 -c 'import json,sys; print(\" \".join(t[\"name\"] for t in json.load(sys.stdin).get(\"targets\",[]) if t[\"name\"] in {\"ShellCore\",\"ShellWeb\",\"TiloMac\",\"TiloNotice\"} or \"Widget\" in t[\"name\"]))')\nfor target in $targets; do build \"$target\"; done\n"
 requires = ["os=macos", "arch=arm64"]
 timeout_secs = 1800
-on = ["main", "idle", "stable"]
+on = ["idle:120m", "stable", "dispatch"]
 
 [[check]]
 name = "sdk-macos"
@@ -3662,7 +3662,7 @@ arch = ["x86_64", "aarch64"]
 
 [[check.matrix.set]]
 when = { arch = "x86_64" }
-on = ["dispatch", "idle"]
+on = ["dispatch", "idle:120m"]
 
 [[check]]
 name = "image-ci-fast-smoke"
@@ -4659,7 +4659,7 @@ requires = ["arch=any"]
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "set -eu\n# dist/rpm/test-signing-contract.sh runs from dist/ci/run-payload-contract-tests.sh below.\npython3 scripts/check-install-contract.py\nbash -n dist/*.sh dist/*/*.sh dist/ci/proot-apt-key dist/arch/PKGBUILD\ncc -fsyntax-only -Wall -Wextra -Werror dist/ci/qemu-argv0-wrapper.c\ntest \"$(cat dist/VERSION)\" = \"$(sed -n 's/^pkgver=//p' dist/arch/PKGBUILD)\"\ngrep -Fxq \"%{!?tilo_version:%global tilo_version $(cat dist/VERSION)}\" dist/rpm/tilo-session.spec\npython3 -m unittest discover -s tools/tests -p test_rpm_broker.py\ndist/ci/run-payload-contract-tests.sh\nos/tests/portal_config_validity.sh\n"
 git = true
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 heavy = true
 
 [[check]]
@@ -8397,7 +8397,7 @@ run = "bash os/tests/build-windows-dxvk-load.sh /target/windows-dxvk-load /"
 setup = { run = "dnf install -y --setopt=install_weak_deps=False mingw32-gcc mingw64-gcc && dnf clean all", egress = { to = ["0.0.0.0/0", "::/0"] } }
 requires = ["arch=x86_64"]
 outputs = ["/target/windows-dxvk-load/**"]
-on = ["idle", "stable", "dispatch"]
+on = ["idle:60m", "stable", "dispatch"]
 
 # The Windows VM's domain XML, rendered for both architectures by the windows-vm example, against
 # the schema of the libvirt release the VM host ships: an element or attribute that release refuses
@@ -8406,7 +8406,7 @@ on = ["idle", "stable", "dispatch"]
 # directory domain.rng includes from, not an isolated copy.
 [[check]]
 name = "windows-vm-schema"
-on = ["idle", "stable"]
+on = ["idle:60m", "stable"]
 egress = { to = ["code.tilo.so:443", "download.libvirt.org:443"], pinned = true }
 run = "set -euo pipefail\ncurl -sSfL -o /tmp/libvirt.tar.xz https://download.libvirt.org/libvirt-12.7.0.tar.xz\nprintf '%s  %s\\n' 7ec1a04e7e4f4069353d4daac117bbe869287f5b202695de61fe1b079efb6cb6 /tmp/libvirt.tar.xz | sha256sum -c -\ntar --no-same-owner -xJf /tmp/libvirt.tar.xz -C /tmp libvirt-12.7.0/src/conf/schemas\nbash os/tests/windows_vm_schema.sh /tmp/libvirt-12.7.0/src/conf/schemas/domain.rng\n"
 requires = ["arch=x86_64"]
