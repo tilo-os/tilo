@@ -39,6 +39,7 @@ mod layers;
 mod library_hits;
 mod listing_waits;
 mod lock_screen;
+mod mail_sample_waits;
 mod menu_template;
 mod migrations;
 mod notice;

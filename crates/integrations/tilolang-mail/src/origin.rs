@@ -198,6 +198,9 @@ pub struct ImapOrigin {
     /// Whether the workspace must be read again before anything is taken into it: a step it
     /// could not take wrote into `state` what the workspace does not hold.
     reload: bool,
+    /// What the workspace's store said of what the origin could not write or read on this poll,
+    /// when it has not answered yet: no refusal, and asked again once it answers.
+    store_unanswered: Option<String>,
     /// Whether the settings name an account the workspace was not read as holding yet: the
     /// next poll asks again, once its index lists all of what it holds.
     accounts_waiting: bool,
@@ -240,6 +243,7 @@ impl ImapOrigin {
             woken,
             state: None,
             reload: false,
+            store_unanswered: None,
             polling: Rc::default(),
             accounts_waiting: false,
             changed: Rc::default(),
@@ -449,10 +453,23 @@ impl ImapOrigin {
             || self.reconnected.load(Ordering::Acquire)
     }
 
+    /// Note `error`, which stopped a write or a read: whether it waits on the workspace's store.
+    fn heard(&mut self, error: &impl std::fmt::Display) {
+        let why = error.to_string();
+        if tilolang_tilo::runtime::store::not_answered(&why) {
+            self.store_unanswered = Some(why);
+        }
+    }
+
     /// Why what the connector said is not all in the workspace: the workspace not read, or not
     /// read whole, no account made, or a step of an account's mail waiting for the next poll.
     /// `None` once all of it is written.
     pub(crate) fn not_taken_in(&self) -> Option<String> {
+        // What waits on a store that has not answered is not refused, and is said as such: the
+        // seed that asked is asked again once the store answers.
+        if let Some(why) = &self.store_unanswered {
+            return Some(why.clone());
+        }
         let Some(state) = self.state.as_ref() else {
             return Some("the workspace's mail was not read".to_owned());
         };
@@ -761,6 +778,7 @@ impl ImapOrigin {
                 // There is no account's record to say it on: it is said here, and the next poll
                 // makes the accounts again.
                 tracing::warn!(%error, "the mail accounts could not be written");
+                self.heard(&error);
                 return false;
             }
         };
@@ -837,6 +855,12 @@ impl ImapOrigin {
     /// else is taken into it, and no message of the step is known until then.
     fn take_in(&mut self, host: &Host, now: &str, changes: &Changes) -> Result<bool, RuntimeError> {
         if self.reload {
+            // A store that has not answered refused nothing: the step waits for its answer.
+            if let Some(why) = &self.store_unanswered {
+                return Err(RuntimeError::Store(
+                    tilolang_tilo::runtime::store::StoreError::Pending(why.clone()),
+                ));
+            }
             return Err(RuntimeError::NotFound(
                 "the mail is taken in once the workspace is read again".into(),
             ));
@@ -865,6 +889,7 @@ impl ImapOrigin {
             Err(error) => {
                 // Read again by [`Origin::poll`], which reads the workspace whole or not at all.
                 self.reload = true;
+                self.heard(&error);
                 Err(error)
             }
         }
@@ -878,6 +903,9 @@ impl ImapOrigin {
                 self.settled(&changes.account);
                 if wrote { Taken::Wrote } else { Taken::Nothing }
             }
+            // The workspace's store has not answered yet: the step is kept for the next poll, and
+            // the account says nothing of it, since nothing was refused.
+            Err(error) if is_not_answered(&error) => Taken::Refused,
             // Mail of an account the origin has not made or read yet waits for its account: the
             // workspace refused nothing, so the account has nothing to say of it.
             Err(_)
@@ -1289,6 +1317,7 @@ impl ImapOrigin {
                 // Read again by [`Origin::poll`], which reads the workspace whole or not at all.
                 tracing::warn!(account, key, %error, "a deleted message could not be taken out");
                 self.reload = true;
+                self.heard(&error);
                 false
             }
         }
@@ -1862,6 +1891,9 @@ impl Origin for ImapOrigin {
         // what the workspace would not take), never a change of a person's to hand on.
         let _polling = Polling::start(&self.polling);
         self.woken.store(false, Ordering::Release);
+        // What waits on the store is what this poll meets: one an earlier poll met was asked
+        // again here.
+        self.store_unanswered = None;
         let mut polled = Polled::default();
         // The workspace, read whole or not at all: the first time, and again once a step it
         // could not take left what it wrote in memory not what the workspace holds.
@@ -1869,8 +1901,12 @@ impl Origin for ImapOrigin {
             let Some((types, _)) = types_of(cx.host, cx.app) else {
                 return polled;
             };
-            let Ok(root) = cx.host.root_of(cx.app) else {
-                return polled;
+            let root = match cx.host.root_of(cx.app) {
+                Ok(root) => root,
+                Err(error) => {
+                    self.heard(&error);
+                    return polled;
+                }
             };
             // The accounts the origin knows, by their records: the workspace lists them too,
             // unless its listing is behind what it holds.
@@ -1888,6 +1924,7 @@ impl Origin for ImapOrigin {
                     // them is taken as gone. Nothing is taken into it, and the next poll (`due`)
                     // reads it again; what each account already says of itself still stands.
                     tracing::warn!(%error, "the mail accounts could not be read");
+                    self.heard(&error);
                     if self.state.is_some() {
                         polled.wrote |= self.write_account_state(cx.host, &cx.now);
                     }
@@ -2074,6 +2111,12 @@ impl Origin for ImapOrigin {
             }
         })
     }
+}
+
+/// Whether `error` is a read or write the workspace's store has not answered yet: it waits for
+/// the answer, never a refusal.
+fn is_not_answered(error: &RuntimeError) -> bool {
+    tilolang_tilo::runtime::store::not_answered(&error.to_string())
 }
 
 #[cfg(test)]
