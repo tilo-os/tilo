@@ -67,10 +67,6 @@ async fn write_record(
     (kind, id): (&str, &str),
     text: &str,
 ) {
-    let state = workspaces
-        .workspace(workspace)
-        .await
-        .expect("the workspace");
     let command = Command::Put {
         kind: kind.to_owned(),
         id: id.to_owned(),
@@ -81,13 +77,43 @@ async fn write_record(
             fields: BTreeMap::from([("text".to_owned(), Cell::One(Value::from(text)))]),
             read: None,
         },
-        stamp: tilo_resource_store::Stamp {
-            verb: "type".to_owned(),
-            invoker: hex::encode(workspaces.signing_device().cert.user_public_key),
-            ..tilo_resource_store::Stamp::default()
-        },
+        stamp: typed_by(workspaces),
     };
-    let command = &command;
+    write(workspaces, workspace, &command).await;
+}
+
+/// Type `key` at `at` in the content of the note `id`, as `workspaces`' device: one keystroke, a
+/// write of its own, each building on the one before.
+async fn type_key(workspaces: &Workspaces, workspace: &str, id: &str, (at, key): (usize, char)) {
+    let command = Command::Edit {
+        kind: NOTE.to_owned(),
+        id: id.to_owned(),
+        edits: vec![collab_types::store::wire::Edit::Splice {
+            field: "text".to_owned(),
+            at,
+            delete: 0,
+            insert: key.to_string(),
+        }],
+        stamp: typed_by(workspaces),
+    };
+    write(workspaces, workspace, &command).await;
+}
+
+/// The stamp of what `workspaces`' person types.
+fn typed_by(workspaces: &Workspaces) -> tilo_resource_store::Stamp {
+    tilo_resource_store::Stamp {
+        verb: "type".to_owned(),
+        invoker: hex::encode(workspaces.signing_device().cert.user_public_key),
+        ..tilo_resource_store::Stamp::default()
+    }
+}
+
+/// Write `command` as `workspaces`' device: held until the keys it seals under are here.
+async fn write(workspaces: &Workspaces, workspace: &str, command: &Command) {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("the workspace");
     crate::workspaces::wanted_keys::write_with_keys(&state, move |mut hosted| async move {
         let writes = tilo_resource_store::wire::draft(
             &mut workspaces.store_of(&mut hosted),
@@ -124,6 +150,26 @@ async fn reads_record(workspaces: &Workspaces, workspace: &str, (kind, id): (&st
         tilo_resource_store::wire::read(&store, &get, &tilo_resource_store::wire::reads_as(&who)),
         Some(collab_types::store::wire::Reply::Resource(Some(_)))
     )
+}
+
+/// What `workspaces` reads typed into the content of the note `id`, as its person: `None` while it
+/// reads none.
+async fn typed_text(workspaces: &Workspaces, workspace: &str, id: &str) -> Option<String> {
+    let state = workspaces.workspace(workspace).await.ok()?;
+    let mut hosted = state.lock().await;
+    let who = hex::encode(workspaces.signing_device().cert.user_public_key);
+    let store = workspaces.store_of(&mut hosted);
+    let content = Command::Content {
+        kind: NOTE.to_owned(),
+        id: id.to_owned(),
+    };
+    let reads = tilo_resource_store::wire::reads_as(&who);
+    let Some(collab_types::store::wire::Reply::Content(Some(content))) =
+        tilo_resource_store::wire::read(&store, &content, &reads)
+    else {
+        return None;
+    };
+    content["text"].as_str().map(str::to_owned)
 }
 
 /// Ada's home device, which made her workspace and wrote a note of her own there, and the
@@ -264,6 +310,65 @@ async fn a_joined_copy_founds_no_reader_group_and_its_held_write_lands_once_let_
     );
     assert_eq!(desk.workspaces().remakes(), (0, 0), "nothing to make again");
     assert_eq!(home.workspaces().remakes(), (0, 0), "nothing to make again");
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// Ada types a word into her note on her home device, a key at a time, and stops. Her last key
+/// lands on her desk while the desk's key service is in a pass of its own: the keys that open it
+/// were there all along, so no change of them comes, and nothing more is typed to come after it.
+/// The desk takes the key in once the pass is over: it reads the whole word.
+#[tokio::test]
+async fn a_key_that_lands_while_the_copys_key_service_is_busy_is_taken_in_after_the_pass() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    tilo_test_env::within("the desk reads the home device's note", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    let typed = "later";
+    for (at, key) in typed.chars().enumerate() {
+        let busy = at + 1 == typed.len();
+        if busy {
+            desk_keys.key_service_in_a_pass(1);
+        }
+        type_key(home.workspaces(), &workspace, "home", (at, key)).await;
+        if busy {
+            // The key lands on the desk while its service is in the pass: the desk's look for
+            // the keys that open it answers busy.
+            tilo_test_env::within("the desk looks for the key's keys in the pass", async {
+                while desk_keys.in_a_pass() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+        }
+    }
+    assert_eq!(
+        typed_text(home.workspaces(), &workspace, "home")
+            .await
+            .as_deref(),
+        Some(typed)
+    );
+    tilo_test_env::within("the desk reads every key typed", async {
+        while typed_text(desk.workspaces(), &workspace, "home")
+            .await
+            .as_deref()
+            != Some(typed)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
     desk.shutdown().await;
     home.shutdown().await;
 }

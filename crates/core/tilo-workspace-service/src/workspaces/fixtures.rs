@@ -273,6 +273,11 @@ impl TestGroupKeys {
             .store(lookups, std::sync::atomic::Ordering::Release);
     }
 
+    /// Whether the pass [`Self::key_service_in_a_pass`] began still answers lookups busy.
+    pub fn in_a_pass(&self) -> bool {
+        self.passes.load(std::sync::atomic::Ordering::Acquire) > 0
+    }
+
     /// A device's keys whose every reader set of a workspace has a group of its own, as on a
     /// device: a person's own records seal under a group the workspace's every member does not
     /// hold.

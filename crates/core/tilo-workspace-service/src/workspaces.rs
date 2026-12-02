@@ -431,6 +431,10 @@ pub struct HostedWorkspace {
     /// Wakes [`Workspaces::take_part_in_keys`] when a kept write arrives that this device's keys
     /// cannot open yet: the pass that takes such writes in runs again once they can.
     keys_wanted: Arc<tokio::sync::Notify>,
+    /// Whether a take-in of the kept writes waits for the key service's pass to end
+    /// ([`Workspaces::take_in_after_the_pass`]): one take-in reads every kept write, so however
+    /// many writes met the pass, one waits.
+    after_the_pass: Arc<std::sync::atomic::AtomicBool>,
     /// The workspace's resources, in the framework's store.
     resources: resources::Resources,
 }
@@ -705,6 +709,7 @@ impl HostedWorkspace {
             recalled: Vec::new(),
             unopened: None,
             keys_wanted: Arc::new(tokio::sync::Notify::new()),
+            after_the_pass: Arc::default(),
             path,
             device: device.cloned(),
             compaction_wait: 0,

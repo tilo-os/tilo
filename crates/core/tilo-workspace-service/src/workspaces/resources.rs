@@ -2752,9 +2752,18 @@ impl Workspaces {
             // Held for the rest of its action, which the store takes with it.
             Ok(Taken::Held) => Restored::Held,
             Ok(Taken::Refused(_)) => Restored::NotOurs,
+            // Its keys are here and the key service was in a pass of its own: kept as one that
+            // waits, and taken in again once the pass is over, as no change of its keys will.
+            Ok(Taken::Busy(wanted)) => {
+                self.take_in_after_the_pass(hosted, wanted);
+                match envelope.encryption {
+                    Some(metadata) => Restored::Waiting(metadata),
+                    None => Restored::NotOurs,
+                }
+            }
             // Not placed yet: the epoch's key or the rest of a segmented change is still on its
             // way, and the write is taken in when it lands.
-            Ok(Taken::Partial | Taken::Keys(_) | Taken::Busy(_)) => match envelope.encryption {
+            Ok(Taken::Partial | Taken::Keys(_)) => match envelope.encryption {
                 Some(metadata) => Restored::Waiting(metadata),
                 None => Restored::NotOurs,
             },

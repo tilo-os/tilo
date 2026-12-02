@@ -43,6 +43,7 @@ use tilo_workspace_join::{
 
 use super::actions::NAME;
 use super::resources::Restored;
+use super::wanted_keys::WantedKeys;
 use super::{Held, HostedWorkspace, WeakWorkspaces, Workspaces, peer_parts};
 
 /// How long naming the person in a workspace they just joined may take.
@@ -3355,13 +3356,10 @@ impl Workspaces {
                 // Read each pass: a copy held here may come to host the workspace, or the reverse.
                 // What a kept write waits for is decided as it arrives; a pass takes the kept
                 // writes in again only once the group's keys advance.
-                let replayed = match workspaces.read_now(&workspace, |_| ()) {
-                    Some((Held::MemberCopy, ())) => {
-                        workspaces.take_in_what_keys_open(&workspace).await
-                    }
-                    Some((Held::Hosts, ())) => workspaces.replay(&workspace).await,
-                    None => return,
+                let Some((held, ())) = workspaces.read_now(&workspace, |_| ()) else {
+                    return;
                 };
+                let replayed = workspaces.take_in_kept(&workspace, held).await;
                 drop(workspaces);
                 // What the replay left waiting names the epoch the next look is due for: only the
                 // keys that open it run the replay again, which the top of this loop decides.
@@ -3370,6 +3368,48 @@ impl Workspaces {
                     Some(next) => seen = next,
                     None => return,
                 }
+            }
+        });
+    }
+
+    /// Take in again the writes `workspace`, held here as `held`, kept and could not take in: the
+    /// oldest epoch one still waits for the key of, if one does.
+    async fn take_in_kept(
+        &self,
+        workspace: &str,
+        held: Held,
+    ) -> Option<collab_types::EncryptionMetadata> {
+        match held {
+            Held::MemberCopy => self.take_in_what_keys_open(workspace).await,
+            Held::Hosts => self.replay(workspace).await,
+        }
+    }
+
+    /// Take `hosted`'s kept writes in again once the key service is through the pass of its own
+    /// that answered a write's lookup of `wanted` busy. The keys that open the write were here all
+    /// along, so no change of them comes to take it in, and every later change of its record
+    /// builds on it: without this, the record would read as it stood before that write for good,
+    /// whatever else its writer typed after it. A take-in that already waits for the pass takes
+    /// this write in with the rest.
+    pub(super) fn take_in_after_the_pass(&self, hosted: &HostedWorkspace, wanted: WantedKeys) {
+        let waits = Arc::clone(&hosted.after_the_pass);
+        if waits.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        let workspace = hosted.workspace().to_owned();
+        let workspaces = self.downgrade();
+        tokio::spawn(async move {
+            let arrived = wanted.arrive().await;
+            // A write that meets the next pass during this take-in waits for a take-in of its own.
+            waits.store(false, std::sync::atomic::Ordering::Release);
+            if let Err(error) = arrived {
+                tracing::debug!(%workspace, %error, "a write's keys did not answer once the key service's pass was over");
+                return;
+            }
+            if let Some(workspaces) = workspaces.upgrade()
+                && let Some((held, ())) = workspaces.read_now(&workspace, |_| ())
+            {
+                workspaces.take_in_kept(&workspace, held).await;
             }
         });
     }
