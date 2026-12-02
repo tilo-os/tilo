@@ -487,64 +487,62 @@ view vault_window(v: Vault) {
     state link: Text = ""
     ui.NavShell(content_kind: .list, title: window_title(v), count: v.accounts.len()) {
         actions: {
-            row(gap: .related, align: .center) {
-                if screen == "list" {
-                    ui.Button("Add account", icon: .plus, role: .primary, key: "Ctrl+N") {
-                        on press: set(editing, .none)
-                            .then(set(issuer, ""))
-                            .then(set(label, ""))
-                            .then(set(secret, ""))
-                            .then(set(algorithm, "SHA1"))
-                            .then(set(digits, 6))
-                            .then(set(period, 30))
-                            .then(set(color, 0))
-                            .then(set(was_algorithm, "SHA1"))
-                            .then(set(was_digits, 6))
-                            .then(set(was_period, 30))
-                            .then(set(advanced, false))
-                            .then(set(screen, "form"))
-                    }
-                } else {
-                    ui.Button("Back", icon: .chevron_left, role: .plain) {
-                        on press: set(screen, "list")
-                    }
-                    ui.Button(
-                        "Scan a QR image",
-                        icon: .qr_code,
-                        description: "Read the code from a screenshot or photo",
-                    ) {
-                        // The picture is read into the form: the person sees what it said and
-                        // saves it, so a picture that names the wrong service can be corrected.
-                        on press: file.choose(scan_picture(v), accept: ["image/*"])
-                    }
-                    ui.Button("Save", icon: .check, role: .primary) {
-                        // The list is where a person goes once the account is saved, and nowhere
-                        // else: a form that keeps what was typed open is what a refusal leaves.
-                        // A number out of range is what sends them to the options it is under.
-                        on press: {
-                            // A picture that was read is what Save saves: the person corrected
-                            // its words above, and the vault already holds its key.
-                            let saved = save_account(
-                                v,
-                                editing,
-                                issuer,
-                                label,
-                                secret,
-                                algorithm,
-                                digits,
-                                period,
-                                color,
-                                was_algorithm,
-                                was_digits,
-                                was_period,
-                            )
-                            if saved {
-                                set(screen, "list").then(set(advanced, false))
-                            } else {
-                                // Nothing moves: the form stays as it was, with its refusal
-                                // said in the bar. An action either way, so the press is one.
-                                set(advanced, advanced)
-                            }
+            if screen == "list" {
+                ui.Button("Add account", icon: .plus, role: .primary, key: "Ctrl+N") {
+                    on press: set(editing, .none)
+                        .then(set(issuer, ""))
+                        .then(set(label, ""))
+                        .then(set(secret, ""))
+                        .then(set(algorithm, "SHA1"))
+                        .then(set(digits, 6))
+                        .then(set(period, 30))
+                        .then(set(color, 0))
+                        .then(set(was_algorithm, "SHA1"))
+                        .then(set(was_digits, 6))
+                        .then(set(was_period, 30))
+                        .then(set(advanced, false))
+                        .then(set(screen, "form"))
+                }
+            } else {
+                ui.Button("Back", icon: .chevron_left, role: .plain) {
+                    on press: set(screen, "list")
+                }
+                ui.Button(
+                    "Scan a QR image",
+                    icon: .qr_code,
+                    description: "Read the code from a screenshot or photo",
+                ) {
+                    // The picture is read into the form: the person sees what it said and
+                    // saves it, so a picture that names the wrong service can be corrected.
+                    on press: file.choose(scan_picture(v), accept: ["image/*"])
+                }
+                ui.Button("Save", icon: .check, role: .primary) {
+                    // The list is where a person goes once the account is saved, and nowhere
+                    // else: a form that keeps what was typed open is what a refusal leaves.
+                    // A number out of range is what sends them to the options it is under.
+                    on press: {
+                        // A picture that was read is what Save saves: the person corrected
+                        // its words above, and the vault already holds its key.
+                        let saved = save_account(
+                            v,
+                            editing,
+                            issuer,
+                            label,
+                            secret,
+                            algorithm,
+                            digits,
+                            period,
+                            color,
+                            was_algorithm,
+                            was_digits,
+                            was_period,
+                        )
+                        if saved {
+                            set(screen, "list").then(set(advanced, false))
+                        } else {
+                            // Nothing moves: the form stays as it was, with its refusal
+                            // said in the bar. An action either way, so the press is one.
+                            set(advanced, advanced)
                         }
                     }
                 }
@@ -1014,137 +1012,168 @@ view account_form(
     link: State<Text>,
     advanced: State<Bool>,
 ) {
-    stack(gap: .section, padding: .group, max: 40rem) {
-        ui.Text(
-            if editing == .none {
-                "Add account"
-            } else if unkeyed(editing) { "Set up on this device" } else { "Edit account" },
-            role: .title,
-        )
-        // A picture that was read fills this form: what it said stands here to be corrected,
-        // and Save adds it. Nothing else is offered until it is saved or dropped.
-        if v.pending != "" {
-            ui.Section("Read from a picture") {
-                ui.TextInput(bind: v.pending_issuer, placeholder: "Service name", title: true)
-                ui.TextInput(bind: v.pending_label, placeholder: "Email or username")
-                row(gap: .related, align: .center) {
+    // The form fills the content column and scrolls in it: a phone's window is shorter
+    // than the fields one person's account takes.
+    ui.Scroll(fill_height: true) {
+        page {
+            stack(gap: .section) {
+                ui.Text(
+                    if editing == .none {
+                        "Add account"
+                    } else if unkeyed(editing) { "Set up on this device" } else { "Edit account" },
+                    role: .title,
+                )
+                // A picture that was read fills this form: what it said stands here to be corrected,
+                // and Save adds it. Nothing else is offered until it is saved or dropped.
+                if v.pending != "" {
+                    ui.Section("Read from a picture") {
+                        ui.TextInput(
+                            bind: v.pending_issuer,
+                            placeholder: "Service name",
+                            title: true,
+                        )
+                        ui.TextInput(bind: v.pending_label, placeholder: "Email or username")
+                        row(gap: .related, align: .center) {
+                            ui.Text(
+                                "The key it read is kept in the vault until you save it.",
+                                role: .caption,
+                                secondary: true,
+                                fill: 1.0,
+                            )
+                            ui.Button("Drop", icon: .trash, role: .plain) {
+                                on press: drop_pending(v)
+                            }
+                        }
+                    }
+                } else {
                     ui.Text(
-                        "The key it read is kept in the vault until you save it.",
+                        "Scan a QR code, paste a setup link, or type the details the service gave.",
                         role: .caption,
                         secondary: true,
-                        fill: 1.0,
                     )
-                    ui.Button("Drop", icon: .trash, role: .plain) {
-                        on press: drop_pending(v)
+                    ui.Section("Read a code") {
+                        row(gap: .related, align: .center) {
+                            ui.TextInput(
+                                bind: link,
+                                placeholder: "Setup link",
+                                entry: true,
+                                min: 12rem,
+                            ) {
+                                on submit(uri): set(link, uri)
+                            }
+                            ui.Button(
+                                "Fill from the link",
+                                icon: .link,
+                                description: "Fills in the service, account and key",
+                            ) {
+                                on press: if parse_uri(link) == .none {
+                                    refuse(v, "That is not a setup link this app reads")
+                                } else {
+                                    set(issuer, (parse_uri(link) ?? ParsedAnswer()).issuer)
+                                        .then(
+                                            set(label, (parse_uri(link) ?? ParsedAnswer()).label),
+                                        )
+                                        .then(
+                                            set(secret, (parse_uri(link) ?? ParsedAnswer()).secret),
+                                        )
+                                        .then(
+                                            set(
+                                                algorithm,
+                                                (parse_uri(link) ?? ParsedAnswer()).algorithm,
+                                            ),
+                                        )
+                                        .then(
+                                            set(digits, (parse_uri(link) ?? ParsedAnswer()).digits),
+                                        )
+                                        .then(
+                                            set(period, (parse_uri(link) ?? ParsedAnswer()).period),
+                                        )
+                                        .then(set(link, ""))
+                                        .then(
+                                            set(advanced, false),
+                                        )
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        } else {
-            ui.Text(
-                "Scan a QR code, paste a setup link, or type the details the service gave.",
-                role: .caption,
-                secondary: true,
-            )
-            ui.Section("Read a code") {
-                row(gap: .related, align: .center) {
-                    ui.TextInput(bind: link, placeholder: "Setup link", entry: true, min: 12rem) {
-                        on submit(uri): set(link, uri)
+                    ui.Section("Details") {
+                        ui.TextInput(bind: issuer, placeholder: "Service name", title: true)
+                        ui.TextInput(bind: label, placeholder: "Email or username")
+                        ui.TextInput(
+                            bind: secret,
+                            placeholder: if editing == .none or unkeyed(editing) {
+                                "Key from the service"
+                            } else {
+                                "New key, or leave empty to keep the one the vault holds"
+                            },
+                            secret: true,
+                        )
+                        ui.ColorSwatchPicker(
+                            swatches: [
+                                "#3f7fbf",
+                                "#7a5cc4",
+                                "#b0568f",
+                                "#bf5b45",
+                                "#a8792a",
+                                "#4f8f4a",
+                                "#2f8f88",
+                                "#6b7280",
+                            ],
+                            columns: 8,
+                            selected: .some(color),
+                            label: "Colour",
+                        ) {
+                            on change(i): set(color, i)
+                        }
                     }
-                    ui.Button(
-                        "Fill from the link",
-                        icon: .link,
-                        description: "Fills in the service, account and key",
+                    // A number out of range is under these options: they stay open while it is, so the
+                    // field that refused the save is the one in front of the person.
+                    ui.DisclosureRow(
+                        title: "Advanced options",
+                        expanded: advanced
+                            or period < 5
+                            or period > 300
+                            or digits < 4
+                            or digits > 10,
                     ) {
-                        on press: if parse_uri(link) == .none {
-                            refuse(v, "That is not a setup link this app reads")
-                        } else {
-                            set(issuer, (parse_uri(link) ?? ParsedAnswer()).issuer)
-                                .then(
-                                    set(label, (parse_uri(link) ?? ParsedAnswer()).label),
+                        on toggle: set(advanced, not advanced)
+                        stack(gap: .related) {
+                            ui.ToggleGroup(
+                                selected: if algorithm == "SHA256" {
+                                    1
+                                } else if algorithm == "SHA512" { 2 } else { 0 },
+                                caption: "Algorithm",
+                            ) {
+                                ui.Segment("SHA1")
+                                ui.Segment("SHA256")
+                                ui.Segment("SHA512")
+                                on change(i): set(
+                                    algorithm,
+                                    if i == 1 {
+                                        "SHA256"
+                                    } else if i == 2 { "SHA512" } else { "SHA1" },
                                 )
-                                .then(
-                                    set(secret, (parse_uri(link) ?? ParsedAnswer()).secret),
-                                )
-                                .then(
-                                    set(algorithm, (parse_uri(link) ?? ParsedAnswer()).algorithm),
-                                )
-                                .then(
-                                    set(digits, (parse_uri(link) ?? ParsedAnswer()).digits),
-                                )
-                                .then(
-                                    set(period, (parse_uri(link) ?? ParsedAnswer()).period),
-                                )
-                                .then(set(link, ""))
-                                .then(set(advanced, false))
+                            }
+                            ui.NumberInput(bind: digits, label: "Digits", min: 4, max: 10)
+                            ui.NumberInput(
+                                bind: period,
+                                label: "Period in seconds",
+                                min: 5,
+                                max: 300,
+                            )
                         }
                     }
                 }
-            }
-            ui.Section("Details") {
-                ui.TextInput(bind: issuer, placeholder: "Service name", title: true)
-                ui.TextInput(bind: label, placeholder: "Email or username")
-                ui.TextInput(
-                    bind: secret,
-                    placeholder: if editing == .none or unkeyed(editing) {
-                        "Key from the service"
-                    } else {
-                        "New key, or leave empty to keep the one the vault holds"
-                    },
-                    secret: true,
-                )
-                ui.ColorSwatchPicker(
-                    swatches: [
-                        "#3f7fbf",
-                        "#7a5cc4",
-                        "#b0568f",
-                        "#bf5b45",
-                        "#a8792a",
-                        "#4f8f4a",
-                        "#2f8f88",
-                        "#6b7280",
-                    ],
-                    columns: 8,
-                    selected: .some(color),
-                    label: "Colour",
-                ) {
-                    on change(i): set(color, i)
-                }
-            }
-            // A number out of range is under these options: they stay open while it is, so the
-            // field that refused the save is the one in front of the person.
-            ui.DisclosureRow(
-                title: "Advanced options",
-                expanded: advanced or period < 5 or period > 300 or digits < 4 or digits > 10,
-            ) {
-                on toggle: set(advanced, not advanced)
-                stack(gap: .related) {
-                    ui.ToggleGroup(
-                        selected: if algorithm == "SHA256" {
-                            1
-                        } else if algorithm == "SHA512" { 2 } else { 0 },
-                        caption: "Algorithm",
+                if v.notice != "" {
+                    ui.Banner(
+                        v.notice,
+                        kind: if v.notice_kind == "warning" { .warning } else { .neutral },
+                        icon: if v.notice_kind == "warning" { .triangle_alert } else { .info },
+                        action: "Dismiss",
                     ) {
-                        ui.Segment("SHA1")
-                        ui.Segment("SHA256")
-                        ui.Segment("SHA512")
-                        on change(i): set(
-                            algorithm,
-                            if i == 1 { "SHA256" } else if i == 2 { "SHA512" } else { "SHA1" },
-                        )
+                        on act: clear_notice(v)
                     }
-                    ui.NumberInput(bind: digits, label: "Digits", min: 4, max: 10)
-                    ui.NumberInput(bind: period, label: "Period in seconds", min: 5, max: 300)
                 }
-            }
-        }
-        if v.notice != "" {
-            ui.Banner(
-                v.notice,
-                kind: if v.notice_kind == "warning" { .warning } else { .neutral },
-                icon: if v.notice_kind == "warning" { .triangle_alert } else { .info },
-                action: "Dismiss",
-            ) {
-                on act: clear_notice(v)
             }
         }
     }
