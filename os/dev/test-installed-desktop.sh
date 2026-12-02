@@ -257,6 +257,17 @@ at "the first-use flow's secret fields"
 "$vm" keys ctrl-a ctrl-c ctrl-x
 "$vm" test native-atspi-smoke.sh clipboard-keeps tilo-clipboard-sentinel tilosecretprobe42
 "$vm" test native-atspi-smoke.sh oobe-actions
+# A privileged question nobody can answer is asked again and again, and the
+# system's own account of it names the action and the process that asked.
+# Reported, not guarding: what it says is what a person would hit.
+polkit_denied=$(TILO_SSH_BOUND=60 "$vm" ssh \
+  'journalctl -b --no-pager -o cat | grep -c "pam_tilo(polkit-1:auth): conversation failed" || true' \
+  2>/dev/null || true)
+if [ "${polkit_denied:-0}" -gt 2 ]; then
+  note "polkit authentication failed its conversation $polkit_denied times; what asked follows"
+  TILO_SSH_BOUND=60 "$vm" ssh \
+    'journalctl -b --no-pager -o short-monotonic -n 120 -u polkit.service' >&2 || true
+fi
 at 'the identity ceremony'
 for attempt in $(seq 1 60); do
   # The account's person, in the store the account keeps (identity/accounts/<uid>), and the
