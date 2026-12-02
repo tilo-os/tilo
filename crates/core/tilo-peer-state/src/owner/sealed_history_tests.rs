@@ -508,3 +508,63 @@ async fn a_device_with_the_keys_decides_a_sealed_change_it_receives_by_what_it_o
         "nothing of the refused change reads"
     );
 }
+
+/// A device linked to the writer of a sealed change it refuses sends its verdict on that link as
+/// it keeps it: the writer's copy reads the verdict with nothing else of the workspace changed
+/// after it to carry it there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_kept_on_a_linked_devices_write_reaches_that_device_with_nothing_after_it() {
+    use crate::direct::{DirectSync, Replica};
+
+    let (fixture, host, writer_key) = crate::owner::testing::hosted_fixture_at(tilo_clock::wall());
+    let joined = enrolled_with(fixture);
+    let (owner, workspace, now) = (&joined.owner, joined.workspace, joined.now);
+    let writer = writer_key.verifying_key().to_bytes();
+    let (_, keys) = rotated_channel();
+    owner.keep_sealed_histories(Arc::new(Held(keys.clone())));
+    let person = host
+        .certificates()
+        .into_iter()
+        .find(|cert| cert.device_public_key == writer)
+        .expect("the writing device's certificate")
+        .user_public_key;
+    let forged = super::refused_change::forged_for_caller(&base_of(&host), person, writer);
+    let message = sealed_forgery(&host, &keys, (&writer_key, person), forged, now);
+
+    let device = DirectSync::over(owner.replica(workspace).unwrap(), member_key())
+        .owning(owner.clone(), workspace)
+        .unwrap();
+    let writers = DirectSync::over(Replica::new(host), writer_key.clone());
+    let mut caught_up = device.caught_up();
+    let paired = tokio::spawn(DirectSync::pairing(&device, &writers).sync());
+    tilo_test_env::within("the two devices to link", async {
+        caught_up.wait_for(|up| *up).await.unwrap();
+    })
+    .await;
+
+    device.admit_one(writer, message).await;
+    let by = member_key().verifying_key().to_bytes();
+    assert!(
+        owner
+            .write_refusals(workspace)
+            .iter()
+            .any(|refusal| refusal.by == by && refusal.author == writer),
+        "the device keeps its verdict on the change"
+    );
+    tilo_test_env::within("the writer's copy to read the device's verdict", async {
+        loop {
+            let read = writers.read(|peer| {
+                peer.workspace()
+                    .write_refusals()
+                    .iter()
+                    .any(|refusal| refusal.by == by && refusal.author == writer)
+            });
+            if read {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    paired.abort();
+}

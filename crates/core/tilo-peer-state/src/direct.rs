@@ -1920,6 +1920,44 @@ impl DirectSync {
         .await
     }
 
+    /// [`Self::signed_change`], and what it changed of the workspace's own document sent on every
+    /// open link as it is made: the workspace's changes are eager. One left for the next sync
+    /// would reach the linked devices only once the workspace changed again.
+    async fn signed_change_sent(
+        &self,
+        mut change: impl FnMut(&mut StatePeer, &dyn DeviceSigner, SystemTime) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let (changed, made) = self
+            .signed_change(|peer, signer, now| {
+                let heads = peer.workspace_heads().unwrap_or_default();
+                let changed = change(peer, signer, now)?;
+                let made = if changed {
+                    peer.workspace_changes_since(&heads)
+                } else {
+                    Vec::new()
+                };
+                Ok((changed, made))
+            })
+            .await?;
+        self.send_workspace_changes(made);
+        Ok(changed)
+    }
+
+    /// Send `changes`, this device's own changes of the workspace's document, on every open link.
+    fn send_workspace_changes(&self, changes: Vec<Vec<u8>>) {
+        if changes.is_empty() {
+            return;
+        }
+        self.outgoing(Authored {
+            from: self.device(),
+            message: NeighbourMsg::SyncResp {
+                changes,
+                workspace: self.0.replica.workspace(),
+            },
+            published: true,
+        });
+    }
+
     /// Ticks whenever the replica changed, by a local change or a frame a
     /// link admitted.
     #[must_use]
@@ -2592,24 +2630,12 @@ impl DirectSync {
         if self.certificate().is_ok() {
             return Ok(());
         }
-        let heads = self.0.replica.lock().workspace_heads().unwrap_or_default();
-        self.signed_change(|peer, signer, now| {
+        self.signed_change_sent(|peer, signer, now| {
             peer.governance_mut()
                 .admit_member_device(&certificate, signer, now)
         })
         .await?;
-        let changes = self.0.replica.lock().workspace_changes_since(&heads);
         self.0.changed.send_modify(bump);
-        if !changes.is_empty() {
-            self.outgoing(Authored {
-                from: self.device(),
-                message: NeighbourMsg::SyncResp {
-                    changes,
-                    workspace: self.0.replica.workspace(),
-                },
-                published: true,
-            });
-        }
         Ok(())
     }
 
@@ -5003,13 +5029,8 @@ impl DirectSync {
             .zip(&reports)
             .filter(|(_, report)| !report.as_ref().is_err_and(arrived_late))
             .collect();
-        if !verdicts.is_empty()
-            && let Err(error) = admission
-                .owner
-                .keep_verdicts(admission.workspace, &verdicts, &*self.0.signer, now)
-                .await
-        {
-            tracing::warn!(%error, "a document write's verdict was not kept");
+        if !verdicts.is_empty() {
+            self.keep_verdicts(admission, &verdicts, now).await;
         }
         drop(verdicts);
         let mut lacks_history = false;
@@ -5248,24 +5269,34 @@ impl DirectSync {
         let report = admission
             .owner
             .receive(admission.workspace, origin, message.clone(), now);
-        // A refused write reaches its author: this device keeps its verdict on it in its own
-        // slice of the workspace, which the next sync carries back. A write that only came late
-        // is no verdict on the write ([`arrived_late`]).
-        let late = report.as_ref().is_err_and(arrived_late);
-        if !late
-            && let Err(error) = admission
-                .owner
-                .keep_verdicts(
-                    admission.workspace,
-                    &[(&message, &report)],
-                    &*self.0.signer,
-                    now,
-                )
-                .await
-        {
-            tracing::warn!(%error, "a document write's verdict was not kept");
+        // A write that only came late is no verdict on the write ([`arrived_late`]).
+        if !report.as_ref().is_err_and(arrived_late) {
+            self.keep_verdicts(admission, &[(&message, &report)], now)
+                .await;
         }
         heard_of(author, message, report, retained)
+    }
+
+    /// Keep this device's verdicts on the writes `heard` names in its own slice of the workspace
+    /// its owner holds, and send what that changed on every open link: a refused write reaches its
+    /// author as it is refused, not once the workspace changes again.
+    async fn keep_verdicts(
+        &self,
+        admission: &Admission,
+        heard: &[(
+            &NeighbourMsg,
+            &Result<crate::AdmissionReport, crate::AdmissionError>,
+        )],
+        now: SystemTime,
+    ) {
+        match admission
+            .owner
+            .keep_verdicts(admission.workspace, heard, &*self.0.signer, now)
+            .await
+        {
+            Ok(changes) => self.send_workspace_changes(changes),
+            Err(error) => tracing::warn!(%error, "a document write's verdict was not kept"),
+        }
     }
 
     /// Take `message` into this device's own replica: whether it is the
@@ -5301,9 +5332,10 @@ impl DirectSync {
         // The verdict is this device's own, filed under its own certificate:
         // a document write the workspace refuses is filed where its author
         // reads why it is not here, and a landed one clears the verdicts it
-        // lands on. The carrier's certificate says who sent the frame, not
-        // whose verdicts these are. Any other frame is the link's alone to
-        // drop.
+        // lands on. Either goes out on the links as it is made, so the author
+        // reads it without waiting for the workspace's next change. The
+        // carrier's certificate says who sent the frame, not whose verdicts
+        // these are. Any other frame is the link's alone to drop.
         // A frame this device could not decide is no refusal to file: the
         // writer's write is not marked as missing, and its next one proceeds.
         let refused = received
@@ -5322,7 +5354,7 @@ impl DirectSync {
         });
         if let Some(own) = own.filter(|_| refused.is_some() || clearing) {
             let filed = self
-                .signed_change(|peer, signer, now| match (&received, refused) {
+                .signed_change_sent(|peer, signer, now| match (&received, refused) {
                     (Ok(_), _) => peer
                         .workspace_mut()
                         .clear_landed_write(&own, &message, signer, now),

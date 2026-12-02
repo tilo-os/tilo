@@ -339,8 +339,9 @@ impl DueFrames {
 impl DeviceWorkspaces {
     /// Keep this device's verdicts on the document writes `heard` names, each with what
     /// [`Self::receive`] answered for it, in its own slice of `workspace`, signed by `signer`: a
-    /// refused write reaches its author, as the next sync carries the verdict back, and a write
-    /// that landed clears the verdict it lands on.
+    /// refused write reaches its author, and a write that landed clears the verdict it lands on.
+    /// Answers the changes of the workspace's document this made, for the caller to send to the
+    /// devices linked to this one: nothing else carries them until the workspace changes again.
     ///
     /// # Errors
     /// The workspace is not held here, `signer` is not this device's, signing failed, or the
@@ -358,19 +359,20 @@ impl DeviceWorkspaces {
         )],
         signer: &dyn DeviceSigner,
         now: SystemTime,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Vec<u8>>, String> {
         let heard = heard
             .iter()
             .filter(|(message, _)| matches!(message, NeighbourMsg::AppDocument { .. }))
             .collect::<Vec<_>>();
         if heard.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         signed_turn(signer, |signed| {
             let _turn = self.0.mutation.lock();
             let candidate = self.view(workspace)?;
             let device = candidate.device().clone();
-            let (kept, record) = candidate.change(|live, record| -> Result<bool, String> {
+            let (verdicts, record) = candidate.change(|live, record| -> Result<_, String> {
+                let heads = live.workspace_heads().unwrap_or_default();
                 let mut kept = false;
                 let mut unkept = Vec::new();
                 for (message, report) in &heard {
@@ -445,12 +447,18 @@ impl DeviceWorkspaces {
                         WriteRefusal::Refused("native owner generation exhausted".into())
                     })?;
                 }
-                Ok(kept)
+                let changes = if kept {
+                    live.workspace_changes_since(&heads)
+                } else {
+                    Vec::new()
+                };
+                Ok((kept, changes))
             })?;
+            let (kept, changes) = verdicts;
             if kept {
                 self.publish_document(workspace, &candidate, record, None)?;
             }
-            Ok(())
+            Ok(changes)
         })
         .await
     }
