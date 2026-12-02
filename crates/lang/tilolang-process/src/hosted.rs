@@ -5518,15 +5518,12 @@ impl Hosted {
                     "this window offers no Edit actions",
                 ));
             }
-            let value = edit_value(&host, &surface, address, invoker)?;
+            take_edit(&host, &surface, address, invoker)?;
             self.store_moved();
             // What the window's next Undo and Redo would do moved with it: the record's history
             // is read again, and the Edit resource republished.
             self.instance.recheck_undoable();
-            return Ok(Ran::Done(tilo_actions::ActionOutput {
-                value: Some(value),
-                resources: Vec::new(),
-            }));
+            return Ok(Ran::Done(tilo_actions::ActionOutput::default()));
         }
         // The action runs as it is built: the run that builds it is the one whose writes the
         // store takes.
@@ -7039,7 +7036,7 @@ fn history_trees<'a>(
 /// How the history verb `asked` is put to the store: the person's last step taken back, the step
 /// a version or run names taken back, or the steps it brought back. The one form both the
 /// window's Undo and Redo ([`Hosted::take_step`]) and the `tilo.host:edit` invocation
-/// ([`edit_value`]) use.
+/// ([`take_edit`]) use.
 fn history_edit(asked: &tilolang_tilo::instance::HistoryAsk) -> HistoryEdit {
     use tilolang_tilo::instance::HistoryAsk;
     match asked {
@@ -7112,13 +7109,14 @@ fn steps_taken(value: &Json) -> u64 {
 /// The system's Edit action `address` names (`undo` or `redo`), carried out as `invoker` over the
 /// trees `surface` published: the same step the person's Undo and Redo at the window take
 /// ([`Hosted::take_step`]), so a caller that names the window's Edit action takes back its own
-/// step. Answers how many it took back or brought back, refusing a call that finds none.
-fn edit_value(
+/// step. Answers nothing, as the Edit resource declares and a Rust app's Edit answers, refusing a
+/// call that finds no step.
+fn take_edit(
     host: &Host,
     surface: &Surface,
     address: &ActionAddress,
     invoker: &ActionInvoker,
-) -> Result<Json, Refused> {
+) -> Result<(), Refused> {
     use tilolang_tilo::instance::HistoryAsk;
     let request = match address.action.as_str() {
         "undo" => UndoRequest::Undo,
@@ -7137,12 +7135,9 @@ fn edit_value(
     let held = surface.history_trees();
     // A caller with nothing to take back is refused by the shared edit itself, in its words, so
     // the Edit resource and an app's published history verb say the same thing.
-    let taken = carry_history(host, &held, &asked, &invoker.acting.by)
+    carry_history(host, &held, &asked, &invoker.acting.by)
         .map_err(|error| Refused::new("action_failed", error))?;
-    Ok(match request {
-        UndoRequest::Undo => serde_json::json!({ "undone": taken }),
-        UndoRequest::Redo => serde_json::json!({ "redone": taken }),
-    })
+    Ok(())
 }
 
 /// What the press whose run `value` returned answers: the resource it made, if any.

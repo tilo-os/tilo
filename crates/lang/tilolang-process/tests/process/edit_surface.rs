@@ -111,8 +111,19 @@ fn the_published_surface_offers_the_undo_the_person_can_take_back() {
             _ => None,
         });
     match answer {
-        Some(InvocationUpdate::Succeeded { invocation, .. }) => {
+        Some(InvocationUpdate::Succeeded {
+            invocation, output, ..
+        }) => {
             assert_eq!(invocation, served, "the call the broker served is answered");
+            // The broker refuses an answer its action did not declare, so the undo's answer is
+            // one the published Edit contract admits.
+            let offered =
+                published_undo(&sent, "undo").expect("the broker lists the window's Edit");
+            assert_eq!(
+                offered.contract.result.validate(&output),
+                Ok(()),
+                "the undo answers what its contract declares: {output:?}"
+            );
         }
         other => panic!("the undo that found her step succeeded: {other:?}"),
     }
