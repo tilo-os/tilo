@@ -113,6 +113,11 @@ cleanup() {
       > "$out/greeter-input.txt" 2>&1 || true
     TILO_SSH_BOUND=60 "$vm" ssh 'loginctl list-sessions --no-legend; systemctl status "session-*.scope" --no-pager' \
       > "$out/session-scope.txt" 2>&1 || true
+    # What asked polkit, and which action it named: a privileged question
+    # nobody answers is asked again, and only polkitd's own account says who
+    # asked.
+    TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u polkit.service' \
+      | tee "$out/polkit-journal.txt" >&2 || true
   fi
   "$vm" stop >/dev/null 2>&1 || true
   cp -f "$TILO_RUN/qemu.log" "$TILO_RUN/serial.log" "$TILO_RUN"/*.png "$out/" 2>/dev/null || true
@@ -248,15 +253,6 @@ grep -q '"token"' <<<"$repeat" \
 # keyboard, ordinary chrome text reaches the session clipboard while the
 # backup passphrase leaves it holding what it held.
 at "the first-use flow's secret fields"
-"$vm" test native-atspi-smoke.sh oobe-copy-plain
-"$vm" type tiloplainprobe
-"$vm" keys ctrl-a ctrl-c
-"$vm" test native-atspi-smoke.sh clipboard-is tiloplainprobe
-"$vm" test native-atspi-smoke.sh oobe-copy-secret
-"$vm" type tilosecretprobe42
-"$vm" keys ctrl-a ctrl-c ctrl-x
-"$vm" test native-atspi-smoke.sh clipboard-keeps tilo-clipboard-sentinel tilosecretprobe42
-"$vm" test native-atspi-smoke.sh oobe-actions
 # A privileged question nobody can answer is asked again and again, and the
 # system's own account of it names the action and the process that asked.
 # Reported, not guarding: what it says is what a person would hit.
@@ -268,6 +264,15 @@ if [ "${polkit_denied:-0}" -gt 2 ]; then
   TILO_SSH_BOUND=60 "$vm" ssh \
     'journalctl -b --no-pager -o short-monotonic -n 120 -u polkit.service' >&2 || true
 fi
+"$vm" test native-atspi-smoke.sh oobe-copy-plain
+"$vm" type tiloplainprobe
+"$vm" keys ctrl-a ctrl-c
+"$vm" test native-atspi-smoke.sh clipboard-is tiloplainprobe
+"$vm" test native-atspi-smoke.sh oobe-copy-secret
+"$vm" type tilosecretprobe42
+"$vm" keys ctrl-a ctrl-c ctrl-x
+"$vm" test native-atspi-smoke.sh clipboard-keeps tilo-clipboard-sentinel tilosecretprobe42
+"$vm" test native-atspi-smoke.sh oobe-actions
 at 'the identity ceremony'
 for attempt in $(seq 1 60); do
   # The account's person, in the store the account keeps (identity/accounts/<uid>), and the
