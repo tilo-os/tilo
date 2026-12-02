@@ -384,7 +384,7 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         let heads = workspace_doc.get_heads();
-        crate::members::put_op(&mut workspace_doc, &op).unwrap();
+        let id = crate::members::op::tests_support::put_signed(&mut workspace_doc, &op, &guest_key);
         peer.receive_from(
             crate::fixture::origin(&authority_key),
             NeighbourMsg::SyncResp {
@@ -406,7 +406,7 @@ tilo_test_env::scenario! {
         assert!(
             crate::members::ops(&held)
                 .values()
-                .any(|held| held.id().unwrap() == op.id().unwrap()),
+                .any(|held| held.id().unwrap() == id),
             "the operation is kept"
         );
         assert_eq!(

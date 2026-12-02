@@ -33,6 +33,9 @@ pub enum RefusalReason {
     Full,
     /// The receiving device said something else it has no class for.
     Other,
+    /// The write holds a change to the workspace's members that its writer did not sign as it
+    /// wrote it: written by an older version of Tilo, or changed on the way.
+    Unsigned,
 }
 
 impl RefusalReason {
@@ -46,7 +49,8 @@ impl RefusalReason {
             | Self::Expired
             | Self::NotCertified
             | Self::Forbidden
-            | Self::Malformed => true,
+            | Self::Malformed
+            | Self::Unsigned => true,
             Self::MissingDependency | Self::Conflict | Self::Full | Self::Other => false,
         }
     }
@@ -64,6 +68,7 @@ impl RefusalReason {
             Self::Conflict => "another write holds its place",
             Self::Full => "the device is full",
             Self::Other => "refused",
+            Self::Unsigned => "it holds member changes its writer did not sign",
         }
     }
 }

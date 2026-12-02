@@ -448,6 +448,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "RefusalReason::NotCertified" = "#2 unit"
 "RefusalReason::Other" = "#8 unit"
 "RefusalReason::Revoked" = "#0 unit"
+"RefusalReason::Unsigned" = "#9 unit"
 "RetiredFlags" = "struct"
 "RetiredFlags.act_as_host" = "#0 bool"
 "RetiredFlags.administer" = "#2 bool"

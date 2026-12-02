@@ -122,6 +122,12 @@ pub struct SignedMembershipOp {
     /// The author device's signature over [`SignedMembershipOp::signing_bytes`].
     #[serde(with = "serde_bytes")]
     pub sig: [u8; 64],
+    /// What the change keeping it writes beside the operations it keeps, as [`writes_of`]
+    /// digests it: every row write of that change is its author's signed write, whoever relays
+    /// it. Stored after the fields above, and only when there is one: an operation written
+    /// before keeps the bytes, and so the id, it was written with.
+    #[serde(skip)]
+    pub writes: Option<[u8; 32]>,
 }
 
 /// The fields an operation signs over, in the order they are signed.
@@ -142,12 +148,25 @@ impl SignedMembershipOp {
         at_ns: u64,
         command: MembershipOpCommand,
     ) -> Result<Self, String> {
+        Self::signed_writing(device, key, (parents, at_ns), command, None)
+    }
+
+    /// [`Self::signed`], signing too `writes`, what the change it joins writes beside it
+    /// ([`writes_of`]).
+    pub fn signed_writing(
+        device: &DeviceCert,
+        key: &dyn DeviceSigner,
+        (parents, at_ns): (Vec<OpId>, u64),
+        command: MembershipOpCommand,
+        writes: Option<[u8; 32]>,
+    ) -> Result<Self, String> {
         let unsigned = Self {
             author: device.clone(),
             parents,
             at_ns,
             command,
             sig: [0; 64],
+            writes,
         };
         let sig = collab_types::signer::sign_now(key, unsigned.signing_bytes()?)
             .map_err(|error| error.to_string())?;
@@ -167,6 +186,7 @@ impl SignedMembershipOp {
             })
             .map_err(|error| error.to_string())?,
         );
+        bytes.extend(self.writes.iter().flatten());
         Ok(bytes)
     }
 
@@ -177,14 +197,30 @@ impl SignedMembershipOp {
 
     /// The bytes a workspace document keeps for it.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
-        postcard::to_stdvec(self).map_err(|error| error.to_string())
+        let mut bytes = postcard::to_stdvec(self).map_err(|error| error.to_string())?;
+        bytes.extend(self.writes.iter().flatten());
+        Ok(bytes)
+    }
+
+    /// The operation `bytes` hold, unverified.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let (mut op, rest): (Self, _) =
+            postcard::take_from_bytes(bytes).map_err(|error| error.to_string())?;
+        op.writes = match rest {
+            [] => None,
+            rest => Some(
+                <[u8; 32]>::try_from(rest)
+                    .map_err(|_| "membership operation has bytes after it")?,
+            ),
+        };
+        Ok(op)
     }
 
     /// Read the operation `bytes` hold, when they hold one that proves its
     /// writer: its device certificate chain verifies and the signature over
     /// its own bytes is the author device's.
     pub fn verified(bytes: &[u8]) -> Result<Self, String> {
-        let op: Self = postcard::from_bytes(bytes).map_err(|error| error.to_string())?;
+        let op = Self::from_bytes(bytes)?;
         op.verify()?;
         Ok(op)
     }
@@ -283,7 +319,7 @@ pub(crate) mod tests_support {
     }
 
     /// Sign `changes` as `by`, `at_ns` in, on top of every operation `doc`
-    /// holds, and write the operation into `doc`.
+    /// holds, with what `doc`'s open change writes, and write the operation into `doc`.
     pub(crate) fn sign_into(
         doc: &mut automerge::AutoCommit,
         by: &(SigningKey, DeviceCert),
@@ -291,12 +327,30 @@ pub(crate) mod tests_support {
         changes: Vec<Change>,
     ) -> OpId {
         let parents = crate::members::heads(&crate::members::ops(doc));
-        let op = SignedMembershipOp::signed(
+        let op = SignedMembershipOp::signed_writing(
             &by.1,
             &by.0,
-            parents,
-            at_ns,
+            (parents, at_ns),
             MembershipOpCommand::Project { changes },
+            Some(pending_writes(doc).unwrap()),
+        )
+        .unwrap();
+        put_op(doc, &op).unwrap()
+    }
+
+    /// `op` signed again by `key`, its author's, with what `doc`'s open change writes, and
+    /// written into `doc` as its writer writes it.
+    pub(crate) fn put_signed(
+        doc: &mut automerge::AutoCommit,
+        op: &SignedMembershipOp,
+        key: &SigningKey,
+    ) -> OpId {
+        let op = SignedMembershipOp::signed_writing(
+            &op.author,
+            key,
+            (op.parents.clone(), op.at_ns),
+            op.command.clone(),
+            Some(pending_writes(doc).unwrap()),
         )
         .unwrap();
         put_op(doc, &op).unwrap()
@@ -406,6 +460,74 @@ mod tests {
             assert_eq!(hex::decode(&key).unwrap(), op.id().unwrap().0.to_vec());
         }
     }
+}
+
+/// What one change writes, as the membership operations it keeps sign it: each operation
+/// signs the digest of the change's writes before it ([`SignedMembershipOp::writes`]), each
+/// write its key and the value it sets, or the deletion. It reads the change alone, never the
+/// document after it, so a concurrent merge leaves a signed operation as it was.
+pub struct ChangeWrites {
+    /// The operations the change keeps, each as its bytes say, unverified, with the digest of
+    /// the writes before it.
+    pub ops: Vec<(SignedMembershipOp, [u8; 32])>,
+    /// The digest of every write of the change.
+    pub all: [u8; 32],
+    /// Whether the change writes anything after its last operation: what no operation signed.
+    pub trailing: bool,
+}
+
+/// [`ChangeWrites`] of `change`.
+///
+/// # Errors
+/// A write does not encode, or an operation does not decode.
+pub fn writes_of(change: &automerge::Change) -> Result<ChangeWrites, String> {
+    use automerge::legacy::{Key, ObjectId, OpType};
+    let mut hasher = writes_hasher();
+    let mut ops = Vec::new();
+    let mut trailing = false;
+    for write in change.decode().operations {
+        if let (ObjectId::Root, Key::Map(key), OpType::Put(automerge::ScalarValue::Bytes(bytes))) =
+            (&write.obj, &write.key, &write.action)
+            && keyed(key).is_some()
+        {
+            ops.push((
+                SignedMembershipOp::from_bytes(bytes)?,
+                *hasher.finalize().as_bytes(),
+            ));
+            trailing = false;
+            continue;
+        }
+        let encoded = serde_json::to_vec(&write).map_err(|error| error.to_string())?;
+        hasher.update(&(encoded.len() as u64).to_le_bytes());
+        hasher.update(&encoded);
+        trailing = true;
+    }
+    Ok(ChangeWrites {
+        ops,
+        all: *hasher.finalize().as_bytes(),
+        trailing,
+    })
+}
+
+/// What an operation joining the change `doc` would commit now signs: the digest of its writes
+/// so far ([`ChangeWrites`]).
+///
+/// # Errors
+/// As [`writes_of`].
+pub fn pending_writes(doc: &automerge::AutoCommit) -> Result<[u8; 32], String> {
+    let mut committed = doc.clone();
+    match committed
+        .commit()
+        .and_then(|_| committed.get_last_local_change())
+    {
+        Some(change) => Ok(writes_of(&change)?.all),
+        None => Ok(*writes_hasher().finalize().as_bytes()),
+    }
+}
+
+/// What [`writes_of`] digests in.
+fn writes_hasher() -> blake3::Hasher {
+    blake3::Hasher::new_derive_key("tilo membership operation writes v1")
 }
 
 /// Write `op` into `doc` under the key of its own id.

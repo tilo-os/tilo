@@ -490,7 +490,7 @@ mod tests {
                 },
             )
             .unwrap();
-            crate::members::put_op(&mut doc, &op).unwrap();
+            crate::members::op::tests_support::put_signed(&mut doc, &op, key);
         }
         doc.commit();
         let changes = doc

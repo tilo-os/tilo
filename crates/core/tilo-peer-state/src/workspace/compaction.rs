@@ -128,7 +128,7 @@ fn named(doc: &AutoCommit) -> Option<SignedMembershipOp> {
         Ok(Some((Value::Scalar(value), _))) => match value.as_ref() {
             ScalarValue::Bytes(bytes) => tilo_failure::ignored!(
                 "a signature that does not decode names no maker: the base reads as unsigned",
-                postcard::from_bytes(bytes).ok()
+                SignedMembershipOp::from_bytes(bytes).ok()
             ),
             _ => None,
         },

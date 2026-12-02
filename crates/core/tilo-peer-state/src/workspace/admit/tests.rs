@@ -1106,7 +1106,7 @@ tilo_test_env::scenario! {
         );
         let batch = changes_after(before, |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
-            crate::members::put_op(doc, &op).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
         });
         let admin = hex::encode(workspace.admin.device_public_key);
         let admitted = admit(
@@ -1127,7 +1127,7 @@ tilo_test_env::scenario! {
         );
         let batch = changes_after(&admitted.candidate, |doc| {
             crate::coverage::put(doc, coverage(1)).unwrap();
-            crate::members::put_op(doc, &op).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
         });
         let admitted = admit(
             Some(&admitted.candidate),
@@ -1158,7 +1158,7 @@ tilo_test_env::scenario! {
         );
         let batch = changes_after(before, |doc| {
             crate::coverage::put(doc, coverage(1)).unwrap();
-            crate::members::put_op(doc, &op).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &op, &workspace.editor_key);
         });
         let editor = hex::encode(workspace.editor.device_public_key);
         match admit(
@@ -1191,7 +1191,7 @@ tilo_test_env::scenario! {
         let unnamed = governing(&workspace.admin, &workspace.admin_key, reached.clone(), &[]);
         let batch = changes_after(before, |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
-            crate::members::put_op(doc, &unnamed).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &unnamed, &workspace.admin_key);
         });
         assert_eq!(
             admit(
@@ -1212,7 +1212,7 @@ tilo_test_env::scenario! {
         );
         let batch = changes_after(before, |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
-            crate::members::put_op(doc, &spare).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &spare, &workspace.admin_key);
         });
         assert_eq!(
             admit(
@@ -1237,7 +1237,7 @@ tilo_test_env::scenario! {
         let batch = changes_after(before, |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
             doc.put(ROOT, "name", "Workspace").unwrap();
-            crate::members::put_op(doc, &put_back).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &put_back, &workspace.admin_key);
         });
         let admitted = admit(
             Some(before),
@@ -1259,7 +1259,7 @@ tilo_test_env::scenario! {
         let reached = crate::members::heads(&crate::members::ops(before));
         let op = admitting(&workspace.admin, &workspace.admin_key, reached, &guest);
         let batch = changes_after(before, |doc| {
-            crate::members::put_op(doc, &op).unwrap();
+            crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
         });
         let server = hex::encode(workspace.viewer.device_public_key);
         let admitted = admit(
@@ -1698,7 +1698,7 @@ fn refuses_a_base_whose_changes_its_author_may_not_make(
             reached.clone(),
             &[GovernanceRow::Settings],
         );
-        crate::members::put_op(made, &op).unwrap();
+        crate::members::op::tests_support::put_signed(made, &op, &stranger_key);
     });
     match adopted(&renamed_by_stranger) {
         Err(AdmissionFailure::Refused(WorkspaceRefusal::Membership(refusal))) => assert!(

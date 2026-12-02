@@ -44,14 +44,6 @@ pub struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// The device whose signed write this is, by its key: `None` for a sender the transport
-    /// names by no device key.
-    fn device(&self) -> Option<[u8; 32]> {
-        let mut device = [0; 32];
-        hex::decode_to_slice(self.key, &mut device).ok()?;
-        Some(device)
-    }
-
     fn person(&self) -> Option<&[u8; 32]> {
         match &self.access {
             SenderAccess::Member { person, .. } => Some(person),
@@ -179,6 +171,10 @@ pub enum WorkspaceRefusal {
     /// The batch adds or changes the shortcut `0` naming who saved it
     /// without that person's device's proof ([`super::saved_shortcut`]).
     ShortcutAuthorship(String),
+    /// A change writes governance no operation in it signed
+    /// ([`super::membership::MembershipRefusal::Unsigned`]): history an older build wrote apart
+    /// from its operation, or a write relayed beside another device's.
+    Unsigned,
     /// The batch starts the workspace's history where no device takes it
     /// from: a base no device of its owner or an administrator signed, or,
     /// for a device holding nothing of it yet, anything but its founding or
@@ -198,6 +194,9 @@ impl std::fmt::Display for WorkspaceRefusal {
             | Self::Membership(error) => f.write_str(error),
             Self::DeclaredWorkspaceMismatch => f.write_str("declared workspace mismatch"),
             Self::GovernanceWriter => f.write_str("governance is not this writer's to change"),
+            Self::Unsigned => {
+                f.write_str("a change writes governance no operation of its writer signed")
+            }
             Self::Refounded => f.write_str(
                 "the workspace was founded once already: a document founded again under its id \
                  replaces nothing it holds",
@@ -236,6 +235,7 @@ impl WorkspaceRefusal {
             Self::Malformed(_) | Self::DeclaredWorkspaceMismatch | Self::Coverage(_) => {
                 RefusalReason::Malformed
             }
+            Self::Unsigned => RefusalReason::Unsigned,
             Self::Refounded
             | Self::ReceiptImmutable
             | Self::RedemptionImmutable
@@ -342,7 +342,7 @@ pub fn admit_workspace_changes(
                 super::membership::admit_operations(
                     input.before,
                     &candidate,
-                    (&changes, input.source.device()),
+                    &changes,
                     input.workspace,
                     (input.now_ns, keeps_checkpoints(&input)),
                 )
@@ -557,7 +557,7 @@ fn enrolling_writes(
     super::membership::admit_operations(
         Some(before),
         &candidate,
-        (&changes, Some(sender)),
+        &changes,
         input.workspace,
         (input.now_ns, false),
     )
@@ -779,6 +779,7 @@ fn membership(refusal: super::membership::MembershipRefusal) -> AdmissionFailure
         super::membership::MembershipRefusal::NotMembership => {
             WorkspaceRefusal::GovernanceWriter.into()
         }
+        super::membership::MembershipRefusal::Unsigned => WorkspaceRefusal::Unsigned.into(),
         refusal => WorkspaceRefusal::Membership(refusal.to_string()).into(),
     }
 }

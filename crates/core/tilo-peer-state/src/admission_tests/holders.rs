@@ -383,7 +383,6 @@ fn an_admission_naming_an_entry_the_workspace_never_had_admits_nobody() {
         request_id: [4; 32],
     });
     let changes = sender_changes(&peer, |doc| {
-        crate::members::put_op(doc, &op).unwrap();
         let identities = doc
             .get(automerge::ROOT, "peer_identities_v1")
             .unwrap()
@@ -395,6 +394,7 @@ fn an_admission_naming_an_entry_the_workspace_never_had_admits_nobody() {
             automerge::ScalarValue::Bytes(row.encode().unwrap()),
         )
         .unwrap();
+        crate::members::op::tests_support::put_signed(doc, &op, &guest_key);
     });
     let refused = peer
         .admit_own(&guest, changes, now)
@@ -608,7 +608,6 @@ fn a_receipt_naming_a_role_above_the_entry_admits_nobody() {
         request_id: [4; 32],
     });
     let changes = sender_changes(&peer, |doc| {
-        crate::members::put_op(doc, &op).unwrap();
         let identities = doc
             .get(automerge::ROOT, "peer_identities_v1")
             .unwrap()
@@ -620,6 +619,7 @@ fn a_receipt_naming_a_role_above_the_entry_admits_nobody() {
             automerge::ScalarValue::Bytes(row.encode().unwrap()),
         )
         .unwrap();
+        crate::members::op::tests_support::put_signed(doc, &op, &guest_key);
     });
     let refused = peer
         .admit_own(&guest, changes, now)

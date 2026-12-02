@@ -452,8 +452,8 @@ impl StatePeer {
     }
 
     /// Record `command`, this device's membership change, as an operation on
-    /// the log every device replays. A change its grants do not allow is
-    /// refused here.
+    /// the log every device replays, signing what its change writes before it. A change its
+    /// grants do not allow is refused here.
     fn record_membership(
         &self,
         doc: &mut CachedDocument,
@@ -464,12 +464,12 @@ impl StatePeer {
         use crate::members::{self, SignedMembershipOp};
         let workspace = self.core.workspace.clone();
         let cert = self.signing_certificate(doc, &key.device_public_key(), now)?;
-        let op = SignedMembershipOp::signed(
+        let op = SignedMembershipOp::signed_writing(
             &cert,
             key,
-            members::heads_of(doc, &workspace),
-            now_ns(now),
+            (members::heads_of(doc, &workspace), now_ns(now)),
             command,
+            Some(members::op::pending_writes(doc)?),
         )?;
         // Decided as every device replaying the log decides it: against the membership its
         // operations make, never the policy admission reads beside them.
@@ -503,8 +503,8 @@ impl StatePeer {
         }
     }
 
-    /// Record the governance rows `doc` moved as this device's operation, so
-    /// every receiver judges each by its author's role
+    /// Record the governance rows `doc` moved as this device's operation, signing what its change
+    /// writes before it, so every receiver judges each by its author's role
     /// ([`crate::workspace::membership`]).
     pub(super) fn record_governance(
         &self,
@@ -520,12 +520,12 @@ impl StatePeer {
         }
         rows.sort_unstable();
         let cert = self.signing_certificate(doc, &key.device_public_key(), now)?;
-        let op = SignedMembershipOp::signed(
+        let op = SignedMembershipOp::signed_writing(
             &cert,
             key,
-            members::heads_of(doc, &workspace),
-            now_ns(now),
+            (members::heads_of(doc, &workspace), now_ns(now)),
             MembershipOpCommand::Governance { rows },
+            Some(members::op::pending_writes(doc)?),
         )?;
         members::put_op(doc, &op)?;
         Ok(())

@@ -157,6 +157,7 @@ refusal-reason-waiting = sie wartet auf frühere Änderungen
 refusal-reason-conflict = eine andere Änderung hält ihren Platz
 refusal-reason-full = dort ist kein Platz mehr
 refusal-reason-other = der Grund ist nicht bekannt
+refusal-reason-unsigned = sie enthält Änderungen an den Mitgliedern, die eine ältere Tilo-Version gemacht hat oder die unterwegs verändert wurden
 
 # Was eine Person am geteilten Schreibtisch eines Arbeitsbereichs geändert hat,
 # ist dort nicht angekommen: die Änderung bleibt auf diesem Gerät.

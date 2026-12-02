@@ -47,6 +47,9 @@ pub enum MembershipRefusal {
     Refused(String),
     /// The changes the writer may make do not give what the batch wrote.
     Mismatch,
+    /// A change writes a governance row no operation in it signed: a relayed write, or history an
+    /// older build wrote apart from its operation.
+    Unsigned,
     /// This device could not decide the batch: its isolated worker failed.
     /// Nothing is known about what the writer sent.
     Device(String),
@@ -62,6 +65,9 @@ impl std::fmt::Display for MembershipRefusal {
             Self::Malformed(error) => write!(f, "membership change is malformed: {error}"),
             Self::Refused(error) => write!(f, "membership change refused: {error}"),
             Self::Mismatch => f.write_str("membership change is not what its actions make"),
+            Self::Unsigned => {
+                f.write_str("a change writes governance no operation of its writer signed")
+            }
             Self::Device(reason) => f.write_str(reason),
         }
     }
@@ -155,12 +161,11 @@ pub fn position(
 ///
 /// With `keeps_checkpoints`, the sender keeps the workspace's checkpoints, which
 /// it writes as it publishes them with no operation naming them
-/// ([`GovernanceRow::Checkpoints`]). `signer` is the device whose signed write carried
-/// `changes`, as the receiver's transport authenticated it.
+/// ([`GovernanceRow::Checkpoints`]).
 pub fn admit_operations(
     before: Option<&AutoCommit>,
     candidate: &AutoCommit,
-    (changes, signer): (&[Vec<u8>], Option<[u8; 32]>),
+    changes: &[Vec<u8>],
     workspace: &str,
     (now_ns, keeps_checkpoints): (u64, bool),
 ) -> Result<(), MembershipRefusal> {
@@ -174,10 +179,11 @@ pub fn admit_operations(
         .iter()
         .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
         .collect();
+    writes_signed((before, &after), &written, keeps_checkpoints)?;
     operations_name_rows(
         (before, candidate),
         (&at, &after),
-        (Some(&written), signer),
+        Some(&written),
         workspace,
         (now_ns, keeps_checkpoints),
     )
@@ -201,7 +207,7 @@ pub fn admit_base_operations(
     operations_name_rows(
         (before, candidate),
         (before, candidate),
-        (None, None),
+        None,
         workspace,
         (now_ns, keeps_checkpoints),
     )
@@ -214,7 +220,7 @@ pub fn admit_base_operations(
 fn operations_name_rows(
     (before, candidate): (&AutoCommit, &AutoCommit),
     (at, after): (&AutoCommit, &AutoCommit),
-    (written, signer): (Option<&[automerge::Change]>, Option<[u8; 32]>),
+    written: Option<&[automerge::Change]>,
     workspace: &str,
     (now_ns, keeps_checkpoints): (u64, bool),
 ) -> Result<(), MembershipRefusal> {
@@ -235,7 +241,7 @@ fn operations_name_rows(
     let mut admitted = false;
     let ops = added_ops(before, candidate, written);
     let readmitted = readmissions(workspace, (at, after), &governance, &ops)?;
-    let writers = own_row_writers(&ops, after, (written, signer));
+    let writers = own_row_writers(&ops, after, written);
     // The member list rows each operation was judged on, as its own author wrote them.
     let mut judged_rows: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for op in ops {
@@ -255,7 +261,7 @@ fn operations_name_rows(
                 }
                 if held_rows.contains(&GovernanceRow::Identities) {
                     let identities = [GovernanceRow::Identities];
-                    let judged = own_rows(&governance, (at, after), (written, signer), &op);
+                    let judged = own_rows(&governance, (at, after), written, &op);
                     judged_rows.extend(changed_identities(&judged));
                     rows_permitted(
                         workspace,
@@ -281,7 +287,7 @@ fn operations_name_rows(
                 declared.push(*row);
             }
         }
-        let judged = own_rows(&governance, (at, after), (written, signer), &op);
+        let judged = own_rows(&governance, (at, after), written, &op);
         if rows.contains(&GovernanceRow::Identities) {
             judged_rows.extend(changed_identities(&judged));
         }
@@ -363,7 +369,7 @@ fn readmissions(
 fn own_row_writers(
     ops: &[SignedMembershipOp],
     after: &AutoCommit,
-    batch: (Option<&[automerge::Change]>, Option<[u8; 32]>),
+    written: Option<&[automerge::Change]>,
 ) -> Vec<[u8; 32]> {
     ops.iter()
         .filter(|op| match &op.command {
@@ -371,7 +377,7 @@ fn own_row_writers(
             MembershipOpCommand::Admit { .. } => true,
             _ => false,
         })
-        .filter(|op| vouched(after, op, batch))
+        .filter(|op| vouched(after, op, written))
         .map(|op| op.author.device_public_key)
         .collect()
 }
@@ -388,22 +394,22 @@ fn changed_identities(governance: &(WorkspaceGovernance, WorkspaceGovernance)) -
         .collect()
 }
 
-/// `governance`, the rows a batch wrote, with its member list narrowed to the rows `op` answers
-/// for: every row of the write `signer` signed when that is `op`'s author, else those written in
-/// the change that keeps `op`. A batch carries the changes of every device since the receiver's
-/// heads, and each operation is judged on the member list rows its author's own write carries, not
-/// on another device's row written beside it. Who wrote a change is never read from its actor,
-/// which whoever writes it sets. Where the batch's changes are not at hand, the whole batch.
+/// `governance`, the rows a batch wrote, with its member list narrowed to the rows written in the
+/// change that keeps `op`, which `op` signed ([`writes_signed`]). A batch carries the changes of
+/// every device since the receiver's heads, and each operation is judged on the member list rows
+/// its author's own write carries, not on another device's row written beside it. Who wrote a
+/// change is never read from its actor, which whoever writes it sets. Where the batch's changes
+/// are not at hand, the whole batch.
 fn own_rows(
     governance: &(WorkspaceGovernance, WorkspaceGovernance),
     (at, after): (&AutoCommit, &AutoCommit),
-    (written, signer): (Option<&[automerge::Change]>, Option<[u8; 32]>),
+    written: Option<&[automerge::Change]>,
     op: &SignedMembershipOp,
 ) -> (WorkspaceGovernance, WorkspaceGovernance) {
     let own: Option<Vec<automerge::Change>> = written.map(|written| {
         written
             .iter()
-            .filter(|change| answers_for(after, change, op, signer))
+            .filter(|change| keeps(after, change, op))
             .cloned()
             .collect()
     });
@@ -415,7 +421,7 @@ fn own_rows(
     // Its author's own row is its to answer for, wherever the batch carried it, when the write
     // that carries the operation wrote the row as it stands.
     let author = hex::encode(op.author.device_public_key);
-    if !vouched(after, op, (written, signer)) {
+    if !vouched(after, op, written) {
         return (was, is);
     }
     for (row, whole) in [(&mut was, &governance.0), (&mut is, &governance.1)] {
@@ -431,29 +437,71 @@ fn own_rows(
     (was, is)
 }
 
-/// Whether `op` answers for what `change` writes: `op`'s author signed the write that carries
-/// it, or it is the change that keeps `op` itself, as what it writes says.
-fn answers_for(
-    after: &AutoCommit,
-    change: &automerge::Change,
-    op: &SignedMembershipOp,
-    signer: Option<[u8; 32]>,
-) -> bool {
-    signer == Some(op.author.device_public_key)
-        || op.id().is_ok_and(|id| {
-            super::rows::touched(after, std::slice::from_ref(change))
-                .is_some_and(|touched| touched.contains_key(&crate::members::op::op_key(id)))
-        })
+/// Whether `change` keeps `op`, as what it writes says: the change whose every write `op`'s author
+/// signed ([`writes_signed`]).
+fn keeps(after: &AutoCommit, change: &automerge::Change, op: &SignedMembershipOp) -> bool {
+    op.id().is_ok_and(|id| {
+        super::rows::touched(after, std::slice::from_ref(change))
+            .is_some_and(|touched| touched.contains_key(&crate::members::op::op_key(id)))
+    })
 }
 
-/// Whether the member list row of `op`'s author, as `after` holds it, was last written by a
-/// change `op` answers for ([`answers_for`]): the row stands as the write that carried the
-/// device's signed operation wrote it, never as another device wrote it beside that. A base,
-/// whose changes are not at hand, is one change its maker wrote whole.
+/// Whether every governance row `written` writes on `before` is its writer's signed write, each
+/// change `before` does not hold yet judged once as it arrives: a change that
+/// writes one keeps operations of one device, each signing the change's writes before it
+/// ([`crate::members::op::ChangeWrites`]), and writes nothing after the last. Every path a change
+/// arrives by, its writer's own, a copy relayed whole, a host's retained one, is judged by this
+/// alone, never by who relayed it.
+///
+/// With `keeps_checkpoints`, the sender keeps the workspace's checkpoints, which it writes with no
+/// operation.
+///
+/// # Errors
+/// A change writes a governance row no operation of its own signed.
+fn writes_signed(
+    (before, after): (&AutoCommit, &AutoCommit),
+    written: &[automerge::Change],
+    keeps_checkpoints: bool,
+) -> Result<(), MembershipRefusal> {
+    let known = before.committed_document();
+    for change in written
+        .iter()
+        .filter(|change| known.get_change_meta_by_hash(&change.hash()).is_none())
+    {
+        let writes = crate::members::op::writes_of(change).map_err(MembershipRefusal::Malformed)?;
+        let Some((first, _)) = writes.ops.first() else {
+            let governs = super::rows::written_rows(after, std::slice::from_ref(change))
+                .is_none_or(|rows| {
+                    rows.iter()
+                        .any(|row| !(keeps_checkpoints && *row == GovernanceRow::Checkpoints))
+                });
+            if governs {
+                return Err(MembershipRefusal::Unsigned);
+            }
+            continue;
+        };
+        let device = first.author.device_public_key;
+        if writes.trailing
+            || writes.ops.iter().any(|(op, before)| {
+                op.writes != Some(*before)
+                    || op.author.device_public_key != device
+                    || op.verify().is_err()
+            })
+        {
+            return Err(MembershipRefusal::Unsigned);
+        }
+    }
+    Ok(())
+}
+
+/// Whether the member list row of `op`'s author, as `after` holds it, was last written by the
+/// change that keeps `op` ([`keeps`]): the row stands as the device's signed write wrote it, never
+/// as another device wrote it beside that. A base, whose changes are not at hand, is one change its
+/// maker wrote whole.
 fn vouched(
     after: &AutoCommit,
     op: &SignedMembershipOp,
-    (written, signer): (Option<&[automerge::Change]>, Option<[u8; 32]>),
+    written: Option<&[automerge::Change]>,
 ) -> bool {
     let Some(written) = written else {
         return true;
@@ -471,7 +519,7 @@ fn vouched(
                 }
             })
         })
-        .is_some_and(|change| answers_for(after, change, op, signer))
+        .is_some_and(|change| keeps(after, change, op))
 }
 
 /// The member list rows `op` is not judged on, though they stand in what it is judged against:

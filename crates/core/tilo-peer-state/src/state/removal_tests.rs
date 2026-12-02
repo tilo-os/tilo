@@ -482,7 +482,7 @@ tilo_test_env::scenario! {
                 },
             )
             .unwrap();
-            crate::members::put_op(&mut doc, &op).unwrap();
+            crate::members::op::tests_support::put_signed(&mut doc, &op, &story.a);
             doc.commit();
             NeighbourMsg::SyncResp {
                 changes: doc

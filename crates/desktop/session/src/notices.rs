@@ -644,6 +644,7 @@ pub(crate) fn reason_in_words(reason: neighbour_wire::RefusalReason) -> String {
         RefusalReason::Conflict => "refusal-reason-conflict",
         RefusalReason::Full => "refusal-reason-full",
         RefusalReason::Other => "refusal-reason-other",
+        RefusalReason::Unsigned => "refusal-reason-unsigned",
     })
 }
 
