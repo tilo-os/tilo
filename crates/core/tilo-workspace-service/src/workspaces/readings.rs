@@ -607,6 +607,26 @@ impl tilo_broker_core::services::WorkspaceAuthority for Workspaces {
         .unwrap_or_default()
     }
 
+    /// The records of `app` the workspace's copy here holds: a joining device holds what the
+    /// workspace replayed to it before any window of the app ran, and a restarted one what it
+    /// kept.
+    fn app_records(&self, workspace: &str, app: &str) -> Vec<String> {
+        tilo_failure::ignored!(
+            "a name that is no workspace id names no workspace kept here, nor records of one",
+            WorkspaceId::parse(workspace)
+        )
+        .and_then(|id| self.copy_now(id))
+        .map(|copy| {
+            copy.peer
+                .records()
+                .into_iter()
+                .filter(|(of, _)| of == app)
+                .map(|(_, record)| record)
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// Every workspace held here, as one tree: the ones served from here first, then the ones it
     /// takes part in.
     fn with_tree(&self, read: &mut dyn FnMut(&tilo_desktop_model::Layout)) -> Result<(), String> {

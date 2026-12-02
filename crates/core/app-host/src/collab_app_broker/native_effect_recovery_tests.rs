@@ -1,12 +1,9 @@
 use super::{
-    AppBrokerState, BrokerChannels, DurableInvocation, FanoutState, InvocationJournal,
-    InvocationKey, PeerPublisher, ProcessServices, VerifiedActionCaller, person_id_for_root,
+    AppBrokerState, DurableInvocation, FanoutState, InvocationJournal, InvocationKey,
+    PeerPublisher, ProcessServices, VerifiedActionCaller, person_id_for_root,
 };
 use ed25519_dalek::{Signer as _, SigningKey};
-use std::{
-    sync::{Arc, Mutex},
-    time::SystemTime,
-};
+use std::{sync::Arc, time::SystemTime};
 use tilo_broker_core::workspace_commits::{EffectFuture, WorkspaceCommits};
 
 use tilo_peer_state::fixture::primary_cert;
@@ -111,7 +108,6 @@ fn fixture() -> Fixture {
     let fanout = Arc::new(FanoutState::new());
     let (state, _) = AppBrokerState::new_configured(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         publisher,
         Some(membership.authority()),
         None,

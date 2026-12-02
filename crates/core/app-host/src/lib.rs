@@ -55,7 +55,6 @@ pub use collab_app_broker::action_provider::{install_request, release_to_install
 pub use collab_app_broker::held_launch::LaunchSources;
 pub mod collab_broker;
 /// The workspaces' governance state and their durable op history, held on every host.
-pub use tilo_broker_core::{collab_core, collab_history};
 pub mod collab_inbound;
 pub mod collab_outbound;
 pub mod local_document_action;

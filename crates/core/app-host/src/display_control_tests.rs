@@ -37,7 +37,6 @@ async fn private_settings_display_rpc_requires_exact_registration_and_live_certi
             let fanout = Arc::new(FanoutState::new());
             let (state, bridge) = AppBrokerState::new_configured(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 Some(env.membership.authority()),
                 None,
@@ -585,7 +584,6 @@ async fn another_devices_settings_worker_reads_the_displays_and_changes_nothing(
             let fanout = Arc::new(FanoutState::new());
             let (state, bridge) = AppBrokerState::new_configured(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 Some(env.membership.authority()),
                 None,

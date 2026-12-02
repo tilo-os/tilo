@@ -3948,9 +3948,9 @@ impl Workspaces {
                 self.own_write_landed(workspace, app_id, document_id);
             }
         } else {
-            // A write the copy cannot take in yet (a sealed record whose keys have not reached the
-            // service) is still the apps' to show, which may hold its keys.
-            self.hand_on(&hosted, author, message, history);
+            // A write the copy neither took in nor landed is not the apps' to hear of: they read
+            // the copy, which does not hold it. A sealed one whose keys have not reached the
+            // service is kept, and told once a change of keys takes it in.
             watch_keys = collab_types::is_store_document(document_id);
             if watch_keys
                 || matches!(message, NeighbourMsg::AppDocument { envelope, .. }
@@ -3959,10 +3959,11 @@ impl Workspaces {
                 hosted.keep_unopened(author, message);
             }
         }
-        // A write of this device's own the serving device sent is one this
-        // device made before it lost what it held, an empty disk after a move:
-        // its apps never had it in this life, and take it in as anyone's.
-        if self.member_device_key() == Some(author) {
+        // A write of this device's own the copy took in or landed is one this device made before
+        // it lost what it kept, an empty disk after a move: its apps never had it in this life,
+        // and take it in as anyone's. One the serving device only sends back, which the copy
+        // holds, its apps wrote and show already.
+        if (taken || landed) && self.member_device_key() == Some(author) {
             self.hand_on_any(&hosted, author, message, history);
         }
         // Kept before the copy is let go, so the copy taking in what it kept once its keys

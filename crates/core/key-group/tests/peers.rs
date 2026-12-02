@@ -163,8 +163,8 @@ fn genesis_closes_off_plaintext_for_everyone() {
     let workspace = WorkspaceId::new();
     let mut alice = Device::creating(1, workspace);
     let mut bob = Device::waiting(2, workspace);
-    assert!(alice.peer.seal_check().encryption_required);
-    assert!(!bob.peer.seal_check().encryption_required);
+    assert!(alice.peer.knows_group());
+    assert!(!bob.peer.knows_group());
     let everyone = allowed(&[&alice, &bob]);
     let genesis = alice.take();
     assert_eq!(genesis.len(), 1);
@@ -172,7 +172,7 @@ fn genesis_closes_off_plaintext_for_everyone() {
         bob.receive(&genesis[0], &everyone).unwrap(),
         PeerEvent::Genesis
     );
-    assert!(bob.peer.seal_check().encryption_required);
+    assert!(bob.peer.knows_group());
     assert_eq!(
         bob.receive(&genesis[0], &everyone).unwrap(),
         PeerEvent::Duplicate
@@ -855,7 +855,7 @@ fn state_survives_a_restart_and_an_export() {
     let exported = device.peer.export_sealed(&vault()).unwrap();
     let restored =
         GroupPeer::restore(workspace, Box::new(key.clone()), &exported, &vault()).unwrap();
-    assert_eq!(restored.seal_check(), device.peer.seal_check());
+    assert_eq!(restored.knows_group(), device.peer.knows_group());
     // Another device's state, as a machine copied from this one holds: the
     // caller tells it apart, drops it and joins as itself.
     assert!(matches!(

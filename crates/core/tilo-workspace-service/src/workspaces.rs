@@ -3970,7 +3970,7 @@ impl Workspaces {
     /// keeps: it came over the workspace's link, or is replayed from the
     /// store ([`Self::absorb_carried`]).
     async fn absorb(&self, workspace: &str, author: [u8; 32], body: &[u8]) -> Result<(), String> {
-        self.absorb_carried(workspace, author, body, Carried::Kept)
+        self.absorb_carried(workspace, author, body, Carried::Kept, false)
             .await
     }
 
@@ -4073,12 +4073,16 @@ impl Workspaces {
             .await
     }
 
+    /// Take in the write `body` of `author`, which reached the host as `carried` says. `landed`
+    /// says the workspace's link admitted it into the workspace's copy just now, before this: the
+    /// copy changed by it, though taking it in here changes nothing more.
     async fn absorb_carried(
         &self,
         workspace: &str,
         author: [u8; 32],
         body: &[u8],
         carried: Carried,
+        landed: bool,
     ) -> Result<(), String> {
         let host = &self.inner.host;
         let Some(message) = self
@@ -4117,8 +4121,7 @@ impl Workspaces {
                     message,
                     (app_id, document_id),
                     // Compact the record's sealed histories, and raise its notice.
-                    true,
-                    true,
+                    (true, true, landed),
                     &mut staged,
                 )
                 .await;
@@ -4276,8 +4279,8 @@ impl Workspaces {
     /// Take `message`, `author`'s write to the record `(app, record)` the
     /// host keeps, into its copy, compact the workspace's sealed histories
     /// before one is full (past its bound the copy would stop following
-    /// the record), tell whoever follows the workspace's documents, and file its
-    /// verdict on a write admission refused. `notice` raises the record's notice to whoever
+    /// the record), tell whoever follows the workspace's documents when it changed the copy, here
+    /// or as the link `landed` it, and file its verdict on a write admission refused. `notice` raises the record's notice to whoever
     /// follows the workspace's writes here; a write kept with the rest of its action raises it
     /// once the action's every document is kept ([`Self::wrote_together`]). Answers the
     /// refusal, for the writer this host itself is.
@@ -4287,8 +4290,7 @@ impl Workspaces {
         author: [u8; 32],
         message: neighbour_wire::NeighbourMsg,
         (app, record): (String, String),
-        compact: bool,
-        notice: bool,
+        (compact, notice, landed): (bool, bool, bool),
         staged: &mut Vec<crate::workspace_documents::Carrying>,
     ) -> Option<tilo_peer_state::AdmissionError> {
         // A sealed compaction this copy is behind in is taken as the record's base rather than
@@ -4341,8 +4343,12 @@ impl Workspaces {
         }
         #[cfg(not(feature = "device-keys"))]
         let _ = compact;
-        self.tell_followers(workspace, author, &message, false)
-            .await;
+        // Only a write that changed the copy, here or as the link landed it, is the apps': a
+        // repeat of one it holds, or one it refused, would have them read again what they show.
+        if followed.changed || landed {
+            self.tell_followers(workspace, author, &message, false)
+                .await;
+        }
         if notice {
             self.wrote_frame(workspace.workspace(), &message);
         }

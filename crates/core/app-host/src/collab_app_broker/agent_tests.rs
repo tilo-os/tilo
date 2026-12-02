@@ -309,7 +309,6 @@ impl Fixture {
         };
         let (state, rx) = AppBrokerState::new_configured(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::with_commits(native.clone()),
             Some(native.clone()),
             None,

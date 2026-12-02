@@ -537,8 +537,8 @@ impl HistoryLog {
                 // The scrubber re-derives state via `materialize_at` /
                 // `heads_for_entry` rather than cracking open a payload.
                 diff_payload: None,
-                // Projected from the broker's redaction log, keyed by
-                // artifact and not reachable from a bare document.
+                // No device applies redactions today, so no entry is shown
+                // as redacted.
                 redaction: None,
                 context,
                 target,

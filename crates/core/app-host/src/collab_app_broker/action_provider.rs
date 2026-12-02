@@ -4258,9 +4258,9 @@ mod launch_content_tests;
 
 #[cfg(test)]
 mod foreign_caller_tests {
-    use super::super::{AppBrokerState, BrokerChannels, FanoutState, PeerPublisher};
+    use super::super::{AppBrokerState, FanoutState, PeerPublisher};
     use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use tilo_action_policy::roles;
     use tilo_actions::remote::Caller;
 
@@ -4279,7 +4279,6 @@ mod foreign_caller_tests {
             let workspace_id = tree.workspaces[0].id().to_string();
             let (state, _bridge_rx) = AppBrokerState::new(
                 &Arc::new(FanoutState::new()),
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 PeerPublisher::disabled(),
                 Some(tree.shared()),
                 None,
@@ -4306,7 +4305,6 @@ mod foreign_caller_tests {
             tree.workspaces.push(workspace);
             let (state, _bridge_rx) = AppBrokerState::new(
                 &Arc::new(FanoutState::new()),
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 PeerPublisher::disabled(),
                 Some(tree.shared()),
                 None,

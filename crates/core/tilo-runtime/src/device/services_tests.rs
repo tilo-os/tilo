@@ -560,9 +560,7 @@ fn sdk_apps_join_the_daemon_and_publish_to_mcp() {
         .unwrap()
         .unwrap();
     assert_eq!(session.actor(), identity.person_id());
-    // Durable collaboration history and the invocation journal live in the
-    // profile.
-    assert!(root.join(COLLABORATION_HISTORY).is_dir());
+    // The invocation journal lives in the profile.
     assert!(root.join(INVOCATION_JOURNAL).exists());
     assert!(
         Daemon::start_reporting(&root, &mut |_| {}).is_err(),

@@ -288,7 +288,6 @@ async fn a_native_context_subscriber_is_told_where_the_members_are() {
     let fanout = Arc::new(FanoutState::new());
     let (state, _bridge_rx) = AppBrokerState::new_configured(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(tree.authority()),
         None,
@@ -388,7 +387,6 @@ async fn a_native_context_refuses_a_noncanonical_agent_identity() {
     let fanout = Arc::new(FanoutState::new());
     let (state, _bridge_rx) = AppBrokerState::new_configured(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(tree.shared().authority()),
         None,
@@ -408,13 +406,7 @@ async fn a_native_context_refuses_a_noncanonical_agent_identity() {
 #[test]
 fn record_scoped_document_fanout_reaches_only_its_targeted_subscriber() {
     let fanout = Arc::new(FanoutState::new());
-    let (state, _bridge_rx) = AppBrokerState::new(
-        &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
-        PeerPublisher::disabled(),
-        None,
-        None,
-    );
+    let (state, _bridge_rx) = AppBrokerState::new(&fanout, PeerPublisher::disabled(), None, None);
     fanout.attach_app_broker(Arc::clone(&state));
 
     let target = CrdtRoute::record("so.tilo.notes", "workspace-1", "note-a");
@@ -560,13 +552,8 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
     tree.workspaces.push(workspace);
     let membership = tree.shared();
     let fanout = Arc::new(FanoutState::new());
-    let (state, _bridge_rx) = AppBrokerState::new(
-        &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
-        PeerPublisher::disabled(),
-        Some(membership),
-        None,
-    );
+    let (state, _bridge_rx) =
+        AppBrokerState::new(&fanout, PeerPublisher::disabled(), Some(membership), None);
     state.publishers.surfaces.lock().expect("surfaces").insert(
         7,
         PublishedSurface {
@@ -933,7 +920,6 @@ tilo_test_env::scenario! {
         let fanout = Arc::new(FanoutState::new());
         let (state, _bridge_rx) = AppBrokerState::new(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             None,
             None,

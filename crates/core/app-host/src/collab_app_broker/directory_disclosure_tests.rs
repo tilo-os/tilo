@@ -330,7 +330,6 @@ impl Fixture {
             .to_vec();
         let (state, rx) = AppBrokerState::new(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(tree.shared()),
             Some(Arc::new(devices)),

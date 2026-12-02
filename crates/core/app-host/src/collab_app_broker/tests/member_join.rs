@@ -32,7 +32,6 @@ impl MemberJoinFixture {
         let fanout = Arc::new(FanoutState::new());
         let (state, bridge_rx) = AppBrokerState::new(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(tree.shared()),
             Some(Arc::new(vec![device.verifying_key().to_bytes()])),

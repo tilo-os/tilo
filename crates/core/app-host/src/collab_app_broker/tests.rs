@@ -705,7 +705,6 @@ fn local_directory_fixture_with_authority_on(
     let route = CrdtRoute::record("so.tilo.atlas", cluster_id.clone(), "atlas");
     let (state, bridge_rx) = AppBrokerState::new_configured(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(membership.clone()),
         trusted_devices,
@@ -1043,7 +1042,6 @@ fn listing_state(owner: &str) -> ListingFixture {
     let fanout = Arc::new(FanoutState::new());
     let (state, _bridge_rx) = AppBrokerState::new_configured(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(Arc::new(ListingAuthority {
             tree: tree.clone(),

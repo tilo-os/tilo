@@ -12,8 +12,7 @@
 //! [`encryption`] is the service above one group: every group this device takes part in, moved to
 //! the workspace's access policy by whichever key holder gets there first, the state it keeps
 //! sealed, and the keys it hands an app, a call or another host. [`pump`] is the pass that settles
-//! those groups over a host's transport, and [`seal_checks`] the broker-side check that a sealed
-//! record was written by a member at the epoch it names.
+//! those groups over a host's transport.
 //!
 //! ## Supported operations
 //!
@@ -81,8 +80,6 @@ pub mod persistence;
 pub mod pump;
 pub mod released_text;
 pub mod schedule;
-pub mod seal_check;
-pub mod seal_checks;
 pub mod signer;
 pub mod welcome;
 
@@ -118,8 +115,6 @@ pub use persistence::VaultKey;
 pub use pump::*;
 pub use released_text::{MAX_RELEASED_TEXT, ReleasedFor, open_released_text, seal_released_text};
 pub use schedule::*;
-pub use seal_check::SealCheck;
-pub use seal_checks::*;
 pub use signer::{DeviceSigner, SignFuture};
 // Re-exported so callers can take/return KeyPackage values without
 // pulling openmls into their own Cargo.toml — a version-pinning

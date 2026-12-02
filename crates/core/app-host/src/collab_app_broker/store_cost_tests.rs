@@ -49,7 +49,6 @@ async fn a_store_command_round_trip_to_the_workspace_store_is_a_local_trip() {
             // The device's one store, as the daemon hands it to the app connections: the workspaces'
             // own, not a fixture that answers without a store at all.
             let fanout = Arc::new(FanoutState::new());
-            let channels = Arc::new(Mutex::new(BrokerChannels::default()));
             // Receipts commit through the device's workspace service, as a session's do.
             let receipts = crate::test_support::ServiceReceipts::of(workspaces.clone());
             let publisher = PeerPublisher::with_commits(Arc::new(receipts));
@@ -59,7 +58,6 @@ async fn a_store_command_round_trip_to_the_workspace_store_is_a_local_trip() {
             };
             let (state, bridge_rx) = AppBrokerState::new_configured(
                 &fanout,
-                channels,
                 publisher,
                 Some(Arc::new(workspaces.clone())),
                 None,

@@ -10,8 +10,6 @@
 
 pub mod access;
 pub mod actor;
-pub mod collab_core;
-pub mod collab_history;
 pub mod delivery;
 pub mod published;
 pub mod route;

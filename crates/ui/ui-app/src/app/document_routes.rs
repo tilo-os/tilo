@@ -482,10 +482,12 @@ impl App {
             .iter()
             .filter_map(|record| crate::resource::DocumentId::parse(record))
             .collect();
+        let mut new = false;
         for store in &self.live_resource_stores() {
-            store.announce(records.iter().cloned());
+            new |= store.announce(records.iter().cloned());
         }
-        self.needs_sync = true;
+        // Records every store knew already change nothing to sync.
+        self.needs_sync |= new;
     }
 
     /// The workspace's hosts have nothing of the on-demand record on `route`, or

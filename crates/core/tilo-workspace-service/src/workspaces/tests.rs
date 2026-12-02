@@ -959,7 +959,13 @@ async fn a_member_asks_for_a_channel_through(
     })
     .unwrap();
     workspaces
-        .absorb_carried(&created.workspace, member.device_public_key, &body, carried)
+        .absorb_carried(
+            &created.workspace,
+            member.device_public_key,
+            &body,
+            carried,
+            false,
+        )
         .await
         .unwrap();
     AskedForKeys {
@@ -1074,6 +1080,7 @@ async fn another_persons_server_keeps_the_ciphertext_and_is_refused_a_channels_k
             site_cert.device_public_key,
             &body,
             super::Carried::Unkept,
+            false,
         )
         .await
         .unwrap();

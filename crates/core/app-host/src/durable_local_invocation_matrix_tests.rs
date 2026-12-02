@@ -159,7 +159,8 @@ mod durable_local_matrix {
             .create("Durable actual RPC")
             .await
             .expect("the serving device makes the workspace");
-        let invitation = invitation_into(serving, serving_cert, &created.workspace, member_cert).await;
+        let invitation =
+            invitation_into(serving, serving_cert, &created.workspace, member_cert).await;
         member
             .join_member(&invitation)
             .await
@@ -388,7 +389,6 @@ mod durable_local_matrix {
             };
             let (state, bridge_rx) = AppBrokerState::new_configured(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 membership,
                 None,

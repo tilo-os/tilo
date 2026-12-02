@@ -1,10 +1,6 @@
 //! Production collaboration routing, application broker facade and lifetime.
 use crate::collab_app_broker::AppBrokerState;
-pub use crate::collab_core::{
-    AuditEntry, BrokerChannels, RedactionRecord, apply_redaction_from_envelope,
-};
 pub use crate::route::CrdtRoute;
-use collab_types::{ArtifactId, InboundState};
 use runtime_collab::event::CollabEvent;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1019,7 +1015,6 @@ pub struct BrokerHandle {
     app_identity: Option<usize>,
     app_quit: Arc<AtomicBool>,
     pub fanout: Arc<FanoutState>,
-    channels: Arc<Mutex<BrokerChannels>>,
 }
 impl BrokerHandle {
     /// Connects one local host worker for `route` under `certificate`.
@@ -1063,12 +1058,6 @@ impl BrokerHandle {
         &self.app_socket_path
     }
 
-    /// Shared handle to the per-artifact state and the audit log. Tests use
-    /// this to install an [`InboundState`] before sending signed envelopes.
-    pub fn channels(&self) -> Arc<Mutex<BrokerChannels>> {
-        Arc::clone(&self.channels)
-    }
-
     /// Check one live published route without cloning unrelated descriptors.
     pub fn has_live_published_action(
         &self,
@@ -1081,13 +1070,6 @@ impl BrokerHandle {
         self.fanout.app_broker().is_some_and(|state| {
             state.has_live_published_action(app_id, cluster_id, document_id, resource, action)
         })
-    }
-
-    /// Install a populated [`InboundState`] for one artifact.
-    pub fn register_inbound_state(&self, artifact: ArtifactId, state: InboundState) {
-        if let Ok(mut ch) = self.channels.lock() {
-            ch.register_inbound_state(artifact, state);
-        }
     }
 }
 impl Drop for BrokerHandle {
@@ -1116,11 +1098,10 @@ pub fn spawn_with_services(
     publisher: Arc<crate::collab_outbound::PeerPublisher>,
     config: Option<&crate::NativePeerBrokerConfig>,
     services: crate::services::ProcessServices,
-    channels: Arc<Mutex<BrokerChannels>>,
     fanout: Arc<FanoutState>,
 ) -> std::io::Result<BrokerHandle> {
     spawn_inner(
-        socket, membership, publisher, config, services, None, channels, fanout,
+        socket, membership, publisher, config, services, None, fanout,
     )
 }
 
@@ -1135,7 +1116,6 @@ pub fn spawn_with_test_services(
     config: Option<&crate::NativePeerBrokerConfig>,
     services: crate::services::ProcessServices,
     trusted_devices: Option<Arc<Vec<[u8; 32]>>>,
-    channels: Arc<Mutex<BrokerChannels>>,
     fanout: Arc<FanoutState>,
 ) -> std::io::Result<BrokerHandle> {
     spawn_inner(
@@ -1145,7 +1125,6 @@ pub fn spawn_with_test_services(
         config,
         services,
         trusted_devices,
-        channels,
         fanout,
     )
 }
@@ -1157,7 +1136,6 @@ fn spawn_inner(
     config: Option<&crate::NativePeerBrokerConfig>,
     services: crate::services::ProcessServices,
     trusted_devices: Option<Arc<Vec<[u8; 32]>>>,
-    channels: Arc<Mutex<BrokerChannels>>,
     fanout: Arc<FanoutState>,
 ) -> std::io::Result<BrokerHandle> {
     let quit = Arc::new(AtomicBool::new(false));
@@ -1165,7 +1143,6 @@ fn spawn_inner(
         &socket,
         &fanout,
         crate::collab_app_broker::BrokerWiring {
-            broker_channels: channels.clone(),
             publisher,
             membership,
             trusted_devices,
@@ -1182,7 +1159,6 @@ fn spawn_inner(
         app_identity,
         app_quit: quit,
         fanout,
-        channels,
     })
 }
 
@@ -1219,7 +1195,6 @@ pub fn spawn_native_peer_with_services(
         publisher,
         Some(&config),
         services,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         Arc::new(FanoutState::new()),
     )
 }

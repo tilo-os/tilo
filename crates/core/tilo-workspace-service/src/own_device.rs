@@ -118,8 +118,7 @@ pub fn vault_key(key: &ed25519_dalek::SigningKey) -> key_group::VaultKey {
 }
 
 /// Open `device`'s workspace service and the key service beside it in the device's directory
-/// `dir`, on `endpoint`, its group state sealed with `vault` ([`vault_key`]) and what the groups'
-/// members seal checked against `seal_checks`. Every device keeps them in this one layout, a
+/// `dir`, on `endpoint`, its group state sealed with `vault` ([`vault_key`]). Every device keeps them in this one layout, a
 /// server among them; `configure` is as [`open`] takes it.
 ///
 /// # Errors
@@ -129,7 +128,6 @@ pub async fn open_in(
     device: Device<'_>,
     vault: key_group::VaultKey,
     endpoint: iroh::Endpoint,
-    seal_checks: Arc<dyn key_group::SealCheckRegistry>,
     configure: impl FnOnce(ServiceConfig) -> ServiceConfig,
 ) -> Result<Opened, ServiceError> {
     let keys = KeyService::open(
@@ -137,7 +135,6 @@ pub async fn open_in(
         &dir.join(GROUPS),
         vault,
         Arc::clone(device.signer),
-        seal_checks,
     )?;
     let service = open(
         dir.join(SERVICE),

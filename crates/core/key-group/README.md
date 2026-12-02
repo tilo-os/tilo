@@ -268,10 +268,10 @@ plaintext path.
   device of the node's person with its own key and certificate, which enters
   every workspace of the person's workspace list the node hosts, as the list
   brings it.
-- **Brokers and relays** hold checks, never keys. Every ingress path checks
-  the workspace's seal check (`SealCheck`): plaintext is closed off, and
-  ciphertext must name that workspace. Relays store and
-  forward ciphertext and MLS control material without decoding either.
+- **Brokers and relays** hold no keys. The workspace's admission refuses
+  plaintext once a record is sealed, and ciphertext must name that
+  workspace's group. Relays store and forward ciphertext and MLS control
+  material without decoding either.
 
 ### Service members
 

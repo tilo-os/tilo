@@ -949,7 +949,7 @@ impl KeyGroup {
     /// (`MissingMemberError`); ciphertext from an unreachable epoch (too old
     /// or too far in the future); tampered ciphertext (AEAD tag check
     /// fails); wrong group (key schedule rejection). In every case the
-    /// message is dropped and the broker's audit log records the reason.
+    /// message is dropped and the error says why.
     ///
     /// # Errors
     ///

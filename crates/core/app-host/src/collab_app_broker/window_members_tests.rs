@@ -33,7 +33,6 @@ async fn window_members_read_through_the_app_channel() {
             // daemon gives it: the window's connection is attested as the member's own device.
             let cert = member.workspaces().device_cert().clone();
             let fanout = Arc::new(FanoutState::new());
-            let channels = Arc::new(Mutex::new(BrokerChannels::default()));
             let services = crate::services::ProcessServices {
                 resources: Some(Arc::new(member.workspaces().clone())),
                 workspace_memberships: Some(
@@ -47,7 +46,6 @@ async fn window_members_read_through_the_app_channel() {
             };
             let (state, bridge_rx) = AppBrokerState::new_configured(
                 &fanout,
-                channels,
                 PeerPublisher::disabled(),
                 Some(Arc::new(member.workspaces().clone())),
                 None,

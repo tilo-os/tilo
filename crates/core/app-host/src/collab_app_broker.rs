@@ -174,7 +174,7 @@ use tilo_action_types::ActionKind;
 #[cfg(test)]
 use tilo_desktop_model::Layout;
 
-use crate::collab_broker::{BrokerChannels, CrdtRoute, FanoutState};
+use crate::collab_broker::{CrdtRoute, FanoutState};
 use crate::collab_outbound::PeerPublisher;
 use crate::services::{ProcessServices, WorkspaceAuthorityHandle as WorkspaceTreeHandle};
 use collab_types::Role as CapRole;
@@ -432,8 +432,6 @@ pub struct AppBrokerState {
     /// This broker while it runs: the registration an app's calls reach it through holds this,
     /// never the broker.
     itself: Weak<AppBrokerState>,
-    /// Durable validation, audit, redaction, and scrollback state.
-    broker_channels: Arc<Mutex<BrokerChannels>>,
     /// A publisher with no network behind it ([`PeerPublisher::disabled`]) is legitimate
     /// (unit tests, a shell started without peer sync).
     publisher: Arc<PeerPublisher>,
@@ -911,7 +909,6 @@ impl InvocationFeedEnd {
 pub fn spawn(
     socket_path: PathBuf,
     fanout: &Arc<FanoutState>,
-    broker_channels: Arc<Mutex<BrokerChannels>>,
     publisher: Arc<PeerPublisher>,
     membership: Option<WorkspaceTreeHandle>,
     services: ProcessServices,
@@ -921,7 +918,6 @@ pub fn spawn(
         &socket_path,
         fanout,
         BrokerWiring {
-            broker_channels,
             publisher,
             membership,
             trusted_devices: None,

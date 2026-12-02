@@ -5,10 +5,10 @@
 //! allow the redaction action can mint one, declaring "this
 //! earlier op is now compliance-required to be removed; peers, please honour it."
 //!
-//! Redaction is **cooperative**, not adversarial: an honest peer redacts
-//! in-memory state, rewrites its op-log copy to a fixed marker, and
-//! records the request in its audit log; a rogue peer who refuses cannot
-//! be forced.
+//! Redaction is **cooperative**, not adversarial: a rogue peer who refuses
+//! cannot be forced. No device applies redactions today: admission checks a
+//! redaction's payload and its author's grant, and nothing rewrites what it
+//! targets.
 //!
 //! [`OpId`] is a stable 16-byte identifier derived from a `SignedOp`'s
 //! (author, seq, canonical-bytes-prefix), so peers can address an op with

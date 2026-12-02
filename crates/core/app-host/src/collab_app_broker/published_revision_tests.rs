@@ -5,14 +5,14 @@
 //! and its answer is the row the call is admitted from.
 
 use crate::collab_app_broker::{
-    ActionDescriptor, AppBrokerState, BrokerChannels, FanoutState, InvocationEnvelope,
+    ActionDescriptor, AppBrokerState, FanoutState, InvocationEnvelope,
     LocalActionDirectoryRegistry, PeerPublisher, PublishedSurface, RegisteredActionDirectory,
     directory_pagination, wire,
 };
 use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tilo_actions::remote::{
     ActionCallError, Caller, CataloguePage, CatalogueQuery, InvocationReceipt, InvokeArgument,
     InvokeRequest, Pending, PendingPoll,
@@ -146,7 +146,6 @@ fn broker(
     let tree = tree.shared();
     let (state, bridge) = AppBrokerState::new_configured(
         &Arc::new(FanoutState::new()),
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(tree.authority()),
         None,

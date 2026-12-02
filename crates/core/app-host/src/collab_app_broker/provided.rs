@@ -1165,8 +1165,8 @@ fn host_step_failure(
 #[cfg(test)]
 pub(crate) mod signed_test_support {
     use super::super::{
-        AppBrokerState, BrokerChannels, DurableInvocation, FanoutState, InvocationKey,
-        PeerPublisher, person_id_for_root, published_invocation::InvocationCaller,
+        AppBrokerState, DurableInvocation, FanoutState, InvocationKey, PeerPublisher,
+        person_id_for_root, published_invocation::InvocationCaller,
     };
     use crate::collab_app_broker::tests::presentation;
     use crate::services::ProcessServices;
@@ -1334,7 +1334,6 @@ pub(crate) mod signed_test_support {
             let fanout = Arc::new(FanoutState::new());
             let (state, _) = AppBrokerState::new_configured(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 publisher,
                 // A fresh fixture's host has opened nothing: its tree is handed as it is, never
                 // through the authority that serves (and so opens) a fixture's workspaces.

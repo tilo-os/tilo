@@ -379,7 +379,6 @@ async fn a_router_built_before_any_workspace_refuses_until_its_host_is_installed
         },
         key_group::VaultKey::new([3; 32]),
         endpoint.clone(),
-        std::sync::Arc::new(key_group::NoSealChecks),
         |config| config,
     )
     .await

@@ -260,7 +260,7 @@ tilo_test_env::scenario! {
         let mut f = fixture();
         let redact = build_op(&f, OpKind::Redaction, t(10), 1);
         let target = collab_types::OpId::from_op(&redact);
-        f.state.record_validated_op(redact);
+        f.state.op_log.push_back(redact);
         let recursive = RedactRequest {
             artifact: f.artifact,
             target_op_id: target,

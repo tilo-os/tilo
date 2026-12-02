@@ -91,7 +91,6 @@ pub fn certified_person_fixture_for_seeds(
     let fanout = Arc::new(FanoutState::new());
     let (state, _) = AppBrokerState::new(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(tree.shared()),
         None,

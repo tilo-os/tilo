@@ -9,11 +9,10 @@ pub(super) struct BrokerThreadShutdown {
     fanout: Arc<FanoutState>,
 }
 
-/// Every host-owned handle the broker state is built from: durable channel
-/// state, the peer publisher, workspace membership, the trusted device keys,
-/// host services and the native peer configuration.
+/// Every host-owned handle the broker state is built from: the peer
+/// publisher, workspace membership, the trusted device keys, host services and
+/// the native peer configuration.
 pub(crate) struct BrokerWiring<'a> {
-    pub(crate) broker_channels: Arc<Mutex<BrokerChannels>>,
     pub(crate) publisher: Arc<PeerPublisher>,
     pub(crate) membership: Option<WorkspaceTreeHandle>,
     pub(crate) trusted_devices: Option<Arc<Vec<[u8; 32]>>>,
@@ -46,7 +45,6 @@ pub(crate) fn spawn_configured(
     quit: Arc<AtomicBool>,
 ) -> std::io::Result<JoinHandle<()>> {
     let BrokerWiring {
-        broker_channels,
         publisher,
         membership,
         trusted_devices,
@@ -56,7 +54,6 @@ pub(crate) fn spawn_configured(
     } = wiring;
     let (state, bridge_rx) = AppBrokerState::new_configured(
         fanout,
-        broker_channels,
         publisher,
         membership,
         trusted_devices,
@@ -891,15 +888,9 @@ impl AppBrokerState {
             self.settle_failed(id, &pending, update, completion);
         }
     }
-    /// So tests can register inbound state before pushing signed
-    /// envelopes through the wire.
-    pub fn broker_channels(&self) -> Arc<Mutex<BrokerChannels>> {
-        Arc::clone(&self.broker_channels)
-    }
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn new(
         fanout: &Arc<FanoutState>,
-        broker_channels: Arc<Mutex<BrokerChannels>>,
         publisher: Arc<PeerPublisher>,
         membership: Option<crate::test_support::WorkspaceTreeHandle>,
         trusted_devices: Option<Arc<Vec<[u8; 32]>>>,
@@ -913,7 +904,6 @@ impl AppBrokerState {
             .unwrap_or_default();
         Self::new_configured(
             fanout,
-            broker_channels,
             publisher,
             membership.map(|tree| tree.authority()),
             trusted_devices,
@@ -937,7 +927,6 @@ impl AppBrokerState {
     )]
     pub(super) fn new_configured(
         fanout: &Arc<FanoutState>,
-        broker_channels: Arc<Mutex<BrokerChannels>>,
         publisher: Arc<PeerPublisher>,
         membership: Option<WorkspaceTreeHandle>,
         trusted_devices: Option<Arc<Vec<[u8; 32]>>>,
@@ -964,7 +953,6 @@ impl AppBrokerState {
                 stopped: AtomicBool::new(false),
                 fanout: Arc::downgrade(fanout),
                 itself: state.clone(),
-                broker_channels,
                 publisher,
                 durable_owner_required: config.is_some(),
                 owner_commit_failure: Mutex::new(None),
@@ -1058,13 +1046,7 @@ impl AppBrokerState {
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_broker_with_idle_directory_queue() -> crate::collab_broker::AppActionBroker {
         let fanout = Arc::new(FanoutState::new());
-        let (state, _bridge_rx) = Self::new(
-            &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
-            PeerPublisher::disabled(),
-            None,
-            None,
-        );
+        let (state, _bridge_rx) = Self::new(&fanout, PeerPublisher::disabled(), None, None);
         crate::collab_broker::AppActionBroker::from_state_for_test(state)
     }
     /// A broker over a host's own workspace authority and services, with no
@@ -1114,7 +1096,6 @@ impl AppBrokerState {
     ) {
         Self::new_configured(
             &Arc::new(FanoutState::new()),
-            Arc::new(Mutex::new(BrokerChannels::default())),
             publisher,
             membership,
             None,

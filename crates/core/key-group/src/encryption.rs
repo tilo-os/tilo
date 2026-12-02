@@ -19,7 +19,6 @@ use collab_types::{
 use neighbour_wire::{KeyScope, NeighbourMsg};
 
 use crate::schedule::{PolicySchedule, RECHECK_INTERVAL};
-use crate::seal_checks::SealCheckRegistry;
 use collab_types::WorkspaceId;
 
 /// How often groups re-check the access policy when their directory
@@ -754,7 +753,6 @@ pub struct WorkspaceKeys {
     /// This device's own group state; `None` when no secret store opened.
     store: Option<KeysConfig>,
     directory: reader_groups::Directory,
-    seal_checks: Arc<dyn SealCheckRegistry>,
     peers: HashMap<WorkspaceId, PeerEntry>,
     /// When the groups last re-checked the access policy, and what the next
     /// re-check waits for.
@@ -778,14 +776,6 @@ pub struct WorkspaceKeys {
     /// are what a message waiting in [`Self::waiting_scopes`] waits for, so those are judged again
     /// in the pass this keeps.
     settled: BTreeSet<WorkspaceId>,
-    /// The check this service last registered with the broker for each
-    /// group. Every access re-asserts its group's check, and a group's
-    /// keys are read for every live frame sealed or opened; taking the
-    /// broker's lock for each made every such read wait for as long as a
-    /// broker thread held it to append and sync durable history, which froze
-    /// the desktop while its frame loop was the reader. Only a changed check
-    /// takes the lock.
-    registered: HashMap<WorkspaceId, crate::SealCheck>,
     /// Groups whose frames arrived while this device took no part in
     /// them: they have a group, so this device never creates one.
     groups_seen: std::collections::HashSet<WorkspaceId>,
@@ -838,7 +828,6 @@ impl WorkspaceKeys {
         self.peers.remove(&workspace);
         self.changed.remove(&workspace);
         self.unopened.remove(&workspace);
-        self.registered.remove(&workspace);
         self.groups_seen.remove(&workspace);
         self.joining.remove(&workspace);
         self.unnamed.remove(&workspace);
@@ -851,38 +840,25 @@ impl WorkspaceKeys {
             .map_or(Ok(()), |store| store.state.forget(workspace))
     }
 
-    /// Open every group state the host keeps and register each group's
-    /// check with the broker, so the plaintext check holds from the first op after
-    /// a restart.
-    pub fn open(
-        config: KeysConfig,
-        directory: Box<dyn KeyDirectory>,
-        seal_checks: Arc<dyn SealCheckRegistry>,
-    ) -> std::io::Result<Self> {
+    /// Open every group state the host keeps, so each group's keys and its
+    /// sealed state hold from the first op after a restart.
+    pub fn open(config: KeysConfig, directory: Box<dyn KeyDirectory>) -> std::io::Result<Self> {
         config.state.prepare().map_err(std::io::Error::other)?;
-        let mut service = Self::with_store(Some(config), directory, seal_checks);
+        let mut service = Self::with_store(Some(config), directory);
         service.take_in_kept();
         Ok(service)
     }
 
     /// The service of a device whose secret store did not open: it answers
     /// every workspace [`KeyAccess::NoSecretStore`].
-    pub fn without_store(
-        directory: Box<dyn KeyDirectory>,
-        seal_checks: Arc<dyn SealCheckRegistry>,
-    ) -> Self {
-        Self::with_store(None, directory, seal_checks)
+    pub fn without_store(directory: Box<dyn KeyDirectory>) -> Self {
+        Self::with_store(None, directory)
     }
 
-    fn with_store(
-        store: Option<KeysConfig>,
-        directory: Box<dyn KeyDirectory>,
-        seal_checks: Arc<dyn SealCheckRegistry>,
-    ) -> Self {
+    fn with_store(store: Option<KeysConfig>, directory: Box<dyn KeyDirectory>) -> Self {
         Self {
             store,
             directory: reader_groups::Directory::new(directory),
-            seal_checks,
             peers: HashMap::new(),
             reconcile: PolicySchedule::default(),
             delivery: 0,
@@ -893,7 +869,6 @@ impl WorkspaceKeys {
             unopened: HashMap::new(),
             waiting_scopes: Vec::new(),
             settled: BTreeSet::new(),
-            registered: HashMap::new(),
             groups_seen: std::collections::HashSet::new(),
             joining: BTreeSet::new(),
             unnamed: HashMap::new(),
@@ -1475,8 +1450,6 @@ impl WorkspaceKeys {
                 return;
             }
         }
-        let seal_check = entry.peer.seal_check();
-        self.register_seal_check(workspace, seal_check);
         self.bump(workspace);
         self.queued = true;
     }
@@ -1975,8 +1948,6 @@ impl WorkspaceKeys {
                 "key Welcome waits for the policy here to name the group's members");
         }
         let changed = entry.hold_welcome(&event, kept, allowed, epoch, store, now) || changed;
-        let seal_check = entry.peer.seal_check();
-        self.register_seal_check(workspace, seal_check);
         if changed {
             self.bump(workspace);
         }
@@ -2525,7 +2496,6 @@ impl WorkspaceKeys {
     }
 
     fn insert_peer(&mut self, workspace: WorkspaceId, peer: GroupPeer, now: Instant) {
-        let seal_check = peer.seal_check();
         self.peers.insert(
             workspace,
             PeerEntry {
@@ -2544,7 +2514,6 @@ impl WorkspaceKeys {
                 welcome: None,
             },
         );
-        self.register_seal_check(workspace, seal_check);
         // A reader set's group this device now holds state of is kept beside that state, so a
         // restart settles it before anything asks for its keys again.
         if let Some(set) = self.directory.reader_set(workspace)
@@ -2552,14 +2521,6 @@ impl WorkspaceKeys {
         {
             self.keep_reader_groups();
         }
-    }
-
-    fn register_seal_check(&mut self, workspace: WorkspaceId, seal_check: crate::SealCheck) {
-        if !seal_check.encryption_required || self.registered.get(&workspace) == Some(&seal_check) {
-            return;
-        }
-        self.seal_checks.register_seal_check(workspace, seal_check);
-        self.registered.insert(workspace, seal_check);
     }
 
     /// Record that `workspace`'s keys or access changed, and announce it.

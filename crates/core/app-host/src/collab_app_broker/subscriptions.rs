@@ -1,31 +1,46 @@
 //! What a local subscriber of a channel is sent besides live traffic.
-use super::{BrokerChannels, ChannelSubscribers, ContextUpdate, CrdtRoute};
-use std::sync::Mutex;
+use super::{ChannelSubscribers, ContextUpdate, CrdtRoute};
 use tokio::sync::mpsc;
 
-/// Tell a new context subscriber of `channel_id` the records of its app's
-/// trees this device holds in its workspace ([`BrokerChannels::tree_records_held`]).
-/// The workspace replays its records to a device once, when it joins, before any
-/// window of an app may run; a window opened later, or after a restart,
-/// would otherwise never hold them (a chat's messages from before this
-/// device joined). Opening a record still asks its channel's members
-/// for the keys, as for any record.
-pub(super) fn held_tree_records(
-    channels: &Mutex<BrokerChannels>,
-    channel_id: &str,
-    tx: &mpsc::UnboundedSender<ContextUpdate>,
-) {
-    let route = CrdtRoute::from_channel_key(channel_id);
-    let held = channels
-        .lock()
-        .map(|mut channels| channels.tree_records_held(&route))
-        .unwrap_or_default();
-    if !held.is_empty() {
-        let _ = tx.send(ContextUpdate::ResourcesArrived(held));
-    }
-}
-
 impl super::AppBrokerState {
+    /// Tell a new context subscriber of `channel_id` the records of its app's trees
+    /// ([`collab_types::document::DocumentId::tree`]: a chain's parts, a container's children)
+    /// the workspace holds here ([`crate::services::WorkspaceAuthority::app_records`]). The
+    /// workspace replays its records to a device once, when it joins, before any window of an app
+    /// may run; a window opened later, or after a restart, would otherwise never hold them (a
+    /// chat's messages from before this device joined). Opening a record still asks its
+    /// channel's members for the keys, as for any record. Nothing for a route that is not an
+    /// app's in a workspace.
+    pub(super) fn tell_tree_records(
+        &self,
+        channel_id: &str,
+        tx: &mpsc::UnboundedSender<ContextUpdate>,
+    ) {
+        let route = CrdtRoute::from_channel_key(channel_id);
+        if route.app_id.is_empty()
+            || !route.document_id.is_empty()
+            || !CrdtRoute::is_addressable(&route.cluster_id)
+        {
+            return;
+        }
+        let Some(membership) = self.membership.as_ref() else {
+            return;
+        };
+        let mut kept: Vec<String> = membership
+            .app_records(&route.cluster_id, &route.app_id)
+            .into_iter()
+            .filter(|record| {
+                collab_types::document::DocumentId::parse(record)
+                    .and_then(|id| id.tree())
+                    .is_some()
+            })
+            .collect();
+        kept.sort();
+        kept.dedup();
+        if !kept.is_empty() {
+            let _ = tx.send(ContextUpdate::ResourcesArrived(kept));
+        }
+    }
     /// The records local app windows hold, by the window instance each shows:
     /// what each window shows, known as soon as its app opens a record, before
     /// anyone points in it.
@@ -172,9 +187,6 @@ fn continuation_tab(route: &CrdtRoute) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use collab_types::{
-        DocumentMutation, Ed25519PublicKey, SignedOp, document_artifact_id, document_attestation_id,
-    };
 
     tilo_test_env::scenario! {
         fn a_windows_records_are_known_by_its_instance;
@@ -191,7 +203,6 @@ mod tests {
             let fanout = Arc::new(FanoutState::new());
             let (state, _bridge_rx) = super::super::AppBrokerState::new(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 PeerPublisher::disabled(),
                 None,
                 None,
@@ -233,7 +244,6 @@ mod tests {
             let fanout = Arc::new(FanoutState::new());
             let (state, _bridge_rx) = super::super::AppBrokerState::new(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 PeerPublisher::disabled(),
                 None,
                 None,
@@ -257,397 +267,85 @@ mod tests {
         }
     }
 
-    /// An op of `record` of `app` in `workspace`, admitted the way the broker
-    /// admits every op it validated ([`BrokerChannels::document_history`] and
-    /// the channel's op log); sealed under a content key when `sealed`.
-    fn admit(
-        channels: &Mutex<BrokerChannels>,
-        app: &str,
-        workspace: &str,
-        record: &str,
-        sealed: bool,
-    ) {
-        let route = CrdtRoute::record(app, workspace, record);
-        let artifact = document_artifact_id(app, workspace, record);
-        let mut op = SignedOp::new_unsigned(
-            DocumentMutation::Incremental(record.as_bytes().to_vec())
-                .encode()
-                .unwrap(),
-            artifact,
-            Ed25519PublicKey::from_bytes([5; 32]),
-            document_attestation_id(app, workspace, record),
-            collab_types::OpKind::Change,
-            tilo_clock::wall(),
-            1,
-        );
-        if sealed {
-            op.encryption = Some(collab_types::EncryptionMetadata::content_key(
-                1,
-                collab_types::ContentRetention::Delta,
-            ));
-        }
-        let mut channels = channels.lock().unwrap();
-        let unsynced = channels.document_history(&route, &op);
-        channels.state_for(artifact).record_validated_op(op);
-        drop(channels);
-        unsynced.sync().unwrap();
-    }
+    /// A workspace kept here whose documents are `records`, each `(app, record)`.
+    struct Holding(Vec<(&'static str, String)>);
 
-    /// The records each `ResourcesArrived` the subscriber was sent named.
-    fn told(rx: &mut mpsc::UnboundedReceiver<ContextUpdate>) -> Vec<Vec<String>> {
-        let mut told = Vec::new();
-        while let Ok(envelope) = rx.try_recv() {
-            if let ContextUpdate::ResourcesArrived(records) = envelope {
-                told.push(records);
+    impl crate::services::WorkspaceAuthority for Holding {
+        fn with_tree(
+            &self,
+            read: &mut dyn FnMut(&tilo_desktop_model::Layout),
+        ) -> Result<(), String> {
+            read(&tilo_desktop_model::Layout::default());
+            Ok(())
+        }
+
+        fn app_records(&self, workspace: &str, app: &str) -> Vec<String> {
+            if workspace != uuid::Uuid::from_u128(7).to_string() {
+                return Vec::new();
             }
+            self.0
+                .iter()
+                .filter(|(of, _)| *of == app)
+                .map(|(_, record)| record.clone())
+                .collect()
         }
-        told
     }
 
-    /// The records each `RecordsMoved` the subscriber was sent named.
-    fn moved(
-        rx: &mut mpsc::UnboundedReceiver<ContextUpdate>,
-    ) -> Vec<Vec<collab_types::store::MovedRecord>> {
-        let mut moved = Vec::new();
-        while let Ok(envelope) = rx.try_recv() {
-            if let ContextUpdate::RecordsMoved(records) = envelope {
-                moved.push(records);
-            }
-        }
-        moved
-    }
-
-    /// A broker over `channels`, with the receiver of its action
-    /// directory bridge, kept for as long as the broker is used.
-    fn broker(
-        channels: &std::sync::Arc<Mutex<BrokerChannels>>,
-    ) -> (
-        std::sync::Arc<super::super::AppBrokerState>,
-        std::sync::mpsc::Receiver<super::super::ActionDirectoryBridgeRequest>,
-    ) {
-        use crate::collab_broker::FanoutState;
-        use crate::collab_outbound::PeerPublisher;
+    /// A device joined a workspace whose chat already had messages: the workspace replayed the
+    /// chat's parts before any Chat window ran here, or the device restarted holding them. The
+    /// Chat window that opens later is told the parts exist as it subscribes, so it holds them
+    /// and reads what was posted before; a window of another app or workspace is not told, nor
+    /// is a record of no tree, nor a subscriber of one record.
+    #[test]
+    fn a_window_that_subscribes_later_learns_the_tree_records_its_workspace_holds() {
         use std::sync::Arc;
-        super::super::AppBrokerState::new(
-            &Arc::new(FanoutState::new()),
-            Arc::clone(channels),
-            PeerPublisher::disabled(),
-            None,
-            None,
-        )
-    }
-
-    const CHAT: &str = tilo_app_id::apps::CHAT;
-
-    /// Chat's messages: a chain of parts of the workspace's default record.
-    fn messages() -> collab_types::document::DocumentId {
-        collab_types::document::DocumentId::derived(
+        let chat = tilo_app_id::apps::CHAT;
+        let messages = collab_types::document::DocumentId::derived(
             "messages",
             &collab_types::document::DocumentId::workspace_default(),
-        )
-    }
-
-    /// Part `index` of Chat's messages.
-    fn part(index: u64) -> String {
-        messages().part(index).to_string()
-    }
-
-    /// A child of a note, a record of the note's tree.
-    fn note_child() -> String {
-        collab_types::document::DocumentId::for_tab(7)
+        );
+        let part = |index: u64| messages.part(index).to_string();
+        let note_child = collab_types::document::DocumentId::for_tab(7)
             .child("a")
             .unwrap()
-            .to_string()
-    }
-
-    tilo_test_env::scenario! {
-        fn a_late_subscriber_learns_what_was_admitted_before;
-
-        phase a_window_that_subscribes_later_learns_the_records_its_workspace_replayed;
-        // A device joined a workspace whose chat already had messages: the workspace
-        // replayed it the chat's head part before any Chat window ran here.
-        // The Chat window that opens later is told the part exists as it
-        // subscribes, so it holds the part and reads what was posted before
-        // the device joined; a window of another app or workspace is not told, nor
-        // is a record of no tree.
-        {
-            let channels = std::sync::Arc::new(Mutex::new(BrokerChannels::default()));
-            let (state, _bridge_rx) = broker(&channels);
-            let workspace = uuid::Uuid::from_u128(7).to_string();
-            let elsewhere = uuid::Uuid::from_u128(8).to_string();
-            let chat = CrdtRoute::app(CHAT, &workspace);
-
-            // Replayed at the join, while no window of Chat runs here.
-            admit(&channels, CHAT, &workspace, &part(0), false);
-            admit(&channels, CHAT, &workspace, &messages().to_string(), false);
-            admit(&channels, "so.tilo.notes", &workspace, &note_child(), false);
-            admit(&channels, CHAT, &elsewhere, &part(3), false);
-
-            let mut window = state.subscribe_context(&chat.channel_key(), 1, None);
-            assert_eq!(told(&mut window), [vec![part(0)]]);
-            let mut notes = state.subscribe_context(
-                &CrdtRoute::app("so.tilo.notes", &workspace).channel_key(),
-                2,
-                None,
-            );
-            assert_eq!(
-                told(&mut notes),
-                [vec![note_child()]],
-                "another app's tree is its own"
-            );
-            let mut other_workspace =
-                state.subscribe_context(&CrdtRoute::app(CHAT, &elsewhere).channel_key(), 3, None);
-            assert_eq!(
-                told(&mut other_workspace),
-                [vec![part(3)]],
-                "another workspace's chat is its own"
-            );
-            let mut record = state.subscribe_context(
-                &CrdtRoute::record(CHAT, &workspace, part(0)).channel_key(),
-                4,
-                None,
-            );
-            assert!(
-                told(&mut record).is_empty(),
-                "a record's subscriber is no app window"
-            );
-
-            // A part written while the window runs reaches it live, once it is
-            // admitted, and every later window learns both.
-            admit(&channels, CHAT, &workspace, &part(1), false);
-            state.fanout_to_route(
-                &super::super::CollabEvent::ResourcesArrived {
-                    records: vec![part(1)],
-                },
-                u64::MAX,
-                &chat,
-            );
-            assert_eq!(told(&mut window), [vec![part(1)]]);
-            let mut second = state.subscribe_context(&chat.channel_key(), 5, None);
-            assert_eq!(told(&mut second), [vec![part(0), part(1)]]);
-        }
-
-        phase a_window_opened_after_a_restart_learns_the_records_kept_before;
-        // The device holds a chat's sealed parts and its shell restarts: the
-        // workspace does not replay them again, and the broker starts with nothing
-        // in memory. A Chat window opened then is still told the parts, from
-        // the history this device keeps on disk.
-        {
-            use crate::collab_history::CollabHistoryStore;
-            let dir = tempfile::tempdir().unwrap();
-            let history = || Some(CollabHistoryStore::open(dir.path().join("history")).unwrap());
-            let workspace = uuid::Uuid::from_u128(7).to_string();
-            let chat = CrdtRoute::app(CHAT, &workspace);
-            {
-                let channels = std::sync::Arc::new(Mutex::new(BrokerChannels {
-                    history: history(),
-                    ..Default::default()
-                }));
-                admit(&channels, CHAT, &workspace, &part(0), true);
-                admit(&channels, CHAT, &workspace, &part(1), true);
-                admit(&channels, "so.tilo.notes", &workspace, &note_child(), true);
-            }
-
-            let channels = std::sync::Arc::new(Mutex::new(BrokerChannels {
-                history: history(),
-                ..Default::default()
-            }));
-            let (state, _bridge_rx) = broker(&channels);
-            let mut window = state.subscribe_context(&chat.channel_key(), 1, None);
-            assert_eq!(told(&mut window), [vec![part(0), part(1)]]);
-            let elsewhere = uuid::Uuid::from_u128(8).to_string();
-            let mut other_workspace =
-                state.subscribe_context(&CrdtRoute::app(CHAT, &elsewhere).channel_key(), 2, None);
-            assert!(
-                told(&mut other_workspace).is_empty(),
-                "another workspace's chat"
-            );
-        }
-
-    }
-
-    /// The route, and the records, of each `ResourcesArrived` a window that holds the documents
-    /// was told, in order.
-    type Announced = std::sync::Arc<Mutex<Vec<(CrdtRoute, Vec<String>)>>>;
-
-    /// The windows one peer's writes reach, and the broker that carries them: the app's window
-    /// opened on `workspace`, another workspace's window, the subscriber of `record` alone, and
-    /// what a window that holds the documents is told of the parts a peer wrote.
-    struct PeerWrites {
-        channels: std::sync::Arc<Mutex<BrokerChannels>>,
-        fanout: std::sync::Arc<crate::collab_broker::FanoutState>,
-        workspace: String,
-        app: CrdtRoute,
-        _broker: std::sync::Arc<super::super::AppBrokerState>,
-        _bridge: std::sync::mpsc::Receiver<super::super::ActionDirectoryBridgeRequest>,
-        window: mpsc::UnboundedReceiver<ContextUpdate>,
-        elsewhere: mpsc::UnboundedReceiver<ContextUpdate>,
-        record_route: mpsc::UnboundedReceiver<ContextUpdate>,
-        announced: Announced,
-    }
-
-    /// The windows of `workspace` and of another workspace, a subscriber of `record` alone, and a
-    /// window that holds the documents, all open while a peer's writes are delivered.
-    fn peer_writes(workspace: &str, record: &str) -> PeerWrites {
-        use crate::collab_broker::FanoutState;
-        use crate::collab_outbound::PeerPublisher;
-        use std::sync::Arc;
-        let channels = Arc::new(Mutex::new(BrokerChannels::default()));
-        let fanout = Arc::new(FanoutState::new());
-        let (broker, bridge) = super::super::AppBrokerState::new(
-            &fanout,
-            Arc::clone(&channels),
-            PeerPublisher::disabled(),
-            None,
-            None,
+            .to_string();
+        let holding = Holding(vec![
+            (chat, part(1)),
+            (chat, part(0)),
+            (chat, messages.to_string()),
+            ("so.tilo.notes", note_child.clone()),
+        ]);
+        let state = super::super::AppBrokerState::test_state_only(
+            Some(Arc::new(holding)),
+            crate::services::ProcessServices::default(),
         );
-        fanout.attach_app_broker(Arc::clone(&broker));
-        let app = CrdtRoute::app(CHAT, workspace);
-        broker.ensure_channel(&app.channel_key());
-        let window = broker.subscribe_context(&app.channel_key(), 1, None);
-        let elsewhere = broker.subscribe_context(
-            &CrdtRoute::app(CHAT, uuid::Uuid::from_u128(8).to_string()).channel_key(),
-            2,
-            None,
-        );
-        let record_route = broker.subscribe_context(
-            &CrdtRoute::record(CHAT, workspace, record).channel_key(),
-            3,
-            None,
-        );
-        let announced = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&announced);
-        let _app = fanout.subscribe_workspaces(
-            vec![workspace.to_owned()],
-            Box::new(move |event, origin| {
-                if let super::super::CollabEvent::ResourcesArrived { records } = event {
-                    sink.lock().unwrap().push((origin.clone(), records.clone()));
-                }
-            }),
-        );
-        PeerWrites {
-            channels,
-            fanout,
-            workspace: workspace.to_owned(),
-            app,
-            _broker: broker,
-            _bridge: bridge,
-            window,
-            elsewhere,
-            record_route,
-            announced,
-        }
-    }
-
-    impl PeerWrites {
-        /// `envelope`, which a peer wrote into `record`, delivered to this broker.
-        fn deliver(&self, record: &str, envelope: SignedOp) -> crate::collab_inbound::Delivery {
-            use crate::collab_inbound::{RemoteDocument, deliver};
-            use tilo_action_policy::{MemberAccess, Role, WorkspacePolicy};
-            let editor = tilo_member_types::PersonId::from_root(EDITOR);
-            let mut policy = WorkspacePolicy::new(&self.workspace, "owner");
-            policy
-                .members
-                .insert(editor.as_str().to_owned(), Role::Editor.into());
-            deliver(
-                &self.channels,
-                &self.fanout,
-                RemoteDocument {
-                    app_id: CHAT.into(),
-                    cluster_id: self.workspace.clone(),
-                    document_id: record.into(),
-                    author: MemberAccess::person(policy, editor),
-                    replayed: false,
-                    envelope,
-                },
-            )
-        }
-    }
-
-    /// The root key of the person whose device a peer's edits are signed by.
-    const EDITOR: [u8; 32] = [5; 32];
-
-    /// A peer's `sequence`-th edit of `record` in `workspace`, setting its title, sealed as a
-    /// workspace's every write is.
-    fn edit(workspace: &str, record: &str, sequence: u64, title: &str) -> SignedOp {
-        use collab_types::{
-            ContentRetention, EncryptionMetadata, OpKind, field_edit_mutation, sign_op,
-        };
-        let key = ed25519_dalek::SigningKey::from_bytes(&[6; 32]);
-        let (mutation, _) = field_edit_mutation("note", "title", title, &EDITOR).unwrap();
-        let mut op = SignedOp::new_unsigned_with_encryption(
-            mutation.encode().unwrap(),
-            document_artifact_id(CHAT, workspace, record),
-            Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes()),
-            document_attestation_id(CHAT, workspace, record),
-            OpKind::Change,
-            tilo_clock::wall(),
-            sequence,
-            EncryptionMetadata::content_key(1, ContentRetention::Delta),
-        );
-        sign_op(&mut op, &key).unwrap();
-        op
-    }
-
-    /// A peer's write of a record reaches the window open on the app. A window that keeps no
-    /// document of its own and reads the workspace's store a record at a time (a tilolang app's
-    /// window) is told which record moved, on the app's route, for every op — a later edit of a
-    /// record it already read, and the document a type's resources live in, not only the first
-    /// write of a record of a tree. A window that holds the documents is told a part a peer wrote
-    /// once, when it first arrives, which is what opens it.
-    #[test]
-    fn a_peer_written_record_reaches_the_apps_open_window() {
-        use crate::collab_inbound::Delivery;
         let workspace = uuid::Uuid::from_u128(7).to_string();
-        let value = part(0);
-        let root = "root-note".to_owned();
-        let mut open = peer_writes(&workspace, &value);
+        let elsewhere = uuid::Uuid::from_u128(8).to_string();
+        let told = |route: CrdtRoute, peer: u64| {
+            let mut window = state.subscribe_context(&route.channel_key(), peer, None);
+            std::iter::from_fn(|| window.try_recv().ok())
+                .filter_map(|update| match update {
+                    ContextUpdate::ResourcesArrived(records) => Some(records),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            open.deliver(&value, edit(&workspace, &value, 1, "hello")),
-            Delivery::Done
-        );
-        // Another device's write arrives as the record's changes, which name no resource.
-        assert_eq!(
-            moved(&mut open.window),
-            [vec![collab_types::store::MovedRecord::whole(value.clone())]]
-        );
-        assert_eq!(
-            open.announced.lock().unwrap().as_slice(),
-            &[(open.app.clone(), vec![value.clone()])],
-            "a window that holds the documents opens the part a peer wrote, told once"
+            told(CrdtRoute::app(chat, &workspace), 1),
+            [vec![part(0), part(1)]]
         );
         assert_eq!(
-            open.deliver(&value, edit(&workspace, &value, 2, "hello again")),
-            Delivery::Done,
-            "a later edit of a record the window opened is delivered to it"
-        );
-        assert_eq!(
-            moved(&mut open.window),
-            [vec![collab_types::store::MovedRecord::whole(value)]],
-            "every op of a record tells the window it moved, not only the first"
-        );
-        assert_eq!(
-            open.deliver(&root, edit(&workspace, &root, 1, "a note")),
-            Delivery::Done,
-            "a peer wrote the document a type's resources live in"
-        );
-        assert_eq!(
-            moved(&mut open.window),
-            [vec![collab_types::store::MovedRecord::whole(root)]],
-            "the window is told the root document, on the app's route"
+            told(CrdtRoute::app("so.tilo.notes", &workspace), 2),
+            [vec![note_child]],
+            "another app's tree is its own"
         );
         assert!(
-            moved(&mut open.elsewhere).is_empty(),
-            "another workspace's window is told nothing"
+            told(CrdtRoute::app(chat, &elsewhere), 3).is_empty(),
+            "another workspace"
         );
         assert!(
-            moved(&mut open.record_route).is_empty(),
-            "a record's subscriber holds the document itself and is told no move"
-        );
-        assert_eq!(
-            open.announced.lock().unwrap().len(),
-            1,
-            "only the part's first op is an arrival a document window opens, not every edit"
+            told(CrdtRoute::record(chat, &workspace, part(0)), 4).is_empty(),
+            "a record's subscriber is no app window"
         );
     }
 }

@@ -227,7 +227,6 @@ fn daemon(runtime: &tokio::runtime::Runtime) -> Daemon {
         tilo_app_host::collab_outbound::PeerPublisher::disabled(),
         None,
         services,
-        Arc::default(),
         Arc::new(tilo_app_host::collab_broker::FanoutState::new()),
     )
     .unwrap();

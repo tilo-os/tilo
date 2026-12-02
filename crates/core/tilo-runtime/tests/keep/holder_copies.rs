@@ -548,7 +548,6 @@ async fn the_owner_takes_a_stopped_server_out_through_the_one_that_remains() {
         },
         key_group::VaultKey::new([3; 32]),
         device_endpoint(&laptop).await,
-        std::sync::Arc::new(key_group::NoSealChecks),
         |config| config,
     )
     .await

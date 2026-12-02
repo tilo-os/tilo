@@ -158,7 +158,6 @@ mod external_moderation_rpc_tests {
             let publisher = PeerPublisher::with_commits(Arc::new(super::HealthyOwner));
             let (state, bridge) = AppBrokerState::new_configured(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 publisher,
                 Some(original.membership.authority()),
                 None,

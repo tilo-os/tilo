@@ -210,7 +210,6 @@ tilo_test_env::scenario! {
         let fanout = Arc::new(FanoutState::new());
         let (state, _bridge_rx) = AppBrokerState::new(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(membership_tree.clone()),
             None,
@@ -266,7 +265,6 @@ tilo_test_env::scenario! {
         let foreign = admit_verified_join(&tree, &route, foreign).unwrap();
         let (state, _bridge_rx) = AppBrokerState::new(
             &Arc::new(FanoutState::new()),
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(tree.shared()),
             None,
@@ -452,7 +450,6 @@ tilo_test_env::scenario! {
         let fanout = Arc::new(FanoutState::new());
         let (state, _bridge_rx) = AppBrokerState::new_configured(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(membership.authority()),
             None,
@@ -578,7 +575,6 @@ tilo_test_env::scenario! {
         let fanout = Arc::new(FanoutState::new());
         let (state, _bridge_rx) = AppBrokerState::new_configured(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(membership.authority()),
             None,
@@ -702,13 +698,8 @@ fn the_persons_workspace_admits_only_its_own_roots_devices_as_owner() {
     );
 
     let fanout = Arc::new(FanoutState::new());
-    let (state, _bridge_rx) = AppBrokerState::new(
-        &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
-        PeerPublisher::disabled(),
-        Some(membership),
-        None,
-    );
+    let (state, _bridge_rx) =
+        AppBrokerState::new(&fanout, PeerPublisher::disabled(), Some(membership), None);
     let current = state
         .revalidate_admission(&route, &admitted)
         .expect("the own workspace stays admitted without a workspace");
@@ -773,7 +764,6 @@ fn a_linked_service_is_refused_once_its_device_is_revoked() {
     let fanout = Arc::new(FanoutState::new());
     let (state, _bridge_rx) = AppBrokerState::new(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(membership.clone()),
         None,

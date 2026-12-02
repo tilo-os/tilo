@@ -410,11 +410,10 @@ fn session_task(
     let holds_no_keys = lent.is_some() && lent_keys.is_none();
     let governance = (!holds_no_keys).then(ChannelLinks::default);
     let workspace_keys = lent_keys.unwrap_or_else(|| {
-        let checks = Arc::new(key_group::SealChecks::default());
         key_group::SharedKeys::new(if lent.is_some() {
-            keyless_keys(&owner, &checks)
+            keyless_keys(&owner)
         } else {
-            open_keys(&owner, &key_state, vault, &signer, &checks)
+            open_keys(&owner, &key_state, vault, &signer)
         })
     });
     let engine = session_engine(&config, &signer, &owner);
@@ -2904,7 +2903,6 @@ fn open_keys(
     state: &crate::membership_check::StoredKeys,
     vault: [u8; 32],
     signer: &Arc<dyn tilo_server_client::DeviceSigner>,
-    checks: &Arc<key_group::SealChecks>,
 ) -> key_group::WorkspaceKeys {
     let directory = || Box::new(OwnerDirectory::new(owner.to_owned(), true));
     key_group::WorkspaceKeys::open(
@@ -2915,23 +2913,14 @@ fn open_keys(
             role: key_group::KeyRole::Follower,
         },
         directory(),
-        Arc::clone(checks) as Arc<dyn key_group::SealCheckRegistry>,
     )
-    .unwrap_or_else(|_| {
-        key_group::WorkspaceKeys::without_store(directory(), Arc::clone(checks) as _)
-    })
+    .unwrap_or_else(|_| key_group::WorkspaceKeys::without_store(directory()))
 }
 
 /// The key service of a session beside its device's own that was handed none of the device's
 /// ([`start_session_lent`]): it holds no keys and asks for none.
-fn keyless_keys(
-    owner: &DeviceWorkspaces,
-    checks: &Arc<key_group::SealChecks>,
-) -> key_group::WorkspaceKeys {
-    key_group::WorkspaceKeys::without_store(
-        Box::new(OwnerDirectory::new(owner.to_owned(), true)),
-        Arc::clone(checks) as Arc<dyn key_group::SealCheckRegistry>,
-    )
+fn keyless_keys(owner: &DeviceWorkspaces) -> key_group::WorkspaceKeys {
+    key_group::WorkspaceKeys::without_store(Box::new(OwnerDirectory::new(owner.to_owned(), true)))
 }
 
 /// Where the keys of a route this session opened stand: the engine holds them

@@ -107,7 +107,6 @@ fn app_in(
 ) -> App {
     let (state, bridge_rx) = AppBrokerState::new_configured(
         &Arc::new(FanoutState::new()),
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         membership,
         None,

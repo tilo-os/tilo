@@ -1505,18 +1505,26 @@ impl ResourceStore {
         Ok(changed)
     }
 
-    /// Peers wrote `records` of this store's trees, which it does not hold: whatever follows those
-    /// trees takes them up at once, as after [`Self::note_kept`]. Callable while a frame reads the
-    /// store.
-    pub fn announce(&self, records: impl IntoIterator<Item = DocumentId>) {
-        if let Ok(set) = self.0.try_borrow() {
-            set.announced
-                .borrow_mut()
-                .extend(records.into_iter().filter(|record| record.tree().is_some()));
-            set.kept.set(set.kept.get().wrapping_add(1));
-            set.answered.borrow_mut().clear();
+    /// Peers wrote `records` of this store's trees: whatever follows those trees takes up the
+    /// ones it did not know at once, as after [`Self::note_kept`]. A record told again changes
+    /// nothing, so a write to a record already known wakes no reader. Answers whether any was
+    /// new. Callable while a frame reads the store.
+    pub fn announce(&self, records: impl IntoIterator<Item = DocumentId>) -> bool {
+        let Ok(set) = self.0.try_borrow() else {
+            return false;
+        };
+        let mut announced = set.announced.borrow_mut();
+        let before = announced.len();
+        announced.extend(records.into_iter().filter(|record| record.tree().is_some()));
+        if announced.len() == before {
+            return false;
         }
+        drop(announced);
+        set.kept.set(set.kept.get().wrapping_add(1));
+        set.answered.borrow_mut().clear();
+        drop(set);
         self.wake_readers();
+        true
     }
 
     /// The numbers of the parts of the chain `base` peers wrote ([`Self::announce`]), in order.

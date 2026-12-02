@@ -359,13 +359,13 @@ impl AppBrokerState {
         }
         // A window's app now holds this record: the device's daemon publishes it.
         self.windows_changed();
-        // The records of its app's trees this device already holds in the
-        // workspace ([`BrokerChannels::tree_records_held`]), such as those it was
-        // replayed when it joined, before any window of the app ran: a
-        // window learns those only from here. Read after the subscription
-        // is in place, so a record admitted meanwhile is told either here
-        // or live (the shell announces a record once it is admitted).
-        subscriptions::held_tree_records(&self.broker_channels, channel_id, &held);
+        // The records of its app's trees the workspace already holds here
+        // ([`Self::tell_tree_records`]), such as those it was replayed when it
+        // joined, before any window of the app ran: a window learns those only
+        // from here. Read after the subscription is in place, so a record
+        // admitted meanwhile is told either here or live (each write of another
+        // device announces its record once it is admitted).
+        self.tell_tree_records(channel_id, &held);
         if certified {
             // A new admitted session brings its own certificate expiry: the
             // policy turn re-checks, and from then on wakes at that expiry.

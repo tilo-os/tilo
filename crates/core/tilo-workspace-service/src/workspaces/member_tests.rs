@@ -2072,11 +2072,14 @@ async fn a_serving_devices_write_reaches_a_member_copys_followers() {
     member.shutdown().await;
 }
 
-/// The device serving a workspace hands a member's write of a store record to the apps
-/// following the workspace once: the store's projection and the workspace's replica are one
-/// write, so the broker is told of it once and not twice.
+/// Each write of a record reaches the apps following it on a device once, and only where they do
+/// not hold it yet. A member's write is told once on the device serving the workspace, though the
+/// store's projection and the workspace's copy both take it in. On the member it is told never:
+/// its apps wrote it, and it coming back from the serving device changes nothing they show. A
+/// repeat of it is told nowhere, and the serving device's own write is told on the member once.
+/// A write told twice has every window on the record read it again while someone types.
 #[tokio::test]
-async fn a_store_write_reaches_the_serving_devices_followers_once() {
+async fn a_write_reaches_each_devices_apps_once_and_a_repeat_never() {
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (serving, device, created, invitation) = shared(serving_state.path(), "Once", 54).await;
@@ -2097,8 +2100,11 @@ async fn a_store_write_reaches_the_serving_devices_followers_once() {
         .await
         .expect("the invitation is redeemed");
     catching_up(&copies, workspace_id).await;
-    // What the device serving the workspace takes in of this member's writes, from now on.
-    let mut admitted = serving.workspaces().admitted_writes();
+    let serving_key = serving.workspaces().device_cert().device_public_key;
+    // What each device hands its apps of the record's writes, from now on.
+    let document = record_document("test.app", "record");
+    let mut on_serving = serving.workspaces().admitted_writes();
+    let mut on_member = copies.admitted_writes();
     let change = record_change_of(
         &copies,
         &workspace,
@@ -2123,46 +2129,81 @@ async fn a_store_write_reaches_the_serving_devices_followers_once() {
         "from-the-copy",
     )
     .await;
-    // The write's deliveries, as the host hands them to whoever follows its records: the same
-    // envelope is the same write, and one write reaches a follower once.
-    let document = record_document("test.app", "record");
-    let mut delivered = Vec::new();
-    tilo_test_env::within("the host's followers to hear the write", async {
-        loop {
-            match tokio::time::timeout(std::time::Duration::from_millis(300), admitted.recv()).await
-            {
-                Ok(Ok(write)) => {
-                    if let NeighbourMsg::AppDocument {
-                        document_id,
-                        envelope,
-                        ..
-                    } = write.message.as_ref()
-                        && document_id == &document
-                    {
-                        delivered.push(envelope.seq);
-                    }
-                }
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
-                // The host has said nothing for a while: it has told all it will of the write.
-                Err(_) => {
-                    if !delivered.is_empty() {
-                        break;
-                    }
-                }
-                Ok(_) => {}
+    // The serving device's apps hear the member's write.
+    let told = tilo_test_env::within(
+        "the serving device's apps to hear the member's write",
+        next_write_of(&mut on_serving, &document),
+    )
+    .await;
+    assert_ne!(told.author, serving_key, "the write told is the member's");
+    // The serving device takes the member's write in again, byte for byte, as a link that
+    // reconnects sends it again.
+    let repeat = postcard::to_allocvec(told.message.as_ref()).expect("the write encodes");
+    serving
+        .workspaces()
+        .absorb(&workspace, told.author, &repeat)
+        .await
+        .expect("a repeat is taken as the nothing it is");
+    // The serving device writes the record after the member's write came back to the member:
+    // the member hears its own write back first, on the one link.
+    serving_writes_record(
+        &serving,
+        &workspace,
+        ("test.app", "record"),
+        ("value", "from-the-serving-device"),
+    )
+    .await;
+    let told_member = tilo_test_env::within(
+        "the member's apps to hear the serving device's write",
+        async {
+            let mut told = Vec::new();
+            while told.last() != Some(&serving_key) {
+                told.push(next_write_of(&mut on_member, &document).await.author);
             }
-        }
-    })
+            told
+        },
+    )
     .await;
     assert_eq!(
-        delivered.len(),
-        1,
-        "the member's write of a store record reaches the host's followers once, not twice: \
-         delivered as {delivered:?}"
+        told_member,
+        vec![serving_key],
+        "the member's apps hear the serving device's write once and their own write never"
+    );
+    // The serving device's own write is told there too, as every write its daemon makes, for
+    // the apps that did not make it.
+    let told_again = std::iter::from_fn(|| on_serving.try_recv().ok())
+        .filter(|write| write.author == told.author)
+        .filter(|write| {
+            matches!(write.message.as_ref(),
+                NeighbourMsg::AppDocument { document_id, .. } if document_id == &document)
+        })
+        .count();
+    assert_eq!(
+        told_again, 0,
+        "the serving device's apps hear the member's write once and its repeat never"
     );
     drop(copies);
     member.shutdown().await;
     serving.shutdown().await;
+}
+
+/// The next write of `document` a device hands its apps through `writes`.
+async fn next_write_of(
+    writes: &mut tokio::sync::broadcast::Receiver<super::AdmittedWrite>,
+    document: &str,
+) -> super::AdmittedWrite {
+    loop {
+        match writes.recv().await {
+            Ok(write) => {
+                if matches!(write.message.as_ref(), NeighbourMsg::AppDocument { document_id, .. }
+                    if document_id == document)
+                {
+                    return write;
+                }
+            }
+            Err(error) => panic!("the device stopped telling its apps: {error}"),
+        }
+    }
 }
 
 /// When a device's keys arrive, its copy takes in again every write it kept, and on a large

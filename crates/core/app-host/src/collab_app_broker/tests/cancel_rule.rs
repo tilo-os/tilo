@@ -49,7 +49,6 @@ fn broker() -> (
     let fanout = Arc::new(FanoutState::new());
     let (state, _bridge_rx) = AppBrokerState::new(
         &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(tree.shared()),
         None,

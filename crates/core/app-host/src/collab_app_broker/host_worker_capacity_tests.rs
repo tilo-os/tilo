@@ -2,14 +2,7 @@ use super::*;
 
 fn state() -> Arc<AppBrokerState> {
     let fanout = Arc::new(FanoutState::new());
-    AppBrokerState::new(
-        &fanout,
-        Arc::new(Mutex::new(BrokerChannels::default())),
-        PeerPublisher::disabled(),
-        None,
-        None,
-    )
-    .0
+    AppBrokerState::new(&fanout, PeerPublisher::disabled(), None, None).0
 }
 fn host_worker(record: usize) -> AdmittedJoinIdentity {
     let root = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);

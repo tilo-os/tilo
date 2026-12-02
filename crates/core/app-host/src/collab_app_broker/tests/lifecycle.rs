@@ -174,7 +174,6 @@ tilo_test_env::scenario! {
         };
         let (state, _bridge_rx) = AppBrokerState::new_configured(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::with_commits(Arc::new(HealthyOwner)),
             Some(WorkspaceTree::default().shared().authority()),
             None,
@@ -215,7 +214,6 @@ tilo_test_env::scenario! {
         let fanout = Arc::new(FanoutState::new());
         let (state, _bridge_rx) = AppBrokerState::new(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             None,
             None,
@@ -283,7 +281,6 @@ fn an_unattested_launch_is_told_why_it_was_refused() {
             ..Default::default()
         },
         None,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         Arc::new(FanoutState::new()),
     )
     .expect("test broker");
@@ -476,7 +473,6 @@ tilo_test_env::scenario! {
             Some(&config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::clone(&fanout),
         )
         .expect("test broker");
@@ -543,7 +539,6 @@ tilo_test_env::scenario! {
             Some(&config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::new(FanoutState::new()),
         )
         .expect("broker restarts after self-drop thread exits");
@@ -562,7 +557,6 @@ tilo_test_env::scenario! {
             None,
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::clone(&fanout),
         )
         .expect("test broker");
@@ -628,7 +622,6 @@ tilo_test_env::scenario! {
             Some(&config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::new(FanoutState::new()),
         )
         .expect("test broker");
@@ -672,7 +665,6 @@ tilo_test_env::scenario! {
             Some(&other_config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::new(FanoutState::new()),
         )
         .expect("other broker");
@@ -698,7 +690,6 @@ tilo_test_env::scenario! {
             Some(&broker_config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::new(FanoutState::new()),
         )
         .expect("guarded broker");
@@ -732,7 +723,6 @@ tilo_test_env::scenario! {
             Some(&config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::clone(&fanout),
         )
         .expect("test broker");
@@ -799,7 +789,6 @@ tilo_test_env::scenario! {
             Some(&config),
             ProcessServices::default(),
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::new(FanoutState::new()),
         )
         .expect("broker restarts after broker-thread unwind");

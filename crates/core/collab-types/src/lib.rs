@@ -171,9 +171,7 @@ pub use stamp::Stamp;
 pub use tilo_member_types::{MemberId, PersonId, PersonIdError};
 pub use workspace_id::{is_person_workspace, person_workspace, person_workspace_of};
 
-pub use validator::{
-    DEFAULT_WORKSPACE, InboundState, ValidationError, document_node, validate_kept_inbound_op,
-};
+pub use validator::{DEFAULT_WORKSPACE, InboundState, ValidationError, document_node};
 pub use validator::{
     DocumentAccessRule, document_access_changes, document_access_rules, document_access_scopes,
     document_access_target,

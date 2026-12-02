@@ -851,7 +851,12 @@ impl Workspaces {
                 let Ok(body) = postcard::to_allocvec(&frame.message) else {
                     continue;
                 };
-                if let Err(error) = workspaces.absorb(&name, frame.author, &body).await {
+                // A repeat of a frame the link took in before changes nothing the apps show.
+                let landed = frame.fresh && frame.landed;
+                if let Err(error) = workspaces
+                    .absorb_carried(&name, frame.author, &body, super::Carried::Kept, landed)
+                    .await
+                {
                     tracing::warn!(%name, %error, "the host did not keep what its link admitted");
                 }
                 // The writes that waited in the copy for what this frame brought were taken in
@@ -870,7 +875,10 @@ impl Workspaces {
                     let Ok(body) = postcard::to_allocvec(&released.message) else {
                         continue;
                     };
-                    if let Err(error) = workspaces.absorb(&name, released.author, &body).await {
+                    if let Err(error) = workspaces
+                        .absorb_carried(&name, released.author, &body, super::Carried::Kept, true)
+                        .await
+                    {
                         tracing::warn!(%name, %error, "the host did not keep a write its link let in");
                     }
                 }

@@ -72,8 +72,6 @@ pub(crate) struct Opening<'a> {
     pub(crate) identity: DeviceIdentity,
     /// The endpoint, bound under the device's key, every link of the device runs on.
     pub(crate) endpoint: iroh::Endpoint,
-    /// What the groups' members seal is checked against: the apps' channels.
-    pub(crate) seal_checks: Arc<dyn key_group::SealCheckRegistry>,
     /// What answers the person's keys' record actions in a workspace hosted here.
     pub(crate) apps: Option<Arc<dyn tilo_workspace_service::app_serving::AppActionServer>>,
     /// What the service keeps beyond a device's own, on a server.
@@ -154,7 +152,6 @@ impl ServiceWorkspaces {
             key,
             identity,
             endpoint,
-            seal_checks,
             apps,
             configure,
             founding_registries,
@@ -183,7 +180,6 @@ impl ServiceWorkspaces {
             },
             own_device::vault_key(key),
             endpoint.clone(),
-            seal_checks,
             |config| {
                 let config = ServiceConfig {
                     apps,
@@ -938,23 +934,16 @@ impl ServiceWorkspaces {
         Some((action_service, self.endpoint(), runtime))
     }
 
-    /// Hand every write of another device the workspaces held here take in
-    /// to the apps following the workspace's records, on the brokers and
-    /// `fanout`; and tell them each record of theirs whose reach moved, as
-    /// this device's own writes reach the workspace's other devices.
+    /// Tell the apps following the workspace's records on `fanout` every write of another device
+    /// the workspaces kept here take in, and each record of theirs whose reach moved, as this
+    /// device's own writes reach the workspace's other devices.
     pub(crate) fn follow_admitted_writes(
         &self,
-        brokers: Arc<Mutex<tilo_app_host::collab_core::BrokerChannels>>,
         fanout: Arc<tilo_app_host::collab_broker::FanoutState>,
     ) {
-        let delivering = Arc::clone(&fanout);
         tilo_rt::part().spawn(tilo_app_host::collab_inbound::follow_workspace_writes(
             self.copies(),
             fanout,
-            move |document| {
-                tilo_app_host::collab_inbound::deliver(&brokers, &delivering, document);
-            },
-            || {},
         ));
     }
 
@@ -1299,7 +1288,6 @@ impl ServiceWorkspaces {
             key: &key,
             identity,
             endpoint,
-            seal_checks: Arc::new(key_group::NoSealChecks),
             apps: None,
             // The fixture's endpoint names no address anywhere: nothing will,
             // so opening does not wait for one.
@@ -1426,7 +1414,6 @@ impl ServiceWorkspaces {
             key: &key,
             identity,
             endpoint,
-            seal_checks: Arc::new(key_group::NoSealChecks),
             apps: Some(Arc::clone(&sessions)
                 as Arc<dyn tilo_workspace_service::app_serving::AppActionServer>),
             configure: None,
@@ -1486,7 +1473,6 @@ impl ServiceWorkspaces {
             key,
             identity: DeviceIdentity::kept(cert.clone(), key.clone()),
             endpoint,
-            seal_checks: Arc::new(key_group::NoSealChecks),
             apps: None,
             configure: None,
             // A test's device founds with no registry: its workspaces start from what its own

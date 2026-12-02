@@ -155,7 +155,6 @@ mod tests {
     use super::*;
     use crate::VaultKey;
     use crate::encryption::{InboundGovernance, KeyAccess, KeyDir, KeysConfig, WorkspaceKeys};
-    use crate::seal_checks::SealChecks;
     use crate::testing::{Announcements, Directory, Endpoint, Policy, Workspace, key};
 
     use collab_types::WorkspaceId;
@@ -200,7 +199,6 @@ mod tests {
                 role: crate::KeyRole::Committer,
             },
             Box::new(Directory::new(Policy::default())),
-            Arc::new(SealChecks::default()),
         )
         .unwrap();
         let park = GovernancePark::new();
@@ -315,7 +313,6 @@ mod tests {
                     role: crate::KeyRole::Committer,
                 },
                 Box::new(Directory::new(policy.clone())),
-                Arc::new(SealChecks::default()),
             )
             .unwrap();
             (service, Endpoint::join(&workspace, workspace_id, id))

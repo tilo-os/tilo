@@ -22,7 +22,7 @@ use collab_types::signer::DeviceSigner;
 use key_group::VaultKey;
 use key_group::{
     GovernancePark, GovernancePump, GovernanceTransport, InboundGovernance, KeyDir, KeyProvider,
-    KeysConfig, SealCheckRegistry, SharedKeys, WorkspaceKeys,
+    KeysConfig, SharedKeys, WorkspaceKeys,
 };
 use neighbour_wire::NeighbourMsg;
 use tilo_desktop_model::WorkspaceId;
@@ -42,9 +42,8 @@ pub struct KeyService {
 }
 
 impl KeyService {
-    /// Open the device's group state under `state`, sealed with `vault`, taking part as `signer`
-    /// and checking what a group's members seal with `seal_checks`. `name` names the thread that
-    /// settles the groups.
+    /// Open the device's group state under `state`, sealed with `vault`, taking part as `signer`.
+    /// `name` names the thread that settles the groups.
     ///
     /// # Errors
     ///
@@ -54,7 +53,6 @@ impl KeyService {
         state: &Path,
         vault: VaultKey,
         signer: Arc<dyn DeviceSigner>,
-        seal_checks: Arc<dyn SealCheckRegistry>,
     ) -> io::Result<Self> {
         let directory = Directory {
             workspaces: Arc::default(),
@@ -70,7 +68,6 @@ impl KeyService {
             Box::new(StateDirectory {
                 states: directory.clone(),
             }),
-            seal_checks,
         )?;
         let park = GovernancePark::new();
         let poke = Arc::clone(&park);

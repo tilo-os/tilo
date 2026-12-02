@@ -1262,7 +1262,6 @@ pub async fn laptop_service_at(
             },
             key_group::VaultKey::new([3; 32]),
             endpoint,
-            std::sync::Arc::new(key_group::NoSealChecks),
             |config| config,
         )
         .await

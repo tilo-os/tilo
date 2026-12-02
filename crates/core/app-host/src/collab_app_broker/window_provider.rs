@@ -39,8 +39,8 @@ impl AppBrokerState {
 #[cfg(test)]
 mod window_provider_tests {
     use super::super::PublishedSurface;
-    use super::super::{AppBrokerState, BrokerChannels, CrdtRoute, FanoutState, PeerPublisher};
-    use std::sync::{Arc, Mutex};
+    use super::super::{AppBrokerState, CrdtRoute, FanoutState, PeerPublisher};
+    use std::sync::Arc;
 
     const BROWSER: &str = tilo_app_id::apps::BROWSER;
     const WORKSPACE: &str = "6f1b4a7e-0b2f-4d3a-9a1e-2c3d4e5f6a7b";
@@ -49,7 +49,6 @@ mod window_provider_tests {
     fn state() -> Arc<AppBrokerState> {
         let (state, _events) = AppBrokerState::new(
             &Arc::new(FanoutState::new()),
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             None,
             None,

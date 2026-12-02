@@ -76,7 +76,6 @@ async fn shell_on_a_joined_workspace(
             })),
             ..crate::services::ProcessServices::default()
         },
-        Arc::default(),
         Arc::new(crate::collab_broker::FanoutState::new()),
     )
     .unwrap();

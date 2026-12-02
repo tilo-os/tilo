@@ -85,7 +85,6 @@ fn device_kept(
     let tree = tree.shared();
     let (state, _bridge) = AppBrokerState::new_configured(
         &Arc::new(FanoutState::new()),
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         Some(tree.authority()),
         None,

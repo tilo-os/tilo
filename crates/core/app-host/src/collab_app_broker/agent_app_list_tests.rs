@@ -3,11 +3,11 @@
 //! and, when it cannot reach the workspace at all, why, never an empty list
 //! that reads as "there are no apps".
 
-use super::super::{AppBrokerState, BrokerChannels, FanoutState, PeerPublisher};
+use super::super::{AppBrokerState, FanoutState, PeerPublisher};
 use crate::test_support::{
     Grantee, Grants as _, KindSet, TreePath, Workspace, WorkspaceId, WorkspaceTree,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_KIND, ActionCallError, Caller, CataloguePage,
     CatalogueQuery, workspace_provider,
@@ -122,7 +122,6 @@ fn broker_with(
     let tree = tree.shared();
     let (state, _bridge) = AppBrokerState::new_configured(
         &Arc::new(FanoutState::new()),
-        Arc::new(Mutex::new(BrokerChannels::default())),
         PeerPublisher::disabled(),
         attached.then(|| tree.authority()),
         None,

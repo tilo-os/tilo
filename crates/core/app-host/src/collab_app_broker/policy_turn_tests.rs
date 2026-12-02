@@ -226,7 +226,6 @@ fn an_idle_broker_rechecks_at_an_expiry_and_on_a_revocation(
             None,
             services,
             None,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             Arc::new(FanoutState::new()),
         )
         .expect("test broker")
@@ -311,7 +310,6 @@ fn serving_daemon(
         None,
         services,
         None,
-        Arc::new(Mutex::new(BrokerChannels::default())),
         Arc::new(FanoutState::new()),
     )
     .expect("test broker")

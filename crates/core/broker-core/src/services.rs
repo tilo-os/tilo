@@ -132,6 +132,13 @@ pub trait WorkspaceAuthority: Send + Sync {
     fn done_under(&self, _workspace: &str, _prefix: &str) -> Vec<serde_json::Value> {
         Vec::new()
     }
+
+    /// The records of `app` that `workspace`'s documents hold here, by their ids: what a window
+    /// of the app opened later is told exists. Empty when this host holds no document of the
+    /// workspace.
+    fn app_records(&self, _workspace: &str, _app: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 const UNANSWERED: &str = "workspace authority did not answer";

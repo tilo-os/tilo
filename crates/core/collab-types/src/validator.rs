@@ -17,10 +17,9 @@ use thiserror::Error;
 use tilo_action_policy::TreePath;
 
 use crate::artifact::ArtifactId;
-use crate::compaction::{CompactionCheckpoint, CompactionError, hash_op_prefix};
 use crate::crypto::{Ed25519PublicKey, VerifyError, verify_op};
 use crate::op::SignedOp;
-use crate::redaction::{OpId, RedactRequest, RedactedMarker, RedactionError, parse_redact_payload};
+use crate::redaction::{OpId, RedactionError, parse_redact_payload};
 use crate::role::{ArtifactKind, OpKind};
 
 /// Default upper bound on the in-memory op log; the oldest op is evicted on
@@ -142,10 +141,9 @@ pub struct InboundState {
     /// non-destructive callers pass `&mut clone()`.
     pub last_seq_per_author: HashMap<Ed25519PublicKey, u64>,
 
-    /// In-memory op log, bounded by `max_in_memory_ops`, pushed in arrival
-    /// order. Oldest entry evicted on overflow, or a matching prefix chopped
-    /// in one shot on compaction. Lets a late-joining peer fetch recent
-    /// history via `CollabRequest::FetchScrollback`.
+    /// Ops a caller kept in arrival order, bounded by `max_in_memory_ops`:
+    /// what a redaction is checked against so it never targets a redaction.
+    /// No device's admission fills it today.
     pub op_log: VecDeque<SignedOp>,
 
     /// Upper bound on `op_log`, defaults to [`DEFAULT_MAX_IN_MEMORY_OPS`].
@@ -153,17 +151,9 @@ pub struct InboundState {
     /// very different op cadences.
     pub max_in_memory_ops: usize,
 
-    /// Op ids redacted here, consulted by [`InboundState::is_redacted`] and
-    /// the validator's redaction filter. Survives compaction — a redaction
-    /// record outlives the op it points to. In-memory only.
+    /// Op ids redacted here, consulted by the validator's redaction filter.
+    /// No device applies redactions today, so admission leaves it empty.
     pub redacted_ops: HashSet<OpId>,
-
-    /// Pre-redaction full envelope of every redacted op, keyed by [`OpId`].
-    /// The audit log reconstructs the original `target_op_hash` from these;
-    /// compaction consults them so the prefix hash stays stable across
-    /// redactions (hash original bytes, not marker bytes). Bounded by the
-    /// redaction set, small by construction.
-    pub original_envelopes: HashMap<OpId, Box<SignedOp>>,
 
     /// Whose a change of this write is when it names no one: the person an
     /// import step attributes a history kept before every change named its
@@ -184,170 +174,9 @@ impl Default for InboundState {
             op_log: VecDeque::new(),
             max_in_memory_ops: DEFAULT_MAX_IN_MEMORY_OPS,
             redacted_ops: HashSet::new(),
-            original_envelopes: HashMap::new(),
             imported: None,
         }
     }
-}
-
-impl InboundState {
-    /// Record a validated op into the in-memory log.
-    ///
-    /// Kept separate from the validators so they stay pure — callers opt into
-    /// logging by calling this afterwards. The oldest entry is evicted on
-    /// overflow (FIFO); a compaction checkpoint supersedes the FIFO bound by
-    /// chopping a larger range in one shot.
-    pub fn record_validated_op(&mut self, op: SignedOp) {
-        if self.op_log.len() >= self.max_in_memory_ops && self.max_in_memory_ops > 0 {
-            self.op_log.pop_front();
-        }
-        self.op_log.push_back(op);
-    }
-
-    /// Apply a host-emitted compaction checkpoint to this op log.
-    ///
-    /// Returns the number of ops evicted. Fails with
-    /// [`CompactionError::PrefixHashMismatch`] if the hash recomputed from
-    /// the local log's prefix-up-to-`up_to_seq` doesn't match the
-    /// checkpoint's — the log is left untouched then.
-    ///
-    /// Matches every op with `op.artifact == checkpoint.artifact &&
-    /// op.seq <= checkpoint.up_to_seq`; other artifacts are unaffected (the
-    /// validator filters on artifact so a future shared-log design doesn't
-    /// silently break).
-    ///
-    /// The prefix hash is computed over matching ops sorted by `seq`
-    /// ascending — zero overhead for an in-order log, a negligible sort cost
-    /// otherwise (≤ 4096 ops at v1 scale).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CompactionError::PrefixHashMismatch`] if the locally
-    /// recomputed prefix hash doesn't match the checkpoint's, or
-    /// [`CompactionError::Malformed`] if hashing the prefix itself fails.
-    pub fn apply_compaction(
-        &mut self,
-        checkpoint: &CompactionCheckpoint,
-    ) -> Result<usize, CompactionError> {
-        // Gather + sort the candidate prefix, substituting the
-        // **pre-redaction** envelope for a redacted op — the prefix hash is
-        // computed over original bytes so a peer that saw a Redact before a
-        // Compaction still verifies the checkpoint (hash original, not marker, bytes).
-        let mut prefix: Vec<SignedOp> = self
-            .op_log
-            .iter()
-            .filter(|op| op_in_checkpoint_prefix(op, checkpoint))
-            .map(|op| {
-                let id = OpId::from_op(op);
-                if self.redacted_ops.contains(&id)
-                    && let Some(original) = self.original_envelopes.get(&id)
-                {
-                    (**original).clone()
-                } else {
-                    op.clone()
-                }
-            })
-            .collect();
-        prefix.sort_by_key(|op| op.seq);
-
-        let recomputed = hash_op_prefix(&prefix).map_err(CompactionError::Malformed)?;
-        if recomputed != checkpoint.prefix_hash {
-            return Err(CompactionError::PrefixHashMismatch);
-        }
-
-        // Evict in place. Redact ops themselves survive compaction — they
-        // carry the audit record for a removal that may need to stay visible
-        // after the targeted op is gone.
-        let before = self.op_log.len();
-        self.op_log.retain(|op| {
-            !(op_in_checkpoint_prefix(op, checkpoint) && op.kind != OpKind::Redaction)
-        });
-        Ok(before.saturating_sub(self.op_log.len()))
-    }
-
-    /// Whether this log holds `op` exactly, signature included: admitted
-    /// here before, whether it is still in the log as it arrived or was
-    /// redacted since. A write reaches a device more than once (a host's
-    /// catch-up and the live link, a second link, a reconnect), and a copy
-    /// of one already held is that write again, never a replay of it.
-    #[must_use]
-    pub fn holds(&self, op: &SignedOp) -> bool {
-        self.op_log.iter().any(|held| held == op)
-            || self
-                .original_envelopes
-                .get(&OpId::from_op(op))
-                .is_some_and(|original| **original == *op)
-    }
-
-    /// Is this op-id in `redacted_ops`? Consulted by the broker before
-    /// fanning a freshly-arrived op out, and by the validator to rewrite a
-    /// late-arriving op's payload to the redacted marker.
-    pub fn is_redacted(&self, op_id: OpId) -> bool {
-        self.redacted_ops.contains(&op_id)
-    }
-
-    /// Apply a parsed [`RedactRequest`] to this state.
-    ///
-    /// On success: inserts `req.target_op_id` into `redacted_ops`; walks
-    /// `op_log` and, for every matching entry, snapshots the pre-redaction
-    /// envelope into `original_envelopes`, then rewrites the entry's
-    /// `payload` to a [`RedactedMarker::v1`] blob; returns the number of
-    /// entries rewritten (zero is valid — compacted away, or arriving later).
-    ///
-    /// On failure, [`RedactionError`] surfaces verbatim from the caller's
-    /// pre-parsed request — this does not re-parse; callers run
-    /// [`parse_redact_payload`] first.
-    ///
-    /// Does **not** add the Redact op itself to `op_log` — the broker's hot
-    /// path records the validated op before calling here.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RedactionError::Malformed`] if serialising the redacted
-    /// marker payload fails.
-    pub fn apply_redaction(&mut self, req: &RedactRequest) -> Result<usize, RedactionError> {
-        let target = req.target_op_id;
-        self.redacted_ops.insert(target);
-        let marker_bytes = RedactedMarker::v1()
-            .canonical()
-            .map_err(RedactionError::Malformed)?;
-        let mut rewritten: usize = 0;
-        for entry in &mut self.op_log {
-            if OpId::from_op(entry) == target && entry.kind != OpKind::Redaction {
-                // Snapshot the pre-redaction envelope for audit + stable compaction
-                // prefix hash. Only the first sighting matters — replays of the same
-                // target are idempotent.
-                self.original_envelopes
-                    .entry(target)
-                    .or_insert_with(|| Box::new(entry.clone()));
-                entry.payload.clone_from(&marker_bytes);
-                rewritten = rewritten.saturating_add(1);
-            }
-        }
-        Ok(rewritten)
-    }
-}
-
-/// `collab_admission::validate_admitted_inbound_op` for an op a receiver already admitted as
-/// its author's and the member's, when it kept it: its signature, its time
-/// and its place in the log are checked, never its grants a second time. A
-/// change made for a caller elsewhere is decided where it was kept, with the
-/// signed call the change carries; this path cannot see the call again.
-///
-/// `history` for an op replayed from retained history (`collab_admission::validate_replayed_inbound_op`).
-///
-/// # Errors
-///
-/// As `collab_admission::validate_admitted_inbound_op`, but never a policy error.
-pub fn validate_kept_inbound_op(
-    op: &SignedOp,
-    state: &mut InboundState,
-    now: SystemTime,
-    max_clock_skew: Duration,
-    history: bool,
-) -> Result<(), ValidationError> {
-    verify_inbound_time(op, now, max_clock_skew, history)?;
-    validate_log(op, state)
 }
 
 /// The signature every inbound op carries, and its timestamp within the
@@ -806,9 +635,7 @@ fn check_redact_payload(op: &SignedOp, state: &InboundState) -> Result<(), Valid
     let req = parse_redact_payload(op).map_err(ValidationError::MalformedRedact)?;
     // Recursive-redaction check: walk the op log for an entry whose
     // derived OpId matches `req.target_op_id` and is itself `Redact` —
-    // disallowed. Bounded by max_in_memory_ops; original_envelopes isn't
-    // consulted since a previously-redacted Redact would have been
-    // refused here on first apply, so by induction the cache never holds one.
+    // disallowed. Bounded by max_in_memory_ops.
     for entry in &state.op_log {
         if entry.kind == OpKind::Redaction && OpId::from_op(entry) == req.target_op_id {
             return Err(ValidationError::RecursiveRedaction {
@@ -817,14 +644,4 @@ fn check_redact_payload(op: &SignedOp, state: &InboundState) -> Result<(), Valid
         }
     }
     Ok(())
-}
-
-/// Does `op` fall within `checkpoint`'s prefix — same artifact, `seq` no
-/// later than the checkpoint's `up_to_seq`? Shared by both the hash
-/// recomputation and the eviction pass in [`InboundState::apply_compaction`]
-/// so the two stay in lock-step by construction.
-fn op_in_checkpoint_prefix(op: &SignedOp, checkpoint: &CompactionCheckpoint) -> bool {
-    let same_artifact = op.artifact == checkpoint.artifact;
-    let within_prefix = op.seq <= checkpoint.up_to_seq;
-    same_artifact && within_prefix
 }

@@ -24,7 +24,6 @@ use key_group::{
 };
 use key_group::{KeyGroup, MemberKey, VaultKey};
 use tilo_actions::remote::native_media::{Command, Issue, Request, State};
-use tilo_broker_core::collab_core::BrokerChannels;
 use tilo_compositor::OutputConfig;
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
 
@@ -139,9 +138,6 @@ impl KeyDirectory for Directory {
 /// someone founds them.
 fn keys(device: u8, vault: u8, admitted: &[u8]) -> (KeyProvider, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("a directory to keep channel state in");
-    let checks = Arc::new(tilo_broker_core::collab_core::BrokerSealChecks(Arc::new(
-        Mutex::new(BrokerChannels::default()),
-    )));
     let encryption = WorkspaceKeys::open(
         KeysConfig {
             state: Arc::new(key_group::KeyDir::new(directory.path().join("channels"))),
@@ -152,7 +148,6 @@ fn keys(device: u8, vault: u8, admitted: &[u8]) -> (KeyProvider, tempfile::TempD
         Box::new(Directory {
             admitted: admitted.iter().copied().map(key).collect(),
         }),
-        checks,
     )
     .expect("a channel service");
     let provider = KeyProvider::default();

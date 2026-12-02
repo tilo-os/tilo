@@ -3305,8 +3305,7 @@ impl Workspaces {
                     author,
                     message.clone(),
                     (app.to_owned(), document.clone()),
-                    compact && last,
-                    notice,
+                    (compact && last, notice, false),
                     &mut staged,
                 )
                 .await;

@@ -1,8 +1,7 @@
 use super::*;
-use crate::seal_checks::SealChecks;
+use crate::KeysNow;
 use crate::testing::*;
 use collab_types::{ArtifactId, ContentRetention};
-use crate::KeysNow;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -11,7 +10,6 @@ struct Device {
     /// created it ([`create`]).
     founds: Arc<std::sync::atomic::AtomicBool>,
     service: WorkspaceKeys,
-    seal_checks: Arc<SealChecks>,
     endpoint: Endpoint,
 }
 
@@ -40,7 +38,6 @@ fn sealed_device(
     dir: &Path,
 ) -> Device {
     workspace.queues.lock().unwrap().entry(id).or_default();
-    let seal_checks = Arc::new(SealChecks::default());
     // The first device created the workspace.
     let founds = Arc::new(std::sync::atomic::AtomicBool::new(id == 0));
     let service = WorkspaceKeys::open(
@@ -54,13 +51,11 @@ fn sealed_device(
             policy: policy.clone(),
             founds: Arc::clone(&founds),
         }),
-        Arc::clone(&seal_checks) as Arc<dyn SealCheckRegistry>,
     )
     .unwrap();
     Device {
         founds,
         service,
-        seal_checks,
         endpoint: Endpoint {
             workspace: Arc::clone(workspace),
             id,
@@ -94,10 +89,14 @@ fn ready_epoch(access: &KeyAccess) -> Option<u64> {
     }
 }
 
+/// Whether `device` knows its workspace has a group, so it never takes a record of it for
+/// plaintext: a member admitted later only ever sees a Welcome.
 fn refuses_plaintext(device: &Device) -> bool {
-    !device
-        .seal_checks
-        .allows_document(&device.endpoint.workspace_id.to_string(), None)
+    device
+        .service
+        .peers
+        .get(&device.endpoint.workspace_id)
+        .is_some_and(|entry| entry.peer.knows_group())
 }
 
 #[test]
@@ -532,13 +531,12 @@ fn a_new_group_is_encrypted_from_creation_and_follows_the_policy() {
     );
     assert!(
         refuses_plaintext(&laptop),
-        "seal_check: {:?} peer: {:?}",
-        laptop.service.registered.get(&workspace_id),
+        "peer: {:?}",
         laptop
             .service
             .peers
             .get(&workspace_id)
-            .map(|e| (e.peer.access(), e.peer.seal_check()))
+            .map(|e| e.peer.access())
     );
 
     policy.allowed.lock().unwrap().remove(&public(2));
@@ -1348,7 +1346,7 @@ fn delivery_survives_a_network_outage() {
 }
 
 #[test]
-fn group_state_and_seal_checks_survive_a_restart() {
+fn group_state_survives_a_restart() {
     let workspace = Arc::new(Workspace::default());
     let workspace_id = WorkspaceId::new();
     let policy = Policy::default();
@@ -1368,7 +1366,7 @@ fn group_state_and_seal_checks_survive_a_restart() {
         let mut restarted = device(&workspace, workspace_id, id, seed, &policy, dir);
         assert!(
             refuses_plaintext(&restarted),
-            "the plaintext seal_check holds from the first op after a restart"
+            "the group is known from the first op after a restart"
         );
         assert!(ready_epoch(&restarted.service.access(workspace_id, now)).is_some());
     }
@@ -1935,11 +1933,7 @@ fn without_a_store_nothing_is_due() {
     *policy.announces.lock().unwrap() = Some(Announcements::Own(Arc::new(
         std::sync::atomic::AtomicU64::new(1),
     )));
-    let seal_checks = Arc::new(SealChecks::default());
-    let mut service = WorkspaceKeys::without_store(
-        Box::new(Directory::new(policy.clone())),
-        Arc::clone(&seal_checks) as Arc<dyn SealCheckRegistry>,
-    );
+    let mut service = WorkspaceKeys::without_store(Box::new(Directory::new(policy.clone())));
     let endpoint = Endpoint::join(&workspace, workspace_id, 0);
     let now = Instant::now();
     assert!(matches!(
@@ -1964,8 +1958,7 @@ fn without_a_store_nothing_is_due() {
         "no governance was sent"
     );
     // A workspace with a governance of its own too: still no state of its own.
-    let mut listed_keys =
-        WorkspaceKeys::without_store(Box::new(Directory::new(policy)), seal_checks);
+    let mut listed_keys = WorkspaceKeys::without_store(Box::new(Directory::new(policy)));
     assert!(matches!(
         listed_keys.access(workspace_id, now),
         KeyAccess::NoSecretStore
@@ -2028,10 +2021,8 @@ fn a_reader_with_ownership_that_signs_later_reads_a_key_holders_group() {
                     role: KeyRole::Follower,
                 },
                 Box::new(Directory::new(policy.clone())),
-                Arc::new(SealChecks::default()),
             )
             .unwrap(),
-            seal_checks: Arc::new(SealChecks::default()),
             endpoint: Endpoint::join(&workspace, workspace_id, id),
         }
     };
@@ -2911,10 +2902,8 @@ fn page_signing_later(
                 role: KeyRole::Follower,
             },
             Box::new(Directory::new(policy.clone())),
-            Arc::new(SealChecks::default()),
         )
         .unwrap(),
-        seal_checks: Arc::new(SealChecks::default()),
         endpoint: Endpoint::join(workspace, workspace_id, id),
     }
 }
@@ -3035,7 +3024,8 @@ fn a_lookup_under_a_workspace_lock_never_waits_for_the_key_service() {
     let every_member = collab_types::EVERY_MEMBER;
 
     // A pass of the service holds its state: the lookup answers, and answers at once.
-    let answered = access.with_service(|_| access.group_keys_now(&workspace_id.to_string(), every_member));
+    let answered =
+        access.with_service(|_| access.group_keys_now(&workspace_id.to_string(), every_member));
     assert!(
         matches!(answered, Some(KeysNow::Busy)),
         "a lookup taken while the service is in a pass answers that it is busy: {answered:?}"

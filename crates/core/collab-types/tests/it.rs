@@ -9,7 +9,5 @@
 
 #[path = "canonical.rs"]
 mod canonical;
-#[path = "compaction.rs"]
-mod compaction;
 #[path = "signing.rs"]
 mod signing;

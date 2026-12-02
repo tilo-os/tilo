@@ -95,7 +95,6 @@ use tilo_seal::{Context, Label};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::persistence::MemberRecord;
-use crate::seal_check::SealCheck;
 use crate::signer::{DeviceSigner, complete_now};
 use crate::{
     ContentKeyring, ContentKeys, Error, KeyGroup, KeyPackage, MemberKey, Result, VaultKey,
@@ -740,17 +739,6 @@ impl GroupPeer {
                 Some(keys)
             }
             MemberRecord::Waiting(_) | MemberRecord::Removed => None,
-        }
-    }
-
-    /// What a broker checks every document op of this workspace against.
-    pub fn seal_check(&self) -> SealCheck {
-        SealCheck {
-            // A device that knows the workspace has a group (it saw its
-            // genesis or a commit of it, or is in it) must never take the
-            // record for plaintext, whether or not it ever saw the genesis
-            // itself: a member admitted later only ever sees a Welcome.
-            encryption_required: self.knows_group(),
         }
     }
 

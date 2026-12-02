@@ -715,25 +715,25 @@ workspace's group and this device's keys for it.
 
 An app's write goes from the app to the collaboration broker client
 (`collaboration`, 56,611), over the `runtime-collab` wire (14,012) to the
-workspace service's broker (`tilo-workspace-service` `apps/collab_app_broker`,
-65,255), and into `tilo-peer-state`'s owner journal. From there it travels
-over the device link `tilo-peer-state-direct/4` (`tilo-server-protocol`
-`transport.rs`, `tilo-peer-state` `direct.rs`), which carries the workspace's
-records, its governance and the content they name on one connection; each
-device keeps what it reads in `tilo_peer_state::store::Store`.
+daemon's broker (`app-host` `collab_app_broker`, 75,872), and into
+`tilo-peer-state`'s owner journal. From there it travels over the device link
+`tilo-peer-state-direct/4` (`tilo-server-protocol` `transport.rs`,
+`tilo-peer-state` `direct.rs`), which carries the workspace's records, its
+governance and the content they name on one connection; each device keeps
+what it reads in `tilo_peer_state::store::Store`.
 
 The copies:
 
 | Concept | Copies |
 |---|---|
-| Frame and document stores | `tilo-peer-state` `Store` (one frame file per write); the host's retained changes (`tilo-workspace-service` `workspaces/` `workspace_stores.rs`, `sealed_documents.rs`); `fs` `kept_documents` |
+| Frame and document stores | `tilo-peer-state` `Store` (one frame file per write); the host's own `StatePeer` persistence (`tilo-workspace-service` `workspaces/` `peer_parts.rs`, `change_log.rs`, `document_format.rs`, `store_frames.rs`) and its sealed changes (`sealed_documents.rs`); `fs` `kept_documents` |
 | Compaction | `tilo-workspace-service` `workspaces/sealed_documents.rs` and `workspaces/replacing.rs`; `tilo-peer-state` `sealed_compaction` |
 | Document sync protocols | `tilo-peer-state-direct/4` (records, governance and content on one link) |
 | Resource index | `resource-store` (7,475, used only by the workspace service); `tilolang-tilo` `index/` on redb (10,614); `tilolang-tilo` `TiloStore` |
-| Brokers | `collaboration` `broker*.rs` (13,813); `collab_app_broker` (65,255) |
+| Brokers | `collaboration` `broker*.rs` (13,813); `app-host` `collab_app_broker` (75,872) |
 | Settings | the host's `person_settings` (the person's and the device's sections are resources of the workspace, read through `settings-store`'s typed readers) |
 | File tree | `fs` `tree_sync.rs` (the workspace service, the standalone runtime, and the fs daemon through the session's `files-tree` socket), with one tree writer since a60e81727f2 |
-| File bytes and keys | `fs` `FileArea` with iroh-blobs and its own ALPNs (`tilo-fs/session-link/1`, `tilo-fs/file-keys/1`, `tilo/fs/certify/1`, `tilo-fs-workspace-authority/1`); `tilo-content` (4,004) with `content-device` (706); `runtime-fs` blobs |
+| File bytes and keys | `fs` `FileArea` with iroh-blobs; `tilo-content` (4,004) with `content-device` (706); `runtime-fs` blobs |
 | File presentation | FUSE in `fs/src/fs/fuse.rs`; native Btrfs and fanotify in `fs-native` (10,340); the mirror folder `sync_folder`; `runtime-fs` (14,011) |
 
 Cloud mounts (`fs/src/cloud`, 6,815) talk to outside providers and are a
@@ -843,18 +843,14 @@ and screen share only, never documents, and stays as it is.
 
 | Delete | Size |
 |---|---|
-| `Envelope::Delta`, co-edit and anti-entropy (`tilo-server-session`, `tilo-server-client` co-edit, delta coding in `tilo-delivery-protocol`) | ~3,500 |
-| The host retained store: `tilo-workspace-service` `store/`, `persistence.rs`, `compaction.rs`, and `tilo-server-store` | ~17,500 |
-| `link_follow.rs` and the two-carrier path | ~1,500 |
-| `tilo-personal-store/1` and `tilo-server-sibling/2` | ~1,500 |
+| The host's own `StatePeer` persistence beside the frame store (`peer_parts.rs`, `change_log.rs`, `document_format.rs`, `store_frames.rs`) | ~2,500 |
 | The tilolang redb index and the `TiloStore` mirror, keeping the pager | ~15,000 |
-| The overlap in `collab_app_broker` | ~30,000 |
-| `tilo_fs::sync` and the fs ALPNs | ~2,000 |
+| The overlap in `collab_app_broker` | ~1,500 |
 | `fs` `kept_documents`, `runtime-fs` blobs, `content-device` | ~3,000 |
 | The Files tree's own chunk documents and sync: `fs` `tree_sync` and `namespace/chunks.rs`, the workspace service's `files.rs` backend and `files/socket.rs`, and the Files special cases in admission (`collab-types` `files_open_step`, `tilo-server-protocol` `puts_files`), all in the push that puts the tree into the store | ~5,500 |
 | The one-time step that brings an existing tree into the store, the only reader left of the chunk documents, once the company instance and every dev stack has moved (owner: **Files travel at disk and network speed** session) | (new) |
 
-About 75k lines. Owners: **One engine** session (replica, frame store,
+About 27k lines. Owners: **One engine** session (workspace copies, frame store,
 link, compaction, broker, files); **tilolang onto the resource store**
 session (the index and `TiloStore`); **one workspace** session (settings).
 

@@ -30,25 +30,15 @@ settings-store = { package = "tilo-settings-store", version = "0.1.0", path = ".
 # control types — without the native client transport.
 runtime-collab = { package = "tilo-runtime-collab", version = "0.1.0", path = "../runtime-collab", default-features = false }
 tracing.workspace = true
-# The wall clock a policy question is decided at, as every host reads it.
-tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
-# The channels a workspace's records are sealed in: the check a governance state keeps.
-key-group = { package = "tilo-key-group", version = "0.1.0", path = "../key-group" }
-uuid.workspace = true
 ed25519-dalek.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
-# A stored history record's envelope.
-postcard = { workspace = true, features = ["alloc", "use-std"] }
-# Where a device keeps the history its records' ops are scrolled back from.
-tilo-paths.workspace = true
 tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
 
 [dev-dependencies]
 # The record tests read workspaces through the isolated automerge workers a test binary serves.
 tilo-automerge-isolate.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

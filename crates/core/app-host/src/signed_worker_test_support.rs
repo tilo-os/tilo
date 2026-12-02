@@ -431,7 +431,6 @@ impl OriginalWorkspace {
         services.document_content = document_content;
         let (state, bridge_rx) = AppBrokerState::new_configured(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             publisher,
             Some(membership.authority()),
             None,

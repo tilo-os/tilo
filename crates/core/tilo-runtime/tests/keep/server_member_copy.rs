@@ -35,7 +35,6 @@ async fn own_service(
         &state.join("groups"),
         key_group::VaultKey::new([3; 32]),
         Arc::clone(&signer),
-        Arc::new(key_group::NoSealChecks),
     )
     .expect("the laptop's key service opens");
     let service = own_device::open(

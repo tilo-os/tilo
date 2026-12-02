@@ -430,7 +430,6 @@ impl KeptServer {
                 key: &identity.device_signing_key,
                 identity: device,
                 endpoint: endpoint.clone(),
-                seal_checks: Arc::new(key_group::NoSealChecks),
                 apps: app_serving.clone(),
                 founding_registries: None,
                 configure: Some(Box::new(move |config| {

@@ -49,8 +49,6 @@ use tilo_app_host::agents::agent_keys::{AgentSigner, Signed, this_device};
 use tilo_app_host::agents::events::WorkspaceEvents;
 use tilo_app_host::{
     collab_broker::{AppActionBroker, BrokerHandle, FanoutState},
-    collab_core::{BrokerChannels, BrokerSealChecks},
-    collab_history::CollabHistoryStore,
     collab_outbound::PeerPublisher,
     services::{
         HostedWorkspaces, LauncherServices, ProcessServices, PublishedResources,
@@ -99,9 +97,6 @@ const MCP_CLIENT: &str = "mcp";
 /// agent and the person may. An asked action still asks.
 pub(crate) const UNNAMED_AGENT: &str = "agent";
 
-/// Durable collaboration history, where the desktop session keeps it under
-/// the profile's `XDG_STATE_HOME`.
-const COLLABORATION_HISTORY: &str = "state/tilo/collaboration/history";
 /// The broker's durable invocation journal: a retried invocation id never
 /// starts twice, across restarts too.
 pub(super) const INVOCATION_JOURNAL: &str = "invocations";
@@ -2893,7 +2888,6 @@ impl Daemon {
         {
             apps.keep_serving(&web_entry, &workspaces);
         }
-        let brokers = Arc::new(Mutex::new(channels(root)));
         let fanout = Arc::new(FanoutState::new());
         // What apps may found records with here: the kinds their installed
         // manifests declare, or, in dev mode, the kinds a build names.
@@ -2993,7 +2987,6 @@ impl Daemon {
         let workspaces = open_workspaces(
             &identity,
             endpoint,
-            Arc::clone(&brokers),
             app_serving.clone(),
             keeping.as_ref().zip(itself.clone()),
             founding_registries,
@@ -3299,7 +3292,7 @@ impl Daemon {
         // The person's formats and zone, as their region keeps them, reach every instance this
         // device hosts for them: read now, and again whenever they change it.
         follow_region(&apps, workspaces.copies(), identity.cert.user_public_key);
-        workspaces.follow_admitted_writes(Arc::clone(&brokers), Arc::clone(&fanout));
+        workspaces.follow_admitted_writes(Arc::clone(&fanout));
         // The files of the workspaces whose work this device takes, once the broker that carries
         // their records runs: where a member taking a workspace's work runs it.
         let replica_slot = take_work::files::ReplicaSlot::default();
@@ -3671,7 +3664,6 @@ impl Daemon {
                 speakers: speakers.as_ref(),
                 fanout: &fanout,
             },
-            brokers,
             Arc::clone(&fanout),
         )?;
         // A session reads content through this device's one store, and what it asks for that the
@@ -4525,7 +4517,6 @@ const FOUNDING_REGISTRIES: &str = "registries.toml";
 fn open_workspaces(
     identity: &Identity,
     endpoint: iroh::Endpoint,
-    brokers: Arc<Mutex<BrokerChannels>>,
     apps: Option<Arc<dyn tilo_workspace_service::app_serving::AppActionServer>>,
     keeping: Option<(
         &super::keep::Keeping,
@@ -4565,7 +4556,6 @@ fn open_workspaces(
                 key: &key,
                 identity: device,
                 endpoint,
-                seal_checks: Arc::new(BrokerSealChecks(brokers)),
                 apps,
                 configure,
                 founding_registries,
@@ -4674,7 +4664,6 @@ fn live_links(live: &Arc<super::live_relay::Live>) -> tilo_app_host::shell::Live
 /// Start the collaboration broker over this profile's services.
 fn start_broker(
     parts: BrokerParts<'_>,
-    channels: Arc<Mutex<BrokerChannels>>,
     fanout: Arc<FanoutState>,
 ) -> io::Result<(tilo_app_host::policy_clock::PolicyOrigin, BrokerHandle)> {
     let (policy_origin, policy_time) = execution_policy_clock()?;
@@ -4694,7 +4683,6 @@ fn start_broker(
             as Arc<dyn tilo_app_host::workspace_commits::WorkspaceCommits>),
         None,
         broker_services(parts, policy_time),
-        channels,
         fanout,
     )?;
     Ok((policy_origin, broker))
@@ -9801,21 +9789,6 @@ fn serve_device_endpoint(serving: EndpointServing<'_>) -> iroh::protocol::Router
     }
     router = router.accept(tilo_peer_state::actions::ACTIONS_ALPN, actions);
     router.spawn()
-}
-
-/// The broker's channel state, with the profile's durable collaboration
-/// history. Without it scrollback is limited to memory, as in the desktop
-/// session, and the host still serves.
-fn channels(root: &Path) -> BrokerChannels {
-    let mut channels = BrokerChannels::default();
-    match CollabHistoryStore::open(root.join(COLLABORATION_HISTORY)) {
-        Ok(history) => channels.history = Some(history),
-        Err(error) => tracing::warn!(
-            %error,
-            "durable collaboration history unavailable; scrollback is limited to memory"
-        ),
-    }
-    channels
 }
 
 /// What the files of the workspaces whose work this device takes are held with.

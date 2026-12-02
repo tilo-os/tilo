@@ -619,9 +619,7 @@ mod tests {
         RemoteActionTarget,
     };
 
-    use super::super::{
-        AppBrokerState, BrokerChannels, FanoutState, InputSpec, InvocationEnvelope, PeerPublisher,
-    };
+    use super::super::{AppBrokerState, FanoutState, InputSpec, InvocationEnvelope, PeerPublisher};
     use super::*;
     use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
 
@@ -968,7 +966,6 @@ mod tests {
         let fanout = Arc::new(FanoutState::new());
         let (state, _bridge) = AppBrokerState::new_configured(
             &fanout,
-            Arc::new(Mutex::new(BrokerChannels::default())),
             PeerPublisher::disabled(),
             Some(tree.authority()),
             None,

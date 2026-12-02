@@ -209,7 +209,7 @@ impl Fixture {
         let grants = self.grants.clone();
         let author = Authority::person(Party::new(self.subjects(), &grants));
         validate_admitted_inbound_op(op, &author, &mut self.state, t(10), CLOCK_SKEW)?;
-        self.state.record_validated_op(op.clone());
+        self.state.op_log.push_back(op.clone());
         Ok(())
     }
 

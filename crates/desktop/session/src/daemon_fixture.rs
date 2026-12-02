@@ -469,7 +469,6 @@ impl TestDaemon {
                     tilo_app_host::collab_outbound::PeerPublisher::disabled(),
                     None,
                     services,
-                    Arc::default(),
                     fanout,
                 )
             })

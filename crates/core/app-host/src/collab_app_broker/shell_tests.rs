@@ -498,7 +498,6 @@ async fn device_serving_by(
             ..membership.services()
         },
         trusted(),
-        Arc::default(),
         Arc::new(FanoutState::new()),
     )
     .unwrap();

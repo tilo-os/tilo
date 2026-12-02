@@ -450,17 +450,11 @@ async fn certified_local_host_requires_a_registered_policy_origin() {
             let fanout = Arc::new(FanoutState::new());
             let (state, _) = AppBrokerState::new(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 Some(env.membership.clone()),
                 None,
             );
-            assert!(
-                state
-                    .certificate_authority
-                    .set(env.authority)
-                    .is_ok()
-            );
+            assert!(state.certificate_authority.set(env.authority).is_ok());
             let error = state
                 .certified_local_action_provider(&caller, &evidence, false)
                 .err()
@@ -601,7 +595,6 @@ async fn certified_person_context_uses_signed_owner_device_and_current_execution
             let fanout = Arc::new(FanoutState::new());
             let (state, _) = AppBrokerState::new(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 Some(env.membership.clone()),
                 None,
@@ -656,7 +649,6 @@ async fn certified_person_context_refuses_other_workspaces_and_expired_original_
             let fanout = Arc::new(FanoutState::new());
             let (ordinary, _) = AppBrokerState::new(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 Some(env.membership.clone()),
                 None,
@@ -681,7 +673,6 @@ async fn certified_person_context_refuses_other_workspaces_and_expired_original_
                 CurrentHost::new(&env.route, &env.cert, Some(env.origin.capture().unwrap()));
             let (state, _) = AppBrokerState::new(
                 &fanout,
-                Arc::new(Mutex::new(BrokerChannels::default())),
                 env.publisher.clone(),
                 Some(env.membership.clone()),
                 None,

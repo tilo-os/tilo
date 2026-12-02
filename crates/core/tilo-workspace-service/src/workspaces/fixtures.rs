@@ -1337,7 +1337,6 @@ async fn keyed(
         &state_root.join("groups"),
         key_group::VaultKey::new([5; 32]),
         signer,
-        Arc::new(key_group::NoSealChecks),
     )
     .expect("the device's key service opens");
     let host = host_on_with(
