@@ -31,6 +31,9 @@ pub(crate) struct HeldInput {
     /// The window stands in for an app still on its way to it (a launch's loading window): it holds
     /// everything until it gives its place, and hands what it holds to the app that takes it.
     stands_in: bool,
+    /// The window is handing on what it held, as if it had just been typed: a key handed on is
+    /// never held again, whatever the window still owes for it.
+    handing_input: bool,
 }
 
 impl HeldInput {
@@ -66,6 +69,12 @@ impl HeldInput {
     /// lands, and the keys typed after it wait for that frame.
     pub(crate) fn owe_frame(&mut self) {
         self.owed = true;
+    }
+
+    /// Whether the window is handing on what it held ([`Self::release_held_input`]): a key it is
+    /// giving the tree is not held again for a frame the window still owes.
+    pub(crate) fn handing_on(&self) -> bool {
+        self.handing_input
     }
 
     /// Queue `event`, pressed with `modifiers`: behind what waits already, or because nothing in
@@ -158,6 +167,11 @@ impl super::App {
         // A press the window sent its app and the app has not answered holds the keys after it,
         // whether the window queued the press itself or handed it to its app as that action's
         // call: both answer with what they opened, and the keys typed meanwhile are its field's.
+        // What the window is handing on was typed before the frame it waited for: it reaches the
+        // tree now, never behind another frame.
+        if self.input.held.handing_on() {
+            return Some(event);
+        }
         let awaited = self.press_awaits_answer()
             || awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer());
         if HeldInput::waits(&event) && awaited {
@@ -206,6 +220,11 @@ impl super::App {
     /// Keep `event`, which nothing in the window took, when the window's content is still on its
     /// way. Whether it was kept.
     pub(super) fn keep_unhandled_input(&mut self, event: WindowEvent) -> bool {
+        // What the window is handing on is typed now: a key nothing takes in the frame it is
+        // given goes, as the person's would, rather than waiting for the frame after.
+        if self.input.held.handing_on() {
+            return false;
+        }
         let modifiers = self.input.modifiers;
         self.input
             .held
@@ -247,10 +266,12 @@ impl super::App {
             return pressed;
         }
         let now = self.input.modifiers;
+        self.input.held.handing_input = true;
         for (event, modifiers) in held {
             self.input.modifiers = modifiers;
             self.surface_input(surface, event, false);
         }
+        self.input.held.handing_input = false;
         self.input.modifiers = now;
         surface.request_redraw();
         true

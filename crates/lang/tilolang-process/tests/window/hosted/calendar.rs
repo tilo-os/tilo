@@ -202,3 +202,20 @@ fn a_windows_week_keeps_the_hours_of_its_days() {
         "the window keeps its ways through the weeks"
     );
 }
+
+/// The press that makes an event hands its page the keyboard: the title takes the keys a person
+/// types straight after it, without a click in the field first.
+#[test]
+fn a_new_events_title_takes_the_keys_typed_after_the_press_that_made_it() {
+    let mut session = Session::open(CALENDAR, "ada", Window::live);
+    press_from_the_shell(&mut session, "New event");
+    session.settle();
+    // The person types at once, as a person does whose press was New event.
+    session.window.type_text("Walks walk");
+    session.settle();
+    assert_eq!(
+        title_value(&mut session),
+        "Walks walk",
+        "the page a press opens holds the keyboard in its title"
+    );
+}
