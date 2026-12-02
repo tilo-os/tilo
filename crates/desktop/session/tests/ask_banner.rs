@@ -32,8 +32,9 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tilo_compositor::{OutputConfig, Screenshot};
+use tilo_desktop_search::providers::AppEntry;
 use tilo_service::{AskReceiver, AskSender, Question};
-use tilo_session::{AppSocket, Launches, Options, Session};
+use tilo_session::{AppLists, AppSocket, Launches, Lists, Options, Session};
 
 /// One display's refresh: how often the session asks its clients for their next frame.
 const REFRESH: Duration = Duration::from_millis(16);
@@ -75,6 +76,7 @@ fn session() -> (Session, AskSender, AskReceiver) {
         Options {
             services: vec![Box::new(settings_sections::service::SettingsService::new())],
             asks: Some((asks.clone(), questions.clone())),
+            lists: installed_apps(),
             collab: false,
             ..Options::default()
         },
@@ -91,12 +93,33 @@ fn session_with_control(socket: &Path) -> (Session, AskSender, AskReceiver) {
         &[OutputConfig::new("HEADLESS-1", width, height)],
         Options {
             asks: Some((asks.clone(), questions.clone())),
+            lists: installed_apps(),
             collab: false,
             test_control: Some(socket.to_path_buf()),
             ..Options::default()
         },
     );
     (session, asks, questions)
+}
+
+/// The apps this device lists as installed, as the session reads them: a question is asked by an
+/// app the person has installed here, so the card names it by the device's name for it.
+fn installed_apps() -> Lists {
+    Lists::fixed(AppLists {
+        applications: vec![
+            AppEntry {
+                id: "so.tilo.tube".to_owned(),
+                title: "YouTube".to_owned(),
+                category: None,
+            },
+            AppEntry {
+                id: REACHING.to_owned(),
+                title: "Reaching".to_owned(),
+                category: None,
+            },
+        ],
+        ..AppLists::default()
+    })
 }
 
 /// The question an app asks before it first reaches the internet, as the session asks it of its
@@ -826,6 +849,7 @@ fn reaching_session(
                 collab: true,
                 services: crate::common::seeded_apps_of(device),
                 asks: Some((asks.clone(), questions.clone())),
+                lists: installed_apps(),
                 apps: Some(Rc::clone(&apps) as Rc<dyn tilo_session::AppActions>),
                 launch: Some(Rc::clone(&apps)),
                 app_socket: AppSocket::Launcher,
