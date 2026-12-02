@@ -1063,7 +1063,7 @@ pub fn on_its_daemon_with_store(
 /// # Panics
 /// The home, the daemon or the session does not start.
 #[track_caller]
-fn on_its_daemon_with_store_and_presentation(
+pub fn on_its_daemon_with_store_and_presentation(
     outputs: &[OutputConfig],
     presentation: fn() -> ui::application::ComponentRunnerInputs,
     options: impl FnOnce(&Device) -> Options,

@@ -161,7 +161,9 @@ fn scripted() -> tilolang_youtube::Scripted {
 }
 
 /// Write the launcher the device's daemon starts the apps' connectors through: the stand-in runs
-/// this test binary as the connector process, on the hold the launcher is handed. The apps are this
+/// this test binary as the connector process, on the hold the launcher is handed, and hands every
+/// other launch (the person's shell, a spare tilolang host) to the run's own launcher, as the
+/// daemon's launches went before a connector was asked for. The apps are this
 /// run's own build, installed in the store every session of it reads
 /// ([`crate::common::app_store`]), the `YouTube` client's signed package among them; its manifest
 /// declares the `youtube` origin.
@@ -176,10 +178,12 @@ fn connector_launcher(dir: &Path) -> tilo_test_env::StandIn {
              origin=''\n\
              last=''\n\
              for arg in \"$@\"; do [ \"$last\" = --tilolang-connector ] && origin=\"$arg\"; last=\"$arg\"; done\n\
+             [ -n \"$origin\" ] || exec '{real}' \"$@\"\n\
              export {NAME_ENV}=\"$origin\"\n\
              printf '%s\\n' \"$*\" >> '{ran}'\n\
              exec '{exe}' --exact origin_connector::youtube_connector_child --nocapture\n",
             dir = dir.display(),
+            real = tilo_test_env::sibling_binary("launcher", "tilo-launcher").display(),
             ran = launcher_ran(dir).display(),
             exe = std::env::current_exe()
                 .expect("this test's program")
@@ -209,9 +213,6 @@ fn client_installed(root: &Path) -> (Session, DaemonShell, String) {
     // own launcher read the packages from there, so the connector's app is the client's package.
     crate::common::app_store();
     let launcher = connector_launcher(root);
-    // The launcher the daemon starts a connector through: the test's stand-in, which runs this
-    // test binary as the connector process.
-    tilo_test_env::pin("TILO_LAUNCHER_BIN", launcher.path());
     let apps = Rc::new(tilo_session::apps::Apps::with_launcher(
         tilo_app_launch::SessionEnvironment::from_process(),
         None,
@@ -221,12 +222,13 @@ fn client_installed(root: &Path) -> (Session, DaemonShell, String) {
     // the workspace, as the person's own install does, and answers its network question.
     let mut person_link = None;
     let mut who = String::new();
-    let mut session = crate::common::on_its_daemon_with(
+    let (mut session, _store) = crate::common::on_its_daemon_with_store_and_presentation(
         &[tilo_compositor::OutputConfig::new(
             "HEADLESS-1",
             crate::common::WIDTH,
             crate::common::HEIGHT,
         )],
+        ui::headless::fixture_runner_inputs,
         |device| {
             person_link = Some(
                 device
@@ -252,6 +254,9 @@ fn client_installed(root: &Path) -> (Session, DaemonShell, String) {
                 ..Options::default()
             }
         },
+        // The launcher the daemon starts a connector through: the test's stand-in, named once the
+        // device's home named the run's own launcher and before its daemon reads which one.
+        |_| tilo_test_env::pin("TILO_LAUNCHER_BIN", launcher.path()),
     );
     // The shell shows the workspace the daemon holds, and the apps' records are kept there as a
     // person's session keeps them: what the client writes and what its origin answers are the
