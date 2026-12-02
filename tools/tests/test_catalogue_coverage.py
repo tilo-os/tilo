@@ -504,6 +504,29 @@ class RangeCatalogueCoverageTests(unittest.TestCase):
         problems = self.drift()
         self.assertIn("app/locales/en-US.ftl:5: a `}` closes no `{`", problems)
 
+    def test_a_range_can_leave_a_packages_words_to_the_whole_tree_check(self):
+        # A tilolang package commits no source catalogue: only a compiler can say which keys it
+        # holds, and a push's lint asks t's whole-tree check for them rather than building one.
+        self.commit({"app/app.tl": 'app test.app "App"\n',
+                     "app/locales/en-US.ftl": SOURCE,
+                     "app/locales/de-DE.ftl": SOURCE + "\nd = Nur auf Deutsch\n"})
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(coverage.range_drift(self.root, self.base, self.head(),
+                                                  leave_packages=True), [])
+        self.assertIn("app is a tilolang package", err.getvalue())
+        self.assertIn("policy/catalogue-coverage", err.getvalue())
+
+    def test_a_range_that_judges_packages_builds_this_trees_compiler(self):
+        # Without the flag the package's words are the compiler's to read, and a tree that
+        # cannot build one refuses rather than passing over it.
+        import unittest.mock
+        self.commit({"app/app.tl": 'app test.app "App"\n'})
+        with unittest.mock.patch.object(coverage.derived_catalogue, "binary",
+                                        side_effect=coverage.Unread("no compiler")):
+            with self.assertRaises(coverage.Unread):
+                coverage.range_drift(self.root, self.base, self.head())
+
     def test_the_range_fails_with_the_key_and_the_reason(self):
         self.commit({"app/locales/en-US.ftl": SOURCE + "\nc = Close\n"})
         original = coverage.ROOT

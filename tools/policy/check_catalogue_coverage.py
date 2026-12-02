@@ -44,8 +44,10 @@ the app it is pointed at, so every generated registry is compared here too.
                                          fail on the drift this commit's catalogues add; a
                                          tilolang package's words need the compiler named
                                          here, and are left to the whole-tree check without it
-  check_catalogue_coverage.py --range BASE..HEAD
-                                         fail on the drift this range's catalogues add
+  check_catalogue_coverage.py --range BASE..HEAD [--leave-packages]
+                                         fail on the drift this range's catalogues add; with
+                                         --leave-packages, a tilolang package's words are left
+                                         to the whole-tree check instead of building a compiler
 """
 
 from __future__ import annotations
@@ -420,7 +422,7 @@ def package_at(root: Path, unit: Path, revision: str) -> dict[str, int]:
 
 def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: list[Path],
              after: dict[Path, str], before: dict[Path, str],
-             base: str, head: str | None) -> list[str]:
+             base: str, head: str | None, leave_packages: bool = False) -> list[str]:
     """The drift `touched` introduces, judged in what `after` and `before` hold.
 
     `after` is the tree the change leaves and `before` the one it finds; only
@@ -456,11 +458,12 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
         now = {catalogue.stem: keys_in(after.get(catalogue, "")) for catalogue in files}
         was = {catalogue.stem: keys_in(before.get(catalogue, "")) for catalogue in files}
         if is_package(root / unit):
-            if head is None and TILOLANG is None:
+            if leave_packages or (head is None and TILOLANG is None):
                 # A package's source catalogue is not a file: it is the compiler's, and the
                 # commit hook judges it with the compiler it already built (`--tilolang`).
                 # Without one it names the package and leaves it to the whole-tree check,
-                # rather than build a compiler on every commit.
+                # rather than build a compiler on every commit; a push's lint asks the
+                # whole-tree check for it, so it does not build one either.
                 print(f"catalogue coverage: {unit.as_posix()} is a tilolang package; its words "
                       "are judged by `t test policy/catalogue-coverage`", file=sys.stderr)
                 continue
@@ -551,7 +554,7 @@ def staged_drift(root: Path) -> list[str]:
     return drift_in(root, touched, units, catalogues, after, before, staged_tree(root), None)
 
 
-def range_drift(root: Path, base: str, head: str) -> list[str]:
+def range_drift(root: Path, base: str, head: str, leave_packages: bool = False) -> list[str]:
     """The drift a range introduces in the catalogues and package sources it changes, in path
     order.
 
@@ -560,7 +563,8 @@ def range_drift(root: Path, base: str, head: str) -> list[str]:
     catalogues or package sources differ between `base` and `head` are judged,
     each as `head` leaves it against `base`. What the range leaves alone was
     judged by CI, and a key a commit of the range added and a later one fixed is
-    not drift."""
+    not drift. `leave_packages` names a tilolang package's words to the whole-tree
+    check instead of building this tree's compiler to read them."""
     changed = git(root, "diff", "--name-only", "-z", "--diff-filter=ACMRT",
                   f"{base}..{head}", "--").split(b"\0")
     paths = [
@@ -577,7 +581,8 @@ def range_drift(root: Path, base: str, head: str) -> list[str]:
     )
     after = tree_texts(root, head, catalogues)
     before = tree_texts(root, base, catalogues)
-    return drift_in(root, touched, units, catalogues, after, before, base, head)
+    return drift_in(root, touched, units, catalogues, after, before, base, head,
+                    leave_packages)
 
 
 def named(root: Path, path: Path) -> str:
@@ -612,13 +617,18 @@ def main(argv: list[str]) -> int:
     except Unread as error:
         print(error, file=sys.stderr)
         return 2
-    if arguments[:1] == ["--range"] and len(arguments) == 2:
+    if arguments[:1] == ["--range"]:
+        leave_packages = "--leave-packages" in arguments
+        arguments = [argument for argument in arguments if argument != "--leave-packages"]
+        if len(arguments) != 2:
+            print(__doc__.split("\n\n")[-1].strip(), file=sys.stderr)
+            return 2
         base, _, head = arguments[1].partition("..")
         if not base or not head:
             print(__doc__.split("\n\n")[-1].strip(), file=sys.stderr)
             return 2
         try:
-            return report_change(range_drift(ROOT, base, head), "this range")
+            return report_change(range_drift(ROOT, base, head, leave_packages), "this range")
         except Unread as error:
             print(refused(error), file=sys.stderr)
             return 1

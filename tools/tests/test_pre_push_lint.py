@@ -855,6 +855,34 @@ class PrePushLintTests(unittest.TestCase):
         # A tilolang app's package also asks for the check that type-checks its body.
         self.assertEqual(self.calls(), ["t test app-surfaces sdk-policy app-lints/tl/fixture --json"])
 
+    def test_an_app_source_change_lints_no_cargo_package(self):
+        # A package whose tests read `apps/tl` at run time does not compile it, so a change to
+        # an app cannot move what it compiles: the checks that judge the app are t's app checks,
+        # and the packages that list the app as a read are not linted for it.
+        self.with_t()
+        self.write("apps/tl/fixture/app.tl", 'app so.tilo.fixture "Fixture"\n')
+        self.commit("feat: an app's source")
+        result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        checks = self.calls()[0].split()
+        self.assertNotIn("clippy/fixture-native", checks)
+        self.assertIn("app-lints/tl/fixture", checks)
+
+    def test_an_app_source_change_asks_for_the_whole_tree_catalogue_check(self):
+        # A package's words are the compiler's: the push asks t's whole-tree check for them
+        # instead of building a compiler here, which took a push's first attempt 17 minutes
+        # before any lint had started.
+        self.with_t()
+        self.write("tools/policy/steps.toml",
+                   '[[step]]\nname = "catalogue-coverage"\nrun = "true"\n')
+        self.write("apps/tl/fixture/app.tl", 'app so.tilo.fixture "Fixture"\n')
+        self.commit("feat: an app's source")
+        result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("policy/catalogue-coverage", self.calls()[0].split())
+        self.assertEqual([call for call in self.calls() if "t cargo" in call], [],
+                         "the push must not build a compiler itself")
+
     def test_a_crate_change_scope_says_reaches_the_surfaces_runs_the_gate(self):
         # A crate can render every app's surface without an app file changing, which is how a
         # stale catalogue entry landed; t's answer, not a list of app paths, decides.
@@ -1793,6 +1821,11 @@ class ShellGateTests(unittest.TestCase):
     def test_another_app_names_nothing(self):
         self.assertEqual(self.names("apps/tl/tasks/app.tl"), [])
 
+    def test_a_crate_beside_the_compiler_names_nothing(self):
+        # The compiler's directory, not every `tilolang-*` crate that starts with its name.
+        self.assertEqual(self.names("crates/lang/tilolang-process/src/lib.rs"), [])
+        self.assertEqual(self.names("crates/lang/tilolang-cli/src/main.rs"), [])
+
 
 class AppGateTests(unittest.TestCase):
     """A push that changes what a tilolang app compiles against names that app's type-check."""
@@ -1865,6 +1898,89 @@ class CatalogueGateTests(unittest.TestCase):
         batches = [run.command for run in runs if run.t]
         self.assertEqual(batches, [
             [module.T_CARGO[0], "test", "clippy/fixture-native", "ui-graph", "--json"]])
+
+
+class WordGateTests(unittest.TestCase):
+    """A push that moves a tilolang package's words names t's whole-tree catalogue check.
+
+    A package commits no source catalogue, so only the compiler can say which keys it holds.
+    The push asks the whole-tree check for them rather than building a compiler itself."""
+
+    def names(self, *files: str, steps: bool = True) -> list[str]:
+        module = pre_push_lint()
+        with tempfile.TemporaryDirectory() as root:
+            package = Path(root) / "apps/tl/calendar"
+            package.mkdir(parents=True)
+            (package / "app.tl").write_text("view {}\n")
+            if steps:
+                declared = Path(root) / "tools/policy/steps.toml"
+                declared.parent.mkdir(parents=True)
+                declared.write_text('[[step]]\nname = "catalogue-coverage"\nrun = "true"\n')
+            return module.catalogue_word_checks(Path(root), module.Push(set(files), [], [], []))
+
+    def test_a_package_source_names_the_whole_tree_check(self):
+        self.assertEqual(self.names("apps/tl/calendar/app.tl"), ["policy/catalogue-coverage"])
+
+    def test_a_package_view_names_it_too(self):
+        self.assertEqual(self.names("apps/tl/calendar/views/week.tl"),
+                         ["policy/catalogue-coverage"])
+
+    def test_a_package_translation_names_it_too(self):
+        self.assertEqual(self.names("apps/tl/calendar/locales/de-DE.ftl"),
+                         ["policy/catalogue-coverage"])
+
+    def test_a_crates_committed_catalogue_needs_no_compiler(self):
+        self.assertEqual(self.names("crates/x/locales/en-US.ftl"), [])
+
+    def test_a_tilolang_source_under_a_crate_is_not_a_package(self):
+        self.assertEqual(self.names("crates/lang/tilolang/std/std.tl"), [])
+
+    def test_a_tree_that_does_not_declare_the_step_is_not_asked(self):
+        self.assertEqual(self.names("apps/tl/calendar/app.tl", steps=False), [])
+
+
+class AppReadGateTests(unittest.TestCase):
+    """A package that lists an app's source as a read does not compile it.
+
+    Its tests read the app at run time, so a change to the app cannot move what the package
+    compiles. Only a package that embeds the app compiles it, and the push lints that one."""
+
+    def selection(self, *files: str, source: str = "pub fn answer() -> u32 { 42 }\n"):
+        module = pre_push_lint()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools/ci").mkdir(parents=True)
+            (root / "tools/ci/suites.toml").write_text(
+                '[[cargo]]\npackage = "fixture-native"\ninputs = ["apps/tl/", "tools/"]\n'
+                'readers = ["native/src/lib.rs"]\n')
+            (root / "native/src").mkdir(parents=True)
+            (root / "native/Cargo.toml").write_text(CRATE.format(name="fixture-native"))
+            (root / "native/src/lib.rs").write_text(source)
+            (root / "apps/tl/fixture").mkdir(parents=True)
+            (root / "apps/tl/fixture/app.tl").write_text('app so.tilo.fixture "Fixture"\n')
+            metadata = {"packages": [{
+                "name": "fixture-native",
+                "manifest_path": str(root / "native/Cargo.toml"),
+                "targets": [{"kind": ["lib"]}],
+                "dependencies": [],
+            }]}
+            push = module.Push(set(files), [], [], [])
+            with unittest.mock.patch.object(module, "cargo_metadata", return_value=metadata):
+                return module.select(root, push, set(files))
+
+    def test_an_app_source_lints_no_package_that_only_reads_it(self):
+        selection = self.selection("apps/tl/fixture/app.tl")
+        self.assertEqual(selection.native, [])
+
+    def test_an_app_source_lints_the_package_that_embeds_it(self):
+        selection = self.selection(
+            "apps/tl/fixture/app.tl",
+            source='const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
+        self.assertEqual(selection.native, ["fixture-native"])
+
+    def test_a_rust_file_no_package_owns_still_lints_its_reader(self):
+        selection = self.selection("tools/example.rs")
+        self.assertEqual(selection.native, ["fixture-native"])
 
 
 class PolicyGateTests(unittest.TestCase):

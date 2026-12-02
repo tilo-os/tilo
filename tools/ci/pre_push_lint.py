@@ -769,11 +769,75 @@ def dependants(seeds: set[str], packages: dict[str, dict], root: Path) -> set[st
     return reached - seeds - SYNTHETIC
 
 
+# A tilolang package's source, which marks the directory a package compiles from.
+APP_SOURCE = "app.tl"
+
+
+def app_unit(root: Path, path: str) -> Path | None:
+    """The tilolang package directory a changed app source belongs to: the nearest above it
+    holding an `app.tl`."""
+    for parent in Path(path).parents:
+        if (root / parent / APP_SOURCE).is_file():
+            return parent
+    return None
+
+
+def reads_app(directory: Path, units: set[Path]) -> bool:
+    """Whether a package's own sources compile one of these apps.
+
+    A package compiles an app it embeds: one of its files names the app's path in
+    `include_str!`/`include_bytes!`, or its build script reads the app by name or reads every
+    app under `apps/tl`. A package whose tests read the app at run time compiles nothing of it,
+    whatever its suite lists as inputs.
+    """
+    needles = tuple(f"{unit.as_posix()}/" for unit in units)
+    names = tuple(unit.name for unit in units)
+    # The package's build script, not a test module that happens to be called `build.rs`: a
+    # build script that watches `apps/tl` (a directory watch reruns on any app's file) or reads
+    # the app by name compiles it again.
+    script = directory / "build.rs"
+    if script.is_file():
+        try:
+            text = script.read_text(errors="replace")
+        except OSError:
+            text = ""
+        if "apps/tl" in text or any(f'"{name}"' in text for name in names):
+            return True
+    for source in directory.rglob("*.rs"):
+        if source == script:
+            continue
+        try:
+            text = source.read_text(errors="replace")
+        except OSError:
+            continue
+        if any(needle in text for needle in needles):
+            return True
+    return False
+
+
+def app_readers(root: Path, paths: list[str], packages: dict[str, dict]) -> set[str]:
+    """The members whose build compiles one of these tilolang app sources."""
+    units: set[Path] = set()
+    unplaced: list[str] = []
+    for path in paths:
+        unit = app_unit(root, path)
+        if unit is None:
+            unplaced.append(path)
+        else:
+            units.add(unit)
+    found = set(reading_packages(root, unplaced)) if unplaced else set()
+    for name, package in packages.items():
+        if reads_app(Path(package["manifest_path"]).parent, units):
+            found.add(name)
+    return found
+
+
 def select(root: Path, push: Push, files: set[str]) -> Selection | None:
     """The packages to lint for the host, or None when the push cannot be named.
 
     Those are the packages the commits own or read the changed files through, and the members
-    that build on one of them.
+    that build on one of them. A tilolang app's source is read by the packages that embed it,
+    not by every package whose tests read `apps/tl` at run time.
     """
     metadata = cargo_metadata(root)
     packages, by_dir = package_maps(metadata, root)
@@ -786,14 +850,29 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
     reaching: set[str] = set()
     unowned = sorted(path for path, owner in owned.items()
                      if owner is None and path.endswith(RUST_SUFFIXES))
-    if unowned:
+    # A tilolang app's source belongs to no package. The packages whose tests read `apps/tl` at
+    # run time list it as an input, and a change to any app selects all of them, but their build
+    # reads no app it does not name: only a package that embeds the app (`include_str!` in its
+    # sources, a build script reading it) compiles it, and only that package's lint can say
+    # anything about the change. Linting every reader of `apps/tl` cost a push of one app and one
+    # widget its clippy of fourteen packages it could not have broken (2026-12-01).
+    rust_unowned = [path for path in unowned if path.endswith(".rs")]
+    app_sources = [path for path in unowned if path.endswith(".tl")]
+    readers = set(reading_packages(root, rust_unowned)) if rust_unowned else set()
+    if app_sources:
+        readers |= app_readers(root, app_sources, packages)
+    if rust_unowned or app_sources:
         # A package that reads one of these compiles it, so its lint covers it;
         # one no package reads is a file CI builds outside the workspace.
-        readers = set(reading_packages(root, unowned))
         if not readers:
-            say(f"pre-push: no workspace package reads {', '.join(unowned[:3])}"
-                f"{' and more' if len(unowned) > 3 else ''}, so CI builds them outside the check; "
-                "they are not linted here")
+            named = (f"{', '.join(unowned[:3])}"
+                     f"{' and more' if len(unowned) > 3 else ''}")
+            if app_sources:
+                say(f"pre-push: no workspace package compiles {named}; t's app checks judge "
+                    f"{'it' if len(app_sources) == 1 else 'them'}")
+            else:
+                say(f"pre-push: no workspace package reads {named}, so CI builds them outside "
+                    "the check; they are not linted here")
         reaching |= readers & members
         owners |= readers & members
     seeds = set(owners)
@@ -1056,6 +1135,49 @@ def policy_checks(root: Path, push: Push, named: set[str] | None) -> list[str]:
     return [PAGE_HACK_POLICY] if policy_step_declared(root, PAGE_HACK_POLICY) else []
 
 
+# What a tilolang package's words are written in: `app.tl`, its source, from which the
+# compiler writes the package's source catalogue.
+TILOLANG_PACKAGE_SOURCE = "app.tl"
+# t's whole-tree check of every catalogue, which reads a tilolang package's words with the
+# compiler `app-surfaces-tool` builds. A range's own check cannot see them without building
+# that compiler itself, so the push asks this check for them instead.
+TILOLANG_CATALOGUE_CHECK = "policy/catalogue-coverage"
+
+
+def tilolang_word_change(root: Path, files: set[str]) -> bool:
+    """Whether the push changes a word of a tilolang package.
+
+    The package's source catalogue is not committed: the compiler writes it from the package's
+    sources, so only the compiler can say which keys it holds. The range check judges committed
+    catalogues alone (`check_catalogue_coverage.py --leave-packages`), and a push that can have
+    moved a package's words asks t's whole-tree check for them: that check reads the package
+    with the `app-surfaces-tool` build t keeps, where building one here took a push's first
+    attempt 17 minutes.
+    """
+    for path in files:
+        relative = Path(path)
+        if relative.suffix == ".ftl":
+            if relative.parent.name != "locales":
+                continue
+            unit = relative.parents[1]
+        elif relative.suffix == ".tl":
+            unit = relative.parent
+        else:
+            continue
+        for parent in (unit, *unit.parents):
+            if (root / parent / TILOLANG_PACKAGE_SOURCE).is_file():
+                return True
+    return False
+
+
+def catalogue_word_checks(root: Path, push: Push) -> list[str]:
+    """t's whole-tree catalogue check for the tilolang packages a push changes the words of."""
+    if not tilolang_word_change(root, push.files):
+        return []
+    return ([TILOLANG_CATALOGUE_CHECK] if policy_step_declared(root, TILOLANG_CATALOGUE_CHECK)
+            else [])
+
+
 # What the component catalogue (`crates/ui/ui-graph/components.json`) is
 # generated from: the toolkit's widgets and the window that builds them by name.
 # The catalogue is committed, so a push that changes one of these without
@@ -1107,7 +1229,9 @@ def catalogue_checks(push: Push) -> list[str]:
 SHELL_INPUTS = (
     "apps/tl/shell/",
     "apps/tl/session/surface.json",
-    "crates/lang/tilolang",
+    # The compiler and standard library, not every `tilolang-*` crate beside them: without the
+    # trailing slash a change to `tilolang-process` or `tilolang-cli` ran the shell's compile too.
+    "crates/lang/tilolang/",
 )
 
 
@@ -1228,13 +1352,26 @@ def catalogue_range(root: Path, push: Push) -> int:
         # does: the check builds this tree's tilolang compiler for a push touching a tilolang
         # package, which misses the cache after every rebase onto main's newer compiler, minutes
         # in which main moves and the push loses to it again.
+        #
+        # Through t, a tilolang package's words are t's `policy/catalogue-coverage` to judge,
+        # which builds no compiler here: the check runs on the tree's files alone, and the
+        # whole-tree check runs among the push's t checks with the compiler t already keeps.
+        # Building the compiler in the hook took the first attempt of a push 17 minutes
+        # (2026-12-02, t's `cargo build -p tilolang-cli --no-default-features` through the
+        # builder's cargo), before any lint had started.
+        leave_packages = lints_through_t()
         patch = patch_identity(root, base, head)
-        key = hashlib.sha256(f"catalogue {patch}".encode()).hexdigest() if patch else None
+        # Whether the packages were left to the whole-tree check is part of what a pass stands
+        # for: a patch remembered from a machine that judged them is not one to skip them on.
+        mode = " packages-left" if leave_packages else ""
+        key = (hashlib.sha256(f"catalogue {patch}{mode}".encode()).hexdigest()
+               if patch else None)
         if key is not None and passed_before(root, key) is not None:
             say(f"pre-push: reusing the catalogue pass for patch {patch}")
             continue
         result = subprocess.run(
-            [sys.executable, str(CATALOGUE_COVERAGE), "--range", f"{base}..{head}"],
+            [sys.executable, str(CATALOGUE_COVERAGE), "--range", f"{base}..{head}",
+             *(("--leave-packages",) if leave_packages else ())],
             cwd=root, capture_output=True, text=True, check=False)
         if result.returncode == 0:
             if key is not None:
@@ -2338,7 +2475,7 @@ def surface_only(root: Path, push: Push, options: argparse.Namespace,
     # Which apps `use` a changed package is read from the pushed commit, as the lint builds it.
     work = tree.where() if tree is not None else root
     checks = [*surface_checks(push, scoped_checks(root, push)), *shell_checks(push),
-              *app_checks(work, push)]
+              *app_checks(work, push), *catalogue_word_checks(work, push)]
     if options.plan:
         catalogue_plan(push)
         if checks:
@@ -2468,7 +2605,8 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
                              set(package_maps(selection.metadata, work)[0]))[0] \
                 if lints_through_t() else []
             extra = [*surface_checks(push, scoped), *shell_checks(push),
-                     *app_checks(tree.where(), push)]
+                     *app_checks(tree.where(), push),
+                     *catalogue_word_checks(tree.where(), push)]
             if lints_through_t():
                 extra += [*catalogue_checks(push), *policy_checks(work, push, scoped)]
             named += [name for name in extra if name not in named]
@@ -2501,7 +2639,8 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
                 return 0
         scoped = scoped_checks(work, push)
         extras = [*surface_checks(push, scoped), *catalogue_checks(push), *shell_checks(push),
-                  *app_checks(tree.where(), push), *policy_checks(work, push, scoped)]
+                  *app_checks(tree.where(), push), *policy_checks(work, push, scoped),
+                  *catalogue_word_checks(work, push)]
         extras = [name for name in extras if name not in checks]
         if uncovered:
             say(f"pre-push: no clippy family of t's lints {', '.join(uncovered)}, so neither does "
@@ -2514,7 +2653,7 @@ def lint_packages(root: Path, push: Push, files: set[str], options: argparse.Nam
         # run all the same, so an app a package change no longer compiles refuses the push here.
         scoped = scoped_checks(work, push)
         extras = [*surface_checks(push, scoped), *shell_checks(push),
-                  *app_checks(tree.where(), push)]
+                  *app_checks(tree.where(), push), *catalogue_word_checks(work, push)]
     runs = lint_runs(work, selection, formatting, checks, extras)
     # A lint of files that are not the pushed commit's speaks for no change to stand on later.
     key, reused = earlier_pass(work, push, selection, runs, options, "clippy")
