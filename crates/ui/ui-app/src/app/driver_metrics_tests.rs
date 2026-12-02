@@ -572,6 +572,11 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
     },
     QuietEntry {
         file: "app/driver.rs",
+        entry: "note_person_input",
+        why: "says whose the input handed next is; the send that hands it runs the frame, and nothing drawn reads it.",
+    },
+    QuietEntry {
+        file: "app/driver.rs",
         entry: "outline_targets",
         why: "marks the targets over the PNG a later capture writes of the frame drawn last; no frame reads it.",
     },
