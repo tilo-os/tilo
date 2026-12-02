@@ -980,6 +980,18 @@ impl Layouts {
             .unwrap_or_default()
     }
 
+    /// Add `windows`, the windows a write of `workspace_id` held, to those this device knows it
+    /// wrote or laid out: a look that laid one in while the write was under way knows of it what
+    /// the write's own copy did not, and dropping that would read the window as one this device
+    /// never had when it closed it.
+    fn wrote(&self, workspace_id: WorkspaceId, windows: BTreeSet<u64>) {
+        self.written_windows
+            .borrow_mut()
+            .entry(workspace_id)
+            .or_default()
+            .extend(windows);
+    }
+
     /// Whether every record of every workspace `tree` holds was read here with the workspaces
     /// standing at `version` ([`Self::standing`]), and this session has not moved since: nothing of them can have changed, so no
     /// record is read or written again. Notes what was looked at.
@@ -1993,9 +2005,7 @@ impl Layouts {
                 tracing::debug!(%workspace_id, "the layout's write found nothing to write");
                 // Nothing to write: what this device read is the copy its next write is made on.
                 let written = written();
-                self.written_windows
-                    .borrow_mut()
-                    .insert(workspace_id, windows);
+                self.wrote(workspace_id, windows);
                 self.held(key, |held| held.written = Some(written));
                 self.keep(key, *record, laying.revision);
             }
@@ -2003,9 +2013,7 @@ impl Layouts {
                 Ok(()) => {
                     tracing::debug!(%workspace_id, "the layout's write was taken");
                     let written = written();
-                    self.written_windows
-                        .borrow_mut()
-                        .insert(workspace_id, taken.windows);
+                    self.wrote(workspace_id, taken.windows);
                     // Each change is a step of this person's in the layout's own history: an undo
                     // takes back the last one, whichever of their devices asks for it. A write can
                     // land before this device read the layout (the first window a session opens
