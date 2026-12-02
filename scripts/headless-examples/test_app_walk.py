@@ -339,6 +339,46 @@ class TheSessionAWalkStartsIn(unittest.TestCase):
         self.assertEqual(two[walk.LAN_NETWORKS_ENV], "127.0.0.1")
 
 
+class ASessionThatStoppedAnswering(unittest.TestCase):
+    """A control call the session never answers fails naming where the session's main loop
+    waits, as its liveness socket answers a heartbeat on its own threads."""
+
+    def test_the_failure_names_the_main_threads_wait(self):
+        import socket
+        import tempfile
+        import threading
+
+        with tempfile.TemporaryDirectory() as root:
+            control = Path(root) / "control.sock"
+            silent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            silent.bind(str(control))
+            silent.listen(1)
+            live = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            live.bind(f"{control}.live")
+            live.listen(1)
+            stalled = {"stalled": {"budget_ms": 2000, "ticks": 7, "main_thread_cpu_ms": 0,
+                                   "threads": [{"tid": 1, "name": "tilo-session", "state": "S",
+                                                "wait": "futex_wait_queue",
+                                                "backtrace": "std::sync::mpmc::recv\n"
+                                                             "tilo_session::run::frame"}]}}
+
+            def answer():
+                conn, _ = live.accept()
+                with conn:
+                    conn.recv(1 << 16)
+                    conn.sendall(json.dumps(stalled).encode() + b"\n")
+
+            threading.Thread(target=answer, daemon=True).start()
+            with self.assertRaises(walk.Failed) as failed:
+                walk.real_apps.control_call(control, {"op": "windows"}, timeout=0.2)
+            silent.close()
+            live.close()
+        said = str(failed.exception)
+        self.assertIn("did not answer windows", said)
+        self.assertIn("state=S wait=futex_wait_queue", said)
+        self.assertIn("std::sync::mpmc::recv | tilo_session::run::frame", said)
+
+
 class TheSessionAWalkAttachesTo(unittest.TestCase):
     """A walk's steps walked in a session already running (`--session`, `cargo headless`'s
     state) act on that session's control socket and app store, and a stopped one is refused."""

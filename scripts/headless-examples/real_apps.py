@@ -347,6 +347,35 @@ def socket_length_refusal(path: Path | str) -> str:
     return ""
 
 
+def main_loop_wait(socket_path: Path | str) -> str:
+    """Where the main loop of the session serving `socket_path` waits, as its liveness socket
+    (`<socket>.live`, crates/platform/liveness) answers a heartbeat: the main thread's state and
+    stack once the loop missed the heartbeat's budget, or "" when it answered or nothing listens."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(10)
+            s.connect(f"{socket_path}.live")
+            s.sendall(b'{"op":"heartbeat","budget_ms":2000}\n')
+            buf = b""
+            while b"\n" not in buf:
+                chunk = s.recv(1 << 20)
+                if not chunk:
+                    break
+                buf += chunk
+        answer = json.loads(buf.partition(b"\n")[0] or b"null") or {}
+    except (OSError, ValueError):
+        return ""
+    stalled = answer.get("stalled")
+    if not stalled:
+        return ""
+    main = stalled.get("halfway") or next(iter(stalled.get("threads") or []), None) or {}
+    frames = " | ".join(
+        frame.strip() for frame in str(main.get("backtrace", "")).splitlines() if frame.strip())
+    return (f"; its main loop missed a 2 s heartbeat, using "
+            f"{stalled.get('main_thread_cpu_ms')} ms of CPU, state={main.get('state')} "
+            f"wait={main.get('wait')}: {frames}")
+
+
 def control_call(socket_path: Path | str, payload: dict | str, timeout: float = 30.0) -> dict:
     """One request on a session's test control socket and its reply.
 
@@ -370,10 +399,11 @@ def control_call(socket_path: Path | str, payload: dict | str, timeout: float = 
                 buf += chunk
         except TimeoutError as error:
             # A session that stopped answering is a failure a caller records, never a bare
-            # timeout that ends the walk: it names the socket and how long it waited.
+            # timeout that ends the walk: it names the socket, how long it waited and where the
+            # session's main loop waits, which its liveness socket answers on its own threads.
             raise Failed(
                 f"the control socket {socket_path} did not answer {payload.get('op')} "
-                f"in {timeout + wait:g} s ({error})") from error
+                f"in {timeout + wait:g} s ({error}){main_loop_wait(socket_path)}") from error
     reply = json.loads(buf.partition(b"\n")[0])
     if "err" in reply:
         raise Refused(payload.get("op"), reply["err"])
