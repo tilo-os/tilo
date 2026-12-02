@@ -1414,36 +1414,61 @@ fn typing_a_tasks_title_reruns_the_views_that_read_it(seeded: &Rc<tilolang_proce
     }
 }
 
-/// How long a window opened cold over a workspace of ten thousand tasks may take to draw its
-/// first frame of them, wall time: what a person waits for after launching it.
-const COLD_FIRST_FRAME: Held = Held {
-    optimized_us: 1_000_000,
-    development_us: 6_000_000,
-};
-
-/// A window opened cold over ten thousand tasks the workspace holds draws its sidebar and its
-/// rows within a second: nothing is read whole before the first frame, so the wait follows what
-/// the window shows, never what the workspace holds.
+/// A window opened cold over ten thousand tasks draws its first frame of them with the same reads
+/// of the store as over a thousand: the same commands, queries and counts, and the same changes
+/// of the record's history, which the store read as it took each one in. Nothing is read whole
+/// before the first frame, so the wait follows what the window shows, never what the workspace
+/// holds. A count or listing the store's index has not kept yet is built once, on
+/// its first ask, from the rows it lists: that is the index's work, kept from then on.
 #[test]
-fn a_cold_window_over_ten_thousand_tasks_draws_its_first_frame_within_a_second() {
+fn a_cold_window_over_ten_thousand_tasks_reads_for_its_first_frame_what_it_shows() {
     let _motion = ui::motion::testing::settled();
-    let bus = seeded_tasks(SEEDED);
-    let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
-    let started = tilo_process_services::time::Instant::now();
-    let mut session = on_the_frame_clock(launched_in(&bus, &route));
-    let mut rounds = 0_u32;
-    while session.hosted().view().is_none() || session.titles().is_empty() {
-        let changed = session.host.turn();
-        frame_if_asked(&mut session, changed);
-        rounds = rounds.saturating_add(1);
-        assert!(rounds < 10_000, "the window never showed a task");
-    }
-    let waited = started.elapsed().as_micros() as u64;
+    let first_frame = |tasks: usize| {
+        let bus = seeded_tasks(tasks);
+        let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
+        let (mut session, samples) = ui::tilo_actions::profiling::observe(|| {
+            let mut session = on_the_frame_clock(launched_in(&bus, &route));
+            let mut rounds = 0_u32;
+            while session.hosted().view().is_none() || session.titles().is_empty() {
+                let changed = session.host.turn();
+                frame_if_asked(&mut session, changed);
+                rounds = rounds.saturating_add(1);
+                assert!(rounds < 10_000, "the window never showed a task");
+            }
+            session
+        });
+        let calls = |phase: &str| {
+            samples
+                .iter()
+                .filter(|sample| sample.phase == phase)
+                .map(|sample| sample.calls)
+                .sum::<usize>()
+        };
+        let read = [
+            ("store commands", calls("store.command")),
+            ("queries", calls("store.ask.query")),
+            ("counts", calls("store.ask.count")),
+            ("changes of the history", calls("history.change.read")),
+            ("rows shown", session.titles().len()),
+        ];
+        session.settle();
+        assert!(
+            session.instance().instance().undoable().is_some(),
+            "the window is told what its Undo and Redo would do once it rests"
+        );
+        Session::close(session);
+        read
+    };
+    let few = first_frame(1_000);
+    let many = first_frame(SEEDED);
+    assert_eq!(
+        many, few,
+        "the first frame over {SEEDED} tasks reads what it reads over 1000"
+    );
     assert!(
-        waited <= COLD_FIRST_FRAME.here(),
-        "the first frame of ten thousand tasks took {} ms, past {} ms",
-        waited / 1000,
-        COLD_FIRST_FRAME.here() / 1000
+        few.iter()
+            .any(|(what, read)| *what == "store commands" && *read > 0),
+        "the first frame's reads are counted: {few:?}"
     );
 }
 
@@ -2210,40 +2235,48 @@ fn a_window_open_asks_the_log_once_for_undo_and_redo() {
     );
 }
 
-/// A window's Undo and Redo are read from the changes made since the store last read its log:
-/// opening the window again over ten times as many tasks reads no more of the log than over a
-/// few, where reading all of it made every open grow with everything the workspace ever held.
+/// What a window's Undo and Redo would do is read with the rest of the record's history, as the
+/// store takes each change in: opening a window over ten times as many tasks reads no more of
+/// the history than over a few, where reading every change of it made each open grow with
+/// everything the workspace ever held.
 #[test]
-fn opening_a_window_again_reads_the_log_only_since_it_was_last_read() {
+fn opening_a_window_reads_no_more_history_over_more_tasks() {
     let _motion = ui::motion::testing::settled();
+    let read = |samples: &[ui::tilo_actions::profiling::Sample]| {
+        samples
+            .iter()
+            .filter(|sample| sample.phase == "history.change.read")
+            .map(|sample| sample.calls)
+            .sum::<usize>()
+    };
     let read_by_opens = |tasks: usize| {
-        let bus = seeded_tasks(tasks);
+        let (bus, seeded) = ui::tilo_actions::profiling::observe(|| seeded_tasks(tasks));
+        assert!(
+            read(&seeded) >= tasks,
+            "the store reads the history of the {tasks} tasks it takes in"
+        );
         let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
         let mut reads = [0; 2];
-        for read in &mut reads {
+        for opened in &mut reads {
             let (session, samples) = ui::tilo_actions::profiling::observe(|| {
                 let mut session = launched_in(&bus, &route);
                 session.settle();
                 session
             });
+            assert_eq!(
+                session.instance().instance().undoable(),
+                Some((true, false)),
+                "the window's Undo takes back the person's last seeded step, and Redo has none"
+            );
             Session::close(session);
-            *read = samples
-                .iter()
-                .filter(|sample| sample.phase == "store.steps.read")
-                .map(|sample| sample.calls)
-                .sum::<usize>();
+            *opened = read(&samples);
         }
         reads
     };
-    let [first_few, again_few] = read_by_opens(20);
-    let [first_many, again_many] = read_by_opens(200);
-    assert!(
-        first_many >= first_few + 180,
-        "the first open reads the log the seeding wrote ({first_few} changes over 20 tasks, \
-         {first_many} over 200)"
-    );
+    let few = read_by_opens(20);
+    let many = read_by_opens(200);
     assert_eq!(
-        again_many, again_few,
-        "opening again reads only what changed since, whatever the workspace held before"
+        many, few,
+        "opening a window reads the history its open writes, whatever the workspace held before"
     );
 }

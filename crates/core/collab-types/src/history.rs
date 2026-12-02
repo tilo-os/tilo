@@ -42,8 +42,8 @@ pub use patches::{
 #[doc(hidden)]
 pub use undo_log::{HistoryMoment, OwnedActionAttribution, OwnedActionReceipt, same_frontier};
 pub use undo_log::{InstanceId, UndoEntry, UndoLog};
+pub use versions::{InvokedStep, Touches, stamped};
 pub use versions::{Nested, Version, VersionKind, touched_by};
-pub use versions::{Touches, stamped};
 
 use automerge::{PatchAction, Prop};
 

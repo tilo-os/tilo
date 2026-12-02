@@ -79,6 +79,61 @@ pub struct Touches {
     /// The resources by their newest version, the most recent first: what a window's catch-up
     /// reads a page of, however many resources the document holds.
     by_newest: std::collections::BTreeSet<(std::cmp::Reverse<(u64, u64)>, String)>,
+    /// The steps of whoever invoked them, in the order they were read ([`Self::invoked`]).
+    invoked: Vec<InvokedStep>,
+}
+
+/// A change an invocation made, as one step of its invoker's: what an undo of theirs takes
+/// back, and an undo they made, which a redo takes back in turn.
+#[derive(Clone, Debug)]
+pub struct InvokedStep {
+    /// Who invoked it.
+    pub by: tilo_member_types::Actor,
+    /// When it was invoked, as its stamp says.
+    pub moment: u64,
+    /// Its change's first operation: what orders the changes of one moment.
+    pub op: u64,
+    /// The invocation it is of.
+    pub invocation: String,
+    /// The invocation an undo takes back; `None` for any other step.
+    pub undoes: Option<String>,
+    /// The gesture it is one call of: the letters of a burst of typing, each a press its window
+    /// signed, are one step.
+    pub gesture: Option<String>,
+}
+
+impl InvokedStep {
+    /// The step `change` is; `None` for a change that is no one's step: what makes a record,
+    /// housekeeping and content from outside, and a change no call names.
+    fn of(change: &automerge::Change) -> Option<Self> {
+        let stamp = Stamp::of(change)?;
+        // What makes a record is the platform's, not the step of a person naming the record's
+        // kind: a root made at a host's start names the person it made it for, and undo would
+        // otherwise take that making back instead of their last edit.
+        if stamp.verb == tilo_actions::CREATE_ACTION || stamp.invocation.is_empty() {
+            return None;
+        }
+        // Housekeeping and content from outside are no one's step ([`tilo_actions::ChangeKind`]).
+        if stamp
+            .context
+            .as_ref()
+            .is_some_and(|context| !context.change.is_content())
+        {
+            return None;
+        }
+        Some(Self {
+            by: stamp.invoked_by()?,
+            moment: stamp.moment,
+            op: change.start_op().get(),
+            gesture: stamp
+                .context
+                .as_ref()
+                .and_then(|context| context.gesture)
+                .map(|gesture| gesture.0.to_string()),
+            invocation: stamp.invocation,
+            undoes: stamp.undoes,
+        })
+    }
 }
 
 impl Touches {
@@ -223,6 +278,13 @@ impl Touches {
         self.by_id.get(id)
     }
 
+    /// Each step of whoever invoked it the document's changes hold, as last read
+    /// ([`Self::read`]), in the order they were read: read with the rest of each change, so what a
+    /// window's Undo and Redo would do costs no read of the document's history of its own.
+    pub fn invoked(&self) -> &[InvokedStep] {
+        &self.invoked
+    }
+
     /// Read the changes the document took since the last read. Versions read from changes the
     /// document does not hold (a staged copy's, never taken in) are let go first, and the
     /// document is read again from its start.
@@ -254,6 +316,10 @@ impl Touches {
         heads: Vec<automerge::ChangeHash>,
     ) {
         for change in changes {
+            tilo_actions::profiling::measure("history.change.read", || ());
+            if let Some(step) = InvokedStep::of(change) {
+                self.invoked.push(step);
+            }
             if let Some((id, version)) = checkpoint(change) {
                 self.by_id.entry(id).or_default().push(version);
                 continue;
@@ -392,5 +458,65 @@ fn version(change: &automerge::Change, touch: &crate::touch::Touch) -> Version {
         op: change.start_op().get(),
         parent: None,
         nested: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use automerge::transaction::{CommitOptions, Transactable as _};
+    use automerge::{AutoCommit, ROOT};
+
+    use super::{Stamp, Touches};
+
+    /// Ada's call `invocation` writes a field of the record `r:task` in `doc`.
+    fn invoked(doc: &mut AutoCommit, invocation: &str, moment: u64) {
+        let stamp = Stamp {
+            verb: "rename".to_owned(),
+            invoker: Stamp::by(&tilo_member_types::Actor::from(
+                tilo_member_types::MemberId::person("ada"),
+            )),
+            invocation: invocation.to_owned(),
+            moment,
+            ..Stamp::default()
+        };
+        doc.put(ROOT, invocation, moment).unwrap();
+        doc.commit_with(CommitOptions::default().with_message(stamp.message()));
+    }
+
+    fn invocations(touches: &Touches) -> Vec<&str> {
+        touches
+            .invoked()
+            .iter()
+            .map(|step| step.invocation.as_str())
+            .collect()
+    }
+
+    /// The steps read of a draft the document never took in are let go with the rest of what was
+    /// read of it: the document as it stands names only its own steps, read once each.
+    #[test]
+    fn a_draft_never_taken_in_leaves_no_step_behind() {
+        let mut doc = AutoCommit::new();
+        invoked(&mut doc, "first", 1);
+        let mut draft = doc.fork();
+        invoked(&mut draft, "drafted", 2);
+
+        let mut touches = Touches::default();
+        touches.read(draft.document(), "store");
+        assert_eq!(invocations(&touches), ["first", "drafted"]);
+
+        touches.read(doc.document(), "store");
+        assert_eq!(
+            invocations(&touches),
+            ["first"],
+            "the draft's step went with it"
+        );
+
+        invoked(&mut doc, "second", 3);
+        touches.read(doc.document(), "store");
+        assert_eq!(
+            invocations(&touches),
+            ["first", "second"],
+            "a step taken in after is read once"
+        );
     }
 }

@@ -304,7 +304,8 @@ pub struct Store {
     /// Per resource something was made from ([`Stamp::from`]), the documents a change stamped
     /// as made from it is in.
     made_from: HashMap<String, BTreeSet<String>>,
-    /// Per document, the versions of each resource in it, read as far as its changes go. A
+    /// Per document, the versions of each resource in it and the steps of whoever invoked them
+    /// ([`Self::steps`]), read as far as its changes go. A
     /// staged copy of the store ([`Self::stage`]) reads into the same one: a document's changes
     /// make the same versions whoever reads them, so a draft reads only the changes it adds, not
     /// every change the document took since it was made, and the store taking those changes in
@@ -342,10 +343,6 @@ pub struct Store {
     /// What the latest merges wrote ([`Merged`]), shared with the copies a write is drafted in:
     /// the live store takes in the change a draft made, and the next keystroke finds it here.
     merged: std::sync::Arc<std::sync::Mutex<Merged>>,
-    /// Per document, the steps its changes hold, as far as they were read ([`Self::steps`]): a
-    /// window asks for its undo and redo each time it opens, and reading every change of a
-    /// document that holds ten thousand records each time would grow with all it ever held.
-    steps_read: HashMap<String, StepsRead>,
 }
 
 /// What the last [`Edit::Merge`](collab_types::store::wire::Edit::Merge) of a few fields wrote,
@@ -441,7 +438,6 @@ impl Store {
             retired_clean: BTreeMap::new(),
             apps_read: crate::apps::Read::default(),
             merged: std::sync::Arc::default(),
-            steps_read: HashMap::new(),
         }
     }
 
@@ -2056,35 +2052,22 @@ impl Store {
                 documents.push(document);
             }
         }
-        let mut all: Vec<Step> = Vec::new();
-        let mut steps_read = std::mem::take(&mut self.steps_read);
+        // Each document's steps are read with the rest of its history, as its changes are taken
+        // in ([`collab_types::history::Touches`]): only what it took since is read here.
+        let touches = Arc::clone(&self.touches);
+        let mut all = Vec::new();
         for document in documents {
             let Ok(Some(doc)) = self.existing(&document) else {
                 continue;
             };
-            let doc: &Automerge = doc;
-            let read = steps_read.entry(document).or_default();
-            // A document only grows: the changes since its heads were read are the ones not read
-            // yet. One that no longer holds those heads is read again from its start.
-            if !read.heads.iter().all(|head| doc.has_change(head)) {
-                *read = StepsRead::default();
-            }
-            read.steps.extend(
-                doc.get_changes_meta(&read.heads)
-                    .iter()
-                    .filter_map(|change| {
-                        tilo_actions::profiling::measure("store.steps.read", || step_of(change))
-                    }),
-            );
-            read.heads = doc.get_heads();
-            all.extend(
-                read.steps
-                    .iter()
-                    .filter(|(of, _)| *of == by)
-                    .map(|(_, step)| step.clone()),
-            );
+            let mut touches = touches
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let read = touches.entry(document.clone()).or_default();
+            read.read(doc, &document);
+            all.extend(read.invoked().iter().filter(|step| step.by == by).cloned());
+            drop(touches);
         }
-        self.steps_read = steps_read;
         latest_steps(all, steps)
     }
 
@@ -4401,7 +4384,11 @@ impl Store {
         self.written(doc);
         self.refused.remove(doc);
         self.waiting.remove(doc);
-        self.steps_read.remove(doc);
+        // What was read of its history, its steps included, goes with it.
+        self.touches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(doc);
     }
 
     /// Lets the document `doc` go from memory, answering it saved; its resources stay indexed,
@@ -5350,64 +5337,12 @@ fn heads_at(doc: &Automerge, version: ChangeHash, moment: u64) -> Vec<ChangeHash
 /// One change of a caller's in a record's log, as [`Store::steps`] reads it: when it was written,
 /// the invocation it is of, the one it takes back when it is an undo, and the gesture it is one
 /// change of, where it names one.
-#[derive(Clone)]
-struct Step {
-    moment: u64,
-    op: u64,
-    invocation: String,
-    undoes: Option<String>,
-    gesture: Option<String>,
-}
-
-/// The steps a document's changes hold, read through its heads `heads` ([`Store::steps`]).
-#[derive(Default)]
-struct StepsRead {
-    heads: Vec<ChangeHash>,
-    /// Who took each step, and the step.
-    steps: Vec<(tilo_actions::Actor, Step)>,
-}
-
-/// The step `change` is, and who took it; `None` for a change that is no one's step: what makes
-/// a record, housekeeping and content from outside, and a change no call names.
-fn step_of(change: &automerge::ChangeMetadata<'_>) -> Option<(tilo_actions::Actor, Step)> {
-    let stamp = collab_types::Stamp::of_message(change.message.as_deref()?)?;
-    // What makes a record is the platform's, not the step of a person naming the record's kind:
-    // a root made at a host's start names the person it made it for, and undo would otherwise
-    // take that making back instead of their last edit.
-    if stamp.verb == tilo_actions::CREATE_ACTION {
-        return None;
-    }
-    // Housekeeping and content from outside are no one's step ([`tilo_actions::ChangeKind`]).
-    if stamp
-        .context
-        .as_ref()
-        .is_some_and(|context| !context.change.is_content())
-    {
-        return None;
-    }
-    if stamp.invocation.is_empty() {
-        return None;
-    }
-    let by = stamp.invoked_by()?;
-    Some((
-        by,
-        Step {
-            moment: stamp.moment,
-            op: change.start_op,
-            gesture: stamp
-                .context
-                .as_ref()
-                .and_then(|context| context.gesture)
-                .map(|gesture| gesture.0.to_string()),
-            invocation: stamp.invocation,
-            undoes: stamp.undoes,
-        },
-    ))
-}
-
 /// The invocations of the last `steps` steps of `all` still in effect, and of the last undos still
 /// in effect, newest first ([`Store::steps`]).
-fn latest_steps(mut all: Vec<Step>, steps: usize) -> (Vec<String>, Vec<String>) {
+fn latest_steps(
+    mut all: Vec<collab_types::history::InvokedStep>,
+    steps: usize,
+) -> (Vec<String>, Vec<String>) {
     // An undo stands while nothing has taken it back since: the newest changes decide which
     // steps are in effect.
     let undos: Vec<(String, String)> = all
