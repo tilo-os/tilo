@@ -256,12 +256,26 @@ pub fn line() -> Result<tilo_action_line::LineClient, String> {
 /// The daemon could not be asked, or serves this account no workspace.
 fn entered(socket: &Path, line: &LineClient) -> Result<String, String> {
     let mut asking = stream_at(socket)?;
+    // A daemon that takes the connection but never says whose it is would hold the change
+    // forever: it is given the time a daemon answers in, then said.
+    asking
+        .set_read_timeout(Some(ACCOUNT_WAIT))
+        .map_err(|error| format!("the daemon: {error}"))?;
     writeln!(asking, "{}", json!({"native": "account#who"}))
         .map_err(|error| format!("the daemon: {error}"))?;
     let mut answer = String::new();
     BufReader::new(asking.take(1 << 20))
         .read_line(&mut answer)
-        .map_err(|error| format!("the daemon: {error}"))?;
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => format!(
+                "Tilo's background service took the connection on {} but did not say which \
+                 workspace this computer enters within {} s. Run `tilo status` to see how it \
+                 stands",
+                socket.display(),
+                ACCOUNT_WAIT.as_secs()
+            ),
+            _ => format!("the daemon: {error}"),
+        })?;
     let who: Value = serde_json::from_str(&answer)
         .map_err(|error| format!("the daemon answered no account: {error}"))?;
     if let Some(home) = who.pointer("/home/workspace").and_then(Value::as_str) {
@@ -288,6 +302,10 @@ fn entered(socket: &Path, line: &LineClient) -> Result<String, String> {
 /// The account's own actions on this computer, and the list of its workspaces among them.
 const ACCOUNT_PROVIDER: &str = "tilo.account";
 const ACCOUNT_WORKSPACES: &str = "account/workspaces";
+
+/// How long the daemon is given to say which workspace this account enters: it reads that from
+/// what it holds, so a daemon that is up answers in well under this.
+const ACCOUNT_WAIT: Duration = Duration::from_secs(30);
 
 /// One connection to the daemon's native endpoint: its action wire, in the workspace the person
 /// named or else the one this account enters, and its MCP session for the daemon's own tools.

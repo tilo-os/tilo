@@ -36,6 +36,8 @@ workspace-hack = { version = "0.1" }
 tilo-test-env = { path = "../../../tools/test-env" }
 tempfile.workspace = true
 tilo-app-package = { path = "../../core/tilo-app-package" }
+# The action wire's frames the stand-in daemon answers.
+tilo-actions = { path = "../../core/actions" }
 
 [lints]
 workspace = true

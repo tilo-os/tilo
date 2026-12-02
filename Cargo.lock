@@ -21360,6 +21360,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tilo-action-line",
+ "tilo-actions",
  "tilo-app-package",
  "tilo-automation",
  "tilo-bot-directory",
