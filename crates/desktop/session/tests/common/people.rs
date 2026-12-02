@@ -3155,6 +3155,25 @@ impl Device {
             .map(target)
     }
 
+    /// [`Self::offered`], where the app `app` offers it: an action every window publishes (its
+    /// Edit's undo) is the one of that app's window, never another window's on the device.
+    pub fn offered_by(
+        &self,
+        app: &str,
+        resource: &str,
+        action: &str,
+    ) -> Option<RemoteActionTarget> {
+        self.actions()
+            .iter()
+            .find(|row| {
+                row.app_id == app
+                    && row.action.as_ref().is_some_and(|offered| {
+                        offered.address.resource == resource && offered.address.action == action
+                    })
+            })
+            .map(target)
+    }
+
     /// Invoke `target` on this device, as a program of the person's does, answered once it is
     /// admitted: `{"update": …}` with where it stands, or `{"err": {"code", "message"}}`.
     pub fn act(&self, target: &RemoteActionTarget, args: &Value) -> Value {

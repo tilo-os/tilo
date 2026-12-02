@@ -252,7 +252,7 @@ fn history(device: &Device) -> Vec<Step> {
 fn undo(device: &Device) {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        if let Some(target) = device.offered("tilo.host:edit", "undo") {
+        if let Some(target) = device.offered_by(SHARED_CHECKLIST, "tilo.host:edit", "undo") {
             let answer = device.act_wait(&target, &json!({}));
             assert!(
                 answer.get("err").is_none(),
