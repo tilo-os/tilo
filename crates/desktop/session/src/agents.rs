@@ -449,14 +449,25 @@ impl Served {
         // Asked of the workspace's service on the link, never from the session's loop: the tab
         // reads the change on the pass the follow next sees it, and a refusal is said in the log.
         let daemon = self.agents.daemon.clone();
-        let runtime = daemon.runtime().clone();
         let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
+        if tilo_session_client::daemon_documents::on_the_loop() {
+            let runtime = daemon.runtime().clone();
+            runtime.spawn(async move {
+                if let Err(refusal) = daemon.dispatch(None, &message).await {
+                    tracing::warn!(%refusal, "an agent's change was refused");
+                }
+            });
+            record.changed();
+            return Ok(Started::Done(tilo_actions::ActionOutput::default()));
+        }
+        // A caller off the loop — a test, or a part of the session on a thread of its own — is
+        // answered once the workspace made the change, as the followed resources are: what it
+        // reads next is the list's, not what the daemon held before the change.
+        let call = tilo_session_client::daemon_documents::action_call(None, &message)
+            .map_err(ApiError::Failed)?;
+        let answered = daemon.act_blocking(call).map_err(ApiError::Failed)?;
+        tilo_session_client::daemon_documents::action_value(answered).map_err(ApiError::Failed)?;
         record.changed();
-        runtime.spawn(async move {
-            if let Err(refusal) = daemon.dispatch(None, &message).await {
-                tracing::warn!(%refusal, "an agent's change was refused");
-            }
-        });
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
 }
