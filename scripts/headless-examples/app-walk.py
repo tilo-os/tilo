@@ -2966,11 +2966,6 @@ class Walk:
     #: sidebar: a control the column behind it keeps is found there, and one a menu opens is not.
     SHOWN_BEHIND_SIDEBAR_WITHIN = 5.0
 
-    #: How long a `wait_for` keeps looking for a control once its window holds no place behind a
-    #: Show sidebar to open: a page a press opens draws when the machine gets to it, and a loaded
-    #: one takes the page's first frame past the sidebar's own look.
-    SHOWN_WITHIN = 30.0
-
     #: How long a step waits for the window it opened to be laid out before it looks for the
     #: places behind its sidebar: the shell answers a window before it stands, and a person
     #: presses the button once they see it.
@@ -3459,13 +3454,10 @@ class Walk:
                                      self.SHOWN_BEHIND_SIDEBAR_WITHIN)
             except Failed:
                 # A narrow window keeps its places behind its own Show sidebar: a person opens it
-                # before they look for one, and the wait goes on with the column it opened. One
-                # no sidebar holds is still on its way, and the wait goes on for it whole.
+                # before they look for one, and the wait goes on with the column it opened.
                 if not self.show_sidebar_for([wanted]):
-                    target = until_shown(f"the control {wanted!r} to be drawn", shown,
-                                         self.SHOWN_WITHIN)
-                else:
-                    target = until_shown(f"the control {wanted!r} to be drawn", shown, 25)
+                    raise
+                target = until_shown(f"the control {wanted!r} to be drawn", shown, 25)
             return {"shown": wanted, **self.identity(target)}
         selector = pick(value, self.variant)
         target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector), 30)
