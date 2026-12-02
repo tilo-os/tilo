@@ -464,10 +464,17 @@ fn session_with(
     .expect("session")
 }
 
-/// The time's width as the bar's own type lays it out, unconstrained: what the whole clock needs.
-fn clock_needs(clock: &str) -> f64 {
+/// The time's width as the bar's own type lays it out on a screen `width` wide, unconstrained: what
+/// the whole clock needs. A phone's compact bar sets the time at the size its other parts read at
+/// (a label), a wider bar at a subheading's (`apps/tl/shell/app.tl`, `clock`).
+fn clock_needs(clock: &str, width: i32) -> f64 {
+    let role = if width == PHONE_WIDTH {
+        tilo_ui_base::tokens::TextRole::Label
+    } else {
+        tilo_ui_base::tokens::TextRole::Subheading
+    };
     let style = ui::widget::Text::new(clock)
-        .with_role(tilo_ui_base::tokens::TextRole::Subheading)
+        .with_role(role)
         .numeric()
         .text_style()
         .clone();
@@ -526,7 +533,7 @@ fn whole_clock(session: &Session, name: &str, width: i32, clipped: &mut Vec<Stri
         clipped.push(format!("{name}: the bar shows no time {clock:?}: {bar:?}"));
         return;
     };
-    let needs = clock_needs(&clock);
+    let needs = clock_needs(&clock, width);
     if w + 0.5 < needs {
         clipped.push(format!(
             "{name}: {clock:?} stands {w} wide in the bar where its text needs {needs}: \

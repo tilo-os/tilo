@@ -199,8 +199,17 @@ fn pill_and_card(
     let (opened, _) = shot(session);
     assert!(
         changed(&named, &opened, width, BAR, shell_bottom()) > 1_000,
-        "the card stands over the shell: {} pixels of it moved",
-        changed(&named, &opened, width, BAR, shell_bottom())
+        "the card stands over the shell: {} pixels of it moved, after a click at {} on {:?}",
+        changed(&named, &opened, width, BAR, shell_bottom()),
+        pill_x(&empty, &named, width),
+        session
+            .accessible_labels()
+            .into_iter()
+            .filter_map(|label| {
+                let rect = session.shell_text_bounds(&label)?;
+                Some((label, rect))
+            })
+            .collect::<Vec<_>>()
     );
     if let Some(name) = name {
         super::shell::capture_to(session, dir, &format!("{name}-card"));

@@ -84,10 +84,13 @@ tilo_test_env::scenario! {
             ..Options::default()
         });
         tap(&mut session, keys::VOLUME_UP);
+        // The pill answers on the press, at the level the key steps to, before the device says
+        // it got there: up from 65% is 70%.
         assert_eq!(
             readout_saying(&mut session, "Studio headphones"),
-            "Studio headphones, 65%",
-            "the readout says which output it changed, and its level"
+            "Studio headphones, 70%",
+            "the readout says which output it changed, and the level it steps to: {:?}",
+            session.accessible_labels()
         );
     }
 
@@ -142,8 +145,10 @@ fn a_brightness_key_answers_on_the_display_it_changed() {
     tap(&mut session, keys::BRIGHTNESS_DOWN);
     let said = readout_saying(&mut session, "Built-in display");
     assert_eq!(
-        said, "Built-in display, 40%",
-        "the readout names the display it dimmed"
+        said,
+        "Built-in display, 40%",
+        "the readout names the display it dimmed: {:?}",
+        session.accessible_labels()
     );
     assert_eq!(
         dials.asked("eDP-1"),

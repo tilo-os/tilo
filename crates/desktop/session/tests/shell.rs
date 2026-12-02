@@ -399,7 +399,12 @@ tilo_test_env::scenario! {
                 && says(session, PERSON)
         });
         let shell = shell(&session);
-        assert_eq!(shell.person, PERSON);
+        assert_eq!(
+            shell.person,
+            PERSON,
+            "the reading names the person the bar says: {:?}",
+            session.accessible_labels()
+        );
         assert!(!shell.workspaces.is_empty(), "the shell has its workspaces");
         assert!(
             shell
