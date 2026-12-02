@@ -810,6 +810,8 @@ fi
 "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" runtime pin "$runtime_version" >/dev/null
 
 # A package pins the modules of the apps it uses and leaves them out: each installs after them.
+# A walk that hands no packages installs none.
+install_order=
 if ((${#install_tapps[@]})); then
     install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" --ids "${install_tapps[@]}") \
         || die "cannot read the manifests of the packages to install"
