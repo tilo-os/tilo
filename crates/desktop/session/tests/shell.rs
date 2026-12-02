@@ -4142,6 +4142,16 @@ fn the_quick_settings_switches_change_what_they_publish() {
     keep(&mut session, "shell-quick-settings-switches");
 }
 
+/// Whether the row named `name` says `line` under it, as a reader hears the row's line after its
+/// name.
+fn row_says(session: &Session, name: &str, line: &str) -> bool {
+    session
+        .a11y_windows()
+        .into_iter()
+        .flat_map(|(_, _, tree)| tree.nodes.into_iter())
+        .any(|(_, node)| node.label() == Some(name) && node.description() == Some(line))
+}
+
 /// A network the laptop keeps is its own resource with its own actions: the row's menu sets it to
 /// join by itself, the saved network's own `set-autoconnect` on its own address, and the row says
 /// so once the network does.
@@ -4155,7 +4165,9 @@ fn a_saved_networks_menu_sets_it_to_join_by_itself() {
     };
     press_at(&mut session, "Volume, 40%", WIDTH, TALL);
     until_settled(&mut session, |session| here(session) == "quick-settings");
-    until_settled(&mut session, |session| says(session, "Home, Saved"));
+    until_settled(&mut session, |session| {
+        row_says(session, "Home", "Stored on this device")
+    });
     press_at(&mut session, "This network", WIDTH, TALL);
     until_settled(&mut session, |session| says(session, "Join by itself"));
     press_at(&mut session, "Join by itself", WIDTH, TALL);
@@ -4163,7 +4175,7 @@ fn a_saved_networks_menu_sets_it_to_join_by_itself() {
         saved(session)[0]["autoconnect"] == serde_json::json!(true)
     });
     until_settled(&mut session, |session| {
-        says(session, "Home, Joins by itself")
+        row_says(session, "Home", "Joins by itself")
     });
     assert!(
         session.shell_refusals().is_empty(),
