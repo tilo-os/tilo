@@ -353,11 +353,18 @@ fn a_record_skipped_for_its_write_is_read_once_the_write_is_done() {
     };
     let key = (workspace, Route::layout());
     let at = |revision: u64| revision;
+    // A look that reads the records lays the tree out too: what it left is what the next look
+    // compares the tree with.
     let read_at = |revision| {
         desktops.held(&key, |held| {
             held.read = true;
             held.read_at = Some(at(revision));
         });
+        *desktops.shown.borrow_mut() = tree
+            .workspaces
+            .iter()
+            .map(|kept| (kept.id(), (kept.strips.clone(), kept.layout.clone())))
+            .collect();
     };
     assert!(
         !desktops.settled(at(7), &tree),
@@ -1668,7 +1675,7 @@ fn a_close_made_here_is_the_layout_s_to_write() {
     let shown: HashMap<_, _> = tree
         .workspaces
         .iter()
-        .map(|held| (held.id(), (held.strips.clone(), held.layout.clone())))
+        .map(|kept| (kept.id(), (kept.strips.clone(), kept.layout.clone())))
         .collect();
     *desktops.shown.borrow_mut() = shown;
     let key = (tree.workspaces[0].id(), Route::layout());
