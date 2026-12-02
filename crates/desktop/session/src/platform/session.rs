@@ -2238,6 +2238,7 @@ impl Session {
             store_answers,
             device_workspaces: RefCell::new(device_workspaces),
             app_stores: RefCell::default(),
+            app_move: crate::app_stores::MoveUnderWay::default(),
             records_moved: changes.reader(),
             desktops,
             notes: std::sync::Arc::clone(&notes),

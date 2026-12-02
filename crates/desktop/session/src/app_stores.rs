@@ -18,6 +18,10 @@ impl crate::Shared {
             return;
         }
         let waits = |on: &'static str| *self.app_stores.borrow_mut() = AppStores::Waiting(on);
+        // A move left under way by the last pass goes on only where this pass asks it again; any
+        // other way this pass ends (the move done, refused or failed, the workspace gone or
+        // another one shown) ends it, so no view of the workspace reads the move's answers on.
+        let this_pass = self.app_move.pass();
         let Some(workspace) = self.handle.read(|tree| {
             tree.active_workspace()
                 .map(tilo_desktop_model::Workspace::id)
@@ -65,7 +69,7 @@ impl crate::Shared {
         // they are for good. A thread off the loop waits for the device's answers instead.
         // Each pass of the move reads what its first read, so a step asked again writes what it
         // wrote then, and a write on its way is answered once ([`Told::moving`]).
-        store.moving(true);
+        let pass = this_pass.moves_in(store.clone());
         let moved = {
             let _waits = WaitsForAnswers::now();
             self.services.borrow_mut().keep_in_workspace(&store)
@@ -73,6 +77,7 @@ impl crate::Shared {
         let kept = match moved {
             Ok(_) => AppStores::Kept,
             Err(error) if tilolang_tilo::runtime::store::not_answered(&error) => {
+                pass.goes_on();
                 return waits("the device's store has not answered the move yet");
             }
             Err(error) => {
@@ -110,7 +115,7 @@ impl crate::Shared {
                 tracing::warn!("the apps' calls of other apps reach no workspace");
             }
         }
-        store.moving(false);
+        drop(pass);
         *self.app_stores.borrow_mut() = kept;
     }
 }
@@ -216,6 +221,60 @@ impl PartialEq for InstallsAsked {
 }
 
 impl Eq for InstallsAsked {}
+
+/// The store a move of the apps' resources into the workspace is under way in. While it is, the
+/// store reads what the move's first pass read ([`Told::moving`]); a move is asked again from its
+/// start on each pass until the workspace answered all of it, and ends however a pass leaves it
+/// other than asking it again.
+#[derive(Default)]
+pub(crate) struct MoveUnderWay(
+    std::cell::RefCell<Option<std::rc::Rc<dyn tilo_service::WorkspaceStore>>>,
+);
+
+impl MoveUnderWay {
+    /// A pass of the session's loop over the move: what the last pass left under way, ended when
+    /// this pass ends unless it asks the move again ([`MovePass::goes_on`]).
+    pub(crate) fn pass(&self) -> MovePass<'_> {
+        MovePass {
+            under_way: self,
+            store: self.0.borrow_mut().take(),
+        }
+    }
+}
+
+/// One pass over a move ([`MoveUnderWay::pass`]): dropped, it ends the move it holds.
+pub(crate) struct MovePass<'a> {
+    under_way: &'a MoveUnderWay,
+    store: Option<std::rc::Rc<dyn tilo_service::WorkspaceStore>>,
+}
+
+impl MovePass<'_> {
+    /// The pass moves the apps' resources into `store`: a move under way in another store ends.
+    pub(crate) fn moves_in(mut self, store: std::rc::Rc<dyn tilo_service::WorkspaceStore>) -> Self {
+        if let Some(was) = self.store.take()
+            && !std::ptr::addr_eq(std::rc::Rc::as_ptr(&was), std::rc::Rc::as_ptr(&store))
+        {
+            was.moving(false);
+        }
+        store.moving(true);
+        self.store = Some(store);
+        self
+    }
+
+    /// The move waits for the workspace's answers and is asked again on the next pass: it stays
+    /// under way.
+    pub(crate) fn goes_on(mut self) {
+        *self.under_way.0.borrow_mut() = self.store.take();
+    }
+}
+
+impl Drop for MovePass<'_> {
+    fn drop(&mut self) {
+        if let Some(store) = self.store.take() {
+            store.moving(false);
+        }
+    }
+}
 
 /// Where moving the apps' resources into the workspace the person is in stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1392,6 +1451,80 @@ mod tests {
             b"1",
             "the move done, the read reads what the workspace holds"
         );
+    }
+
+    /// A store that records how the session marked its move.
+    #[derive(Default)]
+    struct Marked(std::cell::RefCell<Vec<bool>>);
+
+    impl tilo_service::WorkspaceStore for Marked {
+        fn command(&self, _app: &str, _command: &[u8]) -> Result<Vec<u8>, String> {
+            Err("the test asks the store nothing".to_owned())
+        }
+
+        fn access(&self) -> Option<tilo_actions::policy::MemberAccess> {
+            None
+        }
+
+        fn moving(&self, moving: bool) {
+            self.0.borrow_mut().push(moving);
+        }
+    }
+
+    /// A move stays under way only while each pass asks it again; however else a pass ends (the
+    /// move failed, refused or done, the workspace gone before the move is asked, another one
+    /// shown) the move ends, and the views of the workspace read it as it stands again. A move
+    /// left marked would have them read its first answers for good.
+    #[test]
+    fn a_move_ends_however_its_pass_ends_but_by_asking_it_again() {
+        use std::rc::Rc;
+        let under_way = super::MoveUnderWay::default();
+        let studio = Rc::new(Marked::default());
+        let home = Rc::new(Marked::default());
+        let marks = |store: &Rc<Marked>| store.0.borrow().clone();
+
+        // The move waits for the workspace's answers: under way across passes.
+        under_way.pass().moves_in(studio.clone()).goes_on();
+        under_way.pass().moves_in(studio.clone()).goes_on();
+        assert_eq!(
+            marks(&studio),
+            [true, true],
+            "asked again, the move goes on"
+        );
+
+        // It failed: the pass ends it.
+        drop(under_way.pass().moves_in(studio.clone()));
+        assert_eq!(
+            marks(&studio),
+            [true, true, true, false],
+            "a failed move ends"
+        );
+
+        // Under way again, then the next pass ends before it asks the move: the session shows no
+        // workspace now, or the device let it go.
+        under_way.pass().moves_in(studio.clone()).goes_on();
+        drop(under_way.pass());
+        assert_eq!(
+            marks(&studio)[4..],
+            [true, false],
+            "a pass that never reaches the move ends it"
+        );
+
+        // Under way in one workspace, then another is shown: the first move ends.
+        under_way.pass().moves_in(studio.clone()).goes_on();
+        under_way.pass().moves_in(home.clone()).goes_on();
+        assert_eq!(
+            marks(&studio)[6..],
+            [true, false],
+            "the move in the other workspace ends"
+        );
+        assert_eq!(
+            marks(&home),
+            [true],
+            "the move in the one shown is under way"
+        );
+        drop(under_way.pass());
+        assert_eq!(marks(&home), [true, false]);
     }
 
     /// A move of the apps' records waits for the device's answer however slow: one refused on an

@@ -444,6 +444,9 @@ pub(crate) struct Shared {
     /// Where moving the apps' resources into the workspace stands.
     #[cfg(target_os = "linux")]
     pub(crate) app_stores: RefCell<crate::app_stores::AppStores>,
+    /// The store a move of the apps' resources is under way in, from one pass to the next.
+    #[cfg(target_os = "linux")]
+    pub(crate) app_move: crate::app_stores::MoveUnderWay,
     /// The records that moved since the apps the session runs itself last heard, from the one
     /// stream of record changes: each pass tells them before they poll, so they read again what
     /// moved and ask the workspace nothing while nothing did.
