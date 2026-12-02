@@ -1,0 +1,91 @@
+From: Tilo <noreply@tilo.so>
+Subject: [PATCH] repository: a bulk import can defer its syncs to one
+
+Every stream an import names synced the repository's whole filesystem before its
+link became visible: an image of a few hundred layers committed the target's
+filesystem once per layer, and those commits, each rewriting the tree the import
+was still growing, became the largest cost of installing it.
+
+A caller that imports onto an empty target, where an unfinished import is
+harmless, can now defer those syncs and take one at the end.
+---
+--- a/crates/composefs/src/repository.rs
++++ b/crates/composefs/src/repository.rs
+@@ -92,6 +92,8 @@
+     thread::available_parallelism,
+ };
+ 
++use std::sync::atomic::{AtomicUsize, Ordering};
++
+ use log::{debug, trace};
+ use tokio::sync::Semaphore;
+ 
+@@ -1034,6 +1036,10 @@
+     /// Set via [`set_write_concurrency`](Self::set_write_concurrency) before the semaphore
+     /// is first used; if `None`, defaults to [`available_parallelism`].
+     write_concurrency: Option<usize>,
++    /// How many bulk imports have asked to defer syncing. While nonzero,
++    /// [`Repository::sync`] returns without syncing and the importer syncs once
++    /// when the last one ends.
++    deferred_syncs: AtomicUsize,
+     insecure: bool,
+     metadata: RepoMetadata,
+     /// Per-invocation EROFS version override set by [`set_erofs_version`](Self::set_erofs_version).
+@@ -1533,6 +1539,7 @@
+             images: OnceCell::new(),
+             write_semaphore: OnceCell::new(),
+             write_concurrency: None,
++            deferred_syncs: AtomicUsize::new(0),
+             insecure: !has_verity,
+             metadata,
+             erofs_version_override: None,
+@@ -3243,16 +3250,47 @@
+             .context("Collecting objects from erofs image data")
+     }
+ 
+-    /// Makes sure all content is written to the repository.
++    /// Makes sure all content is written to the repository, unless a bulk import
++    /// has deferred it ([`begin_deferred_sync`](Self::begin_deferred_sync)).
++    pub fn sync(&self) -> Result<()> {
++        if self.deferred_syncs.load(Ordering::SeqCst) != 0 {
++            return Ok(());
++        }
++        self.sync_now()
++    }
++
++    /// Makes sure all content is written to the repository now, even while a bulk
++    /// import defers syncs.
+     ///
+     /// This is currently just syncfs() on the repository's root directory because we don't have
+     /// any better options at present.  This blocks until the data is written out.
+     #[context("Syncing repository to disk")]
+-    pub fn sync(&self) -> Result<()> {
++    pub fn sync_now(&self) -> Result<()> {
+         syncfs(&self.repository).context("Syncing filesystem")?;
+         Ok(())
+     }
+ 
++    /// Defer the syncs of the streams this repository takes until
++    /// [`end_deferred_sync`](Self::end_deferred_sync), so a bulk import of many
++    /// streams syncs once at its end instead of once per stream, each of which
++    /// commits the whole filesystem.
++    ///
++    /// While deferred, a stream's link is visible before the objects it names are
++    /// durable. Use this only where losing an unfinished import is harmless, such
++    /// as a fresh install onto an empty target.
++    pub fn begin_deferred_sync(&self) {
++        self.deferred_syncs.fetch_add(1, Ordering::SeqCst);
++    }
++
++    /// End one deferred sync, syncing the repository now when it was the last.
++    pub fn end_deferred_sync(&self) -> Result<()> {
++        if self.deferred_syncs.fetch_sub(1, Ordering::SeqCst) == 1 {
++            self.sync_now()
++        } else {
++            Ok(())
++        }
++    }
++
+     /// Makes sure all content is written to the repository.
+     ///
+     /// This is currently just syncfs() on the repository's root directory because we don't have

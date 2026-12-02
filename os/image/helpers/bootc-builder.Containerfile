@@ -21,6 +21,10 @@
 # when it returns (0009): it synced their directory, which on the ESP's FAT left
 # an entry's contents in memory for half a minute, and a power cut in that time
 # left an empty entry that every later `bootc status` failed on.
+# And an install syncs the target's composefs repository once, when its pull is
+# done (0010), not once per stream: each stream's sync committed the whole
+# filesystem, and an image of a few hundred layers made those commits the
+# install's largest cost.
 # It builds in the OS builder (the base's own libraries, Fedora's Rust), with
 # the ostree, zstd and OpenSSL headers it links against from the frozen RPM snapshot: the CI
 # builder image is an older Fedora, whose installed libraries the snapshot's
@@ -48,13 +52,16 @@ COPY os/external-assets/bootc-runtime/0001-select-booted-esp.patch \
     os/external-assets/bootc-runtime/0006-merge-etc-at-every-finalize.patch \
     os/external-assets/bootc-runtime/0007-install-the-booted-image.patch \
     os/external-assets/bootc-runtime/0008-label-a-composefs-repositorys-objects-at-once.patch \
-    os/external-assets/bootc-runtime/0009-boot-entries-survive-a-power-cut.patch /patches/
-# composefs-rs's own patches: a layer's objects are stored in parallel (0001), and
-# a copy between two repositories on one machine, as the install from the booted
+    os/external-assets/bootc-runtime/0009-boot-entries-survive-a-power-cut.patch \
+    os/external-assets/bootc-runtime/0010-an-installs-import-syncs-once.patch /patches/
+# composefs-rs's own patches: a layer's objects are stored in parallel (0001), a
+# copy between two repositories on one machine, as the install from the booted
 # repository is, takes the layers as their stored objects (0002), without writing
-# them out as tar and hashing them again.
+# them out as tar and hashing them again, and a bulk import can defer its syncs to
+# one (0003), which a fresh install takes.
 COPY os/external-assets/composefs-rs/0001-store-a-layers-objects-in-parallel.patch \
     os/external-assets/composefs-rs/0002-copy-a-local-repositorys-layers-by-their-objects.patch \
+    os/external-assets/composefs-rs/0003-a-bulk-import-syncs-once.patch \
     /composefs-patches/
 # zlink-macros with its generated enum variants in a fixed order (0002 patches
 # bootc's build onto it): the release emits them in HashMap order, so no two

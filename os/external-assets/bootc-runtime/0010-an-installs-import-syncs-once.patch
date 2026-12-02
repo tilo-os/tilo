@@ -1,0 +1,30 @@
+From: Tilo <noreply@tilo.so>
+Subject: [PATCH] install: the composefs import syncs once, not once per stream
+
+An install writes onto an empty target, so an import a crash interrupts is redone,
+never booted. The per-stream sync barrier bought nothing there, and with an image of
+a few hundred layers it made the commits the install's largest cost: the repository's
+syncs are deferred across the pull and taken once at its end.
+---
+--- a/crates/lib/src/bootc_composefs/repo.rs
++++ b/crates/lib/src/bootc_composefs/repo.rs
+@@ -130,6 +130,11 @@
+ 
+     let repo = Arc::new(repo);
+ 
++    // An install writes onto an empty target: nothing here has to survive a crash mid-pull,
++    // so the direct and unified pulls sync the repository once when they are done, not once
++    // per stream. Each stream's sync commits the target's whole filesystem, and an image of a
++    // few hundred layers made those commits the install's largest cost.
++    repo.begin_deferred_sync();
+     let pull_result = if let Some(source_repo) = state.source.composefs_repo.as_deref() {
+         copy_composefs_image(
+             &repo,
+@@ -174,6 +179,7 @@
+     let tag = bootc_tag_for_manifest(&pull_result.manifest_digest.to_string());
+     tag_image(&*repo, &pull_result.manifest_digest, &tag)
+         .context("Tagging pulled image as bootc GC root")?;
++    repo.end_deferred_sync()?;
+ 
+     tracing::info!(
+         message_id = COMPOSEFS_REPO_INIT_JOURNAL_ID,
