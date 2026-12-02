@@ -2888,7 +2888,9 @@ class Walk:
         at. The first of that name serves when the step opened no window or none of them
         stands in it."""
         found = control(self.session, selector)
-        window = self.opened_window or {}
+        # The window the step opened, or — before any `open` — the walk's own app window: a row
+        # and the window's tab of the same words are told apart by which stands in the app.
+        window = self.opened_window or self.window_of() or {}
         area = window.get("rect")
         if found is None or area is None or len(area) != 4:
             return found
