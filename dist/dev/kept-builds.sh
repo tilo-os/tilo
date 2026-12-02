@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Main's kept builds, for a checkout that asks t for a check's outputs.
 #
-# Main warms the checks a session, a stack or a walk starts from (`t.toml`, `on = ["warm"]`), so
-# a checkout whose sources are a head main built takes them as they are. Main moves faster than a
-# warm run builds: its newest head is usually 20-40 commits past the newest head a warm run
-# finished, and building there compiles everything above the crates main moved since. These
+# Main builds the checks a session, a stack or a walk starts from on an interval (`t.toml`,
+# `on = ["idle:..."]`), so a checkout whose sources are a head main built takes them as they are.
+# Main moves faster than an interval build: its newest head is usually past the newest head main
+# built these at, and building there compiles everything above the crates main moved since. These
 # commands find, for a check, the newest commit of main it passed at and that run's artifacts,
 # and take them only when this tree's copies of the check's inputs are that commit's: a piece
 # built from other sources is another program (a kept tilolang compiler that predates the tree's

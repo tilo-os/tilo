@@ -531,7 +531,7 @@ on = ["schedule:0 3 * * *", "idle", "stable"]
 # (`TILO_TIMED_PROGRAMS`), and the tilolang host of `app-open-tilolang` (`app-launch`, which the
 # session's tilolang piece leaves out), handed to the tests as the run's tilolang host. Those are
 # checks of their own, `lounge-local` builds that start on t's kept builds and that main builds of
-# its newest head (`warm`): built here, inside the test job, they were three more optimised builds
+# its newest head on an interval (`idle`): built here, inside the test job, they were three more optimised builds
 # of most of the workspace that no kept build held, which every run after a move of main compiled
 # again. This test is not the `test` family's, which leaves it out (`.config/nextest-filters.toml`,
 # `budgets`): it runs on main's newest head when t has room, which bisects a failure to its
@@ -1181,7 +1181,7 @@ requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilolang-cli --no-default-features --bin tilolang"
 run = "cargo build --locked -p tilolang-cli --no-default-features --bin tilolang"
-on = ["main", "warm"]
+on = ["main"]
 outputs = ["/target/debug/tilolang"]
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 default = false
@@ -3355,10 +3355,10 @@ needs = ["test-assets"]
 env = { CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/web-entry/wasm/**"]
-# Built of main's newest head before anyone asks (`warm`): `os/containers/tilo-sh/stack.sh`
+# Built on main's newest head at most every 60 minutes (`idle:60m`): `os/containers/tilo-sh/stack.sh`
 # fetches this bundle's check in a fresh checkout, and with no kept build it compiled the module
 # for 28 minutes there before the rest of the stack started.
-on = ["warm"]
+on = ["idle:60m"]
 default = false
 
 [[check]]
@@ -4154,7 +4154,7 @@ name = "chromium-blocker"
 # it, so it is built on its own here and `chromium-engine` reads the library: a dependant is keyed
 # by what its need output, not by what the need read, so a head that moved a manifest builds the
 # library again (seconds) and the engine not at all while its bytes stay the same.
-# Its build is named to t (`cargo`), so it starts on a kept thin-app build and main's warm run keeps one:
+# Its build is named to t (`cargo`), so it starts on a kept thin-app build and main's idle run keeps one:
 # a cold one is over a thousand compiles, half an hour on a loaded node.
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-chromium-blocker --profile thin-app"
@@ -4164,7 +4164,7 @@ rm -rf /target/chromium-blocker && mkdir -p /target/chromium-blocker
 cp "$CARGO_TARGET_DIR/thin-app/libtilo_chromium_blocker.a" /target/chromium-blocker/
 '''
 outputs = ["/target/chromium-blocker/**"]
-on = ["warm"]
+on = ["idle:60m"]
 requires = ["arch=x86_64"]
 timeout_secs = 1800
 default = false
@@ -4210,7 +4210,7 @@ default = false
 # keeps its own, and an edit compiles the crates it reaches and links. Five builds, because their
 # features must not unify (the script says why). A check names its own needs and environment, not
 # a family's: each is given the seeds `[cargo_builds]` gives a build script that reads them. Built of main's newest head before anyone asks
-# (`warm`), so a session started from main, an app walk's or `cargo headless`'s, finds them kept.
+# (`idle:60m`), so a session started from main, an app walk's or `cargo headless`'s, finds them kept.
 [[check]]
 name = "session-host"
 # The development session's host piece: the session and the programs beside it (`tilo` among
@@ -4220,7 +4220,7 @@ run = "bash dist/dev/nested-session-build.sh --piece host /target/session-pieces
 cargo = "build --locked --profile lounge-local -p tilo-session --bin tilo-session -p tilo-daemon --bin tilo-runtime -p launcher --bin tilo-launcher -p package-actions --bin app -p ush --bin tilo-ush -p tilo-app-package-cli --bin tilo-app-package -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-control --bin tilo-control -p tilo-cli --bin tilo -p tilo-fs --bin fs -p projector-stand-in --bin projector-stand-in -p fake-model-providers --bin fake-model-providers -p nested-session-bus --bin nested-session-bus -p tilo-unlock-helper --bin tilo-unlock-helper -p tilo-model-gateway --bin tilo-model-gateway --features tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,package-actions/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:120m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 outputs = ["/target/session-pieces/host/**"]
@@ -4234,7 +4234,7 @@ run = "bash dist/dev/nested-session-build.sh --piece tilolang /target/session-pi
 cargo = "build --locked --profile lounge-local -p tilolang-process --bin tilolang-process"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:60m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 outputs = ["/target/session-pieces/tilolang/**"]
@@ -4253,14 +4253,14 @@ run = "set -eu\ncargo build --locked --profile lounge-local -p tilolang-process 
 cargo = "build --locked --profile lounge-local -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:60m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 outputs = ["/target/app-open/tilolang/**"]
 timeout_secs = 5400
 default = false
 # The test binaries app-open-budget runs, built as its build builds them and of main's newest head
-# (`warm`), so that a run of the family after main moved starts on a build holding them. The
+# (`idle:120m`), so that a run of the family after main moved starts on a build holding them. The
 # family's build is of `workspace-unify`'s features, which only builds of a unified family share,
 # and the `test` family that also makes them runs only when t is idle: after a move of main its
 # build started on none of the builds a node kept and placed some 1,900 compiles from the cache.
@@ -4271,7 +4271,7 @@ name = "app-open-tests"
 run = "bash tools/ci/nextest.sh cargo test --no-run --locked --tests -p tilo-session -p tilo-daemon -p workspace-unify"
 cargo = "test --no-run --locked --tests -p tilo-session -p tilo-daemon -p workspace-unify"
 needs = ["font-seed", "test-assets"]
-on = ["warm"]
+on = ["idle:120m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 timeout_secs = 5400
@@ -4280,7 +4280,7 @@ default = false
 # `starts` (one cargo build each, the package alone, the family's dev profile or the start's own),
 # through the families' wrapper, in cargo's JSON messages as t asks for them (cargo hands rustc
 # options by it, which a compile's cache key holds) and with no environment of their own, of main's
-# newest head (`warm`): the session's and the daemon's test runs (app-open-budget, the `test` family's) then
+# newest head (`idle:60m`): the session's and the daemon's test runs (app-open-budget, the `test` family's) then
 # find each compile in the cache. Unwarmed, they were four cargo builds one after another inside
 # every such run after main moved, about 12 of app-open-budget's 19-minute build.
 [[check]]
@@ -4294,7 +4294,7 @@ $w --package tilo-test-env --bin tilo-capability-probe --package app --bin app -
 """
 cargo = "build --locked --package tilo-daemon --bin tilo-runtime --features test-support,agents"
 needs = ["font-seed", "test-assets"]
-on = ["warm"]
+on = ["idle:60m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 timeout_secs = 5400
@@ -4306,7 +4306,7 @@ run = "bash dist/dev/nested-session-build.sh --piece cli /target/session-pieces/
 cargo = "build --locked --profile lounge-local -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:60m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 outputs = ["/target/session-pieces/cli/**"]
@@ -4320,7 +4320,7 @@ run = "bash dist/dev/nested-session-build.sh --piece audio /target/session-piece
 cargo = "build --locked --profile lounge-local -p tilo-audio-service --bin tilo-audio"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:60m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 outputs = ["/target/session-pieces/audio/**"]
@@ -4334,7 +4334,7 @@ run = "bash dist/dev/nested-session-build.sh --piece examples /target/session-pi
 cargo = "build --locked --profile lounge-local -p tilo-account-probe --example mail_stand_in --example icloud_double --example speed_double -p tilo-power-mgmt --example fake_power"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:60m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 requires = ["arch=x86_64"]
 outputs = ["/target/session-pieces/examples/**"]
@@ -4352,7 +4352,7 @@ name = "nested-session"
 # to a later ask instead of being kept outbound.
 run = "bash dist/dev/nested-session-build.sh /target/nested-session"
 # Assembled of main's newest head too, so a walk started from main finds the session whole.
-on = ["warm"]
+on = ["idle:60m"]
 needs = ["session-host", "session-tilolang", "session-cli", "session-audio", "session-examples", "tilolang-runtime", "env-runtime-dev-x86_64", "chromium-engine", "nested-session-fonts"]
 # The build's own default app set, Discord and Calendar among it: a user story walks a person
 # connecting their calendar in it (stories/shell/calendar-invite.py), and the screenshots
@@ -4608,7 +4608,7 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 # them from here (`nested-session`), so an edit to the session builds none of them again.
 run = "bash dist/dev/tilolang-runtime-build.sh --apps /target/tilolang-runtime"
 # Built of main's newest head before the sessions that start from it (`cargo headless`).
-on = ["warm"]
+on = ["idle:60m"]
 requires = ["arch=x86_64"]
 outputs = ["/target/tilolang-runtime/**"]
 timeout_secs = 5400
@@ -5123,7 +5123,7 @@ needs = ["image-env-runtime-dev-tree-{arch}", "env-runtime-packer"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/dev/{arch}/**"]
 # Built of main's newest head before the sessions that start from it (`cargo headless`).
-on = ["warm"]
+on = ["idle:60m"]
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -5134,7 +5134,7 @@ name = "env-runtime-packer"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/env-runtime.sh packer /target/publish/env-runtime/packer"
 # Built of main's newest head before the sessions that start from it (`cargo headless`).
-on = ["warm"]
+on = ["idle:60m"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/packer/tilo-app-package"]
 default = false
@@ -8533,8 +8533,8 @@ fix = "python3 tools/ci/workspace_unify.py --write"
 
 # The launcher `cargo headless` and `cargo desktop` are: built where cargo has its registry, since
 # a cargo in the run checks' VM job has none of its own, and run from there in the nested sandbox.
-# Built of main's newest head before anyone asks (`warm`): every `cargo headless`/`desktop` builds
-# it first, and without a kept build each one compiled it in its own job.
+# Built on main's newest head at most every 60 minutes (`idle:60m`): every `cargo headless`/`desktop`
+# builds it first, and without a kept build each one compiled it in its own job.
 [[check]]
 name = "tilo-local-binaries"
 cargo = "build --locked -p tilo-local"
@@ -8542,7 +8542,7 @@ run = "cargo build --locked -p tilo-local"
 outputs = ["/target/debug/tilo-local"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
-on = ["warm"]
+on = ["idle:60m"]
 default = false
 
 # The probe `e2e/tilolang` installs as an app to try the broker's routes, built where cargo has its
@@ -8562,7 +8562,7 @@ default = false
 # build -p tilolang-cli` ask for, with the seeds `[cargo_builds]` gives those, so an agent's run
 # after an edit starts on the build kept here and compiles only the crates the edit reached. Built
 # on every head of main its change reaches (`main`), not only the newest one every few minutes
-# (`warm`): a third of main's commits move one of its 159 crates, so a session starting from a head
+# (`idle:60m`): a third of main's commits move one of its 159 crates, so a session starting from a head
 # no build was made of compiled some 80 crates, four to five minutes, before its first lint. Built
 # there, an app lint from any head of main finds this check's output by its key, and an edit to an
 # app's .tl files compiles nothing.
@@ -8573,7 +8573,7 @@ run = "cargo build --locked -p tilolang-cli --bin tilolang"
 cargo = "build --locked -p tilolang-cli --bin tilolang"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["idle:60m"]
 outputs = ["/target/debug/tilolang"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
@@ -9561,12 +9561,12 @@ run = "bash tools/ci/publish/tilo-sh-programs.sh /target/publish/tilo-sh-program
 requires = ["arch=x86_64"]
 heavy = true
 outputs = ["/target/publish/tilo-sh-programs/**"]
-# Built of main's newest head before anyone asks (`warm`): `os/containers/tilo-sh/stack.sh` takes
-# these programs at a fresh checkout through its kept build, and without one the checkout compiled
-# the whole native stack for itself (17 minutes on a busy node, 2026-12-02). It is the stack's
-# programs in the release's code (`lounge-check`, the profile `TILO_SH_BUILD=t` takes), so a warm
-# run now builds the native stack's programs on every head that changes what they compile.
-on = ["warm"]
+# Built on main's newest head at most every 180 minutes (`idle:180m`): `os/containers/tilo-sh/stack.sh`
+# takes these programs at a fresh checkout through its kept build, and without one the checkout
+# compiled the whole native stack for itself (17 minutes on a busy node, 2026-12-02). It is the
+# stack's programs in the release's code (`lounge-check`, the profile `TILO_SH_BUILD=t` takes), and
+# at 2.4 core-hours a build it is the heaviest check on the interval.
+on = ["idle:180m"]
 default = false
 
 # A fresh tilo.sh stack answers an agent's program: brought up from tilo-sh-programs' one build

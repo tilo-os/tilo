@@ -165,7 +165,7 @@ class NestedSessionBuildTests(unittest.TestCase):
         named = set()
         for piece in ("host", "tilolang", "cli", "audio", "examples"):
             check = checks[f"session-{piece}"]
-            self.assertIn("warm", check["on"])
+            self.assertTrue(any(t.startswith("idle") for t in check["on"]), check["on"])
             self.assertIn(f"--piece {piece} ", check["run"])
             self.assertIn(f"session-{piece}", checks["nested-session"]["needs"])
             words = check["cargo"].split()

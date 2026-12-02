@@ -213,9 +213,9 @@ copy_piece() {
     for file in "${files[@]}"; do cp --preserve=mode,timestamps "$host_dir/${file%%:*}" "$to/${file#*:}"; done
     unset -n files
 }
-# Main keeps these builds of its newest head before anyone asks: the `session-*` families in t.toml
-# build the same packages with the same features (`on = ["warm"]`), so a checkout made from main
-# finds every unit compiled and its own build has nothing to do.
+# Main keeps these builds of its newest head on an interval: the `session-*` families in t.toml
+# build the same packages with the same features (`on = ["idle:..."]`), so a checkout made from
+# main finds every unit compiled and its own build has nothing to do.
 if [[ -n $print_builds ]]; then
     for name in "${pieces[@]}"; do
         declare -n args="${name}_build"
@@ -317,9 +317,9 @@ build_thin() {
 }
 
 # --- Main's kept builds ------------------------------------------------------------------------
-# Main warms the session's checks (`t.toml`, `warm`) so a session that starts from a head main
-# built opens in seconds; main moves faster than a warm run builds, so a checkout at its newest
-# head is usually 20-40 commits past the newest head a warm run finished. Building the tree's own
+# Main builds the session's checks on an interval (`t.toml`, `idle:...`) so a session that starts
+# from a head main built opens in seconds; main moves faster than an interval build, so a checkout
+# at its newest head is usually past the newest head main built these at. Building the tree's own
 # state there compiles everything above the crates main changed since (t.tilo.so, 2026-12-02: a
 # fresh `cargo headless` took about an hour, nearly all of it the session's programs). Instead,
 # the pieces come from the newest commit of main each check passed at (dist/dev/kept-builds.sh,
