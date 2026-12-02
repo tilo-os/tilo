@@ -11,12 +11,9 @@ name = "tilo-unlock-helper"
 path = "src/main.rs"
 
 [dependencies]
-# libc provides dlopen/dlsym/malloc/strdup. libpam is loaded at runtime
-# rather than linked at build time (no `-lpam` or pam-devel is needed): the module is
-# loaded at runtime with dlopen("libpam.so.0"), which is always present on
-# a PAM system. This keeps the helper buildable on hosts without pam-devel
-# and keeps the OS image's compile-time deps unchanged.
-libc = "0.2"
+# The PAM stack, which tilo-auth drives for every Tilo program that signs in or checks a
+# password; libpam is loaded at runtime, so neither needs pam-devel to build.
+tilo-auth = { path = "../../os/tilo-auth", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

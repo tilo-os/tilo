@@ -22694,7 +22694,7 @@ dependencies = [
 name = "tilo-unlock-helper"
 version = "0.1.0"
 dependencies = [
- "libc",
+ "tilo-auth",
  "workspace-hack",
 ]
 

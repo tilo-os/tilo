@@ -123,7 +123,7 @@ wait_runs 3
 kill -TERM "$pid"; wait "$pid"
 backends="$(awk '$1 == "run" { print $2 }' "$work/seat.log" | tr '\n' ' ')"
 if [ "$backends" = 'headless drm headless ' ] \
-   && grep -q 'run drm .*--property=PAMName=greetd.*--setenv=XDG_SEAT=seat0' "$work/seat.log" \
+   && grep -q 'run drm .*--setenv=XDG_SEAT=seat0.* -- /usr/libexec/tilo/tilo-login you ' "$work/seat.log" \
    && grep -q 'run headless --wait start tilo-account-session@you.service' "$work/seat.log" \
    && grep -q 'systemctl stop getty@tty1.service' "$work/seat.log" \
    && grep -q 'systemctl start getty@tty1.service' "$work/seat.log"; then
@@ -329,8 +329,15 @@ grep -Fqx 'ExecStart=/usr/libexec/tilo-seat-session %i /usr/libexec/tilo-session
   || bad 'the board unit does not run tilo-seat-session'
 grep -Fqx 'headless_unit="tilo-account-session@$account.service"' "$libexec/tilo-seat-session" \
   || bad 'tilo-seat-session does not run the account session while headless'
-grep -Fqx 'PAMName=greetd' "$repo/os/usr/lib/systemd/system/tilo-account-session@.service" \
-  || bad "the account session is not a PAM login through greetd's stack"
+grep -Fq 'ExecStart=/usr/libexec/tilo/tilo-login %i ' "$repo/os/usr/lib/systemd/system/tilo-account-session@.service" \
+  || bad "the account session is not a sign-in through tilo-login"
+grep -q '^PAMName=' "$repo/os/usr/lib/systemd/system/tilo-account-session@.service" \
+  && bad "the account session runs its PAM stack in systemd's executor, where pam_tilo cannot reach the daemon"
+grep -Fq 'const SERVICE: &str = "greetd";' "$repo/crates/os/tilo-auth/src/bin/tilo-login.rs" \
+  || bad "tilo-login does not sign in through greetd's stack"
+grep -Fq '(filecon "/usr/libexec/tilo/tilo-login" file (system_u object_r xdm_exec_t ((s0) (s0))))' \
+    "$repo/os/usr/share/tilo/selinux/tilo-base.cil" \
+  || bad "tilo-login is not a display manager's program, so its PAM stack does not run in greetd's domain"
 grep -Eq '^session +optional +pam_tilo\.so' "$repo/os/etc/pam.d/greetd" \
   || bad "greetd's stack does not tell the daemon who signed in (pam_tilo)"
 grep -Fq 'tilo-board-headless-session@$u_name.service' "$repo/os/dev/disk-image.sh" \

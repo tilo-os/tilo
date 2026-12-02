@@ -46,6 +46,7 @@ id_bin=${TILO_SEAT_ID:-/usr/bin/id}
 install_bin=${TILO_SEAT_INSTALL:-/usr/bin/install}
 runuser_bin=${TILO_SEAT_RUNUSER:-/usr/sbin/runuser}
 systemd_run=${TILO_SEAT_SYSTEMD_RUN:-/usr/bin/systemd-run}
+login_bin=/usr/libexec/tilo/tilo-login
 systemctl_bin=${TILO_SEAT_SYSTEMCTL:-/usr/bin/systemctl}
 display_present=${TILO_DISPLAY_PRESENT:-/usr/libexec/tilo-display-present}
 poll_sec=${TILO_SEAT_POLL_SEC:-1}
@@ -123,11 +124,8 @@ start_backend() {
     # The PAM login takes VT 1, which the console getty holds while the
     # board is headless.
     "$systemctl_bin" stop getty@tty1.service || true
+    # tilo-login signs the account in as tilo-account-session@.service does.
     "$systemd_run" --quiet --wait --collect --unit="$drm_unit" \
-      --uid="$account" \
-      --property=PAMName=greetd \
-      --property=CapabilityBoundingSet=~CAP_WAKE_ALARM \
-      --property=SELinuxContext=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023 \
       --property=TTYPath=/dev/tty1 \
       --property=TTYReset=yes \
       --property=TTYVHangup=yes \
@@ -139,7 +137,7 @@ start_backend() {
       --setenv=XDG_SESSION_DESKTOP=tilo \
       --setenv=LIBSEAT_BACKEND=logind \
       "${session_env[@]}" \
-      -- "$session_bin" --backend drm &
+      -- "$login_bin" "$account" "$session_bin" --backend drm &
   else
     # --wait returns when the unit stops; its own Restart= brings back a
     # session that ends on its own.

@@ -255,9 +255,26 @@ fn session_process_pid(session: &Session, unit_pid: impl Fn(&str) -> Option<u32>
             .or_else(|| (comm(wrapper).as_deref() == Some(LOGIN_WRAPPER)).then_some(wrapper));
     }
     if !session.stand_in {
-        return session.units.iter().find_map(|unit| unit_pid(unit));
+        return session
+            .units
+            .iter()
+            .find_map(|unit| unit_pid(unit))
+            .and_then(signed_in);
     }
-    unit_pid(&session.unit)
+    unit_pid(&session.unit).and_then(signed_in)
+}
+
+/// The program that signs an account in without a greeter (`tilo-login`), which runs the
+/// session as the account's child of its own and stays root to close it.
+const SIGN_IN: &str = "tilo-login";
+
+/// The session's process of a unit whose main process is `pid`: the child `tilo-login` runs the
+/// session as, once it runs, else `pid` itself.
+fn signed_in(pid: u32) -> Option<u32> {
+    if comm(pid).as_deref() != Some(SIGN_IN) {
+        return Some(pid);
+    }
+    children_of(pid).into_iter().find(|child| !zombie(*child))
 }
 
 /// A session's process once it has one, waiting out a seat that is switching backends. Bounded like
@@ -2206,6 +2223,37 @@ mod userspace_tests {
         };
         let own = |unit: &str| (unit == "tilo-vm-account-review.service").then_some(900);
         assert_eq!(session_process_pid(&stand_in, own), Some(900));
+    }
+
+    /// A unit that signs its account in through `tilo-login` has the sign-in as its main process,
+    /// which stays root; the session is the child it runs as the account.
+    #[test]
+    fn a_signed_in_units_session_is_the_child_tilo_login_runs() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let login = dir.path().join(SIGN_IN);
+        std::fs::write(&login, "#!/bin/sh\nsleep 30 &\nwait\n").unwrap();
+        std::fs::set_permissions(&login, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut running = Command::new(&login).spawn().unwrap();
+        let main = running.id();
+        let session = wait_session_process(|| {
+            children_of(main)
+                .first()
+                .copied()
+                .and_then(|_| signed_in(main))
+        });
+        let named = session.and_then(comm);
+        if let Some(session) = session {
+            // SAFETY: kill has no preconditions; the pid is this test's own grandchild.
+            unsafe { libc::kill(i32::try_from(session).unwrap(), libc::SIGKILL) };
+        }
+        let _ = running.kill();
+        let _ = running.wait();
+        assert_ne!(session, Some(main));
+        assert_eq!(named.as_deref(), Some("sleep"));
+        // Any other main process is the session itself.
+        let own = std::process::id();
+        assert_eq!(signed_in(own), Some(own));
     }
 
     tilo_test_env::scenario! {

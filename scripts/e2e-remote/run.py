@@ -519,6 +519,10 @@ class Run:
         try:
             self.step("E01", "Box A boots this tree's dev disk, joins the host's person, and is their session",
                       lambda res: self.make_a(a, res))
+            self.step("E18", "A's person locks their session, unlocks it with their password and "
+                             "signs out; the computer heard them sign in and leave, and signs them "
+                             "in again",
+                      lambda res: self.lock_and_leave(a, res), "E01")
             self.step("E02", "Box A is branched into box B, which A takes in; both on tilo-vm's network",
                       lambda res: self.branch(a, b, res), "E01")
             self.step("E03", "B is a new device of A's person: its own key, certified by the same root",
@@ -597,10 +601,73 @@ class Run:
         self.log_server(a)
         self.make_person(a, res)
         self.ready(a, 300)
+        self.sign_in_journal(a)
         status = self.identity(a)
         res.facts["identity"] = status
         if not (status.get("this_device") or {}).get("device"):
             raise Failed(f"A's person has no certified device after its first login: {status}")
+
+    def lock_and_leave(self, a: Box, res: Result) -> None:
+        """The person at A locks their session and unlocks it with their password, through the
+        lock screen's own check (tilo-unlock-helper), then signs out. The account session's
+        sign-in (tilo-login) tells the computer when they leave, and the unit signs them in
+        again."""
+        user = f"tds-{SLOT}"
+        password = "e2e-remote unlock 7f3a"
+        a.vm.root_exec(f"printf '%s:%s\\n' {user} {shlex.quote(password)} | chpasswd", timeout=60)
+        self.ready(a, 120)
+
+        def chrome() -> dict:
+            dump = a.vm.state()
+            return (dump.get("state") or dump).get("chrome") or {}
+
+        lock = next((row for row in a.vm.actions("lock")
+                     if address(row) == ("session:screen", "lock")), None)
+        if lock is None:
+            raise Failed("A's session lists no lock action")
+        a.vm.invoke_row(lock)
+        if not wait_until(lambda: chrome().get("lock_screen_drawn"), 60, 0.5):
+            raise Failed(f"A did not show its lock screen: {chrome()}")
+        a.vm.shot(self.out / "E18-locked.png")
+        a.vm.raw({"op": "type", "text": password})
+        a.vm.raw({"op": "key", "key": "Enter"})
+        if not wait_until(lambda: not chrome().get("session_locked"), 60, 0.5):
+            self.what_shows(a, "after the password")
+            raise Failed(f"A's password did not unlock its session: {chrome()}")
+        self.ready(a, 60)
+        a.vm.shot(self.out / "E18-unlocked.png")
+
+        first = a.vm.root_exec(f"systemctl show --property=MainPID --value tilo-account-session@{user}",
+                               timeout=60).strip()
+        leave = next((row for row in a.vm.actions("log out")
+                      if address(row)[1] == "log-out"), None)
+        if leave is None:
+            raise Failed("A's session lists no log-out action")
+        a.vm.invoke_row(leave, confirmed=True)
+
+        def signed_in_again() -> bool:
+            main = a.vm.root_exec(
+                f"systemctl show --property=MainPID --value tilo-account-session@{user}",
+                timeout=60, check=False).strip()
+            return main not in ("", "0", first)
+
+        if not wait_until(signed_in_again, 120, 1.0):
+            raise Failed(f"A's account was not signed in again after it signed out (main {first})")
+        self.ready(a, 300)
+        a.vm.shot(self.out / "E18-signed-in-again.png")
+        said = a.vm.root_exec(
+            "journalctl -b --no-pager -o short-monotonic | grep -a -E "
+            "'tilo-login|pam_tilo|seats#|tilo-session: (linked|started with no shell link)|"
+            "tilo_runtime::seats|unlock' | tail -n 80", timeout=120, check=False)
+        (self.out / "E18-journal.txt").write_text(said)
+        print("--- A: its sign-ins, lock and sign-out ---", flush=True)
+        for line in said.splitlines():
+            print("  " + line[:400], flush=True)
+        linked = said.count("linked to this computer's service as its person's shell")
+        if linked < 2:
+            raise Failed(f"A's session was linked as its person's shell {linked} time(s), "
+                         "not at its sign-in and again after it signed out")
+        res.facts["linked"] = linked
 
     def boot_analysis(self, box: Box) -> None:
         """Where `box`'s boot went until its daemon started, into the log: systemd's own account

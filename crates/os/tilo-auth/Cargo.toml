@@ -20,6 +20,11 @@ name = "tilo-auth"
 path = "src/bin/tilo-auth.rs"
 required-features = ["service"]
 
+[[bin]]
+name = "tilo-login"
+path = "src/bin/tilo-login.rs"
+required-features = ["service"]
+
 [[test]]
 name = "mechanism"
 path = "tests/mechanism.rs"
@@ -55,7 +60,6 @@ service = [
     "dep:hmac",
     "dep:iroh",
     "dep:iroh-base",
-    "dep:libc",
     "dep:postcard",
     "dep:rustix",
     "dep:settings-store",
@@ -93,8 +97,9 @@ hmac = { workspace = true, optional = true }
 # directly or through a relay.
 iroh = { workspace = true, optional = true }
 iroh-base = { workspace = true, optional = true }
-# The kernel keyring calls of the boot handoff, which no safe wrapper covers.
-libc = { workspace = true, optional = true }
+# The kernel keyring calls of the boot handoff and libpam, loaded at runtime, which no safe
+# wrapper covers.
+libc.workspace = true
 # The socket peer's credentials, which decide what it may ask.
 rustix = { workspace = true, optional = true, features = ["net", "process"] }
 postcard = { workspace = true, optional = true, features = ["alloc"] }

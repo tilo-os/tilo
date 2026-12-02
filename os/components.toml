@@ -851,12 +851,13 @@ kind = "userspace"
 scope = "vm"
 outside_sessions = true
 packages = ["tilo-auth", "pam-tilo"]
-bins = ["tilo-authd", "tilo-auth"]
+bins = ["tilo-authd", "tilo-auth", "tilo-login"]
 units = ["tilo-authd.service"]
 layer = "rollback-files"
 files = [
   { from = "tilo-authd", to = "/usr/libexec/tilo/tilo-authd", mode = "0755" },
   { from = "tilo-auth", to = "/usr/libexec/tilo/tilo-auth", mode = "0755" },
+  { from = "tilo-login", to = "/usr/libexec/tilo/tilo-login", mode = "0755" },
   { from = "libpam_tilo.so", to = "/usr/lib64/security/pam_tilo.so", mode = "0755" },
 ]
 

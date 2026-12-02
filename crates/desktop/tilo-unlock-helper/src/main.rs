@@ -13,7 +13,7 @@
 //!
 //! The password is read from stdin (never argv, so it never appears in
 //! `/proc/*/cmdline` or `ps`). Nothing secret is ever printed. The PAM
-//! conversation lives in [`pam`]; this file is the (unit-testable) CLI
+//! conversation lives in [`tilo_auth::pam`]; this file is the (unit-testable) CLI
 //! contract around it.
 //!
 //! Configuration:
@@ -21,11 +21,9 @@
 //! * `TILO_UNLOCK_PAM_SERVICE` — PAM service name (default `login`).
 //! * `TILO_PAM_LIB` — libpam soname to dlopen (default `libpam.so.0`).
 
-mod pam;
-
 use std::io::{self, BufRead};
 
-use pam::Outcome;
+use tilo_auth::pam::{self, Outcome};
 
 /// Default PAM service. On the Tilo image this is `os/etc/pam.d/tilo-unlock`,
 /// which takes auth and account from the one sign-in service, tilo-auth; the
@@ -34,7 +32,7 @@ use pam::Outcome;
 /// helper exits fail-closed — a missing stack never authenticates anyone.
 /// Override with `TILO_UNLOCK_PAM_SERVICE` (e.g. `login` on a plain host).
 const DEFAULT_SERVICE: &str = "tilo-unlock";
-/// Default libpam soname resolved at runtime (see [`pam`]).
+/// Default libpam soname resolved at runtime (see [`tilo_auth::pam`]).
 const DEFAULT_LIB: &str = "libpam.so.0";
 
 fn main() {

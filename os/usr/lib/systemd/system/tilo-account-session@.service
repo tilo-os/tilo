@@ -16,17 +16,12 @@ Wants=systemd-logind.service
 
 [Service]
 Type=simple
-User=%i
-PAMName=greetd
-# Match a greetd session, which runs with no ambient capabilities: greetd's
-# worker calls setuid() after pam_open_session, and that uid switch clears
-# the ambient set pam_systemd grants. A PAMName= unit re-raises it after its
-# own uid switch, so drop the one capability pam_systemd adds (it also makes
-# bwrap refuse to start apps directly from the compositor).
-CapabilityBoundingSet=~CAP_WAKE_ALARM
-# A greetd session runs in a login user's domain; a system unit would otherwise
-# run as unconfined_service_t.
-SELinuxContext=unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023
+# tilo-login signs %i in through greetd's PAM stack and runs the session as
+# them, as greetd's worker does. A unit's own PAMName= would run that stack in
+# systemd's executor (init_t), where pam_tilo may not reach the device's
+# daemon; tilo-login is a display manager's program (xdm_exec_t, from
+# tilo-base.cil), so the stack runs in greetd's domain and the session in the
+# login user's domain pam_selinux gives it.
 Environment=TILO_SESSION_BACKEND=headless
 Environment=XDG_SESSION_TYPE=wayland
 Environment=XDG_SESSION_CLASS=user
@@ -35,6 +30,6 @@ Environment=LIBSEAT_BACKEND=logind
 # PAM moves the process into session-N.scope, so `journalctl -u` does not
 # see its output; the session's log is read by this identifier instead.
 SyslogIdentifier=tilo-session-%i
-ExecStart=/usr/libexec/tilo-session --backend ${TILO_SESSION_BACKEND}
+ExecStart=/usr/libexec/tilo/tilo-login %i /usr/libexec/tilo-session --backend ${TILO_SESSION_BACKEND}
 Restart=always
 RestartSec=2

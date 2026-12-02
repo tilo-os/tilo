@@ -9,6 +9,8 @@
 )]
 
 pub mod client;
+#[cfg(unix)]
+pub mod pam;
 pub mod protocol;
 
 #[cfg(feature = "service")]

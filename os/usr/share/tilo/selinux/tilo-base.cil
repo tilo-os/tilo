@@ -251,6 +251,11 @@
 (allow tilo_sign_in_peer var_run_t (sock_file (getattr write)))
 (allow tilo_sign_in_peer unconfined_service_t (unix_stream_socket (connectto)))
 (allow tilo_sign_in_peer tilo_runtime_sock_t (sock_file (getattr write)))
+; tilo-login signs in an account no greeter starts (tilo-account-session@,
+; a board's session on its display) through greetd's PAM stack. It is a
+; display manager's program, so init_t's transition for those puts it in
+; xdm_t, and pam_tilo's session hooks run there as they do under greetd.
+(filecon "/usr/libexec/tilo/tilo-login" file (system_u object_r xdm_exec_t ((s0) (s0))))
 
 ; Wine's 32-bit Windows libraries are PE files with relocations, so loading
 ; one writes to its private mapping and makes it executable again (execmod).
