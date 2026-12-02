@@ -59,15 +59,19 @@ pub struct Touched {
 /// Where each object of `doc` and of the change being read lies, as the keys leading to it.
 struct Paths<'a> {
     doc: &'a Automerge,
-    made: HashMap<String, Vec<String>>,
+    /// Each object's path as read or made so far: one the change makes is in no document yet.
+    known: HashMap<String, Vec<String>>,
 }
 
 impl Paths<'_> {
-    fn of(&self, object: &str) -> Option<Vec<String>> {
+    /// The path of `object`, read from the document once per change: a change's operations
+    /// mostly write into the same few objects, and finding an object's parents walks the
+    /// document.
+    fn of(&mut self, object: &str) -> Option<Vec<String>> {
         if object == "_root" {
             return Some(Vec::new());
         }
-        if let Some(path) = self.made.get(object) {
+        if let Some(path) = self.known.get(object) {
             return Some(path.clone());
         }
         let id: ExId = self.doc.import_obj(object).ok()?;
@@ -79,6 +83,7 @@ impl Paths<'_> {
             })
             .collect();
         path.reverse();
+        self.known.insert(object.to_owned(), path.clone());
         Some(path)
     }
 }
@@ -127,7 +132,7 @@ pub fn touched(
     let start = expanded.start_op.get();
     let mut paths = Paths {
         doc,
-        made: HashMap::new(),
+        known: HashMap::new(),
     };
     let mut writes = Vec::new();
     for (at, op) in (0_u64..).zip(&expanded.operations) {
@@ -137,7 +142,7 @@ pub fn touched(
             Key::Seq(_) => SEQ.to_owned(),
         });
         if let OpType::Make(_) = op.action {
-            paths.made.insert(
+            paths.known.insert(
                 format!("{}@{actor}", start.saturating_add(at)),
                 path.clone(),
             );
