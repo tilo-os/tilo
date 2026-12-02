@@ -4446,12 +4446,14 @@ scenario = { from_toml = "tools/layout-check/scenarios.toml", key = "scenario" }
 # That pass lays out every app's tree again: 27,803 layouts and 750,000 seconds of solving a run,
 # 130 cores for over an hour. A person's `t test` that touched an app pulled it in, 30 runs a day
 # at about 30 core-hours each, more than every other layout check together. A change's findings
-# are its scenarios' checks', which `t test` still runs; the whole tree's verdict is main's, on
-# its idle heads and stable's candidates, or named.
+# are its scenarios' checks', which `t test` still runs; the whole tree's verdict is main's, once
+# a night, and stable's candidates', or named. On main's idle heads it ran several times an hour,
+# 113-137 core-hours a run, a tenth of what all of main's CI cost in a day (t.tilo.so,
+# 2026-12-02), for a verdict its scenarios' own checks already give each change.
 [[check]]
 name = "layout-check/report"
 default = false
-on = ["idle", "stable"]
+on = ["schedule:0 2 * * *", "stable", "dispatch"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/layout-check.sh --merge"
 needs = ["layout-check/{scenario}", "layout-check-tool"]
