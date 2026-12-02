@@ -86,7 +86,7 @@ agent-tools-call-detail = Calls one of the agent's tools as a step of its sessio
 window-follow-resource = Windows
 window-follow-follow = Follow someone's view
 window-follow-follow-detail = Tells a workspace's apps on this device whose view you follow.
-window-follow-handoff = Move a window
+window-follow-handoff = Hand a window to another device
 window-follow-handoff-detail = Asks an app on this device for the next step of moving its window to another device.
 
 # The calls of a workspace's live session this device joins and leaves, as the daemon lists them.

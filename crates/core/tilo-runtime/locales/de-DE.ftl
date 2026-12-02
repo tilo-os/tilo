@@ -84,7 +84,7 @@ agent-tools-call-detail = Führt eines der Werkzeuge des Agenten als Schritt sei
 window-follow-resource = Fenster
 window-follow-follow = Der Ansicht von jemandem folgen
 window-follow-follow-detail = Sagt den Apps eines Arbeitsbereichs auf diesem Gerät, wessen Ansicht du folgst.
-window-follow-handoff = Ein Fenster verschieben
+window-follow-handoff = Ein Fenster an ein anderes Gerät übergeben
 window-follow-handoff-detail = Bittet eine App auf diesem Gerät um den nächsten Schritt, ihr Fenster auf ein anderes Gerät zu verschieben.
 
 # Die Anrufe der Live-Sitzung eines Arbeitsbereichs, denen dieses Gerät beitritt und die es verlässt.
