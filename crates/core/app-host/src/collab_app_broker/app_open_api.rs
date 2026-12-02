@@ -171,6 +171,33 @@ impl AppBrokerState {
             .map(|caller| Continuing::Invocation(Box::new(Continued { caller, original })))
     }
 
+    /// Who the invocations delivered to application `app_id`'s connection `peer_id` and still
+    /// running were asked by, as a call the app makes for each is decided ([`Self::continuing`]);
+    /// one the app made of its own action is nobody's. `None` when one of them names nobody any
+    /// more: whoever it was asked by no longer stands.
+    pub(super) fn serving_callers(
+        &self,
+        peer_id: u64,
+        app_id: &str,
+    ) -> Option<Vec<tilo_actions::remote::Caller>> {
+        let running: Vec<tilo_actions::InvocationId> = self
+            .pending_invocations
+            .lock()
+            .ok()?
+            .values()
+            .filter(|entry| entry.peer_id == peer_id && !entry.update.is_terminal())
+            .map(|entry| entry.update.invocation())
+            .collect();
+        let mut callers = Vec::new();
+        for invocation in running {
+            match self.continuing(peer_id, app_id, invocation)? {
+                Continuing::Invocation(continued) => callers.push(continued.caller),
+                Continuing::OwnApi => {}
+            }
+        }
+        Some(callers)
+    }
+
     /// What lets application `app_id`, on connection `peer_id`, open an
     /// application for `parent`, the invocation it names, if any: that
     /// invocation's caller when the broker delivered it to this connection

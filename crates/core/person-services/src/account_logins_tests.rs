@@ -1568,3 +1568,69 @@ async fn a_login_is_read_for_a_run_or_an_agent_as_every_write_for_someone_else_i
         "nor does an agent's scheduled run"
     );
 }
+
+/// A login an app asks for while it works on a call is decided as whoever made the call, as the
+/// shell's link carries them to the vault: the person is released it, while their agent the
+/// workspace keeps from Passwords, and a Shortcut's run that agent saved, are not.
+#[tokio::test]
+async fn a_login_is_released_as_the_caller_the_shell_carries_and_no_one_else() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+    let server = Arc::new(
+        tokio::task::spawn_blocking(MailServer::start)
+            .await
+            .unwrap(),
+    );
+    let members = Members::new().await;
+    let workspace = members.workspace.clone();
+    members.owner_keeps_the_password(&server).await;
+    let member = hex::encode(members.member_cert.user_public_key);
+    given(
+        &members.owner,
+        &workspace,
+        &members.owner_cert,
+        vec![Grant::new(
+            "no-passwords-for-the-helper",
+            Grantee::agent("helper", member),
+            TreePath::workspace(&workspace).app(tilo_app_id::apps::PASSWORDS),
+            KindSet::ALL,
+            Answer::Deny,
+            Grantee::person(hex::encode(members.owner_cert.user_public_key)),
+        )],
+    )
+    .await;
+    let named = named_entry(&members.member, &workspace).await;
+    // What the shell's link carries of a caller, as the vault reads it back.
+    let carried = |caller: &Caller| {
+        serde_json::from_value::<tilo_actions::remote::KeptCaller>(
+            serde_json::to_value(caller.kept()).unwrap(),
+        )
+        .unwrap()
+        .carried()
+    };
+
+    let helper = members.member_caller().delegated_to("helper");
+    let run = helper
+        .clone()
+        .running_shortcut("nightly")
+        .within_shortcut(Vec::new());
+    for (by, who) in [(&helper, "the agent"), (&run, "the agent's shortcut run")] {
+        assert_eq!(
+            released(&members.member, &workspace, &carried(by), MAIL, &named)
+                .await
+                .map(|_| ()),
+            Err(MAY_NOT_USE_PASSWORDS.to_owned()),
+            "{who} is released no login as the person"
+        );
+    }
+    let password = released(
+        &members.member,
+        &workspace,
+        &carried(&members.member_caller()),
+        MAIL,
+        &named,
+    )
+    .await
+    .expect("the person is released the login");
+    assert_eq!(password.as_str(), PASSWORD);
+}

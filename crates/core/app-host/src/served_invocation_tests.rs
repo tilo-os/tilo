@@ -60,6 +60,22 @@ async fn progress_native_connection(
     ),
     String,
 > {
+    progress_native_connection_with(workspace, providers, None).await
+}
+
+/// [`progress_native_connection`], its device keeping account passwords with `vault`.
+async fn progress_native_connection_with(
+    workspace: &signed_worker::OriginalWorkspace,
+    providers: tilo_workspace_service::workspaces::providers::Providers,
+    vault: Option<Arc<dyn crate::services::BrowserServiceSessionServices>>,
+) -> Result<
+    (
+        Arc<AppBrokerState>,
+        signed_worker::Connection,
+        Rc<LocalActionDirectoryRegistry>,
+    ),
+    String,
+> {
     // The replacement broker reuses the workspace's journal, which has one writer.
     drop(
         workspace
@@ -79,6 +95,7 @@ async fn progress_native_connection(
                 workspace: workspace.route.cluster_id.clone(),
             })),
             providers: Some(providers),
+            browser_service_sessions: vault,
             // The person's agent the workspace's record lists.
             agents: Some(Arc::new(
                 crate::test_support::KeptAgents::default().listing(
@@ -878,9 +895,9 @@ async fn a_person_stops_their_agents_run_and_another_member_learns_nothing_of_it
                 .push(other_cert.clone());
             {
                 let mut tree = workspace.membership.write();
-                let held = &mut tree.workspaces[0];
+                let first = &mut tree.workspaces[0];
                 let other = person_id_for_root(other_cert.user_public_key);
-                let node = held.policy.node();
+                let node = first.policy.node();
                 for (id, grantee) in [
                     ("another-member", tilo_action_policy::Grantee::person(other)),
                     (
@@ -888,7 +905,7 @@ async fn a_person_stops_their_agents_run_and_another_member_learns_nothing_of_it
                         tilo_action_policy::Grantee::agent(AGENT, person_id.clone()),
                     ),
                 ] {
-                    held.policy.grant(tilo_action_policy::Grant::new(
+                    first.policy.grant(tilo_action_policy::Grant::new(
                         id,
                         grantee,
                         node.clone(),
@@ -1096,6 +1113,193 @@ async fn a_proof_an_app_puts_on_its_own_call_is_dropped_and_never_makes_it_the_a
             assert!(
                 !acting.is_agent(),
                 "the call is the app's own, never the agent's: {acting:?}"
+            );
+        })
+        .await;
+}
+
+/// The device's keeper of account passwords, as the test serves it: it notes who each ask was
+/// decided as, and releases nothing.
+#[derive(Default)]
+struct AskedAs(Mutex<Vec<tilo_actions::remote::Caller>>);
+
+impl crate::services::BrowserServiceSessionServices for AskedAs {
+    fn authorize(
+        &self,
+        context: &crate::services::BrowserServiceSessionRequestContext,
+    ) -> Result<(), String> {
+        context.revalidate()
+    }
+
+    fn authorize_command(
+        &self,
+        context: &crate::services::BrowserServiceSessionRequestContext,
+        _: &runtime_collab::BrowserServiceSessionCommand,
+    ) -> Result<(), String> {
+        context.revalidate()
+    }
+
+    fn command(
+        self: Arc<Self>,
+        _: &crate::services::BrowserServiceSessionRequestContext,
+        _: runtime_collab::BrowserServiceSessionCommand,
+    ) -> crate::services::ItemAnswering {
+        Box::pin(std::future::ready(Err("answered later".to_owned())))
+    }
+
+    fn answered_later(
+        &self,
+        context: &crate::services::BrowserServiceSessionRequestContext,
+        _: runtime_collab::BrowserServiceSessionCommand,
+    ) -> crate::services::ItemAnswering {
+        self.0
+            .lock()
+            .unwrap()
+            .push(context.asker().clone().carried());
+        Box::pin(std::future::ready(Err(
+            "nothing is released here".to_owned()
+        )))
+    }
+
+    fn disconnect(&self, _: u64) {}
+}
+
+impl AskedAs {
+    /// Who the app's ask on `connection` for a login is decided as.
+    async fn of(&self, connection: &signed_worker::Connection) -> tilo_actions::remote::Caller {
+        let asked = connection
+            .handle
+            .browser_service_session_command(
+                &runtime_collab::BrowserServiceSessionCommand::ReleaseAccountSecret {
+                    item: "vault.item:0123456789abcdef0123456789abcdef".into(),
+                },
+            )
+            .await;
+        assert!(asked.is_err(), "the test's vault releases nothing");
+        self.0.lock().unwrap().pop().expect("the vault is asked")
+    }
+}
+
+/// An app asks for an account's password while it works on a call: the vault decides the ask
+/// as whoever made that call, never as the device's person. The person's agent is asked as
+/// itself; with nothing running, or only the person's own call, the person is; and an app
+/// working for the agent and another member at once could be asking for either, so the vault is
+/// never asked.
+#[tokio::test(flavor = "current_thread")]
+async fn an_apps_ask_for_a_login_is_decided_as_whoever_it_works_for() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = signed_worker::OriginalWorkspace::new(
+                tilo_user_identity::DeviceCapabilities::primary(),
+                None,
+                None,
+            );
+            let person_id = person_id_for_root(workspace.cert.user_public_key);
+            let other_root = ed25519_dalek::SigningKey::from_bytes(&[93; 32]);
+            let other_key = ed25519_dalek::SigningKey::from_bytes(&[94; 32]);
+            let other_cert = signed_worker::signed_device(
+                &other_root,
+                &other_key,
+                "another member's device",
+                tilo_user_identity::DeviceCapabilities::primary(),
+                None,
+            );
+            workspace
+                .authority
+                .additional_certificates
+                .lock()
+                .unwrap()
+                .push(other_cert.clone());
+            let other = person_id_for_root(other_cert.user_public_key);
+            {
+                let mut tree = workspace.membership.write();
+                let held = &mut tree.workspaces[0];
+                let node = held.policy.node();
+                for (id, grantee) in [
+                    (
+                        "another-member",
+                        tilo_action_policy::Grantee::person(other.clone()),
+                    ),
+                    (
+                        "the-persons-agent",
+                        tilo_action_policy::Grantee::agent(AGENT, person_id.clone()),
+                    ),
+                ] {
+                    held.policy.grant(tilo_action_policy::Grant::new(
+                        id,
+                        grantee,
+                        node.clone(),
+                        tilo_action_types::KindSet::ALL,
+                        tilo_action_policy::Answer::Allow,
+                        tilo_action_policy::Grantee::person(person_id.clone()),
+                    ));
+                }
+            }
+            let vault = Arc::new(AskedAs::default());
+            let (state, connection, directories) = progress_native_connection_with(
+                &workspace,
+                tilo_workspace_service::workspaces::providers::Providers::default(),
+                Some(Arc::clone(&vault) as Arc<dyn crate::services::BrowserServiceSessionServices>),
+            )
+            .await
+            .unwrap();
+            let broker = (&state, &directories);
+            connection
+                .handle
+                .publish_actions(&progress_descriptors())
+                .await
+                .unwrap();
+            let invocations = connection
+                .handle
+                .subscribe_stable_invocations()
+                .await
+                .unwrap();
+
+            // Working for nobody, the app asks as its person.
+            let asked = vault.of(&connection).await;
+            assert_eq!(asked.acting().direct_person(), Some(person_id.as_str()));
+
+            // The person's own call changes nothing.
+            let session = PersonSession::open(&state, &workspace);
+            session.runs_check(broker, 997, "workspace:atlas").await;
+            invocations.read().await.unwrap();
+            let asked = vault.of(&connection).await;
+            assert_eq!(asked.acting().direct_person(), Some(person_id.as_str()));
+
+            // Working on the person's agent's call, the app asks as that agent.
+            let agent = PersonSession::agent(&state, &workspace);
+            agent.runs_check(broker, 997, "workspace:atlas").await;
+            invocations.read().await.unwrap();
+            let asked = vault.of(&connection).await;
+            assert_eq!(asked.agent_called(), Some(AGENT), "{:?}", asked.acting());
+            assert_eq!(asked.acting().direct_person(), None);
+
+            // Working on another member's call as well, it could be asking for either: the vault
+            // is never asked.
+            let member = PersonSession::of(
+                &state,
+                tilo_actions::remote::Caller::authenticated(
+                    other_cert.user_public_key,
+                    other_cert.device_public_key,
+                )
+                .in_workspace(&workspace.route.cluster_id)
+                .in_new_execution(),
+                &signed_worker::presentation(&workspace.route.cluster_id, &other_cert, &other_key),
+            );
+            member.runs_check(broker, 997, "workspace:atlas").await;
+            invocations.read().await.unwrap();
+            let refused = connection
+                .handle
+                .browser_service_session_command(
+                    &runtime_collab::BrowserServiceSessionCommand::ReleaseAccountSecret {
+                        item: "vault.item:0123456789abcdef0123456789abcdef".into(),
+                    },
+                )
+                .await;
+            assert!(refused.is_err());
+            assert!(
+                vault.0.lock().unwrap().is_empty(),
+                "the vault is never asked"
             );
         })
         .await;

@@ -1313,6 +1313,9 @@ pub struct ServiceSessionFacts {
     pub document_id: String,
     pub certificate: tilo_user_identity::DeviceCert,
     pub resource_type: Option<String>,
+    /// Who an ask of an account's password is decided as
+    /// ([`BrowserServiceSessionRequestContext::asker`]).
+    pub asker: tilo_actions::remote::KeptCaller,
 }
 
 impl From<&BrowserServiceSessionRequestContext> for ServiceSessionFacts {
@@ -1326,6 +1329,7 @@ impl From<&BrowserServiceSessionRequestContext> for ServiceSessionFacts {
             document_id: read.route().document_id.clone(),
             certificate: read.certificate().clone(),
             resource_type: read.resource_type().map(str::to_owned),
+            asker: context.asker().clone(),
         }
     }
 }
@@ -1347,6 +1351,7 @@ impl ServiceSessionFacts {
                 self.certificate,
                 self.resource_type,
             ),
+            self.asker,
         )
     }
 }

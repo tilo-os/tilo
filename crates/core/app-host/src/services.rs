@@ -64,17 +64,20 @@ pub struct BrowserServiceSessionRequestContext {
     peer_id: u64,
     person: String,
     read: crate::collab_app_broker::NativeDocumentReadContext,
+    asker: Box<tilo_actions::remote::KeptCaller>,
 }
 impl BrowserServiceSessionRequestContext {
     pub(crate) fn authenticated(
         peer_id: u64,
         person: String,
         read: crate::collab_app_broker::NativeDocumentReadContext,
+        asker: tilo_actions::remote::KeptCaller,
     ) -> Self {
         Self {
             peer_id,
             person,
             read,
+            asker: Box::new(asker),
         }
     }
     /// The context of a connection this device's broker admitted, as the seat answers a call
@@ -85,8 +88,14 @@ impl BrowserServiceSessionRequestContext {
         peer_id: u64,
         person: String,
         read: crate::collab_app_broker::NativeDocumentReadContext,
+        asker: tilo_actions::remote::KeptCaller,
     ) -> Self {
-        Self::authenticated(peer_id, person, read)
+        Self::authenticated(peer_id, person, read, asker)
+    }
+    /// Who the connection's ask of an account's password is decided as, as the broker found
+    /// them: the run or agent the app was working for, else its person.
+    pub fn asker(&self) -> &tilo_actions::remote::KeptCaller {
+        &self.asker
     }
     pub fn peer_id(&self) -> u64 {
         self.peer_id

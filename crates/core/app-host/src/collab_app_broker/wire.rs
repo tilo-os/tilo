@@ -624,10 +624,12 @@ impl JoinedChannel {
             return Err(refused());
         }
         let read = self.document_read_context().map_err(|_| refused())?;
+        let asker = self.vault_asker(&read)?;
         let context = crate::services::BrowserServiceSessionRequestContext::authenticated(
             self.connection_id,
             self.verified_identity.actor_key.clone(),
             read,
+            asker.kept(),
         );
         if let Some(awaited) = item_use::delegate_item_use(
             self.state.services.browser_service_sessions.as_ref(),
@@ -643,6 +645,40 @@ impl JoinedChannel {
         Ok(Box::pin(async move {
             delegate_browser_service_session_command(&services, &context, &bytes).await
         }))
+    }
+
+    /// Who this connection's ask of an account's password is decided as: the caller a view the
+    /// device opened for one acts as; else whoever the invocations delivered to it and still
+    /// running were asked by, a run or an agent among them, where one is not its person acting
+    /// themselves; else its person, on the device its certificate names. An app working for two
+    /// such callers at once could be asking for either, so it is refused.
+    fn vault_asker(
+        &self,
+        read: &super::NativeDocumentReadContext,
+    ) -> Result<tilo_actions::remote::Caller, BrokerError> {
+        if let Some(viewer) = self.opened_for() {
+            return Ok(viewer);
+        }
+        let person = &self.verified_identity.actor_key;
+        let mut serving: Vec<tilo_actions::remote::Caller> = Vec::new();
+        for caller in self
+            .state
+            .serving_callers(self.peer_id, &self.route().app_id)
+            .ok_or_else(|| BrokerError::failed(SERVING_NOBODY.to_owned()))?
+        {
+            let themselves = caller.acting().direct_person() == Some(person.as_str());
+            if !themselves && !serving.iter().any(|kept| kept.kept() == caller.kept()) {
+                serving.push(caller);
+            }
+        }
+        match serving.len() {
+            0 => Ok(tilo_actions::remote::Caller::authenticated(
+                read.certificate().user_public_key,
+                read.certificate().device_public_key,
+            )),
+            1 => Ok(serving.swap_remove(0)),
+            _ => Err(BrokerError::failed(SERVING_SEVERAL.to_owned())),
+        }
     }
 
     /// Answer the app's remote-action `frame` with the frame its caller,
@@ -2271,3 +2307,13 @@ fn refusal(
         .map(ready)
         .ok_or_else(|| BrokerError::failed("only remote-action requests are answered".into()))
 }
+
+/// What an app is told when a call it was working on names nobody any more, so no password is
+/// released for it.
+const SERVING_NOBODY: &str =
+    "This app was working on a call whose sender left, so no password was released.";
+
+/// What an app working for more than one run or agent at once is told when it asks for a
+/// password: either could be asking.
+const SERVING_SEVERAL: &str =
+    "This app is working for more than one run or agent, so no password was released.";

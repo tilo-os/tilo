@@ -38,11 +38,13 @@ pub(crate) const LOG: &str = tilo_startup_metrics::ACCOUNT_PASSWORDS_TARGET;
 /// What an app is told when its ask is not one it may make.
 pub(crate) const REFUSED: &str = "This account's secret is not available to this app";
 
-/// Who asks: the person, on their device.
-#[derive(Clone, Copy)]
+/// Who asks: the person, on their device, and who a password is kept or released for, as the
+/// daemon's broker found them: the run or agent the app was working for, else the person.
+#[derive(Clone)]
 pub(crate) struct Asker {
     pub(crate) person: [u8; 32],
     pub(crate) device: [u8; 32],
+    pub(crate) caller: tilo_actions::remote::KeptCaller,
 }
 
 /// Answer `command`, an account's password kept or released, that `app` sent on `by`'s own
@@ -97,8 +99,7 @@ async fn answering(
                 daemon,
                 VaultCall::Keep {
                     workspace: workspace.to_owned(),
-                    person: by.person,
-                    device: by.device,
+                    caller: Box::new(by.caller),
                     item,
                     title: account.clone(),
                     username,
@@ -119,8 +120,7 @@ async fn answering(
                 daemon,
                 VaultCall::Release {
                     workspace: workspace.to_owned(),
-                    person: by.person,
-                    device: by.device,
+                    caller: Box::new(by.caller),
                     app: app.to_owned(),
                     item: item.clone(),
                 },

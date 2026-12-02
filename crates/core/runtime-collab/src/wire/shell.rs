@@ -847,12 +847,12 @@ impl std::fmt::Debug for Typed {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VaultCall {
     /// Keep `password` as the sign-in of the account titled `title`, replacing the entry `item`
-    /// names when it names one, as the person `person` asks from their device `device`. Answered
-    /// with the entry's reference (`vault.item:<id>`).
+    /// names when it names one, as `caller` asks: the device's person, or the run or agent the
+    /// app that asked was working for, decided as itself. Answered with the entry's reference
+    /// (`vault.item:<id>`).
     Keep {
         workspace: String,
-        person: [u8; 32],
-        device: [u8; 32],
+        caller: Box<tilo_actions::remote::KeptCaller>,
         item: Option<String>,
         title: String,
         username: String,
@@ -860,12 +860,11 @@ pub enum VaultCall {
         places: Vec<String>,
         password: String,
     },
-    /// Release the sign-in of the entry `item` to `app`, as `person` asks from `device`. Answered
-    /// with the secret.
+    /// Release the sign-in of the entry `item` to `app`, as `caller` asks: the device's person,
+    /// or the run or agent `app` was working for, decided as itself. Answered with the secret.
     Release {
         workspace: String,
-        person: [u8; 32],
-        device: [u8; 32],
+        caller: Box<tilo_actions::remote::KeptCaller>,
         app: String,
         item: String,
     },
@@ -1263,8 +1262,11 @@ mod actions_tests {
             },
             ShellCall::Vault(VaultCall::Release {
                 workspace: "w".into(),
-                person: [1; 32],
-                device: [2; 32],
+                caller: Box::new(
+                    tilo_actions::remote::Caller::authenticated([1; 32], [2; 32])
+                        .running_shortcut("nightly")
+                        .kept(),
+                ),
                 app: "a".into(),
                 item: "vault.item:1".into(),
             }),

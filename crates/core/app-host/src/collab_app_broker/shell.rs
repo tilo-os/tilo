@@ -1479,6 +1479,32 @@ fn named_caller(
     Ok(caller.in_new_execution())
 }
 
+/// Who a vault ask the shell relays for an app is decided as: the device's person, an agent
+/// acting for them ([`named_caller`]), or a Shortcut's run for them, bound by the rules its person
+/// saved with it. So a run or an agent an app was working for is never released a login as the
+/// person.
+fn vault_caller(
+    named: tilo_actions::remote::KeptCaller,
+    device: &tilo_user_identity::DeviceCert,
+) -> Result<Caller, String> {
+    let caller = named.clone().carried();
+    if !caller.acting().is_automation() {
+        return named_caller(named, device);
+    }
+    let root = &device.user_public_key;
+    let person = super::person_id_for_root(*root);
+    let theirs = !caller.is_system()
+        && caller
+            .acting_for_person()
+            .is_some_and(|named| named == person)
+        && caller.user_public_key().is_none_or(|key| key == root)
+        && caller.turn_person().is_none_or(|key| key == root);
+    if !theirs {
+        return Err("the shell names a run that does not act for its person".to_owned());
+    }
+    Ok(caller.in_new_execution())
+}
+
 /// The app a call relayed on the shell's link is decided as, whatever app's published resource
 /// it reads or changes: the app the session names on the link (`named`), which the session that
 /// runs it attests, or no app for an agent acting through none. A call that names nobody is the
@@ -1774,8 +1800,7 @@ async fn vault(
     match call {
         VaultCall::Keep {
             workspace,
-            person,
-            device,
+            caller,
             item,
             title,
             username,
@@ -1788,7 +1813,8 @@ async fn vault(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| error.to_string())?;
             let item = item.as_deref().map(item_of).transpose()?;
-            let by = Caller::authenticated(person, device).in_workspace(workspace.clone());
+            let by =
+                vault_caller(*caller, workspaces.device_cert())?.in_workspace(workspace.clone());
             let kept = PersonServices::of(workspaces)
                 .keep_account_password(
                     &workspace,
@@ -1806,13 +1832,13 @@ async fn vault(
         }
         VaultCall::Release {
             workspace,
-            person,
-            device,
+            caller,
             app,
             item,
         } => {
             let item = item_of(&item)?;
-            let by = Caller::authenticated(person, device).in_workspace(workspace.clone());
+            let by =
+                vault_caller(*caller, workspaces.device_cert())?.in_workspace(workspace.clone());
             let released = PersonServices::of(workspaces)
                 .account_secret(&workspace, &by, &app, &item)
                 .await?;
@@ -1893,6 +1919,45 @@ mod named_caller_tests {
         assert!(
             super::named_caller(through, &device).is_ok(),
             "the person acting through an app is named"
+        );
+    }
+
+    /// A vault ask the shell relays for an app is decided as whoever the app was working for: a
+    /// Shortcut's run, bound by the rules its person saved with it, or an agent, never the person
+    /// they act for. A run for another person is refused.
+    #[test]
+    fn a_vault_ask_is_decided_as_the_run_or_agent_the_app_worked_for() {
+        let device = device();
+        let person = super::super::person_id_for_root(device.user_public_key);
+        let own = Caller::authenticated(device.user_public_key, device.device_public_key)
+            .in_workspace("w");
+
+        let run = own
+            .clone()
+            .running_shortcut("file-notes")
+            .within_shortcut(Vec::new());
+        let decided = super::vault_caller(run.kept(), &device).expect("their own run is named");
+        assert!(decided.acting().is_automation(), "{:?}", decided.acting());
+        assert_eq!(decided.acting_for_person(), Some(person.as_str()));
+        assert_eq!(
+            decided.shortcut_grant(),
+            Some(&[][..]),
+            "the run keeps its saved rules"
+        );
+
+        let agent = Caller::local_agent("scout", person.clone());
+        let decided = super::vault_caller(agent.kept(), &device).expect("their agent is named");
+        assert_eq!(decided.agent_called(), Some("scout"));
+
+        let decided = super::vault_caller(own.kept(), &device).expect("the person is named");
+        assert_eq!(decided.acting().direct_person(), Some(person.as_str()));
+
+        let theirs = Caller::authenticated([9; 32], [8; 32])
+            .in_workspace("w")
+            .running_shortcut("file-notes");
+        assert!(
+            super::vault_caller(theirs.kept(), &device).is_err(),
+            "another person's run is refused"
         );
     }
 }

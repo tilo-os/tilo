@@ -1515,8 +1515,9 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
             &shell,
             ShellCall::Vault(runtime_collab::wire::shell::VaultCall::Release {
                 workspace: workspace.clone(),
-                person: [0; 32],
-                device: [0; 32],
+                caller: Box::new(
+                    tilo_actions::remote::Caller::authenticated([0; 32], [0; 32]).kept(),
+                ),
                 app: WRITER_APP.to_owned(),
                 item: "vault.item:none".to_owned(),
             }),

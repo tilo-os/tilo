@@ -169,6 +169,7 @@ impl BrowserServiceSessionServices for ServiceSessions {
         let by = crate::account_passwords::Asker {
             person: context.identity_public_key(),
             device: context.read_context().certificate().device_public_key,
+            caller: context.asker().clone(),
         };
         let answering = tasks.spawn(async move {
             crate::account_passwords::answer(&daemon, &workspace, &app, by, command).await
