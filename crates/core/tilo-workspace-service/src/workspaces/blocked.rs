@@ -249,19 +249,6 @@ impl BlockedKeys {
     }
 }
 
-/// The entries of `entries` their root's signature holds: only those enter the log, and one that
-/// does not is dropped alone, never the rest with it.
-fn verified(entries: Vec<RevocationEntry>) -> Vec<RevocationEntry> {
-    entries
-        .into_iter()
-        .filter(|entry| {
-            tilo_user_identity::verify_revocation_entry(entry)
-                .inspect_err(|error| tracing::error!(%error, "a revocation does not verify"))
-                .is_ok()
-        })
-        .collect()
-}
-
 /// `text` as 32 bytes in lowercase hex, or `None`.
 pub(crate) fn key_bytes(text: &str) -> Option<[u8; 32]> {
     let mut bytes = [0; 32];
@@ -329,9 +316,10 @@ impl Workspaces {
     /// What the person's root revoked comes from the rows their own workspace's governance
     /// carries, which a write to a record cannot take out, and from the entries the devices
     /// record holds, which is all a device has of the revocation of the device hosting that
-    /// workspace, as the workspace carries none of its own host's. Each entry its root's signature
-    /// holds is kept in the host's log for as long as the host is, and the devices record reads
-    /// with the log held in it ([`Devices::seen`]). Nothing is written back into the record.
+    /// workspace, as the workspace carries none of its own host's. Each entry its root's
+    /// signature holds is kept in the host's log for as long as the host is
+    /// ([`Self::record`]), and the devices record reads with the log held in it
+    /// ([`Devices::seen`]). Nothing is written back into the record.
     pub async fn refresh_blocked(&self) {
         // The reads and the keep are one step. Two refreshes run at once: this device's own
         // write waits for this ([`Self::read_wrote`]), and the follower wakes on every write's
@@ -343,14 +331,14 @@ impl Workspaces {
         let one_at_a_time = self.inner.blocked_refreshes.lock().await;
         let person = self.device_cert().user_public_key;
         let carried = self.carried_by_own(&person).await;
-        if let Err(error) = self.record(&verified(carried)) {
+        if let Err(error) = self.record(&carried) {
             tracing::warn!(%error, "the revocations the person's workspace carries were not kept in the log");
         }
         let blocked = person_workspace::read::<Blocked>(self, BLOCKED).await;
         let devices = person_workspace::read::<Devices>(self, DEVICES)
             .await
             .map(|record| {
-                if let Err(error) = self.record(&verified(record.revocations(&person))) {
+                if let Err(error) = self.record(&record.revocations(&person)) {
                     tracing::warn!(%error, "the devices record's revocations were not kept in the log");
                 }
                 // Held again with what the log took in: what stands of a device is its one rule's
@@ -377,11 +365,13 @@ impl Workspaces {
         let Some(own) = WorkspaceId::parse(&person_workspace::workspace_id(self)) else {
             return Vec::new();
         };
-        let copy = match self.hosted_copy(own).await {
-            Some(copy) => Some(copy),
-            None => self.member_copy(own).await,
-        };
-        copy.map(|(_, peer)| peer.governance().carried_revocations())
+        self.reading(own)
+            .await
+            .map(|reading| {
+                reading
+                    .replica
+                    .read(|peer| peer.governance().carried_revocations())
+            })
             .unwrap_or_default()
             .into_iter()
             .filter(|entry| entry.user_public_key == *person)

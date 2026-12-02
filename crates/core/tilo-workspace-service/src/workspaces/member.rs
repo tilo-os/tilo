@@ -3645,12 +3645,12 @@ impl Workspaces {
                     Ok(()) => kept = now,
                     Err(error) => {
                         tracing::warn!(%name, %error, "a member copy did not keep the governance its link took in; it keeps it with its next change");
-                        continue;
                     }
                 }
                 // Whoever reads the workspace's governance reads it again, as a host's settle
-                // tells them: the revocations its rows carry among it, which this device's gates
-                // keep from them ([`Workspaces::refresh_blocked`]).
+                // tells them, whether it was kept or not: the copy holds it either way, and the
+                // revocations its rows carry are among it, which this device's gates keep from
+                // them ([`Workspaces::refresh_blocked`]).
                 let peer = hosted.peer().clone();
                 drop(hosted);
                 workspaces.member_list_moved_as(&name, peer);

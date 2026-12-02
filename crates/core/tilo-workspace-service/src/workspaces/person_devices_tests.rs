@@ -1098,7 +1098,7 @@ async fn a_device_refuses_a_revocation_the_record_lacks_from_the_workspace_s_row
 /// through the host: the host refuses the phone's key once it reads the revocation, so the phone's
 /// later write never leaves it.
 #[tokio::test]
-async fn a_write_the_device_made_after_its_cut_off_unrevokes_nothing() {
+async fn a_write_made_after_the_cut_off_before_anyone_knew_leaves_the_device_revoked() {
     let (one, two, three) = (
         tempfile::tempdir().unwrap(),
         tempfile::tempdir().unwrap(),

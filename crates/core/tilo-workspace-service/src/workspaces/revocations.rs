@@ -187,6 +187,13 @@ impl Workspaces {
         let live = self.revocations();
         let fresh = entries
             .iter()
+            // Only an entry its root's signature holds is kept; one that does not is dropped
+            // alone, never the rest with it.
+            .filter(|entry| {
+                verify_revocation_entry(entry)
+                    .inspect_err(|error| tracing::error!(%error, "a revocation does not verify"))
+                    .is_ok()
+            })
             // An earlier time, or a later report of a stronger reason, is news; anything else
             // the log holds already.
             .filter(|entry| live.takes(entry))
@@ -212,6 +219,13 @@ impl Workspaces {
         }
         if changed {
             crate::authority_epoch::bump();
+            // Whoever reads what this host refuses reads it again: the shell publishes each
+            // workspace's revocations with the log beside them, which a session's views and
+            // gates read.
+            let _ = self
+                .inner
+                .changes
+                .send(super::person_workspace::workspace_id(self));
         }
         Ok(())
     }
@@ -374,6 +388,37 @@ mod tests {
                 Err(crate::workspaces::Refusal::Revoked { .. })
             ),
             "the revoked device's service acts no more"
+        );
+        server.shutdown().await;
+    }
+
+    /// An entry its root did not sign, between two it did, is dropped alone: the log keeps
+    /// both signed entries, on disk too, and nothing of the other.
+    #[tokio::test]
+    async fn a_log_keeps_the_signed_entries_beside_one_no_root_signed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_host(dir.path(), &key, &cert).await;
+        let workspaces = server.workspaces();
+        let root = SigningKey::from_bytes(&[1; 32]);
+        let person = root.verifying_key().to_bytes();
+        let (first, forged, last) = (made_up_key(1), made_up_key(2), made_up_key(3));
+        let mut unsigned = revocation(&root, forged);
+        unsigned.signature = [0; 64];
+        workspaces
+            .record(&[revocation(&root, first), unsigned, revocation(&root, last)])
+            .expect("the log takes what verifies");
+        let live = workspaces.revocations();
+        assert!(live.revoked_at(&person, &first).is_some());
+        assert!(live.revoked_at(&person, &last).is_some());
+        assert!(live.revoked_at(&person, &forged).is_none());
+        let kept = crate::workspace_files::load_revocations(dir.path()).unwrap();
+        assert_eq!(
+            kept.iter()
+                .map(|entry| entry.revoked_device_public_key)
+                .collect::<Vec<_>>(),
+            [first, last],
+            "the log on disk keeps the two signed entries"
         );
         server.shutdown().await;
     }

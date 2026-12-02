@@ -153,6 +153,10 @@ struct Readings {
     /// Moves to the count of readings each time the reading moves: what a part of the session off
     /// its thread waits on.
     moved: tokio::sync::watch::Sender<u64>,
+    /// Moves each time the daemon's reading of the resource does, and only then: what a write
+    /// whose daemon keeps no record of it is heard by, which what the workspace revokes moving
+    /// ([`Self::hold`]) never stands in for.
+    read: tokio::sync::watch::Sender<u64>,
     /// What tells the session the reading moved.
     wake: tilo_service::Wake,
 }
@@ -180,6 +184,7 @@ impl Readings {
             latest.readings = latest.readings.wrapping_add(1);
             latest.readings
         };
+        self.read.send_modify(|read| *read = read.wrapping_add(1));
         self.moved.send_replace(moved);
         (self.wake)();
     }
@@ -274,6 +279,7 @@ impl<P: Resource> FollowedResource<P> {
         let readings = Arc::new(Readings {
             latest: Mutex::new(Latest::default()),
             moved: tokio::sync::watch::Sender::new(0),
+            read: tokio::sync::watch::Sender::new(0),
             wake,
         });
         let follow = {
@@ -681,7 +687,7 @@ impl Core {
         let read = read_of(&self.workspace, self.app, &self.id, None);
         // Seen before the first is sent, so a write taken up and made before its receipt is
         // looked at still counts as having moved the reading.
-        let mut moved = self.readings.moved.subscribe();
+        let mut moved = self.readings.read.subscribe();
         moved.borrow_and_update();
         self.daemon.runtime().spawn(async move {
             let mut went = Went::Made;
@@ -727,7 +733,7 @@ impl Core {
         let read = read_of(&self.workspace, self.app, &self.id, None);
         // Seen before the call is sent, so a write taken up and made before its receipt is
         // looked at still counts as having moved the reading.
-        let mut moved = self.readings.moved.subscribe();
+        let mut moved = self.readings.read.subscribe();
         moved.borrow_and_update();
         self.daemon.runtime().spawn(async move {
             let invocation = request.invocation;
