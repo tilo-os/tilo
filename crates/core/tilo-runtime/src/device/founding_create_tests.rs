@@ -586,6 +586,10 @@ async fn site_of_another_operator(devices: &TwoDevices) -> Site {
     let (site, dir, _key, cert, daemon) = ServiceWorkspaces::test_of_person().await;
     assert_ne!(cert.user_public_key, devices.person);
     let router = ticket_tests::serve(&site, site.copies().action_service());
+    // The site answers at a web origin it signs in its address, as a deployment's does: the
+    // question a make shows the person names who runs the site from what it signed.
+    site.copies()
+        .set_public_origin("https://site.test".to_owned());
     site.offer_workspaces_here("site.test");
     let home = site
         .copies()
