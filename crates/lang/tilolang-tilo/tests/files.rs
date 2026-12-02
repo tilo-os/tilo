@@ -981,9 +981,15 @@ fn a_folder_of_ten_thousand_entries_draws_and_scrolls_over_the_rows_on_screen() 
         .expect("the folder stands as a list");
     assert_eq!(read_rows(&mut window, &list, 0, 30), 30, "after a choice");
 
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
     eprintln!(
-        "10k folder: read {read:?}, draw {draw:?}, first screen {screen:?}, scroll {scroll:?}, \
-         redraw after a choice {redraw:?}"
+        "10k folder: read {:.2} ms | draw {:.2} ms | first screen {:.2} ms | scroll {:.2} ms | \
+         redraw after a choice {:.2} ms",
+        ms(read),
+        ms(draw),
+        ms(screen),
+        ms(scroll),
+        ms(redraw)
     );
 }
 

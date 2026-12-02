@@ -2267,6 +2267,18 @@ starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "package-action
 # The sizes it runs at are the ci profile's `throughput` setup step, not this family's environment:
 # there they would key every build script's and proc macro's cache entry by them.
 
+# A Files folder of ten thousand entries, timed as one test on its own node: `t test --against
+# <rev> files-10k` runs a change and its base in turn, so a change's numbers have their base's.
+[[cargo]]
+name = "files-10k"
+tool = "nextest"
+timed = true
+on = ["idle"]
+requires = ["arch=x86_64"]
+wrapper = ["bash", "tools/ci/nextest.sh"]
+args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--tests", "-E", "test(=files::a_folder_of_ten_thousand_entries_draws_and_scrolls_over_the_rows_on_screen)"]
+packages = ["tilolang-tilo"]
+
 [[check]]
 name = "security-isolation-{part}"
 egress = { to = ["code.tilo.so:443"], pinned = true }

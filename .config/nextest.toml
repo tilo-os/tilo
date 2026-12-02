@@ -330,6 +330,12 @@ filter = 'package(tilo-daemon) and binary(it) and test(language::throughput::)'
 success-output = "final"
 slow-timeout = { period = "60s", terminate-after = 60 }
 
+# What a Files folder of ten thousand entries costs to read, draw, screen, scroll and draw
+# again, printed on a pass too: the `files-10k` check pairs a change with its base by it.
+[[profile.default.overrides]]
+filter = 'package(tilolang-tilo) and binary(it_windows) and test(=files::a_folder_of_ten_thousand_entries_draws_and_scrolls_over_the_rows_on_screen)'
+success-output = "final"
+
 [[profile.default.overrides]]
 filter = 'package(imager) and (test(/^setup::import_view::tests::/) or test(/^setup::desktop_continuation::tests::/) or test(/^setup::migration_worker::tests::/) or test(/^setup::internal_cache::/) or test(/^setup::internal_download::/) or test(/^setup::internal_download_flow::/))'
 test-group = "imager-durable-disk"
