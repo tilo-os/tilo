@@ -154,10 +154,15 @@ if [[ $mode == layers ]]; then
         CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-0}" \
         cargo build --locked --profile release -p pam-tilo --lib)
     fi
+    # Compute dirty_tree_hash once for all parallel layer packs instead of running
+    # `git status` + `git diff HEAD` 14 times concurrently on the read-only source tree.
+    dirty_status=$(git -C "$repo" status --porcelain 2>/dev/null || true)
+    dirty_diff=$(git -C "$repo" diff HEAD 2>/dev/null || true)
+    dirty_hash=$(printf '%s\n%s' "$dirty_status" "$dirty_diff" | sha256sum | awk '{print $1}')
     # Pack all pre-built release layers in parallel; each writes its own `<component>.{tar,json}`.
     pack_pids=()
     for component in "${batch_components[@]}"; do
-      bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers" --no-build &
+      TILO_VM_DIRTY_TREE_HASH="$dirty_hash" bash "$repo/tools/ci/server-plan-layer.sh" "$component" "$layers" --no-build &
       pack_pids+=($!)
     done
     pack_failed=0

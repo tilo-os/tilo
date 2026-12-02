@@ -172,9 +172,14 @@ fn first_line(runner: &mut dyn Runner, command: &CommandLine) -> Option<String> 
 pub fn source_provenance(worktree: &Worktree, component: &str, builder: &str) -> Provenance {
     let mut provenance = Provenance::local(component);
     provenance.source_commit = worktree.head();
-    provenance.dirty_tree_hash = worktree
-        .dirty_state()
-        .map(|state| sha256_hex(state.as_bytes()));
+    provenance.dirty_tree_hash = std::env::var("TILO_VM_DIRTY_TREE_HASH")
+        .ok()
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .or_else(|| {
+            worktree
+                .dirty_state()
+                .map(|state| sha256_hex(state.as_bytes()))
+        });
     provenance.builder = Some(builder.into());
     provenance.cargo_lock_hash = std::fs::read(worktree.root.join("Cargo.lock"))
         .ok()
