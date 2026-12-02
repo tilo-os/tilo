@@ -121,9 +121,10 @@ impl Workspaces {
             }
             Err(NotAtRoot::Unkept(why)) => return Err(ActionCallError::refused(why)),
         };
+        // The root's answer is the CreatedWorkspace, whose workspace stands beside its name:
+        // its own id, as the asking device reads it.
         let workspace = made
-            .get("workspace")
-            .and_then(|made| made.get("id"))
+            .get("workspace_id")
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 ActionCallError::refused("the device that keeps your identity made no workspace")
