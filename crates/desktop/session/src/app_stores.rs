@@ -18,10 +18,10 @@ impl crate::Shared {
             return;
         }
         let waits = |on: &'static str| *self.app_stores.borrow_mut() = AppStores::Waiting(on);
-        // A move left under way by the last pass goes on only where this pass asks it again; any
-        // other way this pass ends (the move done, refused or failed, the workspace gone or
-        // another one shown) ends it, so no view of the workspace reads the move's answers on.
-        let this_pass = self.app_move.pass();
+        // A move the last pass left waiting for the workspace's answers goes on only where this
+        // pass asks it again; however else this pass ends (the move done, refused or failed, the
+        // workspace gone or another one shown) the move ends, and what it was answered goes.
+        let under_way = self.moving.borrow_mut().take();
         let Some(workspace) = self.handle.read(|tree| {
             tree.active_workspace()
                 .map(tilo_desktop_model::Workspace::id)
@@ -67,17 +67,21 @@ impl crate::Shared {
         // the pass the store wakes the loop for ([`patience`]): an answer still on its way is the
         // move asked again then, never a workspace refusal, which would leave the records where
         // they are for good. A thread off the loop waits for the device's answers instead.
-        // Each pass of the move reads what its first read, so a step asked again writes what it
-        // wrote then, and a write on its way is answered once ([`Told::moving`]).
-        let pass = this_pass.moves_in(store.clone());
+        //
+        // Each pass asks the move again from its start, and reads what the passes before it were
+        // answered ([`Replayed`]): the same move, the same writes, until it is whole.
+        let step = match under_way {
+            Some((into, step)) if into == workspace => step,
+            _ => Replayed::new(),
+        };
         let moved = {
-            let _waits = WaitsForAnswers::now();
+            let _pass = step.pass();
             self.services.borrow_mut().keep_in_workspace(&store)
         };
         let kept = match moved {
             Ok(_) => AppStores::Kept,
             Err(error) if tilolang_tilo::runtime::store::not_answered(&error) => {
-                pass.goes_on();
+                *self.moving.borrow_mut() = Some((workspace, step));
                 return waits("the device's store has not answered the move yet");
             }
             Err(error) => {
@@ -115,7 +119,6 @@ impl crate::Shared {
                 tracing::warn!("the apps' calls of other apps reach no workspace");
             }
         }
-        drop(pass);
         *self.app_stores.borrow_mut() = kept;
     }
 }
@@ -222,60 +225,6 @@ impl PartialEq for InstallsAsked {
 
 impl Eq for InstallsAsked {}
 
-/// The store a move of the apps' resources into the workspace is under way in. While it is, the
-/// store reads what the move's first pass read ([`Told::moving`]); a move is asked again from its
-/// start on each pass until the workspace answered all of it, and ends however a pass leaves it
-/// other than asking it again.
-#[derive(Default)]
-pub(crate) struct MoveUnderWay(
-    std::cell::RefCell<Option<std::rc::Rc<dyn tilo_service::WorkspaceStore>>>,
-);
-
-impl MoveUnderWay {
-    /// A pass of the session's loop over the move: what the last pass left under way, ended when
-    /// this pass ends unless it asks the move again ([`MovePass::goes_on`]).
-    pub(crate) fn pass(&self) -> MovePass<'_> {
-        MovePass {
-            under_way: self,
-            store: self.0.borrow_mut().take(),
-        }
-    }
-}
-
-/// One pass over a move ([`MoveUnderWay::pass`]): dropped, it ends the move it holds.
-pub(crate) struct MovePass<'a> {
-    under_way: &'a MoveUnderWay,
-    store: Option<std::rc::Rc<dyn tilo_service::WorkspaceStore>>,
-}
-
-impl MovePass<'_> {
-    /// The pass moves the apps' resources into `store`: a move under way in another store ends.
-    pub(crate) fn moves_in(mut self, store: std::rc::Rc<dyn tilo_service::WorkspaceStore>) -> Self {
-        if let Some(was) = self.store.take()
-            && !std::ptr::addr_eq(std::rc::Rc::as_ptr(&was), std::rc::Rc::as_ptr(&store))
-        {
-            was.moving(false);
-        }
-        store.moving(true);
-        self.store = Some(store);
-        self
-    }
-
-    /// The move waits for the workspace's answers and is asked again on the next pass: it stays
-    /// under way.
-    pub(crate) fn goes_on(mut self) {
-        *self.under_way.0.borrow_mut() = self.store.take();
-    }
-}
-
-impl Drop for MovePass<'_> {
-    fn drop(&mut self) {
-        if let Some(store) = self.store.take() {
-            store.moving(false);
-        }
-    }
-}
-
 /// Where moving the apps' resources into the workspace the person is in stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AppStores {
@@ -354,6 +303,7 @@ pub(crate) fn held_stores(
                 telling: Some(std::sync::Arc::clone(&told)),
             }),
             told,
+            landing: Landing::default(),
         });
         held.borrow_mut()
             .insert(workspace, std::rc::Rc::clone(&store));
@@ -415,6 +365,41 @@ struct HeldStore {
     asked: std::sync::Mutex<Asked>,
     /// What a pass that gave up on an answer is told when it comes ([`Told`]).
     told: std::sync::Arc<Told>,
+    /// The last write asked of the daemon, closed once it is answered ([`Landing`]).
+    landing: Landing,
+}
+
+/// The writes a store asks of the daemon, in the order they were asked. Each command is asked on
+/// a task of its own, and the daemon answers its calls side by side: a write a pass went on
+/// without could otherwise land after the change that writes into what it made, which the
+/// workspace refuses. So a write is asked only once every write asked before it is answered.
+/// Reads never wait for one: what a write on its way made is read from what was sent, and a read
+/// held behind every write a retried step makes would keep that step waiting for good.
+#[derive(Default)]
+struct Landing(std::sync::Mutex<Option<tokio::sync::watch::Receiver<()>>>);
+
+/// A write being asked: closed when dropped, which lets the commands asked after it go.
+type Landed = tokio::sync::watch::Sender<()>;
+
+impl Landing {
+    /// Ask a command (a write when `writes`): for a write, the writes before it to wait for and
+    /// what to drop once it is answered; a read waits for none.
+    fn after(&self, writes: bool) -> (Option<tokio::sync::watch::Receiver<()>>, Option<Landed>) {
+        if !writes {
+            return (None, None);
+        }
+        let (landed, landing) = tokio::sync::watch::channel(());
+        let before = self.0.lock_recover().replace(landing);
+        (before, Some(landed))
+    }
+
+    /// Wait for the writes `before` names to be answered.
+    async fn landed(before: Option<tokio::sync::watch::Receiver<()>>) {
+        if let Some(mut before) = before {
+            // Nothing is ever sent: the wait ends when the write's sender is dropped.
+            while before.changed().await.is_ok() {}
+        }
+    }
 }
 
 /// How long a command waits for the daemon before the loop goes on without it: a device that
@@ -426,6 +411,138 @@ std::thread_local! {
     /// patience: the apps' records moving into the workspace, and the shell opening the record it
     /// draws, each add one while they run.
     static WAITS_FOR_ANSWERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The pass of a [`Replayed`] step running on this thread, while one runs.
+    static REPLAYING: std::cell::RefCell<Option<ReplayPass>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A step the session asks again from its start on every pass until it is whole: the move of the
+/// apps' resources into the workspace. A pass that meets a command the device has not answered
+/// ends there; the next asks the same commands, and reads what the device answered them, so each
+/// pass is the one before it and one command more. What it reads must not move under it: a read
+/// it asked before its own write answers the same on every pass, as it did the first time, and the
+/// writes it makes are the same writes. Its answers are kept for it alone, by where they stand in
+/// the pass, and let go when it ends: whole, or dropped unfinished (the workspace it moved into is
+/// no longer the person's, or the session ends).
+pub(crate) struct Replayed {
+    /// Tells this step's answers from another's.
+    id: u64,
+    /// The stores its passes asked, which keep its answers until it ends.
+    stores: std::cell::RefCell<Vec<std::sync::Arc<Told>>>,
+}
+
+/// One pass of a [`Replayed`] step, as the commands it asks are kept.
+struct ReplayPass {
+    id: u64,
+    /// How many commands the pass asked: where the next stands in it.
+    asked: usize,
+    /// A command of it met an answer still on its way: what it asks after is not asked.
+    ended: bool,
+    stores: Vec<std::sync::Arc<Told>>,
+}
+
+/// Where a command stands in the pass of a [`Replayed`] step running on this thread.
+enum InPass {
+    /// No step is replayed: the command is asked as any.
+    Not,
+    /// The pass ended on an answer still on its way: nothing after it is asked.
+    Ended,
+    /// The step's pass `id`, the command at `at` in it.
+    At { id: u64, at: usize },
+}
+
+impl Replayed {
+    pub(crate) fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            stores: std::cell::RefCell::default(),
+        }
+    }
+
+    /// Run a pass of the step on this thread until the value it answers is dropped: its commands
+    /// wait for the device as a step that must not go on without its answers does
+    /// ([`waits_for_answers`]), and are kept for it until the step is dropped.
+    pub(crate) fn pass(&self) -> impl Drop + '_ {
+        REPLAYING.with_borrow_mut(|pass| {
+            *pass = Some(ReplayPass {
+                id: self.id,
+                asked: 0,
+                ended: false,
+                stores: Vec::new(),
+            });
+        });
+        PassOf {
+            step: self,
+            _waits: WaitsForAnswers::now(),
+        }
+    }
+
+    /// Let go of every answer the step's passes were given.
+    fn let_go(&self) {
+        for told in self.stores.borrow_mut().drain(..) {
+            told.let_go(self.id);
+        }
+    }
+}
+
+impl Drop for Replayed {
+    fn drop(&mut self) {
+        self.let_go();
+    }
+}
+
+/// A pass of a [`Replayed`] step running.
+struct PassOf<'a> {
+    step: &'a Replayed,
+    _waits: WaitsForAnswers,
+}
+
+impl Drop for PassOf<'_> {
+    fn drop(&mut self) {
+        let Some(pass) = REPLAYING.with_borrow_mut(Option::take) else {
+            return;
+        };
+        let mut stores = self.step.stores.borrow_mut();
+        for told in pass.stores {
+            if !stores
+                .iter()
+                .any(|held| std::sync::Arc::ptr_eq(held, &told))
+            {
+                stores.push(told);
+            }
+        }
+    }
+}
+
+/// Where the next command `told` keeps stands in the pass replayed on this thread.
+fn in_pass(told: &std::sync::Arc<Told>) -> InPass {
+    REPLAYING.with_borrow_mut(|pass| match pass {
+        None => InPass::Not,
+        Some(pass) if pass.ended => InPass::Ended,
+        Some(pass) => {
+            pass.asked = pass.asked.saturating_add(1);
+            if !pass
+                .stores
+                .iter()
+                .any(|held| std::sync::Arc::ptr_eq(held, told))
+            {
+                pass.stores.push(std::sync::Arc::clone(told));
+            }
+            InPass::At {
+                id: pass.id,
+                at: pass.asked,
+            }
+        }
+    })
+}
+
+/// The pass replayed on this thread met an answer still on its way: it asks nothing after it.
+fn pass_ends() {
+    REPLAYING.with_borrow_mut(|pass| {
+        if let Some(pass) = pass {
+            pass.ended = true;
+        }
+    });
 }
 
 /// Commands on this thread wait for the device's answers until this is dropped.
@@ -508,9 +625,12 @@ struct GaveUp {
     /// The reads on their way when this device wrote what they read: each answer wakes the pass
     /// that waits for it, and is not kept, so that pass asks again and reads what the write left.
     outdated: std::collections::BTreeSet<String>,
-    /// Whether the apps' records are moving into the workspace: nothing kept is let go until the
-    /// move is done ([`Told::moving`]).
-    moving: bool,
+    /// What the daemon answered the commands of a step asked again pass after pass
+    /// ([`Replayed`]), by where they stand in its pass: kept, whatever this device writes or the
+    /// workspace does, until the step lets them go.
+    replayed: std::collections::HashMap<String, Result<Vec<u8>, String>>,
+    /// The [`Replayed`] steps still asking: an answer that comes for one that ended is not kept.
+    replaying: std::collections::BTreeSet<u64>,
 }
 
 impl Told {
@@ -523,16 +643,22 @@ impl Told {
     fn answered(&self, key: &str, answer: &Result<Vec<u8>, String>) {
         let waited = {
             let mut held = self.lock();
-            // Past the bound reads go first: a write's answer is what keeps it from being sent
-            // again.
-            if held.answers.len() >= Self::KEPT {
-                held.answers.retain(|key, _| writes(key));
-                if held.answers.len() >= Self::KEPT {
-                    held.answers.clear();
+            if let Some(id) = replay_of(key) {
+                if held.replaying.contains(&id) {
+                    held.replayed.insert(key.to_owned(), answer.clone());
                 }
-            }
-            if !held.outdated.remove(key) {
-                held.answers.insert(key.to_owned(), answer.clone());
+            } else {
+                // Past the bound reads go first: a write's answer is what keeps it from being
+                // sent again.
+                if held.answers.len() >= Self::KEPT {
+                    held.answers.retain(|key, _| writes(key));
+                    if held.answers.len() >= Self::KEPT {
+                        held.answers.clear();
+                    }
+                }
+                if !held.outdated.remove(key) {
+                    held.answers.insert(key.to_owned(), answer.clone());
+                }
             }
             held.waited.remove(key)
         };
@@ -546,7 +672,7 @@ impl Told {
     /// or none, kept for the pass that asks again.
     fn gave_up(&self, key: &str) -> Option<Result<Vec<u8>, String>> {
         let mut held = self.lock();
-        if let Some(answer) = held.answers.get(key) {
+        if let Some(answer) = held.answers.get(key).or_else(|| held.replayed.get(key)) {
             return Some(answer.clone());
         }
         held.waited.insert(key.to_owned());
@@ -558,7 +684,7 @@ impl Told {
     /// read already — a pass waiting for it, or neither: the command is asked now.
     fn kept(&self, key: &str) -> Kept {
         let held = self.lock();
-        if let Some(answer) = held.answers.get(key) {
+        if let Some(answer) = held.answers.get(key).or_else(|| held.replayed.get(key)) {
             return Kept::Answer(answer.clone());
         }
         if held.waited.contains(key) {
@@ -574,10 +700,8 @@ impl Told {
     /// being kept. What a write answered stays: a write asked again unchanged is answered once.
     fn wrote(&self, app: &str) {
         let mut held = self.lock();
-        if held.moving {
-            return;
-        }
-        let read_of_app = |key: &str| app_of(key) == app && !writes(key);
+        let read_of_app =
+            |key: &str| app_of(key) == app && replay_of(key).is_none() && !writes(key);
         held.answers.retain(|key, _| !read_of_app(key));
         let coming: Vec<String> = held
             .waited
@@ -592,35 +716,33 @@ impl Told {
     /// still on its way answers what stood before the move: its answer wakes the pass waiting for
     /// it, which asks again, and is not kept. Forgotten with the rest, that answer would wake
     /// nothing, and a view that drew its waiting state for it (the shell's layout right after
-    /// its own write moved the record) would wait for good. A write is not let go: one on its
-    /// way is never asked again, and what one answered answers the step that asks it again.
-    /// While the apps' records move in, nothing is let go.
+    /// its own write moved the record) would wait for good. A write is not let go: one on its way
+    /// is never asked again, and what one answered answers the same write asked again. A step
+    /// asked again pass after pass keeps what it was answered, and what it waits for, until it
+    /// ends.
     fn forget(&self) {
         let mut held = self.lock();
-        if held.moving {
-            return;
-        }
         held.answers.retain(|key, _| writes(key));
         let coming: Vec<String> = held
             .waited
             .iter()
-            .filter(|key| !writes(key))
+            .filter(|key| replay_of(key).is_none() && !writes(key))
             .cloned()
             .collect();
         held.outdated.extend(coming);
     }
 
-    /// The apps' records begin moving into the workspace, or are done moving. A move is asked
-    /// again from its start until the workspace answered all of it: while it is under way every
-    /// pass reads what the first read, so a step asked again writes what it wrote then and is
-    /// answered from what that write answered. Read again, a step would see its own write and
-    /// make another (a project placed after the last, itself), one more each pass. Once the move
-    /// is done, what was read is read again.
-    fn moving(&self, moving: bool) {
-        let was = std::mem::replace(&mut self.lock().moving, moving);
-        if was && !moving {
-            self.forget();
-        }
+    /// The step replayed as `id` ended: what its passes were answered goes.
+    fn let_go(&self, id: u64) {
+        let mut held = self.lock();
+        held.replaying.remove(&id);
+        held.replayed.retain(|key, _| replay_of(key) != Some(id));
+        held.waited.retain(|key| replay_of(key) != Some(id));
+    }
+
+    /// The step replayed as `id` asks of this store: what it is answered is kept for it.
+    fn replays(&self, id: u64) {
+        self.lock().replaying.insert(id);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, GaveUp> {
@@ -645,54 +767,34 @@ fn app_of(key: &str) -> &str {
     key.split('\u{0}').next().unwrap_or(key)
 }
 
-/// The key `command` of `app` is asked and answered under ([`asked_of`]). A read is its command.
-/// A write is what it writes and the invocation it carries, never when it was stamped: the same
-/// step of an invocation asked again on a later pass is the same write, answered once, and two
-/// presses of the same thing are two invocations, two writes.
-fn key_of(app: &str, command: &str) -> String {
-    let key = format!("{app}\u{0}{command}");
-    if !writes(&key) {
-        return key;
-    }
-    tilo_failure::ignored!(
-        "a write that is no JSON carries no stamp to leave out, and is keyed as it is",
-        serde_json::from_str::<serde_json::Value>(command).map_or(key, |mut written| {
-            unstamp(&mut written);
-            format!("{app}\u{0}{written}")
-        })
-    )
-}
-
-/// `written` with every stamp's time left out: when the step ran, which a step asked again
-/// stamps anew.
-fn unstamp(written: &mut serde_json::Value) {
-    match written {
-        serde_json::Value::Object(fields) => {
-            for (name, value) in fields.iter_mut() {
-                if name == "stamp"
-                    && let serde_json::Value::Object(stamp) = value
-                {
-                    if let Some(at) = stamp.get_mut("at") {
-                        *at = serde_json::Value::String(String::new());
-                    }
-                    if let Some(moment) = stamp.get_mut("moment") {
-                        *moment = serde_json::Value::from(0_u64);
-                    }
-                }
-                unstamp(value);
-            }
-        }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(unstamp),
-        _ => {}
-    }
-}
-
-/// Whether the command a key names ([`HeldStore::command`]) writes. One that does not parse is
-/// taken as a write, whose answer is kept.
+/// Whether the command a key names ([`HeldStore::command`]) writes.
 fn writes(key: &str) -> bool {
-    let command = key.split_once('\u{0}').map_or(key, |(_, command)| command);
+    command_writes(key.split_once('\u{0}').map_or(key, |(_, command)| command))
+}
+
+/// Whether `command` writes. One that does not parse is taken as a write, whose answer is kept.
+fn command_writes(command: &str) -> bool {
     serde_json::from_str::<collab_types::store::wire::Command>(command)
         .map_or(true, |command| command.writes())
+}
+
+/// What marks the key of a command a [`Replayed`] step asked: no command's text starts with it.
+const REPLAYED: char = '\u{1}';
+
+/// The key of `command` of `app`, asked `at` in a pass of the step replayed as `id`. A pass asks
+/// what the one before it asked, in the same order, so where a command stands names it; a read
+/// is named by its text too. A write is not: what it carries of when and by which run it was
+/// made is new on every pass, and what it writes follows from the reads before it.
+fn replay_key(id: u64, at: usize, app: &str, command: &str) -> String {
+    let shape = if command_writes(command) { "" } else { command };
+    format!("{app}\u{0}{REPLAYED}{id}{REPLAYED}{at}{REPLAYED}{shape}")
+}
+
+/// The [`Replayed`] step whose command `key` names, if a step's.
+fn replay_of(key: &str) -> Option<u64> {
+    let (_, command) = key.split_once('\u{0}')?;
+    let mut parts = command.strip_prefix(REPLAYED)?.split(REPLAYED);
+    parts.next()?.parse().ok()
 }
 
 /// What the store answers a read whose answer is on its way: the read waits for it, and the view
@@ -775,32 +877,61 @@ fn answered_within(
 /// the daemon answered already, as on its way while a pass waits for it, or asked of the daemon
 /// through `ask` on `runtime`.
 fn asked_of(
-    told: &Told,
+    told: &std::sync::Arc<Told>,
     asked: &std::sync::Mutex<Asked>,
+    landing: &Landing,
     runtime: &tokio::runtime::Handle,
     app: &str,
     command: &str,
     ask: impl std::future::Future<Output = Result<Vec<u8>, String>> + Send + 'static,
 ) -> Result<Vec<u8>, String> {
-    let key = key_of(app, command);
-    // A write moves what the app's reads read: none of their answers is read again after it.
-    if writes(&key) {
-        told.wrote(app);
-    }
+    let writes = command_writes(command);
+    let key = match in_pass(told) {
+        InPass::Not => format!("{app}\u{0}{command}"),
+        // A replayed step's pass that met an answer on its way asks nothing after it: the pass
+        // that reads that answer asks what follows, from what it read. So each pass is the one
+        // before it and more, never another.
+        InPass::Ended => return pending(),
+        InPass::At { id, at } => {
+            told.replays(id);
+            replay_key(id, at, app, command)
+        }
+    };
     // What the daemon answered a pass that gave up on it is read here, without asking again;
-    // one a pass still waits for is asked nowhere else, so the read waits for that answer.
+    // one a pass still waits for is asked nowhere else, so the read waits for that answer. A
+    // write asked again unchanged, as a step asked again from its start asks it, is answered
+    // here too, and moves nothing its first asking did not.
     match told.kept(&key) {
         Kept::Answer(answer) => return answer,
-        Kept::Coming => return pending(),
+        Kept::Coming => {
+            pass_ends();
+            return pending();
+        }
         Kept::Ask => {}
     }
+    // A write asked now moves what the app's reads read: none of their answers is read again
+    // after it.
+    if writes {
+        told.wrote(app);
+    }
+    // A write is asked once every write asked before it is answered, so the daemon takes the
+    // writes in the order they were asked.
+    let (before, landed) = landing.after(writes);
+    let ask = async move {
+        Landing::landed(before).await;
+        let _landed = landed;
+        ask.await
+    };
     match answered_within(runtime, asked, key, ask) {
         // The answer that came within the pass is read here, and kept with the rest: a step
         // asked again from its start reads what it read already.
         Ok(answer) => Ok(answer),
         // The answer is on its way: the read waits, and the views that waited run again when
         // the store answered, woken there.
-        Err(why) if why == ON_ITS_WAY => pending(),
+        Err(why) if why == ON_ITS_WAY => {
+            pass_ends();
+            pending()
+        }
         Err(why) => Err(why),
     }
 }
@@ -822,6 +953,7 @@ impl tilo_service::WorkspaceStore for HeldStore {
         asked_of(
             &self.told,
             &self.asked,
+            &self.landing,
             &runtime,
             app,
             &command,
@@ -854,10 +986,6 @@ impl tilo_service::WorkspaceStore for HeldStore {
 
     fn moved(&self) {
         self.told.forget();
-    }
-
-    fn moving(&self, moving: bool) {
-        self.told.moving(moving);
     }
 }
 
@@ -1083,7 +1211,9 @@ mod tests {
         reason = "test fixtures: a failed step is the assertion"
     )]
 
-    use super::{Asked, StoreAnswers, Told, WaitsForAnswers, answered_within, asked_of};
+    use super::{
+        Asked, Landing, Replayed, StoreAnswers, Told, WaitsForAnswers, answered_within, asked_of,
+    };
     use collab_types::store::wire::Command;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1155,10 +1285,19 @@ mod tests {
         let runtime = runtime();
         let (woken, _wakes) = std::sync::mpsc::channel();
         let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
         let (read, write) = commands();
         let _waits = WaitsForAnswers::now();
         let ask = |command: &str, daemon: Daemon| {
-            asked_of(&told, &asked, runtime.handle(), "app", command, daemon)
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
         };
         assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
         assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
@@ -1169,6 +1308,44 @@ mod tests {
         );
     }
 
+    /// A step asked again from its start asks its writes again unchanged: those are answered from
+    /// what the daemon said, and leave the step's reads standing. A step whose own retried writes
+    /// let its reads go would ask them again on every pass and never finish: the apps' records
+    /// would never move into the workspace.
+    #[test]
+    fn a_write_asked_again_unchanged_leaves_the_reads_after_it_standing() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
+        let (read, write) = commands();
+        let _waits = WaitsForAnswers::now();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
+        };
+        // The step: a read, its write, and the read after it.
+        assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+        assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
+        assert_eq!(ask(&read, read_of(&record)).unwrap(), b"1");
+        // Asked again from its start: the write is the one answered, and the read stands.
+        let unasked = || -> Daemon { Box::pin(async { panic!("the daemon is not asked again") }) };
+        assert_eq!(ask(&write, unasked()).unwrap(), b"taken");
+        assert_eq!(
+            ask(&read, unasked()).unwrap(),
+            b"1",
+            "the read after a write asked again is the one the daemon answered"
+        );
+        assert_eq!(record.load(Ordering::SeqCst), 1, "the write was taken once");
+    }
+
     /// A read the pass gave up on, whose answer comes after this device wrote what it reads, wakes
     /// the pass and is asked again: the answer it brings is the record before the write.
     #[test]
@@ -1176,20 +1353,37 @@ mod tests {
         let runtime = runtime();
         let (woken, wakes) = std::sync::mpsc::channel();
         let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
         let (read, write) = commands();
         // The device answers the read only once the test lets it, as it stood before the write.
         let (answer, answering) = tokio::sync::oneshot::channel::<()>();
-        let first = asked_of(&told, &asked, runtime.handle(), "app", &read, async move {
-            let _ = answering.await;
-            Ok(b"0".to_vec())
-        });
+        let first = asked_of(
+            &told,
+            &asked,
+            &landing,
+            runtime.handle(),
+            "app",
+            &read,
+            async move {
+                let _ = answering.await;
+                Ok(b"0".to_vec())
+            },
+        );
         assert!(
             first.is_ok_and(|reply| reply == super::pending().unwrap()),
             "the read is on its way"
         );
         let waits = WaitsForAnswers::now();
         let ask = |command: &str, daemon: Daemon| {
-            asked_of(&told, &asked, runtime.handle(), "app", command, daemon)
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
         };
         assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
         answer.send(()).unwrap();
@@ -1200,6 +1394,344 @@ mod tests {
             "the woken pass reads what the write left"
         );
         drop(waits);
+    }
+
+    /// A write as a step makes it: what it carries of when and by which run it was made is new
+    /// each time the step is asked, as a run's stamp is.
+    fn stamped_write(run: u64) -> String {
+        serde_json::to_string(&Command::Batch(vec![Command::Get {
+            kind: "tl.app.Layout".to_owned(),
+            id: format!("run-{run}"),
+        }]))
+        .unwrap()
+    }
+
+    /// A step asked again from its start reads what its first pass read, and its writes are made
+    /// once, whatever happened to the store's other answers between its passes: this device wrote
+    /// the app's records, the workspace moved on, and more reads were answered than the store
+    /// keeps. Read again from the device, the step would read the record as its own write left
+    /// it, take another way, and make writes of its own that no pass made before.
+    #[test]
+    fn a_replayed_step_reads_what_its_first_pass_read() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, _) = commands();
+        let landing = Landing::default();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
+        };
+        let step = Replayed::new();
+        {
+            let _pass = step.pass();
+            assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+            assert_eq!(ask(&stamped_write(1), write_of(&record)).unwrap(), b"taken");
+            assert_eq!(ask(&read, read_of(&record)).unwrap(), b"1");
+        }
+        // Between the passes: a write of the app's records, the workspace moving on, and more
+        // reads answered than the store keeps.
+        assert_eq!(ask(&stamped_write(0), write_of(&record)).unwrap(), b"taken");
+        told.forget();
+        for other in 0..=Told::KEPT {
+            let other = serde_json::to_string(&Command::Get {
+                kind: "tl.app.Layout".to_owned(),
+                id: format!("other-{other}"),
+            })
+            .unwrap();
+            ask(&other, read_of(&record)).unwrap();
+        }
+        assert_eq!(record.load(Ordering::SeqCst), 2);
+        let _pass = step.pass();
+        assert_eq!(
+            ask(&read, read_of(&record)).unwrap(),
+            b"0",
+            "the step reads what its first pass read"
+        );
+        assert_eq!(ask(&stamped_write(2), write_of(&record)).unwrap(), b"taken");
+        assert_eq!(
+            ask(&read, read_of(&record)).unwrap(),
+            b"1",
+            "the read after its write reads what that write left"
+        );
+        assert_eq!(
+            record.load(Ordering::SeqCst),
+            2,
+            "the step's write was made once"
+        );
+    }
+
+    /// A pass of a step asked again from its start asks nothing after an answer still on its way:
+    /// what it would ask follows from that answer. The pass that reads it asks what follows, so
+    /// each pass is the one before it and more. Asked on, the pass would write what no answer
+    /// decided, and the next pass, reading the answer, would write something else.
+    #[test]
+    fn a_replayed_pass_asks_nothing_after_an_answer_on_its_way() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, _) = commands();
+        let landing = Landing::default();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
+        };
+        let step = Replayed::new();
+        // The device answers the first read only once the test lets it.
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        {
+            let _pass = step.pass();
+            let _on_the_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
+            let slow = Box::pin(async move {
+                let _ = answering.await;
+                Ok(b"0".to_vec())
+            });
+            assert_eq!(ask(&read, slow).unwrap(), super::pending().unwrap());
+            assert_eq!(
+                ask(&stamped_write(1), write_of(&record)).unwrap(),
+                super::pending().unwrap(),
+                "the write waits for the read before it"
+            );
+            assert_eq!(record.load(Ordering::SeqCst), 0, "nothing was written");
+        }
+        answer.send(()).unwrap();
+        wakes.recv().unwrap();
+        let _pass = step.pass();
+        assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+        assert_eq!(ask(&stamped_write(2), write_of(&record)).unwrap(), b"taken");
+        assert_eq!(record.load(Ordering::SeqCst), 1, "the write was made once");
+    }
+
+    /// A step that never finishes (the workspace it moved into is no longer the person's, the
+    /// session ends) lets what it was answered go when it is dropped, and what comes for it after
+    /// is not kept: nothing it asked outlives it.
+    #[test]
+    fn a_dropped_step_lets_its_answers_go() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, _) = commands();
+        let landing = Landing::default();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                command,
+                daemon,
+            )
+        };
+        let step = Replayed::new();
+        let id = step.id;
+        {
+            let _pass = step.pass();
+            assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+            // The device never answers the write: the step waits for it until it is dropped.
+            let _on_the_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
+            let never = Box::pin(async {
+                std::future::pending::<()>().await;
+                Ok(b"taken".to_vec())
+            });
+            assert_eq!(
+                ask(&stamped_write(1), never).unwrap(),
+                super::pending().unwrap()
+            );
+        }
+        // Asked again while its write is on its way, the step sends that write no second time,
+        // though its stamp is new: it waits for the first.
+        {
+            let _pass = step.pass();
+            assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+            let again: Daemon =
+                Box::pin(async { panic!("the write on its way is not sent again") });
+            assert_eq!(
+                ask(&stamped_write(2), again).unwrap(),
+                super::pending().unwrap()
+            );
+        }
+        let (kept, waited) = {
+            let held = told.lock();
+            (held.replayed.len(), held.waited.len())
+        };
+        assert_eq!(kept, 1, "the step keeps its answers");
+        assert_eq!(waited, 1, "the step waits for its write");
+        drop(step);
+        // The write's answer comes after the step ended.
+        told.answered(
+            &super::replay_key(id, 2, "app", &stamped_write(1)),
+            &Ok(b"taken".to_vec()),
+        );
+        let (kept, waited, replaying) = {
+            let held = told.lock();
+            (
+                held.replayed.is_empty(),
+                held.waited.is_empty(),
+                held.replaying.is_empty(),
+            )
+        };
+        assert!(kept, "the dropped step's answers went");
+        assert!(waited, "nothing waits for the dropped step");
+        assert!(replaying, "the store asks nothing for the dropped step");
+    }
+
+    /// A write asked after a write the device has not answered goes to the device only once the
+    /// first is answered, however the device orders its calls: an origin's next step writes into
+    /// what its last one made, and the pass that asked both went on without either answer. A read
+    /// waits for neither.
+    #[test]
+    fn a_write_after_a_write_on_its_way_is_asked_once_the_first_landed() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
+        let (read, write) = commands();
+        let next = serde_json::to_string(&Command::Batch(vec![Command::Get {
+            kind: "tl.app.Layout".to_owned(),
+            id: "root-layout".to_owned(),
+        }]))
+        .unwrap();
+        let (let_write_go, write_goes) = tokio::sync::oneshot::channel::<()>();
+        let on_the_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
+        let taken = write_of(&record);
+        let first = asked_of(
+            &told,
+            &asked,
+            &landing,
+            runtime.handle(),
+            "app",
+            &write,
+            async move {
+                let _ = write_goes.await;
+                taken.await
+            },
+        );
+        assert!(
+            first.is_ok_and(|reply| reply == super::pending().unwrap()),
+            "the first write is on its way"
+        );
+        let (next_done, next_answered) = std::sync::mpsc::channel();
+        let seen = Arc::clone(&record);
+        let second = asked_of(
+            &told,
+            &asked,
+            &landing,
+            runtime.handle(),
+            "app",
+            &next,
+            async move {
+                let _ = next_done.send(seen.load(Ordering::SeqCst));
+                Ok(b"taken".to_vec())
+            },
+        );
+        assert!(
+            second.is_ok_and(|reply| reply == super::pending().unwrap()),
+            "the second write is on its way"
+        );
+        drop(on_the_loop);
+        // A read goes to the device at once, the first write still on its way.
+        let _waits = WaitsForAnswers::now();
+        assert_eq!(
+            asked_of(
+                &told,
+                &asked,
+                &landing,
+                runtime.handle(),
+                "app",
+                &read,
+                read_of(&record)
+            )
+            .unwrap(),
+            b"0",
+            "a read waits for no write"
+        );
+        assert!(
+            next_answered
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .is_err(),
+            "the second write reached the device before the first"
+        );
+        let_write_go.send(()).unwrap();
+        assert_eq!(
+            next_answered
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the second write is asked once the first landed"),
+            1,
+            "the device took the first write before the second"
+        );
+    }
+
+    /// A read on its way when the workspace moves on wakes the pass waiting for it, which asks
+    /// it again once and reads what the workspace holds now.
+    #[test]
+    fn a_read_on_its_way_when_the_workspace_moves_is_asked_again_once() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
+        let (read, _) = commands();
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        let first = asked_of(
+            &told,
+            &asked,
+            &landing,
+            runtime.handle(),
+            "app",
+            &read,
+            async move {
+                let _ = answering.await;
+                Ok(b"0".to_vec())
+            },
+        );
+        assert_eq!(first.unwrap(), super::pending().unwrap());
+        record.store(1, Ordering::SeqCst);
+        told.forget();
+        let waiting = asked_of(
+            &told,
+            &asked,
+            &landing,
+            runtime.handle(),
+            "app",
+            &read,
+            asked_again(),
+        );
+        assert_eq!(
+            waiting.unwrap(),
+            super::pending().unwrap(),
+            "it waits for the read on its way"
+        );
+        answer.send(()).unwrap();
+        wakes.recv().unwrap();
+        let _waits = WaitsForAnswers::now();
+        let again = asked_of(
+            &told,
+            &asked,
+            &landing,
+            runtime.handle(),
+            "app",
+            &read,
+            read_of(&record),
+        );
+        assert_eq!(
+            again.unwrap(),
+            b"1",
+            "the read is asked again and reads what moved"
+        );
     }
 
     /// A write of a step, `title`d, as the invocation `invocation` stamps it at `moment`: what a
@@ -1236,7 +1768,7 @@ mod tests {
     }
 
     /// A step asked again on pass after pass while its write is on its way is the same write,
-    /// stamped anew: the device is asked for it once, every pass in between waits for that
+    /// stamped anew ([`Replayed`]): the device is asked for it once, every pass in between waits for that
     /// answer, and the pass the answer wakes reads it. A store asking each pass's write would send
     /// the device one more on every pass while it is slow to answer, and fall further behind.
     #[test]
@@ -1244,13 +1776,19 @@ mod tests {
         let runtime = runtime();
         let (woken, wakes) = std::sync::mpsc::channel();
         let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
+        // The session's loop asks it: a pass waits no longer than its patience for the device.
+        let _on_the_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
         // The device answers the write only once the test lets it.
         let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        let step = Replayed::new();
         let first = {
+            let _pass = step.pass();
             let record = Arc::clone(&record);
             asked_of(
                 &told,
                 &asked,
+                &landing,
                 runtime.handle(),
                 "app",
                 &put("r-1", "Book the ferry", 1),
@@ -1267,9 +1805,11 @@ mod tests {
             "the write is on its way"
         );
         for pass in 2..12 {
+            let _pass = step.pass();
             let again = asked_of(
                 &told,
                 &asked,
+                &landing,
                 runtime.handle(),
                 "app",
                 &put("r-1", "Book the ferry", pass),
@@ -1283,9 +1823,11 @@ mod tests {
         }
         answer.send(()).unwrap();
         wakes.recv().unwrap();
+        let _pass = step.pass();
         let read = asked_of(
             &told,
             &asked,
+            &landing,
             runtime.handle(),
             "app",
             &put("r-1", "Book the ferry", 12),
@@ -1304,17 +1846,19 @@ mod tests {
     }
 
     /// The workspace moving on (another device's change, or this write landing) lets go of what
-    /// was read, never of a write: one on its way is not asked again, and the step asked again
-    /// after it reads what it answered.
+    /// was read, never of a write: one on its way is not asked again, and the same write asked
+    /// again after it reads what it answered.
     #[test]
     fn a_write_on_its_way_when_the_workspace_moves_is_sent_once() {
         let runtime = runtime();
         let (woken, wakes) = std::sync::mpsc::channel();
         let (told, asked, _record) = kept_store(woken);
+        let landing = Landing::default();
         let (answer, answering) = tokio::sync::oneshot::channel::<()>();
         let first = asked_of(
             &told,
             &asked,
+            &landing,
             runtime.handle(),
             "app",
             &put("r-1", "Ferry", 1),
@@ -1328,9 +1872,10 @@ mod tests {
         let again = asked_of(
             &told,
             &asked,
+            &landing,
             runtime.handle(),
             "app",
-            &put("r-1", "Ferry", 2),
+            &put("r-1", "Ferry", 1),
             asked_again(),
         );
         assert_eq!(
@@ -1344,9 +1889,10 @@ mod tests {
         let read = asked_of(
             &told,
             &asked,
+            &landing,
             runtime.handle(),
             "app",
-            &put("r-1", "Ferry", 3),
+            &put("r-1", "Ferry", 1),
             asked_again(),
         );
         assert_eq!(
@@ -1363,11 +1909,13 @@ mod tests {
         let runtime = runtime();
         let (woken, _wakes) = std::sync::mpsc::channel();
         let (told, asked, record) = kept_store(woken);
+        let landing = Landing::default();
         let _waits = WaitsForAnswers::now();
         for invocation in ["r-1", "r-2"] {
             let written = asked_of(
                 &told,
                 &asked,
+                &landing,
                 runtime.handle(),
                 "app",
                 &put(invocation, "", 1),
@@ -1380,151 +1928,6 @@ mod tests {
             2,
             "the device took both presses"
         );
-    }
-
-    /// A read on its way when the workspace moves on wakes the pass waiting for it, which asks
-    /// it again once and reads what the workspace holds now.
-    #[test]
-    fn a_read_on_its_way_when_the_workspace_moves_is_asked_again_once() {
-        let runtime = runtime();
-        let (woken, wakes) = std::sync::mpsc::channel();
-        let (told, asked, record) = kept_store(woken);
-        let (read, _) = commands();
-        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
-        let first = asked_of(&told, &asked, runtime.handle(), "app", &read, async move {
-            let _ = answering.await;
-            Ok(b"0".to_vec())
-        });
-        assert_eq!(first.unwrap(), super::pending().unwrap());
-        record.store(1, Ordering::SeqCst);
-        told.forget();
-        let waiting = asked_of(&told, &asked, runtime.handle(), "app", &read, asked_again());
-        assert_eq!(
-            waiting.unwrap(),
-            super::pending().unwrap(),
-            "it waits for the read on its way"
-        );
-        answer.send(()).unwrap();
-        wakes.recv().unwrap();
-        let _waits = WaitsForAnswers::now();
-        let again = asked_of(
-            &told,
-            &asked,
-            runtime.handle(),
-            "app",
-            &read,
-            read_of(&record),
-        );
-        assert_eq!(
-            again.unwrap(),
-            b"1",
-            "the read is asked again and reads what moved"
-        );
-    }
-
-    /// While the apps' records move into the workspace, each pass of the move reads what its
-    /// first pass read, whatever lands meanwhile, so a step asked again writes what it wrote then;
-    /// once the move is done, the read is asked again. A move that read its own write would write
-    /// again on every pass: a project placed after the last project, itself.
-    #[test]
-    fn a_move_reads_what_its_first_pass_read_until_it_is_done() {
-        let runtime = runtime();
-        let (woken, _wakes) = std::sync::mpsc::channel();
-        let (told, asked, record) = kept_store(woken);
-        let (read, write) = commands();
-        let _waits = WaitsForAnswers::now();
-        let ask = |command: &str, daemon: Daemon| {
-            asked_of(&told, &asked, runtime.handle(), "app", command, daemon)
-        };
-        told.moving(true);
-        assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
-        assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
-        told.forget();
-        assert_eq!(
-            ask(&read, read_of(&record)).unwrap(),
-            b"0",
-            "the pass asked again reads what the move read first"
-        );
-        told.moving(false);
-        assert_eq!(
-            ask(&read, read_of(&record)).unwrap(),
-            b"1",
-            "the move done, the read reads what the workspace holds"
-        );
-    }
-
-    /// A store that records how the session marked its move.
-    #[derive(Default)]
-    struct Marked(std::cell::RefCell<Vec<bool>>);
-
-    impl tilo_service::WorkspaceStore for Marked {
-        fn command(&self, _app: &str, _command: &[u8]) -> Result<Vec<u8>, String> {
-            Err("the test asks the store nothing".to_owned())
-        }
-
-        fn access(&self) -> Option<tilo_actions::policy::MemberAccess> {
-            None
-        }
-
-        fn moving(&self, moving: bool) {
-            self.0.borrow_mut().push(moving);
-        }
-    }
-
-    /// A move stays under way only while each pass asks it again; however else a pass ends (the
-    /// move failed, refused or done, the workspace gone before the move is asked, another one
-    /// shown) the move ends, and the views of the workspace read it as it stands again. A move
-    /// left marked would have them read its first answers for good.
-    #[test]
-    fn a_move_ends_however_its_pass_ends_but_by_asking_it_again() {
-        use std::rc::Rc;
-        let under_way = super::MoveUnderWay::default();
-        let studio = Rc::new(Marked::default());
-        let home = Rc::new(Marked::default());
-        let marks = |store: &Rc<Marked>| store.0.borrow().clone();
-
-        // The move waits for the workspace's answers: under way across passes.
-        under_way.pass().moves_in(studio.clone()).goes_on();
-        under_way.pass().moves_in(studio.clone()).goes_on();
-        assert_eq!(
-            marks(&studio),
-            [true, true],
-            "asked again, the move goes on"
-        );
-
-        // It failed: the pass ends it.
-        drop(under_way.pass().moves_in(studio.clone()));
-        assert_eq!(
-            marks(&studio),
-            [true, true, true, false],
-            "a failed move ends"
-        );
-
-        // Under way again, then the next pass ends before it asks the move: the session shows no
-        // workspace now, or the device let it go.
-        under_way.pass().moves_in(studio.clone()).goes_on();
-        drop(under_way.pass());
-        assert_eq!(
-            marks(&studio)[4..],
-            [true, false],
-            "a pass that never reaches the move ends it"
-        );
-
-        // Under way in one workspace, then another is shown: the first move ends.
-        under_way.pass().moves_in(studio.clone()).goes_on();
-        under_way.pass().moves_in(home.clone()).goes_on();
-        assert_eq!(
-            marks(&studio)[6..],
-            [true, false],
-            "the move in the other workspace ends"
-        );
-        assert_eq!(
-            marks(&home),
-            [true],
-            "the move in the one shown is under way"
-        );
-        drop(under_way.pass());
-        assert_eq!(marks(&home), [true, false]);
     }
 
     /// A move of the apps' records waits for the device's answer however slow: one refused on an
@@ -1574,27 +1977,25 @@ mod tests {
         // The step says it must not go on without the answer, as the move and a shell part do.
         let waits = WaitsForAnswers::now();
         let on_the_loop = tilo_session_client::daemon_documents::OnTheLoop::mark();
-        let began = std::time::Instant::now();
+        // The device answers only once the loop has gone on: a loop that waited for it would
+        // never come back.
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
         let first = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let _ = answering.await;
             Ok(b"kept".to_vec())
         });
         assert!(
             first.is_err(),
             "a loop does not wait for an answer still on its way: {first:?}"
         );
-        assert!(
-            began.elapsed() < std::time::Duration::from_millis(100),
-            "the loop waited {:?} on the device",
-            began.elapsed()
-        );
         drop(on_the_loop);
-        drop(waits);
-        // The answer lands, and the pass that asks again reads it without asking the device.
-        std::thread::sleep(std::time::Duration::from_millis(700));
+        // The answer lands, and the step off the loop that asks again, waiting for it, reads it
+        // without asking the device.
+        answer.send(()).unwrap();
         let second = answered_within(runtime.handle(), &asked, "key".to_owned(), async {
             panic!("the device is not asked again for an answer that came")
         });
+        drop(waits);
         assert_eq!(second.unwrap(), b"kept", "the answer kept for this pass");
     }
 
