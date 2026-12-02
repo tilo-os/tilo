@@ -994,26 +994,29 @@ mod tests {
                 .expect("this device's endpoint");
             let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
                 std::sync::Arc::new(key.clone());
-            let tilo_workspace_service::own_device::Opened { service, keys: _ } =
-                tilo_workspace_service::own_device::open_in(
-                    &state.join("tilo").join("device").join("own"),
-                    tilo_workspace_service::own_device::Device {
-                        cert,
-                        signer: &signer,
-                        itself: None,
-                    },
-                    tilo_workspace_service::own_device::vault_key(key),
-                    endpoint.clone(),
-                    std::sync::Arc::new(key_group::NoSealChecks),
-                    |config| tilo_workspace_service::service::ServiceConfig {
-                        reaching: tilo_endpoint_reachability::Reaching::WhenNeeded,
-                        founding_registries:
-                            tilo_workspace_service::service::RegistriesFile::default(),
-                        ..config
-                    },
-                )
-                .await
-                .expect("this device's own workspace service opens");
+            // The key service stays open while the service runs, as the daemon keeps it: its pass
+            // founds the groups the workspace's first writes seal under.
+            let tilo_workspace_service::own_device::Opened {
+                service,
+                keys: _keys,
+            } = tilo_workspace_service::own_device::open_in(
+                &state.join("tilo").join("device").join("own"),
+                tilo_workspace_service::own_device::Device {
+                    cert,
+                    signer: &signer,
+                    itself: None,
+                },
+                tilo_workspace_service::own_device::vault_key(key),
+                endpoint.clone(),
+                std::sync::Arc::new(key_group::NoSealChecks),
+                |config| tilo_workspace_service::service::ServiceConfig {
+                    reaching: tilo_endpoint_reachability::Reaching::WhenNeeded,
+                    founding_registries: tilo_workspace_service::service::RegistriesFile::default(),
+                    ..config
+                },
+            )
+            .await
+            .expect("this device's own workspace service opens");
             // This device founds its person's workspaces: their own workspace, which names it
             // as the device that does, is founded before any other.
             tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
