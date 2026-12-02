@@ -58,8 +58,11 @@ tilo-device-identity = { version = "0.1.0", path = "../../core/tilo-device-ident
 workspace-hack = { version = "0.1" }
 
 [dev-dependencies]
+# A device certificate as a person's root signs it, for the identity tree a test files.
+ed25519-dalek.workspace = true
 tempfile.workspace = true
 tilo-test-env = { path = "../../../tools/test-env" }
+tilo-user-identity = { version = "0.1.0", path = "../../core/tilo-user-identity" }
 
 [[test]]
 name = "it"
