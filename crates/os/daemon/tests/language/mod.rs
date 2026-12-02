@@ -50,6 +50,7 @@ mod in_person;
 mod invocations;
 mod keeping_pages;
 mod record_directory;
+mod resource_arguments;
 mod shell_link;
 mod start_budget;
 mod throughput;

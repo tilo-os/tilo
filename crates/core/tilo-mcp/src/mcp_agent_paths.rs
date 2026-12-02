@@ -94,7 +94,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         .and_then(Value::as_str)
                         .map(str::trim)
                         .filter(|id| !id.is_empty())
-                        .map(str::to_owned),
+                        .map(|id| id_in_app(id, fields)),
                     missing,
                     true,
                 ),
@@ -109,9 +109,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let Some(address) = address else {
             return Err(reference_refusal(param.name.as_ref(), &missing, None).into());
         };
-        // An id is the address an item is published under (`notes.pages/pages/<id>`), read
-        // as an address whole; a string is a path, as a listing writes one.
-        let parsed = if by_id {
+        // A published id (`tl:<app>:<resource>`) is that resource in its app; any other id is
+        // the address an item is published under (`notes.pages/pages/<id>`), read as an
+        // address whole; a string is a path, as a listing writes one.
+        let parsed = if let Some(published) = published_address(&address) {
+            published
+        } else if by_id {
             Address {
                 segments: vec![Segment::named(address.clone())],
                 action: None,
@@ -144,6 +147,35 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         arguments.insert(param.name.to_string(), Value::Object(reference));
         Ok(())
     }
+}
+
+/// The address of `id` when it is a published resource's id (`tl:<app>:<resource>`, as a
+/// listing's row and an action's answer carry it): the resource by that id in its app. A path
+/// starts with the app it is in, and such an id names that app inside itself, so it is never
+/// read as a path whose first part is an app.
+fn published_address(id: &str) -> Option<Address> {
+    let app = id.strip_prefix("tl:")?.split(':').next()?.trim();
+    (!app.is_empty()).then(|| Address {
+        segments: vec![Segment::named(app), Segment::named(id)],
+        action: None,
+    })
+}
+
+/// The id a reference object names, as the published id (`tl:<app>:<resource>`) where its kind
+/// (`tl.<app>.<Type>`) says which tilolang app keeps it and the id is that app's own: an id
+/// inside an app is an address only together with the app.
+fn id_in_app(id: &str, fields: &serde_json::Map<String, Value>) -> String {
+    if id.starts_with("tl:") {
+        return id.to_owned();
+    }
+    let app = fields
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .and_then(|kind| kind.strip_prefix("tl."))
+        .and_then(|kind| kind.rsplit_once('.'))
+        .map(|(app, _)| app);
+    app.map_or_else(|| id.to_owned(), |app| format!("tl:{app}:{id}"))
 }
 
 /// What a resource reference an action takes is written with.
