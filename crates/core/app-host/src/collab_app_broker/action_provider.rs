@@ -1418,7 +1418,16 @@ impl AppBrokerState {
             .unwrap_or_default()
             .into_iter()
             .filter(|registered| registered.reach.listed())
-            .filter(|registered| registered.reach.devices() || local)
+            // What this device offers its person's other devices reaches them, through an app
+            // the workspace lets drive this one: here, the device's own actions are the
+            // session's services' to list, so one address stands once.
+            .filter(|registered| {
+                if registered.provider.as_ref() == tilo_actions::remote::DEVICE_OFFERS_PROVIDER {
+                    !local
+                } else {
+                    registered.reach.devices() || local
+                }
+            })
             // An app's calls are registered as this broker itself ([`AppCalls`]): what they offer
             // is the app's surface, listed here already, and asking that registration for its rows
             // would ask this listing again.
