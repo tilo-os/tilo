@@ -115,6 +115,10 @@ pub struct SessionAdmission {
     certificate: DeviceCert,
     pinned: Pinned,
     presentation: Vec<u8>,
+    /// The grants the workspace held for the agent's key this run is, as the run was admitted:
+    /// its calls carry them, so each call checks the workspace holds them still. `None` for a
+    /// run whose calls carry no grant of the workspace's.
+    key_grants: Option<Vec<tilo_action_policy::Grant>>,
     _registration: ExecutionRegistration,
 }
 
@@ -147,7 +151,38 @@ impl SessionAdmission {
         if let Some(revoked) = workspaces.revoked(&self.certificate) {
             return Err(revoked);
         }
+        self.check_key_grants(workspaces)?;
         self.check_original_ownership(workspaces)
+    }
+
+    /// An agent key's run carries the grants the workspace held for the key when it was
+    /// admitted, and every call of it is decided with them: one the workspace withdrew since (or
+    /// the key itself, retired) ends the run, and the next run is admitted with what it holds now.
+    fn check_key_grants(&self, workspaces: &Workspaces) -> Result<(), Refusal> {
+        let Some(admitted) = &self.key_grants else {
+            return Ok(());
+        };
+        let key = self.certificate.device_public_key;
+        let held = workspaces
+            .inner
+            .readings
+            .held(&self.workspace.to_string())
+            .and_then(|reading| {
+                reading.replica.read(|peer| {
+                    peer.permissions(key, system_time(tilo_clock::unix_now_ns()))
+                        .ok()
+                        .map(|permissions| permissions.granted)
+                })
+            });
+        if held.is_some_and(|held| admitted.iter().all(|grant| held.contains(grant))) {
+            return Ok(());
+        }
+        tracing::info!(
+            workspace = %self.workspace,
+            "a grant an agent key's run was admitted with was withdrawn; ending the run"
+        );
+        self.caller.retire_execution();
+        Err(Refusal::Ended)
     }
 
     /// Compare the ownership this run was admitted with to the workspace's now.
@@ -163,10 +198,19 @@ impl SessionAdmission {
         Ok(())
     }
 
-    /// Why this run ended: the workspace moved here from the copy it was admitted to, or not.
+    /// Why this run ended: the workspace moved here from the copy it was admitted to, or not. A
+    /// copy let go (the device or its person was removed, or the workspace deleted) is not kept
+    /// here either, and the run is over rather than moved.
     fn ended(&self, workspaces: &Workspaces) -> Refusal {
+        let hosted_here = || {
+            workspaces
+                .inner
+                .readings
+                .held(&self.workspace.to_string())
+                .is_some_and(|reading| !reading.member)
+        };
         match (&self.pinned, self.current(workspaces)) {
-            (Pinned::Member { .. }, Pinned::Own) => Refusal::Moved,
+            (Pinned::Member { .. }, Pinned::Own) if hosted_here() => Refusal::Moved,
             _ => Refusal::Ended,
         }
     }
@@ -246,7 +290,7 @@ impl Workspaces {
                 "selected workspace identity differs from the runtime profile actor".into(),
             );
         }
-        self.admitted_run(selected, caller, own, pinned, presentation)
+        self.admitted_run(selected, caller, own, (pinned, None), presentation)
     }
 
     /// Admit a run of the key `key` certifies, in `workspace`, a workspace this service hosts,
@@ -287,31 +331,44 @@ impl Workspaces {
         // as the person who delegated it, and every call of its run is decided by the grant its
         // person signed for it — the workspace's grants naming that agent
         // ([`tilo_workspace_join::key_caller::caller_of_key`]).
+        // What the workspace grants the key now, which the run's calls carry: kept, so each
+        // call checks the workspace still grants it.
+        let mut key_grants = None;
         let caller = tilo_workspace_join::key_caller::caller_of_key(key, async {
-            let governed = held.lock().await;
-            Ok(governed
+            let granted = held
+                .lock()
+                .await
                 .peer()
                 .permissions(
                     key.device_public_key,
                     system_time(tilo_clock::unix_now_ns()),
                 )
                 .map_err(|_| "the workspace holds no grant for this key")?
-                .granted)
+                .granted;
+            key_grants = Some(granted.clone());
+            Ok(granted)
         })
         .await?
         .in_workspace(workspace)
         .from_foreign_device(true)
         .in_new_execution();
-        self.admitted_run(selected, caller, key, Pinned::Own, presentation)
+        self.admitted_run(
+            selected,
+            caller,
+            key,
+            (Pinned::Own, key_grants),
+            presentation,
+        )
     }
 
-    /// Register `caller`'s run in `selected`, pinned to `pinned`, and check it once.
+    /// Register `caller`'s run in `selected`, pinned to `pinned` with the key grants it carries,
+    /// and check it once.
     fn admitted_run(
         &self,
         selected: WorkspaceId,
         caller: Caller,
         cert: &DeviceCert,
-        pinned: Pinned,
+        (pinned, key_grants): (Pinned, Option<Vec<tilo_action_policy::Grant>>),
         presentation: Vec<u8>,
     ) -> Result<Arc<SessionAdmission>, String> {
         // The one owner observer is already installed. Register this exact
@@ -344,6 +401,7 @@ impl Workspaces {
             certificate: cert.clone(),
             pinned,
             presentation,
+            key_grants,
             _registration: registration,
         });
         self.inner.executions.attach(&admission)?;

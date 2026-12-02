@@ -576,10 +576,21 @@ pub(super) struct Member {
     /// The hint the address came from, which a run admitted here is pinned
     /// to.
     hint: TransportHint,
-    /// How often this copy was enrolled: every admission of this device,
-    /// counted, so a run admitted under one enrollment ends when another
-    /// replaces it.
+    /// How often this copy was enrolled: every admission this device signed
+    /// for it and every new serving device, counted, so a run admitted under
+    /// one enrollment ends when another replaces it.
     continuity: u64,
+}
+
+/// How a hold of a member copy came about, which decides whether it enrolls
+/// the copy anew ([`Workspaces::hold_member`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Enrollment {
+    /// This device signed a new admission to the workspace: an invitation
+    /// redeemed, or an entry by the person's own row.
+    Admitted,
+    /// This device proved the admission it kept: the copy held again.
+    Proven,
 }
 
 impl Member {
@@ -1103,7 +1114,9 @@ impl Workspaces {
         bootstrap: &JoinBootstrap,
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
-        let joined = self.hold_member(device, bootstrap, hint).await?;
+        let joined = self
+            .hold_member(device, bootstrap, hint, Enrollment::Admitted)
+            .await?;
         let id = joined.to_string();
         if self.takes_in_by_list(&id).await
             && let Err(why) = self.list_joined(&id).await
@@ -1272,7 +1285,11 @@ impl Workspaces {
             .prove_own(&device, &address.endpoint_addr, workspace, &entered)
             .await
         {
-            Ok(bootstrap) => return self.hold_member(&device, &bootstrap, hint).await,
+            Ok(bootstrap) => {
+                return self
+                    .hold_member(&device, &bootstrap, hint, Enrollment::Proven)
+                    .await;
+            }
             Err(refused) => refused,
         };
         // A device that let the workspace go names the devices keeping it now: entered at the
@@ -1292,7 +1309,11 @@ impl Workspaces {
                 .prove_own(&device, &address.endpoint_addr, workspace, &entered)
                 .await
             {
-                Ok(bootstrap) => return self.hold_member(&device, &bootstrap, kept).await,
+                Ok(bootstrap) => {
+                    return self
+                        .hold_member(&device, &bootstrap, kept, Enrollment::Proven)
+                        .await;
+                }
                 Err(error) => why = error,
             }
         }
@@ -1395,6 +1416,7 @@ impl Workspaces {
         device: &MemberDevice,
         bootstrap: &JoinBootstrap,
         hint: &TransportHint,
+        enrollment: Enrollment,
     ) -> Result<WorkspaceId, String> {
         holds_copies(&device.cert)?;
         if self.stopped() {
@@ -1419,6 +1441,10 @@ impl Workspaces {
         let _holding = self.inner.member.holding.lock().await;
         let held = self.inner.workspaces.lock().await.get(&name).cloned();
         let mut enrolled = 1;
+        // Whether this hold enrolls the copy anew, so the runs admitted to it before are over:
+        // a copy held again under the admission it kept, through the same serving device, is
+        // the enrollment its runs were admitted under, and they go on.
+        let mut enrolled_anew = true;
         // Whether this device is taken into the workspace now, never having held it before.
         let mut taken_in = false;
         // Whether the workspace is the joining person's own, handed to them as its owner. The
@@ -1451,9 +1477,12 @@ impl Workspaces {
             take_governance(&mut peer, bootstrap, now)?;
             *hosted.peer.lock() = peer;
             if let Some(member) = hosted.member.as_mut() {
+                enrolled_anew = enrollment == Enrollment::Admitted || member.hint != *hint;
                 member.addr = address.endpoint_addr.clone();
                 member.hint = hint.clone();
-                member.continuity = member.continuity.saturating_add(1);
+                if enrolled_anew {
+                    member.continuity = member.continuity.saturating_add(1);
+                }
                 enrolled = member.continuity;
             } else {
                 hosted.member = Some(Member {
@@ -1529,7 +1558,9 @@ impl Workspaces {
             materials.insert(workspace, (hint.clone(), enrolled));
         }
         // A run admitted under another enrollment of this copy is over.
-        self.inner.executions.fence(workspace);
+        if enrolled_anew {
+            self.inner.executions.fence(workspace);
+        }
         self.inner.member.held.notify_waiters();
         tracing::info!(%name, workspace_id = %workspace, "holding a workspace this device joined as a member");
         // A workspace a site made for them and handed to them as its owner is theirs: listed. One

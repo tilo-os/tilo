@@ -350,3 +350,97 @@ async fn the_persons_admitted_run_answers_what_their_agent_asked_and_no_other_de
         "their approve hands the call back once"
     );
 }
+
+#[tokio::test]
+async fn a_run_on_a_joined_device_goes_on_when_it_proves_its_membership_again() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (_serving, device, _created, invitation) = shared(serving_state.path(), "Held", 24).await;
+    let member = member_service(member_state.path(), device.clone()).await;
+    let workspace = member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let actor = member
+        .workspaces()
+        .member_actor(workspace)
+        .await
+        .expect("the device acts for a person");
+    let admission = member
+        .workspaces()
+        .admit_execution(&workspace.to_string(), &actor, &device.1, Vec::new())
+        .await
+        .expect("the run is admitted");
+    // The session asks for the copy again, as it does for each workspace its person takes part
+    // in: the device proves the admission it kept, at the device serving the copy already.
+    let hint = member
+        .workspaces()
+        .member_material(workspace)
+        .expect("the copy is a member copy")
+        .hint;
+    member
+        .workspaces()
+        .hold_as_member(workspace, &hint)
+        .await
+        .expect("the copy is held again");
+    assert_eq!(
+        admission.check(member.workspaces()),
+        Ok(()),
+        "a run admitted under the enrollment held again goes on"
+    );
+}
+
+#[tokio::test]
+async fn a_run_on_a_joined_device_ends_when_its_person_is_removed() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Removed", 25).await;
+    let member = member_service(member_state.path(), device.clone()).await;
+    let workspace = member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    member
+        .workspaces()
+        .wait_member_link(workspace)
+        .await
+        .expect("the member copy's link is up");
+    let actor = member
+        .workspaces()
+        .member_actor(workspace)
+        .await
+        .expect("the device acts for a person");
+    let admission = member
+        .workspaces()
+        .admit_execution(&workspace.to_string(), &actor, &device.1, Vec::new())
+        .await
+        .expect("the run is admitted");
+    admission
+        .check(member.workspaces())
+        .expect("the run's material holds");
+    super::super::fixtures::commit_member_change(
+        serving.workspaces(),
+        &created.workspace,
+        tilo_action_policy::Change::RemoveMember {
+            person: hex::encode(device.1.user_public_key),
+        },
+    )
+    .await
+    .expect("the owner removes the member");
+    // The device is told it was removed and lets its copy go.
+    let copies = member.workspaces().clone();
+    let id = created.workspace.clone();
+    tilo_test_env::within("the removed device lets its copy go", async move {
+        while copies.state(&id).await.is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        admission.check(member.workspaces()),
+        Err(Refusal::Ended),
+        "a run on a device removed from the workspace ends"
+    );
+}

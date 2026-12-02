@@ -703,9 +703,11 @@ fn viewed_put(
         let mut request = tilo_actions::remote::InvokeRequest {
             asks: false,
             invocation: tilo_actions::InvocationId(uuid::Uuid::parse_str(&invocation).unwrap()),
+            // The call names the kind of record the press writes: what keeps the change inside
+            // the call the person signed.
             target: tilo_actions::remote::RemoteActionTarget {
                 provider: app.to_owned(),
-                address: tilo_actions::ActionAddress::new(app, verb),
+                address: tilo_actions::ActionAddress::new(kind, verb),
             },
             argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::new()),
             context: None,
@@ -884,8 +886,7 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
     // Admission refuses the change as the caller's: the person the view writes for is not
     // granted the action there, whatever the device serving the view is granted.
     assert!(
-        refused.contains("is not granted Undoable")
-            && refused.contains(&hex::encode(viewer.user_public_key)),
+        refused.contains("the view's caller may not $create"),
         "the viewer's own person is refused, not the device: {refused}"
     );
     assert!(
@@ -2117,6 +2118,85 @@ async fn page_reads_answer_while_the_records_index_reads_it() {
     assert!(
         slowest <= quiet * 20 + std::time::Duration::from_millis(100),
         "a page read waits for the index's pass: {slowest:?} beside a quiet {quiet:?}"
+    );
+    drop(workspaces);
+    server.shutdown().await;
+}
+
+/// A run admitted while its person is an Editor writes as them, and once the owner makes them a
+/// Viewer the same open run's next write is refused: the workspace decides each write by the role
+/// its person holds when it is made, never by the one the run started with.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_runs_next_write_is_refused_once_its_person_is_made_a_viewer() {
+    use tilo_actions::remote::Caller;
+    use tilo_server_protocol::workspaces::Role;
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(TestGroupKeys::default());
+    let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    let workspace = workspaces.create("Tasks").await.unwrap().workspace;
+    runs_app(&workspaces, &workspace, APP).await.unwrap();
+    let route = super::record_route(&workspace, APP);
+    let _ = workspaces.own_route_keys(&route, true).await.unwrap();
+    let (editor_key, editor) = guest_device();
+    tilo_workspace_service::workspaces::fixtures::entry_join_as(
+        &workspaces,
+        &cert,
+        &workspace,
+        (&editor_key, &editor),
+        63,
+        Role::Editor,
+    )
+    .await;
+    // The run: one execution of the editor's, whose every write the view carries as theirs.
+    let run = Caller::authenticated(editor.user_public_key, editor.device_public_key)
+        .in_workspace(&workspace)
+        .in_new_execution();
+    let device = context(&workspace, &cert);
+    let write = |id: &str, title: &str| {
+        workspaces.resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            ResourceRequestContext::authenticated(APP, &workspace, device.caller().clone())
+                .opened_for(Some(run.clone())),
+            viewed_put(
+                (&workspace, APP),
+                (KIND, id, title),
+                "$create",
+                Some((&editor_key, &editor)),
+            ),
+        ))
+    };
+    write("i-1", "Before")
+        .await
+        .expect("the run writes while its person is an editor");
+
+    workspaces
+        .change(
+            &workspace,
+            (&cert, rand::random()),
+            tilo_action_policy::Change::SetRole {
+                person: hex::encode(editor.user_public_key),
+                role: Role::Viewer,
+            },
+        )
+        .await
+        .unwrap();
+    let refused = write("i-2", "After")
+        .await
+        .expect_err("the demoted person's open run writes nothing more");
+    assert!(
+        refused.contains("the view's caller may not $create"),
+        "the run's person is refused as the viewer they are now: {refused}"
+    );
+    assert!(
+        title_through_service(&workspaces, &device, "i-2")
+            .await
+            .is_none(),
+        "nothing of the refused write is kept"
     );
     drop(workspaces);
     server.shutdown().await;

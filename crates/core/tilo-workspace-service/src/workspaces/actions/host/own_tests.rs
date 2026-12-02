@@ -1577,6 +1577,54 @@ async fn a_revoked_key_asks_no_one_for_more() {
     site.server.shutdown().await;
 }
 
+/// A key's run carries the grant the workspace held for the key when the run was admitted: once
+/// its person revokes that grant, the open run's next call ends it, as a run admitted after
+/// would be refused.
+#[tokio::test]
+async fn a_keys_open_run_ends_once_its_grant_is_revoked() {
+    let site = Site::new().await;
+    let (workspaces, host, root, person) = site.parts();
+    let (kept, ..) = site.own_workspace().await;
+    let key = SigningKey::from_bytes(&rand::random());
+    let narrow = certified(
+        root,
+        &key,
+        DeviceCapabilities::agent_grant(AgentScope::parse(&kept).unwrap()),
+    );
+    let entered = create_own(host, &narrow, json!({"workspace": kept}))
+        .await
+        .unwrap();
+    join(workspaces, &entered, (&key, &narrow)).await;
+    let run = workspaces
+        .admit_key(&kept, &narrow, Vec::new())
+        .await
+        .expect("the key's run is admitted");
+    assert_eq!(
+        run.check(workspaces),
+        Ok(()),
+        "the run acts under its grant"
+    );
+    let grant = workspaces
+        .grants_of(&kept, &person)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|grant| grant.device == hex::encode(narrow.device_public_key))
+        .expect("the workspace records the key");
+    assert!(
+        workspaces
+            .revoke_grant(&kept, &grant.id, tilo_clock::unix_now_ns() / 1_000_000)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        run.check(workspaces),
+        Err(crate::workspaces::Refusal::Ended),
+        "the open run ends with the grant it was admitted under"
+    );
+    site.server.shutdown().await;
+}
+
 /// An agent's certificate is its person's yes only to what it grants. A grant that makes
 /// workspaces makes one without asking, and still asks before deleting it: its certificate grants
 /// no deleting, and the question waits in the workspace it made.
