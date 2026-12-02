@@ -2209,3 +2209,41 @@ fn a_window_open_asks_the_log_once_for_undo_and_redo() {
         "a window's open asks the log once for undo and redo"
     );
 }
+
+/// A window's Undo and Redo are read from the changes made since the store last read its log:
+/// opening the window again over ten times as many tasks reads no more of the log than over a
+/// few, where reading all of it made every open grow with everything the workspace ever held.
+#[test]
+fn opening_a_window_again_reads_the_log_only_since_it_was_last_read() {
+    let _motion = ui::motion::testing::settled();
+    let read_by_opens = |tasks: usize| {
+        let bus = seeded_tasks(tasks);
+        let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
+        let mut reads = [0; 2];
+        for read in &mut reads {
+            let (session, samples) = ui::tilo_actions::profiling::observe(|| {
+                let mut session = launched_in(&bus, &route);
+                session.settle();
+                session
+            });
+            Session::close(session);
+            *read = samples
+                .iter()
+                .filter(|sample| sample.phase == "store.steps.read")
+                .map(|sample| sample.calls)
+                .sum::<usize>();
+        }
+        reads
+    };
+    let [first_few, again_few] = read_by_opens(20);
+    let [first_many, again_many] = read_by_opens(200);
+    assert!(
+        first_many >= first_few + 180,
+        "the first open reads the log the seeding wrote ({first_few} changes over 20 tasks, \
+         {first_many} over 200)"
+    );
+    assert_eq!(
+        again_many, again_few,
+        "opening again reads only what changed since, whatever the workspace held before"
+    );
+}

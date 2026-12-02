@@ -342,6 +342,10 @@ pub struct Store {
     /// What the latest merges wrote ([`Merged`]), shared with the copies a write is drafted in:
     /// the live store takes in the change a draft made, and the next keystroke finds it here.
     merged: std::sync::Arc<std::sync::Mutex<Merged>>,
+    /// Per document, the steps its changes hold, as far as they were read ([`Self::steps`]): a
+    /// window asks for its undo and redo each time it opens, and reading every change of a
+    /// document that holds ten thousand records each time would grow with all it ever held.
+    steps_read: HashMap<String, StepsRead>,
 }
 
 /// What the last [`Edit::Merge`](collab_types::store::wire::Edit::Merge) of a few fields wrote,
@@ -437,6 +441,7 @@ impl Store {
             retired_clean: BTreeMap::new(),
             apps_read: crate::apps::Read::default(),
             merged: std::sync::Arc::default(),
+            steps_read: HashMap::new(),
         }
     }
 
@@ -2052,45 +2057,34 @@ impl Store {
             }
         }
         let mut all: Vec<Step> = Vec::new();
+        let mut steps_read = std::mem::take(&mut self.steps_read);
         for document in documents {
             let Ok(Some(doc)) = self.existing(&document) else {
                 continue;
             };
-            for change in doc.get_changes(&[]) {
-                let Some(stamp) = collab_types::Stamp::of(&change) else {
-                    continue;
-                };
-                // What makes a record is the platform's, not the step of a person naming the
-                // record's kind: a root made at a host's start names the person it made it for,
-                // and undo would otherwise take that making back instead of their last edit.
-                if stamp.verb == tilo_actions::CREATE_ACTION {
-                    continue;
-                }
-                // Housekeeping and content from outside are no one's step
-                // ([`tilo_actions::ChangeKind`]).
-                if stamp
-                    .context
-                    .as_ref()
-                    .is_some_and(|context| !context.change.is_content())
-                {
-                    continue;
-                }
-                if stamp.invocation.is_empty() || stamp.invoked_by().as_ref() != Some(&by) {
-                    continue;
-                }
-                all.push(Step {
-                    moment: stamp.moment,
-                    op: change.start_op().get(),
-                    gesture: stamp
-                        .context
-                        .as_ref()
-                        .and_then(|context| context.gesture)
-                        .map(|gesture| gesture.0.to_string()),
-                    invocation: stamp.invocation,
-                    undoes: stamp.undoes,
-                });
+            let doc: &Automerge = doc;
+            let read = steps_read.entry(document).or_default();
+            // A document only grows: the changes since its heads were read are the ones not read
+            // yet. One that no longer holds those heads is read again from its start.
+            if !read.heads.iter().all(|head| doc.has_change(head)) {
+                *read = StepsRead::default();
             }
+            read.steps.extend(
+                doc.get_changes_meta(&read.heads)
+                    .iter()
+                    .filter_map(|change| {
+                        tilo_actions::profiling::measure("store.steps.read", || step_of(change))
+                    }),
+            );
+            read.heads = doc.get_heads();
+            all.extend(
+                read.steps
+                    .iter()
+                    .filter(|(of, _)| *of == by)
+                    .map(|(_, step)| step.clone()),
+            );
         }
+        self.steps_read = steps_read;
         latest_steps(all, steps)
     }
 
@@ -5355,12 +5349,59 @@ fn heads_at(doc: &Automerge, version: ChangeHash, moment: u64) -> Vec<ChangeHash
 /// One change of a caller's in a record's log, as [`Store::steps`] reads it: when it was written,
 /// the invocation it is of, the one it takes back when it is an undo, and the gesture it is one
 /// change of, where it names one.
+#[derive(Clone)]
 struct Step {
     moment: u64,
     op: u64,
     invocation: String,
     undoes: Option<String>,
     gesture: Option<String>,
+}
+
+/// The steps a document's changes hold, read through its heads `heads` ([`Store::steps`]).
+#[derive(Default)]
+struct StepsRead {
+    heads: Vec<ChangeHash>,
+    /// Who took each step, and the step.
+    steps: Vec<(tilo_actions::Actor, Step)>,
+}
+
+/// The step `change` is, and who took it; `None` for a change that is no one's step: what makes
+/// a record, housekeeping and content from outside, and a change no call names.
+fn step_of(change: &automerge::ChangeMetadata<'_>) -> Option<(tilo_actions::Actor, Step)> {
+    let stamp = collab_types::Stamp::of_message(change.message.as_deref()?)?;
+    // What makes a record is the platform's, not the step of a person naming the record's kind:
+    // a root made at a host's start names the person it made it for, and undo would otherwise
+    // take that making back instead of their last edit.
+    if stamp.verb == tilo_actions::CREATE_ACTION {
+        return None;
+    }
+    // Housekeeping and content from outside are no one's step ([`tilo_actions::ChangeKind`]).
+    if stamp
+        .context
+        .as_ref()
+        .is_some_and(|context| !context.change.is_content())
+    {
+        return None;
+    }
+    if stamp.invocation.is_empty() {
+        return None;
+    }
+    let by = stamp.invoked_by()?;
+    Some((
+        by,
+        Step {
+            moment: stamp.moment,
+            op: change.start_op,
+            gesture: stamp
+                .context
+                .as_ref()
+                .and_then(|context| context.gesture)
+                .map(|gesture| gesture.0.to_string()),
+            invocation: stamp.invocation,
+            undoes: stamp.undoes,
+        },
+    ))
 }
 
 /// The invocations of the last `steps` steps of `all` still in effect, and of the last undos still
