@@ -993,3 +993,26 @@ fn a_refused_tree_is_written_again_as_the_person_its_workspace_knows() {
         "the refused person leaves no change"
     );
 }
+
+/// A file a mount's `create` makes answers with the attributes the record reads back as, for
+/// the default mode and any other, without reading them back.
+#[test]
+fn a_created_file_answers_the_attributes_it_reads_back_as() {
+    let mut ns = Namespace::new("created-attributes").unwrap();
+    let folder = ns.create_dir(ROOT_INO, "folder", 5).unwrap();
+    for (name, mode) in [("plain", 0o644), ("script", 0o755), ("private", 0o600)] {
+        let (ino, attr) = ns.create_file_with_mode(folder, name, mode, 1_234).unwrap();
+        let attr = attr.expect("a file made in a folder of the tree has attributes");
+        let read = ns.getattr(ino).unwrap();
+        assert_eq!(
+            (
+                attr.ino, attr.kind, attr.size, attr.perm, attr.mtime, attr.nlink
+            ),
+            (
+                read.ino, read.kind, read.size, read.perm, read.mtime, read.nlink
+            ),
+            "{name}"
+        );
+        assert_eq!(u32::from(attr.perm), mode, "{name}");
+    }
+}

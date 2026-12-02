@@ -1452,8 +1452,8 @@ impl QuickFS {
 
     /// Create the file `name` in `parent` with `mode` as a FUSE `create` does, open for
     /// writing with an empty stage. Returns its inode, its attributes and its path: the file is
-    /// made, given its mode and read back under one hold of the namespace, which every other
-    /// request of the mount waits on.
+    /// made and given its mode under one hold of the namespace, which every other request of
+    /// the mount waits on, and its attributes are what was written, not read back.
     fn create_for_write(
         &self,
         parent: u64,
@@ -1465,23 +1465,11 @@ impl QuickFS {
             // The file is the open file's until it is closed: kept with its close.
             let mut ns = self.ns_held();
             let created = tracing::trace_span!("namespace.create_file").entered();
-            let ino = ns
-                .create_file(parent, name, None, 0, now_ms())
+            let (ino, attr) = ns
+                .create_file_with_mode(parent, name, mode, now_ms())
                 .ok_or(ENOENT)?;
             drop(created);
-            let _attrs = tracing::trace_span!("folder.create.attrs").entered();
-            let record = ns.document_id_for(ino).ok_or(EIO)?;
-            let attrs = crate::namespace::PosixAttrs::of_local(mode, false, false);
-            if ns
-                .posix_attrs(record)
-                .unwrap_or_else(|| crate::namespace::PosixAttrs::default_for(false))
-                != attrs
-                && !ns.put_posix_attrs(record, &attrs)
-            {
-                return Err(EIO);
-            }
-            let attr = ns.getattr(ino).ok_or(EIO)?;
-            (ino, attr, ns.path_for(ino))
+            (ino, attr.ok_or(EIO)?, ns.path_for(ino))
         };
         let workspace = path.as_deref().and_then(|path| self.scoped_workspace(path));
         let _stages = tracing::trace_span!("folder.create.stage").entered();

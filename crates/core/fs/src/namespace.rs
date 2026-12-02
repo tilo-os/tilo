@@ -1944,6 +1944,39 @@ impl Namespace {
         Some(self.ino_for_id(&id))
     }
 
+    /// Create the empty file `name` in the folder `parent_ino`, with the permission bits `mode`,
+    /// as a mount's `create` does: its inode, and the attributes it now has where it reaches the
+    /// root, built from what was written rather than read back from the record. `None` when it
+    /// could not be made; no attributes when its mode could not be kept.
+    pub fn create_file_with_mode(
+        &mut self,
+        parent_ino: u64,
+        name: impl AsRef<[u8]>,
+        mode: u32,
+        mtime: u64,
+    ) -> Option<(u64, Option<FileAttr>)> {
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
+        let document_id = self.document_id_for_new();
+        let id = self.create_node_as(
+            &parent_id,
+            name,
+            NodeKind::File,
+            None,
+            0,
+            mtime,
+            document_id,
+        )?;
+        let ino = self.ino_for_id(&id);
+        // A record made now has no attributes yet: only a mode other than the default is kept.
+        let attrs = PosixAttrs::of_local(mode, false, false);
+        if attrs != PosixAttrs::default_for(false) && !self.put_posix_attrs(document_id, &attrs) {
+            return Some((ino, None));
+        }
+        let mut attr = Self::attr_for(ino, NodeKind::File, 0, mtime);
+        attr.perm = u16::try_from(attrs.mode & 0o7777).unwrap_or(attr.perm);
+        Some((ino, self.reaches_root(&id).then_some(attr)))
+    }
+
     /// Create a projected file for an already-authoritative stable record, for exact-record share
     /// admission: it refuses nil or duplicate record ids and name collisions instead of minting
     /// or aliasing identity.
