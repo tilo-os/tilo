@@ -150,6 +150,40 @@ impl Checker<'_> {
                         }
                         return self.builtin_size_of_text(args, span);
                     }
+                    // `std.memory_text(bytes)`: a byte count of memory as the person reads it,
+                    // in the IEC units memory is measured in. It is the standard library's own:
+                    // an app calls `std.memory`.
+                    if name.name == "memory_text" {
+                        if self.env.app != crate::stdlib::APP {
+                            self.err(
+                                "E022",
+                                span,
+                                "`std.memory_text` is the standard library's own: call `std.memory`",
+                            );
+                            for a in args {
+                                let _ = self.expr(&a.value, None);
+                            }
+                            return Ex::error();
+                        }
+                        return self.builtin_memory_text(args, span);
+                    }
+                    // `std.memory_of_text(part, whole)`: two memory sizes of one thing as the
+                    // person reads them, joined in their language's words. It is the standard
+                    // library's own: an app calls `std.memory_of`.
+                    if name.name == "memory_of_text" {
+                        if self.env.app != crate::stdlib::APP {
+                            self.err(
+                                "E022",
+                                span,
+                                "`std.memory_of_text` is the standard library's own: call `std.memory_of`",
+                            );
+                            for a in args {
+                                let _ = self.expr(&a.value, None);
+                            }
+                            return Ex::error();
+                        }
+                        return self.builtin_memory_of_text(args, span);
+                    }
                     // `std.quote(text)`: the words set in the quotation marks the reader's
                     // language sets them in (`“text”`, `„text“`), as a panel quoting what
                     // someone wrote says them.
@@ -3327,6 +3361,47 @@ impl Checker<'_> {
         let part = self.expr_as(&args[0].value, &Ty::Int);
         let whole = self.expr_as(&args[1].value, &Ty::Int);
         Ex::host(Imp::SizeOf, vec![part, whole], Ty::Text)
+    }
+
+    /// `std.memory_text(bytes)`: a byte count of memory as the person reads it (`1.2 GiB`,
+    /// `512 MiB`), in the IEC units memory is measured in. The standard library's own: an app
+    /// calls `std.memory`. No effect: a view that shows it runs again when the person picks
+    /// another number style or language.
+    fn builtin_memory_text(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if args.len() != 1 || args.iter().any(|a| a.name.is_some()) {
+            self.err(
+                "E022",
+                span,
+                "`std.memory_text` takes a byte count: `std.memory_text(bytes)`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
+        let bytes = self.expr_as(&args[0].value, &Ty::Int);
+        Ex::host(Imp::MemoryText, vec![bytes], Ty::Text)
+    }
+
+    /// `std.memory_of_text(part, whole)`: two memory sizes of one thing as the person reads them
+    /// (`1.2 GiB of 16 GiB`), joined in their language's words. The standard library's own: an
+    /// app calls `std.memory_of`. No effect: a view that shows it runs again when the person
+    /// picks another number style or language.
+    fn builtin_memory_of_text(&mut self, args: &[ast::Arg], span: Span) -> Ex {
+        if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
+            self.err(
+                "E022",
+                span,
+                "`std.memory_of_text` takes two byte counts: `std.memory_of_text(part, whole)`",
+            );
+            for a in args {
+                let _ = self.expr(&a.value, None);
+            }
+            return Ex::error();
+        }
+        let part = self.expr_as(&args[0].value, &Ty::Int);
+        let whole = self.expr_as(&args[1].value, &Ty::Int);
+        Ex::host(Imp::MemoryOfText, vec![part, whole], Ty::Text)
     }
 
     /// A method that stands on a type instead of a value: `Date.parse` and `Time.parse` (the day or

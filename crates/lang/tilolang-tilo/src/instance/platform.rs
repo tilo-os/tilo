@@ -349,6 +349,32 @@ pub trait Platform {
         )
     }
 
+    /// A byte count of memory as the person reads it: `1.2 GiB`, `512 MiB`, in the IEC units
+    /// memory is measured in, through the toolkit's one formatter. The source units unless the
+    /// platform knows the person's.
+    fn memory(&self, bytes: u64) -> String {
+        let Some(locale) = self.locale() else {
+            return tilolang_runtime::source_memory(bytes);
+        };
+        tilo_formats::memory(bytes, locale.formats(), &locale.language())
+    }
+
+    /// Two memory sizes of one thing as the person reads them: what is in use of what there is
+    /// (`1.2 GiB of 16 GiB`), joined in their language's words. The source words unless the
+    /// platform knows the person's.
+    fn memory_of(&self, part: u64, whole: u64) -> String {
+        let Some(locale) = self.locale() else {
+            return tilolang_runtime::source_memory_of(part, whole);
+        };
+        tilo_formats::memory_of(
+            part,
+            whole,
+            locale.formats(),
+            &locale.language(),
+            locale.format_words(),
+        )
+    }
+
     /// The answer to a `web.get` or `web.post` the instance's code makes: this device's
     /// network, which runs each request once, and the platform's limits for it. A platform that
     /// reaches no services answers [`WebReply::failed`], saying so; so does one whose device is

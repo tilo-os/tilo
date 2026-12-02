@@ -1854,6 +1854,22 @@ impl Runtime {
         *self.core.size_of_by.borrow_mut() = Some(Box::new(read));
     }
 
+    /// How a byte count of memory reads (`std.memory`): the IEC units memory is measured in,
+    /// from a plain function a caller already has. A host that knows the person's formats but
+    /// runs no [`crate::core::ShownHost`] says it by this. Until it is set, the host's
+    /// [`crate::core::ShownHost`], then the source units.
+    pub fn set_memory_by(&self, read: impl Fn(u64) -> String + 'static) {
+        *self.core.memory_by.borrow_mut() = Some(Box::new(read));
+    }
+
+    /// How two memory sizes of one thing read (`std.memory_of`), from a plain function a caller
+    /// already has: `read` answers `(part, whole)` in the person's formats and words. A host that
+    /// knows the person's formats but runs no [`crate::core::ShownHost`] says it by this. Until it
+    /// is set, the host's [`crate::core::ShownHost`], then the source words.
+    pub fn set_memory_of_by(&self, read: impl Fn(u64, u64) -> String + 'static) {
+        *self.core.memory_of_by.borrow_mut() = Some(Box::new(read));
+    }
+
     /// What `now` reads: the current time as ISO-8601 UTC text, `YYYY-MM-DDTHH:MM:SSZ`. The
     /// runtime reads it once per outermost invocation, so the actions one invocation runs see
     /// one time. Until it is set, `now` is `1970-01-01T00:00:00Z`.

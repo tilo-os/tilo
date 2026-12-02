@@ -335,6 +335,14 @@ impl crate::runtime::ShownHost for PlatformShown {
     fn size_of(&self, part: u64, whole: u64) -> String {
         self.0.size_of(part, whole)
     }
+
+    fn memory(&self, bytes: u64) -> String {
+        self.0.memory(bytes)
+    }
+
+    fn memory_of(&self, part: u64, whole: u64) -> String {
+        self.0.memory_of(part, whole)
+    }
 }
 
 /// Where an edit the window made applies: the level's own view showing the item, the level's view

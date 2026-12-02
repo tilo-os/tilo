@@ -444,6 +444,16 @@ impl TaskSession {
         self.runtime.set_size_of_by(read);
     }
 
+    /// How a byte count of memory reads (`std.memory`), in the IEC units memory is measured in.
+    pub fn set_memory_by(&self, read: impl Fn(u64) -> String + 'static) {
+        self.runtime.set_memory_by(read);
+    }
+
+    /// How two memory sizes of one thing read (`std.memory_of`): the person's formats and words.
+    pub fn set_memory_of_by(&self, read: impl Fn(u64, u64) -> String + 'static) {
+        self.runtime.set_memory_of_by(read);
+    }
+
     /// Run `source`, written by `author`, provisionally: its invocations are listed, not sent.
     /// One that changed nothing has answered as [`Self::run`] would, and what it bound is kept.
     /// Any other leaves the session as it was and answers its preview: `state` `preview`, the

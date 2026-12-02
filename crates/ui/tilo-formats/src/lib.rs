@@ -35,8 +35,8 @@ pub use dates::{
     weekday_name, weekday_short,
 };
 pub use number::{
-    count, decimal, fractional_digits, group_digits, mebibytes, memory, size, size_of,
-    size_of_source,
+    count, decimal, fractional_digits, group_digits, mebibytes, memory, memory_of,
+    memory_of_source, size, size_of, size_of_source,
 };
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
 pub use relative::{Ago, ago, ago_bucket, ago_source};

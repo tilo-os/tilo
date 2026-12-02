@@ -731,4 +731,10 @@ imports! {
     // (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`): the standard library's own, which
     // `std.size_of` calls.
     SizeOf = "size_of" ([I64, I64] -> [H]);
+
+    // A byte count of memory in the IEC units memory is measured in (`1.2 GiB`, `512 MiB`), and
+    // two of them joined in the person's words: the standard library's own, which `std.memory`
+    // and `std.memory_of` call.
+    MemoryText = "memory_text" ([I64] -> [H]);
+    MemoryOfText = "memory_of_text" ([I64, I64] -> [H]);
 }

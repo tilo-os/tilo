@@ -81,6 +81,18 @@ fn size_of_for_a_person(part: u64, whole: u64) -> String {
     tilo_ui_base::format::size_of(part, whole)
 }
 
+/// A byte count of memory as the person reads it (`1.2 GiB`): routes through the toolkit's one
+/// IEC formatter (`tilo_ui_base::format::memory`), on the language this process reads by.
+fn memory_for_a_person(bytes: u64) -> String {
+    tilo_ui_base::format::memory(bytes)
+}
+
+/// Two memory sizes of one thing as the person reads them (`1.2 GiB of 16 GiB`): routes through
+/// the toolkit's one formatter and words (`tilo_ui_base::format::memory_of`).
+fn memory_of_for_a_person(part: u64, whole: u64) -> String {
+    tilo_ui_base::format::memory_of(part, whole)
+}
+
 /// How a day or a time of day named in a sentence a person reads (`"{d}"`) reads: routes through
 /// the same shared [`tilolang_tilo::instance::sentence_at`] helper that `Platform::sentence` uses.
 fn sentence_for_a_person(kind: &str, value: &str) -> String {
@@ -411,6 +423,8 @@ impl Task {
         session.set_sentence_by(sentence_for_a_person);
         session.set_size_by(size_for_a_person);
         session.set_size_of_by(size_of_for_a_person);
+        session.set_memory_by(memory_for_a_person);
+        session.set_memory_of_by(memory_of_for_a_person);
         // An app whose payload did not read is reported as one whose package does not load: a
         // program naming it reads that it can't be reached, and the task runs every other app.
         for gone in &apps.unreachable {

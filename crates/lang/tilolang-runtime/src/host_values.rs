@@ -176,6 +176,24 @@ impl Core {
         self.ret_text(self.size_of_text(part, whole))
     }
 
+    /// A byte count of memory as the person reads it (`Imp::MemoryText`), in the IEC units memory
+    /// is measured in: the toolkit's one formatter, on the person's formats and language. A view
+    /// reads it, so it runs again when the person picks another number style or language.
+    pub(crate) fn memory_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        self.read_person();
+        let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
+        self.ret_text(self.memory_text(bytes))
+    }
+
+    /// Two memory sizes of one thing as the person reads them (`Imp::MemoryOfText`): what is in
+    /// use of what there is, through the toolkit's one formatter and the reader's words.
+    pub(crate) fn memory_of_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        self.read_person();
+        let part = u64::try_from(a.long(0)?).unwrap_or(0);
+        let whole = u64::try_from(a.long(1)?).unwrap_or(0);
+        self.ret_text(self.memory_of_text(part, whole))
+    }
+
     fn ago_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         let seconds = a.long(0)?;
         let bucket = tilo_formats::ago_bucket(seconds);

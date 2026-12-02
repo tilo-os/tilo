@@ -539,6 +539,11 @@ imports! {
     // Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, joined in their
     // language's words): the standard library's own, which `std.size_of` calls.
     (SizeOf, "size_of", "ll", "i"),
+    // A byte count of memory in the IEC units memory is measured in (`1.2 GiB`, `512 MiB`), and
+    // two of them joined in the person's words: the standard library's own, which `std.memory`
+    // and `std.memory_of` call.
+    (MemoryText, "memory_text", "l", "i"),
+    (MemoryOfText, "memory_of_text", "ll", "i"),
 }
 
 /// The import with this table index.

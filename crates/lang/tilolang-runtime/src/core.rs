@@ -54,32 +54,33 @@ use Imp::{
     ListAvg, ListConcat, ListEnd, ListGetF, ListGetH, ListGetI, ListIndexOf, ListLen, ListNew,
     ListPrevious, ListPushF, ListPushH, ListPushI, ListReverse, ListSortByKey, ListSumF, ListSumI,
     MadeFrom, MapGetH, MapGetValue, MapKeys, MapKeysValue, MapNew, MapPut, MapPutValue, MapRemove,
-    MapRemoveValue, MapSetAdd, MapSetRemove, MatchGroup, MayRead, Me, Members, Mentions, MetaOf,
-    MissingV, ModelCall, NoneV, Notice, Notify, Now, Occurrences, OfType, Outside, OutsideAt,
-    PageCall, PdfFields, PdfImport, PdfLinks, PdfMarkup, PdfOutline, PdfPages, PdfPicture, PdfSave,
-    PdfText, PersonNamed, Phrase, Presence, Print, PrintRows, ProposalNote, Query, QueueBlock,
-    Quoted, RandomChoice, RandomFloat, RandomId, RandomInt, RandomShuffle, Ranked, Reach, ReadText,
-    ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI, RecordAt, RefEq, RefId, RefIs, RefLit,
-    RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH, ResGetI, ResSetF, ResSetH, ResSetI,
-    ResTextSet, ResourceRef, ReviewRestore, RichAppended, RichCellWritten, RichEmbed, RichEmpty,
-    RichFromDocument, RichFromHtml, RichFromMarkdown, RichMarkdown, RichMarked, RichNew, RichPart,
-    RichRelinked, RichReplaced, RichResolved, RichStyleCopied, RichStyleLook, RichStyleNames,
-    RichStyleRemoved, RichStyleSet, RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy,
-    SetAdd, SetRemove, Sha256, SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile,
-    SheetRanges, SheetRecords, SheetValues, Single, SizeOf, SizeText, SomeB, SomeF, SomeH, SomeI,
-    SortLit, SpaceF, SpaceI, Speakers, SpellLanguages, Spots, StageReading, StateAt, StateGet,
-    StateShown, Steps, StrCmp, StrConcat, StrContains, StrEndsWith, StrEq, StrFind, StrJoin,
-    StrLen, StrLit, StrLower, StrMatches, StrMisspelled, StrReplace, StrSlice, StrSplit,
-    StrStartsWith, StrSuggestions, StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode,
-    StrUrlEncode, StrWords, Suggest, Take, TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall,
-    TimeOfDay, TimeParse, TimeShift, TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext,
-    ToolDocumentApps, ToolOpenLink, ToolOpenWith, ToolTerminal, TryCall, TryInvoke, TupleGetF,
-    TupleGetH, TupleGetI, TupleNew, TupleSetF, TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor,
-    UiBind, UiBindBegin, UiBindState, UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB,
-    UiPropF, UiPropH, UiPropI, UiPropPic, Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq,
-    VaultCode, VersionChange, VersionEnd, VersionGap, Versions, WallClock, WebBody, WebDurationMs,
-    WebGet, WebHeaders, WebOk, WebPost, WebPostBytes, WebStatus, WebStatusText, WebText,
-    WindowState, Withdraw, Word, Zones,
+    MapRemoveValue, MapSetAdd, MapSetRemove, MatchGroup, MayRead, Me, Members, MemoryOfText,
+    MemoryText, Mentions, MetaOf, MissingV, ModelCall, NoneV, Notice, Notify, Now, Occurrences,
+    OfType, Outside, OutsideAt, PageCall, PdfFields, PdfImport, PdfLinks, PdfMarkup, PdfOutline,
+    PdfPages, PdfPicture, PdfSave, PdfText, PersonNamed, Phrase, Presence, Print, PrintRows,
+    ProposalNote, Query, QueueBlock, Quoted, RandomChoice, RandomFloat, RandomId, RandomInt,
+    RandomShuffle, Ranked, Reach, ReadText, ReadWith, RecNew, RecOwn, RecSetF, RecSetH, RecSetI,
+    RecordAt, RefEq, RefId, RefIs, RefLit, RelativeAgo, ResAddF, ResAddI, ResGetF, ResGetH,
+    ResGetI, ResSetF, ResSetH, ResSetI, ResTextSet, ResourceRef, ReviewRestore, RichAppended,
+    RichCellWritten, RichEmbed, RichEmpty, RichFromDocument, RichFromHtml, RichFromMarkdown,
+    RichMarkdown, RichMarked, RichNew, RichPart, RichRelinked, RichReplaced, RichResolved,
+    RichStyleCopied, RichStyleLook, RichStyleNames, RichStyleRemoved, RichStyleSet,
+    RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy, SetAdd, SetRemove, Sha256,
+    SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile, SheetRanges, SheetRecords,
+    SheetValues, Single, SizeOf, SizeText, SomeB, SomeF, SomeH, SomeI, SortLit, SpaceF, SpaceI,
+    Speakers, SpellLanguages, Spots, StageReading, StateAt, StateGet, StateShown, Steps, StrCmp,
+    StrConcat, StrContains, StrEndsWith, StrEq, StrFind, StrJoin, StrLen, StrLit, StrLower,
+    StrMatches, StrMisspelled, StrReplace, StrSlice, StrSplit, StrStartsWith, StrSuggestions,
+    StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode, StrUrlEncode, StrWords, Suggest, Take,
+    TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall, TimeOfDay, TimeParse, TimeShift,
+    TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext, ToolDocumentApps, ToolOpenLink,
+    ToolOpenWith, ToolTerminal, TryCall, TryInvoke, TupleGetF, TupleGetH, TupleGetI, TupleNew,
+    TupleSetF, TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor, UiBind, UiBindBegin,
+    UiBindState, UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB, UiPropF, UiPropH,
+    UiPropI, UiPropPic, Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq, VaultCode,
+    VersionChange, VersionEnd, VersionGap, Versions, WallClock, WebBody, WebDurationMs, WebGet,
+    WebHeaders, WebOk, WebPost, WebPostBytes, WebStatus, WebStatusText, WebText, WindowState,
+    Withdraw, Word, Zones,
 };
 
 pub type HResult<T> = Result<T, HostFail>;
@@ -201,6 +202,19 @@ pub trait ShownHost {
     fn size_of(&self, part: u64, whole: u64) -> String {
         source_size_of(part, whole)
     }
+
+    /// A byte count of memory as the person reads it: `1.2 GiB`, `512 MiB`, `184 KiB`, in the
+    /// IEC units memory is measured in. The source formats until the host says.
+    fn memory(&self, bytes: u64) -> String {
+        source_memory(bytes)
+    }
+
+    /// Two memory sizes of one thing as the person reads them: what is in use of what there is
+    /// (`1.2 GiB of 16 GiB`), joined in the reader's words. The source words until the host
+    /// says.
+    fn memory_of(&self, part: u64, whole: u64) -> String {
+        source_memory_of(part, whole)
+    }
 }
 
 /// A byte count in the source formats (English, a full stop): what an import says where the host
@@ -219,6 +233,20 @@ pub fn source_size(bytes: u64, binary: bool) -> String {
 pub fn source_size_of(part: u64, whole: u64) -> String {
     let formats = tilo_formats::RegionFormats::default();
     tilo_formats::size_of_source(part, whole, formats, "en")
+}
+
+/// A byte count of memory in the source formats and units: what an import says where the host
+/// knows no person's formats (`1.2 GiB`, `512 MiB`).
+pub fn source_memory(bytes: u64) -> String {
+    let formats = tilo_formats::RegionFormats::default();
+    tilo_formats::memory(bytes, formats, "en")
+}
+
+/// Two memory sizes of one thing in the source formats and words: what an import says where the
+/// host knows no person's formats or words (`1.2 GiB of 16 GiB`).
+pub fn source_memory_of(part: u64, whole: u64) -> String {
+    let formats = tilo_formats::RegionFormats::default();
+    tilo_formats::memory_of_source(part, whole, formats, "en")
 }
 
 /// The host's answer for the person's zone name, asked each time a rule is read.
@@ -242,6 +270,14 @@ pub type SizeBy = dyn Fn(u64, bool) -> String;
 /// How two byte counts of one thing read as sizes (`part`, `whole`), as a plain function
 /// (`Runtime::set_size_of_by`).
 pub type SizeOfBy = dyn Fn(u64, u64) -> String;
+
+/// How a byte count of memory reads in IEC units, as a plain function
+/// (`Runtime::set_memory_by`).
+pub type MemoryBy = dyn Fn(u64) -> String;
+
+/// How two memory sizes of one thing read, as a plain function
+/// (`Runtime::set_memory_of_by`).
+pub type MemoryOfBy = dyn Fn(u64, u64) -> String;
 
 pub struct Core {
     me: Weak<Core>,
@@ -332,6 +368,12 @@ pub struct Core {
     /// (`Runtime::set_size_of_by`): what a host that knows the person's formats and words but
     /// runs no [`ShownHost`] says. Until it is set, [`Self::shown`], then the source words.
     pub size_of_by: RefCell<Option<Box<SizeOfBy>>>,
+    /// How a byte count of memory reads in IEC units, from a plain function a caller has
+    /// (`Runtime::set_memory_by`). Until it is set, [`Self::shown`], then the source units.
+    pub memory_by: RefCell<Option<Box<MemoryBy>>>,
+    /// How two memory sizes of one thing read, from a plain function a caller has
+    /// (`Runtime::set_memory_of_by`). Until it is set, [`Self::shown`], then the source words.
+    pub memory_of_by: RefCell<Option<Box<MemoryOfBy>>>,
     /// The device this host runs as (`Runtime::set_device`): whose resource each root a device
     /// keeps its own (`device root readings: Readings`) is, at `devices/<device>/…`. `None` for a
     /// host that is a device of its own, which keeps them under `devices/local`.
@@ -695,6 +737,8 @@ impl Core {
             sentence_by: RefCell::new(None),
             size_by: RefCell::new(None),
             size_of_by: RefCell::new(None),
+            memory_by: RefCell::new(None),
+            memory_of_by: RefCell::new(None),
             device: RefCell::new(None),
             members: RefCell::new(crate::members::Members::default()),
             members_root: RefCell::new(None),
@@ -908,6 +952,32 @@ impl Core {
         )
     }
 
+    /// A byte count of memory as the person reads it: the host's one formatter in IEC units, or a
+    /// function the caller set where the host runs no [`ShownHost`]. The source units where
+    /// neither says.
+    pub(crate) fn memory_text(&self, bytes: u64) -> String {
+        if let Some(memory) = self.memory_by.borrow().as_ref() {
+            return memory(bytes);
+        }
+        self.shown
+            .borrow()
+            .as_ref()
+            .map_or_else(|| source_memory(bytes), |host| host.memory(bytes))
+    }
+
+    /// Two memory sizes of one thing as the person reads them: the host's one formatter and
+    /// words, or a function the caller set where the host runs no [`ShownHost`]. The source words
+    /// where neither says.
+    pub(crate) fn memory_of_text(&self, part: u64, whole: u64) -> String {
+        if let Some(memory_of) = self.memory_of_by.borrow().as_ref() {
+            return memory_of(part, whole);
+        }
+        self.shown.borrow().as_ref().map_or_else(
+            || source_memory_of(part, whole),
+            |host| host.memory_of(part, whole),
+        )
+    }
+
     /// The time of day `hour`:`minute` as the person reads a clock: the host's style, or a
     /// 24-hour clock where it names none (`ShownHost::clock`).
     pub(crate) fn clock_text(&self, hour: u32, minute: u32) -> String {
@@ -926,6 +996,9 @@ impl Core {
             SizeText => self.size_import(a),
             // Two byte counts of one thing, joined in the person's words.
             SizeOf => self.size_of_import(a),
+            // A byte count of memory in IEC units, and two of them joined.
+            MemoryText => self.memory_import(a),
+            MemoryOfText => self.memory_of_import(a),
             StrLit | StrConcat | StrEq | StrLen | StrWords | IntToStr | StrToInt | StrToFloat
             | FloatToStr | StrCmp | StrFind | StrSlice | StrReplace | StrUrlEncode
             | StrUrlDecode | StrTrim | StrLower | StrUpper | StrStartsWith | StrEndsWith

@@ -16,5 +16,7 @@ view backup_view(b: Backup) {
     stack {
         ui.Text("{std.size(b.sent)} / {std.size(b.total)}", role: .body)
         ui.Text("{std.size_of(b.sent, b.total)}", role: .body)
+        ui.Text("{std.memory(b.sent)}", role: .body)
+        ui.Text("{std.memory_of(b.sent, b.total)}", role: .body)
     }
 }

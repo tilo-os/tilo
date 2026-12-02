@@ -133,6 +133,14 @@ fn a_size_reads_in_the_persons_number_style() {
         shown.iter().any(|text| text == "38,4 MB / 92,2 MB"),
         "a German window reads its sizes with a comma: {shown:?}"
     );
+    assert!(
+        shown.iter().any(|text| text == "38,4 MB von 92,2 MB"),
+        "and says what a size is of in its own words: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|text| text == "36,6 MiB von 87,9 MiB"),
+        "and reads memory in the units it is kept in: {shown:?}"
+    );
 
     // A window open in English follows the person's language when they pick German, without
     // opening again: the size is read in the view's own frame, past the standard library's call.
@@ -141,6 +149,10 @@ fn a_size_reads_in_the_persons_number_style() {
     assert!(
         shown.iter().any(|text| text == "38.4 MB / 92.2 MB"),
         "an English window reads its sizes with a full stop: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|text| text == "38.4 MB of 92.2 MB"),
+        "and says what a size is of in English: {shown:?}"
     );
     let language = tilolang_process::Locale {
         formats: open.host.formats().get(),
@@ -157,6 +169,14 @@ fn a_size_reads_in_the_persons_number_style() {
         shown.iter().any(|text| text == "38,4 MB / 92,2 MB"),
         "a language chosen while the window is open redraws its sizes: {shown:?}"
     );
+    assert!(
+        shown.iter().any(|text| text == "38,4 MB von 92,2 MB"),
+        "and the words a size is of, where they stand: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|text| text == "36,6 MiB von 87,9 MiB"),
+        "and the memory readings, where they stand: {shown:?}"
+    );
 
     // A number style chosen on its own moves the size back, whatever the language says.
     assert!(
@@ -171,6 +191,14 @@ fn a_size_reads_in_the_persons_number_style() {
     assert!(
         shown.iter().any(|text| text == "38.4 MB / 92.2 MB"),
         "a number style chosen while the window is open redraws its sizes: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|text| text == "38.4 MB von 92.2 MB"),
+        "the sizes a size is of follow the number style, in the language still chosen: {shown:?}"
+    );
+    assert!(
+        shown.iter().any(|text| text == "36.6 MiB von 87.9 MiB"),
+        "and the memory readings with them: {shown:?}"
     );
 }
 

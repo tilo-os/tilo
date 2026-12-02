@@ -2335,6 +2335,18 @@ fn size_of(part: Int, whole: Int) -> Text {
     std.size_of_text(part, whole)
 }
 
+/// A byte count of memory as the person reads it: `1.2 GiB`, `512 MiB`, `184 KiB`, in the IEC
+/// units memory is measured in, which a machine's own readings are kept in.
+fn memory(bytes: Int) -> Text {
+    std.memory_text(bytes)
+}
+
+/// Two memory sizes of one thing as the person reads them: what is in use of what there is
+/// (`1.2 GiB of 16 GiB`, `1,2 GiB von 16 GiB`). The joining words follow the reader's language.
+fn memory_of(part: Int, whole: Int) -> Text {
+    std.memory_of_text(part, whole)
+}
+
 /// Reads a JSON document's own shape.
 ///
 /// The value at `key` of a JSON object, and nothing for anything else.

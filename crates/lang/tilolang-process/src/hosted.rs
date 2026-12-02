@@ -1089,6 +1089,23 @@ impl Platform for HostPlatform {
         )
     }
 
+    /// A byte count of memory as the window reads it: the IEC units a machine's readings are
+    /// kept in, over the person's number style.
+    fn memory(&self, bytes: u64) -> String {
+        tilo_formats::memory(bytes, self.formats.get(), &self.phrases.locale())
+    }
+
+    /// Two memory sizes of one thing as the window reads them, joined in its words.
+    fn memory_of(&self, part: u64, whole: u64) -> String {
+        tilo_formats::memory_of(
+            part,
+            whole,
+            self.formats.get(),
+            &self.phrases.locale(),
+            self.phrases.as_ref(),
+        )
+    }
+
     fn phrase(&self, id: &str, args: &[(String, String)]) -> String {
         self.phrases.say(id, args)
     }

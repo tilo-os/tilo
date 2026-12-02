@@ -144,6 +144,19 @@ impl Formats {
         tilo_formats::memory(n, self.region, &crate::i18n::I18nManager::window_locale())
     }
 
+    /// Two memory sizes of one thing: what is in use of what there is (`1.2 GiB of 16 GiB`,
+    /// `1,2 GiB von 16 GiB`), in IEC units and the reader's words.
+    #[must_use]
+    pub fn memory_of(&self, part: u64, whole: u64) -> String {
+        tilo_formats::memory_of(
+            part,
+            whole,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+            words(),
+        )
+    }
+
     /// The **mebibyte** style: a byte count in mebibytes, never rescaled (`1024 MiB`,
     /// `0.5 MiB`), the unit a host's limits are set and spoken in.
     #[must_use]
@@ -684,6 +697,17 @@ pub fn size_of(part: u64, whole: u64) -> String {
 #[must_use]
 pub fn memory(n: u64) -> String {
     Formats::current().memory(n)
+}
+
+/// Two memory sizes of one thing: `1.2 GiB of 16 GiB`. See [`Formats::memory_of`].
+///
+/// ```
+/// use tilo_ui_base::format::memory_of;
+/// assert_eq!(memory_of(1_288_490_188, 17_179_869_184), "1.2 GiB of 16 GiB");
+/// ```
+#[must_use]
+pub fn memory_of(part: u64, whole: u64) -> String {
+    Formats::current().memory_of(part, whole)
 }
 
 /// The **mebibyte** style: `1024 MiB`. See [`Formats::mebibytes`].

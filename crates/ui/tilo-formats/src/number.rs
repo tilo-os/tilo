@@ -131,6 +131,35 @@ pub fn size_of_source(part: u64, whole: u64, formats: RegionFormats, language: &
     )
 }
 
+/// Two memory sizes of one thing as a person reads them: what is in use of what there is
+/// (`1.2 GiB of 16 GiB`), in IEC units and joined in the reader's words.
+#[must_use]
+pub fn memory_of(
+    part: u64,
+    whole: u64,
+    formats: RegionFormats,
+    language: &str,
+    words: &dyn Words,
+) -> String {
+    let part = memory(part, formats, language);
+    let whole = memory(whole, formats, language);
+    words.word(
+        "size-of",
+        &[("part", Word::Text(part)), ("whole", Word::Text(whole))],
+    )
+}
+
+/// Two memory sizes of one thing in the catalogues' source language, for a host whose catalogue
+/// holds no message for it: `1.2 GiB of 16 GiB`.
+#[must_use]
+pub fn memory_of_source(part: u64, whole: u64, formats: RegionFormats, language: &str) -> String {
+    format!(
+        "{} of {}",
+        memory(part, formats, language),
+        memory(whole, formats, language)
+    )
+}
+
 /// Group `digits` in threes with `separator` (`12,345`, `1.234.567`).
 #[must_use]
 pub fn group_digits(digits: &str, separator: &str) -> String {
@@ -196,6 +225,47 @@ mod tests {
         assert_eq!(
             size_of_source(38_400_000, 92_200_000, english(), "en-US"),
             "38.4 MB of 92.2 MB"
+        );
+    }
+
+    #[test]
+    fn two_memory_sizes_of_one_thing_read_in_the_languages_words() {
+        struct Joining(&'static str);
+
+        impl crate::Words for Joining {
+            fn word(&self, key: &str, args: &[(&str, crate::Word)]) -> String {
+                assert_eq!(key, "size-of");
+                let said = |name: &str| match args.iter().find(|(key, _)| *key == name) {
+                    Some((_, crate::Word::Text(text))) => text.clone(),
+                    other => panic!("{name}: {other:?}"),
+                };
+                format!("{} {} {}", said("part"), self.0, said("whole"))
+            }
+        }
+
+        assert_eq!(
+            memory_of(
+                1_288_490_188,
+                17_179_869_184,
+                english(),
+                "en-US",
+                &Joining("of")
+            ),
+            "1.2 GiB of 16 GiB"
+        );
+        assert_eq!(
+            memory_of(
+                1_288_490_188,
+                17_179_869_184,
+                english(),
+                "de-DE",
+                &Joining("von")
+            ),
+            "1,2 GiB von 16 GiB"
+        );
+        assert_eq!(
+            memory_of_source(1_288_490_188, 17_179_869_184, english(), "de-DE"),
+            "1,2 GiB of 16 GiB"
         );
     }
 
