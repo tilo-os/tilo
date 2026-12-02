@@ -204,11 +204,19 @@ async fn a_deletion_an_agents_grant_signed_keeps_the_copy() {
 
 /// A revocation of `phone`, the owner's device, signed by the owner's root now.
 fn revoked(phone: &DeviceCert) -> tilo_user_identity::RevocationEntry {
+    reported(phone, tilo_user_identity::RevocationReason::Stolen)
+}
+
+/// A revocation of `phone`, the owner's device, for `reason`, signed by the owner's root now.
+fn reported(
+    phone: &DeviceCert,
+    reason: tilo_user_identity::RevocationReason,
+) -> tilo_user_identity::RevocationEntry {
     let mut revocation = tilo_user_identity::RevocationEntry {
         user_public_key: phone.user_public_key,
         revoked_device_public_key: phone.device_public_key,
         revoked_at_ns: tilo_clock::unix_now_ns(),
-        reason: tilo_user_identity::RevocationReason::Stolen,
+        reason,
         signature: [0; 64],
     };
     tilo_user_identity::sign_revocation_entry(
@@ -295,6 +303,55 @@ async fn a_revocation_synced_before_a_stop_holds_after_it() {
     assert!(
         state.governance().signer_revoked(&cert),
         "the revocation the copy synced is still in force"
+    );
+}
+
+/// The owner retires a phone and later reports it stolen, both on the serving device. A member's
+/// device that heard neither announcement learns both from the workspace's governance alone: its
+/// copy refuses the phone from the retirement on, and reads it as stolen since the later report.
+#[tokio::test]
+async fn a_copy_that_missed_the_announcement_learns_a_later_stolen_report() {
+    use tilo_user_identity::RevocationReason;
+
+    let (away, member) = joined("Raised", 47).await;
+    let (_, cert) = phone(OWNER_ROOT);
+    let retired = reported(&cert, RevocationReason::Retired);
+    let stolen = reported(&cert, RevocationReason::Stolen);
+    for entry in [&retired, &stolen] {
+        away.serving
+            .workspaces()
+            .take_revocations(vec![entry.clone()])
+            .await
+            .expect("the owner's device takes the revocation in");
+    }
+    let copies = member.workspaces().clone();
+    let workspace = away.workspace.clone();
+    let (root, device) = (cert.user_public_key, cert.device_public_key);
+    let held = tilo_test_env::within("the copy's governance carries the stolen report", async {
+        loop {
+            let held = copies
+                .state(&workspace)
+                .await
+                .map(|state| state.governance().revocations());
+            if let Some(held) = held.filter(|held| {
+                held.reported(&root, &device)
+                    .is_some_and(|entry| entry.reason == RevocationReason::Stolen)
+            }) {
+                return held;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(held.reported(&root, &device), Some(&stolen));
+    assert_eq!(
+        held.revoked_at(&root, &device),
+        Some(retired.revoked_at_ns),
+        "the phone is refused from its retirement on"
+    );
+    assert!(
+        member.workspaces().revocations().is_empty(),
+        "the member's device heard no announcement"
     );
 }
 

@@ -233,7 +233,13 @@ impl Workspaces {
         // What the governance carries, never what this copy's revocation list has heard: a device
         // that announced a removal reaches the list before it reaches the workspace's rows, and
         // asking the list would leave the removal, and the cut beside it, unwritten for good.
-        let carried = workspace.peer().governance().carried_revocations();
+        let mut carried = tilo_user_identity::RevocationList::new();
+        let held = workspace.peer().governance().carried_revocations();
+        for entry in held {
+            if let Err(error) = carried.insert(entry) {
+                tracing::warn!(%error, "a revocation the workspace's governance carries does not verify");
+            }
+        }
         let live = self.revocations();
         let carry = entries
             .iter()
@@ -247,15 +253,10 @@ impl Workspaces {
                             == (entry.revoked_device_public_key, entry.user_public_key)
                     })
             })
-            .filter(|entry| {
-                !carried
-                    .iter()
-                    .filter(|known| {
-                        (known.user_public_key, known.revoked_device_public_key)
-                            == (entry.user_public_key, entry.revoked_device_public_key)
-                    })
-                    .any(|known| known.revoked_at_ns <= entry.revoked_at_ns)
-            })
+            // What the governance stands on changes with an earlier time, or with a later
+            // report of a stronger reason: a device retired and then reported stolen is carried
+            // as stolen since that report, to every copy that missed the announcement.
+            .filter(|entry| carried.takes(entry))
             .cloned()
             .collect::<Vec<_>>();
         // A removal the governance carries without its cut, one recorded
