@@ -73,8 +73,23 @@ fn press_from_the_shell(app: &mut App, name: &str, role: &str) {
     });
 }
 
-/// What the window last told the shell it shows, after a pass of its own.
+/// The names the window last told the shell a press by name reaches, after a pass of its own:
+/// the controls its tree holds now, drawn or not.
 fn described(app: &mut App, shell: &mut UnixStream) -> Option<Vec<WindowTarget>> {
+    app.pump_floating_surface_service();
+    sent(shell)
+        .into_iter()
+        .filter_map(|message| match message {
+            FloatingSurfaceClientMessage::WindowPressNames { targets, .. } => Some(targets),
+            _ => None,
+        })
+        .next_back()
+}
+
+/// What the frame just drawn shows, as the shell was told: the controls of the frame on the
+/// screen, a pass after the app drew it.
+fn drawn_frame(app: &mut App, shell: &mut UnixStream) -> Option<Vec<WindowTarget>> {
+    layout(app);
     app.pump_floating_surface_service();
     sent(shell)
         .into_iter()
@@ -813,7 +828,7 @@ fn a_tree_no_frame_drew_is_told_with_the_controls_it_shows() {
         "the sheet's open dialog is told the shell, though no frame drew it"
     );
     let closes = frames.iter().find_map(|message| match message {
-        FloatingSurfaceClientMessage::WindowTargets { targets, .. } => Some(
+        FloatingSurfaceClientMessage::WindowPressNames { targets, .. } => Some(
             targets
                 .iter()
                 .filter(|target| target.name == "Close")
@@ -840,19 +855,25 @@ fn a_surface_window_keeps_the_controls_its_frame_drew() {
         .collect();
     assert_eq!(told.len(), 1, "the drawn frame told its controls once");
     app.layout.request_rebuild();
+    let kept = app.window_controls();
     assert!(
-        app.window_targets_to_tell_drawn().is_none(),
-        "a rebuild asked for changes no pixel: the drawn frame's controls stand, and the pass has nothing new to tell"
+        kept.iter().any(|control| control.name == "Go"),
+        "a rebuild asked for changes no pixel: the drawn frame's controls stand: {kept:?}"
     );
     app.needs_sync = true;
+    let kept = app.window_controls();
     assert!(
-        app.window_targets_to_tell_drawn().is_none(),
-        "an unsynced change is not what the window shows"
+        kept.iter().any(|control| control.name == "Go"),
+        "an unsynced change is not what the window shows: {kept:?}"
     );
     app.needs_sync = false;
     assert!(
-        app.window_targets_to_tell().is_none(),
-        "the frame that drew it already told it, so the pass tells nothing again"
+        app.window_press_names_to_tell().is_some(),
+        "the pass tells the names the drawn frame did not"
+    );
+    assert!(
+        app.window_press_names_to_tell().is_none(),
+        "and tells them once: a pass over the same tree tells nothing again"
     );
 }
 
@@ -1530,5 +1551,302 @@ fn a_control_scrolled_out_of_view_is_neither_listed_nor_pressed() {
         pressed.get(),
         0,
         "a control scrolled out of view takes no press"
+    );
+}
+
+/// The shell is told the frame on the screen, and a press at the point that listing names runs
+/// the control there: the listing, the shell and the press agree on one frame.
+#[test]
+fn the_shell_lists_the_frame_on_the_screen_and_a_press_at_its_point_reaches_it() {
+    let (mut app, mut shell, pressed) = window();
+    let listed = drawn_frame(&mut app, &mut shell).expect("the shell is told the drawn frame");
+    let go = listed
+        .iter()
+        .find(|target| target.name == "Go")
+        .unwrap_or_else(|| panic!("the frame names Go: {listed:?}"));
+    let centre = (
+        (go.rect[0] + go.rect[2]) / 2.0,
+        (go.rect[1] + go.rect[3]) / 2.0,
+    );
+    let controls = app.window_controls();
+    let to_press = controls
+        .iter()
+        .find(|control| control.name == "Go")
+        .expect("the listing names Go");
+    assert_eq!(
+        to_press.rect,
+        (
+            go.rect[0],
+            go.rect[1],
+            go.rect[2] - go.rect[0],
+            go.rect[3] - go.rect[1]
+        ),
+        "the listing names the same place the shell was told"
+    );
+    assert!(
+        app.dispatch_semantic_click(centre.0, centre.1),
+        "the press lands on the control the listing named"
+    );
+    assert_eq!(pressed.get(), 1, "and it ran");
+}
+
+/// A change a frame has not drawn is not listed and not told, and is still reachable by name:
+/// a menu a press opened adds its row to the pass's names at once, never to the listing until a
+/// frame draws it.
+#[test]
+fn a_change_no_frame_has_drawn_is_not_listed_nor_told() {
+    let pressed = Rc::new(Cell::new(0));
+    let panel = crate::widget::Button::new("panel", "Panel").with_menu(vec![
+        crate::widget::MenuItem::action("Terminal", {
+            let pressed = Rc::clone(&pressed);
+            move || pressed.set(pressed.get() + 1)
+        }),
+    ]);
+    let column = crate::widget::Column::new().push(Box::new(panel));
+    let mut app = app_with_root(crate::State::new(), Box::new(column));
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    layout(&mut app);
+    let _first = drawn_frame(&mut app, &mut shell).expect("the first frame is told");
+    // A press on the shell opens the menu; no frame has drawn it yet.
+    press_from_the_shell(&mut app, "Panel", "Button");
+    let while_undrawn = app.window_controls();
+    assert!(
+        !while_undrawn
+            .iter()
+            .any(|control| control.name == "Terminal"),
+        "a row no frame drew is not listed: {:?}",
+        while_undrawn
+            .iter()
+            .map(|control| &control.name)
+            .collect::<Vec<_>>()
+    );
+    app.pump_floating_surface_service();
+    let messages = sent(&mut shell);
+    let told: Vec<_> = messages
+        .iter()
+        .filter(|message| matches!(message, FloatingSurfaceClientMessage::WindowTargets { .. }))
+        .collect();
+    assert!(
+        told.is_empty(),
+        "nothing new was drawn, so no drawn frame was told: {told:?}"
+    );
+    let names: Vec<_> = messages
+        .iter()
+        .filter_map(|message| match message {
+            FloatingSurfaceClientMessage::WindowPressNames { targets, .. } => Some(targets),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        names
+            .last()
+            .is_some_and(|names| names.iter().any(|target| target.name == "Terminal")),
+        "the pass's names carry the row the frame has not drawn: {names:?}"
+    );
+    // The frame draws the menu, and the listing follows it.
+    layout(&mut app);
+    let after = app.window_controls();
+    assert!(
+        after.iter().any(|control| control.name == "Terminal"),
+        "the drawn frame lists the row: {:?}",
+        after
+            .iter()
+            .map(|control| &control.name)
+            .collect::<Vec<_>>()
+    );
+    app.pump_floating_surface_service();
+    let told: Vec<_> = sent(&mut shell)
+        .into_iter()
+        .filter(|message| matches!(message, FloatingSurfaceClientMessage::WindowTargets { .. }))
+        .collect();
+    assert_eq!(told.len(), 1, "the drawn frame was told: {told:?}");
+}
+
+/// A window surface for input that a test delivers without a display.
+struct TestWindow;
+
+impl AppSurface for TestWindow {
+    fn scale_factor(&self) -> f64 {
+        1.0
+    }
+    fn inner_size(&self) -> winit::dpi::PhysicalSize<u32> {
+        winit::dpi::PhysicalSize::new(900, 650)
+    }
+    fn request_redraw(&self) {}
+    fn set_cursor(&self, _: winit::window::CursorIcon) {}
+}
+
+/// Lay out and paint one frame at `width` × `height`, as a window's runner does.
+fn layout_at(app: &mut App, width: u32, height: u32) {
+    app.init_layout();
+    let root = app.layout.root_node.expect("the window laid itself out");
+    assert!(
+        super::run_layout_pass(app, root, width, height, 1.0, true, None).is_some(),
+        "the frame lays out"
+    );
+    let mut scene = vello::Scene::new();
+    super::draw_frame_content(app, &mut scene, width, height, 1.0, None);
+    super::complete_native_frame_content(app, |_| {});
+}
+
+/// Each frame a window presents is the one a listing names: a window that keeps drawing, its
+/// frame after frame, is listed at the place each frame put its control, never at the first.
+#[test]
+fn a_listing_follows_every_frame_a_window_keeps_drawing() {
+    let row = crate::widget::Row::new()
+        .push(Box::new(crate::widget::Spacer::new()))
+        .push(Box::new(crate::widget::Button::new("go", "Go")));
+    let mut app = app_with_root(crate::State::new(), Box::new(row));
+    let mut placed = Vec::new();
+    for width in [400, 700, 1000] {
+        layout_at(&mut app, width, 400);
+        let controls = app.window_controls();
+        let go = controls
+            .iter()
+            .find(|control| control.name == "Go")
+            .unwrap_or_else(|| panic!("each frame lists Go: {controls:?}"));
+        placed.push(go.rect.0);
+    }
+    assert!(
+        placed[0] < placed[1] && placed[1] < placed[2],
+        "each frame's place is the one listed: {placed:?}"
+    );
+    // The frame drawn again at a width already drawn lists that frame's place again.
+    layout_at(&mut app, 700, 400);
+    let again = app
+        .window_controls()
+        .into_iter()
+        .find(|control| control.name == "Go")
+        .expect("the frame lists Go");
+    assert_eq!(again.rect.0, placed[1], "the frame's place is listed again");
+}
+
+/// A wheel moves the frame's content; the listing follows it, and a press at the listed point of
+/// a control the previous frame held past the edge runs it.
+#[test]
+fn a_scrolls_frame_moves_the_listed_rect_and_a_press_follows_it() {
+    let (mut app, _shell, pressed) = scrolled_window();
+    let before = app.window_controls();
+    assert!(
+        before.iter().any(|control| control.name == "Seen"),
+        "the frame lists the control at its top"
+    );
+    assert!(
+        !before.iter().any(|control| control.name == "Below"),
+        "the control past the scroll's edge is not listed"
+    );
+    // The pointer rests over the scroller: a wheel turns what is under it.
+    app.surface_input(
+        &TestWindow,
+        winit::event::WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(100.0, 100.0),
+        },
+        false,
+    );
+    app.surface_input(
+        &TestWindow,
+        winit::event::WindowEvent::MouseWheel {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                0.0, -800.0,
+            )),
+            phase: winit::event::TouchPhase::Moved,
+        },
+        false,
+    );
+    layout(&mut app);
+    let after = app.window_controls();
+    let below = after
+        .iter()
+        .find(|control| control.name == "Below")
+        .unwrap_or_else(|| panic!("the scrolled frame lists Below: {after:?}"));
+    let centre = (
+        below.rect.0 + below.rect.2 / 2.0,
+        below.rect.1 + below.rect.3 / 2.0,
+    );
+    assert!(
+        app.dispatch_semantic_click(centre.0, centre.1),
+        "the listed point reaches the control the frame drew"
+    );
+    assert_eq!(pressed.get(), 1, "and it ran");
+}
+
+/// Once a pointer's press waits for a frame, its release, a move and a wheel after it wait too:
+/// the click keeps the order the person gave it, so it lands on what the frame drew.
+#[test]
+fn a_pointer_press_that_waits_keeps_its_release_after_it() {
+    use winit::event::{DeviceId, ElementState, Modifiers, MouseButton, WindowEvent};
+    let mut held = super::held_input::HeldInput::default();
+    let press = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: ElementState::Pressed,
+        button: MouseButton::Left,
+    };
+    let release = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: ElementState::Released,
+        button: MouseButton::Left,
+    };
+    let moved = WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: winit::dpi::PhysicalPosition::new(1.0, 1.0),
+    };
+    // The window queues the press of its own accord while a change is undrawn; what the rule
+    // must keep is everything after it.
+    held.queue(press, Modifiers::default());
+    assert!(held.behind(&release), "its release waits behind it");
+    assert!(held.behind(&moved), "so do the moves after it");
+    let wheel = WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta: winit::event::MouseScrollDelta::LineDelta(0.0, 1.0),
+        phase: winit::event::TouchPhase::Moved,
+    };
+    assert!(held.behind(&wheel), "and a wheel it would turn after it");
+}
+
+/// Where the window draws the control `test_id`, as the widget itself knows it.
+fn drawn_rect(
+    root: &dyn tilo_ui_base::widget::Widget,
+    test_id: &str,
+) -> Option<vello::kurbo::Rect> {
+    if root.test_id() == Some(test_id) {
+        return Some(root.get_rect());
+    }
+    root.children()
+        .into_iter()
+        .find_map(|child| drawn_rect(child, test_id))
+}
+
+/// A click given while a press waits for its frame runs once, through the frames that draw it:
+/// the Driver delivers the pointer the way a window does, and the hold keeps the press, its
+/// release and the moves between them in order.
+#[test]
+fn a_click_behind_a_waiting_press_runs_once_on_the_frames_that_draw_it() {
+    use crate::headless::Driver;
+    let pressed = Rc::new(Cell::new(0));
+    let count = Rc::clone(&pressed);
+    let button =
+        crate::widget::Button::new("go", "Go").on_click(move || count.set(count.get() + 1));
+    let column = crate::widget::Column::new().push(Box::new(button));
+    let mut driver = Driver::new(crate::State::new(), Box::new(column), (900, 650));
+    let _ = driver.render_rgba();
+    let at = drawn_rect(driver.app().root_widget.as_ref(), "go")
+        .expect("the window draws Go")
+        .center();
+    // A change no frame has drawn: the click waits for the frame that draws it.
+    driver.app_mut().layout.structure_dirty = true;
+    driver.click_at(at.x, at.y);
+    assert_eq!(
+        pressed.get(),
+        1,
+        "the click ran once, behind the waiting press"
+    );
+    let _ = driver.render_rgba();
+    assert_eq!(
+        pressed.get(),
+        1,
+        "and it is not left pressed for a later frame"
     );
 }

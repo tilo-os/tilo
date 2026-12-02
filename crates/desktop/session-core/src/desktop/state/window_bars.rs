@@ -39,11 +39,13 @@ pub struct Bars {
     /// folder's path), by tab, as the bar last read it. A window's name is what it shows, so it
     /// stands in front of the window's own title everywhere the tab is named.
     pub names: std::collections::BTreeMap<u64, String>,
-    /// The controls each window's app describes for its own content, by tab,
-    /// with the connection that declared them. A declaration is what the press path reads at
-    /// once, as the tree that describes it is read at once: a control the app says it shows is
-    /// found by name in the very pass that heard it.
+    /// The controls the frame each window last drew shows, by tab, with the connection that
+    /// declared them: what a listing names, the frame on the screen.
     pub targets: std::collections::BTreeMap<u64, (u64, Vec<WindowTarget>)>,
+    /// The controls each window's app says its tree holds now, drawn or not, by tab, with the
+    /// connection that declared them: a press by name reaches a control the frame has not drawn
+    /// yet, which the app holds until it draws it. A listing never reads these.
+    pub press_names: std::collections::BTreeMap<u64, (u64, Vec<WindowTarget>)>,
     /// Whether a window whose app speaks on a connection shows an open dialog, by connection:
     /// what stands in front of the shell's chrome while it is, for a press by name — a help
     /// sheet's Close before the window's own. A window's tree comes by connection, and the
@@ -221,14 +223,27 @@ impl DesktopHandle {
         }
         for connection in gone {
             // What its app declared and described of a window goes with it.
-            let before = (bars.targets.len(), bars.toolbars.len(), bars.offers.len());
+            let before = (
+                bars.targets.len(),
+                bars.press_names.len(),
+                bars.toolbars.len(),
+                bars.offers.len(),
+            );
             bars.targets.retain(|_, (owner, _)| *owner != connection);
+            bars.press_names
+                .retain(|_, (owner, _)| *owner != connection);
             bars.toolbars.retain(|_, (owner, _)| *owner != connection);
             bars.offers.retain(|_, (owner, _)| *owner != connection);
             bars.modal.remove(&connection);
             bars.presses_written.remove(&connection);
             bars.presses_read.remove(&connection);
-            changed |= before != (bars.targets.len(), bars.toolbars.len(), bars.offers.len());
+            changed |= before
+                != (
+                    bars.targets.len(),
+                    bars.press_names.len(),
+                    bars.toolbars.len(),
+                    bars.offers.len(),
+                );
         }
         for (tab, connection, toolbar) in declared {
             changed |= match toolbar {
@@ -391,10 +406,8 @@ impl DesktopHandle {
         shared.changed();
     }
 
-    /// `connection` 's app described the controls of `tab` 's content ([`ui::window_targets`]):
-    /// what a session finds and presses there. The list stands as this pass's from the moment it
-    /// is heard, as the tree that describes it does: the press path consults it before any later
-    /// pass runs, so a press by a name the app just said it shows reaches that control.
+    /// `connection` 's app said the controls the frame it last drew of `tab` shows
+    /// ([`ui::window_targets`]): what a listing names, the frame on the screen.
     pub fn declare_targets(&self, tab: u64, connection: u64, targets: Vec<WindowTarget>) {
         self.queue_bar_ask(|bars| {
             if bars
@@ -405,6 +418,22 @@ impl DesktopHandle {
                 return;
             }
             bars.targets.insert(tab, (connection, targets));
+        });
+    }
+
+    /// `connection` 's app said the controls its tree holds now, drawn or not: the names a press
+    /// by name reaches before the frame that draws the control, which the app holds until then.
+    /// A listing never reads them.
+    pub fn declare_press_names(&self, tab: u64, connection: u64, targets: Vec<WindowTarget>) {
+        self.queue_bar_ask(|bars| {
+            if bars
+                .press_names
+                .get(&tab)
+                .is_some_and(|(owner, held)| *owner == connection && *held == targets)
+            {
+                return;
+            }
+            bars.press_names.insert(tab, (connection, targets));
         });
     }
 
@@ -432,14 +461,10 @@ impl DesktopHandle {
             return false;
         };
         let shared = self.shared.borrow();
-        shared
-            .bars
-            .targets
-            .get(&front)
-            .is_some_and(|(connection, _)| {
-                shared.bars.presses_written.get(connection)
-                    != shared.bars.presses_read.get(connection)
-            })
+        speaking(&shared.bars, front).is_some_and(|(connection, _)| {
+            shared.bars.presses_written.get(&connection)
+                != shared.bars.presses_read.get(&connection)
+        })
     }
 
     /// The window in front whose app describes its own content (`bars.targets`), if any: a press
@@ -448,7 +473,8 @@ impl DesktopHandle {
     pub fn front_window_speaking(&self) -> Option<u64> {
         let front = self.window_in_front()?;
         let shared = self.shared.borrow();
-        shared.bars.targets.contains_key(&front).then_some(front)
+        (shared.bars.press_names.contains_key(&front) || shared.bars.targets.contains_key(&front))
+            .then_some(front)
     }
 
     /// Press the control `name` of `tab`'s window as its app answers presses: the app holds the
@@ -466,11 +492,11 @@ impl DesktopHandle {
         by: crate::surfaces::PressBy,
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
-        let Some((connection, _)) = shared.bars.targets.get(&tab) else {
+        let Some((connection, _)) = speaking(&shared.bars, tab) else {
             return Err(format!("no app describes the window {tab}"));
         };
         let press = TargetPress {
-            connection: *connection,
+            connection,
             tab,
             name: name.to_owned(),
             role: String::new(),
@@ -498,16 +524,12 @@ impl DesktopHandle {
     pub fn modal_window_offering(&self, name: &str) -> Option<u64> {
         let shared = self.shared.borrow();
         shared.tree.tabs().map(|tab| tab.id).find(|tab| {
-            shared
-                .bars
-                .targets
-                .get(tab)
-                .is_some_and(|(owner, targets)| {
-                    shared.bars.modal.get(owner).copied().unwrap_or(false)
-                        && targets
-                            .iter()
-                            .any(|target| target.name == name && !target.actions.is_empty())
-                })
+            speaking(&shared.bars, *tab).is_some_and(|(owner, targets)| {
+                shared.bars.modal.get(&owner).copied().unwrap_or(false)
+                    && targets
+                        .iter()
+                        .any(|target| target.name == name && !target.actions.is_empty())
+            })
         })
     }
 
@@ -575,7 +597,7 @@ impl DesktopHandle {
         by: crate::surfaces::PressBy,
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
-        let Some((connection, targets)) = shared.bars.targets.get(&tab) else {
+        let Some((connection, targets)) = speaking(&shared.bars, tab) else {
             return Err(format!("no window {tab} shows a control named {name}"));
         };
         let Some(target) = targets
@@ -585,7 +607,7 @@ impl DesktopHandle {
             return Err(format!("window {tab} shows no control named {name}"));
         };
         let press = TargetPress {
-            connection: *connection,
+            connection,
             tab,
             name: target.name.clone(),
             role: target.role.clone(),
@@ -619,7 +641,7 @@ impl DesktopHandle {
     #[must_use]
     pub fn window_offers(&self, tab: TabId, name: &str) -> bool {
         let shared = self.shared.borrow();
-        shared.bars.targets.get(&tab).is_some_and(|(_, targets)| {
+        speaking(&shared.bars, tab).is_some_and(|(_, targets)| {
             // Words the window only says are not a control a press reaches.
             targets
                 .iter()
@@ -645,7 +667,7 @@ impl DesktopHandle {
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
         for (tab, _) in shared.shown_tabs.content() {
-            let Some((connection, targets)) = shared.bars.targets.get(&tab) else {
+            let Some((connection, targets)) = speaking(&shared.bars, tab) else {
                 continue;
             };
             let Some(target) = targets
@@ -655,7 +677,7 @@ impl DesktopHandle {
                 continue;
             };
             let press = TargetPress {
-                connection: *connection,
+                connection,
                 tab,
                 name: target.name.clone(),
                 role: target.role.clone(),
@@ -685,7 +707,7 @@ impl DesktopHandle {
     ) -> Result<(), String> {
         let mut shared = self.shared.borrow_mut();
         for (tab, _) in shared.shown_tabs.content() {
-            let Some((connection, targets)) = shared.bars.targets.get(&tab) else {
+            let Some((connection, targets)) = speaking(&shared.bars, tab) else {
                 continue;
             };
             let Some(target) = targets.iter().find(|target| {
@@ -694,7 +716,7 @@ impl DesktopHandle {
                 continue;
             };
             let press = TargetPress {
-                connection: *connection,
+                connection,
                 tab,
                 name: target.name.clone(),
                 role: target.role.clone(),
@@ -771,6 +793,16 @@ impl DesktopHandle {
         shared.changed();
         true
     }
+}
+
+/// The controls a tab's app says its window holds now for a press by name, drawn or not: the
+/// tree it last named ([`Bars::press_names`]), or the frame it last drew ([`Bars::targets`]) where
+/// the app told no names.
+fn speaking(bars: &Bars, tab: u64) -> Option<(u64, &Vec<WindowTarget>)> {
+    bars.press_names
+        .get(&tab)
+        .or_else(|| bars.targets.get(&tab))
+        .map(|(owner, held)| (*owner, held))
 }
 
 #[cfg(test)]

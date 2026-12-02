@@ -12,6 +12,75 @@
 use crate::window_targets::{MAX_TARGETS, TargetAction, WindowTarget};
 
 impl App {
+    /// The controls the window shows, as the frame on the screen placed them: what a listing
+    /// names is what the person sees, never a tree a press has already moved and no frame has
+    /// drawn ([`Self::keep_drawn_frame_targets`]). A listing before any frame has kept them, or
+    /// one read while a change is undrawn with nothing kept yet, reads the window afresh rather
+    /// than answering nothing.
+    #[cfg(feature = "native")]
+    fn window_targets(&mut self) -> Vec<WindowTarget> {
+        if !self.accessibility.targets_asked {
+            self.accessibility.targets_asked = true;
+            if self.accessibility.presented_at.is_none() {
+                self.keep_now();
+            }
+        }
+        self.accessibility.presented_targets.clone()
+    }
+
+    /// What a kept frame is read at: the revision of the window's semantic tree and how many
+    /// times its layout was laid out. A tree whose revision the frame has not refreshed is
+    /// refreshed first, so a label or a scroll the tree already reports moves the key.
+    #[cfg(feature = "native")]
+    fn drawn_at(&mut self) -> (u64, u64) {
+        if !self.semantic_tree_current() {
+            self.refresh_semantic_tree();
+        }
+        (
+            self.accessibility.semantic_tree_revision,
+            self.layout.layouts,
+        )
+    }
+
+    /// Read the window as it stands and keep it as the frame on the screen.
+    #[cfg(feature = "native")]
+    fn keep_now(&mut self) {
+        let at = self.drawn_at();
+        // The pass that told the shell these names read the same tree: the frame keeps what it
+        // read, and neither walks the tree a second time.
+        let shared = match &self.floating.press_names_sent {
+            Told::Was(told) if self.floating.press_names_told == Some(at) => Some(told.clone()),
+            _ => None,
+        };
+        let targets = shared.unwrap_or_else(|| self.fresh_window_targets());
+        self.accessibility.presented_targets = targets;
+        self.accessibility.presented_at = Some(at);
+    }
+
+    /// Keep the controls the frame just drawn shows, for the listings read before the next one:
+    /// called as the frame is completed, before the shell is told what it drew, so the one walk
+    /// serves both. A change the frame left undrawn is the next frame's, never this list's.
+    #[cfg(feature = "native")]
+    pub(super) fn keep_drawn_frame_targets(&mut self) {
+        // A window nothing reads its controls from keeps none: the walks a kept frame costs are
+        // paid for the shell that lists it, a surface app's session, or a caller that asked.
+        if !self.accessibility.targets_asked && self.floating.client.is_none() {
+            #[cfg(all(feature = "model", feature = "local-daemons"))]
+            if !crate::surface_peer::hosted() {
+                return;
+            }
+            #[cfg(not(all(feature = "model", feature = "local-daemons")))]
+            return;
+        }
+        // What this frame drew is on the screen, whatever the next frame owes: a change still
+        // undrawn belongs to that frame, and is kept when it draws.
+        let at = self.drawn_at();
+        if self.accessibility.presented_at == Some(at) {
+            return;
+        }
+        self.keep_now();
+    }
+
     /// The controls of this window's content as its accessibility tree
     /// exports them now, in reading order, each with where it stands in
     /// logical pixels and how wide and tall it is, and what it does
@@ -56,7 +125,7 @@ impl App {
     /// words never crowds out one of them; and a control's own words are not
     /// said again.
     #[cfg(feature = "native")]
-    fn window_targets(&mut self) -> Vec<WindowTarget> {
+    fn fresh_window_targets(&mut self) -> Vec<WindowTarget> {
         let mut targets = Vec::new();
         let mut words: Vec<WindowTarget> = Vec::new();
         for (_, described, bounds) in seen(self.build_a11y_tree_update(1.0)) {
@@ -428,11 +497,11 @@ impl App {
         client: &mut FloatingSurfaceServiceClient,
         instance: Option<u64>,
     ) -> Result<(), String> {
-        let Some(targets) = self.window_targets_to_tell() else {
+        let Some(targets) = self.window_press_names_to_tell() else {
             return Ok(());
         };
         client.send(
-            &crate::floating_surface::FloatingSurfaceClientMessage::WindowTargets {
+            &crate::floating_surface::FloatingSurfaceClientMessage::WindowPressNames {
                 targets,
                 instance,
             },
@@ -486,14 +555,22 @@ impl App {
     /// the shell was told last: `None` for a pass whose tree and placement changed nothing. What
     /// it answers is what the shell is told from now on.
     ///
-    /// The controls go with the tree they are read from: a pass that tells the shell a tree also
-    /// tells it the controls that tree shows, even before a frame has drawn it. The session keeps
-    /// a control that stands past the pixels a window has drawn by its name alone until the frame
-    /// that draws it, and never presses one there; so a press by name reaches a dialog the app has
-    /// told the shell of from the pass that told it, not a frame later, when the person's next
-    /// press may already have arrived.
+    /// The controls a press by name reaches, drawn or not: the controls the frame draws, and any
+    /// the window's tree holds that no frame draws yet, standing nowhere. This is the one place
+    /// such a control is added — a list's row past its edge or not laid out, a dialog's control
+    /// before its frame — and every one added here is reachable by name and by what it does, and
+    /// never listed: the listing is the frame on the screen ([`Self::tell_shell_the_drawn_frame`]).
     #[cfg(feature = "native")]
-    fn window_targets_to_tell(&mut self) -> Option<Vec<WindowTarget>> {
+    fn press_names(&mut self) -> Vec<WindowTarget> {
+        self.fresh_window_targets()
+    }
+
+    /// The names of the controls the window's tree holds now, drawn or not: what a press by name
+    /// reaches before the frame that draws the control, which the window holds until it draws it.
+    /// A listing never reads these; it reads the frame on the screen
+    /// ([`Self::tell_shell_the_drawn_frame`]).
+    #[cfg(feature = "native")]
+    fn window_press_names_to_tell(&mut self) -> Option<Vec<WindowTarget>> {
         // A tree its own consumers already refreshed on this pass is read as
         // it stands; one something marked stale is walked here, as they would.
         if !self.semantic_tree_current() {
@@ -505,21 +582,26 @@ impl App {
         // tree says the same words: the shell is told what the window shows, never what it
         // showed before the paint.
         let at = (revision, self.layout.layouts);
-        if self.floating.window_targets_told == Some(at) {
+        if self.floating.press_names_told == Some(at) {
             return None;
         }
-        // What this window's own controls are, as they stand at `at`.
-        let targets = self.window_targets();
-        self.floating.window_targets_told = Some(at);
-        if self.floating.window_targets_sent.was(&targets) {
+        // What this window's own controls are, as they stand at `at`: the kept frame's list where
+        // the frame read the same tree, so neither walks it a second time.
+        let targets = if self.accessibility.presented_at == Some(at) {
+            self.accessibility.presented_targets.clone()
+        } else {
+            self.press_names()
+        };
+        self.floating.press_names_told = Some(at);
+        if self.floating.press_names_sent.was(&targets) {
             return None;
         }
-        self.floating.window_targets_sent = Told::Was(targets.clone());
+        self.floating.press_names_sent = Told::Was(targets.clone());
         Some(targets)
     }
 
     /// What this window's content offers by name, once a frame has drawn the tree it is read from
-    /// ([`Self::window_targets_to_tell`]): a surface app's window, which the session places where
+    /// ([`Self::window_press_names_to_tell`]): a surface app's window, which the session places where
     /// it says and presses a control where it stands, keeps the controls of the frame the person
     /// sees until a frame draws this tree.
     #[cfg(feature = "native")]
@@ -531,10 +613,17 @@ impl App {
         )
     )]
     fn window_targets_to_tell_drawn(&mut self) -> Option<Vec<WindowTarget>> {
-        if self.needs_sync || self.layout.layout_dirty || self.rebuilt_since_frame() {
+        let at = self.accessibility.presented_at?;
+        if self.floating.window_targets_told == Some(at) {
             return None;
         }
-        self.window_targets_to_tell()
+        self.floating.window_targets_told = Some(at);
+        let targets = self.accessibility.presented_targets.clone();
+        if self.floating.window_targets_sent.was(&targets) {
+            return None;
+        }
+        self.floating.window_targets_sent = Told::Was(targets.clone());
+        Some(targets)
     }
 
     /// Tell the shell what the frame just drawn shows of this window: the controls it offers where
@@ -546,21 +635,19 @@ impl App {
     /// tells again, so a pending change never holds back what this frame presented.
     #[cfg(feature = "native")]
     pub(super) fn tell_shell_the_drawn_frame(&mut self) {
-        // A frame that moved nothing the tree is read from says what the shell was already told:
-        // a window drawing damage alone walks nothing.
-        let changed = !self.semantic_tree_current()
-            || self
-                .floating
-                .window_targets_told
-                .is_none_or(|(_, layouts)| layouts != self.layout.layouts);
-        if !changed {
+        // The frame was completed and its controls kept ([`Self::keep_drawn_frame_targets`]): a
+        // frame that moved nothing says what the shell was already told.
+        let Some(at) = self.accessibility.presented_at else {
+            return;
+        };
+        if self.floating.window_targets_told == Some(at) {
             return;
         }
         let Some(mut client) = self.floating.client.take() else {
             return;
         };
         let instance = crate::shell_tabs::launch_instance();
-        let targets = self.window_targets();
+        let targets = self.accessibility.presented_targets.clone();
         let told = if self.floating.window_targets_sent.was(&targets) {
             Ok(())
         } else {
@@ -578,10 +665,7 @@ impl App {
             self.reattach_after_floating_service_loss();
             return;
         }
-        self.floating.window_targets_told = Some((
-            self.accessibility.semantic_tree_revision,
-            self.layout.layouts,
-        ));
+        self.floating.window_targets_told = Some(at);
         self.floating.client = Some(client);
     }
 

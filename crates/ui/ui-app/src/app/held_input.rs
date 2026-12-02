@@ -8,8 +8,13 @@
 //! only while a press its app runs is unanswered, for what that press opens.
 //!
 //! A key something in the window takes (a chord the window's framework answers, Tab moving the
-//! keyboard) is not held: only what nothing took waits. A press of the pointer is not held: what it
-//! lands on is what the person sees, and over a placeholder that is nothing a press could mean.
+//! keyboard) is not held: only what nothing took waits. A press of the pointer is not held for
+//! content: what it lands on is what the person sees, and over a placeholder that is nothing a
+//! press could mean. It does wait while the tree holds a change no frame has drawn, and what it
+//! waits with: once a pointer's press waits, its release, moves and the wheel after it wait in
+//! the same order, so the click lands where the frame that draws the change put it. The pointer
+//! waits while the app still owes an answer to a key press too, as a key does: the frame that
+//! answer draws is the one a move or a wheel given then belongs to.
 
 use std::collections::VecDeque;
 
@@ -59,10 +64,30 @@ impl HeldInput {
         }
     }
 
+    /// Queue `event`, pressed with `modifiers`, whatever it is: a press of the pointer given
+    /// while the tree holds a change no frame has drawn waits for that frame, so it lands on what
+    /// the person sees rather than on what has not been drawn yet.
+    pub(crate) fn queue(&mut self, event: WindowEvent, modifiers: Modifiers) {
+        self.queue.push_back((event, modifiers));
+    }
+
     /// Whether `event` takes its place behind input already waiting, or behind the frame the
     /// app's answer to a press it took is drawn on: it may not overtake either.
     pub(crate) fn behind(&self, event: &WindowEvent) -> bool {
-        (self.owed || !self.queue.is_empty()) && Self::waits(event)
+        let waiting = self.owed || !self.queue.is_empty();
+        waiting && (Self::waits(event) || Self::pointer(event))
+    }
+
+    /// Whether `event` is the pointer's: its press, the release, a move, the wheel or a touch, all
+    /// of which follow a press that waits, so the click keeps the order the person gave.
+    fn pointer(event: &WindowEvent) -> bool {
+        matches!(
+            event,
+            WindowEvent::MouseInput { .. }
+                | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::Touch(_)
+        )
     }
 
     /// The app still answers a press it took: what that press made is drawn when the answer
@@ -171,6 +196,20 @@ impl super::App {
         // tree now, never behind another frame.
         if self.input.held.handing_on() {
             return Some(event);
+        }
+        // A press of the pointer while the tree holds a change no frame has drawn waits for that
+        // frame, as a press by name is held: it lands on the frame the person sees.
+        if matches!(
+            &event,
+            WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                ..
+            }
+        ) && self.holds_undrawn_change()
+        {
+            let modifiers = self.input.modifiers;
+            self.input.held.queue(event, modifiers);
+            return None;
         }
         let awaited = self.press_awaits_answer()
             || awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer());

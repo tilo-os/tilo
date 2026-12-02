@@ -350,6 +350,13 @@ pub enum FloatingSurfaceClientMessage {
         targets: Vec<tilo_ui::window_targets::WindowTarget>,
         instance: Option<u64>,
     },
+    /// The controls this window's tree holds now, drawn or not: the names a press by name
+    /// reaches before the frame that draws the control, which the window holds until then. The
+    /// list a person or an agent reads is [`Self::WindowTargets`], the frame on the screen.
+    WindowPressNames {
+        targets: Vec<tilo_ui::window_targets::WindowTarget>,
+        instance: Option<u64>,
+    },
     /// What assistive technology reads of this window, as the window's own
     /// tree says it (`crate::accesskit::TreeUpdate`): its name, its nodes, the
     /// node it focuses and the actions each answers. Sent whenever the tree

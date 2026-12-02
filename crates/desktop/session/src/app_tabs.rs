@@ -359,6 +359,7 @@ struct Link {
 struct Early {
     toolbar: Option<(Option<u64>, Option<ui::window_toolbar::WindowToolbar>)>,
     targets: Option<(Option<u64>, Vec<ui::window_targets::WindowTarget>)>,
+    press_names: Option<(Option<u64>, Vec<ui::window_targets::WindowTarget>)>,
 }
 
 /// What an appearance message carried, to tell whether a window needs another one.
@@ -1170,6 +1171,16 @@ impl Answers<'_> {
                     policy.handle().declare_targets(tab, *connection, targets);
                 });
             }
+            if let Some((instance, _)) = early.press_names
+                && let Some(tab) = own_tab(self.desktop, &link.app, instance)
+                && let Some((_, targets)) = early.press_names.take()
+            {
+                self.desktop.with_policy(|policy| {
+                    policy
+                        .handle()
+                        .declare_press_names(tab, *connection, targets);
+                });
+            }
         }
     }
 
@@ -1455,6 +1466,25 @@ impl Answers<'_> {
                         });
                     }
                     (None, Some(early)) => early.targets = Some((instance, targets)),
+                    (None, None) => refuse(&reply, &app, &name, NO_WINDOW),
+                }
+            }
+            FloatingSurfaceClientMessage::WindowPressNames { targets, .. } => {
+                // The controls the window's tree holds now, drawn or not: the names a press by
+                // name reaches before the frame that draws the control, which the app holds
+                // until then. A listing reads the frame on the screen, never these.
+                match (own, early) {
+                    (Some(tab), early) => {
+                        if let Some(early) = early {
+                            early.press_names = None;
+                        }
+                        self.desktop.with_policy(|policy| {
+                            policy
+                                .handle()
+                                .declare_press_names(tab, connection, targets);
+                        });
+                    }
+                    (None, Some(early)) => early.press_names = Some((instance, targets)),
                     (None, None) => refuse(&reply, &app, &name, NO_WINDOW),
                 }
             }
@@ -1925,6 +1955,7 @@ fn whole(value: f64) -> i32 {
 fn instance_of(message: &FloatingSurfaceClientMessage) -> Option<u64> {
     match message {
         FloatingSurfaceClientMessage::WindowTargets { instance, .. }
+        | FloatingSurfaceClientMessage::WindowPressNames { instance, .. }
         | FloatingSurfaceClientMessage::AccessibilityTree { instance, .. }
         | FloatingSurfaceClientMessage::Toolbar { instance, .. }
         | FloatingSurfaceClientMessage::WindowOffer { instance, .. }

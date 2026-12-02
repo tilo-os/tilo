@@ -838,6 +838,14 @@ pub(super) struct AccessibilityRuntime {
     /// [`Self::semantic_tree`] was last built at: a widget that changed what it declares outside
     /// a sync, an input or a layout (a control measured where it is drawn) moves it.
     pub(super) semantic_tree_presentation: u64,
+    /// The window's controls where the last frame that was drawn placed them: what a listing
+    /// names is what the screen shows, never a tree a press has already moved and no frame has
+    /// drawn yet (`App::window_targets`).
+    pub(super) presented_targets: Vec<crate::window_targets::WindowTarget>,
+    /// Whether a listing has been asked for: until one has, no frame keeps its controls.
+    pub(super) targets_asked: bool,
+    /// The semantic revision and layout count the kept controls were drawn at.
+    pub(super) presented_at: Option<(u64, u64)>,
 }
 
 impl AccessibilityRuntime {
@@ -872,6 +880,9 @@ impl AccessibilityRuntime {
             #[cfg(feature = "native")]
             export_scale: 1.0,
             semantic_tree_presentation: 0,
+            presented_targets: Vec::new(),
+            targets_asked: false,
+            presented_at: None,
         }
     }
 }

@@ -131,6 +131,12 @@ pub(super) struct FloatingRuntime {
     /// layout pass whose placements they were read from ([`super::LayoutRuntime::layouts`]). A
     /// pass over the same tree, laid out the same way, reads nothing.
     pub window_targets_told: Option<(u64, u64)>,
+    /// The names of the controls the window's tree holds now, drawn or not, last told the shell
+    /// on this connection: what a press by name reaches before the frame that draws it.
+    pub press_names_sent: Told<Vec<crate::window_targets::WindowTarget>>,
+    /// What the window's press names were last read of: the semantic revision and the layout
+    /// pass, as [`Self::window_targets_told`] is for the frame on the screen.
+    pub press_names_told: Option<(u64, u64)>,
     /// The window bar's search and History control for this app
     /// ([`window_bar`]).
     pub window_bar: window_bar::WindowBarRuntime,
@@ -299,6 +305,8 @@ impl FloatingRuntime {
             toolbar_sent: None,
             window_targets_sent: Told::Nothing,
             window_targets_told: None,
+            press_names_sent: Told::Nothing,
+            press_names_told: None,
             window_bar: window_bar::WindowBarRuntime::default(),
             window_record: None,
             window_share_sent: WindowShareSent::default(),
@@ -1651,6 +1659,8 @@ impl App {
         // A new connection is told the window's controls afresh.
         self.floating.window_targets_sent = Told::Nothing;
         self.floating.window_targets_told = None;
+        self.floating.press_names_sent = Told::Nothing;
+        self.floating.press_names_told = None;
         self.floating.accessibility_told = None;
         self.floating.accessibility_name_told = None;
         self.floating.window_resource_sent = Told::Nothing;
