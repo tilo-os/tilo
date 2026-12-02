@@ -5213,6 +5213,15 @@ impl Hosted {
                             self.answer_served(served, failed(invocation, refused));
                         }
                     }
+                } else if let Value::Ref(made) = &value {
+                    // A run no invocation serves is the action the app was opened with: once its
+                    // call is answered, what it made opens in the window, as a primary action's
+                    // answer opens when it never waited ([`Self::open_declared`]).
+                    self.instance
+                        .opens_what_it_made(tilolang_tilo::naming::resource_id(
+                            &self.spec.app,
+                            &made.target.id_string(),
+                        ));
                 }
             }
             Ok(RunOutcome::Waits { run, call }) => {

@@ -3421,6 +3421,146 @@ fn a_window_opened_with_a_tube_link_shows_the_video_it_names() {
     }
 }
 
+/// The Video app's window opened with a clip file, its session player installed as it is on a
+/// device: the file's action calls the player at its own api, and the answer comes back through
+/// the dispatch. The host, the window, and what its connection sent and was handed.
+fn video_opened_with_a_clip() -> (TilolangProcess, Window, Sent, Inbox) {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let (app, video) = shipped(&shipped_dir().join("video"));
+    assert_eq!(app, "so.tilo.video");
+    let route = RouteSpec::app(&app, uuid::Uuid::new_v4());
+    let bus: Rc<Bus> = Rc::default();
+    let broker = Broker::on(&bus, route.clone(), "ada");
+    let (sent, inbox) = (broker.sent(), broker.inbox());
+    let mut manager = CollaborationManager::with_peer_transport(broker);
+    assert!(manager.send(CollabRequest::Hello {
+        app_id: route.app_id.clone(),
+        cluster_id: route.cluster_id,
+        record: None,
+        resource_type: None,
+        handle: Some("ada".to_owned()),
+    }));
+    let _ = manager.poll();
+    let content = tilo_content::ContentStore::memory();
+    let hash = content.put(b"a walked clip").unwrap();
+    let kept = tilolang_process::hosted::Kept {
+        content: Some(content.clone()),
+        chooser: None,
+        clipboard: None,
+        thumbnails: None,
+        tools: None,
+        engine: None,
+        presence: None,
+    };
+    let connection = Connection::new(manager).expect("the connection joined its route");
+    let store = ResourceStore::new(Rc::new(connection.port(None)));
+    let mut host = TilolangProcess::new(wake());
+    let (ours, theirs) = Channel::pair().unwrap();
+    let watched = ours.as_fd().try_clone_to_owned().unwrap();
+    let video = Arc::new(video);
+    let mut attributes = Spec::new(&app, route.cluster_id.to_string(), 1, "ada");
+    attributes
+        .installed
+        .insert("so.tilo.playback".to_owned(), String::new());
+    let mut hosted = Hosted::new(
+        bus.launched(&route, attributes, &video),
+        connection,
+        (store, content),
+        Arc::clone(&video),
+        &kept,
+        Box::new(ChannelTransport::new(ours).unwrap()),
+        (&Rc::new(Phrases::new("en-US")), host.formats()),
+        wake(),
+    );
+    hosted.open_file(runtime_portal::process_link::OpenedFile {
+        hash,
+        name: Some("walk.mp4".into()),
+    });
+    host.add(hosted, Some(watched));
+    let window = Window::over(ChannelTransport::new(theirs).unwrap());
+    (host, window, sent, inbox)
+}
+
+/// Answer each call `sent` made and `answered` has not, as the dispatch does, and settle: the
+/// open's calls of the player wait on the dispatch, and each answer runs it on.
+fn answer_waiting_calls(
+    host: &mut TilolangProcess,
+    window: &mut Window,
+    sent: &Sent,
+    inbox: &Inbox,
+    answered: &mut Vec<tilo_actions::InvocationId>,
+) {
+    let waiting: Vec<tilo_actions::InvocationId> = sent
+        .borrow()
+        .iter()
+        .filter_map(|request| match request {
+            CollabRequest::RemoteAction {
+                message: tilo_actions::remote::RemoteActionMessage::Invoke(request),
+                ..
+            } => Some(request.invocation),
+            _ => None,
+        })
+        .collect();
+    for invocation in waiting {
+        if answered.contains(&invocation) {
+            continue;
+        }
+        inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+            message: tilo_actions::remote::RemoteActionMessage::Receipt(
+                tilo_actions::remote::InvocationReceipt {
+                    invocation,
+                    status: tilo_actions::remote::ReceiptStatus::Completed {
+                        output: tilo_actions::ActionOutput::default(),
+                    },
+                },
+            ),
+        });
+        answered.push(invocation);
+    }
+    settle(host, window);
+}
+
+/// A window of the Video app opened with a clip plays it: the file's action makes the library's
+/// clip, and once its call of the player is answered, its page opens in the window.
+#[test]
+fn a_window_of_video_opened_with_a_clip_makes_and_shows_its_clip() {
+    let (mut host, mut window, sent, inbox) = video_opened_with_a_clip();
+    settle(&mut host, &mut window);
+    let mut answered = Vec::new();
+    for _ in 0..8 {
+        answer_waiting_calls(&mut host, &mut window, &sent, &inbox, &mut answered);
+    }
+    let instance = host
+        .instances()
+        .next()
+        .expect("the window's instance runs")
+        .instance();
+    let live = instance.host().expect("the instance's host");
+    let root = live.root_of("so.tilo.video").expect("the library");
+    let clips = match live.runtime().read(&root, "clips").unwrap() {
+        Value::List(items) => items,
+        other => panic!("the library's clips read as {other:?}"),
+    };
+    assert_eq!(clips.len(), 1, "the file became the library's clip");
+    let Value::Ref(clip) = &clips[0] else {
+        panic!("a clip is a reference")
+    };
+    match live.runtime().read(&clip.target, "title").unwrap() {
+        Value::Text(title) => assert_eq!(title, "walk.mp4"),
+        other => panic!("the clip's title reads as {other:?}"),
+    }
+    let shown = window
+        .detail_target
+        .clone()
+        .expect("the window shows the clip its file made");
+    let at = tilolang_tilo::instance::wire::runtime_resource(&shown).expect("a resource");
+    match live.runtime().read(&at, "title").unwrap() {
+        Value::Text(title) => assert_eq!(title, "walk.mp4", "the window shows the file's clip"),
+        other => panic!("the shown clip's title reads as {other:?}"),
+    }
+    drop(sent);
+}
+
 /// A package whose action opens the file its window was opened with, in the app that opens its
 /// kind.
 const OPENER: &str = "so.tilo.lang.opener";
