@@ -2101,7 +2101,7 @@
   },
   "so.tilo.file-explorer files.entry#send-nearby": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#send_nearby",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_opens_a_terminal_and_a_chosen_file_is_handed_to_a_nearby_device"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_row_offers_the_nearby_device_and_sends_the_entry_there"
   },
   "so.tilo.file-explorer files.entry#history": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer#history",
@@ -2333,11 +2333,11 @@
   },
   "so.tilo.file-explorer files.folder#hand-over": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#send_nearby",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_opens_a_terminal_and_a_chosen_file_is_handed_to_a_nearby_device"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::a_row_offers_the_nearby_device_and_sends_the_entry_there"
   },
   "so.tilo.file-explorer files.folder#open-terminal": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#open_terminal",
-    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_opens_a_terminal_and_a_chosen_file_is_handed_to_a_nearby_device"
+    "test": "crates/lang/tilolang-tilo/tests/files.rs::the_folder_shown_opens_a_terminal_in_it"
   },
   "so.tilo.file-explorer files.folder#keyboard-shortcuts": {
     "to": "so.tilo.file-explorer tl.so.tilo.file-explorer.Files#keyboard_shortcuts",
@@ -2834,5 +2834,65 @@
   "so.tilo.browser browser.page#reload": {
     "to": "so.tilo.browser tl.so.tilo.browser.Page#reload",
     "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser applications.app#open": {
+    "to": "so.tilo.browser applications.app#open",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.browser browser.application#apply": {
+    "to": "tilo.invocations workspace.invocations#resolve",
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
+  },
+  "so.tilo.browser browser.application#group": {
+    "to": "tilo.invocations workspace.invocations#resolve",
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
+  },
+  "so.tilo.browser browser.application#field-edit": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Browser#edit-flag",
+    "test": "crates/lang/tilolang-tilo/tests/surface.rs::the_surface_names_kinds_verbs_and_fields"
+  },
+  "so.tilo.browser browser.application#render": {
+    "to": "so.tilo.session desktop.window#look",
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
+  },
+  "so.tilo.browser tilo.host.zoom#zoom-in": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#zoom",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser tilo.host.zoom#zoom-out": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#zoom",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.browser tilo.host.zoom#zoom-reset": {
+    "to": "so.tilo.browser tl.so.tilo.browser.Page#reset_zoom",
+    "test": "crates/lang/tilolang-tilo/tests/browser.rs::e2e_browser_more"
+  },
+  "so.tilo.code-editor applications.app#open": {
+    "to": "so.tilo.code-editor applications.app#open",
+    "test": "crates/desktop/session/tests/shell.rs::a_press_on_a_launcher_row_brings_its_window_front"
+  },
+  "so.tilo.code-editor code_editor.project#apply": {
+    "to": "tilo.invocations workspace.invocations#resolve",
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
+  },
+  "so.tilo.code-editor code_editor.project#group": {
+    "to": "tilo.invocations workspace.invocations#resolve",
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
+  },
+  "so.tilo.code-editor code_editor.project#field-edit": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor.Project#edit-flag",
+    "test": "crates/lang/tilolang-tilo/tests/surface.rs::the_surface_names_kinds_verbs_and_fields"
+  },
+  "so.tilo.code-editor code_editor.project#open-link": {
+    "to": "so.tilo.code-editor tl.so.tilo.code-editor#open-link",
+    "test": "crates/lang/tilolang-process/tests/process.rs::a_window_opened_with_a_tube_link_shows_the_video_it_names"
+  },
+  "so.tilo.code-editor code_editor.project#render": {
+    "to": "so.tilo.session desktop.window#look",
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
+  },
+  "so.tilo.code-editor tilo.control#invoke": {
+    "to": "tilo.invocations workspace.invocations#resolve",
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   }
 }
