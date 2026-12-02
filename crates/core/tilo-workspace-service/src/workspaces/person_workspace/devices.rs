@@ -1048,6 +1048,7 @@ impl Devices {
     /// Write the revocations each entry holds into `value`, the record as its read answers it in
     /// JSON (each entry under its key, its fields beside its place or under `v`): what a read of
     /// the record outside this crate shows holds what this host saw revoked ([`Self::seen`]).
+    #[cfg(feature = "agents")]
     pub(crate) fn held_into(&self, value: &mut serde_json::Value) {
         let Some(entries) = value
             .get_mut("devices")
