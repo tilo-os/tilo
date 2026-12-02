@@ -248,12 +248,17 @@ impl Drawn {
         let page = self.ceremony.page();
         if page.epoch != self.epoch {
             self.open();
+            self.part.prepare_frame();
             return;
         }
         let reading = page.reading(true).to_string();
         if reading != self.reading {
             self.part.publish(&reading);
             self.reading = reading;
+            // The view draws the page it runs over before the pass that moved it ends: a control
+            // listing answered in that pass reads the page the loop is about to present, never
+            // the one it replaced.
+            self.part.prepare_frame();
         }
     }
 

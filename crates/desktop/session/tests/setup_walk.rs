@@ -349,6 +349,27 @@ fn leaving_the_backup_for_later_says_what_it_means_and_takes_one_press() {
     );
 }
 
+/// A press that moves setup to another page offers that page to a listing at once: the listing
+/// serves what the press asked and reads the page the press moved to, never the one it left, so a
+/// control a listing names is one the person can still press.
+#[test]
+fn the_page_a_press_moves_setup_to_is_offered_at_once() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (ceremony, _home) = ceremony();
+    let mut session = session_with(ceremony);
+    to_backup(&mut session);
+    let (x, y, width, height) = rect_of(&mut session, LATER);
+    click(&mut session, (x + width / 2.0, y + height / 2.0));
+    assert!(
+        offers(&session, FINISH),
+        "the hand-off the press moved to is offered by the listing that took the press"
+    );
+    assert!(
+        !offers(&session, LATER),
+        "the backup the person left is no longer offered"
+    );
+}
+
 /// Escape goes back where the step can still go back (the ways to bring an existing identity, and
 /// the page saying nobody can recover it), and does nothing where there is no way back.
 #[test]
