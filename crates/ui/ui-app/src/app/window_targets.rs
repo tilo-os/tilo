@@ -488,6 +488,19 @@ impl App {
         self.press_window_target("", "", Some(identity), action, None)
     }
 
+    /// [`Self::press_window_control`], as the press `press` of the person's when it names one:
+    /// the call the control makes is theirs, and the input typed straight after the press waits
+    /// for what it opened.
+    #[cfg(feature = "native")]
+    pub fn press_window_control_pressed(
+        &mut self,
+        identity: &str,
+        action: TargetAction,
+        press: Option<u32>,
+    ) -> bool {
+        self.press_window_target("", "", Some(identity), action, press)
+    }
+
     /// Tell the shell what the window's content offers by name, when the tree
     /// it is read from changed: a pass that changed nothing sends nothing and
     /// walks nothing.

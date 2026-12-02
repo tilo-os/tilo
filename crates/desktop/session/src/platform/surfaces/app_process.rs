@@ -221,14 +221,25 @@ impl AppProcess {
         self.wants = true;
     }
 
-    /// Perform `action` on the app's node `target`. A node the app does not
-    /// handle itself is pressed where it is drawn, as the app's own window
-    /// does for its assistive technology.
-    fn act(&mut self, target: ui::accesskit::NodeId, action: &tilo_ui_base::a11y::Action) {
-        if let Some((x, y)) = self.app.dispatch_a11y_action(target, action) {
-            self.input(tilo_ui_base::synthetic_input::cursor_moved(x, y));
-            self.input(tilo_ui_base::synthetic_input::mouse_press());
-            self.input(tilo_ui_base::synthetic_input::mouse_release());
+    /// Perform `action` on the app's node `target`, as the press `press` of the person's when it
+    /// names one. A node the app does not handle itself is pressed where it is drawn, as the
+    /// app's own window does for its assistive technology.
+    fn act(
+        &mut self,
+        target: ui::accesskit::NodeId,
+        action: &tilo_ui_base::a11y::Action,
+        press: Option<u32>,
+    ) {
+        match self.app.dispatch_a11y_action_pressed(target, action, press) {
+            Ok(Some((x, y))) => {
+                self.input(tilo_ui_base::synthetic_input::cursor_moved(x, y));
+                self.input(tilo_ui_base::synthetic_input::mouse_press());
+                self.input(tilo_ui_base::synthetic_input::mouse_release());
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "a press on a surface app's control reached nothing");
+            }
         }
         self.wants = true;
     }
@@ -289,7 +300,7 @@ impl Published for AppProcess {
         target: ui::accesskit::NodeId,
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
-        self.act(target, action);
+        self.act(target, action, None);
         true
     }
 
@@ -369,7 +380,13 @@ impl Published for AppProcess {
             })
             .map(|(node, _)| node)
             .ok_or_else(|| format!("no control named {name} stands there"))?;
-        self.act(node, &tilo_ui_base::a11y::Action::Activate);
+        // A press by the person's place is the press the session handles for them, when it
+        // handles one: the input typed straight after it follows what it opened.
+        self.act(
+            node,
+            &tilo_ui_base::a11y::Action::Activate,
+            tilo_session_core::surface::handled_press(),
+        );
         Ok(())
     }
 
@@ -390,11 +407,16 @@ impl Published for AppProcess {
         &mut self,
         identity: &str,
         action: ui::window_targets::TargetAction,
-        _by: tilo_session_core::surfaces::PressBy,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         // The same route [`Self::press_action`] takes: the app finds the control by what it does
-        // and acts on it, as assistive technology does.
-        if self.app.press_window_control(identity, action) {
+        // and acts on it, as assistive technology does, under the press the person handled when
+        // the press is theirs.
+        if self.app.press_window_control_pressed(
+            identity,
+            action,
+            crate::surfaces::persons_press(by),
+        ) {
             self.wants = true;
             return Ok(());
         }
@@ -407,7 +429,7 @@ impl Published for AppProcess {
         &mut self,
         name: &str,
         action: ui::window_targets::TargetAction,
-        _by: tilo_session_core::surfaces::PressBy,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let verb = match action {
             ui::window_targets::TargetAction::Activate => tilo_ui_base::a11y::Action::Activate,
@@ -427,7 +449,7 @@ impl Published for AppProcess {
             })
             .map(|(node, _)| node)
             .ok_or_else(|| format!("no control named {name} answers {action:?}"))?;
-        self.act(node, &verb);
+        self.act(node, &verb, crate::surfaces::persons_press(by));
         Ok(())
     }
 }

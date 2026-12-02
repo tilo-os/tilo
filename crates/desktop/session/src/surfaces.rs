@@ -36,6 +36,7 @@ use tilo_actions::remote::{
     RemoteActionMessage, RemoteActionTarget,
 };
 use tilo_compositor::Compositor;
+use tilo_session_core::surface::handled_press;
 use tilo_session_core::surfaces::{Look, Published};
 use tilo_ui_base::host_operation::ResourceOperationStart;
 use tilo_ui_base::{
@@ -532,8 +533,15 @@ impl SurfaceWindow {
         self.outgoing = None;
     }
 
-    /// Ask the app to act on `target` as `action` says, as the shell asks a window.
-    fn send_press(&self, target: &WindowTarget, action: TargetAction) -> Result<(), String> {
+    /// Ask the app to act on `target` as `action` says, as the shell asks a window, with the
+    /// press the person handled when it is theirs: what the input typed straight after it waits
+    /// for, and what a call the control makes names.
+    fn send_press(
+        &self,
+        target: &WindowTarget,
+        action: TargetAction,
+        press: Option<u32>,
+    ) -> Result<(), String> {
         let outgoing = self
             .outgoing
             .as_ref()
@@ -547,10 +555,19 @@ impl SurfaceWindow {
                 // A surface app's input reaches it on this same connection, so what came
                 // before the press is already in order.
                 after_input: None,
-                press: None,
+                press,
             }))
             .map_err(|_| format!("{} is not running", self.name))
     }
+}
+
+/// The serial of the person's press the session's own surfaces act on, when `by` says the press is
+/// theirs ([`tilo_session_core::surface::handling_press`]): the call the surface app's control
+/// makes is theirs, and the input typed straight after the press follows what it opened.
+pub(crate) fn persons_press(by: tilo_session_core::surfaces::PressBy) -> Option<u32> {
+    (by == tilo_session_core::surfaces::PressBy::Person)
+        .then(tilo_session_core::surface::handled_press)
+        .flatten()
 }
 
 impl Published for SurfaceWindow {
@@ -625,28 +642,30 @@ impl Published for SurfaceWindow {
             })
             .cloned()
             .ok_or_else(|| format!("no control named {name} stands there"))?;
-        self.send_press(&target, TargetAction::Activate)
+        // A press by the person's place is the press the session handles for them, when it
+        // handles one: a program's press inside no such handling names none.
+        self.send_press(&target, TargetAction::Activate, handled_press())
     }
 
     fn press_action(
         &mut self,
         name: &str,
         action: TargetAction,
-        _by: tilo_session_core::surfaces::PressBy,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let target = self
             .targets
             .iter()
             .find(|target| target.name == name && target.actions.contains(&action))
             .ok_or_else(|| format!("{} shows no control named {name}", self.name))?;
-        self.send_press(target, action)
+        self.send_press(target, action, persons_press(by))
     }
 
     fn press_identity(
         &mut self,
         identity: &str,
         action: TargetAction,
-        _by: tilo_session_core::surfaces::PressBy,
+        by: tilo_session_core::surfaces::PressBy,
     ) -> Result<(), String> {
         let target = self
             .targets
@@ -655,7 +674,7 @@ impl Published for SurfaceWindow {
                 target.identity.as_deref() == Some(identity) && target.actions.contains(&action)
             })
             .ok_or_else(|| format!("{} shows no control doing {identity}", self.name))?;
-        self.send_press(target, action)
+        self.send_press(target, action, persons_press(by))
     }
 
     /// The surface app and the layer its window stands on.
@@ -1540,6 +1559,67 @@ fn reap(child: Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A press on the control a surface app shows by name carries the press the session handles
+    /// for the person when the press is theirs: the call the control makes is theirs, and the
+    /// input typed straight after the press follows what it opened. A program's press names none.
+    #[test]
+    fn a_persons_press_on_a_surface_app_carries_the_press_the_session_handles() {
+        fn window() -> (SurfaceWindow, mpsc::Receiver<Told>) {
+            let (outgoing, told) = mpsc::channel();
+            let mut window = SurfaceWindow::of(
+                &Surface::new("topbar", "/usr/bin/tilo-bar").namespace("tilo-bar"),
+            );
+            window.outgoing = Some(outgoing);
+            window.targets = vec![WindowTarget {
+                role: "Button".to_owned(),
+                name: "Quick settings".to_owned(),
+                identity: None,
+                rect: [0.0, 0.0, 24.0, 24.0],
+                actions: vec![TargetAction::Activate],
+                level: None,
+                selected: false,
+            }];
+            (window, told)
+        }
+        fn press(told: &mpsc::Receiver<Told>) -> Option<u32> {
+            match told.try_recv() {
+                Ok(Told::Window(FloatingSurfaceHostMessage::PressTarget { press, .. })) => press,
+                _ => panic!("the press reaches the app"),
+            }
+        }
+        let (mut person, told) = window();
+        tilo_session_core::surface::handling_press(Some(7), || {
+            person
+                .press_action(
+                    "Quick settings",
+                    TargetAction::Activate,
+                    tilo_session_core::surfaces::PressBy::Person,
+                )
+                .expect("the surface app shows the control");
+        });
+        assert_eq!(
+            press(&told),
+            Some(7),
+            "the person's press carries the serial the session handles for them"
+        );
+
+        let (mut caller, told) = window();
+        tilo_session_core::surface::handling_press(Some(7), || {
+            caller
+                .press_action(
+                    "Quick settings",
+                    TargetAction::Activate,
+                    tilo_session_core::surfaces::PressBy::Caller,
+                )
+                .expect("the surface app shows the control");
+        });
+        assert_eq!(
+            press(&told),
+            None,
+            "a program's press names no press of the person's"
+        );
+    }
 
     /// A call refused for want of the person's yes reaches whoever waits on it with what the
     /// person is shown, and reads back as that refusal.
