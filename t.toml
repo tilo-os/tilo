@@ -3355,6 +3355,10 @@ needs = ["test-assets"]
 env = { CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/web-entry/wasm/**"]
+# Built of main's newest head before anyone asks (`warm`): `os/containers/tilo-sh/stack.sh`
+# fetches this bundle's check in a fresh checkout, and with no kept build it compiled the module
+# for 28 minutes there before the rest of the stack started.
+on = ["warm"]
 default = false
 
 [[check]]
@@ -8529,6 +8533,8 @@ fix = "python3 tools/ci/workspace_unify.py --write"
 
 # The launcher `cargo headless` and `cargo desktop` are: built where cargo has its registry, since
 # a cargo in the run checks' VM job has none of its own, and run from there in the nested sandbox.
+# Built of main's newest head before anyone asks (`warm`): every `cargo headless`/`desktop` builds
+# it first, and without a kept build each one compiled it in its own job.
 [[check]]
 name = "tilo-local-binaries"
 cargo = "build --locked -p tilo-local"
@@ -8536,6 +8542,7 @@ run = "cargo build --locked -p tilo-local"
 outputs = ["/target/debug/tilo-local"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
+on = ["warm"]
 default = false
 
 # The probe `e2e/tilolang` installs as an app to try the broker's routes, built where cargo has its

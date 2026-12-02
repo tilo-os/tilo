@@ -250,7 +250,8 @@ piece_dir() { printf '%s%s\n' "$pieces_from" "$1"; }
 build_piece() {
     local name=$1
     if [[ -n $from_t ]]; then
-        from_check "session-$name" "session-pieces/$name" >/dev/null
+        from_kept "session-$name" "session-pieces/$name" >/dev/null \
+            || from_check "session-$name" "session-pieces/$name" >/dev/null
     else
         local -n args="${name}_build"
         cargo build --locked "${profile_args[@]}" "${args[@]}"
@@ -291,7 +292,8 @@ build_thin() {
     if [[ -n ${TILO_TILOLANG_RUNTIME:-} ]]; then
         thin_dir=$TILO_TILOLANG_RUNTIME
     elif [[ -n $from_t ]]; then
-        thin_dir=$(from_check tilolang-runtime tilolang-runtime) || return 1
+        thin_dir=$(from_kept tilolang-runtime tilolang-runtime) \
+            || thin_dir=$(from_check tilolang-runtime tilolang-runtime) || return 1
     fi
     if [[ -n $thin_dir ]] && carries_apps "$thin_dir"; then
         printf '%s\n' "$thin_dir" > "$target/nested-session.thin"
@@ -314,20 +316,98 @@ build_thin() {
     printf '%s\n' "$target/$thin_profile" > "$target/nested-session.thin"
 }
 
+# --- Main's kept builds ------------------------------------------------------------------------
+# Main warms the session's checks (`t.toml`, `warm`) so a session that starts from a head main
+# built opens in seconds; main moves faster than a warm run builds, so a checkout at its newest
+# head is usually 20-40 commits past the newest head a warm run finished. Building the tree's own
+# state there compiles everything above the crates main changed since (t.tilo.so, 2026-12-02: a
+# fresh `cargo headless` took about an hour, nearly all of it the session's programs). Instead,
+# the pieces come from the newest commit of main each check passed at, as t's board knows it: the
+# same build with nothing to compile. A check with no passed head in the last `COVERAGE` commits,
+# and a checkout without t, builds this tree's own as before.
+COVERAGE=200
+coverage_json=$target/nested-session.main-coverage.json
+coverage_ready=
+# The pieces taken from main's kept builds, as `<check> <commit>`: the session's start says them.
+# Written from the pieces' subshells, so it is a file, not a variable.
+warmed_file=$target/nested-session.warm-sources
+# `t main --coverage`, read once for this build. Called before the pieces start, so they share it.
+warm_heads() {
+    [[ -n $from_t ]] || return 1
+    if [[ -z $coverage_ready ]]; then
+        coverage_ready=1
+        local repo
+        repo=$(basename "$(git remote get-url origin 2>/dev/null)" .git 2>/dev/null) || true
+        [[ -n ${repo:-} ]] || repo=tilo
+        t main --repo "$repo" --coverage=$COVERAGE --json > "$coverage_json" 2>/dev/null || return 1
+    fi
+    [[ -s $coverage_json ]]
+}
+# The newest commit of main `check` has a passing verdict at, from that coverage; nothing where
+# the last `COVERAGE` commits have none for it.
+warm_head() {
+    warm_heads || return 1
+    python3 - "$coverage_json" "$1" <<'PY'
+import json, sys
+try:
+    commits = json.load(open(sys.argv[1])).get("commits", [])
+except Exception:
+    raise SystemExit(1)
+for commit in commits:
+    if commit.get("checks", {}).get(sys.argv[2]) is True:
+        print(commit["sha"])
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+# A run of `check` at `head` whose answer is t's kept one: `t test --rev` asks at that commit and
+# the cache answers, so the run it starts names the artifacts `t outputs --run` reads.
+kept_run() {
+    local head=$1 check=$2 run
+    git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --quiet origin "$head" 2>/dev/null || return 1
+    run=$(t test --rev "$head" "$check" --detach --json 2>/dev/null \
+        | python3 -c 'import json, sys
+try: print(json.load(sys.stdin).get("run", ""))
+except Exception: print("")' 2>/dev/null) || return 1
+    [[ -n $run ]] || return 1
+    printf '%s\n' "$run"
+}
+# `check`'s outputs as main's kept build of it: the newest head it passed at, that run's artifacts.
+# A fetch that does not come in a couple of minutes is a head whose kept answer went (or a check
+# that is really building): this tree's own build is asked instead.
+from_kept() {
+    local check=$1 dir=$2 head run
+    head=$(warm_head "$check") || return 1
+    run=$(kept_run "$head" "$check") || return 1
+    echo "==> $check from main's build of ${head:0:10} ($run)" >&2
+    if fetch_check "$check" "$dir" "$head" "${TILO_NESTED_KEPT_WAIT:-180}" --run "$run"; then
+        printf '%s %s\n' "$check" "$head" >> "$warmed_file"
+        return 0
+    fi
+    echo "==> $check: main's build of ${head:0:10} would not come; this tree's is built instead" >&2
+    return 1
+}
+
 # A check's outputs from t into this checkout: its build's `dir` under target/session-parts.
 #
-# The account's kept copy is keyed by the commit this checkout is at, so a tree at a commit
-# another already fetched takes its copy in seconds, and trees at different commits never fetch
-# from one directory. t is asked into a directory of this build's own, seeded with hard links from
-# the kept copy first, so it brings only the files that differ. Nothing waits on t while holding a
-# lock: the lock is this checkout's own (`$check.lock` under its target, so two checkouts never
-# wait on each other), held only while the files are placed and what t brought is added to the
-# kept copy, with a bound on the wait. The checkout gets hard links to exactly the files t listed
-# for this tree: the kept copy also holds earlier builds' files, and one a dirty tree left under
-# the same commit is a head start only, since t checks every file it reuses by its hash.
-from_check() {
-    local check=$1 dir=$2 key base cache seed listing stage found mine
-    key=$(git rev-parse --verify --quiet HEAD 2>/dev/null) \
+# The account's kept copy is keyed by the commit whose build it is (this checkout's, or the commit
+# of main a kept build was taken from), so a tree at a commit another already fetched takes its
+# copy in seconds, and trees at different commits never fetch from one directory. t is asked into
+# a directory of this build's own, seeded with hard links from the kept copy first, so it brings
+# only the files that differ. Nothing waits on t while holding a lock: the lock is this checkout's
+# own (`$check.lock` under its target, so two checkouts never wait on each other), held only while
+# the files are placed and what t brought is added to the kept copy, with a bound on the wait. The
+# checkout gets hard links to exactly the files t listed for this tree: the kept copy also holds
+# earlier builds' files, and one a dirty tree left under the same commit is a head start only,
+# since t checks every file it reuses by its hash.
+from_check() { fetch_check "$1" "$2" "" ""; }
+# `fetch_check CHECK DIR KEY LIMIT [t outputs options...]`: the outputs of CHECK's build for KEY
+# (this checkout's commit when empty), placed under DIR in target/session-parts. LIMIT bounds the
+# wait for t when set.
+fetch_check() {
+    local check=$1 dir=$2 key=$3 limit=$4 base cache seed listing stage found mine
+    shift 4
+    [[ -n $key ]] || key=$(git rev-parse --verify --quiet HEAD 2>/dev/null) \
         || key=tree-$(printf '%s' "$repo_root" | sha256sum | cut -c1-16)
     base=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/session-parts
     cache=$base/$key/$check
@@ -345,7 +425,9 @@ from_check() {
     [[ -d $seed ]] && { cp -al "$seed"/. "$stage"/ 2>/dev/null || true; }
     # What t says it waits on goes to the person; the files it placed, one a line ("PATH" or
     # "PATH (unchanged)"), are this build's list: plain text, even where T_OUTPUT asks t for JSON.
-    if ! t outputs --human "$check" --to "$stage" > "$listing"; then
+    local bound=()
+    [[ -n $limit ]] && command -v timeout >/dev/null && bound=(timeout "$limit")
+    if ! "${bound[@]}" t outputs --human "$@" "$check" --to "$stage" > "$listing"; then
         rm -rf "$stage"
         rm -f "$listing"
         echo "t gave no $check; see \`t log $check\`" >&2
@@ -415,7 +497,8 @@ seal_env_runtime() {
     if [[ -n ${TILO_ENV_RUNTIME:-} ]]; then
         env_runtime_dir=$TILO_ENV_RUNTIME
     elif [[ -n $from_t ]]; then
-        env_runtime_dir=$(from_check "env-runtime-dev-$arch" "dev/$arch") || return 1
+        env_runtime_dir=$(from_kept "env-runtime-dev-$arch" "dev/$arch") \
+            || env_runtime_dir=$(from_check "env-runtime-dev-$arch" "dev/$arch") || return 1
     elif [[ -n ${TILO_ENV_RUNTIME_TREES:-} ]]; then
         local trees
         trees=$(realpath -m "$TILO_ENV_RUNTIME_TREES")
@@ -449,7 +532,8 @@ build_chromium_engine() {
     if [[ -n ${TILO_CHROMIUM_ENGINE:-} ]]; then
         chromium_dir=$TILO_CHROMIUM_ENGINE/chromium
     elif [[ -n $from_t ]]; then
-        chromium_dir=$(from_check chromium-engine chromium-engine/chromium) || return 1
+        chromium_dir=$(from_kept chromium-engine chromium-engine/chromium) \
+            || chromium_dir=$(from_check chromium-engine chromium-engine/chromium) || return 1
     else
         local key began=$SECONDS
         key=$( { cat scripts/browser/cef-lock.json scripts/browser/build-host.py
@@ -478,7 +562,8 @@ prepare_fonts() {
     if [[ -n ${TILO_NESTED_FONTS:-} ]]; then
         fonts_dir=$TILO_NESTED_FONTS
     elif [[ -n $from_t ]]; then
-        fonts_dir=$(from_check nested-session-fonts nested-session-fonts) || return 1
+        fonts_dir=$(from_kept nested-session-fonts nested-session-fonts) \
+            || fonts_dir=$(from_check nested-session-fonts nested-session-fonts) || return 1
     else
         fonts_dir=$target/nested-session-fonts
         python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$fonts_dir" --scope fixtures || return 1
@@ -522,30 +607,22 @@ if [[ -n $program ]]; then
     else
         # The program alone: its piece's packages and features, so every unit is the
         # one the piece's build made, and only this binary is linked again, not its piece's others.
-        # The program's own package is compiled unoptimised, as a `dev` build compiles it: a crate
-        # the size of the session's takes a minute to optimise again after a one-line edit and a
-        # half of that unoptimised. Its units sit beside the optimised ones, so neither build
-        # undoes the other, and the next whole build (`cargo headless`) runs it optimised again.
-        # Debug info is left off (debug=0) instead of generating ~450 MB of line tables
-        # only to strip them: its symbol table stays, so a panic's backtrace still names its functions.
+        # The profile is the piece's own: a `--config` that reshaped it (an unoptimised copy of the
+        # program's package, say) keys the whole graph apart from the one main's checks keep, and a
+        # one-line edit then recompiled every crate above it (t.tilo.so, 2026-12-02: a session swap
+        # took 22 minutes at 1.4 cores where its piece's build was kept warm).
         declare -n args="${found}_build"
-        one=() skip=0 package= own=
+        one=() skip=0
         for arg in "${args[@]}"; do
             if ((skip)); then
                 skip=0
-                [[ $arg == "${built#"$host_dir"/}" ]] && { one+=(--bin "$arg"); own=$package; }
+                [[ $arg == "${built#"$host_dir"/}" ]] && one+=(--bin "$arg")
                 continue
             fi
             if [[ $arg == --bin ]]; then skip=1; continue; fi
-            ((${#one[@]})) && [[ ${one[-1]} == -p ]] && package=$arg
             one+=("$arg")
         done
         unset -n args
-        if [[ -n $own && $profile != dev ]]; then
-            one+=(--config "profile.$profile.package.$own.opt-level=0"
-                  --config "profile.$profile.package.$own.debug=0"
-                  --config "profile.$profile.package.$own.strip=\"debuginfo\"")
-        fi
         if [[ -n $from_t ]]; then
             # On t the job runs in place in this session's own build there, which holds the
             # piece's units from its first such job on: only the program's package compiles
@@ -564,7 +641,19 @@ if [[ -n $program ]]; then
         cp -p "$built" "$place.swapping"
         mv -f "$place.swapping" "$place"
     done
-    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
+    if [[ -s $out/.tilo-build-provenance.main ]]; then
+        # The rest of the build is main's kept builds: this program joins their record, which
+        # would otherwise be replaced by a digest claiming the whole session this tree's.
+        grep -v "^$program " "$out/.tilo-build-provenance.main" > "$out/.tilo-build-provenance.main.swap" \
+            && printf '%s this tree %s
+' "$program" \
+                 "$(git rev-parse --verify --quiet HEAD 2>/dev/null || printf 'unknown')" \
+                 >> "$out/.tilo-build-provenance.main.swap" \
+            && mv -f "$out/.tilo-build-provenance.main.swap" "$out/.tilo-build-provenance.main" \
+            && cp -p "$out/.tilo-build-provenance.main" "$out/thin-app/.tilo-build-provenance.main"
+    else
+        "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
+    fi
     echo "==> $program is in place in $out" >&2
     exit 0
 fi
@@ -584,7 +673,10 @@ if [[ -z $from_t ]]; then
     if (( jobs > 2 )); then head -c $((jobs - 2)) /dev/zero | tr '\0' + >&9; fi
     export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$jobserver"
 fi
-rm -f "$target"/nested-session.{thin,env-runtime,chromium,fonts}
+rm -f "$target"/nested-session.{thin,env-runtime,chromium,fonts} "$warmed_file"
+# Which of main's heads each check passed at, read once here so the pieces share it: a checkout
+# with t asks its kept builds first, and builds this tree's own only where main has none.
+warm_heads || true
 # The env-runtime sealed here needs the host build's packer, so without t it follows that build.
 started=()
 if [[ -n ${TILO_ENV_RUNTIME:-} || -n $from_t ]]; then
@@ -677,5 +769,16 @@ printf 'staged the nested session in %s (%s s)\n' "$out" "$((SECONDS - began))"
 # it, and the record's digest is a hash of every file of the tree, which would make each of them
 # one of the build's inputs. Whoever takes the build from t records it then.
 if [[ -z $in_t_job ]]; then
-    "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
+    if [[ -s $warmed_file ]]; then
+        # Programs from main's kept builds, not this tree's: a record of the tree's digest would
+        # claim a build this tree never made. The session says instead which of main's commits
+        # each piece came from, and `swap NAME` builds one from this tree.
+        LC_ALL=C sort -u "$warmed_file" > "$out/.tilo-build-provenance.main"
+        cp -p "$out/.tilo-build-provenance.main" "$out/thin-app/.tilo-build-provenance.main"
+        rm -f "$out/.tilo-build-provenance" "$out/.tilo-build-provenance.files" \
+              "$out/thin-app/.tilo-build-provenance" "$out/thin-app/.tilo-build-provenance.files"
+    else
+        "$repo_root/dist/dev/build-provenance.sh" write "$out" "$out/thin-app"
+    fi
+    rm -f "$warmed_file"
 fi

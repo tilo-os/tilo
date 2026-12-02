@@ -342,8 +342,19 @@ fi
 # A check on t is handed its build by a need (TILO_NESTED_SESSION_ON_T, which its t.toml sets),
 # whose key says which tree made it, so the build records none (nested-session-build.sh) and
 # the tree is not hashed again here.
+#
+# A build of main's kept builds (`.tilo-build-provenance.main`) is not this tree's and says so:
+# nested-session-build.sh took the pieces from the commits of main each check passed at, so the
+# session starts in seconds instead of compiling main's newest head alone. It is said plainly,
+# and `swap NAME` builds one from this tree; the check for this tree's code applies to the rest.
 if [[ -z ${TILO_NESTED_SESSION_ON_T:-} ]]; then
-    "$repo_root/dist/dev/build-provenance.sh" verify "$build_out" "$thin"
+    if [[ -s $build_out/.tilo-build-provenance.main ]]; then
+        say "the session's programs are kept builds, not all of this tree's:"
+        sed 's/^/      /' "$build_out/.tilo-build-provenance.main" >&2
+        say "  swap NAME builds one from this tree"
+    else
+        "$repo_root/dist/dev/build-provenance.sh" verify "$build_out" "$thin"
+    fi
 fi
 for name in tilo-session tilo-runtime tilo-launcher app tilo-app-package tilo-runtime-bundle \
             tilo-model-gateway tilo-ush tilo-control fs; do

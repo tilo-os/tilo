@@ -177,16 +177,11 @@ case $command in
                 fi
             done
             if [[ -z $bin ]]; then
-                case ${1:-} in
-                    check | fmt | describe | catalogue | doc)
-                        cargo build --locked --quiet --profile lounge-local -p tilolang-cli --no-default-features --bin tilolang >&2 \
-                            || exit 1
-                        ;;
-                    *)
-                        cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
-                            || exit 1
-                        ;;
-                esac
+                # Built as the `session-cli` piece builds it, the check main warms: a feature set
+                # of its own (`--no-default-features` here before) is a build no check keeps, so t
+                # compiled the whole graph again on every call, minutes for a check of a .tl app.
+                cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
+                    || exit 1
                 bin=target/lounge-local/tilolang
             fi
             mark=$(mktemp -p target); "$bin" "$@" >&2; status=$?
