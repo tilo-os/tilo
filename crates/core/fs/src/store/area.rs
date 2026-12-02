@@ -1648,19 +1648,69 @@ impl FileArea {
     }
 
     pub fn read_at(&self, key: &AreaKey, offset: u64, len: u64) -> io::Result<Vec<u8>> {
-        let range = offset..offset.saturating_add(len);
-        if !self.missing(key, &range).is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "range is not resident",
-            ));
-        }
-        self.touch(key);
-        let size = self.entry(key).map_or(0, |e| e.size);
-        let len = len.min(size.saturating_sub(offset));
+        self.read_resident(key, offset..offset.saturating_add(len), |_| true)
+    }
+
+    /// Bytes `range` of a version of `size` bytes kept as the content entry `key`, its content
+    /// id, when every one of them is here: one read of its file or its pack, wherever the
+    /// version's chunks are. `None` when no such entry holds them, as for a version kept as loose
+    /// chunks.
+    pub fn read_version(&self, key: &AreaKey, size: u64, range: Range<u64>) -> Option<Vec<u8>> {
+        self.read_resident(key, range, |entry| {
+            entry.kind == Kind::Content && entry.size == size
+        })
+        .ok()
+    }
+
+    /// Bytes `range` of `key`, clipped to its size, when `accept` takes its entry and every byte
+    /// is resident. The area's lock is taken once, for the residency, the use and where the
+    /// bytes are; they are read with it let go.
+    fn read_resident(
+        &self,
+        key: &AreaKey,
+        range: Range<u64>,
+        accept: impl FnOnce(&Entry) -> bool,
+    ) -> io::Result<Vec<u8>> {
+        let not_resident = || io::Error::new(io::ErrorKind::NotFound, "range is not resident");
+        let (backing, range) = {
+            let mut guard = self.lock();
+            let now = guard.tick();
+            let State {
+                entries,
+                packs,
+                handles,
+                ..
+            } = &mut *guard;
+            let entry = entries
+                .get_mut(key)
+                .filter(|entry| accept(entry))
+                .ok_or_else(not_resident)?;
+            let end = range.end.min(entry.size);
+            let range = range.start.min(end)..end;
+            if !entry.resident.missing(&range).is_empty() {
+                return Err(not_resident());
+            }
+            entry.last_use = now;
+            let backing = match entry.packed {
+                Some(at) => Some((
+                    packs
+                        .get(&at.pack)
+                        .map(|pack| Arc::clone(&pack.file))
+                        .ok_or_else(|| io::Error::other("a packed entry's pack is gone"))?,
+                    at.base,
+                )),
+                None => handles.get(key).map(|file| (Arc::clone(file), 0)),
+            };
+            drop(guard);
+            (backing, range)
+        };
+        let (file, base) = match backing {
+            Some(backing) => backing,
+            None => (self.file(key)?, 0),
+        };
+        let len = range.end.saturating_sub(range.start);
         let mut out = vec![0_u8; usize::try_from(len).map_err(io::Error::other)?];
-        let (file, base) = self.backing(key)?;
-        file.read_exact_at(&mut out, base.saturating_add(offset))?;
+        file.read_exact_at(&mut out, base.saturating_add(range.start))?;
         self.read_bytes.fetch_add(len, Ordering::Relaxed);
         Ok(out)
     }
@@ -2813,6 +2863,17 @@ mod tests {
     fn reads_back(area: &FileArea, versions: &[(AreaKey, Vec<u8>)]) {
         for (key, bytes) in versions {
             assert_eq!(&area.read_at(key, 0, bytes.len() as u64).unwrap(), bytes);
+            let len = bytes.len() as u64;
+            assert_eq!(
+                area.read_version(key, len, 1..len).as_deref(),
+                bytes.get(1..),
+                "a range of the version reads from where its bytes are"
+            );
+            assert_eq!(
+                area.read_version(key, len.saturating_add(1), 0..len),
+                None,
+                "an entry of another size is not the version"
+            );
             let chunk = blake3::hash(bytes);
             let at = area.find_chunk(chunk.as_bytes()).unwrap();
             assert_eq!(at.key, *key);

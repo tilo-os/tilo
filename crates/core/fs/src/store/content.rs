@@ -372,15 +372,28 @@ impl ContentStore {
         }
         let end = range.end.min(manifest.total_len());
         let start = range.start.min(end);
+        let key = *content.as_bytes();
         if content::is_file_backed(manifest) {
             let files = Arc::clone(&self.files);
-            let key = *content.as_bytes();
             return tokio::task::spawn_blocking(move || {
                 files.read_at(&key, start, end.saturating_sub(start)).ok()
             })
             .await
             .ok()
             .flatten();
+        }
+        // A version this device wrote is an entry of its own, in a file or a pack: read in one
+        // go, rather than chunk by chunk through the chunk index.
+        if self.files.entry(&key).is_some() {
+            let (files, size) = (Arc::clone(&self.files), manifest.total_len());
+            if let Some(read) =
+                tokio::task::spawn_blocking(move || files.read_version(&key, size, start..end))
+                    .await
+                    .ok()
+                    .flatten()
+            {
+                return Some(read);
+            }
         }
         let mut out = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
         for (_, chunk_start, chunk) in manifest.overlapping(start..end) {
@@ -404,12 +417,20 @@ impl ContentStore {
         }
         let end = range.end.min(manifest.total_len());
         let start = range.start.min(end);
+        let key = *content.as_bytes();
         if content::is_file_backed(manifest) {
-            let key = *content.as_bytes();
             return self
                 .files
                 .read_at(&key, start, end.saturating_sub(start))
                 .ok();
+        }
+        // A version this device wrote is an entry of its own, in a file or a pack: read in one
+        // go, rather than chunk by chunk through the chunk index.
+        if let Some(read) = self
+            .files
+            .read_version(&key, manifest.total_len(), start..end)
+        {
+            return Some(read);
         }
         let mut out = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
         for (_, chunk_start, chunk) in manifest.overlapping(start..end) {

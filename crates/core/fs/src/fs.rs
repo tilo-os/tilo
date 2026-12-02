@@ -1718,6 +1718,9 @@ impl QuickFS {
             .entry(hash.as_bytes())
             .is_some_and(|entry| entry.complete())
         {
+            // A version packed with others has no file of its own, and the kernel passes a
+            // handle through to a whole file, never to a range of one: its reads are answered
+            // here, in one read of its pack ([`crate::store::FileArea::read_version`]).
             return std::fs::File::open(files.path_of(hash.as_bytes())).ok();
         }
         let path = passthrough.dir.join(hash.to_hex());
