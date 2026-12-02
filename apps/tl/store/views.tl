@@ -308,12 +308,12 @@ view app_row(a: App) {
         } else if a.summary != "" { a.summary } else { device_words(a) },
         meta: if why != "" {
             why
-        } else if a.failed != "" {
+        } else if change_failure(a) != "" {
             "Could not finish"
-        } else if a.job != "" { "Working…" } else { origin_short(a) },
-        meta_tone: if why != "" or a.failed != "" {
+        } else if change_runs(a) { "Working…" } else { origin_short(a) },
+        meta_tone: if why != "" or change_failure(a) != "" {
             .warning
-        } else if a.job != "" { .info } else { .neutral },
+        } else if change_runs(a) { .info } else { .neutral },
         icon: if a.origin == "tilo" {
             .package
         } else if a.origin == "flathub" {
@@ -378,7 +378,7 @@ view app_page(a: App) {
                         on press: remove(a)
                     }
                 }
-                if a.job != "" {
+                if change_runs(a) {
                     ui.Button("Stop", icon: .square) {
                         on press: cancel_change(a)
                     }
@@ -399,13 +399,13 @@ view app_page(a: App) {
             if why != "" {
                 ui.Banner("Cannot change this app", message: why, kind: .warning)
             }
-            if a.failed != "" {
-                ui.Banner("Could not finish", message: a.failed, kind: .error)
+            if change_failure(a) != "" {
+                ui.Banner("Could not finish", message: change_failure(a), kind: .error)
             }
             if a.notice != "" {
                 ui.Text(a.notice, role: .caption, secondary: true)
             }
-            if a.job != "" {
+            if change_runs(a) {
                 ui.ProgressBar(label: if a.progress != "" { a.progress } else { "Working…" })
             }
             if s.reviewed_app == a.identity {
@@ -422,7 +422,7 @@ view app_page(a: App) {
                         kind: .success,
                     )
                 }
-                if a.job == "" {
+                if not change_runs(a) {
                     ui.Button("Install reviewed package", icon: .download, role: .primary) {
                         on press: install_reviewed(s)
                     }

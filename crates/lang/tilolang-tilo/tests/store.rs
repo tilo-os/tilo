@@ -203,6 +203,8 @@ action open_app(app_name: Text) {
         unstoppable: Rc<RefCell<bool>>,
         /// Whether a handed package is from a publisher nobody the workspace trusts vouches for.
         unverified: Rc<RefCell<bool>>,
+        /// Whether the device lost its jobs: Tilo restarted while they ran.
+        lost: Rc<RefCell<bool>>,
     }
 
     impl Engine {
@@ -268,6 +270,9 @@ action open_app(app_name: Text) {
         }
 
         fn job(&self, job: &str) -> Result<Option<serde_json::Value>, String> {
+            if *self.lost.borrow() {
+                return Ok(Some(lost_job(job)));
+            }
             let said = || -> Result<String, String> {
                 if job != "job-1" {
                     return Err(format!("no job `{job}`"));
@@ -538,6 +543,15 @@ action open_app(app_name: Text) {
             .filter_map(|node| node.props.get("title").and_then(Value::as_text))
             .map(str::to_owned)
             .collect()
+    }
+
+    /// A job the device holds no record of, which its process did not start: lost when Tilo
+    /// restarted while it ran, as the app's process reads it.
+    fn lost_job(job: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": job, "state": "failed",
+            "detail": { "why": "Tilo restarted before it finished" },
+        })
     }
 
     /// The engine's word when a job ends: what it came to, in the line the app keeps.
@@ -1423,6 +1437,69 @@ action open_app(app_name: Text) {
                 banner.props.get("message").and_then(Value::as_text),
                 Some("The download stopped.")
             );
+        }
+
+        phase a_change_tilo_restarted_during_says_so_and_runs_again;
+        {
+            let m = Market::new();
+            m.read();
+            let notes = m.app("so.tilo.notes");
+            m.call("get", vec![Value::resource(&notes)]);
+            assert_eq!(m.text(&notes, "job"), "job-1");
+            // Until the device's record of the job is read, the change runs: nothing says it ended.
+            let page = m.page(&notes);
+            assert_eq!(
+                of_kind(page.tree(), "ui.ProgressBar").len(),
+                1,
+                "the wait stands while the job is read: {}",
+                dump(page.tree())
+            );
+            assert!(of_kind(page.tree(), "ui.Banner").iter().all(|b| {
+                b.props.get("title").and_then(Value::as_text) != Some("Could not finish")
+            }));
+
+            // Tilo restarts while it runs: the device holds no record of the job any more, so its
+            // end never reaches the Store, and the job reads failed, saying why.
+            *m.engine.lost.borrow_mut() = true;
+            m.rt.set_job("job-1", &lost_job("job-1"));
+            let page = m.page(&notes);
+            let banner = of_kind(page.tree(), "ui.Banner")
+                .into_iter()
+                .find(|b| {
+                    b.props.get("title").and_then(Value::as_text) == Some("Could not finish")
+                })
+                .unwrap_or_else(|| panic!("the page says the change was lost: {}", dump(page.tree())));
+            assert_eq!(
+                banner.props.get("message").and_then(Value::as_text),
+                Some("Tilo restarted before it finished")
+            );
+            assert!(
+                of_kind(page.tree(), "ui.ProgressBar").is_empty(),
+                "no wait for an end that never comes: {}",
+                dump(page.tree())
+            );
+            let window = m.window();
+            let row = of_kind(window.tree(), "ui.ListRow")
+                .into_iter()
+                .find(|r| r.props.get("title").and_then(Value::as_text) == Some("Notes"))
+                .unwrap_or_else(|| panic!("Notes is listed: {}", dump(window.tree())));
+            assert_eq!(
+                row.props.get("meta").and_then(Value::as_text),
+                Some("Could not finish")
+            );
+
+            // The person asks again: the change starts anew rather than waiting on the lost one.
+            let installs = || {
+                m.engine
+                    .ops()
+                    .iter()
+                    .filter(|op| op.starts_with("start:"))
+                    .count()
+            };
+            let before = installs();
+            m.call("get", vec![Value::resource(&notes)]);
+            assert_eq!(installs(), before + 1, "{:?}", m.engine.ops());
+            assert_eq!(m.text(&notes, "failed"), "");
         }
 
         phase a_workspace_app_no_source_offers_says_why_it_waits;

@@ -616,8 +616,11 @@ A handler is one of the app's actions, handed the job as it is, its other argume
 resources the starting action has now, because it runs later and elsewhere: never a computation
 over the job, which the checker refuses. `engine.job(path)` reads the record as a `host.Job`
 (its state, how much of how much is done, its error, and the op's own detail); a view reads it
-too and is drawn again as the job moves, so a progress bar asks nothing. `engine.cancel(path)`
-stops it, and `done:` runs with the job cancelled.
+too and is drawn again as the job moves, so a progress bar asks nothing. It is `none` only until
+the record is read. A device keeps its jobs in memory, so one that was running when Tilo
+restarted reads `failed`, its error saying so, and its `done:` never runs: an app that waits on
+the handler reads the job to tell. `engine.cancel(path)` stops it, and `done:` runs with the job
+cancelled.
 
 ### A job of the app's own action
 

@@ -850,9 +850,29 @@ fn progress_word(job: AppJob, a: App) -> Text {
     }
 }
 
+/// Why the job of `a`'s change failed before its end reached the Store: the device lost it when
+/// Tilo restarted while it ran, so the end it would have handed `change_done` never comes.
+fn job_failed(a: App) -> Text {
+    if a.job == "" {
+        ""
+    } else if let j = engine.job(a.job) {
+        if j.state == .failed { failure_words(j.error) } else { "" }
+    } else { "" }
+}
+
+/// Whether `a`'s change still runs: it has a job, which has not failed.
+fn change_runs(a: App) -> Bool {
+    a.job != "" and job_failed(a) == ""
+}
+
+/// Why `a`'s change did not finish, when it did not.
+fn change_failure(a: App) -> Text {
+    if a.failed != "" { a.failed } else { job_failed(a) }
+}
+
 /// A job the engine started for `a`, or why it did not start.
 action begin(s: Store, a: App, job: AppJob, ask: Text) {
-    if a.job != "" {
+    if change_runs(a) {
         return
     }
     let said = progress_word(job, a)
@@ -1711,7 +1731,7 @@ action unpin(a: App) (label: "Allow updates", icon: .pin_off) {
 /// Stops the change running for an app, keeping what it did until then. A change this computer
 /// cannot stop keeps running and says so; closing the window does not end it either.
 action cancel_change(a: App) (label: "Stop", icon: .square) {
-    if a.job != "" {
+    if change_runs(a) {
         if engine.cancel(a.job) {
             a.progress = "Cancelling…"
         } else {

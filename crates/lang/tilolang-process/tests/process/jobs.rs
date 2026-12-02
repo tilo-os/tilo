@@ -422,12 +422,19 @@ action paint(p: Page) {
     }
 }
 
+/// The page names `job`, as a record kept from before Tilo restarted does.
+action hold(p: Page, job: Text) {
+    p.job = job
+}
+
 /// How far the job has got, as every window of the page shows it.
 view bar(p: Page) {
     std.page(p) {
         section("Painting") {
             if let j = engine.job(p.job) {
-                if j.state == .done {
+                if j.state == .failed {
+                    ui.Text("failed: {j.error}")
+                } else if j.state == .done {
                     ui.Text("painted {j.done} of {j.total}")
                 } else {
                     ui.Text("painting {j.done} of {j.total}")
@@ -560,6 +567,51 @@ fn a_window_that_did_not_start_a_job_follows_it_from_the_devices_records() {
     // Window A reads it from the same records.
     settle(&mut first, &mut a);
     assert!(shown(&a).contains("painted 4 of 4"), "{}", shown(&a));
+}
+
+/// A job a page names that the device holds no record of, and that this process did not start,
+/// was lost when Tilo restarted while it ran: it reads failed, saying so, rather than as a job
+/// whose record has not been read yet. One this process started that the device has not recorded
+/// yet is still being made, and reads as not read yet.
+#[test]
+fn a_job_the_device_lost_when_tilo_restarted_reads_failed() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let device = device();
+    tilolang_engine::register(PAINTER, Arc::new(Painter));
+    let compiled = compile(PAINTER_SOURCE, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|diagnostics| panic!("the painter compiles: {diagnostics:?}"));
+    let bus = Rc::<Bus>::default();
+    bus.wake_on_answers(wake());
+    let route = RouteSpec::app(PAINTER, uuid::Uuid::new_v4());
+    let mut process = TilolangProcess::new(wake());
+    let (window, _) = opened(
+        &mut process,
+        Bundle::new(&compiled, []),
+        &route,
+        &bus,
+        tilolang_process::hosted::memory_content(),
+        true,
+    );
+    let mut window = window.expect("the window");
+    settle(&mut process, &mut window);
+
+    // A job this process starts reads as not read yet until the device records it.
+    invoke(&process, "paint", vec![]);
+    settle(&mut process, &mut window);
+    let FromProcess::EngineStart(_) = said(&device) else {
+        panic!("the device is asked to paint");
+    };
+    assert!(shown(&window).contains("not started"), "{}", shown(&window));
+
+    // The page names one a Tilo that ran before this one started: the device holds none of it.
+    let before = tilo_actions::remote::device_job_path(&DEVICE, "from-before-the-restart");
+    invoke(&process, "hold", vec![Value::text(&before)]);
+    settle(&mut process, &mut window);
+    assert!(
+        shown(&window).contains("failed: Tilo restarted before it finished"),
+        "{}",
+        shown(&window)
+    );
 }
 
 const CLIPPER: &str = "so.tilo.clipper";

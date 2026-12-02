@@ -243,3 +243,29 @@ async fn a_held_read_of_another_devices_job_is_forwarded_whole() {
         "the wait is forwarded whole, not answered here"
     );
 }
+
+/// Only the device that runs a job may say it holds none of it: a reader whose app finds an
+/// absent job reads it as lost when Tilo restarted, so a job of another device is read there, and
+/// one this device cannot reach is refused, never answered absent here.
+#[tokio::test]
+async fn another_devices_live_job_is_never_absent_here() {
+    let (reads, _other) = reader();
+    let caller = Caller::authenticated(PERSON, DEVICE);
+    let running_there = reads
+        .read(&caller, &device_job_address(&OTHER, "j2"))
+        .await
+        .expect("the device that runs it answers");
+    assert_ne!(running_there, ResourceCopy::Absent);
+    assert_eq!(
+        running_there.readable().expect("a job reads as JSON")["state"],
+        "running",
+        "a job running on another device reads running here"
+    );
+    let unreachable = reads
+        .read(&caller, &device_job_address(&[1; 32], "j3"))
+        .await;
+    assert!(
+        matches!(unreachable, Err(ActionCallError::Refused { .. })),
+        "a device this one cannot reach says nothing of its jobs: {unreachable:?}"
+    );
+}

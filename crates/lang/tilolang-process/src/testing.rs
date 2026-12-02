@@ -589,7 +589,10 @@ impl Bus {
                 "revision": revision.to_string(),
                 "records": [{ "app": key.1, "record": key.2, "value": value }],
             }),
-            None => serde_json::json!({ "revision": "0", "records": [] }),
+            None => serde_json::json!({
+                "revision": "0",
+                "records": [{ "app": key.1, "record": key.2, "absent": true }],
+            }),
         };
         inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
             message: tilo_actions::remote::RemoteActionMessage::ResourceReading {

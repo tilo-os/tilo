@@ -224,6 +224,33 @@ pub fn recorded() -> bool {
     device().is_some_and(|device| held(&device.under).is_some())
 }
 
+/// The jobs this process started on its device, by path: a job one of them names that the device
+/// holds no record of yet is still being made there, never lost.
+fn started() -> MutexGuard<'static, std::collections::BTreeSet<String>> {
+    static STARTED: OnceLock<Mutex<std::collections::BTreeSet<String>>> = OnceLock::new();
+    held(STARTED.get_or_init(|| Mutex::new(std::collections::BTreeSet::new())))
+}
+
+/// The device holds no record of job `path`: when this process did not start it, the device lost
+/// it (Tilo restarted while it ran, and a device keeps its jobs in memory), and it reads failed
+/// from now on, saying so, as a job whose process ended does. A job this process started is
+/// still being made there: `None`, and it is read again.
+pub fn held_none_of(path: &str) -> Option<serde_json::Value> {
+    if started().contains(path) {
+        return None;
+    }
+    let record = serde_json::json!({
+        "id": path,
+        "state": "failed",
+        "detail": { "why": LOST },
+    });
+    read_record(path, &record);
+    Some(record)
+}
+
+/// Why a job the device lost failed, as it reads.
+pub const LOST: &str = "Tilo restarted before it finished";
+
 /// The records of the jobs this process's instances read through the record API, by path, as
 /// last read: what an action reads of a job, whichever window started it.
 fn read_records() -> MutexGuard<'static, BTreeMap<String, serde_json::Value>> {
@@ -340,6 +367,7 @@ fn start_placed(
     };
     let answer = job.job.clone();
     let named = job.job.clone();
+    started().insert(named.clone());
     // Every job is the device's: it is told of each before it runs, so its record begins there.
     match place {
         Place::Shared => {

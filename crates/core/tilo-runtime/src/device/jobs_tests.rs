@@ -162,27 +162,67 @@ async fn a_held_read_wakes_when_the_job_moves() {
 async fn a_caller_who_may_not_read_the_jobs_app_reads_no_job() {
     let jobs = DeviceJobs::new(DEVICE);
     let caller = device();
+    let stranger = Caller::authenticated(STRANGER, [2; 32]);
     jobs.moved(&process(), "render-1", running());
     let address = device_job_address(&DEVICE, "render-1");
     // The device itself reads its own jobs.
     assert!(
-        jobs.read_job(&caller, &address).is_ok(),
+        jobs.read_job(&caller, &address)
+            .is_ok_and(|copy| copy != ResourceCopy::Absent),
         "the device reads its own job"
     );
     // Anybody else is decided by the app the job runs in its workspace, which no stranger may
-    // read: with no workspace admitted here, nobody else may.
-    let refused = jobs
-        .read_job(&Caller::authenticated(STRANGER, [2; 32]), &address)
-        .expect_err("a stranger reads no job");
-    assert!(
-        matches!(refused, ActionCallError::Refused { .. }),
-        "a stranger is refused: {refused:?}"
-    );
-    // A job the device runs none of is absent to the device, not refused.
+    // read: with no workspace admitted here, nobody else may. To them the job is absent, read
+    // exactly as one the device holds no record of, so nothing says it exists.
+    let none = DeviceJobs::new(DEVICE);
     assert_eq!(
-        jobs.read_job(&caller, &device_job_address(&DEVICE, "no-such-job"))
-            .expect("the device reads its own space"),
+        jobs.read_job(&stranger, &address)
+            .expect("a job the stranger may not read reads absent"),
         ResourceCopy::Absent
+    );
+    assert_eq!(
+        reading(&jobs, &stranger, "render-1", None, None).await,
+        reading(&none, &stranger, "render-1", None, None).await,
+        "the same answer, in the same shape, as a job the device holds none of"
+    );
+    // A job the device runs none of is absent, to the device and to anybody else: a view that
+    // follows a job the device lost when Tilo restarted reads that it is gone.
+    for reader in [&caller, &stranger] {
+        assert_eq!(
+            jobs.read_job(reader, &device_job_address(&DEVICE, "no-such-job"))
+                .expect("a job the device holds none of reads absent"),
+            ResourceCopy::Absent
+        );
+    }
+    // One a process handed the device, which it has not recorded yet, is still arriving to the
+    // readers it was handed for: a view in another window never reads a job being made as gone.
+    // To anyone else it is absent, as any job they may not read.
+    let made = (process().workspace, process().app);
+    let making = jobs.making("render-2", (&made.0, &made.1));
+    let being_made = device_job_address(&DEVICE, "render-2");
+    let arriving = jobs
+        .read_job(&caller, &being_made)
+        .expect_err("a job being made has no copy yet");
+    assert!(
+        matches!(arriving, ActionCallError::Unavailable { .. }),
+        "{arriving:?}"
+    );
+    assert_eq!(
+        jobs.read_job(&stranger, &being_made)
+            .expect("a job being made for others reads absent"),
+        ResourceCopy::Absent
+    );
+    assert_eq!(
+        reading(&jobs, &stranger, "render-2", None, None).await,
+        reading(&none, &stranger, "render-2", None, None).await,
+        "a job being made for others reads as one the device holds none of"
+    );
+    jobs.moved(&process(), "render-2", running());
+    drop(making);
+    assert!(
+        jobs.read_job(&caller, &being_made)
+            .is_ok_and(|copy| copy != ResourceCopy::Absent),
+        "once made, it reads as it stands"
     );
 }
 

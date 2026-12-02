@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tilo_actions::remote::{
-    ActionCallError, Caller, DEVICE_JOBS, RESOURCE_READ_REFUSED, RESOURCE_READS_UNAVAILABLE,
-    ReadingAnswer, ReadsAnswer, ResourceAddress, ResourceCopy, ResourceReadRequest, ResourceReads,
-    ResourceWake, device_job_path, device_record_space,
+    ActionCallError, Caller, DEVICE_JOBS, RESOURCE_READS_UNAVAILABLE, ReadingAnswer, ReadsAnswer,
+    ResourceAddress, ResourceCopy, ResourceReadRequest, ResourceReads, ResourceWake,
+    device_job_path, device_record_space,
 };
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
@@ -48,6 +48,10 @@ pub struct DeviceJobs {
     device: [u8; 32],
     /// The jobs as they stand, by id.
     records: Mutex<BTreeMap<String, JobRecord>>,
+    /// The jobs a process handed this device that have no record yet ([`Self::making`]), each
+    /// with the app whose readers will read it: to them it reads as still arriving, never as
+    /// absent.
+    making: Mutex<BTreeMap<String, ResourceAddress>>,
     /// Moves on with every job made or forgotten, waking a reader that followed one not yet made.
     revision: tokio::sync::watch::Sender<u64>,
     /// The workspaces this device holds, bound once the daemon runs: what decides whether a
@@ -68,6 +72,28 @@ struct JobRecord {
     /// the same app never inherits its jobs.
     process: ProcessKey,
     revision: tokio::sync::watch::Sender<u64>,
+}
+
+/// How a job stands to one reader: shown as it stands, still arriving, or absent. A job the
+/// reader may not read is absent to them, exactly as one the device holds no record of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Shown,
+    Arriving,
+    Absent,
+}
+
+/// A job the device is making ([`DeviceJobs::making`]): it reads as arriving until this is dropped.
+pub struct Making<'a> {
+    jobs: &'a DeviceJobs,
+    job: String,
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        self.jobs.making.lock_recover().remove(&self.job);
+        self.jobs.created();
+    }
 }
 
 /// The process a job runs in, as the socket that reported it names us: the app, the workspace
@@ -110,12 +136,6 @@ fn invocation_of(record: &Value) -> Option<&str> {
         .filter(|invocation| !invocation.is_empty())
 }
 
-fn refused() -> ActionCallError {
-    ActionCallError::Refused {
-        reason: RESOURCE_READ_REFUSED.into(),
-    }
-}
-
 fn unavailable() -> ActionCallError {
     ActionCallError::Unavailable {
         reason: RESOURCE_READS_UNAVAILABLE.into(),
@@ -129,6 +149,7 @@ impl DeviceJobs {
         Arc::new(Self {
             device,
             records: Mutex::new(BTreeMap::new()),
+            making: Mutex::new(BTreeMap::new()),
             revision: tokio::sync::watch::Sender::new(0),
             workspaces: OnceLock::new(),
             effects: std::sync::RwLock::new(None),
@@ -447,27 +468,71 @@ impl DeviceJobs {
         }
     }
 
+    /// A process handed this device job `job` of `app` in `workspace`, whose first record the
+    /// device writes once it admitted it: until then, or until the guard is dropped, the job
+    /// reads as still arriving to whoever may read that app there, and absent to anyone else.
+    #[must_use]
+    pub fn making(&self, job: &str, (workspace, app): (&str, &str)) -> Making<'_> {
+        self.making.lock_recover().insert(
+            job.to_owned(),
+            ResourceAddress {
+                workspace: workspace.to_owned(),
+                app: app.to_owned(),
+                record: String::new(),
+            },
+        );
+        Making {
+            jobs: self,
+            job: job.to_owned(),
+        }
+    }
+
+    /// How job `job` stands to `caller`. One the device holds none of, and one `caller` may not
+    /// read, are absent alike: a job's id is a random name, so its absence tells nothing of
+    /// anybody's work, and a view that follows a job this device lost when Tilo restarted reads
+    /// that it is gone rather than being refused for as long as it asks. One being made reads as
+    /// arriving to the readers it was handed for.
+    fn seen_by(&self, caller: &Caller, job: &str) -> Seen {
+        // Asked in this order: a job leaves `making` only once its record is in.
+        let making = self.making.lock_recover().get(job).cloned();
+        if let Some(address) = making {
+            return if self.admits(caller, Some(address)) {
+                Seen::Arriving
+            } else {
+                Seen::Absent
+            };
+        }
+        if !self.records.lock_recover().contains_key(job) {
+            return Seen::Absent;
+        }
+        if self.admits(caller, self.decided_by(job)) {
+            Seen::Shown
+        } else {
+            Seen::Absent
+        }
+    }
+
     /// Whether `address` names one of this device's jobs.
     fn names(&self, address: &ResourceAddress) -> bool {
         address.app == DEVICE_JOBS && address.workspace == device_record_space(&self.device)
     }
 
-    /// Whether `caller` may read job `job`: the device itself, and any caller who may read the
+    /// Whether `caller` may read the job whose app is `address`: the device itself, and any caller who may read the
     /// app the job runs in its workspace, decided as a read of that app's record is.
-    fn admits(&self, caller: &Caller, job: &str) -> Result<(), ActionCallError> {
+    fn admits(&self, caller: &Caller, address: Option<ResourceAddress>) -> bool {
         if caller.is_system() || caller.device_public_key() == Some(&self.device) {
-            return Ok(());
+            return true;
         }
-        let address = self.decided_by(job).ok_or_else(refused)?;
-        let workspaces = self
-            .workspaces
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .ok_or_else(refused)?;
+        let Some(address) = address else {
+            return false;
+        };
+        let Some(workspaces) = self.workspaces.get().and_then(std::sync::Weak::upgrade) else {
+            return false;
+        };
         // Decided now, never waited on: a decision still pending refuses.
         let reads = workspaces.copies().resource_reads();
         futures_util::FutureExt::now_or_never(reads.may_read(caller, &address))
-            .unwrap_or_else(|| Err(refused()))
+            .is_some_and(|decided| decided.is_ok())
     }
 
     /// Note that the set of job ids moved, waking a reader that followed one not yet made.
@@ -492,8 +557,11 @@ impl DeviceJobs {
         if !self.names(address) {
             return Err(unavailable());
         }
-        self.admits(caller, &address.record)?;
-        Ok(self.copy(&address.record))
+        match self.seen_by(caller, &address.record) {
+            Seen::Shown => Ok(self.copy(&address.record)),
+            Seen::Arriving => Err(unavailable()),
+            Seen::Absent => Ok(ResourceCopy::Absent),
+        }
     }
 
     /// Whether `caller` may read job `address` now.
@@ -505,7 +573,9 @@ impl DeviceJobs {
         if !self.names(address) {
             return Err(unavailable());
         }
-        self.admits(caller, &address.record)
+        // Every reader may ask: what it may not read reads absent ([`Self::seen_by`]).
+        let _ = caller;
+        Ok(())
     }
 
     /// The jobs of `workspace` `caller` may read.
@@ -525,7 +595,7 @@ impl DeviceJobs {
         };
         Ok(jobs
             .into_iter()
-            .filter(|job| self.admits(caller, job).is_ok())
+            .filter(|job| self.admits(caller, self.decided_by(job)))
             .map(|job| {
                 tilo_actions::remote::ListedResource::document(ResourceAddress {
                     workspace: workspace.to_owned(),
@@ -546,10 +616,11 @@ impl DeviceJobs {
         if !self.names(address) {
             return Err(unavailable());
         }
-        self.admits(caller, &address.record)?;
+        // A job the caller reads absent wakes them as one not yet made does: on the next job made.
+        let shown = self.seen_by(caller, &address.record) == Seen::Shown;
         let mut seen = {
             let records = self.records.lock_recover();
-            records.get(&address.record).map_or_else(
+            records.get(&address.record).filter(|_| shown).map_or_else(
                 || self.revision.subscribe(),
                 |held| held.revision.subscribe(),
             )

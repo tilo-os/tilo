@@ -122,6 +122,13 @@ impl Processes {
             return;
         };
         let starter = process_key(from, generation);
+        let Some(id) = job_id(&jobs, &job.job) else {
+            tracing::warn!(job = job.job, app = %from.app, "a job is named beneath the device's records");
+            return;
+        };
+        // Its call may take a moment to arrive: until its first record is in, a view reading it
+        // in another window reads it as still arriving, never as gone.
+        let _making = jobs.making(&id, (&job.workspace, &job.app));
         let actor = jobs.actor(&job.invocation, &job.workspace, &job.by);
         // What the job's record says from its first word: whose call started it, for whom, and
         // what its app asked to run as it moves and once it ends.
@@ -145,10 +152,6 @@ impl Processes {
                 }
             }
             record
-        };
-        let Some(id) = job_id(&jobs, &job.job) else {
-            tracing::warn!(job = job.job, app = %from.app, "a job is named beneath the device's records");
-            return;
         };
         let refuse = |why: String, runs_in: &ProcessKey| {
             tracing::warn!(

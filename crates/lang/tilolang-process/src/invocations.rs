@@ -235,10 +235,18 @@ impl Invocations {
             .get("revision")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let record = readings.pointer("/records/0/value").cloned();
-        if let Some(record) = &record {
-            crate::engines::read_record(&path, record);
-        }
+        let record = match readings.pointer("/records/0/value") {
+            Some(record) => {
+                crate::engines::read_record(&path, record);
+                Some(record.clone())
+            }
+            // The device holds none of it: lost when Tilo restarted, unless this process is
+            // still making it.
+            None if readings.pointer("/records/0/absent") == Some(&Value::Bool(true)) => {
+                crate::engines::held_none_of(&path)
+            }
+            None => None,
+        };
         if record.is_some() && record != followed.record {
             followed.record = record;
             followed.told = false;
