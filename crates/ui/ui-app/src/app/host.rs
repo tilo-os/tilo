@@ -670,6 +670,9 @@ fn complete_native_frame_content(app: &mut App, publish_accessibility: impl FnOn
     // is told what it drew, so the one walk of the tree serves both the listing and the shell.
     #[cfg(feature = "native")]
     app.keep_drawn_frame_targets();
+    // A press made before the next frame is aimed at what this one shows.
+    #[cfg(feature = "native")]
+    app.keep_drawn_pointables();
     // What the shell lists and presses of this window is what the frame it just presented shows:
     // the pass that sends between frames runs before the next paint, so a window that told the
     // shell only then was a page behind the one on screen.

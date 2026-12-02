@@ -2898,7 +2898,7 @@ impl AppWindow {
     /// the keyboard is on its way to, or the one it is in) does not wait, and nothing does in a
     /// field the person put the keyboard in themselves since the press.
     fn keeps_for_answer(
-        &mut self,
+        &self,
         event: &ui::winit::event::WindowEvent,
         modifiers: ui::winit::event::Modifiers,
     ) -> bool {

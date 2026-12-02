@@ -416,16 +416,16 @@ fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
             ElementState::Pressed,
         );
         assert!(
-            app.hold_input(key).is_some(),
+            app.hold_input(key, 1.0, false).is_some(),
             "{chrome} takes a key at once"
         );
         assert!(
-            app.hold_input(tilo_ui_base::synthetic_input::mouse_press())
+            app.hold_input(tilo_ui_base::synthetic_input::mouse_press(), 1.0, false)
                 .is_some(),
             "{chrome} takes a press at once"
         );
         assert!(
-            app.hold_input(tilo_ui_base::synthetic_input::mouse_release())
+            app.hold_input(tilo_ui_base::synthetic_input::mouse_release(), 1.0, false)
                 .is_some(),
             "{chrome} takes the release with it"
         );
@@ -616,4 +616,196 @@ fn a_press_on_a_control_never_drawn_lets_what_waits_behind_it_go_on() {
     clock.advance(HeldPress::PATIENCE);
     frame(&mut app);
     assert_eq!(*heard.borrow(), ["a"]);
+}
+
+/// A control that goes when it is pressed, and says it waits for an answer until `answering` is
+/// cleared: what a press that removes what it pressed (a row's Delete) leaves behind it.
+struct GoesWhenPressed {
+    heard: Heard,
+    gone: bool,
+    answering: Rc<std::cell::Cell<bool>>,
+}
+
+impl crate::widget::AwaitsContent for GoesWhenPressed {
+    fn awaits_content(&self) -> bool {
+        false
+    }
+    fn awaits_answer(&self) -> bool {
+        self.answering.get()
+    }
+}
+
+impl Widget for GoesWhenPressed {
+    tilo_ui_base::provides!(dyn crate::widget::AwaitsContent);
+    crate::testing::inert_widget_methods!(leaf_layout);
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        (!self.gone).then(|| {
+            tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Button).with_name("Hold")
+        })
+    }
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        let WindowEvent::MouseInput {
+            state,
+            button: winit::event::MouseButton::Left,
+            ..
+        } = event
+        else {
+            return;
+        };
+        if *state == ElementState::Pressed {
+            self.heard.borrow_mut().push("down".to_owned());
+            self.gone = true;
+            self.answering.set(true);
+        } else {
+            self.heard.borrow_mut().push("up".to_owned());
+        }
+        *ctx.handled = true;
+    }
+    fn name(&self) -> &'static str {
+        "goes when pressed"
+    }
+}
+
+/// Once a press that waited went on, its release goes on too, though the control it pressed is
+/// gone by then: nothing is left held down.
+#[test]
+fn a_release_goes_on_after_its_press_removed_what_it_pressed() {
+    let heard = Heard::default();
+    let answering = Rc::new(std::cell::Cell::new(false));
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(GoesWhenPressed {
+            heard: Rc::clone(&heard),
+            gone: false,
+            answering: Rc::clone(&answering),
+        }),
+    );
+    frame(&mut app);
+    app.surface_input(
+        &Window,
+        tilo_ui_base::synthetic_input::cursor_moved(20.0, 20.0),
+        false,
+    );
+    // Widgets no frame has laid out: the click waits for that frame.
+    app.layout.structure_dirty = true;
+    for event in [
+        tilo_ui_base::synthetic_input::mouse_press(),
+        tilo_ui_base::synthetic_input::mouse_release(),
+    ] {
+        app.surface_input(&Window, event, false);
+    }
+    assert!(heard.borrow().is_empty(), "the click waits for the frame");
+    frames(&mut app);
+    assert_eq!(
+        *heard.borrow(),
+        ["down"],
+        "the press went on, and its release waits for the answer it asked for"
+    );
+    answering.set(false);
+    frames(&mut app);
+    assert_eq!(
+        *heard.borrow(),
+        ["down", "up"],
+        "the release goes on, though what was pressed is gone"
+    );
+}
+
+/// What the window's content heard, each with the press it was handled as.
+type HeardPresses = Rc<RefCell<Vec<(String, Option<u32>)>>>;
+
+/// Content that hears each key and each left press and release, with the press the window
+/// handles it as: the serial a control it reaches names.
+struct HearsPresses {
+    heard: HeardPresses,
+}
+
+impl Widget for HearsPresses {
+    crate::testing::inert_widget_methods!(leaf_layout);
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        let heard = match event {
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                let Key::Character(text) = &key.logical_key else {
+                    return;
+                };
+                let way = if key.state == ElementState::Pressed {
+                    "↓"
+                } else {
+                    "↑"
+                };
+                format!("{text}{way}")
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                let way = if *state == ElementState::Pressed {
+                    "↓"
+                } else {
+                    "↑"
+                };
+                format!("click{way}")
+            }
+            _ => return,
+        };
+        self.heard
+            .borrow_mut()
+            .push((heard, tilo_ui_base::press::current()));
+        *ctx.handled = true;
+    }
+    fn name(&self) -> &'static str {
+        "hears presses"
+    }
+}
+
+/// A key or a click that waited goes on as the press the person made: what it reaches, as it is
+/// pressed and as it is let go, names the serial it was delivered with, never that of what the
+/// person did after it.
+#[test]
+fn input_that_waited_goes_on_as_the_press_it_was() {
+    let heard = HeardPresses::default();
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(HearsPresses {
+            heard: Rc::clone(&heard),
+        }),
+    );
+    frame(&mut app);
+    app.layout.structure_dirty = true;
+    tilo_ui_base::press::note(7);
+    letter(&mut app, "a");
+    app.surface_input(
+        &Window,
+        tilo_ui_base::synthetic_input::cursor_moved(20.0, 20.0),
+        false,
+    );
+    tilo_ui_base::press::note(8);
+    app.surface_input(&Window, tilo_ui_base::synthetic_input::mouse_press(), false);
+    app.surface_input(
+        &Window,
+        tilo_ui_base::synthetic_input::mouse_release(),
+        false,
+    );
+    tilo_ui_base::press::note(9);
+    letter(&mut app, "b");
+    assert!(heard.borrow().is_empty(), "everything waits for the frame");
+    frames(&mut app);
+    let pressed = |what: &str, press: u32| (what.to_owned(), Some(press));
+    assert_eq!(
+        *heard.borrow(),
+        [
+            pressed("a↓", 7),
+            pressed("a↑", 7),
+            pressed("click↓", 8),
+            pressed("click↑", 8),
+            pressed("b↓", 9),
+            pressed("b↑", 9),
+        ]
+    );
+    assert_eq!(
+        tilo_ui_base::press::current(),
+        Some(9),
+        "the window handles the newest press again once what waited went on"
+    );
+    tilo_ui_base::press::forget();
 }

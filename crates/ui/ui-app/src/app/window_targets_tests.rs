@@ -1783,10 +1783,13 @@ fn a_pointer_press_that_waits_keeps_its_release_after_it() {
         super::testing::app_with_root(crate::State::new(), Box::new(crate::widget::Column::new()));
     // A change no frame has drawn: the press waits for the frame that draws it.
     app.layout.structure_dirty = true;
-    assert!(app.hold_input(mouse_press()).is_none(), "the press waits");
+    assert!(
+        app.hold_input(mouse_press(), 1.0, false).is_none(),
+        "the press waits"
+    );
     app.layout.structure_dirty = false;
     assert!(
-        app.hold_input(mouse_release()).is_none(),
+        app.hold_input(mouse_release(), 1.0, false).is_none(),
         "its release waits behind it"
     );
     let wheel = WindowEvent::MouseWheel {
@@ -1795,7 +1798,7 @@ fn a_pointer_press_that_waits_keeps_its_release_after_it() {
         phase: TouchPhase::Moved,
     };
     assert!(
-        app.hold_input(wheel).is_none(),
+        app.hold_input(wheel, 1.0, false).is_none(),
         "and a wheel it would turn after it"
     );
 }
@@ -1843,4 +1846,243 @@ fn a_click_behind_a_waiting_press_runs_once_on_the_frames_that_draw_it() {
         1,
         "and it is not left pressed for a later frame"
     );
+}
+
+/// The controls pressed, in order, by the name each was made with.
+type Pressed = Rc<std::cell::RefCell<Vec<&'static str>>>;
+
+/// A column of buttons, each `(id, words)`, each telling `pressed` when it is pressed.
+fn buttons(
+    pressed: &Pressed,
+    controls: &[(&'static str, &'static str)],
+) -> Box<dyn tilo_ui_base::widget::Widget> {
+    let mut column = crate::widget::Column::new();
+    for &(id, words) in controls {
+        let heard = Rc::clone(pressed);
+        column = column.push(Box::new(
+            crate::widget::Button::new(id, words).on_click(move || heard.borrow_mut().push(id)),
+        ));
+    }
+    Box::new(column)
+}
+
+/// A window showing `root`, drawn, whose input waits for the frames it asks for.
+fn shown(root: Box<dyn tilo_ui_base::widget::Widget>) -> crate::headless::Driver {
+    let mut driver = crate::headless::Driver::new(crate::State::new(), root, (900, 650));
+    driver.set_coalesce_input_frames(true);
+    let _ = driver.render_rgba();
+    driver
+}
+
+/// The middle of the control `id` where the window draws it.
+fn middle(driver: &crate::headless::Driver, id: &str) -> vello::kurbo::Point {
+    drawn_rect(driver.app().root_widget.as_ref(), id)
+        .unwrap_or_else(|| panic!("the window draws {id}"))
+        .center()
+}
+
+/// The pointer moves to `at` and the window takes widgets no frame has laid out: what is done
+/// from now waits for that frame.
+fn point_while_waiting(driver: &mut crate::headless::Driver, at: vello::kurbo::Point) {
+    driver.send(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
+    driver.app_mut().layout.structure_dirty = true;
+}
+
+/// A click at `at` while the window waits for a frame.
+fn click_while_waiting(driver: &mut crate::headless::Driver, at: vello::kurbo::Point) {
+    point_while_waiting(driver, at);
+    driver.send(&tilo_ui_base::synthetic_input::mouse_press());
+    driver.send(&tilo_ui_base::synthetic_input::mouse_release());
+}
+
+/// The frame that goes on shows `root`.
+fn goes_on_showing(
+    driver: &mut crate::headless::Driver,
+    root: Box<dyn tilo_ui_base::widget::Widget>,
+) {
+    driver.app_mut().root_widget = root;
+    driver.app_mut().layout.structure_dirty = true;
+    driver.poll_frame().expect("the frame lays out");
+}
+
+/// A click given while the window waits for a frame is the person's press of the control they
+/// saw under the pointer: it lands on that control wherever the frame that goes on draws it, never
+/// on what that frame put where it stood, and on nothing once the window shows it no more.
+#[test]
+fn a_click_that_waits_lands_on_the_control_it_was_aimed_at() {
+    let pressed = Pressed::default();
+    let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
+    let at = middle(&driver, "go");
+    click_while_waiting(&mut driver, at);
+    assert!(pressed.borrow().is_empty(), "the click waits for the frame");
+    // The frame that goes on puts another control where Go stood, and Go below it.
+    goes_on_showing(
+        &mut driver,
+        buttons(&pressed, &[("ahead", "Ahead"), ("go", "Go")]),
+    );
+    assert!(
+        drawn_rect(driver.app().root_widget.as_ref(), "ahead")
+            .expect("the window draws Ahead")
+            .contains(at),
+        "Ahead stands where Go was clicked"
+    );
+    assert_eq!(*pressed.borrow(), ["go"], "the click pressed Go, not Ahead");
+
+    pressed.borrow_mut().clear();
+    let moved = middle(&driver, "go");
+    click_while_waiting(&mut driver, moved);
+    // The frame that goes on shows Go no more: what stands where it was is not what was aimed at.
+    goes_on_showing(
+        &mut driver,
+        buttons(&pressed, &[("ahead", "Ahead"), ("other", "Other")]),
+    );
+    assert!(
+        drawn_rect(driver.app().root_widget.as_ref(), "other")
+            .expect("the window draws Other")
+            .contains(moved),
+        "Other stands where Go was clicked"
+    );
+    assert!(
+        pressed.borrow().is_empty(),
+        "a click aimed at a control that is gone reaches nothing: {:?}",
+        pressed.borrow()
+    );
+}
+
+/// Of two controls that say the same, a click that waits presses the one it was aimed at while
+/// they stand where they stood; once a third is put in above them, which one was meant can no
+/// longer be told, and the click reaches none of them rather than the wrong one.
+#[test]
+fn a_click_that_waits_among_namesakes_presses_none_once_one_moved() {
+    let pressed = Pressed::default();
+    // Rows whose Delete is the same control, each telling which row it stands in.
+    let rows =
+        |pressed: &Pressed, rows: &[&'static str]| -> Box<dyn tilo_ui_base::widget::Widget> {
+            let mut column = crate::widget::Column::new();
+            for &row in rows {
+                let heard = Rc::clone(pressed);
+                column = column.push(Box::new(
+                    crate::widget::Button::new("delete", "Delete")
+                        .on_click(move || heard.borrow_mut().push(row)),
+                ));
+            }
+            Box::new(column)
+        };
+    // The middle of the second Delete where the window draws it.
+    let second = |driver: &crate::headless::Driver| {
+        let mut rects = Vec::new();
+        every_rect(driver.app().root_widget.as_ref(), "delete", &mut rects);
+        rects[1].center()
+    };
+    let mut driver = shown(rows(&pressed, &["first", "second"]));
+    let at = second(&driver);
+    click_while_waiting(&mut driver, at);
+    goes_on_showing(&mut driver, rows(&pressed, &["first", "second"]));
+    assert_eq!(
+        *pressed.borrow(),
+        ["second"],
+        "nothing moved: the one aimed at"
+    );
+
+    pressed.borrow_mut().clear();
+    let at = second(&driver);
+    click_while_waiting(&mut driver, at);
+    goes_on_showing(&mut driver, rows(&pressed, &["new", "first", "second"]));
+    assert!(
+        pressed.borrow().is_empty(),
+        "a row put in above leaves which Delete was meant unknown: {:?}",
+        pressed.borrow()
+    );
+}
+
+/// Where the window draws every control `test_id`, in the order it holds them.
+fn every_rect(
+    root: &dyn tilo_ui_base::widget::Widget,
+    test_id: &str,
+    rects: &mut Vec<vello::kurbo::Rect>,
+) {
+    if root.test_id() == Some(test_id) {
+        rects.push(root.get_rect());
+    }
+    for child in root.children() {
+        every_rect(child, test_id, rects);
+    }
+}
+
+/// A dialog that opens over the control a click that waits was aimed at takes the click from it,
+/// and the dialog's own control of the same name does not take it either: the person agreed to
+/// neither.
+#[test]
+fn a_click_that_waits_reaches_nothing_under_a_dialog_that_opened_over_it() {
+    let pressed = Pressed::default();
+    let mut driver = shown(buttons(&pressed, &[("remove", "Remove")]));
+    let at = middle(&driver, "remove");
+    click_while_waiting(&mut driver, at);
+    let heard = Rc::clone(&pressed);
+    let ask = crate::widget::ModalDialog::new(
+        "Remove it?",
+        crate::widget::Button::new("confirm", "Remove")
+            .on_click(move || heard.borrow_mut().push("confirm")),
+    )
+    .open(true);
+    goes_on_showing(
+        &mut driver,
+        Box::new(
+            crate::widget::Stack::new()
+                .push(buttons(&pressed, &[("remove", "Remove")]))
+                .push(Box::new(ask)),
+        ),
+    );
+    let _ = driver.render_rgba();
+    assert!(
+        pressed.borrow().is_empty(),
+        "neither Remove is pressed: {:?}",
+        pressed.borrow()
+    );
+}
+
+/// A press that waits and the moves after it are one drag: dragged off its control and let go
+/// there, it presses nothing, wherever the control went in the meantime.
+#[test]
+fn a_press_dragged_off_its_control_while_it_waits_presses_nothing() {
+    let pressed = Pressed::default();
+    let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
+    let at = middle(&driver, "go");
+    point_while_waiting(&mut driver, at);
+    driver.send(&tilo_ui_base::synthetic_input::mouse_press());
+    driver.send(&tilo_ui_base::synthetic_input::cursor_moved(
+        at.x,
+        at.y + 300.0,
+    ));
+    driver.send(&tilo_ui_base::synthetic_input::mouse_release());
+    goes_on_showing(
+        &mut driver,
+        buttons(&pressed, &[("ahead", "Ahead"), ("go", "Go")]),
+    );
+    assert!(
+        pressed.borrow().is_empty(),
+        "the drag left Go before it let go: {:?}",
+        pressed.borrow()
+    );
+}
+
+/// A tap that waits is a finger's press of what it touched, as a click is the pointer's.
+#[test]
+fn a_tap_that_waits_lands_on_the_control_it_was_aimed_at() {
+    let pressed = Pressed::default();
+    let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
+    let at = middle(&driver, "go");
+    driver.app_mut().layout.structure_dirty = true;
+    for phase in [
+        winit::event::TouchPhase::Started,
+        winit::event::TouchPhase::Ended,
+    ] {
+        driver.send_touch(0, phase, at.x, at.y);
+    }
+    assert!(pressed.borrow().is_empty(), "the tap waits for the frame");
+    goes_on_showing(
+        &mut driver,
+        buttons(&pressed, &[("ahead", "Ahead"), ("go", "Go")]),
+    );
+    assert_eq!(*pressed.borrow(), ["go"], "the tap pressed Go, not Ahead");
 }

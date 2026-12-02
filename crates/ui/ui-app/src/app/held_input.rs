@@ -12,12 +12,16 @@
 //! So it all waits, in one queue, in the order it was done: keys and the text an input method
 //! commits, each with the modifiers held as it was made; a click or a touch in the window made
 //! after something waits, or while the tree holds widgets no frame has laid out, with where it was
-//! made; a press the shell made in the window, an action
+//! made and the control the person aimed at there; a press the shell made in the window, an action
 //! an assistive technology asked of it, and what the person did in its bar, each also after the
 //! input the shell had sent before it. Once nothing is awaited, the frame hands it on as if just
 //! done, one at a time, and stops again where one of them makes the window wait once more. An app
 //! that never answers is waited for no longer than one may leave a press unanswered
 //! ([`tilo_ui_base::interaction::APP_UNANSWERED`]).
+//!
+//! A click is the person's press of what they saw under the pointer: when it goes on, it lands on
+//! that control wherever the frame drawn since has moved it, and on nothing once that control is
+//! gone. Only a click that no control stood under goes where it was made.
 //!
 //! What the window's own chrome takes (its search, History, the dialog that closes it) is not
 //! held: the person reaches it whatever the app is doing. What the shell's bar and an assistive
@@ -25,6 +29,7 @@
 
 use std::collections::VecDeque;
 
+use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, TouchPhase, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
@@ -34,8 +39,11 @@ use tilo_ui_base::{widget::Widget, widget::capability::capability};
 /// One thing the window holds.
 #[derive(Debug)]
 pub(crate) enum Held {
-    /// Input the person gave, with the modifiers held as they gave it.
-    Input(WindowEvent, Modifiers),
+    /// Input the person gave, with the modifiers held as they gave it and the serial of the press
+    /// it makes ([`press_of`]).
+    Input(WindowEvent, Modifiers, Option<u32>),
+    /// A press, move or release of the pointer, or a finger's touch, and where it was made.
+    Gesture(Gesture),
     /// A press the shell made in the window.
     #[cfg(feature = "native")]
     Press(super::HeldPress),
@@ -44,6 +52,70 @@ pub(crate) enum Held {
     Action(super::HeldAction),
     /// What the person did in the window's bar, after the input with the serial it names.
     Bar(Option<u32>, crate::window_toolbar::ToolbarEvent),
+}
+
+/// A press, move or release of the pointer, or a finger's touch, that waits.
+#[derive(Debug)]
+pub(crate) struct Gesture {
+    event: WindowEvent,
+    modifiers: Modifiers,
+    /// Where it was made, in the window's pixels.
+    at: Option<PhysicalPosition<f64>>,
+    /// The serial of the press it belongs to: a release, which a button answers, is that press
+    /// too.
+    press: Option<u32>,
+    /// The stroke it makes or belongs to ([`Stroke::id`]).
+    stroke: Option<u64>,
+    /// The host made it of a finger's touch.
+    synthesized_touch: bool,
+}
+
+/// A press of a button or a finger that waited, and what became of it: what follows it (the
+/// pointer's moves, its release, the finger's moves and lift) goes where it went.
+#[derive(Debug)]
+struct Stroke {
+    /// Which stroke it is: a button pressed twice before either went on makes two.
+    id: u64,
+    pointer: Pointer,
+    /// The control the press was aimed at.
+    aim: Option<Aim>,
+    press: Option<u32>,
+    /// Its release, or the finger's lift, came.
+    released: bool,
+    went: Went,
+}
+
+/// What became of a press that waited.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Went {
+    /// It waits still.
+    Waiting,
+    /// It went on this far from where it was made, in the window's pixels, onto the control it
+    /// was aimed at; what follows it is moved as far.
+    By(f64, f64),
+    /// The control it was aimed at was gone, or covered: it reached nothing, and neither does what
+    /// follows it.
+    Nowhere,
+}
+
+/// A control a press was aimed at, as the window showed it then: what it is known by, which of the
+/// controls known so it was in reading order and how many there were, where it stood, and where
+/// in it the pointer stood.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    not(feature = "native"),
+    expect(dead_code, reason = "a window without controls to list aims at none")
+)]
+pub(crate) struct Aim {
+    pub(super) role: String,
+    pub(super) name: String,
+    pub(super) identity: Option<String>,
+    pub(super) nth: usize,
+    pub(super) namesakes: usize,
+    /// Where it stood, in logical pixels.
+    pub(super) rect: [f64; 4],
+    /// Where in the control, as a share of its width and height.
+    pub(super) within: (f64, f64),
 }
 
 /// What the window holds, and what it knows about its content and the pointer.
@@ -60,6 +132,19 @@ pub(crate) struct HeldInput {
     pressed: Vec<Pointer>,
     /// The queue is being handed on: what it gives is not held again on its way.
     giving: bool,
+    /// The presses of a button or a finger that waited, until what follows them has gone too.
+    strokes: Vec<Stroke>,
+    /// The id the next stroke takes.
+    next_stroke: u64,
+    /// Where the person's pointer is, as the last move they made put it.
+    pointer_at: Option<PhysicalPosition<f64>>,
+    /// The keys whose press waits, each with its serial: its release is that press too.
+    keys: Vec<(KeyId, Option<u32>)>,
+    /// The controls the frame on the screen shows, with the layout it was drawn at, kept while
+    /// what the person does may wait: a press is aimed at what they saw, though the tree has
+    /// changed since and no frame has laid it out.
+    #[cfg(feature = "native")]
+    drawn: Option<(u64, Vec<super::Pointable>)>,
     /// When the queue began to hold, or last handed something on: what waits on the window's own
     /// work (a call still running, a frame not drawn yet) waits no longer than an app may leave a
     /// press unanswered from then.
@@ -67,6 +152,14 @@ pub(crate) struct HeldInput {
     /// When the window last looked at what waits: a deadline that came due before then was
     /// served, and wakes the window no more.
     looked: Option<tilo_process_services::time::Instant>,
+}
+
+/// A key as its press and its release both name it: where it is on the keyboard, or what it
+/// types where the keyboard does not say.
+#[derive(Clone, Debug, PartialEq)]
+enum KeyId {
+    Physical(winit::keyboard::PhysicalKey),
+    Logical(Key),
 }
 
 /// A button of the pointer, or one touch.
@@ -113,6 +206,92 @@ impl HeldInput {
             },
             _ => None,
         }
+    }
+
+    /// Whether `event` follows a press that reached nothing, its control gone: it goes nowhere
+    /// either. Its release ends it.
+    fn misses(&mut self, event: &WindowEvent) -> bool {
+        // A new press starts afresh: what an earlier press of the same button that went became is
+        // over. One that waits still goes on in its turn.
+        if let Some((pointer, true)) = Self::points(event) {
+            self.strokes
+                .retain(|stroke| stroke.pointer != pointer || stroke.went == Went::Waiting);
+            return false;
+        }
+        let stroke = match event {
+            WindowEvent::MouseInput { button, .. } => self.stroke(Pointer::Button(*button)),
+            WindowEvent::Touch(touch) => self.stroke(Pointer::Touch(touch.id)),
+            WindowEvent::CursorMoved { .. } => self.open_button(),
+            _ => None,
+        };
+        let Some(stroke) = stroke else {
+            return false;
+        };
+        if self.strokes[stroke].went != Went::Nowhere {
+            return false;
+        }
+        if Self::points(event).is_some_and(|(_, pressed)| !pressed) {
+            self.strokes.remove(stroke);
+        }
+        true
+    }
+
+    /// The newest stroke of `pointer`: the one what it does now belongs to.
+    fn stroke(&self, pointer: Pointer) -> Option<usize> {
+        self.strokes
+            .iter()
+            .rposition(|stroke| stroke.pointer == pointer)
+    }
+
+    /// The stroke `id`.
+    fn stroke_of(&self, id: Option<u64>) -> Option<usize> {
+        self.strokes.iter().position(|stroke| Some(stroke.id) == id)
+    }
+
+    /// The newest stroke of a button not let go of yet: the one the pointer's moves belong to.
+    fn open_button(&self) -> Option<usize> {
+        self.strokes
+            .iter()
+            .rposition(|stroke| matches!(stroke.pointer, Pointer::Button(_)) && !stroke.released)
+    }
+
+    /// Whether the pointer's moves wait: a button's press waits, not let go of yet, so they are the
+    /// drag it makes.
+    fn drags(&self) -> bool {
+        self.open_button()
+            .is_some_and(|stroke| self.strokes[stroke].went == Went::Waiting)
+    }
+
+    /// The serial of the press the key `event` makes or lets go of: its own as it is pressed,
+    /// kept for its release.
+    fn key_press(&mut self, event: &WindowEvent) -> Option<u32> {
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return press_of(event);
+        };
+        let id = match key.physical_key {
+            winit::keyboard::PhysicalKey::Unidentified(_) => {
+                KeyId::Logical(key.logical_key.clone())
+            }
+            physical @ winit::keyboard::PhysicalKey::Code(_) => KeyId::Physical(physical),
+        };
+        if key.state == ElementState::Pressed {
+            let press = press_of(event);
+            self.keys.retain(|(held, _)| *held != id);
+            self.keys.push((id, press));
+            return press;
+        }
+        let held = self.keys.iter().position(|(held, _)| *held == id)?;
+        self.keys.remove(held).1
+    }
+
+    /// The controls the frame on the screen shows, when it was drawn at the layout `layouts`
+    /// ([`Self::drawn`]).
+    #[cfg(feature = "native")]
+    pub(super) fn drawn(&self, layouts: u64) -> Option<&[super::Pointable]> {
+        self.drawn
+            .as_ref()
+            .filter(|(drawn, _)| *drawn == layouts)
+            .map(|(_, controls)| controls.as_slice())
     }
 
     /// Whether something done in the window's bar waits, so the next one waits behind it.
@@ -201,6 +380,37 @@ impl HeldInput {
     }
 }
 
+/// `event` moved `by` in the window's pixels: the pointer's move and a finger's place.
+fn moved(event: WindowEvent, (across, down): (f64, f64)) -> WindowEvent {
+    match event {
+        WindowEvent::CursorMoved {
+            device_id,
+            position,
+        } => WindowEvent::CursorMoved {
+            device_id,
+            position: PhysicalPosition::new(position.x + across, position.y + down),
+        },
+        WindowEvent::Touch(mut touch) => {
+            touch.location =
+                PhysicalPosition::new(touch.location.x + across, touch.location.y + down);
+            WindowEvent::Touch(touch)
+        }
+        event => event,
+    }
+}
+
+/// The serial `event` was delivered with, when it is a press (of a key, a button or a finger): the
+/// press the window is handling as it arrives ([`tilo_ui_base::press`]).
+fn press_of(event: &WindowEvent) -> Option<u32> {
+    let pressed = match event {
+        WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
+        WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
+        WindowEvent::Touch(touch) => touch.phase == TouchPhase::Started,
+        _ => false,
+    };
+    pressed.then(tilo_ui_base::press::current).flatten()
+}
+
 /// Whether `widget`, or a widget under it, `waits` ([`AwaitsContent`]).
 fn awaits(widget: &dyn Widget, waits: fn(&dyn AwaitsContent) -> bool) -> bool {
     if capability::<dyn AwaitsContent>(widget).is_some_and(waits) {
@@ -216,10 +426,23 @@ fn awaits(widget: &dyn Widget, waits: fn(&dyn AwaitsContent) -> bool) -> bool {
 impl super::App {
     /// Hold `event` when the window cannot take it yet, handing it back when it can. What the
     /// window's own chrome takes is never held, and neither is what the queue is handing on.
-    pub(super) fn hold_input(&mut self, event: WindowEvent) -> Option<WindowEvent> {
+    /// `scale` is the window's, and `synthesized_touch` says the host made `event` of a finger's
+    /// touch ([`Self::surface_input`]): it goes on so when it waited.
+    pub(super) fn hold_input(
+        &mut self,
+        event: WindowEvent,
+        scale: f64,
+        synthesized_touch: bool,
+    ) -> Option<WindowEvent> {
         if self.input.held.giving {
             self.note_pointer(&event);
             return Some(event);
+        }
+        if let WindowEvent::CursorMoved { position, .. } = &event {
+            self.input.held.pointer_at = Some(*position);
+        }
+        if self.input.held.misses(&event) {
+            return None;
         }
         let place = self.input_place();
         let held = if HeldInput::types(&event) {
@@ -229,6 +452,9 @@ impl super::App {
         } else if let WindowEvent::Touch(touch) = &event {
             // A finger that moves goes with its touch: after its start, wherever that waits.
             !self.input.held.pressed.contains(&Pointer::Touch(touch.id)) && place > 0
+        } else if matches!(event, WindowEvent::CursorMoved { .. }) {
+            // A move while a button's press waits is the drag it makes.
+            self.input.held.drags()
         } else if matches!(event, WindowEvent::MouseWheel { .. }) {
             // The wheel turns what the frame after a waiting click shows.
             place > 0 && !self.chrome_takes_input()
@@ -236,30 +462,149 @@ impl super::App {
             false
         };
         if !held {
+            let event = self.follow_stroke(event);
             self.note_pointer(&event);
             return Some(event);
         }
-        // A click goes where it was made, wherever the pointer is by the time it goes on.
-        let mut place = place;
-        if let WindowEvent::MouseInput { device_id, .. } = &event
-            && let Some(position) = self.input.pointer_replay.position()
-        {
-            self.input.held.hold_at(
-                place,
-                Held::Input(
-                    WindowEvent::CursorMoved {
-                        device_id: *device_id,
-                        position,
-                    },
-                    self.input.modifiers,
-                ),
-            );
-            place += 1;
-        }
-        self.input
-            .held
-            .hold_at(place, Held::Input(event, self.input.modifiers));
+        let modifiers = self.input.modifiers;
+        let held = match self.gesture(event, scale, synthesized_touch) {
+            Ok(gesture) => Held::Gesture(gesture),
+            Err(event) => {
+                let press = self.input.held.key_press(&event);
+                Held::Input(event, modifiers, press)
+            }
+        };
+        self.input.held.hold_at(place, held);
         None
+    }
+
+    /// `event` as what the pointer or a finger did, to wait: a press is aimed, at once, at the
+    /// control under it, and what follows it belongs to it. Anything else is handed back.
+    fn gesture(
+        &mut self,
+        event: WindowEvent,
+        scale: f64,
+        synthesized_touch: bool,
+    ) -> Result<Gesture, WindowEvent> {
+        let (pointer, at, pressed) = match &event {
+            WindowEvent::MouseInput { state, button, .. } => (
+                Some(Pointer::Button(*button)),
+                self.input
+                    .held
+                    .pointer_at
+                    .or_else(|| self.input.pointer_replay.position()),
+                Some(*state == ElementState::Pressed),
+            ),
+            WindowEvent::CursorMoved { position, .. } => (None, Some(*position), None),
+            WindowEvent::Touch(touch) => (
+                Some(Pointer::Touch(touch.id)),
+                Some(touch.location),
+                match touch.phase {
+                    TouchPhase::Started => Some(true),
+                    TouchPhase::Ended | TouchPhase::Cancelled => Some(false),
+                    TouchPhase::Moved => None,
+                },
+            ),
+            _ => return Err(event),
+        };
+        let (press, stroke) = if let (Some(pointer), Some(true)) = (pointer, pressed) {
+            let aim = at.and_then(|at| self.aim_at(at, scale));
+            let press = press_of(&event);
+            let held = &mut self.input.held;
+            let id = held.next_stroke;
+            held.next_stroke += 1;
+            held.strokes.push(Stroke {
+                id,
+                pointer,
+                aim,
+                press,
+                released: false,
+                went: Went::Waiting,
+            });
+            (press, Some(id))
+        } else {
+            let held = &mut self.input.held;
+            let stroke = pointer.map_or_else(|| held.open_button(), |pointer| held.stroke(pointer));
+            stroke.map_or((None, None), |stroke| {
+                let stroke = &mut held.strokes[stroke];
+                stroke.released |= pressed == Some(false);
+                (stroke.press, Some(stroke.id))
+            })
+        };
+        Ok(Gesture {
+            event,
+            modifiers: self.input.modifiers,
+            at,
+            press,
+            stroke,
+            synthesized_touch,
+        })
+    }
+
+    /// `event`, which goes on at once, where the press it follows went: a move or a release after
+    /// a press that waited and went on to a control that had moved is moved as far, so a drag
+    /// stays with what it pressed and a release lands where its press did.
+    fn follow_stroke(&mut self, event: WindowEvent) -> WindowEvent {
+        let held = &mut self.input.held;
+        let stroke = match &event {
+            WindowEvent::CursorMoved { .. } => held.open_button(),
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button,
+                ..
+            } => held.stroke(Pointer::Button(*button)),
+            WindowEvent::Touch(touch) if touch.phase != TouchPhase::Started => {
+                held.stroke(Pointer::Touch(touch.id))
+            }
+            _ => None,
+        };
+        let Some(stroke) = stroke else {
+            return event;
+        };
+        let Went::By(across, down) = held.strokes[stroke].went else {
+            return event;
+        };
+        if HeldInput::points(&event).is_some_and(|(_, pressed)| !pressed) {
+            held.strokes.remove(stroke);
+        }
+        moved(event, (across, down))
+    }
+
+    /// The control under `at`, in the window's pixels at `scale`, as the frame the person sees
+    /// draws it.
+    #[cfg(not(feature = "native"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "a window without controls to list aims at none"
+    )]
+    fn aim_at(&mut self, _: winit::dpi::PhysicalPosition<f64>, _: f64) -> Option<Aim> {
+        None
+    }
+
+    /// Where the control `aim` names stands now, in the window's pixels at `scale`.
+    #[cfg(not(feature = "native"))]
+    #[expect(
+        clippy::unused_self,
+        reason = "a window without controls to list aims at none"
+    )]
+    fn aimed_at(&mut self, _: &Aim, _: f64) -> Option<winit::dpi::PhysicalPosition<f64>> {
+        None
+    }
+
+    /// Keep the controls the frame just drawn shows while what the person does next may wait (something
+    /// waits already, or the window awaits what a press made): a press made then is aimed at what
+    /// they see, wherever the tree has moved it by then. A window that waits for nothing keeps
+    /// none, and pays for no walk of its tree.
+    #[cfg(feature = "native")]
+    pub(super) fn keep_drawn_pointables(&mut self) {
+        let waits = !self.input.held.is_empty()
+            || self.press_awaits_answer()
+            || awaits(self.root_widget.as_ref(), |widget| widget.awaits_answer());
+        self.input.held.drawn = if waits {
+            Some((self.layout.layouts, self.pointables()))
+        } else {
+            None
+        };
     }
 
     /// Where input the window reads now takes its place in what waits: before what the shell
@@ -272,7 +617,7 @@ impl super::App {
             .iter()
             .position(|held| {
                 let after = match held {
-                    Held::Input(..) => None,
+                    Held::Input(..) | Held::Gesture(_) => None,
                     #[cfg(feature = "native")]
                     Held::Press(press) => press.after,
                     #[cfg(feature = "native")]
@@ -303,12 +648,12 @@ impl super::App {
 
     /// Whether a press or release of the pointer waits: a press made after something that waits
     /// goes after it, outside the window's own chrome; a release goes with its press.
-    fn holds_pointing(&mut self, pointer: Pointer, pressed: bool, place: usize) -> bool {
+    fn holds_pointing(&self, pointer: Pointer, pressed: bool, place: usize) -> bool {
         if !pressed {
             return !self.input.held.pressed.contains(&pointer) && place > 0;
         }
-        // While the tree holds widgets no frame has laid out, the press waits for that frame: it
-        // lands on what the person sees.
+        // While the tree holds widgets no frame has laid out, the click waits for that frame: what
+        // it aimed at is found where the person sees it.
         (place > 0 || self.layout.structure_dirty) && !self.chrome_takes_input()
     }
 
@@ -440,9 +785,10 @@ impl super::App {
             return false;
         }
         let place = self.input_place();
+        let press = press_of(&event);
         self.input
             .held
-            .hold_at(place, Held::Input(event, self.input.modifiers));
+            .hold_at(place, Held::Input(event, self.input.modifiers, press));
         true
     }
 
@@ -454,13 +800,13 @@ impl super::App {
         // Where the pointer is now: a click that waited goes where it was made, and the pointer is
         // back here once it has, so what it rests over learns it.
         let pointer_now = self.input.pointer_replay.position();
-        let mut clicked = None;
+        let mut clicked = false;
         while let Some(next) = self.input.held.queue.front() {
             // The serial of the shell's input it comes after, and whether it waits for what the
             // window is about to show: the person's input and the shell's presses do, what the
             // bar and an assistive technology ask of the chrome does not.
             let (after, for_content) = match next {
-                Held::Input(..) => (None, true),
+                Held::Input(..) | Held::Gesture(_) => (None, true),
                 #[cfg(feature = "native")]
                 Held::Press(press) => (press.after, true),
                 #[cfg(feature = "native")]
@@ -468,7 +814,10 @@ impl super::App {
                 Held::Bar(after, _) => (*after, false),
             };
             let input = match next {
-                Held::Input(event, modifiers) => Some((event.clone(), *modifiers)),
+                Held::Input(event, modifiers, _)
+                | Held::Gesture(Gesture {
+                    event, modifiers, ..
+                }) => Some((event.clone(), *modifiers)),
                 _ => None,
             };
             if after.is_some_and(|serial| !self.floating.window_bar.handled(serial))
@@ -479,14 +828,17 @@ impl super::App {
             }
             let working = self.press_awaits_answer();
             match self.input.held.queue.pop_front() {
-                Some(Held::Input(event, modifiers)) => {
-                    let Some(surface) = surface else {
-                        unreachable!("input goes on only to a surface");
-                    };
-                    if let WindowEvent::MouseInput { device_id, .. } = &event {
-                        clicked = Some(*device_id);
+                // Input waits above for a surface to go to.
+                Some(Held::Input(event, modifiers, press)) => {
+                    if let Some(surface) = surface {
+                        self.give_input(surface, event, modifiers, press, false);
                     }
-                    self.give_input(surface, event, modifiers);
+                }
+                Some(Held::Gesture(gesture)) => {
+                    if let Some(surface) = surface {
+                        clicked |= matches!(gesture.event, WindowEvent::MouseInput { .. });
+                        self.give_gesture(surface, gesture);
+                    }
                 }
                 #[cfg(feature = "native")]
                 Some(Held::Press(press)) => {
@@ -507,31 +859,122 @@ impl super::App {
         }
         self.input.held.settle();
         self.input.held.looked = Some(tilo_process_services::time::now());
-        if let (Some(surface), Some(device_id), Some(position)) = (surface, clicked, pointer_now) {
+        // Once a click has gone, and no press it made is still held down, the pointer is back where
+        // the person has it, so what it rests over learns it.
+        if let (Some(surface), true, Some(position)) =
+            (surface, clicked, self.input.held.pointer_at.or(pointer_now))
+            && self.input.held.open_button().is_none()
+        {
             let modifiers = self.input.modifiers;
+            self.give_input(
+                surface,
+                WindowEvent::CursorMoved {
+                    device_id: winit::event::DeviceId::dummy(),
+                    position,
+                },
+                modifiers,
+                None,
+                false,
+            );
+        }
+        gave
+    }
+
+    /// Give the window `gesture`, which waited: a press where the control it was aimed at stands
+    /// now, or where it was made when it was aimed at none, or nowhere when that control is gone;
+    /// what follows a press, where it went. Once a press went on, its release always goes on, so
+    /// nothing is left held down.
+    fn give_gesture(&mut self, surface: &dyn super::AppSurface, gesture: Gesture) {
+        let stroke = self.input.held.stroke_of(gesture.stroke);
+        let pressed = HeldInput::points(&gesture.event).map(|(_, pressed)| pressed);
+        let went = match stroke {
+            Some(stroke) if pressed == Some(true) => {
+                let went = self.press_lands(stroke, gesture.at, surface.scale_factor());
+                self.input.held.strokes[stroke].went = went;
+                went
+            }
+            Some(stroke) => self.input.held.strokes[stroke].went,
+            // What follows a press that went on at once goes where it was made.
+            None => Went::By(0.0, 0.0),
+        };
+        if pressed == Some(false)
+            && let Some(stroke) = stroke
+        {
+            self.input.held.strokes.remove(stroke);
+        }
+        let Went::By(across, down) = went else {
+            return;
+        };
+        let at = gesture
+            .at
+            .map(|at| PhysicalPosition::new(at.x + across, at.y + down));
+        let event = moved(gesture.event, (across, down));
+        // A button acts where the pointer stands: the pointer goes where the press goes first.
+        if let (WindowEvent::MouseInput { device_id, .. }, Some(position)) = (&event, at) {
+            let device_id = *device_id;
             self.give_input(
                 surface,
                 WindowEvent::CursorMoved {
                     device_id,
                     position,
                 },
-                modifiers,
+                gesture.modifiers,
+                None,
+                gesture.synthesized_touch,
             );
         }
-        gave
+        self.give_input(
+            surface,
+            event,
+            gesture.modifiers,
+            gesture.press,
+            gesture.synthesized_touch,
+        );
+    }
+
+    /// Where the press of `stroke`, made `at`, goes on: as far as the control it was aimed at has
+    /// moved, or where it was made when it was aimed at none; nowhere when that control is gone,
+    /// cannot be told from its namesakes, or is covered.
+    fn press_lands(
+        &mut self,
+        stroke: usize,
+        at: Option<PhysicalPosition<f64>>,
+        scale: f64,
+    ) -> Went {
+        let (Some(aim), Some(at)) = (self.input.held.strokes[stroke].aim.clone(), at) else {
+            return Went::By(0.0, 0.0);
+        };
+        match self.aimed_at(&aim, scale) {
+            Some(landing) => Went::By(landing.x - at.x, landing.y - at.y),
+            None => Went::Nowhere,
+        }
     }
 
     /// Give the window `event`, which waited, as if just made, with the modifiers held as it was.
+    /// A press goes as the press it was: a control it reaches names the serial the person's press
+    /// was delivered with, never that of the newest input, which has not been handed on yet.
     fn give_input(
         &mut self,
         surface: &dyn super::AppSurface,
         event: WindowEvent,
         modifiers: Modifiers,
+        press: Option<u32>,
+        synthesized_touch: bool,
     ) {
         let now = std::mem::replace(&mut self.input.modifiers, modifiers);
+        let newest = press.map(|press| {
+            let newest = tilo_ui_base::press::current();
+            tilo_ui_base::press::note(press);
+            newest
+        });
         self.input.held.giving = true;
-        self.surface_input(surface, event, false);
+        self.surface_input(surface, event, synthesized_touch);
         self.input.held.giving = false;
+        match newest {
+            Some(Some(newest)) => tilo_ui_base::press::note(newest),
+            Some(None) => tilo_ui_base::press::unhandled(),
+            None => {}
+        }
         self.input.modifiers = now;
     }
 

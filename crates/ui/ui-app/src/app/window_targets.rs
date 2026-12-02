@@ -960,3 +960,157 @@ fn is_container(role: crate::accesskit::Role) -> bool {
             | Role::Unknown
     )
 }
+
+/// A control a person can press where the window shows it now, as its tree describes it: what a
+/// click that waited was aimed at, and what it lands on.
+#[cfg(feature = "native")]
+#[derive(Clone, Debug)]
+pub(crate) struct Pointable {
+    identity: Option<String>,
+    name: String,
+    role: String,
+    /// The part of it a person sees, in logical pixels.
+    rect: [f64; 4],
+    /// It stands behind an open dialog, which takes every press made over it.
+    behind: bool,
+}
+
+#[cfg(feature = "native")]
+impl Pointable {
+    /// Whether it is the control `aim` names: what it does and what it says, or for a control that
+    /// does nothing the app publishes, what it is and what it says.
+    fn is(&self, aim: &held_input::Aim) -> bool {
+        self.identity == aim.identity
+            && self.name == aim.name
+            && (aim.identity.is_some() || self.role == aim.role)
+    }
+
+    fn contains(&self, (x, y): (f64, f64)) -> bool {
+        let [x0, y0, x1, y1] = self.rect;
+        x1 > x0 && y1 > y0 && (x0..x1).contains(&x) && (y0..y1).contains(&y)
+    }
+
+    fn area(&self) -> f64 {
+        let [x0, y0, x1, y1] = self.rect;
+        (x1 - x0) * (y1 - y0)
+    }
+}
+
+/// The control a press at `at` reaches among `controls`: the innermost one there that no open
+/// dialog covers, the one drawn last where two are the same size.
+#[cfg(feature = "native")]
+fn reached(controls: &[Pointable], at: (f64, f64)) -> Option<usize> {
+    controls
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, control)| !control.behind && control.contains(at))
+        .min_by(|(_, one), (_, other)| one.area().total_cmp(&other.area()))
+        .map(|(index, _)| index)
+}
+
+#[cfg(feature = "native")]
+impl App {
+    /// Every control the window shows that a person can press, in reading order, however many
+    /// there are: a list of ten thousand rows is pressed anywhere in it.
+    pub(super) fn pointables(&mut self) -> Vec<Pointable> {
+        let update = self.build_a11y_tree_update(1.0);
+        let inside = under_open_dialogs(&update.nodes);
+        let modal = !inside.is_empty();
+        seen(update)
+            .into_iter()
+            .filter_map(|(id, described, bounds)| {
+                [TargetAction::Activate, TargetAction::ShowContextMenu]
+                    .into_iter()
+                    .any(|action| described.supports_action(action.accesskit()))
+                    .then(|| Pointable {
+                        identity: described
+                            .author_id()
+                            .map(str::trim)
+                            .filter(|identity| !identity.is_empty())
+                            .map(str::to_owned),
+                        name: described
+                            .label()
+                            .map(str::trim)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        role: format!("{:?}", described.role()),
+                        rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+                        behind: modal && !inside.contains(&id),
+                    })
+            })
+            .collect()
+    }
+
+    /// The control a press at `at`, in the window's pixels at `scale`, reaches in the frame the
+    /// person saw: what they aimed at.
+    pub(super) fn aim_at(
+        &mut self,
+        at: winit::dpi::PhysicalPosition<f64>,
+        scale: f64,
+    ) -> Option<held_input::Aim> {
+        let scale = scale.max(f64::EPSILON);
+        let at = (at.x / scale, at.y / scale);
+        // What the person saw: the frame on the screen, where the tree has changed since and no
+        // frame has laid it out.
+        let controls = match self.input.held.drawn(self.layout.layouts) {
+            Some(drawn) => drawn.to_vec(),
+            None => self.pointables(),
+        };
+        let index = reached(&controls, at)?;
+        let control = &controls[index];
+        let [x0, y0, x1, y1] = control.rect;
+        let mut aim = held_input::Aim {
+            role: control.role.clone(),
+            name: control.name.clone(),
+            identity: control.identity.clone(),
+            nth: 0,
+            namesakes: 0,
+            rect: control.rect,
+            within: ((at.0 - x0) / (x1 - x0), (at.1 - y0) / (y1 - y0)),
+        };
+        aim.nth = controls[..index]
+            .iter()
+            .filter(|other| other.is(&aim))
+            .count();
+        aim.namesakes = controls.iter().filter(|other| other.is(&aim)).count();
+        Some(aim)
+    }
+
+    /// Where the control `aim` names stands now, in the window's pixels at `scale`, at the same
+    /// place in it the press was made. None when the press would not reach it for sure: the
+    /// window shows it no more, it is one of several the press cannot tell apart once one of them
+    /// moved, or something else stands over it there now (a dialog that opened over it).
+    pub(super) fn aimed_at(
+        &mut self,
+        aim: &held_input::Aim,
+        scale: f64,
+    ) -> Option<winit::dpi::PhysicalPosition<f64>> {
+        let controls = self.pointables();
+        let named: Vec<usize> = (0..controls.len())
+            .filter(|&index| controls[index].is(aim))
+            .collect();
+        let index = if aim.namesakes == 1 {
+            // The one control known so: wherever it went.
+            (named.len() == 1).then(|| named[0])?
+        } else {
+            // One of several known the same way: only the one standing where it stood, among as
+            // many as there were. A row put in above, or one taken away, leaves which was meant
+            // unknown.
+            (named.len() == aim.namesakes)
+                .then(|| named[aim.nth])
+                .filter(|&index| {
+                    controls[index]
+                        .rect
+                        .iter()
+                        .zip(aim.rect)
+                        .all(|(now, then)| (now - then).abs() < 0.5)
+                })?
+        };
+        let [x0, y0, x1, y1] = controls[index].rect;
+        let (across, down) = aim.within;
+        let at = (x0 + across * (x1 - x0), y0 + down * (y1 - y0));
+        (reached(&controls, at) == Some(index))
+            .then(|| winit::dpi::PhysicalPosition::new(at.0 * scale, at.1 * scale))
+    }
+}

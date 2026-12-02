@@ -194,7 +194,7 @@ impl App {
         // What the window cannot take yet waits, in the order it was done, for what it will show
         // ([`super::held_input`]): Tab, a system chord and a click as much as a letter, so none
         // overtakes what was done before it.
-        let Some(event) = self.hold_input(event) else {
+        let Some(event) = self.hold_input(event, window.scale_factor(), synthesized_touch) else {
             return true;
         };
         // Input framework chrome took the last one runs no queued control until the person's

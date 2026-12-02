@@ -7751,7 +7751,7 @@ fn keys_typed_after_a_press_an_app_never_answers_go_on_once_it_counts_as_not_res
 fn keys_after_a_waiting_key_that_presses_again_wait_for_its_answer() {
     let mut shown = a_note_and_add();
     let ToUi::Open { tree, .. } = &mut shown[0] else {
-        unreachable!("the fixture opens its page first")
+        panic!("the fixture opens its page first")
     };
     tree.children[0]
         .props
@@ -8094,7 +8094,7 @@ fn keys_held_for_an_app_that_never_answers_go_on_at_the_wake_the_window_asks_for
 fn a_letter_tab_and_a_letter_with_no_field_focused_keep_their_order() {
     let mut shown = a_note_and_add();
     let ToUi::Open { tree, .. } = &mut shown[0] else {
-        unreachable!("the fixture opens its page first")
+        panic!("the fixture opens its page first")
     };
     // The note's fields come first, so Tab from nowhere reaches its title.
     tree.children.rotate_left(1);
@@ -8132,7 +8132,7 @@ fn a_letter_tab_and_a_letter_with_no_field_focused_keep_their_order() {
 fn a_declared_letter_after_an_answered_press_presses_its_control() {
     let mut shown = a_note_and_add();
     let ToUi::Open { tree, .. } = &mut shown[0] else {
-        unreachable!("the fixture opens its page first")
+        panic!("the fixture opens its page first")
     };
     tree.children[0]
         .props
