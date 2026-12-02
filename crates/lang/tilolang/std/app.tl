@@ -679,10 +679,12 @@ template view tree<R, T>(
                 // The tree takes the room a map of the open item leaves under it, so a few
                 // headings never push the tree past the foot of the sidebar.
                 ui.Docked(fill: 1.0) {
-                    // What a tree adds beside it (its tags, its footer) comes back with the first
-                    // item: an empty collection shows only the body's start state.
+                    // What a tree adds beside it (its tags, its footer) is the caller's to show
+                    // at every size of the tree: a notebook says what tags it holds before its
+                    // first note, and a code editor names the project's folder while it holds no
+                    // file. The rows alone wait for the first item; the body's start state makes it.
                     foot: {
-                        if found.is_empty() and not items.is_empty() {
+                        if found.is_empty() {
                             below
                         }
                     }
