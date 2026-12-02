@@ -292,6 +292,7 @@ impl ActionProvider for Shown {
     ) -> Pending<Result<Vec<ActionDecision>, ActionCallError>> {
         let home = caller.workspace().map(str::to_owned);
         let now = self.decisions(caller, home.as_deref(), &ask.actions);
+        let shown = decisions_revision(&now);
         let wait = ask
             .wait_ms
             .map(|wait_ms| {
@@ -299,34 +300,54 @@ impl ActionProvider for Shown {
             })
             .filter(|wait| !wait.is_zero())
             .filter(|_| !ask.actions.is_empty())
-            .filter(|_| ask.after.as_deref() == Some(decisions_revision(&now).as_str()));
+            .filter(|_| ask.after.as_deref() == Some(shown.as_str()));
         let Some(wait) = wait else {
             return Pending::ready(Ok(now));
         };
         let (completer, answer) = pending();
         let (workspaces, person) = (self.workspaces.clone(), self.person.clone());
         let caller = caller.clone();
-        // The wait holds no thread: it is a task of the app runtime until the grants change or it
+        // The wait holds no thread: it is a task of the app runtime until the decisions move or it
         // passes, and the decision then runs on the runtime's pool of blocking threads.
         tilo_rt::part().spawn(async move {
-            // A wait the grants did not move ends answers what it was told: nothing a decision
-            // reads has changed, and deciding every window's actions again to say so is what
-            // made a device with many windows too busy to answer anything else.
-            if a_change_within(wait).await {
+            // What every decision here reads announces writes of its own, some of which leave
+            // these decisions as they stand. Such a notice is not the answer this wait promised:
+            // deciding again and answering early with the same decisions would tell every window
+            // the device does not hold its waits, and set it polling. So the wait goes on until
+            // the decisions differ or its time is up, and only then answers.
+            #[allow(
+                clippy::arithmetic_side_effects,
+                reason = "the deadline is the ask's own wait, a few seconds from now"
+            )]
+            let until = tokio::time::Instant::now() + wait;
+            loop {
+                let left = until.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                if !a_change_within(left).await {
+                    break;
+                }
+                let (workspaces, person, caller) =
+                    (workspaces.clone(), person.clone(), caller.clone());
+                let actions = ask.actions.clone();
+                let home = home.clone();
                 let decided = tilo_rt::part().spawn_blocking(move || {
                     let actor = actor_for(&caller, &person);
-                    decide_shown(&workspaces, &actor, home.as_deref(), &ask.actions)
+                    decide_shown(&workspaces, &actor, home.as_deref(), &actions)
                 });
                 match decided.await {
-                    Ok(decided) => completer.complete(Ok(decided)),
+                    Ok(decided) if decisions_revision(&decided) != shown => {
+                        completer.complete(Ok(decided));
+                        return;
+                    }
+                    Ok(_) => {}
                     Err(error) => {
                         tracing::warn!(%error, "a shown action's wait was not decided");
-                        completer.complete(Ok(now));
                     }
                 }
-            } else {
-                completer.complete(Ok(now));
             }
+            completer.complete(Ok(now));
         });
         answer
     }

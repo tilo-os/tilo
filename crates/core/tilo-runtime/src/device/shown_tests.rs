@@ -326,3 +326,80 @@ fn an_agent_at_a_window_is_told_its_own_answers_and_never_its_persons() {
         "their agent, which the workspace grants nothing, is refused it"
     );
 }
+
+/// A notice that leaves the decisions as they stand is not the answer a held ask promised: the
+/// ask holds until what it decides differs or its time is up. A device that answered such a
+/// notice early would tell every window it does not hold waits, and set each polling.
+#[test]
+fn a_notice_that_leaves_the_decisions_standing_does_not_answer_a_held_ask() {
+    const TEST: &str = "device::shown_tests::a_notice_that_leaves_the_decisions_standing_does_not_answer_a_held_ask";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the person's workspace");
+    let at = crate::seats::AppAt {
+        app: "so.tilo.notes".to_owned(),
+        workspace: workspace.clone(),
+        pid: std::process::id(),
+        acts_for: crate::seats::ActsFor::App,
+    };
+    let line = super::live_speaking::tests::app_connection(&daemon, &at);
+    let caller = Caller::launched("so.tilo.notes").in_workspace(&workspace);
+    let shown = ShownAction::new(
+        Some(&workspace),
+        "so.tilo.notes",
+        ("test.playback", "person:test.playback", "mute"),
+        &ActionNeed::of(ActionKind::Undoable),
+    );
+    // What the window shows now: the decisions the held ask names.
+    let first = line
+        .shown_actions(
+            &caller,
+            ShownAsk {
+                actions: vec![shown.clone()],
+                after: None,
+                wait_ms: None,
+            },
+        )
+        .wait_timeout(Duration::from_secs(20))
+        .ok()
+        .flatten()
+        .expect("the device answers")
+        .expect("the device decides the actions");
+    let revision = tilo_actions::shown::decisions_revision(&first);
+    let wait_ms = 500;
+    let ask = ShownAsk {
+        actions: vec![shown],
+        after: Some(revision.clone()),
+        wait_ms: Some(wait_ms),
+    };
+    let waiting = std::thread::spawn(move || {
+        let began = Instant::now();
+        let answer = line
+            .shown_actions(&caller, ask)
+            .wait_timeout(Duration::from_secs(20))
+            .ok()
+            .flatten();
+        (began.elapsed(), answer)
+    });
+    // Something every decision here reads announces a write, and the decisions stay as they are.
+    std::thread::sleep(Duration::from_millis(80));
+    tilo_identity::policy_change::announce();
+    std::thread::sleep(Duration::from_millis(120));
+    tilo_identity::policy_change::announce();
+    let (waited, answer) = waiting.join().expect("the ask's thread");
+    assert!(
+        waited >= Duration::from_millis(400),
+        "a notice that moved nothing answered the held ask after {waited:?}, before its \
+         {wait_ms} ms wait was up"
+    );
+    let answer = answer
+        .expect("the device answers the held ask once its wait is up")
+        .expect("the device decides the actions");
+    assert_eq!(
+        tilo_actions::shown::decisions_revision(&answer),
+        revision,
+        "the held ask answered with the decisions it showed"
+    );
+}
