@@ -574,12 +574,14 @@ fn apps_pane(host: &Host) -> ViewInstance {
         .expect("the Apps pane is declared")
         .id
         .clone();
+    // The pane draws the settings of the app's own root, as the window draws it.
+    let root = host.root_of(APP).expect("the app's root");
     let mut view = host
         .runtime()
         .open_view(
             &Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
             &id,
-            Vec::new(),
+            vec![tilolang_tilo::runtime::Value::resource(&root)],
         )
         .expect("the pane opens");
     view.poll_patches().expect("the pane draws");
