@@ -156,6 +156,13 @@ struct Fixture {
     state: Arc<AppBrokerState>,
     recorder: Arc<Recorder>,
     workspace: String,
+    /// The broker's turn, where a call made as part of an admitted invocation is handed to be
+    /// dispatched, as the live broker's loop takes it: kept only by a fixture whose test serves
+    /// it ([`fixture_serving_turn`]). Every other drops it, so such a call fails at once rather
+    /// than waiting on a turn nobody serves.
+    turn: Option<
+        Mutex<std::sync::mpsc::Receiver<crate::collab_app_broker::ActionDirectoryBridgeRequest>>,
+    >,
     _home: tempfile::TempDir,
 }
 
@@ -166,6 +173,14 @@ fn fixture() -> Fixture {
 
 /// [`fixture`], its records `recorder`'s and its rules changed by `rules`.
 fn fixture_with(recorder: Recorder, rules: impl FnOnce(&mut Workspace)) -> Fixture {
+    Fixture {
+        turn: None,
+        ..fixture_serving_turn(recorder, rules)
+    }
+}
+
+/// [`fixture_with`], keeping the broker's turn for its test to serve.
+fn fixture_serving_turn(recorder: Recorder, rules: impl FnOnce(&mut Workspace)) -> Fixture {
     let home = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::new(WorkspaceId::from_u128(71), "Files listing");
     workspace.policy.set_owner(owner_id());
@@ -180,12 +195,12 @@ fn fixture_with(recorder: Recorder, rules: impl FnOnce(&mut Workspace)) -> Fixtu
         files_open: Some(Arc::clone(&recorder) as Arc<dyn FilesTreePuts>),
         ..membership.services()
     };
-    let broker = AppBrokerState::test_broker_with_authority(membership.authority(), services);
-    let state = Arc::clone(broker.state());
+    let (state, turn) = AppBrokerState::test_state(Some(membership.authority()), services);
     Fixture {
         state,
         recorder,
         workspace: id,
+        turn: Some(Mutex::new(turn)),
         _home: home,
     }
 }
@@ -903,7 +918,7 @@ async fn content_is_read_by_its_address_only_through_a_resource_its_reader_reads
 #[tokio::test]
 async fn content_kept_on_this_device_alone_is_refused_to_a_call_from_another() {
     let workspace = WorkspaceId::from_u128(71).to_string();
-    let fixture = fixture_with(
+    let fixture = fixture_serving_turn(
         Recorder(Mutex::default(), Vec::new(), Mutex::new(naming(&workspace))),
         |_| {},
     );
@@ -926,34 +941,135 @@ async fn content_kept_on_this_device_alone_is_refused_to_a_call_from_another() {
     )
     .await;
 
-    // A read here that is part of what a call from another device started (an app's action, an
-    // agent's run) is asked from that device, though its own caller is one of this device's.
-    let (clock, _) = crate::policy_clock::OwnerPolicyClock::for_test(1);
-    let origin = clock.new_origin();
-    let started_there = InvocationCaller::NativePerson {
-        invocation: tilo_actions::InvocationId::new(),
-        workspace: workspace.clone(),
-        certificate: Box::new(other_device_of_the_owner()),
-        time: origin.capture().unwrap(),
-    };
-    assert_eq!(
-        fixture.state.asked_from(&here, Some(&started_there)),
-        Asked::FromAnotherDevice,
-        "a run another device started reads as that device"
+    // A read here that is part of what a call started (an app's action, an agent's run) is
+    // asked from the device that call came from, though its own caller is one of this device's:
+    // the call's certified origin names the device it was admitted from. Started on another
+    // device, the file kept on this one is refused; started here, it is read.
+    let (clock, _control) = crate::policy_clock::OwnerPolicyClock::for_test(1);
+    // The policy time is live only while its origin is.
+    let policy = clock.new_origin();
+    let device = ed25519_dalek::SigningKey::from_bytes(&[43; 32]);
+    let certificate = device_of_the_owner(&device);
+    let authority = Arc::new(Device {
+        time: policy.capture().unwrap(),
+        here: Mutex::new(certificate.device_public_key),
+    });
+    assert!(
+        fixture
+            .state
+            .certificate_authority
+            .set(authority.clone())
+            .is_ok()
     );
-    assert_eq!(fixture.state.asked_from(&here, None), Asked::Here);
+    let origin = InvocationCaller::Certified {
+        caller: Box::new(
+            fixture
+                .state
+                .verify_action_caller(
+                    &workspace,
+                    &crate::collab_app_broker::tests::presentation(
+                        &workspace,
+                        &certificate,
+                        &device,
+                    ),
+                )
+                .expect("the device's certificate is admitted"),
+        ),
+        foreign_restriction: false,
+    };
+    let caller = Caller::authenticated(certificate.user_public_key, certificate.device_public_key)
+        .in_workspace(&workspace)
+        .in_new_execution();
+    read_within(&fixture, &caller, &origin, KEPT_HERE)
+        .await
+        .expect("a run this device started reads as this device");
+    // The same certified origin, held by a device that is not the one it names.
+    *authority.here.lock().unwrap() = [44; 32];
+    assert_eq!(
+        read_within(&fixture, &caller, &origin, KEPT_HERE).await,
+        Err(ActionCallError::NotPermitted),
+        "a run another device started reads as that device: refused as content nothing names"
+    );
 }
 
-/// Another device of the workspace's owner, as its certificate names it.
-fn other_device_of_the_owner() -> tilo_user_identity::DeviceCert {
-    tilo_user_identity::DeviceCert {
+/// The device this broker runs on, as its certificate authority names it, which admits the
+/// certificates the owner's root signed, at the policy time it keeps.
+struct Device {
+    time: crate::policy_clock::PolicyTime,
+    here: Mutex<[u8; 32]>,
+}
+
+impl crate::certificate_authority::CertificateAuthority for Device {
+    fn policy_time(&self) -> Result<Option<crate::policy_clock::PolicyTime>, String> {
+        Ok(Some(self.time.clone()))
+    }
+
+    fn authorize(
+        &self,
+        _: uuid::Uuid,
+        certificate: &tilo_user_identity::DeviceCert,
+    ) -> Result<(), String> {
+        tilo_user_identity::verify_device_cert(certificate).map_err(|error| error.to_string())
+    }
+
+    fn device(&self) -> Option<[u8; 32]> {
+        Some(*self.here.lock().unwrap())
+    }
+}
+
+/// `caller`'s read of `address`, part of the invocation `origin`, as the broker answers it once
+/// the read is done.
+async fn read_within(
+    fixture: &Fixture,
+    caller: &Caller,
+    origin: &InvocationCaller,
+    address: &str,
+) -> Result<(), ActionCallError> {
+    let request = read_text(&fixture.workspace, self::address(address));
+    let pending =
+        fixture
+            .state
+            .action_invoke_with_origin(caller, None, None, Some(origin), &request);
+    // The broker's turn takes the call, as its loop does, and dispatches it.
+    let crate::collab_app_broker::ActionDirectoryBridgeRequest::InvokeEager(invoke) = fixture
+        .turn
+        .as_ref()
+        .expect("the fixture keeps the broker's turn for this test")
+        .lock()
+        .unwrap()
+        .recv_timeout(tilo_test_env::hang_bound())
+        .expect("the call reaches the broker's turn")
+    else {
+        panic!("a call made as part of an invocation is dispatched at the broker's turn");
+    };
+    let state = &fixture.state;
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| state.invoke_bridged(*invoke))
+            .join()
+            .unwrap();
+    });
+    tilo_test_env::within("the broker answers the read", settled(pending)).await?;
+    tilo_test_env::within(
+        "the read completes",
+        finished(&fixture.state, caller, &request),
+    )
+    .await;
+    Ok(())
+}
+
+/// The certificate of `device`, one of the owner's devices, as the owner's root signs it.
+fn device_of_the_owner(device: &ed25519_dalek::SigningKey) -> tilo_user_identity::DeviceCert {
+    let mut certificate = tilo_user_identity::DeviceCert {
         user_public_key: root().verifying_key().to_bytes(),
-        device_public_key: [44; 32],
+        device_public_key: device.verifying_key().to_bytes(),
         device_label: "Desk".into(),
         capabilities: tilo_user_identity::DeviceCapabilities::nothing(),
         issued_at_ns: 0,
         expires_at_ns: None,
         signature: [0; 64],
         issuer: None,
-    }
+    };
+    tilo_user_identity::sign_device_cert(&mut certificate, &root()).unwrap();
+    certificate
 }
