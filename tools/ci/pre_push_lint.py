@@ -930,8 +930,13 @@ def lint_runs(root: Path, selection: Selection, formatting: list[str],
     without `-D warnings`: a dependant's warnings are not the push's, and one build of them all
     shares the crates they build on. Asked as t's per-package checks, each dependant was a job of
     its own building those crates again: a push changing a shared crate queued about 100
-    (`check/*`, 106 for one push on t.tilo.so, 2026-11-24). Each command is also the line a
-    failure prints to rerun it.
+    (`check/*`, 106 for one push on t.tilo.so, 2026-11-24). Through t the compile names no
+    features: t's cargo adds workspace-unify to a selection that names none, so its units are the
+    `check` family's, which main keeps built. Named, they resolved over the dependants alone, and
+    the crates below them were units no family builds: with tilo-runtime's and tilo-session's
+    named, their compile built 175 of its 599 units on t.tilo.so right after the same compile
+    without them had stored its own (2026-12-02). The unified features already hold the ones
+    named. Each command is also the line a failure prints to rerun it.
     """
     runs = [Lint("rustfmt pinned", ["bash", str(TOOLS / "ci/check-rustfmt-pin.sh")])]
     if formatting:
@@ -953,7 +958,7 @@ def lint_runs(root: Path, selection: Selection, formatting: list[str],
         if names:
             runs.append(Lint(label, [*cargo, tool, "--locked",
                                      *(item for name in names for item in ("-p", name)),
-                                     *unified_features(root, names),
+                                     *(unified_features(root, names) if checks is None else []),
                                      "--all-targets", "--keep-going", *trailing]))
     return runs
 

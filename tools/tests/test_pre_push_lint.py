@@ -1059,6 +1059,25 @@ class PrePushLintTests(unittest.TestCase):
             "t cargo check --locked -p other -p user --all-targets --keep-going",
             "t test clippy/fixture-native --json"])
 
+    def test_with_t_the_dependants_compile_names_no_features(self):
+        # t's cargo adds workspace-unify to a selection that names no features, so the compile's
+        # units are the check family's, which main keeps built. Named, the features resolved over
+        # the dependants alone and every crate below them was built again.
+        self.with_t()
+        self.write("tools/workspace-unify/Cargo.toml",
+                   '[package]\nname = "workspace-unify"\nversion = "0.0.0"\n\n'
+                   "[target.'cfg(all(target_os = \"linux\", target_arch = \"x86_64\"))'.dependencies]\n"
+                   '"user" = { path = "../../../user", features = ["extra"] }\n')
+        self.commit("chore: unify the features")
+        self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
+        self.write("native/src/lib.rs", LIB.format(answer=26) + MORE)
+        self.commit("feat: answer 26")
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(sorted(self.calls()), [
+            "t cargo check --locked -p user --all-targets --keep-going",
+            "t test clippy/fixture-native --json"])
+
     def test_a_dependant_that_no_longer_compiles_refuses_the_push(self):
         self.with_t()
         self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
