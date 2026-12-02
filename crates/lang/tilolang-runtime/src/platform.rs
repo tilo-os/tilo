@@ -3069,6 +3069,11 @@ impl Core {
         if id == crate::store::EDIT_TEXT_ACTION || id == crate::store::EDIT_FLAG_ACTION {
             return self.word("tilolang-did-edited", "edited it");
         }
+        // A step taken through History (an undo, or a revert from it) is the person's change
+        // through its own view, not a write the platform made for them: it reads as History.
+        if id == crate::store::STEP_ACTION {
+            return sentence(id.trim_start_matches('$'));
+        }
         // A write the platform itself makes (a service's sync, a fixture's data, a view's state)
         // names no words of its own: what changed says what happened, never the write's name.
         if id.starts_with('$') {

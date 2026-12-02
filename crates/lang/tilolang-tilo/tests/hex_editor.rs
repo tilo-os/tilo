@@ -632,10 +632,20 @@ mod cases {
                 .open_view(&me(), &s.app.view("library"), vec![Value::resource(&s.root)])
                 .unwrap();
             window.set_lazy_rows(false).unwrap();
-            let row = find(window.tree(), "ui.ListRow")
-                .unwrap_or_else(|| panic!("the buffer is a row: {}", dump(window.tree())));
-            let key = row.key.clone();
-            window.fire(&key, "activate").unwrap();
+            assert!(
+                find(window.tree(), "ui.ListRow").is_some(),
+                "the buffer is a row: {}",
+                dump(window.tree())
+            );
+            // The list answers the row's activation, as a press on the row asks it: the item
+            // the row stands for opens.
+            let list = find(window.tree(), "ui.VirtualList")
+                .unwrap_or_else(|| panic!("the open files list: {}", dump(window.tree())))
+                .key
+                .clone();
+            window
+                .fire_with(&list, "activate", Some(&Value::resource(&d)))
+                .unwrap();
             let opened: Vec<ResourceRef> = window
                 .poll_events()
                 .into_iter()

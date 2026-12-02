@@ -168,6 +168,11 @@ fn member(name: &str, doc: Workspace, policy: &Shared) -> Replica {
             caller: name.to_owned(),
         });
     replica.host.follow_members();
+    // The workspace's people as this test names them: a sample person by the name it gave.
+    replica
+        .host
+        .runtime()
+        .set_name_host(tilolang_tilo::names::Installed);
     replica
 }
 

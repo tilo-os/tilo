@@ -79,6 +79,16 @@ view two(r: Workspace) {
         agent("planner")
     }
 
+    /// What a window calls its members when a test names them by their ids: the sample people
+    /// and the workspace agent as this membership wrote them, never another spelling of them.
+    struct Given;
+
+    impl tilolang_runtime::NameHost for Given {
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(who.id().to_owned())
+        }
+    }
+
     /// Two people and an agent, as a workspace's membership records them.
     fn membership() -> Vec<Member> {
         vec![
@@ -91,6 +101,9 @@ view two(r: Workspace) {
     fn setup() -> (Runtime, App, ResourceRef, ResourceRef) {
         let app = App::compile(SOURCE, &[]);
         let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        // Named as this test's workspace names its people and its agent: by what the test gave
+        // each of them.
+        rt.set_name_host(Given);
         app.load(&rt);
         let open = rt.create("Workspace").unwrap();
         let private = rt.create("Workspace").unwrap();

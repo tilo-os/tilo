@@ -1809,7 +1809,8 @@ impl Runtime {
         *self.core.models.borrow_mut() = Some(Box::new(host));
     }
 
-    /// How views show an actor's name. Until it is set, an actor is its id.
+    /// How views show an actor's name. Until it is set, nobody is named: `name()` answers none,
+    /// and a view words the unnamed case itself.
     pub fn set_name_host(&self, host: impl crate::core::NameHost + 'static) {
         *self.core.names.borrow_mut() = Some(Box::new(host));
     }

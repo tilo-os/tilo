@@ -62,6 +62,9 @@ mod cases {
         rt.set_notices(raised.clone());
         let sink = MemorySink::new();
         rt.set_sink(sink.clone());
+        // Named as the session names people before the members' record does: a sample person
+        // by the name the test gave them.
+        rt.set_name_host(tilolang_tilo::names::Installed);
         stage_members(&rt, people, None);
         // Mail's own package runs beside Calendar's, so the invitation it hands over has a root
         // to reach.

@@ -41,8 +41,10 @@ default view sidebar for Conversations
 
 /// Opens the direct message with `who`.
 action message_person(all: Conversations, who: Actor) -> Direct {
-    let d = all.channels.insert(Direct(name: who.name(), person: who))
-    d.name = who.name()
+    let d = all.channels.insert(
+        Direct(name: who.name() ?? phrase("tilolang-unnamed-member"), person: who),
+    )
+    d.name = who.name() ?? phrase("tilolang-unnamed-member")
     d.person = who
     d
 }

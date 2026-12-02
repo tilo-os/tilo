@@ -9,6 +9,14 @@ use tilolang_tilo::host::RootView;
 
 use crate::fixtures::Replica;
 
+/// Names the workspace's sample people by the names the test gave them, as a session names
+/// people before the members' record does.
+fn named(r: &Replica) {
+    r.host
+        .runtime()
+        .set_name_host(tilolang_tilo::names::Installed);
+}
+
 const TALK: &str = r#"app so.tilo.lang.talk "Talk"
 
 type Line {
@@ -123,6 +131,7 @@ tilo_test_env::scenario! {
     phase versions_name_who_made_them_when_and_by_which_action_on_every_replica;
     {
         let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+        named(&ada);
         let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
         ada.commit();
         ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
@@ -148,6 +157,7 @@ tilo_test_env::scenario! {
         );
         // Another replica reads the same versions from the document.
         let ben = ada.fork("ben", &[(TALK, &loaded[0].ids)]);
+        named(&ben);
         ben.host.set_clock(|| "2026-10-28T10:00:00Z".to_owned());
         call(&ben, "ben", "reword", vec![line.clone(), Value::text("hi")]);
         ben.commit();
@@ -165,6 +175,7 @@ tilo_test_env::scenario! {
     phase a_scenario_records_each_block_as_its_person_at_its_time;
     {
         let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+        named(&ada);
         let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
         ada.commit();
         ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
@@ -203,6 +214,7 @@ tilo_test_env::scenario! {
     phase the_last_version_is_the_latest_on_every_replica_whichever_order_they_arrive_in;
     {
         let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+        named(&ada);
         let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
         ada.commit();
         ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
@@ -214,6 +226,7 @@ tilo_test_env::scenario! {
         );
         ada.commit();
         let ben = ada.fork("ben", &[(TALK, &loaded[0].ids)]);
+        named(&ben);
         // Each changes the line apart: Ada later than Ben, though Ben's change reaches Ada after
         // her own, and Ada's reaches Ben after his.
         ada.host.set_clock(|| "2026-10-28T10:00:00Z".to_owned());
@@ -243,6 +256,7 @@ tilo_test_env::scenario! {
     {
         for ada_first in [true, false] {
             let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+            named(&ada);
             let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
             ada.commit();
             ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
@@ -254,6 +268,7 @@ tilo_test_env::scenario! {
             );
             ada.commit();
             let ben = ada.fork("ben", &[(TALK, &loaded[0].ids)]);
+            named(&ben);
             ada.host.set_clock(|| "2026-10-28T10:00:00Z".to_owned());
             call(
                 &ada,
@@ -294,6 +309,7 @@ tilo_test_env::scenario! {
     {
         for ada_first in [true, false] {
             let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+            named(&ada);
             let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
             ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
             let line = call(
@@ -304,7 +320,9 @@ tilo_test_env::scenario! {
             );
             ada.commit();
             let ben = ada.fork("ben", &[(TALK, &loaded[0].ids)]);
+            named(&ben);
             let cy = ada.fork("cy", &[(TALK, &loaded[0].ids)]);
+            named(&cy);
             // Ben changes the line twice, one on top of the other, and Ada once between them in
             // time, made apart from both.
             ada.host.set_clock(|| "2026-10-28T09:30:00Z".to_owned());
@@ -384,6 +402,7 @@ tilo_test_env::scenario! {
     // never the one it was made on, whichever change's hash is smaller.
     {
         let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+        named(&ada);
         let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
         ada.commit();
         ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
@@ -395,6 +414,7 @@ tilo_test_env::scenario! {
         );
         ada.commit();
         let ben = ada.fork("ben", &[(TALK, &loaded[0].ids)]);
+        named(&ben);
         // Two changes' hashes order either way half the time: twelve rewords in one second
         // would each come out first by hash about once.
         for round in 0..12 {
@@ -522,6 +542,7 @@ fn rows(view: &mut tilolang_runtime::ViewInstance, n: usize) -> Vec<String> {
 /// A workspace of `n` topics, opened one a minute from 08:00, and the root.
 fn topics(n: usize) -> (Replica, tilolang_runtime::value::ResourceRef, Vec<Value>) {
     let (ada, _) = Replica::new("ada", Workspace::new(), &[(TOPICS, "")]);
+    named(&ada);
     let root = ada.host.root_of("so.tilo.lang.topics").unwrap();
     ada.commit();
     let mut made = Vec::new();
@@ -590,6 +611,7 @@ tilo_test_env::scenario! {
     phase a_field_names_the_version_that_last_changed_it;
     {
         let (ada, loaded) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+        named(&ada);
         let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
         ada.commit();
         ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());
@@ -619,6 +641,7 @@ tilo_test_env::scenario! {
         );
         // Somebody else's change of it names them, on every replica.
         let ben = ada.fork("ben", &[(TALK, &loaded[0].ids)]);
+        named(&ben);
         ben.host.set_clock(|| "2026-10-28T10:00:00Z".to_owned());
         call(&ben, "ben", "reword", vec![line.clone(), Value::text("hi")]);
         ben.commit();
@@ -675,6 +698,7 @@ fn undo(r: &Replica) {
 #[test]
 fn undo_puts_a_field_back_to_the_version_that_last_changed_it() {
     let (ada, _) = Replica::new("ada", Workspace::new(), &[(TALK, "")]);
+    named(&ada);
     let talk = ada.host.root_of("so.tilo.lang.talk").unwrap();
     ada.commit();
     ada.host.set_clock(|| "2026-10-28T09:00:00Z".to_owned());

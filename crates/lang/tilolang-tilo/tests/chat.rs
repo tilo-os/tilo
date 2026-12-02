@@ -13,6 +13,24 @@ use crate::fixtures::CHAT;
 
 const APP: &str = "so.tilo.chat";
 
+/// What a window calls the workspace's people: a sample person by the name a test gave them,
+/// and an agent by the id the workspace admitted it under, as the members' record names it.
+struct WorkspaceNames;
+
+impl tilolang_runtime::NameHost for WorkspaceNames {
+    fn name(&self, who: &Actor) -> Option<String> {
+        who.agent_id().map_or_else(
+            || tilolang_tilo::names::installed(who),
+            |agent| Some(agent.to_owned()),
+        )
+    }
+}
+
+/// Names the workspace's people as the test's workspace names them.
+fn named(r: &Replica) {
+    r.host.runtime().set_name_host(WorkspaceNames);
+}
+
 pub(crate) fn call(r: &Replica, action: &str, args: Vec<Value>) -> Value {
     r.call(APP, action, args)
 }
@@ -1223,6 +1241,7 @@ tilo_test_env::scenario! {
             &[CHAT],
             Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
         );
+        named(&ada);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let ben = ada.fork("ben", &[CHAT]);
@@ -1310,6 +1329,7 @@ tilo_test_env::scenario! {
     // says nothing.
     {
         let (ada, _) = Replica::new("ada", Workspace::new(), &[CHAT]);
+        named(&ada);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         let design = call(&ada, "new_channel", vec![all, Value::text("design")]);
@@ -1363,6 +1383,7 @@ tilo_test_env::scenario! {
             &[CHAT],
             Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
         );
+        named(&ada);
         let all = Value::resource(&ada.host.root_of(APP).unwrap());
         ada.commit();
         crate::fixtures::stage_members(&ada.host,
@@ -3005,6 +3026,7 @@ fn the_workspaces_people_are_a_page_of_their_own() {
         &[CHAT],
         Some(tilo_action_policy::MemberAccess::person(policy, "ada")),
     );
+    named(&ada);
     let all = ada.host.root_of(APP).unwrap();
     ada.commit();
 

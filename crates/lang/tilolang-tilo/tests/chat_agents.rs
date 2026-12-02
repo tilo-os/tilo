@@ -324,6 +324,8 @@ fn start_sub_agent(open: &mut ViewInstance, job: &str) {
     let entry = crate::tasks::key_of(open, "ui.TextInput", &|node| {
         node.props.get("placeholder") == Some(&Value::text("What the sub-agent should do"))
     });
+    open.edit(&entry, &Value::text(job))
+        .expect("the job is typed");
     open.fire_with(&entry, "submit", Some(&Value::text(job)))
         .expect("the job is typed and entered");
     open.poll_patches().expect("the window runs the ask");
