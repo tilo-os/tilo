@@ -455,6 +455,9 @@ pub struct Instance {
     /// What the window's device says its person may do, once its embedder asks it
     /// ([`Self::set_verdicts`]).
     verdicts: RefCell<Option<Rc<crate::authority::VerdictSource>>>,
+    /// The private store a window on a device with no workspace keeps, and what its launch
+    /// decided of what it shows ([`Self::set_local_window`]), handed to the host as it opens.
+    local_window: RefCell<Option<(Vec<String>, Vec<tilo_actions::shown::ActionDecision>)>>,
     /// Where the host reads the workspace's content from, once its embedder has one.
     content: Rc<RefCell<Option<crate::content::ContentSource>>>,
     platform: Rc<dyn Platform>,
@@ -709,6 +712,7 @@ impl Instance {
             store: config.store,
             access: Rc::default(),
             verdicts: RefCell::default(),
+            local_window: RefCell::default(),
             content: Rc::default(),
             platform,
             names: Rc::new(names),
@@ -850,6 +854,21 @@ impl Instance {
             host.as_window(Rc::clone(&source));
         }
         *self.verdicts.borrow_mut() = Some(source);
+    }
+
+    /// The window is on a device with no workspace: the records of `apps` — the app and the
+    /// packages it is made with — are the person's own private store, and `handed` is what its
+    /// launch decided of what it shows. The host reads both as it opens, and is told at once
+    /// where it is already open.
+    pub fn set_local_window(
+        &self,
+        apps: Vec<String>,
+        handed: Vec<tilo_actions::shown::ActionDecision>,
+    ) {
+        if let Some(host) = self.host.borrow().as_ref() {
+            host.as_local_window(apps.clone(), handed.clone());
+        }
+        *self.local_window.borrow_mut() = Some((apps, handed));
     }
 
     /// Read the workspace's content from `source`: its owners' limits and the content a limit
@@ -1698,6 +1717,9 @@ impl Instance {
         }
         if let Some(source) = self.verdicts.borrow().as_ref() {
             host.as_window(Rc::clone(source));
+        }
+        if let Some((apps, handed)) = self.local_window.borrow().as_ref() {
+            host.as_local_window(apps.clone(), handed.clone());
         }
     }
 

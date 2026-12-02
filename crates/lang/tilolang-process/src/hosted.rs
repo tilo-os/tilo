@@ -2588,9 +2588,7 @@ fn open_instance(
         let apps: Vec<String> = std::iter::once(bundle.meta.app.clone())
             .chain(bundle.imports.iter().map(|import| import.meta.app.clone()))
             .collect();
-        if let Some(host) = instance.host() {
-            host.as_local_window(apps, spec.verdicts.clone());
-        }
+        instance.set_local_window(apps, spec.verdicts.clone());
     } else {
         let read = verdicts.permissions.clone();
         instance.set_verdicts(Rc::new(move |node, kind| {
