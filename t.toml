@@ -3375,8 +3375,9 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-browser-runtime --lib --target wasm32-unknown-unknown --profile wasm-split-check"
 run = "bash tools/ci/publish/web-entry-bundle.sh wasm /target/publish/web-entry-dev/wasm check"
 needs = ["test-assets"]
-env = { CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { TILO_TEST_ASSET_SEED = "/target/test-assets" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/web-entry-dev/wasm/**"]
 on = ["dispatch"]
 
@@ -9010,8 +9011,8 @@ name = "lounge-check-binaries"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked --profile lounge-check -p tilo-daemon -p tilo-cli --features tilo-daemon/agents --bin tilo-runtime --bin tilo"
 run = "bash tools/ci/publish/lounge-binaries.sh /target/publish/lounge-check/binaries lounge-check"
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/lounge-check/binaries/**"]
 # A node's first run of this builds the whole graph from nothing through the compiler cache; after
 # that t books it from what it measured. A change to a leaf crate recompiles that crate and what
@@ -9171,8 +9172,8 @@ name = "lounge-check-cli"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked --profile lounge-check -p tilo-cli -p tilo-daemon --bin tilo --bin tilo-runtime"
 run = "# The tilo command and the daemon it starts, packed together as cli-release.sh packs them, with\n# the launcher beside them a device starts every app through (a check's, reading the trust list it\n# is given rather than the image's).\ncargo build --locked --profile lounge-check -p tilo-cli -p tilo-daemon --bin tilo --bin tilo-runtime\ncargo build --locked --profile lounge-check -p launcher --features launcher/dev-overrides --bin tilo-launcher\nrm -rf /target/publish/lounge-check/cli\nmkdir -p /target/publish/lounge-check/cli\ncp \"$CARGO_TARGET_DIR/lounge-check/tilo\" \"$CARGO_TARGET_DIR/lounge-check/tilo-runtime\" \"$CARGO_TARGET_DIR/lounge-check/tilo-launcher\" /target/publish/lounge-check/cli/\n"
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/lounge-check/cli/**"]
 default = false
 
@@ -9508,8 +9509,8 @@ name = "tilo-sh-check-programs"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked --profile lounge-check -p tilo-api -p fake-discord -p tilolang-process -p tilo-account-probe --example mail_stand_in --bin tilo-api --bin fake-discord --bin tilolang-process"
 run = "bash tools/ci/publish/tilo-sh-check-programs.sh /target/publish/tilo-sh-check-programs"
-env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/tilo-sh-check-programs/**"]
 default = false
 
@@ -9538,9 +9539,10 @@ default = false
 [[check]]
 name = "tilo-sh-programs"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked --profile lounge-check --features tilo-daemon/agents -p tilo-daemon --bin tilo-runtime"
 run = "bash tools/ci/publish/tilo-sh-programs.sh /target/publish/tilo-sh-programs"
-env = { CARGO_BUILD_JOBS = "16" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/tilo-sh-programs/**"]
 default = false
 
@@ -10479,8 +10481,9 @@ on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 name = "api-dev-binaries"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/server-binaries.sh api /target/publish/api-dev/binaries"
-env = { CARGO_BUILD_JOBS = "8", TILO_SERVER_LTO = "off" }
+env = { TILO_SERVER_LTO = "off" }
 requires = ["arch=x86_64"]
+heavy = true
 outputs = ["/target/publish/api-dev/binaries/**"]
 timeout_secs = 7200
 on = ["dispatch"]
