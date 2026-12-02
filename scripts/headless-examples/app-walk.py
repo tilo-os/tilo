@@ -2881,9 +2881,37 @@ class Walk:
         return {"opened": self.v["id"], "window_of": self.v["id"], "waited_ms": waited,
                 **took}
 
+    def window_control(self, selector):
+        """The control `selector` names that stands in the window this step opened, where a name
+        more than one surface goes by is told apart by where it stands — a row and the window's
+        tab of the same words are two controls, and a person's click is in the window they look
+        at. The first of that name serves when the step opened no window or none of them
+        stands in it."""
+        found = control(self.session, selector)
+        window = self.opened_window or {}
+        area = window.get("rect")
+        if found is None or area is None or len(area) != 4:
+            return found
+        x, y, w, h = (float(v) for v in area)
+
+        def inside(target) -> bool:
+            rect = target.get("rect")
+            if not rect or len(rect) != 4:
+                return False
+            tx, ty, tw, th = (float(v) for v in rect)
+            across, down = tx + tw / 2, ty + th / 2
+            return x <= across <= x + w and y <= down <= y + h
+
+        if inside(found):
+            return found
+        for target in targets_of(self.session, [selector]):
+            if inside(target):
+                return target
+        return found
+
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
-        found = control(self.session, selector)
+        found = self.window_control(selector)
         press(self.session, selector, window=self.opened_window)
         return {"pressed": selector, "offered": found is not None, **self.identity(found)}
 
@@ -3079,7 +3107,8 @@ class Walk:
         control whose own press the walk cannot address by name. One past the
         window's edge is wheeled into it first, as a person reaches it."""
         selector = pick(value, self.variant)
-        target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector))
+        target = until_shown(
+            f"the control {selector!r}", lambda: self.window_control(selector))
         target = into_view(self.session, selector, self.window_of(), target)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
@@ -3144,7 +3173,8 @@ class Walk:
         """A second-button press where the control `selector` names is drawn: a
         row's or an area's own menu, opened the way a person opens it."""
         selector = pick(value, self.variant)
-        target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector))
+        target = until_shown(
+            f"the control {selector!r}", lambda: self.window_control(selector))
         x, y, w, h = target["rect"]
         # A row is laid out as wide as its list's content and cut by the column that holds it:
         # its rect reaches past what the window draws of it, so the press goes just in from its
