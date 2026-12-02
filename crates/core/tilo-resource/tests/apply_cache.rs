@@ -14,7 +14,7 @@
 use std::cell::Cell;
 
 use automerge::transaction::Transactable as _;
-use automerge::{ObjId, ObjType, ROOT, ReadDoc as _, ScalarValue};
+use automerge::{ActorId, ObjId, ObjType, ROOT, ReadDoc as _, ScalarValue};
 use tilo_automerge::ApplyIncoming as _;
 
 use tilo_resource::__private::{Value, forget_all};
@@ -174,6 +174,11 @@ fn follow(replica: &mut Replica<Checklist, AppNamed>) {
 /// A checklist of `count` tasks, written straight into a new document.
 fn seeded(count: usize) -> Replica<Checklist, AppNamed> {
     let mut replica = Replica::<Checklist>::new().in_app("so.tilo.model", "Model");
+    // The seed's own change commits under this actor, so every hash these tests read is the
+    // same in every process: a failure then names its order.
+    replica
+        .doc_mut()
+        .set_actor(ActorId::from(b"seed".as_slice()));
     let mut record = Checklist::default();
     for n in 0..count {
         record.tasks.push(
@@ -290,13 +295,32 @@ fn raw_write(doc: &mut Doc, rng: &mut Lcg) {
 
 #[test]
 fn cached_apply_is_replay_identical() {
+    // The actor ids make the changes they write hash, and a document applies the changes since
+    // a kept version in hash order. Every order of three distinct actors is swept, so a cache
+    // that depends on that order fails here whatever the process draws.
+    for actors in [
+        [1_u8, 2, 3],
+        [1, 3, 2],
+        [2, 1, 3],
+        [2, 3, 1],
+        [3, 1, 2],
+        [3, 2, 1],
+    ] {
+        replay_identical(actors);
+    }
+}
+
+/// One run of the sweep: `live` keeps the record from action to action, `cold` replays each of
+/// its actions with nothing kept, and `remote` is a member whose changes, actions and raw writes
+/// alike, both take in; each acts as the actor `actors` names for it.
+fn replay_identical(actors: [u8; 3]) {
     let mut rng = Lcg(29);
-    // `live` acts with the record kept from action to action; `cold`
-    // replays each of its actions with nothing kept; `remote` is a
-    // member whose changes, actions and raw writes alike, both take in.
     let mut live = seeded(12);
     let mut cold = live.fork();
     let mut remote = live.fork();
+    live.doc_mut().set_actor(ActorId::from(vec![actors[0]]));
+    cold.doc_mut().set_actor(ActorId::from(vec![actors[1]]));
+    remote.doc_mut().set_actor(ActorId::from(vec![actors[2]]));
     let mut live_loads = 0;
     let mut cold_loads = 0;
     let mut replayed = 0;
@@ -323,6 +347,47 @@ fn cached_apply_is_replay_identical() {
             let ((), (loads, _)) = counted(|| cold.replay(&envelope).unwrap());
             cold_loads += loads;
             replayed += 1;
+            if live.heads() != cold.heads() {
+                let live_head = live.heads()[0];
+                let cold_head = cold.heads()[0];
+                let live_change = live.doc_mut().get_change_by_hash(&live_head).unwrap();
+                let cold_change = cold.doc_mut().get_change_by_hash(&cold_head).unwrap();
+                let live_touches = live
+                    .doc_mut()
+                    .committed_document()
+                    .change_touches(&live_change)
+                    .unwrap();
+                let cold_touches = cold
+                    .doc_mut()
+                    .committed_document()
+                    .change_touches(&cold_change)
+                    .unwrap();
+                eprintln!(
+                    "round {round} step {step}: live {} ops, cold {} ops",
+                    live_change.len(),
+                    cold_change.len()
+                );
+                for write in &live_touches.writes {
+                    if !cold_touches.writes.contains(write) {
+                        eprintln!("  live wrote only {write:?}");
+                    }
+                }
+                for write in &cold_touches.writes {
+                    if !live_touches.writes.contains(write) {
+                        eprintln!("  cold wrote only {write:?}");
+                    }
+                }
+                for made in &live_touches.made {
+                    if !cold_touches.made.contains(made) {
+                        eprintln!("  live made only {:?}", made.0);
+                    }
+                }
+                for made in &cold_touches.made {
+                    if !live_touches.made.contains(made) {
+                        eprintln!("  cold made only {:?}", made.0);
+                    }
+                }
+            }
             assert_eq!(
                 live.heads(),
                 cold.heads(),
@@ -518,6 +583,47 @@ fn cached_grid_apply_is_replay_identical() {
             forget_all();
             cold.replay(&envelope).unwrap();
             replayed += 1;
+            if live.heads() != cold.heads() {
+                let live_head = live.heads()[0];
+                let cold_head = cold.heads()[0];
+                let live_change = live.doc_mut().get_change_by_hash(&live_head).unwrap();
+                let cold_change = cold.doc_mut().get_change_by_hash(&cold_head).unwrap();
+                let live_touches = live
+                    .doc_mut()
+                    .committed_document()
+                    .change_touches(&live_change)
+                    .unwrap();
+                let cold_touches = cold
+                    .doc_mut()
+                    .committed_document()
+                    .change_touches(&cold_change)
+                    .unwrap();
+                eprintln!(
+                    "round {round} step {step}: live {} ops, cold {} ops",
+                    live_change.len(),
+                    cold_change.len()
+                );
+                for write in &live_touches.writes {
+                    if !cold_touches.writes.contains(write) {
+                        eprintln!("  live wrote only {write:?}");
+                    }
+                }
+                for write in &cold_touches.writes {
+                    if !live_touches.writes.contains(write) {
+                        eprintln!("  cold wrote only {write:?}");
+                    }
+                }
+                for made in &live_touches.made {
+                    if !cold_touches.made.contains(made) {
+                        eprintln!("  live made only {:?}", made.0);
+                    }
+                }
+                for made in &cold_touches.made {
+                    if !live_touches.made.contains(made) {
+                        eprintln!("  cold made only {:?}", made.0);
+                    }
+                }
+            }
             assert_eq!(
                 live.heads(),
                 cold.heads(),

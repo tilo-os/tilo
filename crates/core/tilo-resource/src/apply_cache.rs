@@ -244,9 +244,11 @@ pub(crate) fn take_any(
         return None;
     }
     let refreshed = if alone {
-        taking_stored(doc, || refresh(state.as_mut(), doc, &delta))
+        taking_stored(doc, || {
+            reading_orders(|| refresh(state.as_mut(), doc, &delta))
+        })
     } else {
-        refresh(state.as_mut(), doc, &delta)
+        reading_orders(|| refresh(state.as_mut(), doc, &delta))
     };
     if !refreshed {
         return None;
@@ -344,6 +346,10 @@ type StoredItems = std::rc::Rc<HashMap<ObjId, Box<dyn Any>>>;
 const STORED_KEPT: usize = 4;
 
 thread_local! {
+    /// Whether the refresh under way is the write record's, whose orders are read when known:
+    /// an entry's order key can become the visible one beside a concurrent change the delta does
+    /// not name, and a record kept with the order read before would carry it into the next write.
+    static READING_ORDERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The items noted by the write under way on this thread, if there is one.
     static STORING: RefCell<Option<HashMap<ObjId, Box<dyn Any>>>> = const { RefCell::new(None) };
     /// The items of the latest writes, newest last.
@@ -357,6 +363,24 @@ thread_local! {
 /// objects its rolled back transaction never made.
 pub(crate) fn begin_storing() {
     STORING.with(|storing| *storing.borrow_mut() = Some(HashMap::new()));
+}
+
+/// Call `refresh` as the write record's, whose readers read a touched entry's order key when
+/// they know it: a concurrent change's op can become the visible order beside the delta's.
+fn reading_orders<T>(refresh: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            READING_ORDERS.with(|reading| reading.set(self.0));
+        }
+    }
+    let _restore = Restore(READING_ORDERS.with(|reading| reading.replace(true)));
+    refresh()
+}
+
+/// Whether the refresh under way is the write record's, reading touched entries' order keys.
+pub(crate) fn is_reading_orders() -> bool {
+    READING_ORDERS.with(std::cell::Cell::get)
 }
 
 /// The item `shared` (an `Arc` of it) was stored whole under the new entry

@@ -1206,6 +1206,7 @@ fn touched_entry(
     key: &str,
     delta: &Delta,
     below: bool,
+    ordered: bool,
 ) -> Result<Touched, ModelError> {
     let entry = match doc.get(map, key)? {
         Some((Value::Object(ObjType::Map), entry)) => entry,
@@ -1225,10 +1226,16 @@ fn touched_entry(
             .located(key)
     };
     if below {
-        let order = if delta.key(&entry, ORDER) == Touch::Untouched {
-            None
-        } else {
+        // The write record reads an order key it already knows whenever the entry is touched:
+        // the delta need not name every write to it — an op a concurrent change holds can become
+        // the visible one beside it — and keeping the value read before would carry an order the
+        // document no longer shows into the next write. A reader following a view keeps what it
+        // showed, and an unknown order is read only when the delta names the write.
+        let known = ordered && crate::apply_cache::is_reading_orders();
+        let order = if known || delta.key(&entry, ORDER) != Touch::Untouched {
             Some(order(doc)?)
+        } else {
+            None
         };
         return Ok(Touched::Below { entry, order });
     }
@@ -2652,7 +2659,8 @@ fn refresh_entries(
         let item_id = Id(key.to_owned());
         let position = entries.find(&item_id);
         let below = touched.key(key) == Touch::Below && position.is_some();
-        let touched_now = match touched_entry(doc, id, key, delta, below) {
+        let ordered = position.and_then(|at| entries.order_at(at)).is_some();
+        let touched_now = match touched_entry(doc, id, key, delta, below, ordered) {
             Ok(touched_now) => touched_now,
             Err(error) if quarantines(&error) => {
                 if let Some(position) = position {

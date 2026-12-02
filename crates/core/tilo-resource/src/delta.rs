@@ -238,6 +238,10 @@ impl Delta {
                 return Self::everything();
             };
             for (made, obj, key) in writes.made {
+                // An object a change made is new as it stands: what it holds was written with
+                // it, whether or not the change reports each inner key among its writes. A
+                // reader bringing an entry up to date reads a made one whole, order key and all.
+                index.entry(made.clone()).or_default().all = true;
                 created.insert(made, (obj, key));
             }
             for (obj, key) in writes.writes {
@@ -518,6 +522,24 @@ mod tests {
             assert_eq!(asked.get(), 1);
             assert_eq!(delta.under(&blocks).key("b"), Touch::Below);
             assert_eq!(delta.under(&block).key("text"), Touch::Below);
+        }
+
+        phase an_object_made_whole_is_touched_whole;
+        {
+            let mut doc = Doc::new();
+            doc.put(ROOT, "x", 1).unwrap();
+            doc.commit();
+            let mut tracker = Tracker::new();
+            tracker.start(&mut doc);
+            let entry = doc.put_object(ROOT, "entry", ObjType::Map).unwrap();
+            doc.put(&entry, "k", "k").unwrap();
+            doc.put(&entry, "v", "l").unwrap();
+            doc.commit();
+            let delta = tracker.delta(&mut doc);
+            // What a change makes is new as it stands: a reader refreshing it reads it whole,
+            // order key and all, rather than trusting what it read from the object before it.
+            assert!(delta.under(&entry).is_all(), "a made object is touched whole");
+            assert_eq!(delta.under(&entry).key("k"), Touch::Written);
         }
 
         phase merged_deltas_read_as_one;
