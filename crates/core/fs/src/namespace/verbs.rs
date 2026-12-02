@@ -576,7 +576,7 @@ impl Namespace {
             let mut gone = vec![id.clone()];
             let mut at = 0;
             while let Some(parent) = gone.get(at).cloned() {
-                gone.extend(self.tree.children(&parent).cloned());
+                gone.extend(self.tree.children(&parent).map(ToString::to_string));
                 at = at.saturating_add(1);
             }
             // What a folder holds goes to the trash on its own first: only an entry of the

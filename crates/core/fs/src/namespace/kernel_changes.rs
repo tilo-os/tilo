@@ -69,16 +69,16 @@ impl Namespace {
         }
         let mut changes = KernelChanges::default();
         for id in &touched {
-            if let Some(&ino) = self.id_to_ino.get(id) {
+            if let Some(&ino) = self.id_to_ino.get(id.as_str()) {
                 changes.nodes.insert(ino);
             }
             let now = self
                 .tree
                 .placement
-                .get(id)
-                .map(|(parent, _)| parent.clone());
+                .get(id.as_str())
+                .map(|(parent, _)| parent.to_string());
             for parent in now.into_iter().chain(before.get(id).cloned()) {
-                if let Some(&ino) = self.id_to_ino.get(&parent) {
+                if let Some(&ino) = self.id_to_ino.get(parent.as_str()) {
                     changes.directories.insert(ino);
                 }
             }
@@ -90,7 +90,7 @@ impl Namespace {
     /// root, `None` when unknown or not reaching the root.
     #[must_use]
     pub fn kernel_path_for(&self, ino: u64) -> Option<PathBuf> {
-        let mut cur = self.ino_to_id.get(&ino)?.as_str();
+        let mut cur: &str = self.ino_to_id.get(&ino)?;
         let mut names = Vec::new();
         let mut hops = self.tree.placement.len().saturating_add(1);
         while cur != ROOT_ID {

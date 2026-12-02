@@ -251,7 +251,7 @@ impl Namespace {
                     fs_protocol::tree::list_chunk(self.doc.index_mut(), chunk)?;
                 }
                 self.ino_to_id.retain(|ino, _| *ino == ROOT_INO);
-                self.id_to_ino.retain(|id, _| id == ROOT_ID);
+                self.id_to_ino.retain(|id, _| &**id == ROOT_ID);
                 self.cycle_scan_pending = true;
                 self.placed_since_resolve.clear();
                 let touched = self.load_records(records)?;

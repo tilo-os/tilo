@@ -93,3 +93,35 @@ fn a_file_written_into_a_large_tree_costs_what_one_into_a_small_tree_does() {
         small / WINDOW
     );
 }
+
+/// Files created in one window, after the tree already holds as many.
+const CREATED: isize = 4_000;
+
+/// The most a created file may leave its namespace holding.
+const HELD_PER_FILE: isize = 5_300;
+
+/// What a file created in a tree leaves its namespace holding: its node in the tree's document,
+/// and its place in the indexes that find it by inode, by parent and name, and by record. Those
+/// indexes name the node by one shared id rather than a copy each, so a tree of 100k files holds
+/// each name once: about 4,950 bytes a file, most of it the document, against 5,670 when each
+/// index held its own copy. Bytes held are counted, not time.
+#[test]
+fn a_file_created_in_a_tree_holds_its_node_once() {
+    let mut namespace = Namespace::new("writer").unwrap();
+    let create = |namespace: &mut Namespace, from: isize| {
+        for file in from..from + CREATED {
+            namespace
+                .create_file(ROOT_INO, format!("file-{file:07}"), None, 1, 1)
+                .unwrap();
+        }
+    };
+    create(&mut namespace, 0);
+    let before = heap::held();
+    create(&mut namespace, CREATED);
+    let per_file = (heap::held() - before) / CREATED;
+    eprintln!("a file created in a tree holds {per_file} bytes");
+    assert!(
+        per_file <= HELD_PER_FILE,
+        "a file created in a tree holds {per_file} bytes, past {HELD_PER_FILE}"
+    );
+}

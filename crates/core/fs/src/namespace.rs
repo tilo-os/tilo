@@ -7,7 +7,7 @@
 //! Inode numbers are a local `NodeId` to `u64` index; a rename keeps the node id, so
 //! the inode stays stable.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, UNIX_EPOCH};
 
 use tilo_lock::MutexRecover as _;
@@ -259,31 +259,82 @@ struct NodeWalk {
     occurrences: HashMap<FileDocumentId, usize>,
 }
 
+/// A node's id as the indexes hold it: one allocation, shared by every index that names the
+/// node. A tree of 100k files named each node in seven places, each a copy of its own.
+type NodeId = std::sync::Arc<str>;
+
+/// The nodes under one name, or bound to one record, in order: almost always one, so kept in a
+/// vector rather than a tree set, which allocated a node of a dozen slots for each file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Ids(Vec<NodeId>);
+
+impl Ids {
+    fn insert(&mut self, id: NodeId) {
+        if let Err(at) = self.0.binary_search(&id) {
+            self.0.insert(at, id);
+        }
+    }
+
+    fn remove(&mut self, id: &str) {
+        if let Ok(at) = self.0.binary_search_by(|held| (**held).cmp(id)) {
+            self.0.remove(at);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, NodeId> {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Ids {
+    type Item = &'a NodeId;
+    type IntoIter = std::slice::Iter<'a, NodeId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// Structural index over every node in the document: where each node sits and, per
 /// parent, its children by name. `lookup`, `readdir` and name checks consult it instead
 /// of scanning every node. Local placement writes update it node by node; an opaque
 /// document import rebuilds it.
 #[derive(Clone, Debug, Default)]
 struct TreeIndex {
-    placement: HashMap<String, (String, FileNameV1)>,
-    children: HashMap<String, BTreeMap<FileNameV1, BTreeSet<String>>>,
+    placement: HashMap<NodeId, (NodeId, FileNameV1)>,
+    children: HashMap<NodeId, BTreeMap<FileNameV1, Ids>>,
     /// The nodes carrying each stable record id, live or trashed; a node's record id is
     /// written once, when the node is created or migrated.
-    records: HashMap<FileDocumentId, BTreeSet<String>>,
-    resource_of: HashMap<String, FileDocumentId>,
+    records: HashMap<FileDocumentId, Ids>,
+    resource_of: HashMap<NodeId, FileDocumentId>,
 }
 
 impl TreeIndex {
+    /// `id` as the index holds it already, or as a new allocation for a node it does not name.
+    fn node_id(&self, id: &str) -> NodeId {
+        self.placement
+            .get_key_value(id)
+            .map(|(held, _)| held)
+            .or_else(|| self.resource_of.get_key_value(id).map(|(held, _)| held))
+            .or_else(|| self.children.get_key_value(id).map(|(held, _)| held))
+            .map_or_else(|| NodeId::from(id), NodeId::clone)
+    }
+
     fn bind_document(&mut self, id: &str, document_id: FileDocumentId) {
         if self.resource_of.get(id) == Some(&document_id) {
             return;
         }
-        self.unbind_document(id);
+        let id = self.node_id(id);
+        self.unbind_document(&id);
         self.records
             .entry(document_id)
             .or_default()
-            .insert(id.to_string());
-        self.resource_of.insert(id.to_string(), document_id);
+            .insert(NodeId::clone(&id));
+        self.resource_of.insert(id, document_id);
     }
 
     fn unbind_document(&mut self, id: &str) {
@@ -298,7 +349,7 @@ impl TreeIndex {
         }
     }
 
-    fn nodes_of(&self, document_id: FileDocumentId) -> impl Iterator<Item = &String> {
+    fn nodes_of(&self, document_id: FileDocumentId) -> impl Iterator<Item = &NodeId> {
         self.records.get(&document_id).into_iter().flatten()
     }
 
@@ -319,27 +370,28 @@ impl TreeIndex {
         }
     }
 
-    fn place(&mut self, id: &str, parent: String, name: FileNameV1) {
+    fn place(&mut self, id: &str, parent: &str, name: FileNameV1) {
         if self
             .placement
             .get(id)
             .is_some_and(|(current_parent, current_name)| {
-                *current_parent == parent && *current_name == name
+                **current_parent == *parent && *current_name == name
             })
         {
             return;
         }
-        self.remove(id);
+        let (id, parent) = (self.node_id(id), self.node_id(parent));
+        self.remove(&id);
         self.children
-            .entry(parent.clone())
+            .entry(NodeId::clone(&parent))
             .or_default()
             .entry(name.clone())
             .or_default()
-            .insert(id.to_string());
-        self.placement.insert(id.to_string(), (parent, name));
+            .insert(NodeId::clone(&id));
+        self.placement.insert(id, (parent, name));
     }
 
-    fn named<'a>(&'a self, parent: &str, name: &[u8]) -> impl Iterator<Item = &'a String> {
+    fn named<'a>(&'a self, parent: &str, name: &[u8]) -> impl Iterator<Item = &'a NodeId> {
         let name = FileNameV1::from(name.to_vec());
         self.children
             .get(parent)
@@ -348,7 +400,7 @@ impl TreeIndex {
             .flatten()
     }
 
-    fn children<'a>(&'a self, parent: &str) -> impl Iterator<Item = &'a String> {
+    fn children<'a>(&'a self, parent: &str) -> impl Iterator<Item = &'a NodeId> {
         self.children
             .get(parent)
             .into_iter()
@@ -502,8 +554,8 @@ pub struct Namespace {
     /// The document; its every change is announced to [`Self::subscribe_changes`]
     /// ([`changes`]).
     doc: Chunks,
-    ino_to_id: HashMap<u64, String>,
-    id_to_ino: HashMap<String, u64>,
+    ino_to_id: HashMap<u64, NodeId>,
+    id_to_ino: HashMap<NodeId, u64>,
     next_ino: u64,
     author: String,
     /// The person whose certified device this mount is, when it is one: its changes and the
@@ -757,7 +809,7 @@ impl Namespace {
                 }
                 if let Some(thumb) = self
                     .id_to_ino
-                    .get(&id)
+                    .get(id.as_str())
                     .and_then(|original| self.thumb_hash(*original))
                 {
                     fresh.set_thumb(ino, &thumb);
@@ -797,8 +849,9 @@ impl Namespace {
             opened_ms: tilo_clock::unix_now_ns() / 1_000_000,
             meta_reads: MetaReads::default(),
         };
-        ns.ino_to_id.insert(ROOT_INO, ROOT_ID.to_string());
-        ns.id_to_ino.insert(ROOT_ID.to_string(), ROOT_INO);
+        let root = NodeId::from(ROOT_ID);
+        ns.ino_to_id.insert(ROOT_INO, NodeId::clone(&root));
+        ns.id_to_ino.insert(root, ROOT_INO);
         ns
     }
 
@@ -892,7 +945,7 @@ impl Namespace {
         read_name(&self.doc, &self.node(id)?, "name")
     }
     pub fn live_kind(&self, ino: u64) -> Option<FileType> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         if id == ROOT_ID {
             return Some(NodeKind::Dir.to_file_type());
         }
@@ -923,7 +976,7 @@ impl Namespace {
             Some((parent, name))
         });
         match placement {
-            Some((parent, name)) => self.tree.place(id, parent, name),
+            Some((parent, name)) => self.tree.place(id, &parent, name),
             None => self.tree.remove(id),
         }
     }
@@ -1022,14 +1075,17 @@ impl Namespace {
     }
 
     fn children(&self, parent_id: &str) -> Vec<String> {
-        self.tree.children(parent_id).cloned().collect()
+        self.tree
+            .children(parent_id)
+            .map(ToString::to_string)
+            .collect()
     }
 
     fn child_named(&self, parent_id: &str, name: impl AsRef<[u8]>) -> Option<String> {
         self.tree
             .named(parent_id, name.as_ref())
             .find(|id| self.reaches_root(id))
-            .cloned()
+            .map(ToString::to_string)
     }
 
     fn is_ancestor(&self, maybe_ancestor: &str, id: &str) -> bool {
@@ -1055,13 +1111,14 @@ impl Namespace {
         }
         let ino = self.next_ino;
         self.next_ino = self.next_ino.saturating_add(1);
-        self.id_to_ino.insert(id.to_string(), ino);
-        self.ino_to_id.insert(ino, id.to_string());
+        let id = self.tree.node_id(id);
+        self.id_to_ino.insert(NodeId::clone(&id), ino);
+        self.ino_to_id.insert(ino, id);
         ino
     }
 
     pub fn id_for_ino(&self, ino: u64) -> Option<&str> {
-        self.ino_to_id.get(&ino).map(std::string::String::as_str)
+        self.ino_to_id.get(&ino).map(|id| &**id)
     }
 
     pub fn file_name_for(&self, ino: u64) -> Option<FileNameV1> {
@@ -1319,7 +1376,7 @@ impl Namespace {
         if matches.next().is_some() {
             return Err(BindingProjectionError::UnknownOrDuplicateDocument);
         }
-        Ok(Some(id.clone()))
+        Ok(Some(id.to_string()))
     }
 
     fn placement_name_of(&self, id: &str) -> Option<FileNameV1> {
@@ -1456,7 +1513,7 @@ impl Namespace {
             .tree
             .nodes_of(document_id)
             .filter(|id| self.document_id_for_id(id) == Some(document_id) && self.reaches_root(id));
-        let only = live.next()?.clone();
+        let only = live.next()?.to_string();
         if live.next().is_some() {
             return None;
         }
@@ -1607,7 +1664,7 @@ impl Namespace {
     }
 
     pub fn getattr(&self, ino: u64) -> Option<FileAttr> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         if id == ROOT_ID {
             return Some(self.root_attr());
         }
@@ -1635,7 +1692,7 @@ impl Namespace {
     /// Attribute lookup for a kernel file handle whose directory entry has since been unlinked or
     /// replaced. Path lookup keeps using [`Self::getattr`]; only an open handle reaches this view.
     pub(crate) fn getattr_including_unlinked(&self, ino: u64) -> Option<FileAttr> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         if id == ROOT_ID {
             return Some(self.root_attr());
         }
@@ -1644,7 +1701,7 @@ impl Namespace {
     }
 
     pub(crate) fn attr_and_hash(&self, ino: u64) -> Option<(FileAttr, Option<Hash>)> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         if id == ROOT_ID {
             return Some((self.root_attr(), None));
         }
@@ -1661,7 +1718,7 @@ impl Namespace {
     /// answer. The path is built only when `query.path` asks
     /// for it, so a mount without an ACL never looks at it.
     pub(crate) fn inode_view(&self, ino: u64, query: InodeQuery) -> Option<InodeView> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         if id == ROOT_ID {
             return Some(InodeView {
                 attr: self.root_attr(),
@@ -1693,7 +1750,7 @@ impl Namespace {
         parent_ino: u64,
         name: impl AsRef<[u8]>,
     ) -> Option<(u64, FileType)> {
-        let parent_id = self.ino_to_id.get(&parent_ino)?.clone();
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let child = self.child_named(&parent_id, name)?;
         self.document_id_for_id(&child)?;
         let kind = self.kind_of(&child).to_file_type();
@@ -1701,7 +1758,7 @@ impl Namespace {
     }
 
     pub fn lookup(&mut self, parent_ino: u64, name: impl AsRef<[u8]>) -> Option<FileAttr> {
-        let parent_id = self.ino_to_id.get(&parent_ino)?.clone();
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let child = self.child_named(&parent_id, name)?;
         let meta = self.node_meta(&child)?;
         let ino = self.ino_for_id(&child);
@@ -1709,7 +1766,7 @@ impl Namespace {
     }
 
     pub fn readdir(&mut self, ino: u64) -> Option<Vec<(u64, FileType, FileNameV1)>> {
-        let id = self.ino_to_id.get(&ino)?.clone();
+        let id = self.ino_to_id.get(&ino)?.to_string();
         if id != ROOT_ID {
             match self.entry(&id) {
                 Some(e) if e.kind == NodeKind::Dir && self.reaches_root(&id) => {}
@@ -1749,7 +1806,7 @@ impl Namespace {
     }
 
     pub fn hash_for(&self, ino: u64) -> Option<Hash> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         self.node_meta(id)?.hash
     }
 
@@ -1825,8 +1882,7 @@ impl Namespace {
         if !self.write_action(&created) {
             return None;
         }
-        self.tree
-            .place(&id, parent_id.to_string(), name.to_vec().into());
+        self.tree.place(&id, parent_id, name.to_vec().into());
         self.tree.bind_document(&id, document_id);
         self.index_put_row(&id, document_id, |namespace| {
             namespace.reaches_root(&id).then(|| IndexedDocument {
@@ -1848,7 +1904,7 @@ impl Namespace {
         size: u64,
         mtime: u64,
     ) -> Option<u64> {
-        let parent_id = self.ino_to_id.get(&parent_ino)?.clone();
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let id = self.create_node(&parent_id, name, NodeKind::File, hash, size, mtime)?;
         Some(self.ino_for_id(&id))
     }
@@ -1876,7 +1932,7 @@ impl Namespace {
         {
             return None;
         }
-        let parent_id = self.ino_to_id.get(&parent_ino)?.clone();
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let id = self.create_node_as(
             &parent_id,
             name,
@@ -1895,7 +1951,7 @@ impl Namespace {
         name: impl AsRef<[u8]>,
         mtime: u64,
     ) -> Option<u64> {
-        let parent_id = self.ino_to_id.get(&parent_ino)?.clone();
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let id = self.create_node(&parent_id, name, NodeKind::Dir, None, 0, mtime)?;
         Some(self.ino_for_id(&id))
     }
@@ -1918,7 +1974,7 @@ impl Namespace {
         {
             return None;
         }
-        let parent_id = self.ino_to_id.get(&parent_ino)?.clone();
+        let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let id =
             self.create_node_as(&parent_id, name, NodeKind::Dir, None, 0, mtime, document_id)?;
         Some(self.ino_for_id(&id))
@@ -1968,7 +2024,7 @@ impl Namespace {
     }
 
     pub fn set_content(&mut self, ino: u64, hash: Option<&Hash>, size: u64, mtime: u64) -> bool {
-        let Some(id) = self.ino_to_id.get(&ino).cloned() else {
+        let Some(id) = self.ino_to_id.get(&ino).map(ToString::to_string) else {
             return false;
         };
         if self.node(&id).is_none() {
@@ -1986,7 +2042,7 @@ impl Namespace {
     /// Attach the content hash of a generated thumbnail blob to `ino`, so the pointer rides the
     /// namespace replica and a peer can preview before fetching the full content.
     pub fn set_thumb(&mut self, ino: u64, thumb: &Hash) -> bool {
-        let Some(id) = self.ino_to_id.get(&ino).cloned() else {
+        let Some(id) = self.ino_to_id.get(&ino).map(ToString::to_string) else {
             return false;
         };
         if self.node(&id).is_none() {
@@ -1997,7 +2053,7 @@ impl Namespace {
     }
 
     pub fn thumb_hash(&self, ino: u64) -> Option<Hash> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         str_at(&self.doc, &self.node(id)?, "thumb").and_then(|h| hash_from_hex(&h))
     }
 
@@ -2008,7 +2064,7 @@ impl Namespace {
     }
 
     pub fn remove(&mut self, ino: u64) -> bool {
-        let Some(id) = self.ino_to_id.get(&ino).cloned() else {
+        let Some(id) = self.ino_to_id.get(&ino).map(ToString::to_string) else {
             return false;
         };
         if self.node(&id).is_none() || !self.reaches_root(&id) {
@@ -2070,10 +2126,11 @@ impl Namespace {
     ) -> bool {
         let name: &[u8] = name.as_ref();
         let new_name = new_name.as_ref();
-        let Some(parent_id) = self.ino_to_id.get(&parent_ino).cloned() else {
+        let Some(parent_id) = self.ino_to_id.get(&parent_ino).map(ToString::to_string) else {
             return false;
         };
-        let Some(new_parent_id) = self.ino_to_id.get(&new_parent_ino).cloned() else {
+        let Some(new_parent_id) = self.ino_to_id.get(&new_parent_ino).map(ToString::to_string)
+        else {
             return false;
         };
         let Some(id) = self.child_named(&parent_id, name) else {
@@ -2124,7 +2181,12 @@ impl Namespace {
     fn find_cycle(&self, starts: Option<&HashSet<String>>) -> Option<Vec<String>> {
         let mut ids: Vec<String> = match starts {
             Some(starts) => starts.iter().cloned().collect(),
-            None => self.tree.placement.keys().cloned().collect(),
+            None => self
+                .tree
+                .placement
+                .keys()
+                .map(ToString::to_string)
+                .collect(),
         };
         ids.sort_unstable();
         for start in &ids {
@@ -2142,8 +2204,8 @@ impl Namespace {
                     break;
                 }
                 seq.push(cur.clone());
-                match self.tree.placement.get(&cur) {
-                    Some((parent, _)) => cur = parent.clone(),
+                match self.tree.placement.get(cur.as_str()) {
+                    Some((parent, _)) => cur = parent.to_string(),
                     None => break,
                 }
             }

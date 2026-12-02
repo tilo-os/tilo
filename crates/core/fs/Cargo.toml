@@ -177,7 +177,7 @@ futures-util.workspace = true
 redb.workspace = true
 # Cloud accounts as mounted folders: the account store and credential
 # handoff, the provider interface and the providers.
-accounts = { package = "tilo-accounts", version = "0.1.0", path = "../../integrations/accounts", optional = true }
+accounts = { package = "tilo-accounts", version = "0.1.0", path = "../../integrations/accounts", features = ["person"], optional = true }
 cloud-source = { package = "tilo-cloud-source", version = "0.1.0", path = "../../integrations/cloud-source", optional = true }
 cloud-source-dav = { package = "tilo-cloud-source-dav", version = "0.1.0", path = "../../integrations/cloud-source-dav", optional = true }
 cloud-source-gdrive = { package = "tilo-cloud-source-gdrive", version = "0.1.0", path = "../../integrations/cloud-source-gdrive", optional = true }

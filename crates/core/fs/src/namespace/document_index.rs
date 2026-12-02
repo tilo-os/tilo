@@ -116,7 +116,7 @@ impl Namespace {
                 occurrences.insert(document_id, count);
             }
             if let Some(parent) = &parent {
-                tree.place(&id, parent.clone(), name.clone());
+                tree.place(&id, parent, name.clone());
             }
             rows.insert(
                 id,
@@ -160,31 +160,31 @@ impl Namespace {
             records.extend(self.root_document_id());
         }
         for id in touched {
-            records.extend(self.tree.resource_of.get(id).copied());
+            records.extend(self.tree.resource_of.get(id.as_str()).copied());
             if self.node(id).is_none() {
                 self.tree.remove(id);
                 self.tree.unbind_document(id);
                 continue;
             }
-            let placement = self.tree.placement.get(id).cloned();
+            let placement = self.tree.placement.get(id.as_str()).cloned();
             match self.parent_of(id) {
                 Some(parent) => self
                     .tree
-                    .place(id, parent, self.name_of(id).unwrap_or_default()),
+                    .place(id, &parent, self.name_of(id).unwrap_or_default()),
                 None => self.tree.remove(id),
             }
-            if placement.as_ref() != self.tree.placement.get(id) {
+            if placement.as_ref() != self.tree.placement.get(id.as_str()) {
                 moved.push(id.clone());
             }
             match self.node_document_id(id) {
                 Some(record) => self.tree.bind_document(id, record),
                 None => self.tree.unbind_document(id),
             }
-            records.extend(self.tree.resource_of.get(id).copied());
+            records.extend(self.tree.resource_of.get(id.as_str()).copied());
         }
         for record in &records {
             if let Some(row) = self.document_index.get(record).cloned()
-                && self.tree.resource_of.get(&row.node_id) != Some(record)
+                && self.tree.resource_of.get(row.node_id.as_str()) != Some(record)
             {
                 self.index_drop_row(&row);
             }
@@ -215,7 +215,7 @@ impl Namespace {
         let bound = self
             .tree
             .nodes_of(document_id)
-            .filter(|id| id.as_str() != ROOT_ID)
+            .filter(|id| &***id != ROOT_ID)
             .count();
         let root_key_node =
             self.root_document_id() == Some(document_id) && self.node(ROOT_ID).is_some();
@@ -264,7 +264,7 @@ impl Namespace {
     /// root reaches it too. `None` when `ino` is no folder in the tree.
     #[must_use]
     pub fn subfolder_names(&self, ino: u64) -> Option<Vec<fs_protocol::FileNameV1>> {
-        let id = self.ino_to_id.get(&ino)?;
+        let id: &str = self.ino_to_id.get(&ino)?;
         if id != ROOT_ID && (self.kind_of(id) != NodeKind::Dir || !self.reaches_root(id)) {
             return None;
         }
@@ -381,12 +381,12 @@ impl Namespace {
             queue.extend(
                 self.tree
                     .children
-                    .get(&id)
+                    .get(id.as_str())
                     .into_iter()
                     .flat_map(BTreeMap::values)
-                    .flat_map(BTreeSet::iter)
-                    .filter(|child| visited.insert((*child).clone()))
-                    .cloned(),
+                    .flatten()
+                    .filter(|child| visited.insert(child.to_string()))
+                    .map(ToString::to_string),
             );
             self.index_refresh_node(&id);
         }
