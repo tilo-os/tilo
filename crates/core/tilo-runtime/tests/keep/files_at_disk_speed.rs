@@ -50,6 +50,10 @@ const COPIES: usize = 3;
 /// travels apart from the workspace's records, so a bulk transfer holds no write back.
 const LIVE_WITHIN: Duration = Duration::from_millis(16);
 
+/// The record the laptop writes while the files move: a message in the workspace's chat, as a
+/// person writes one while a copy runs.
+const LIVE_RECORD: (&str, &str) = (crate::keep::common::CHAT, "c_general");
+
 /// The files a run moves.
 struct Size {
     files: usize,
@@ -617,22 +621,19 @@ fn usage() -> String {
 }
 
 /// Wait until the files are copied into the folder and the laptop's pushes of their pieces are
-/// answered kept, writing a record once the tree named every file and a quarter of the pieces
-/// are kept: answers how long that write took.
+/// answered kept, writing a record once half the files are copied in: answers how long that
+/// write took to reach the server.
 ///
 /// A push is answered by the server when it keeps the content, so the pushes still going are the
 /// pieces still lacking, counted without asking the server's store: a store looked at while it is
 /// written reads its whole index again for every look.
 async fn wait_for_move(
     copies: &tilo_workspace_service::workspaces::Workspaces,
-    tree: &tilo_fs::tree_sync::TreeSync,
-    writes: &mut tokio::sync::broadcast::Receiver<
-        tilo_workspace_service::workspaces::ResourceWrite,
-    >,
+    hosted: &tilo_workspace_service::workspaces::Workspaces,
     workspace: &str,
     copying: &Copying,
     (started, waited): (Instant, Duration),
-    pieces: usize,
+    (files, pieces): (usize, usize),
 ) -> Option<Duration> {
     let mut told = Instant::now();
     let mut live = None;
@@ -642,42 +643,17 @@ async fn wait_for_move(
         let moved = copying.moved.notified();
         let answered = copies.content_moved();
         let going = copies.content_going(workspace);
+        // Halfway through the copy, the laptop writes a record, and the server takes it in as
+        // fast as when nothing else moves: content travels apart from the workspace's records.
+        if live.is_none() && copying.files.load(Ordering::Relaxed).saturating_mul(2) >= files {
+            live = Some(
+                write_live_record(copies, hosted, workspace, "written_while_files_move").await,
+            );
+        }
         // While files are still copied in, every push can be answered and the move not over:
         // more versions come.
         if (copying.finished.load(Ordering::Acquire) && going == 0) || started.elapsed() >= waited {
             break;
-        }
-        // Once the tree named every file and a quarter of the pieces are kept, with the rest on
-        // their way, the laptop writes a record, and the server takes it in as fast as when
-        // nothing else moves. Written while names still go out, any of their writes would read
-        // as its arrival.
-        if live.is_none()
-            && copying.named.load(Ordering::Acquire)
-            && going.saturating_mul(4) <= pieces.saturating_mul(3)
-        {
-            while writes.try_recv().is_ok() {}
-            let edited = Instant::now();
-            tree.change(None, |namespace| {
-                namespace
-                    .create_dir(tilo_fs::namespace::ROOT_INO, "written-while-files-move", 1)
-                    .map(|_| ())
-                    .ok_or_else(|| "the folder could not be made".to_owned())
-            })
-            .await
-            .expect("the workspace takes the laptop's write");
-            tilo_test_env::within("the server takes in the record written meanwhile", async {
-                loop {
-                    match writes.recv().await {
-                        Ok(write) if write.workspace == workspace => return,
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            panic!("the server stopped telling its writes")
-                        }
-                        _ => {}
-                    }
-                }
-            })
-            .await;
-            live = Some(edited.elapsed());
         }
         if told.elapsed() >= Duration::from_secs(1) {
             told = Instant::now();
@@ -700,6 +676,52 @@ async fn wait_for_move(
         .await;
     }
     live
+}
+
+/// Set `field` of [`LIVE_RECORD`] on the laptop, through the workspace's own write of a record,
+/// and wait for the server (`hosted`) to take it in: answers how long that took.
+async fn write_live_record(
+    laptop: &tilo_workspace_service::workspaces::Workspaces,
+    hosted: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    field: &str,
+) -> Duration {
+    // Read from before the write until it arrives, on a task of its own, so the writes the
+    // tree's names make meanwhile never fill the channel while the record is being written; any
+    // other record's arrival and the tree's do not count.
+    let mut writes = hosted.document_writes();
+    let looked_for = workspace.to_owned();
+    let arrived = tokio::spawn(async move {
+        loop {
+            match writes.recv().await {
+                Ok(write) if write.is(&looked_for, LIVE_RECORD.0, LIVE_RECORD.1) => {
+                    return Instant::now();
+                }
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(missed)) => {
+                    panic!("{missed} of the server's writes went by unread")
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    panic!("the server stopped telling its writes")
+                }
+            }
+        }
+    });
+    let written = Instant::now();
+    crate::keep::common::write_record(laptop, workspace, LIVE_RECORD, |doc| {
+        use automerge::transaction::Transactable as _;
+        doc.put(automerge::ROOT, field, true)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .expect("the workspace takes the laptop's write");
+    let kept = written.elapsed();
+    let arrived =
+        tilo_test_env::within("the server takes in the record written meanwhile", arrived)
+            .await
+            .expect("the server's writes are read");
+    eprintln!("the record was kept on the laptop in {kept:.2?}");
+    arrived.saturating_duration_since(written)
 }
 
 /// Copy the files into the laptop's folder through `fs`, and once all are, wait for the tree to
@@ -803,8 +825,9 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     .await
     .expect("the laptop's tree opens");
 
-    // The laptop's folder as its mount serves it: over the tree's namespace, keeping what is
-    // written in the store and the tree's journal, and pushing each version written to the host.
+    // The laptop's folder as its mount serves it: over the tree's namespace, staging writes as
+    // the device's mount does, keeping what is written in the store and the tree's journal, and
+    // pushing each version written to the host.
     let written = tilo_workspace_service::files::WrittenPushes::start(copies.clone(), WORKSPACE, {
         let store = Arc::clone(&store);
         Arc::new(move |version| store.local_now(version).map(|bytes| bytes.to_vec()))
@@ -814,14 +837,18 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
             Arc::clone(&tree.namespace),
             Arc::new(tilo_fs::hydration::Hydrator::new(Arc::clone(&store))),
         )
+        .with_write_stage_dir(state.path().join("write-stage"))
         .with_change_journal(tree.journal())
         .with_written_content(Arc::new(move |file, version| written.wrote(file, version))),
     );
     fs.sync_on_window(Arc::clone(&store), Some(tree.sync_journal()));
 
-    // The files in a directory, for the plain copy and to copy into the folder. Subscribed
-    // before the move, since moving content writes no record.
-    let mut writes = hosted.document_writes();
+    // The record written while the files move is founded first, with the app it belongs to, so
+    // the write timed then is one more change of it.
+    let founded = write_live_record(&copies, hosted, &workspace, "founded").await;
+    eprintln!("the record to write while the files move was founded in {founded:.2?}");
+
+    // The files in a directory, for the plain copy and to copy into the folder.
     let (in_folder, blobs, total, mut plain) = prepare_files(&size);
     let pieces = blobs.len();
 
@@ -847,12 +874,11 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         ),
         wait_for_move(
             &copies,
-            &tree,
-            &mut writes,
+            hosted,
             &workspace,
             &copying,
             (started, waited),
-            pieces,
+            (size.files, pieces),
         ),
     );
     // Each piece is asked of the server's store once, after the pushes were answered: whether it
