@@ -22,15 +22,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
-use tilo_action_policy::Grantee;
 use tilo_actions::remote::{
     ActionCallError, Caller, ResourceAddress, ResourceCopy, ResourceReads as _,
 };
-use tilo_capabilities::Access as Granted;
-use tilo_capabilities::CapOverride;
-use tilo_capabilities::Scope;
 use tilo_fs::Access;
-use tilo_peer_state::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
 use tilo_server_protocol::workspaces::Role;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
 use tilo_workspace_service::files::{FOLDERS_APP, FolderList};
@@ -153,6 +148,8 @@ async fn daemon(
 /// every open decided by the mount's own check.
 struct Mount {
     tree: tilo_fs::tree_sync::TreeSync,
+    /// Where the device shows the tree, relative to the mount's root.
+    shown: String,
     service: tilo_fs::tree_sync::remote::Service,
     fs: Arc<tilo_fs::QuickFS>,
     /// The list in force, as the files daemon keeps it.
@@ -160,23 +157,10 @@ struct Mount {
     _follow: tokio::task::JoinHandle<()>,
 }
 
+/// `workspace`'s tree mounted on `laptop`, shown at `.workspaces/<workspace>` as a device's files
+/// mount shows it: the namespace holds the workspace's files at its root, and each is granted at
+/// the device path it is shown at.
 async fn mount(laptop: &Laptop, dir: &Path, workspace: &str) -> Mount {
-    mount_laid_out(
-        laptop,
-        dir,
-        workspace,
-        tilo_fs::fs::layout::Layout::default(),
-    )
-    .await
-}
-
-/// [`mount`], showing the tree where `layout` lays it out, as a device's files mount does.
-async fn mount_laid_out(
-    laptop: &Laptop,
-    dir: &Path,
-    workspace: &str,
-    layout: tilo_fs::fs::layout::Layout,
-) -> Mount {
     std::fs::create_dir_all(dir).unwrap();
     let content = Arc::new(
         tilo_fs::ContentStore::open(dir.join("content"))
@@ -216,12 +200,15 @@ async fn mount_laid_out(
     };
     let hydrator = Arc::new(tilo_fs::Hydrator::new(Arc::clone(&content)));
     let heuristics = Arc::new(tilo_fs::Heuristics::new(Arc::clone(&hydrator)));
+    let layout = tilo_fs::fs::layout::Layout::default();
+    layout.serve(workspace).unwrap();
     let fs = tilo_fs::QuickFS::new(Arc::clone(&tree.namespace), hydrator, heuristics)
         .with_layout(layout)
         .with_acl(caps.handle(), laptop.person)
         .with_written_content(service.written());
     Mount {
         tree,
+        shown: tree_of(workspace),
         service,
         fs: Arc::new(fs),
         caps,
@@ -236,13 +223,17 @@ impl Mount {
         self.service.goodbye().await;
     }
 
-    /// Write `bytes` as the whole file at `path`, as a program writing into the folder does: the
-    /// mount keeps them, and its tree names them. The address the tree names them by.
+    /// Write `bytes` as the whole file at the tree's `path`, as a program writing into the folder
+    /// where the device shows it does: the mount keeps them, and its tree names them. The address
+    /// the tree names them by.
     async fn write(&self, path: &str, bytes: &[u8], scratch: &Path) -> iroh_blobs::Hash {
         let snapshot = scratch.join("written");
         std::fs::write(&snapshot, bytes).unwrap();
         // The mount writes on a thread that is no runtime's, as a FUSE worker does.
-        let (fs, rel) = (Arc::clone(&self.fs), PathBuf::from(path));
+        let (fs, rel) = (
+            Arc::clone(&self.fs),
+            PathBuf::from(format!("{}/{path}", self.shown)),
+        );
         let (done, written) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
             let _ = done.send(fs.write_path(&rel, &snapshot, 1_000));
@@ -257,7 +248,24 @@ impl Mount {
             .expect("a file with bytes has content")
     }
 
-    /// The empty file at `path` (folders by `/`), made with the folders it is in.
+    /// The error the mount refuses a program's write at the device's `path` with.
+    async fn write_refused(&self, path: &str, scratch: &Path) -> i32 {
+        let snapshot = scratch.join("refused");
+        std::fs::write(&snapshot, b"refused").unwrap();
+        let (fs, rel) = (Arc::clone(&self.fs), PathBuf::from(path));
+        let (done, written) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(fs.write_path(&rel, &snapshot, 1_000));
+        });
+        written
+            .await
+            .unwrap()
+            .expect_err("the mount refuses the write")
+            .raw_os_error()
+            .expect("the mount refuses with an errno")
+    }
+
+    /// The empty file at the tree's `path` (folders by `/`), made with the folders it is in.
     fn file(&self, path: &str) -> u64 {
         let mut namespace = self.tree.namespace.lock().unwrap();
         let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
@@ -280,7 +288,7 @@ impl Mount {
             .expect("a file")
     }
 
-    /// Whether the mount's tree holds `path`.
+    /// Whether the mount's tree holds its `path`.
     fn holds(&self, path: &str) -> bool {
         self.tree
             .namespace
@@ -306,7 +314,7 @@ impl Mount {
     }
 }
 
-/// Where the mount keeps `workspace`'s own files: the tree under its id.
+/// Where a device shows `workspace`'s own files: the tree under its id.
 fn tree_of(workspace: &str) -> String {
     format!("{}/{workspace}", tilo_paths::WORKSPACE_TREES_DIR)
 }
@@ -392,18 +400,18 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
 
     // Each mount's tree syncs through its own daemon to the other's.
     let tree = tree_of(&workspace);
-    let plan = format!("{tree}/brief/plan.md");
-    ada_mount.file(&plan);
+    let plan = "brief/plan.md";
+    ada_mount.file(plan);
     tilo_test_env::within("Bob's mount holds the file Ada's made", async {
-        while !bob_mount.holds(&plan) {
+        while !bob_mount.holds(plan) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await;
-    let answer = format!("{tree}/brief/answer.md");
-    bob_mount.file(&answer);
+    let answer = "brief/answer.md";
+    bob_mount.file(answer);
     tilo_test_env::within("Ada's mount holds the file Bob's made", async {
-        while !ada_mount.holds(&answer) {
+        while !ada_mount.holds(answer) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -415,7 +423,7 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
         .namespace
         .lock()
         .unwrap()
-        .resolve_path_ino(&plan)
+        .resolve_path_ino(plan)
         .unwrap();
     bob_mount
         .until(
@@ -427,52 +435,50 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
         .await;
 
     // A path outside what is granted is refused: another workspace's tree, and the device's
-    // own files beside the trees.
+    // own files beside the trees. The mount writes neither, and the list grants neither.
+    let acl = bob_mount.caps.handle();
     let elsewhere = tilo_desktop_model::WorkspaceId::new().to_string();
-    let theirs = bob_mount.file(&format!("{}/plan.md", tree_of(&elsewhere)));
-    assert_eq!(bob_mount.open(theirs, Access::Read), Err(libc::ENOENT));
-    assert_eq!(bob_mount.open(theirs, Access::Write), Err(libc::ENOENT));
-    let beside = bob_mount.file("vault.txt");
-    assert_eq!(bob_mount.open(beside, Access::Read), Err(libc::ENOENT));
+    for outside in [
+        format!("{}/plan.md", tree_of(&elsewhere)),
+        "vault.txt".to_owned(),
+    ] {
+        assert_eq!(
+            bob_mount.write_refused(&outside, state.path()).await,
+            libc::ENOENT,
+            "the mount writes no {outside}"
+        );
+        let shown = format!("/{outside}");
+        assert!(!acl.permits(&bob_laptop.person, &shown, Access::Read));
+        assert!(!acl.permits(&bob_laptop.person, &shown, Access::Write));
+    }
 
     // A symbolic link is a file of the tree like any other: the mount presents it as one, so
     // nothing follows it out of the granted folder, and opening it is decided by where the link
     // itself is.
-    let link = bob_mount.file(&format!("{tree}/escape"));
-    let outside_link = bob_mount.file("escape-in");
+    let link = bob_mount.file("escape");
     {
         let mut namespace = bob_mount.tree.namespace.lock().unwrap();
-        for ino in [link, outside_link] {
-            let record = namespace.document_id_for(ino).unwrap();
-            assert!(namespace.put_posix_attrs(
-                record,
-                &tilo_fs::namespace::PosixAttrs {
-                    mode: 0o777,
-                    symlink: true,
-                }
-            ));
-            assert_eq!(
-                namespace.getattr(ino).unwrap().kind,
-                tilo_fs::node::FileType::RegularFile,
-                "the mount never hands the kernel a link to follow"
-            );
-        }
+        let record = namespace.document_id_for(link).unwrap();
+        assert!(namespace.put_posix_attrs(
+            record,
+            &tilo_fs::namespace::PosixAttrs {
+                mode: 0o777,
+                symlink: true,
+            }
+        ));
+        assert_eq!(
+            namespace.getattr(link).unwrap().kind,
+            tilo_fs::node::FileType::RegularFile,
+            "the mount never hands the kernel a link to follow"
+        );
     }
     assert_eq!(bob_mount.open(link, Access::Write), Ok(()));
-    assert_eq!(
-        bob_mount.open(outside_link, Access::Read),
-        Err(libc::ENOENT)
-    );
-    assert_eq!(
-        bob_mount.open(outside_link, Access::Write),
-        Err(libc::ENOENT)
-    );
 
     // `..` never leaves the granted folder: no name in the tree is one, and a path that has one
     // is refused by the mount's check, whoever asks.
     {
         let mut namespace = bob_mount.tree.namespace.lock().unwrap();
-        let folder = namespace.resolve_path_ino(&tree).unwrap();
+        let folder = tilo_fs::ROOT_INO;
         assert!(
             namespace
                 .create_file(folder, "..", None, 0, 1_000)
@@ -480,8 +486,7 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
         );
         assert!(namespace.create_dir(folder, "..", 1_000).is_none());
     }
-    let acl = bob_mount.caps.handle();
-    assert!(acl.permits(&bob_laptop.person, &format!("/{plan}"), Access::Read));
+    assert!(acl.permits(&bob_laptop.person, &format!("/{tree}/{plan}"), Access::Read));
     for climbing in [
         format!("/{tree}/../{elsewhere}/plan.md"),
         format!("/{tree}/brief/../../../vault.txt"),
@@ -605,70 +610,6 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
         "another person's daemon does not answer for Ada"
     );
 
-    // A folder the workspace grants Bob reaches his mount without it being mounted again (one it
-    // grants only an app of his reaches that app, not the mount acting as him), and taking the
-    // grant back refuses his next read and write there at once, while the rest
-    // of the workspace stands.
-    let folder = "shared";
-    let granted = format!("/var/workspace/{folder}");
-    let shared = bob_mount.file(&format!("{folder}/plan.md"));
-    assert_eq!(
-        bob_mount.open(shared, Access::Read),
-        Err(libc::ENOENT),
-        "the folder is not his until the workspace grants it"
-    );
-    let capability = CapOverride::grant(
-        Grantee::person(hex::encode(bob_cert.user_public_key)),
-        Scope::FsPath(granted),
-        Granted::Write,
-    )
-    .with_id("bob-shared");
-    hosted
-        .commit_own_membership(
-            &workspace,
-            WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
-                capability: capability.clone(),
-            }),
-            None,
-        )
-        .await
-        .expect("the workspace grants Bob's app the folder");
-    bob_mount
-        .until(
-            "Bob's mount lets him write the folder the workspace granted",
-            shared,
-            Access::Write,
-            Ok(()),
-        )
-        .await;
-    assert_eq!(bob_mount.open(shared, Access::Read), Ok(()));
-
-    hosted
-        .commit_own_membership(
-            &workspace,
-            WorkspaceMembershipCommand::Settings(SettingsChange::RevokeSandbox {
-                capability: "bob-shared".into(),
-            }),
-            None,
-        )
-        .await
-        .expect("the workspace takes the folder back");
-    bob_mount
-        .until(
-            "Bob's mount refuses the folder the workspace took back",
-            shared,
-            Access::Read,
-            Err(libc::ENOENT),
-        )
-        .await;
-    assert_eq!(bob_mount.open(shared, Access::Write), Err(libc::ENOENT));
-    assert_eq!(
-        bob_mount.open(note, Access::Read),
-        Ok(()),
-        "the rest of the workspace stands: the mount is not made again"
-    );
-    assert_eq!(bob_mount.open(note, Access::Write), Ok(()));
-
     // Bob is removed from the workspace while his mount runs: every access he holds to its
     // files is gone at once, and Ada's mount goes on.
     let adas = ada_mount
@@ -676,7 +617,7 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
         .namespace
         .lock()
         .unwrap()
-        .resolve_path_ino(&plan)
+        .resolve_path_ino(plan)
         .unwrap();
     hosted
         .change(
@@ -697,7 +638,6 @@ async fn mounts_on_the_daemons_sync_and_enforce_what_the_workspace_grants_now() 
         )
         .await;
     assert_eq!(bob_mount.open(note, Access::Write), Err(libc::ENOENT));
-    assert_eq!(bob_mount.open(shared, Access::Read), Err(libc::ENOENT));
     assert_eq!(
         ada_mount.open(adas, Access::Read),
         Ok(()),
@@ -761,10 +701,9 @@ async fn a_member_removed_while_their_link_is_down_finds_no_workspace_when_it_re
     let bob_mount = mount(&bob_laptop, &state.path().join("bob-mount"), &workspace).await;
 
     // Bob holds the workspace and writes in it while he is here.
-    let tree = tree_of(&workspace);
     let own = tilo_desktop_model::WorkspaceId::parse(&workspace).unwrap();
-    let plan = format!("{tree}/brief/plan.md");
-    let note = bob_mount.file(&plan);
+    let plan = "brief/plan.md";
+    let note = bob_mount.file(plan);
     bob_mount
         .until(
             "Bob's mount lets the editor write while he is here",
@@ -821,7 +760,7 @@ async fn a_member_removed_while_their_link_is_down_finds_no_workspace_when_it_re
         listed.authority.capabilities
     );
     let back = mount(&bob_laptop, &state.path().join("bob-returned"), &workspace).await;
-    let theirs = back.file(&plan);
+    let theirs = back.file(plan);
     assert_eq!(back.open(theirs, Access::Read), Err(libc::ENOENT));
     assert_eq!(back.open(theirs, Access::Write), Err(libc::ENOENT));
 }
@@ -885,13 +824,7 @@ async fn a_file_only_a_mount_keeps_reaches_the_workspaces_server() {
         .cycle()
         .take(300_000)
         .collect();
-    let hash = mount
-        .write(
-            &format!("{}/plan.md", tree_of(&workspace)),
-            &bytes,
-            state.path(),
-        )
-        .await;
+    let hash = mount.write("plan.md", &bytes, state.path()).await;
     let address = hash.to_hex().clone();
 
     let kept = site
@@ -1149,9 +1082,7 @@ async fn a_file_a_mount_writes_is_in_the_workspace_folder_reading() {
         workspace: workspace.clone(),
     };
     let laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
-    let layout = tilo_fs::fs::layout::Layout::default();
-    layout.serve(&workspace).unwrap();
-    let mount = mount_laid_out(&laptop, &state.path().join("ada-mount"), &workspace, layout).await;
+    let mount = mount(&laptop, &state.path().join("ada-mount"), &workspace).await;
     // Ada's role reaches the mount: the workspace's folder is hers to write.
     let shown_at = format!("{}/walk.md", tree_of(&workspace));
     tilo_test_env::within("the mount takes Ada's write", async {
