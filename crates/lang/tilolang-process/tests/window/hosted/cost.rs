@@ -1095,8 +1095,11 @@ fn a_change_indexes_nothing(seeded: &Rc<tilolang_process::testing::Bus>) {
     session.window.chord(&["ctrl"], "n");
     session.settle();
     // The person's entry keeps what they typed in this workspace, as their own state: this step
-    // starts from an empty one.
+    // starts from an empty one. Escape in an entry clears it and gives the window's keyboard back
+    // (std add_entry), so the entry is opened again for the words this step types.
     session.window.press_key(NamedKey::Escape);
+    session.settle();
+    session.window.chord(&["ctrl"], "n");
     session.settle();
     session.window.type_text("Buy milk");
     session.forget_sent();
