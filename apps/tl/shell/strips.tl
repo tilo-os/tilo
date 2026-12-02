@@ -625,7 +625,7 @@ view strip_bar(
 /// The strip's places as its window's tabs: one window of one tab wears its tab too, the app's
 /// glyph and name saying what the window shows, and another tab opening from the same bar.
 view strip_tabs(a: Layout, s: LayoutStrip, in_front: Bool, placed: List<LayoutPlace>) {
-    ui.TabStrip(place_in_front(s), focused: in_front) {
+    ui.TabStrip(place_in_front(s), group: s.key, focused: in_front) {
         on activate(p: session.Place): show_place(p)
         on close(p: session.Place): session.close(place: p)
         on reorder(p: session.Place, at: Int): reorder_place(a, s, p, at)

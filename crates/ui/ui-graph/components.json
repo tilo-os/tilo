@@ -6294,6 +6294,13 @@
       "doc": "A frame's tabs, in one row above its content: the shell's tab strip.\nThe chosen tab stands lifted off the strip's ground, and every pill says who is at its resource now. Choosing a pill activates that tab; a pill's close chip closes it; dragging one within the strip reorders it, and letting one go outside the strip hands it to the frame under the pointer.",
       "props": [
         {
+          "name": "group",
+          "doc": "The window group whose tabs these are, by its id: a tab is found by its title and this group too, so two windows carrying one title are told apart.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "active",
           "doc": "The resource whose tab shows: the tab in front.",
           "type": {

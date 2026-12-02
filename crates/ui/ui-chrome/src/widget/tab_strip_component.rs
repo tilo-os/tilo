@@ -196,6 +196,9 @@ pub struct TabStripProps {
     /// Its stable key.
     #[component(key)]
     pub key: String,
+    /// The window group whose tabs these are, by its id: a tab is found by its title and this
+    /// group too, so two windows carrying one title are told apart.
+    pub group: Option<String>,
     /// The tabs, in order.
     #[component(part(default))]
     pub tabs: Vec<TabItemProps>,
@@ -356,6 +359,7 @@ impl Tabs {
             return true;
         };
         held.key != props.key
+            || held.group != props.group
             || held.tabs.len() != props.tabs.len()
             || held.tabs.iter().zip(&props.tabs).any(|(a, b)| {
                 a.key != b.key
@@ -543,6 +547,7 @@ impl TabStripProps {
     fn again(&self) -> Self {
         Self {
             key: self.key.clone(),
+            group: self.group.clone(),
             tabs: self.tabs.iter().map(TabItemProps::again).collect(),
             active: self.active.clone(),
             focused: self.focused,
@@ -564,7 +569,7 @@ impl Described for TabStrip {
         let front = props.active.as_ref().map(|resource| resource.0.as_str());
         let active = active_id(&tabs.order, front);
         let mut bar = TabBar::new(
-            key,
+            props.group.as_deref().unwrap_or(key),
             props.tabs.iter().map(TabItemProps::descriptor).collect(),
             active,
         );
@@ -796,6 +801,7 @@ mod tests {
             .and_then(|tab| tab.item.clone());
         TabStripProps {
             key: "frame".to_owned(),
+            group: None,
             active,
             focused: true,
             activate: Event::None,
@@ -833,5 +839,19 @@ mod tests {
         let mut unfocused = props(tabs, "a");
         unfocused.focused = false;
         assert!(strip.set_props(unfocused), "the bar stands");
+    }
+
+    /// The strip's bar is the window group's: a caller finds it by the group holding it, not by
+    /// the view key that made it.
+    #[test]
+    fn the_bar_is_named_by_its_window_group() {
+        let mut props = props(vec![tab("a", "A")], "a");
+        props.group = Some("77".to_owned());
+        let strip = TabStrip::from_props("frame", props);
+        assert_eq!(
+            tilo_ui_base::widget::Widget::accessibility(strip.bar())
+                .and_then(|node| node.semantic_key),
+            Some("tabbar:77".to_owned())
+        );
     }
 }

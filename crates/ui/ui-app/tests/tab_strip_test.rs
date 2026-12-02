@@ -26,6 +26,7 @@ fn tab(key: &str, title: &str) -> TabItemProps {
 fn props(tabs: Vec<TabItemProps>, active: usize) -> TabStripProps {
     TabStripProps {
         key: "frame".to_owned(),
+        group: None,
         active: tabs.get(active).and_then(|t| t.item.clone()),
         focused: true,
         activate: Event::None,

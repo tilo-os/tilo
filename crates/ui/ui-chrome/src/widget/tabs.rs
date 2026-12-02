@@ -3952,6 +3952,7 @@ impl Widget for TabBar {
         let mut out = vec![("tabbar_new_tab".to_string(), self.new_tab_rect)];
         for (i, (tab, rect)) in self.tabs.iter().zip(self.tab_rects.iter()).enumerate() {
             out.push((format!("tab:{}", tab.title), *rect));
+            out.push((format!("tab:{}[{}]", tab.title, self.group_id_tag), *rect));
             out.push((format!("window_tab:{i}"), *rect));
         }
         if self.active_toolbar().is_some() {

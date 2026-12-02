@@ -1682,6 +1682,7 @@ mod tests {
             "frame",
             TabStripProps {
                 key: "frame".to_owned(),
+                group: None,
                 active: tabs.first().and_then(|t| t.item.clone()),
                 focused: true,
                 activate: Event::None,
@@ -1712,6 +1713,7 @@ mod tests {
             "frame",
             TabStripProps {
                 key: "frame".to_owned(),
+                group: None,
                 active: tab.item.clone(),
                 focused: true,
                 activate: Event::None,
