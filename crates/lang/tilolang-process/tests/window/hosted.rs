@@ -73,6 +73,8 @@ mod members;
 mod narrow;
 #[path = "hosted/on_page.rs"]
 mod on_page;
+#[path = "hosted/photos_import.rs"]
+mod photos_import;
 #[path = "hosted/refusal_shots.rs"]
 mod refusal_shots;
 #[path = "hosted/row_press.rs"]

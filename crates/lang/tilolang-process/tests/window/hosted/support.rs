@@ -91,6 +91,12 @@ thread_local! {
     static DEVICE_CLIPBOARD: std::cell::RefCell<
         Option<std::sync::Arc<tilo_clipboard::service::Connected>>,
     > = const { std::cell::RefCell::new(None) };
+    /// The device's preview cache the windows opened from here on share, as a session runs the
+    /// one cache of its host under every instance: what `File.thumbnail` answers, opened on its
+    /// first preview. Production hands every instance one; a window here keeps previews too.
+    static DEVICE_THUMBNAILS: std::sync::Arc<
+        std::sync::OnceLock<std::sync::Arc<thumbnail::ThumbnailService>>,
+    > = std::sync::Arc::new(std::sync::OnceLock::new());
 }
 
 /// The window the person uses: the display-less driver, or the live `App` a window process
@@ -1092,8 +1098,8 @@ impl Session {
             tools: DEVICE_TOOLS.with(|tools| tools.borrow().clone()),
             engine: DEVICE_ENGINE.with(|engine| engine.borrow().clone()),
             clipboard: DEVICE_CLIPBOARD.with(|kept| kept.borrow().clone()),
+            thumbnails: Some(DEVICE_THUMBNAILS.with(std::sync::Arc::clone)),
             presence,
-            ..tilolang_process::hosted::Kept::default()
         };
         let mut host = TilolangProcess::new(woken.waker());
         // The window's instance takes over the later builds `tilolang dev` publishes, as the
