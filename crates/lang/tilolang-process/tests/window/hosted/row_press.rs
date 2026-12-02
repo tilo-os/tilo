@@ -150,3 +150,33 @@ fn the_shells_press_of_a_comparison_opens_it() {
         "pressing the row opened the comparison's page"
     );
 }
+
+/// Where the list row `name` stands in the window: where a person's pointer lands on it.
+fn row_where(session: &mut Session, name: &str) -> (f64, f64) {
+    session
+        .window
+        .a11y()
+        .into_iter()
+        .find_map(|(_, node)| {
+            (node.role() == ui::accesskit::Role::ListItem
+                && node.label().map(str::trim) == Some(name))
+            .then(|| node.bounds())
+            .flatten()
+        })
+        .map(|rect| (rect.x0.midpoint(rect.x1), rect.y0.midpoint(rect.y1)))
+        .unwrap_or_else(|| panic!("the window draws no row {name:?}"))
+}
+
+/// A person's single click on a library row opens its buffer, as a click on a file in Files
+/// opens it: the walk that presses rows presses them with the pointer.
+#[test]
+fn a_pointer_click_on_a_library_row_opens_its_buffer() {
+    let mut session = with_a_buffer();
+    let (x, y) = row_where(&mut session, "Untitled.bin");
+    session.window.click_at(x, y);
+    session.settle();
+    assert!(
+        on_a_page(&session),
+        "one click on the row opened the buffer's page"
+    );
+}

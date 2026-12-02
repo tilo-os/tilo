@@ -1372,7 +1372,11 @@ view library(lib: Library) {
                                     } else { size_text(doc.length) },
                                     icon: .file_code,
                                     value: if doc.path == "" { "Not on disk" } else { "On disk" },
-                                )
+                                ) {
+                                    // A person's click on the row opens the buffer, as a click
+                                    // on a file in Files opens it.
+                                    on activate: open(doc)
+                                }
                             }
                         }
                     }
