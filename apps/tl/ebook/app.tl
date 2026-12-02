@@ -1609,13 +1609,7 @@ view book_page(b: Book) {
                         on turned(p: Int, top: Int): record_at(b, chapter, top, p, 0.0)
                             .then(set(page, p))
                         on pages(n: Int): set(pages, n)
-                        on moved(p: Float): show_place(
-                                b,
-                                chapter,
-                                my_block(b, invoker),
-                                page,
-                                p,
-                            )
+                        on moved(p: Float): show_place(b, chapter, my_block(b, invoker), page, p)
                             .then(set(place, p))
                         on showing(seeing: List<Int>): saw_blocks(b, seeing)
                         on selected(at: List<Int>): set(picked, at).then(set(noting, false))

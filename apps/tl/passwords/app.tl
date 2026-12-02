@@ -1234,7 +1234,9 @@ view vault_window(v: Vault) {
                     } else if not all.is_empty() and found.is_empty() {
                         // The vault holds items, just none here: the list says which.
                         ui.EmptyState(
-                            if place == "favorites" { "No favorites yet" } else { "Nothing of this kind yet" },
+                            if place == "favorites" {
+                                "No favorites yet"
+                            } else { "Nothing of this kind yet" },
                             icon: if place == "favorites" { .star } else { .shield },
                             inline: true,
                         )

@@ -194,9 +194,7 @@ action measure_choice(a: Analyzer, path: Text) uses files, time {
 action walked_step(a: Analyzer, j: host.Job) -> Text uses files, time {
     let end = if a.walking {
         (a.todo_at + batch_folders()).min(a.todo.len())
-    } else {
-        a.todo_at
-    }
+    } else { a.todo_at }
     let bytes = a.total
     let files = a.files
     let unreadable = a.unreadable
@@ -207,12 +205,7 @@ action walked_step(a: Analyzer, j: host.Job) -> Text uses files, time {
             files += summed.files
             unreadable += summed.unreadable
             a.entries.insert(
-                Measure(
-                    name: name_of(path),
-                    path: path,
-                    bytes: summed.bytes,
-                    files: summed.files,
-                ),
+                Measure(name: name_of(path), path: path, bytes: summed.bytes, files: summed.files),
             )
         }
     }
@@ -222,7 +215,7 @@ action walked_step(a: Analyzer, j: host.Job) -> Text uses files, time {
     a.todo_at = end
     a.seen_bytes = bytes
     a.seen_files = files
-    let finished = (not a.walking) or a.todo_at >= a.todo.len()
+    let finished = not a.walking or a.todo_at >= a.todo.len()
     if finished {
         a.walking = false
         a.job = ""

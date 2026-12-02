@@ -199,7 +199,7 @@ template view prompt(
                         // it holds and the keyboard's focus as the keys come and go.
                         scroll(fill, centre: keyboard) {
                             stack {
-                                stack(height: (if keyboard { 0.0 } else { lead }) * 1dp) {
+                                stack(height: if keyboard { 0.0 } else { lead } * 1dp) {
                                 }
                                 row(align: .center, distribute: .center) {
                                     prompt_content(l, typed, caps, keyboard, compact, width)
