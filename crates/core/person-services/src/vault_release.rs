@@ -491,6 +491,12 @@ impl crate::PersonServices {
 
     /// The newest item of `workspace`'s vault whose tags hold those of `app`, `purpose` and,
     /// when named, `item`.
+    ///
+    /// A find is a read: a vault this device holds no keys for yet has kept nothing it could
+    /// answer with, and it answers that without making any
+    /// ([`tilo_workspace_service::workspaces::Workspaces::read_made_vault`]).
+    /// Making the keys here would write the vault's key group on a read, which a device that
+    /// keeps the vault only as a copy takes the workspace's write path for and waits on.
     async fn tagged(
         &self,
         workspace: &str,
@@ -503,7 +509,10 @@ impl crate::PersonServices {
             Some(workspace_vault::purpose_tag(purpose)),
             item.map(workspace_vault::item_tag),
         ];
-        let items = self.open_vault(workspace).await?.items();
+        let Some(opened) = self.read_made_vault(workspace).await? else {
+            return Ok(None);
+        };
+        let items = opened.items();
         Ok(items
             .facts()
             .into_iter()

@@ -32,6 +32,8 @@ tilo_automerge_isolate::test_worker!();
 mod common;
 
 mod a11y_field_value;
+#[path = "api_send.rs"]
+mod api_send;
 #[path = "ask.rs"]
 mod ask;
 #[path = "bar_panels.rs"]
