@@ -317,3 +317,75 @@ fn a_store_that_answers_an_error_has_the_members_asked_again() {
         "the host names the workspace's person"
     );
 }
+
+/// A store that answers the workspace's members' resource as absent until the test says the
+/// record was published: what a workspace whose governance has not built it yet answers.
+struct Unpublished {
+    port: Rc<tilo_resource_store::LocalPort>,
+    published: Cell<bool>,
+}
+
+impl tilo_resource_store::Port for Unpublished {
+    fn command(&self, command: Command) -> Result<Reply, String> {
+        if !self.published.get()
+            && matches!(&command, Command::Content { kind, id }
+                if kind == tilo_resource_store::WORKSPACE_MEMBERS_KIND
+                    && id == tilo_resource_store::WORKSPACE_MEMBERS_ID)
+        {
+            return Ok(Reply::Content(None));
+        }
+        self.port.command(command)
+    }
+    fn declare(&self, schema: tilo_resource_store::Schema) {
+        self.port.declare(schema);
+    }
+    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
+        self.port.set_record_reader(reader);
+    }
+}
+
+/// A workspace whose members' record was not there when a host first read it, published later
+/// with no store move and no process message to say so: the absent reading asks the store once
+/// more for the record as it stands, rather than waiting for a notice that has already passed.
+#[test]
+fn a_members_record_made_after_the_first_read_reaches_the_names() {
+    let port = Rc::new(Unpublished {
+        port: Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        published: Cell::new(false),
+    });
+    let who = actor("ada");
+    // The record is made as the workspace's governance makes it; the store answers its read as
+    // absent until the test says the governance published it.
+    let people = vec![
+        tilolang_runtime::value::to_json(&tilolang_runtime::Value::Actor(who.clone())).unwrap(),
+    ];
+    ResourceStore::new(Rc::clone(&port) as Rc<dyn tilo_resource_store::Port>)
+        .change_workspace_members(
+            tilo_action_policy::roles::governance::ADD_MEMBER,
+            &who,
+            serde_json::Value::Array(people),
+        )
+        .expect("the workspace's members are written");
+    let host = Host::open(
+        ResourceStore::new(Rc::clone(&port) as Rc<dyn tilo_resource_store::Port>),
+        who.clone(),
+        None,
+        || None,
+    )
+    .expect("a host opens");
+    // The host's first read, as it opened, found no record yet.
+    assert!(host.member_rows().is_empty(), "nobody is named yet");
+
+    // The governance publishes it, with no notice to this host: no store move, no message.
+    port.published.set(true);
+    assert!(
+        host.follow_members(),
+        "the absent reading asked the store once more for the state as it stands"
+    );
+    assert!(
+        host.member_rows()
+            .contains_key(who.member_id().expect("a person is a member")),
+        "the member the record names is named: {:?}",
+        host.member_rows()
+    );
+}

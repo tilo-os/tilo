@@ -1553,6 +1553,21 @@ impl ResourceStore {
         std::mem::take(&mut *self.inner.inserted.borrow_mut())
     }
 
+    /// Follow `doc` for as long as this store lives: every change to it, and every move of the
+    /// whole workspace ([`Self::moved`]), names it to this store's watches. What a host waits on
+    /// for a resource the workspace builds rather than keeps as a document of its own (its
+    /// members): a store with nothing subscribed passes over it, and a host would wait for a
+    /// notice that never comes.
+    pub fn follow_document(&self, doc: &str) {
+        let id = SubId(self.inner.next_sub.get());
+        self.inner.next_sub.set(id.0.saturating_add(1));
+        self.inner.subs.borrow_mut().push(Subscription {
+            id,
+            doc: doc.to_owned(),
+            callback: Box::new(|_| {}),
+        });
+    }
+
     /// A reader's watch over the store: everything has moved until it first takes it.
     #[must_use]
     pub fn watch(&self) -> Watch {

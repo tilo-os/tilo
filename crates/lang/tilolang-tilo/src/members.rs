@@ -388,9 +388,20 @@ impl Host {
                 let _ = self
                     .runtime()
                     .set_absent(&crate::platform::workspace_members());
+                // Nothing has built the members' record yet. It is followed (the host opens
+                // following it), and the state is read once more as it stands: a record made
+                // while it was being followed is read rather than waited for a notice that has
+                // already passed. An absent reading asks once; after that the record's own move
+                // is what asks again.
+                if !self.inner.members_reread.replace(true) {
+                    self.inner.members_stale.set(true);
+                }
                 return false;
             }
-            Ok(Some(rows)) => rows,
+            Ok(Some(rows)) => {
+                self.inner.members_reread.set(false);
+                rows
+            }
             // A store that has not answered yet has not failed: its answer is on its way, and the
             // next frame asks again until it comes, rather than naming nobody from now on.
             Err(tilolang_runtime::store::StoreError::Pending(why)) => {

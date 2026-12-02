@@ -256,6 +256,10 @@ pub(crate) struct HostInner {
     /// Whether this host has asked its store for the workspace's members while no reading had
     /// arrived: it asks once, and then waits for the store's notice that the record moved.
     pub(crate) members_asked: Cell<bool>,
+    /// Whether the last read of the workspace's members found nobody and has already asked the
+    /// store once more for the record as it stands: an absent reading re-reads once, and then
+    /// waits for the record's own move rather than polling it.
+    pub(crate) members_reread: Cell<bool>,
     /// Whether this host is a window's ([`Host::as_window`]): it keeps no policy, since its device
     /// decides, yet it is in that device's workspace, so its members are known only once read.
     pub(crate) window: Cell<bool>,
@@ -1451,6 +1455,10 @@ impl Host {
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
         let triggers = crate::triggers::Schedule::new(store.watch());
         let members_watch = store.watch();
+        // The workspace's members are built by its governance, not kept as a document of this
+        // store: follow the record, so its making and every move of the whole workspace name it
+        // to this host's watch, and a record that appears after the first read is read.
+        store.follow_document(tilo_resource_store::WORKSPACE_MEMBERS_ID);
         // Armed when a settle is refused, and not before: a watch starts out as "everything
         // may have moved".
         let effects_watch = store.watch();
@@ -1481,6 +1489,7 @@ impl Host {
             member_rows: RefCell::new(Rc::new(std::collections::HashMap::new())),
             members_known: Cell::new(false),
             members_asked: Cell::new(false),
+            members_reread: Cell::new(false),
             window: Cell::new(false),
             members_elsewhere: Cell::new(false),
             content_source: RefCell::new(None),
