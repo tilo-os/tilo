@@ -240,6 +240,9 @@
             ]
           },
           {
+            "answer": "approve"
+          },
+          {
             "press_any": [
               "Favorites"
             ]
@@ -258,6 +261,7 @@
           {
             "scroll": {
               "dy": -160,
+              "at": "Organization",
               "to": {
                 "prefix": "Add to a group"
               }
