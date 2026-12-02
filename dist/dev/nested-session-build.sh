@@ -47,8 +47,8 @@
 #     each keyed by its own pins.
 #   * the translations, packed from the tree's catalogues in a few seconds wherever this runs.
 #
-# Where t is at hand and this is no t job, every piece is its check's outputs, fetched into one
-# copy every checkout of the account shares, and nothing compiles on this machine. In a t job
+# Where t is at hand and this is no t job, every piece is its check's outputs, fetched into a
+# copy the account keeps for the checkout's commit, and nothing compiles on this machine. In a t job
 # (the `nested-session` check) every piece is a need's output, named by TILO_NESTED_PIECES,
 # TILO_TILOLANG_RUNTIME, TILO_ENV_RUNTIME, TILO_CHROMIUM_ENGINE and TILO_NESTED_FONTS. Without t,
 # a developer's run builds every piece here, the env-runtime from the tree
@@ -314,41 +314,96 @@ build_thin() {
     printf '%s\n' "$target/$thin_profile" > "$target/nested-session.thin"
 }
 
-# A check's outputs from t. One fetched copy of each check for every checkout of this account,
-# kept from one fetch to the next: t brings only the files it does not hold yet, writing each aside
-# and moving it into place, so a session running from an earlier build is never changed under, and
-# a new worktree takes what another already fetched in seconds. One checkout fetches a check at a
-# time. The checkout gets hard links to exactly the files t listed for this tree, under its target
-# directory: the shared copy also holds earlier builds' files. Prints the directory of the outputs
-# named `dir` within that.
+# A check's outputs from t into this checkout: its build's `dir` under target/session-parts.
+#
+# The account's kept copy is keyed by the commit this checkout is at, so a tree at a commit
+# another already fetched takes its copy in seconds, and trees at different commits never fetch
+# from one directory. t is asked into a directory of this build's own, seeded with hard links from
+# the kept copy first, so it brings only the files that differ. Nothing waits on t while holding a
+# lock: the lock is this checkout's own (`$check.lock` under its target, so two checkouts never
+# wait on each other), held only while the files are placed and what t brought is added to the
+# kept copy, with a bound on the wait. The checkout gets hard links to exactly the files t listed
+# for this tree: the kept copy also holds earlier builds' files, and one a dirty tree left under
+# the same commit is a head start only, since t checks every file it reuses by its hash.
 from_check() {
-    local check=$1 dir=$2 cache listing found
-    cache=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/session-parts/$check
-    listing=$target/session-parts/$check.files
-    mkdir -p "$cache" "$target/session-parts"
-    echo "==> $check from t" >&2
+    local check=$1 dir=$2 key base cache seed listing stage found mine
+    key=$(git rev-parse --verify --quiet HEAD 2>/dev/null) \
+        || key=tree-$(printf '%s' "$repo_root" | sha256sum | cut -c1-16)
+    base=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/session-parts
+    cache=$base/$key/$check
+    mine=$target/session-parts/$check
+    mkdir -p "$base/$key" "$target/session-parts"
+    stage=$(mktemp -d "$target/session-parts/$check.fetch.XXXXXX")
+    listing=$stage.files
+    echo "==> $check from t ($key)" >&2
+    # Seeded with hard links from the kept copy: t then brings only what differs, writing each
+    # file aside and moving it into place. A copy kept before the parts were keyed by commit
+    # stands in until this key has one: t checks every file it reuses, so it is a head start,
+    # not an answer, and it is left where the checkout running the older build still reads it.
+    seed=$cache
+    [[ -d $seed ]] || seed=$base/$check
+    [[ -d $seed ]] && { cp -al "$seed"/. "$stage"/ 2>/dev/null || true; }
     # What t says it waits on goes to the person; the files it placed, one a line ("PATH" or
     # "PATH (unchanged)"), are this build's list: plain text, even where T_OUTPUT asks t for JSON.
-    (
-        flock 8
-        t outputs --human "$check" --to "$cache" > "$listing" \
-            || { echo "t gave no $check; see \`t log $check\`" >&2; exit 1; }
-    ) 8>"$cache.lock" || return 1
+    if ! t outputs --human "$check" --to "$stage" > "$listing"; then
+        rm -rf "$stage"
+        rm -f "$listing"
+        echo "t gave no $check; see \`t log $check\`" >&2
+        return 1
+    fi
     sed -i 's/ (unchanged)$//' "$listing"
-    # The outputs' directory named `dir`, found below the fetched copy (whose own name may be the
-    # same).
-    found=$(awk -v cache="$cache" -v dir="/$dir/" 'index($0, cache "/") == 1 {
-        rest = substr($0, length(cache) + 1); at = index(rest, dir)
-        if (at) { print cache substr(rest, 1, at + length(dir) - 2); exit } }' "$listing")
-    [[ -n $found && -d $found ]] || { echo "no $dir in what t gave for $check ($cache)" >&2; return 1; }
-    local mine=$target/session-parts/$check
-    rm -rf "$mine"
-    mkdir -p "$mine"
+    # The outputs' directory named `dir`, found below what t gave (whose own name may be the same).
+    found=$(awk -v stage="$stage" -v dir="/$dir/" 'index($0, stage "/") == 1 {
+        rest = substr($0, length(stage) + 1); at = index(rest, dir)
+        if (at) { print stage substr(rest, 1, at + length(dir) - 2); exit } }' "$listing")
+    if [[ -z $found || ! -d $found ]]; then
+        rm -rf "$stage"
+        rm -f "$listing"
+        echo "no $dir in what t gave for $check ($stage)" >&2
+        return 1
+    fi
     awk -v dir="$found/" 'index($0, dir) == 1 { print substr($0, length(dir) + 1) }' "$listing" > "$listing.rel"
-    (cd "$found" && xargs -d '\n' cp -l --parents -t "$mine" < "$listing.rel" 2>/dev/null) \
-        || (cd "$found" && xargs -d '\n' cp -p --reflink=auto --parents -t "$mine" < "$listing.rel") \
-        || return 1
+    # Placing this checkout's copy, and adding what t brought to the kept copy, is all that must
+    # not happen twice in one checkout at once. Both are hard links, so the hold is brief.
+    (
+        if ! flock -n 8; then
+            echo "==> waiting up to 5 minutes for another fetch of $check in this checkout" \
+                 "($mine.lock)" >&2
+            flock -w 300 8 || {
+                echo "gave up: another fetch of $check held $mine.lock for 5 minutes" >&2
+                exit 1
+            }
+        fi
+        rm -rf "$mine"
+        mkdir -p "$mine"
+        (cd "$found" && xargs -d '\n' cp -l --parents -t "$mine" < "$listing.rel" 2>/dev/null) \
+            || (cd "$found" && xargs -d '\n' cp -p --reflink=auto --parents -t "$mine" < "$listing.rel") \
+            || exit 1
+        # Each file t brought that the kept copy lacks or holds otherwise, linked in one at a
+        # time and renamed into place: a checkout seeding from the copy sees whole files only.
+        keep_copy "$stage" "$cache" || true
+    ) 8>"$mine.lock" || { rm -rf "$stage"; rm -f "$listing" "$listing.rel"; return 1; }
+    rm -rf "$stage"
+    rm -f "$listing" "$listing.rel"
     printf '%s\n' "$mine"
+}
+
+# Add what `stage` holds that `cache` lacks or holds differently, each file aside and renamed.
+keep_copy() {
+    local stage=$1 cache=$2 f rel to
+    while IFS= read -r -d '' f; do
+        rel=${f#"$stage"/}
+        to=$cache/$rel
+        mkdir -p "${to%/*}"
+        if [[ -L $f ]]; then
+            [[ $(readlink "$f") == "$(readlink "$to" 2>/dev/null)" ]] && continue
+            ln -sfn "$(readlink "$f")" "$to.fetch.$$" && mv -f "$to.fetch.$$" "$to" || true
+        else
+            [[ $f -ef $to ]] && continue
+            { ln "$f" "$to.fetch.$$" 2>/dev/null || cp -p "$f" "$to.fetch.$$"; } \
+                && mv -f "$to.fetch.$$" "$to" || true
+        fi
+    done < <(find "$stage" -mindepth 1 \( -type f -o -type l \) -print0)
 }
 
 # --- The env-runtime --------------------------------------------------------------------------

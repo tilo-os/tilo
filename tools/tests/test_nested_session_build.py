@@ -1,7 +1,9 @@
 """The nested-session build: pieces kept by their own inputs, assembled without compiling here."""
+import hashlib
 import os
 import subprocess
 import tempfile
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -48,6 +50,12 @@ if [[ $1 == outputs && $2 == --human && $4 == --to ]]; then
     # What t lists of this check's outputs: the files it holds there for this tree, and none an
     # earlier fetch left beside them; one it had already is "(unchanged)". Progress to stderr.
     echo "built $2" >&2
+    # A test may hold the answer, as a check that still builds does: it says it started and waits
+    # to be let go.
+    if [[ -n ${T_HOLD:-} ]]; then
+        touch "$T_HOLD.started"
+        while [[ ! -e $T_HOLD.release ]]; do sleep 0.1; done
+    fi
     printf '%s\n' "${written[0]} (unchanged)" "${written[@]:1}"
     exit 0
 fi
@@ -93,6 +101,32 @@ done
 # `readelf -dW` of the runtime library: the libstd it links, which the assembly takes from the
 # thin build beside it.
 FAKE_READELF = "#!/bin/sh\necho ' 0x1 (NEEDED) Shared library: [libstd-0123.so]'\n"
+
+# The tools a person's build runs with, linked from this machine's so that no cargo and no rustc
+# is there and a build here would fail.
+PERSONAL_BUILD_TOOLS = (
+    "bash", "find", "mkdir", "rm", "mv", "dirname", "realpath", "uname", "cat", "mktemp", "cp",
+    "cut", "git", "grep", "nproc", "sed", "tr", "xargs", "sha256sum", "sort", "python3", "chmod",
+    "head", "jq", "awk", "ln", "flock", "touch", "readlink", "sleep",
+)
+
+
+def link_tools(bin_dir: Path) -> None:
+    """Link [`PERSONAL_BUILD_TOOLS`] into `bin_dir` from this machine's."""
+    for tool in PERSONAL_BUILD_TOOLS:
+        found = subprocess.run(["bash", "-c", f"command -v {tool}"], capture_output=True,
+                               text=True, check=True).stdout.strip()
+        (bin_dir / tool).symlink_to(found)
+
+
+def parts_key() -> str:
+    """The key `dist/dev/nested-session-build.sh` keeps fetched parts under: the checkout's HEAD,
+    or its path where it has no git (a t job's copy of the tree)."""
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", "HEAD"],
+                          capture_output=True, text=True)
+    if head.returncode == 0 and head.stdout.strip():
+        return head.stdout.strip()
+    return "tree-" + hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
 
 
 def selection(words: list[str]) -> tuple[frozenset, frozenset, frozenset, str]:
@@ -271,18 +305,12 @@ class NestedSessionBuildTests(unittest.TestCase):
             (bin_dir / "t").chmod(0o755)
             (bin_dir / "readelf").write_text(FAKE_READELF)
             (bin_dir / "readelf").chmod(0o755)
-            # The tools the script, the language packs and the tree's digest use; no cargo and no
-            # rustc, so a build here would fail.
-            for tool in ("bash", "find", "mkdir", "rm", "mv", "dirname", "realpath", "uname", "cat",
-                         "mktemp", "cp", "cut", "git", "grep", "nproc", "sed", "tr", "xargs",
-                         "sha256sum", "sort", "python3", "chmod", "head", "jq", "awk", "ln",
-                         "flock", "touch"):
-                found = subprocess.run(["bash", "-c", f"command -v {tool}"], capture_output=True,
-                                       text=True, check=True).stdout.strip()
-                (bin_dir / tool).symlink_to(found)
+            link_tools(bin_dir)
             calls = work / "calls"
-            # A font an earlier build of another checkout left in the account's fetched copy.
-            stale = work / ".cache/tilo/session-parts/nested-session-fonts/target/nested-session-fonts"
+            key = parts_key()
+            # A font an earlier build of this checkout left in the copy kept for its key.
+            stale = (work / ".cache/tilo/session-parts" / key / "nested-session-fonts"
+                     / "target/nested-session-fonts")
             stale.mkdir(parents=True)
             (stale / "Old.ttf").write_text("old\n")
             environment = {"PATH": str(bin_dir), "HOME": directory, "T_CALLS": str(calls),
@@ -312,6 +340,12 @@ class NestedSessionBuildTests(unittest.TestCase):
             self.assertTrue((out / "chromium-engine" / "tilo-chromium-host").is_file())
             self.assertEqual(sorted(p.name for p in (out / "fonts").iterdir()), ["Inter.ttf"])
             self.assertTrue((out / "language-packs").is_dir())
+            # What t brought is kept under this key for the next checkout of it, and the
+            # checkout's copy holds exactly the files t listed, never a past build's.
+            copy = work / ".cache/tilo/session-parts" / key / "session-host"
+            self.assertEqual((copy / "target/session-pieces/host/tilo-session").read_text(),
+                             "from session-host\n")
+            self.assertTrue((stale / "Old.ttf").is_file())
             # t's job records no tree, so taking its build records it here: the run that reuses
             # it is this checkout's.
             self.assertTrue((out / ".tilo-build-provenance").exists())
@@ -347,6 +381,54 @@ class NestedSessionBuildTests(unittest.TestCase):
             )
             self.assertEqual(refused.returncode, 1)
             self.assertIn("notes is no program of the session's build", refused.stderr)
+
+    def test_a_checkout_waits_for_no_other_checkouts_fetch(self):
+        # The account's one fetch lock, held while t built a check another checkout had asked
+        # for, stopped every session on the machine for as long as that build took. Each
+        # checkout now holds its own lock, and only once t has answered, so a fetch still
+        # building in one never holds up another's.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            bin_dir = work / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "t").write_text(FAKE_T)
+            (bin_dir / "t").chmod(0o755)
+            (bin_dir / "readelf").write_text(FAKE_READELF)
+            (bin_dir / "readelf").chmod(0o755)
+            link_tools(bin_dir)
+            hold = work / "hold"
+
+            def environment(name: str, held: bool) -> dict:
+                target = work / name / "target"
+                target.mkdir(parents=True)
+                env = {"PATH": str(bin_dir), "HOME": directory, "CARGO_TARGET_DIR": str(target),
+                       "T_CALLS": str(work / f"{name}.calls"), "TILO_NESTED_APPS": ""}
+                if held:
+                    env["T_HOLD"] = str(hold)
+                return env
+
+            slow = subprocess.Popen(
+                ["bash", "dist/dev/nested-session-build.sh", str(work / "slow" / "session")],
+                cwd=ROOT, env=environment("slow", True),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                deadline = time.monotonic() + 60
+                while not hold.with_name("hold.started").exists():
+                    self.assertLess(time.monotonic(), deadline, "the slow fetch never started")
+                    self.assertIsNone(slow.poll(), "the slow build ended before it was held")
+                    time.sleep(0.05)
+                fast = subprocess.run(
+                    ["bash", "dist/dev/nested-session-build.sh", str(work / "fast" / "session")],
+                    cwd=ROOT, env=environment("fast", False),
+                    capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
+                self.assertIsNone(slow.poll(), "the slow fetch ended before it was let go")
+            finally:
+                hold.with_name("hold.release").touch()
+                stdout, stderr = slow.communicate(timeout=60)
+            self.assertEqual(slow.returncode, 0, stdout + stderr)
 
 
 if __name__ == "__main__":
