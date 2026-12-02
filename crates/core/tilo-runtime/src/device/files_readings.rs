@@ -188,9 +188,12 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
     ))
 }
 
-/// `listing` as a view reads it: each entry's `changed` as a time (the tree names it in
-/// milliseconds since the epoch, and a view reads a `Time` as the instant it is, in RFC 3339
-/// text), and a trashed entry's `path` where it stood.
+/// `listing` as a view reads it: each entry's `changed` as a time, and a trashed entry's `path`
+/// where it stood.
+///
+/// The tree names a time in milliseconds since the epoch. A record's `time` is the second it
+/// fell in, and a reader (a record's own insert, `tilo_clock`'s strict parse) takes the whole
+/// second alone, so the millisecond is dropped here rather than handed on and refused.
 fn as_shown(mut listing: Value) -> Value {
     let Some(entries) = listing.get_mut("entries").and_then(Value::as_array_mut) else {
         return listing;
@@ -204,7 +207,8 @@ fn as_shown(mut listing: Value) -> Value {
         let Some(ms) = entry.get("changed").and_then(Value::as_i64) else {
             continue;
         };
-        if let Some(at) = jiff::Timestamp::from_millisecond(ms)
+        let seconds = ms.div_euclid(1000);
+        if let Some(at) = jiff::Timestamp::from_second(seconds)
             .ok()
             .map(|at| Value::String(at.to_string()))
             && let Some(map) = entry.as_object_mut()
@@ -377,6 +381,26 @@ impl PublishedResources for Readings {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// A folder's entry names its time in milliseconds; a record keeps the second it fell in.
+    /// `Shared plan.md` is listed with `new_file`'s own time, and Files#show then opens it.
+    #[test]
+    fn a_folders_entry_names_its_changed_time_to_the_second_a_record_keeps() {
+        let listing = serde_json::json!({
+            "folder": "",
+            "entries": [{
+                "id": "n1", "name": "plan.md", "path": "Shared plan.md", "kind": "file",
+                "size": 20, "changed": 1_796_170_828_639_i64,
+            }],
+            "from": 0, "next": null, "total": 1,
+        });
+        let shown = as_shown(listing);
+        let text = shown["entries"][0]["changed"]
+            .as_str()
+            .expect("a time reads as text");
+        assert_eq!(text, "2026-12-02T00:20:28Z", "the second it fell in");
+        tilo_clock::calendar::check_time(text).expect("a time a record keeps");
+    }
 
     use tilo_action_policy::{Grant, WorkspacePolicy};
     use tilo_action_types::KindSet;
