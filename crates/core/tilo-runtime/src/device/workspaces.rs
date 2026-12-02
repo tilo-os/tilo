@@ -1580,6 +1580,8 @@ impl tilo_session_client::MemberLinks for MemberLinks {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + '_>> {
         let copies = self.0.workspaces().clone();
         Box::pin(async move {
+            #[cfg(test)]
+            take_in_hold::passed(workspace).await;
             // A workspace the person is let into is theirs on every device: listed, and taken in
             // by each device's follower of the list, this one's too. Their own workspace, which
             // holds the list, a device that holds no copy of it yet holds itself.
@@ -1622,5 +1624,55 @@ impl tilo_session_client::MemberLinks for MemberLinks {
 
     fn forget_own_admission(&self, workspace: WorkspaceId, device: &[u8; 32]) {
         self.0.workspaces().forget_own_admission(workspace, device);
+    }
+}
+
+/// A test's hold on a workspace the login's session takes in: the take-in waits until the test
+/// lets it go, so the test reads what the device answers while the copy is held back.
+#[cfg(test)]
+pub(crate) mod take_in_hold {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use tilo_server_protocol::WorkspaceId;
+
+    static HELD: Mutex<BTreeMap<WorkspaceId, tokio::sync::watch::Sender<bool>>> =
+        Mutex::new(BTreeMap::new());
+
+    /// Held while this lives; dropping it lets the take-in go on.
+    pub(crate) struct Held(WorkspaceId);
+
+    /// Hold the take-in of `workspace`, and every take-in of it after, until the hold is dropped.
+    pub(crate) fn hold(workspace: WorkspaceId) -> Held {
+        let (held, _) = tokio::sync::watch::channel(true);
+        HELD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(workspace, held);
+        Held(workspace)
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let held = HELD
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&self.0);
+            if let Some(held) = held {
+                held.send_replace(false);
+            }
+        }
+    }
+
+    /// Answer once nothing holds the take-in of `workspace`.
+    pub(super) async fn passed(workspace: WorkspaceId) {
+        let held = HELD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&workspace)
+            .map(tokio::sync::watch::Sender::subscribe);
+        if let Some(mut held) = held {
+            // A closed hold is a dropped one: either way the take-in goes on.
+            let _ = held.wait_for(|held| !*held).await;
+        }
     }
 }

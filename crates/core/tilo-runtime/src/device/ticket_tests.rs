@@ -581,15 +581,49 @@ async fn a_ticket_logged_in_device_lists_the_persons_workspaces_before_it_holds_
     // person's: what a plain connection reaches before it entered one, never admitted into one.
     let (desk_login, listing, _desk_daemon) =
         logged_in_computer(&text, &state.path().join("desk"), &desk_key).await;
+    // The desk takes the person's own workspace in from their server as it enters. That step is
+    // held here, so what the desk answers before the copy arrives is read while it has not.
+    let own_id = tilo_server_protocol::WorkspaceId::parse(&own).expect("an id");
+    let held_back = super::workspaces::take_in_hold::hold(own_id);
     // The desk enters at its server, which lists it as a device of the person's, and holds the
-    // workspace its login names: the person's own workspace, where their list of workspaces is,
-    // is not held here yet, so nothing connects into it.
-    let session = tilo_test_env::within(
-        "the desk enters",
-        tilo_api::daemon::enter::connect(&desk_key, &desk_login, Some(listing.lent())),
-    )
-    .await
-    .expect("the desk enters as the person's device");
+    // workspace its login names.
+    let entering = {
+        let (desk_key, desk_login, listing) =
+            (desk_key.clone(), desk_login.clone(), listing.clone());
+        tokio::spawn(async move {
+            tilo_api::daemon::enter::connect(&desk_key, &desk_login, Some(listing.lent())).await
+        })
+    };
+    // The person's list is read through their server while the copy is held back.
+    let lists = || async {
+        tilo_test_env::within("the person's list reaches their server", async {
+            loop {
+                if listed_by(&listing, &desk_key, &desk_login)
+                    .await
+                    .contains(&workspace)
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await;
+    };
+    lists().await;
+    assert!(
+        !listing
+            .copies()
+            .is_member(&own)
+            .await
+            .expect("the desk's copies answer"),
+        "the list was read through the server, with no copy of the person's own workspace here"
+    );
+    // Let go, the desk's entry ends, the copy arrives, and the list still reads.
+    drop(held_back);
+    let session = tilo_test_env::within("the desk enters", entering)
+        .await
+        .expect("the entry runs")
+        .expect("the desk enters as the person's device");
     tilo_test_env::within("the desk holds what it entered", listing.hold(&session)).await;
     assert!(
         listing
@@ -599,26 +633,19 @@ async fn a_ticket_logged_in_device_lists_the_persons_workspaces_before_it_holds_
             .expect("the desk's copies answer"),
         "the workspace its login names is held"
     );
-    assert!(
-        !listing
+    let mut holds = listing.copies().holds_changed();
+    tilo_test_env::within("the person's own workspace arrives", async {
+        while !listing
             .copies()
             .is_member(&own)
             .await
-            .expect("the desk's copies answer"),
-        "the person's own workspace is not held here yet"
-    );
-    tilo_test_env::within("the person's list reaches their server", async {
-        loop {
-            if listed_by(&listing, &desk_key, &desk_login)
-                .await
-                .contains(&workspace)
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
+            .expect("the desk's copies answer")
+        {
+            holds.changed().await.expect("the desk's copies stay open");
         }
     })
     .await;
+    lists().await;
     session.close();
     listing.shutdown().await;
 
