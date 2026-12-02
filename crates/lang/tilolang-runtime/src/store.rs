@@ -161,6 +161,9 @@ pub enum BytesData {
         hash: String,
         /// How many bytes the data is.
         len: u64,
+        /// The sealed reference the store keeps sealed data under, which carries the key that
+        /// opens it: kept as the record names it, so writing the record back keeps it readable.
+        sealed: Option<String>,
     },
 }
 
@@ -177,19 +180,32 @@ impl BytesData {
         }
         kept().map_or_else(
             || Self::Inline(Rc::new(data.to_vec())),
-            |(hash, len)| Self::Kept { hash, len },
+            |(hash, len)| Self::Kept {
+                hash,
+                len,
+                sealed: None,
+            },
         )
     }
 
     /// The bytes as JSON, in the content store's stored form: `null` for none, `{"inline":
-    /// [bytes]}` for data inside the record, and `blake3:<hash>:<len>` for data kept by the
-    /// content store. The form `tilo_resource::Bytes` writes and reads.
+    /// [bytes]}` for data inside the record, and `blake3:<hash>:<len>[:<sealed reference>]` for
+    /// data kept by the content store. The form `tilo_resource::Bytes` writes and reads.
     #[must_use]
     pub fn to_json(&self) -> Json {
         match self {
             Self::Inline(data) if data.is_empty() => Json::Null,
             Self::Inline(data) => serde_json::json!({ "inline": data }),
-            Self::Kept { hash, len } => Json::String(format!("blake3:{hash}:{len}")),
+            Self::Kept {
+                hash,
+                len,
+                sealed: None,
+            } => Json::String(format!("blake3:{hash}:{len}")),
+            Self::Kept {
+                hash,
+                len,
+                sealed: Some(sealed),
+            } => Json::String(format!("blake3:{hash}:{len}:{sealed}")),
         }
     }
 
@@ -216,24 +232,14 @@ impl BytesData {
                     .map_err(|error| format!("inline bytes are not a list of bytes: {error}"))?;
                 Ok(Self::Inline(Rc::new(data)))
             }
-            Json::String(text) => {
-                let rest = text
-                    .strip_prefix("blake3:")
-                    .ok_or_else(|| format!("`{text}` is no content reference"))?;
-                let mut parts = rest.splitn(3, ':');
-                let hash = parts
-                    .next()
-                    .filter(|hash| hash.len() == 64)
-                    .ok_or_else(|| format!("`{text}` is no content reference"))?;
-                let len = parts
-                    .next()
-                    .and_then(|len| len.parse().ok())
-                    .ok_or_else(|| format!("`{text}` is no content reference"))?;
-                Ok(Self::Kept {
-                    hash: hash.to_owned(),
-                    len,
+            // The one reading of the stored form every reader of it shares.
+            Json::String(text) => tilo_content::StoredForm::parse(text)
+                .map(|stored| Self::Kept {
+                    hash: stored.hash.to_owned(),
+                    len: stored.len,
+                    sealed: stored.sealed.map(str::to_owned),
                 })
-            }
+                .ok_or_else(|| format!("`{text}` is no content reference")),
             other => Err(format!("{other} is no bytes")),
         }
     }
@@ -2812,17 +2818,33 @@ mod tests {
             assert_eq!(
                 data,
                 BytesData::Kept {
-                    hash,
-                    len: 4096
+                    hash: hash.clone(),
+                    len: 4096,
+                    sealed: None,
                 }
             );
             assert_eq!(data.to_json(), json);
+            // Sealed data is named with the reference that opens it, and written back with it.
+            let sealed = format!("{}.{}", "b2".repeat(32), "c".repeat(43));
+            let json = serde_json::json!(format!("blake3:{hash}:4096:{sealed}"));
+            let data = BytesData::from_json(&json).unwrap();
+            assert_eq!(
+                data,
+                BytesData::Kept {
+                    hash: hash.clone(),
+                    len: 4096,
+                    sealed: Some(sealed),
+                }
+            );
+            assert_eq!(data.to_json(), json, "the sealed reference survives a round trip");
             assert_eq!(data.len(), 4096);
             assert!(!data.is_empty());
             for refused in [
                 serde_json::json!("nope"),
                 serde_json::json!({"x": 1}),
                 serde_json::json!("blake3:short:4096"),
+                serde_json::json!(format!("blake3:{}:4096", "g".repeat(64))),
+                serde_json::json!(format!("blake3:{hash}:4096:{}", "b2".repeat(32))),
             ] {
                 assert!(BytesData::from_json(&refused).is_err(), "{refused}");
             }

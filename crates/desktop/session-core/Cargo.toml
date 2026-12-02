@@ -8,6 +8,8 @@ license.workspace = true
 
 [dependencies]
 tilo-capabilities = { version = "0.1.0", path = "../../core/capabilities" }
+# The one reading of a kept value's stored form, which names a run's output.
+tilo-content = { version = "0.1.0", path = "../../core/content", default-features = false }
 tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration" }
 tilo-action-types.workspace = true

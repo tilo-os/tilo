@@ -21111,6 +21111,7 @@ dependencies = [
  "tilo-clock",
  "tilo-collab-types",
  "tilo-collaboration",
+ "tilo-content",
  "tilo-copy-lint",
  "tilo-default-apps",
  "tilo-desktop-model",

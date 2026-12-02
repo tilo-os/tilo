@@ -178,7 +178,7 @@ view printed(r: Run) {
                 Value::Bytes(Rc::new(printed.clone()))
             );
             match stored(&store, &run, &app) {
-                BytesData::Kept { hash, len } => {
+                BytesData::Kept { hash, len, .. } => {
                     assert_eq!(len, u64::try_from(printed.len()).unwrap());
                     assert_eq!(
                         blobs.read(&hash).as_deref(),

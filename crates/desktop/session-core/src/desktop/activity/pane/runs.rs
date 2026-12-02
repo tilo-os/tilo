@@ -61,9 +61,7 @@ struct Asked {
 /// A session's output as its record names it: `blake3:<hex>:<len>`.
 fn output_hash(session: &Value) -> Option<String> {
     let reference = session.get("output")?.as_str()?;
-    let rest = reference.strip_prefix("blake3:")?;
-    let (hash, _) = rest.split_once(':')?;
-    Some(hash.to_owned())
+    tilo_content::StoredForm::parse(reference).map(|stored| stored.hash.to_owned())
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> &'a str {
