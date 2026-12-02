@@ -120,7 +120,11 @@ pub fn apply_background_hints() -> std::io::Result<()> {
 /// at its start, never takes a core from what the person or the device's own start waits on.
 #[cfg(target_os = "linux")]
 pub fn apply_idle_hints() -> std::io::Result<()> {
-    let param = libc::sched_param { sched_priority: 0 };
+    // SCHED_IDLE takes no priority, and a `sched_param` carries padding glibc and musl lay out
+    // differently (musl's is private): a zeroed struct says what both mean, every field zero,
+    // without naming a field one of them does not have.
+    // SAFETY: a sched_param is plain integers, for which zero is a value.
+    let param: libc::sched_param = unsafe { std::mem::zeroed() };
     // SAFETY: `param` is a live sched_param; pid 0 names the calling thread.
     if unsafe { libc::sched_setscheduler(0, libc::SCHED_IDLE, &raw const param) } != 0 {
         return Err(std::io::Error::last_os_error());
