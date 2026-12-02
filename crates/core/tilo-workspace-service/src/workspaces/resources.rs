@@ -4781,6 +4781,7 @@ impl Workspaces {
                     (&writes, &requests),
                     (whole, checked),
                 )
+                .instrument(tracing::trace_span!("records.apply"))
                 .await;
             hosted.resources.batch_kept();
             // The workspace's copy is written through once for the whole action, before it is
@@ -4796,20 +4797,15 @@ impl Workspaces {
             let workspace = hosted.workspace().to_owned();
             let shared = std::sync::Arc::clone(tokio::sync::OwnedMutexGuard::mutex(&hosted));
             drop(hosted);
-            let kept = Self::write_kept(&shared, kept).await;
-            // What the store's documents took is in the same log: flushed with the copy's change
-            // when there was one, and on its own when there was none.
-            let kept = if kept.is_ok() {
-                log.sync_apart(logged).await
-            } else {
-                kept
-            };
+            let kept = Self::flush_kept(&shared, kept, (&log, logged)).await;
             let kept = kept.and(workspaces.carry_staged(carrying).await);
             let result = result.and_then(|reply| kept.map(|()| reply).map_err(Unkept::Refused));
             workspaces.wrote_action(&workspace, &app, &writes);
             let _ = complete.send(result);
             Self::compact_when_due(&shared, &log);
-        });
+        })
+        // Its steps are timed as parts of the write, on whichever thread they run.
+        .instrument(tracing::Span::current());
         match self.record_writes_runtime() {
             Some(runtime) => drop(runtime.spawn(retained)),
             // No runtime at all is one no caller can be on: a write asks from a task.
@@ -4822,6 +4818,20 @@ impl Workspaces {
 }
 
 impl Workspaces {
+    /// Make what a write kept durable, with the workspace let go: the copy's change `kept` written
+    /// through ([`Self::write_kept`]), and what the store's documents took, which is in the same
+    /// log, flushed up to `logged`: with the copy's change when there was one, and on its own
+    /// when there was none.
+    #[tracing::instrument(level = "trace", name = "records.flush", skip_all)]
+    async fn flush_kept(
+        shared: &std::sync::Arc<tokio::sync::Mutex<HostedWorkspace>>,
+        kept: Result<Option<super::peer_parts::Kept>, String>,
+        (log, logged): (&super::change_log::ChangeLog, super::change_log::Appended),
+    ) -> Result<(), String> {
+        Self::write_kept(shared, kept).await?;
+        log.sync_apart(logged).await
+    }
+
     /// Tell whoever follows the documents `writes`, one action's, sorted by document, that each
     /// is kept now: every one of them is, so whoever it wakes reads the whole action, and a
     /// message's files are read with the message they were sent with.
@@ -4839,6 +4849,7 @@ impl Workspaces {
     /// Keep and send out what an action staged at the store ([`Self::keep_batches`]), with nobody
     /// waiting on the workspace for the store's disk. It is kept whatever became of the rest of
     /// the action, as it would have been under the workspace's lock.
+    #[tracing::instrument(level = "trace", name = "records.carry", skip_all)]
     async fn carry_staged(
         &self,
         carrying: Option<crate::workspace_documents::Carrying>,
