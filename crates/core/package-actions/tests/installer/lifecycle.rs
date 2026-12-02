@@ -909,8 +909,11 @@ fn changes_are_asked_of_the_daemon() {
         crate::installer::support::run(command)
     };
 
+    // The package is signed by a key this machine's image does not name, so the installer
+    // asks about it before it reaches the daemon: `--yes` answers that, and the daemon is
+    // still the one the change is asked of.
     for asked in [
-        vec!["install", v1.to_str().unwrap()],
+        vec!["install", v1.to_str().unwrap(), "--yes"],
         vec!["gc"],
         vec!["runtime", "remove", "1"],
     ] {
