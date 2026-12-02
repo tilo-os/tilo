@@ -34,13 +34,22 @@ use crate::support::{
 };
 
 /// The surface the laptop's write names: an app's own compiled surface, a version of it this
-/// page does not run.
-fn older_surface() -> Vec<u8> {
-    let file = std::fs::read(concat!(
+/// page does not run, which calls its issues `label`. Each test names a version of its own: the
+/// surfaces a process keeps are kept by content for every session in it, so a version another
+/// test fetched would be decided at once rather than waited for.
+fn older_surface(label: &str) -> Vec<u8> {
+    let file = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/surface.json"
     ))
     .unwrap();
+    assert!(
+        file.contains(r#""label":"Issues""#),
+        "the fixture calls its issues Issues"
+    );
+    let file = file
+        .replacen(r#""label":"Issues""#, &format!(r#""label":"{label}""#), 1)
+        .into_bytes();
     collab_types::surface::SurfaceFile::compiled(&file).expect("the app's surface is compiled");
     file
 }
@@ -209,8 +218,8 @@ fn send(
     }
 }
 
-/// A workspace whose laptop joined, on a server whose content keeps `older_surface`, answering
-/// once the test lets it.
+/// A workspace whose laptop joined, on a server whose content keeps the version of the app that
+/// calls its issues `label` ([`older_surface`]), answering once the test lets it.
 struct Started {
     root: ed25519_dalek::SigningKey,
     server_device: crate::support::Device,
@@ -220,7 +229,7 @@ struct Started {
     _state: tempfile::TempDir,
 }
 
-async fn started() -> Started {
+async fn started(label: &str) -> Started {
     // The page uses no app of its own: every change it receives names a
     // surface it must fetch, the one this test's server keeps.
     tilo_peer_state::decide_with_surfaces(tilo_session_client::surfaces::surfaces(), |_| None);
@@ -235,9 +244,9 @@ async fn started() -> Started {
         "127.0.0.1:0".parse().unwrap(),
     )
     .await;
-    let surface = older_surface();
+    let declaration = older_surface(label);
     let keeps = Arc::new(Keeps {
-        bytes: surface.clone(),
+        bytes: declaration.clone(),
         answers: Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
     });
     server
@@ -249,7 +258,7 @@ async fn started() -> Started {
         root,
         server_device,
         server,
-        surface,
+        surface: declaration,
         keeps,
         _state: state,
     }
@@ -271,7 +280,7 @@ async fn joined(started: &Started, laptop: crate::support::Device) -> NativeDevi
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_page_fetches_the_surface_the_history_it_holds_was_written_with_and_decides_it() {
-    let started = started().await;
+    let started = started("Issues").await;
     let Started {
         root,
         server_device,
@@ -344,7 +353,7 @@ async fn a_page_fetches_the_surface_the_history_it_holds_was_written_with_and_de
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_device_of_the_persons_decides_what_an_older_version_wrote_once_the_servers_content_answers()
  {
-    let started = started().await;
+    let started = started("Tasks").await;
     let laptop = enrol(&started.root, "laptop", DeviceCapabilities::primary());
     let laptop = Box::pin(joined(&started, laptop)).await;
     let notes: Vec<_> = ["note-1", "note-2"]
@@ -405,7 +414,7 @@ async fn a_device_of_the_persons_decides_what_an_older_version_wrote_once_the_se
 /// verdict.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it_does_not() {
-    let started = started().await;
+    let started = started("Sealed issues").await;
     started.keeps.answer();
     let laptop = enrol(&started.root, "laptop", DeviceCapabilities::primary());
     let laptop = Box::pin(joined(&started, laptop)).await;
