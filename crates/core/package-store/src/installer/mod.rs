@@ -914,9 +914,10 @@ fn hold_off_collection() -> Option<advisory_lock::FileLock> {
 }
 
 /// Refuse `checked` when it asks to change every setting (`settings.system`) and is not signed by
-/// a publisher the system lists among its app publishers ([`crate::system_settings`]): the
-/// system store's list, or, where `store` is a system store being built (an image, a development
-/// state's) and the catalogue names no other, the list `store` itself carries.
+/// a publisher the system lists among its app publishers ([`crate::system_settings`]). The store
+/// an offline build writes reads its own list when it carries one, else the system store its
+/// catalogue names. A live device reads only the system store's list; naming none, it reads no
+/// list and refuses a package that asks.
 fn asks_only_what_it_may(
     store: &PackageStore,
     catalog: &Catalog,
@@ -925,9 +926,28 @@ fn asks_only_what_it_may(
     if !crate::system_settings::declares(&checked.manifest) {
         return Ok(());
     }
-    let listed = match catalog.system() {
-        Some(system) => crate::system_settings::app_publishers_in(&system.data_dir),
-        None => crate::system_settings::app_publishers_in(store.layout().root()),
+    // The store an offline build writes carries its own publishers list when it serves one (an
+    // image build, the stack); failing that, the system store its catalogue names decides (a
+    // development session's app store beside its own system store). A live device reads only the
+    // system store's list, never the one its device store happens to carry, and refuses when it
+    // names none.
+    let own = store.layout().root();
+    let listed = if crate::system_settings::is_offline_build()
+        && own
+            .join(crate::system_settings::SYSTEM_APP_PUBLISHERS_FILE)
+            .is_file()
+    {
+        crate::system_settings::app_publishers_in(own)
+    } else if let Some(system) = catalog.system() {
+        crate::system_settings::app_publishers_in(&system.data_dir)
+    } else if crate::system_settings::is_offline_build() {
+        crate::system_settings::app_publishers_in(own)
+    } else {
+        return Err(Error::Policy(format!(
+            "{} asks to change every setting, and this device names no system store to judge its \
+             publisher",
+            checked.manifest.package.id
+        )));
     }
     .map_err(store_error)?;
     crate::system_settings::changes_every_setting(

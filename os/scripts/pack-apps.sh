@@ -28,7 +28,7 @@
 #   TAPP_DIR       install these already-verified release tapps instead of
 #                  packing BIN_DIR (optional)
 #   EXPECTED_PUBKEY require every prebuilt tapp to use this publisher (64 hex)
-#   STORE          app store root; becomes TILO_APPS_DATA_DIR
+#   STORE          app store root; named to each install with --offline-store
 #                                          [default: /usr/share/tilo-apps]
 #   STAGE          scratch for payload trees + .tapp files  [default: mktemp]
 #   TILO_IMAGE_BUILD=1 pins the scratch path and registry install time to
@@ -259,10 +259,10 @@ fi
 # launcher will actually be.
 export TILO_LAUNCHER_PATH="${TILO_LAUNCHER_PATH:-/usr/libexec/tilo/tilo-launcher}"
 
-export TILO_APPS_DATA_DIR="$STORE"
 # An image build has no device or identity, so each install below names the
 # store it writes (`--offline-store`) and app makes the device cache's
-# install change in its own process.
+# install change in its own process. That store is its own system store: its
+# publishers list decides, with no environment variable choosing it.
 
 # --- language runtimes -------------------------------------------------------
 # An app may run a script on a runtime's interpreter (`[entrypoint] runtime =

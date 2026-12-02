@@ -43,7 +43,7 @@ esac
 set -eu
 printf '%s\\n' install >> "$CALLS"
 [ "$FAILURE" != install ]
-printf '[[entry]]\\nid="so.tilo.settings"\\n' >> "$TILO_APPS_DATA_DIR/registry.toml"
+printf '[[entry]]\\nid="so.tilo.settings"\\n' >> "$2/registry.toml"
 ''')
             for tool in (package, install):
                 tool.chmod(0o755)

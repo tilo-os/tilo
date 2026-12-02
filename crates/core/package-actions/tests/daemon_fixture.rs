@@ -67,7 +67,17 @@ impl Daemon {
     /// socket's path is bounded, and a run's temporary directory can be long.
     #[must_use]
     pub(crate) fn start(store: &Path) -> Self {
+        Self::start_with(store, &[])
+    }
+
+    /// [`Self::start`], with `extra` in the test process's environment for the daemon's life:
+    /// what decides the image's system store for the installs it makes in process.
+    #[must_use]
+    pub(crate) fn start_with(store: &Path, extra: &[(&str, &str)]) -> Self {
         let mut env = ScopedEnv::new();
+        for (key, value) in extra {
+            env.set(*key, *value);
+        }
         let runtime = tempfile::Builder::new()
             .prefix("tl")
             .tempdir_in("/tmp")
@@ -848,6 +858,8 @@ fn valid_owner(key: &str) -> bool {
 
 /// Make `change` to this device's store, answering what it said.
 fn apply(state: &Arc<State>, change: Change) -> Result<Value, String> {
+    // The device's daemon keeps its stores, as production's does at its start.
+    package_store::system_settings::keep_the_device_stores();
     let store = package_store::PackageStore::at(&state.store);
     let catalog = package_store::Catalog::at(&state.store, package_store::SystemStore::from_env());
     let content = state.content.clone();

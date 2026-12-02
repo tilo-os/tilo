@@ -7,11 +7,13 @@
 //! third-party app never holds it, whatever trust the person gives its publisher: a self-signed
 //! development build included.
 //!
-//! A list is trusted for where it is only when the store's own account wrote it: root or the
-//! device daemon's account (or, in a development state, the account running its daemon) owns the
-//! store directory and the file alike, the file is opened without following a link, and no one
-//! else may write it. Only the image build, the host package and a development state's setup
-//! write one, before the daemon starts; nothing adds to it while the device runs.
+//! A list is trusted for where it is only when the store's own account wrote it. A live device's
+//! list is root's alone, and in a development build the account running its daemon may own it
+//! too (the same build profile that lets that daemon be pointed at the list it reads). An offline
+//! build's list is root's or the account that builds it. The store directory and the file must
+//! belong to that account, the file is opened without following a link, and no one else may write
+//! it. Only the image build, the host package and a development state's setup write one, before
+//! the daemon starts; nothing adds to it while the device runs.
 //!
 //! Only the process that keeps the device's stores reads the app publishers
 //! ([`keep_the_device_stores`]): the device daemon, which installs and founds workspaces, or a
@@ -50,11 +52,33 @@ pub const SETTINGS_SYSTEM: &str = "settings.system";
 /// Whether this process keeps the device's stores ([`keep_the_device_stores`]).
 static KEEPS_THE_DEVICE_STORES: AtomicBool = AtomicBool::new(false);
 
+/// Whether this process writes an offline store it is building ([`offline_build`]): the one
+/// case where the account that runs it may own the publishers list it reads, because the store
+/// is that account's own build output.
+static OFFLINE_BUILD: AtomicBool = AtomicBool::new(false);
+
 /// Say this process keeps the device's stores, and so alone reads their app publishers: the
 /// device daemon, at its start, and a setup writing a store before any daemon starts
 /// (`app --offline-store`). Never undone.
 pub fn keep_the_device_stores() {
     KEEPS_THE_DEVICE_STORES.store(true, Ordering::Release);
+}
+
+/// Say this process writes an offline store it is building (`app --offline-store`), before it
+/// installs into it: the store's own account may own the publishers list it reads. Never said by
+/// a daemon installing for a device.
+///
+/// The install-time gate this serves is advisory for such a store: whoever builds it chooses its
+/// list. The real boundary is the founding-time re-read of the image list
+/// (`tilo-workspace-service`'s `installed_apps`), which decides what a workspace runs.
+pub fn offline_build() {
+    OFFLINE_BUILD.store(true, Ordering::Release);
+}
+
+/// Whether this process writes an offline store it is building ([`offline_build`]).
+#[must_use]
+pub fn is_offline_build() -> bool {
+    OFFLINE_BUILD.load(Ordering::Acquire)
 }
 
 /// The device key a development state's daemon lists beside the file's keys
@@ -257,8 +281,9 @@ fn judged_as(
     }
     if !may_own(owner) {
         return Err(refused(format!(
-            "{} is owned by {}: only root or the device daemon's account owns the system store's \
-             publishers",
+            "{} is owned by {}: a live device's system publishers list belongs to root (a \
+             development build also accepts its own daemon's account), and an offline build's to \
+             its builder",
             path.display(),
             shown(owner)
         )));
@@ -290,14 +315,30 @@ fn judged(_data_dir: &Path, _path: &Path) -> Result<Option<String>, StoreError> 
     Ok(None)
 }
 
-/// Whether `uid` may own a system store's publishers: root, the device daemon's account, or the
-/// account this process runs as, whose own state a development session's store is.
+/// Whether an account may own a system store's publishers: a live device's list is root's, and in
+/// a development build the account running its daemon may own it too. An offline build
+/// ([`offline_build`]) also accepts the account that builds it, whose own output the store is.
+#[cfg(unix)]
+fn may_own_from(offline: bool, development: bool, running_as: u32, owner: u32) -> bool {
+    owner == 0
+        || if offline {
+            owner == running_as
+        } else {
+            // A development build's daemon may read a list its own account wrote: the same
+            // build profile already lets its environment choose which list it reads.
+            development && owner == running_as
+        }
+}
+
+/// [`may_own_from`] for this process and this device.
 #[cfg(unix)]
 fn may_own(uid: u32) -> bool {
-    let running_as = rustix::process::geteuid().as_raw();
-    uid == 0
-        || uid == running_as
-        || tilo_machine::daemon_account().is_ok_and(|(account, _)| account == uid)
+    may_own_from(
+        OFFLINE_BUILD.load(Ordering::Acquire),
+        crate::dev_env::DEV_ENV_OVERRIDES,
+        rustix::process::geteuid().as_raw(),
+        uid,
+    )
 }
 
 #[cfg(all(test, unix))]
@@ -311,9 +352,11 @@ mod tests {
     use super::*;
 
     /// A store directory holding the list `name` saying `text`, owned by this test's account,
-    /// read as the device daemon reads it: this test process keeps the device's stores.
+    /// read as an offline build reads its own store: this test process keeps the devices' stores
+    /// and writes them as the account it runs as.
     fn store_with(name: &str, text: &str) -> tempfile::TempDir {
         keep_the_device_stores();
+        offline_build();
         let dir = tempfile::tempdir().expect("a store directory");
         std::fs::write(dir.path().join(name), text).expect("the list");
         dir
@@ -410,6 +453,49 @@ bin = "bin/app"
         assert_eq!(
             read_kept(store.path(), SYSTEM_APP_PUBLISHERS_FILE, true).expect("the keeper reads it"),
             [[0xab; 32]]
+        );
+    }
+
+    /// A live device's publishers list is root's alone: no program running as the person, or as
+    /// the account a daemon runs as, can add a key to the list a live install reads. An offline
+    /// build's own output belongs to root or the account that built it.
+    #[test]
+    fn a_live_list_is_roots_and_a_development_builds_may_be_its_daemons() {
+        // A release build's live device: root alone, never the person or the daemon's account.
+        assert!(
+            !super::may_own_from(false, false, 1000, 1000),
+            "a release live person's own list is not the system's"
+        );
+        assert!(
+            !super::may_own_from(false, false, 0, 1000),
+            "nor the daemon account's on a release live device"
+        );
+        assert!(
+            super::may_own_from(false, false, 1000, 0),
+            "root owns a live device's list"
+        );
+        // A development build: its own daemon's account may read the list it wrote, as its
+        // environment may point it at that list.
+        assert!(
+            super::may_own_from(false, true, 1000, 1000),
+            "a development daemon reads its own account's list"
+        );
+        assert!(
+            !super::may_own_from(false, true, 1000, 2000),
+            "nor another account's"
+        );
+        // Offline: the build's own account writes the list it will serve, and root may.
+        assert!(
+            super::may_own_from(true, false, 1000, 1000),
+            "an offline build's own account owns its list"
+        );
+        assert!(
+            super::may_own_from(true, false, 1000, 0),
+            "root owns an offline build's list too"
+        );
+        assert!(
+            !super::may_own_from(true, false, 1000, 2000),
+            "an offline build does not accept another account's list"
         );
     }
 

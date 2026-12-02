@@ -911,6 +911,7 @@ pub(crate) fn use_offline_store(root: Option<PathBuf>) {
     if let Some(root) = root {
         let _ = OFFLINE_STORE.set(root);
         package_store::system_settings::keep_the_device_stores();
+        package_store::system_settings::offline_build();
     }
 }
 
@@ -935,7 +936,7 @@ where
     match dispatch(cli.cmd) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("app: {}", refusal_words(error.to_string()));
+            eprintln!("app: {}", refusal_words(error));
             std::process::ExitCode::FAILURE
         }
     }

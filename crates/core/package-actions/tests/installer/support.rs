@@ -37,14 +37,30 @@ pub fn build_tapp(
 
 /// `app` pointed at the data and config dirs under `home`: nothing of the ambient
 /// environment, the XDG dirs or `HOME` gets in.
-pub fn cmd(home: &Path) -> Command {
+fn base(home: &Path) -> Command {
     let mut cmd = Command::new(install_bin());
-    offline(&mut cmd, &home.join("data"));
     cmd.env_clear();
     cmd.env("PATH", std::env::var("PATH").unwrap_or_default());
     cmd.env("XDG_CONFIG_HOME", home.join("config"));
     cmd.env("XDG_DATA_HOME", home.join("data"));
     cmd.env("HOME", home);
+    cmd
+}
+
+/// `app` writing the store under `home` in its own process (`--offline-store`).
+pub fn cmd(home: &Path) -> Command {
+    let mut cmd = base(home);
+    offline(&mut cmd, &home.join("data"));
+    cmd
+}
+
+/// `app` on this computer's daemon path: it asks the daemon in `XDG_RUNTIME_DIR`, which keeps
+/// the device's store as an install for a live device does.
+pub fn live_cmd(home: &Path) -> Command {
+    let mut cmd = base(home);
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        cmd.env("XDG_RUNTIME_DIR", runtime);
+    }
     cmd
 }
 

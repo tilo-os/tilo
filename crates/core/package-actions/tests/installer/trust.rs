@@ -71,6 +71,17 @@ fn manifest(pub_hex: &str) -> Manifest {
     Manifest::from_toml_str(&src).expect("decode")
 }
 
+/// [`manifest`] bringing no runtime: what a live install can make here, so the settings check
+/// is what decides rather than a runtime this test computer does not carry.
+fn manifest_bringing_no_runtime(pub_hex: &str) -> Manifest {
+    let src = SAMPLE_APP_MANIFEST_TEMPLATE
+        .replace("runtime     = \"tilo-runtime/2025.06\"\n", "")
+        .replace("<HEX>", pub_hex)
+        .replace("<COLLAB>", &served("collab").to_string())
+        .replace("<FS>", &served("tilo-fs").to_string());
+    Manifest::from_toml_str(&src).expect("decode")
+}
+
 fn attest_and_inject(
     manifest: &mut Manifest,
     payload_dir: &Path,
@@ -440,11 +451,95 @@ tilo_test_env::scenario! {
     /// says why.
     fn changing_every_setting_needs_the_systems_publisher;
 
-    phase a_package_by_another_publisher_is_refused;
+    phase an_offline_store_is_judged_by_its_own_list_then_the_systems;
     {
         let env = TestEnv::new();
         let (publisher_sk, publisher_pub_hex) = fresh_key();
-        let mut manifest = manifest(&publisher_pub_hex);
+        let mut manifest = manifest_bringing_no_runtime(&publisher_pub_hex);
+        // Settings asks for it optionally: it counts all the same.
+        manifest
+            .capabilities
+            .optional
+            .push(package_store::system_settings::SETTINGS_SYSTEM.to_owned());
+        let payload_dir = tempfile::tempdir().unwrap();
+        write_payload(payload_dir.path());
+        let tapp_path = env.home.path().join("settings.tapp");
+        build_tapp(&tapp_path, &manifest, &publisher_sk, payload_dir.path());
+        let own = env.home.path().join("data").join("tilo-apps");
+        std::fs::create_dir_all(&own).unwrap();
+        let (other, _) = fresh_key();
+        let machine = env.home.path().join("session-system");
+        std::fs::create_dir_all(&machine).unwrap();
+        let machine_list =
+            machine.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE);
+        let install = |cmd: &mut std::process::Command| {
+            cmd.env("TILO_APPS_SYSTEM_DIR", &machine).args([
+                "install",
+                tapp_path.to_str().unwrap(),
+                "--ignore-missing-runtime",
+                "--allow-self-signed",
+                "--force",
+            ]);
+        };
+
+        // The store being built carries its own list: it decides, though the named system store
+        // lists another key.
+        std::fs::write(
+            own.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+            format!("{publisher_pub_hex}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            &machine_list,
+            format!("{}\n", hex::encode(other.verifying_key().to_bytes())),
+        )
+        .unwrap();
+        let mut cmd = crate::installer::support::cmd(env.home.path());
+        install(&mut cmd);
+        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
+        assert!(
+            ok,
+            "an offline store's own publisher list decides: {stderr}"
+        );
+
+        // Its own list gone, the named system store decides: a session's app store beside the
+        // session's own system store.
+        std::fs::remove_file(own.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE))
+            .unwrap();
+        std::fs::write(&machine_list, format!("{publisher_pub_hex}\n")).unwrap();
+        let mut cmd = crate::installer::support::cmd(env.home.path());
+        install(&mut cmd);
+        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
+        assert!(
+            ok,
+            "an offline store beside a named system store installs its Settings: {stderr}"
+        );
+
+        // Neither names it: refused, naming the package and its publisher.
+        std::fs::write(
+            &machine_list,
+            format!("{}\n", hex::encode(other.verifying_key().to_bytes())),
+        )
+        .unwrap();
+        let mut cmd = crate::installer::support::cmd(env.home.path());
+        install(&mut cmd);
+        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
+        assert!(
+            !ok,
+            "an offline install the lists do not name is refused: {stderr}"
+        );
+        assert!(
+            stderr.contains("asks to change every setting")
+                && stderr.contains(&publisher_pub_hex),
+            "the refusal names what it asked for and who signed it: {stderr}"
+        );
+    }
+
+    phase a_list_in_the_device_store_is_not_the_systems;
+    {
+        let env = TestEnv::new();
+        let (publisher_sk, publisher_pub_hex) = fresh_key();
+        let mut manifest = manifest_bringing_no_runtime(&publisher_pub_hex);
         manifest
             .capabilities
             .required
@@ -453,43 +548,32 @@ tilo_test_env::scenario! {
         write_payload(payload_dir.path());
         let tapp_path = env.home.path().join("settings.tapp");
         build_tapp(&tapp_path, &manifest, &publisher_sk, payload_dir.path());
-        let system = env.home.path().join("system");
-        std::fs::create_dir_all(&system).unwrap();
-        let (other, _) = fresh_key();
+        let device = env.home.path().join("data").join("tilo-apps");
+        std::fs::create_dir_all(&device).unwrap();
+        // Planted in the store the daemon keeps: a live install reads the image's list only.
         std::fs::write(
-            system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
-            format!("{}\n", hex::encode(other.verifying_key().to_bytes())),
-        )
-        .unwrap();
-        let mut cmd = crate::installer::support::cmd(env.home.path());
-        cmd.env("TILO_APPS_SYSTEM_DIR", &system).args([
-            "install",
-            tapp_path.to_str().unwrap(),
-            "--ignore-missing-runtime",
-            "--allow-self-signed",
-        ]);
-        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
-        assert!(!ok, "a package by another publisher asking for every setting is refused");
-        assert!(
-            stderr.contains("asks to change every setting")
-                && stderr.contains(&publisher_pub_hex),
-            "the refusal names what it asked for and who signed it: {stderr}"
-        );
-
-        // The same package, its publisher listed as the system's own.
-        std::fs::write(
-            system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+            device.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
             format!("{publisher_pub_hex}\n"),
         )
         .unwrap();
-        let mut cmd = crate::installer::support::cmd(env.home.path());
-        cmd.env("TILO_APPS_SYSTEM_DIR", &system).args([
-            "install",
-            tapp_path.to_str().unwrap(),
-            "--ignore-missing-runtime",
-        ]);
+        // The daemon names no image system store, as the hosted stack's and the Lounge's do not:
+        // there is no list to judge the package by, and the device store's planted one is never
+        // read.
+        let _daemon = crate::daemon_fixture::Daemon::start_with(
+            &device,
+            &[("TILO_APPS_DATA_DIR", device.to_str().unwrap())],
+        );
+        let mut cmd = crate::installer::support::live_cmd(env.home.path());
+        cmd.args(["install", tapp_path.to_str().unwrap(), "--yes"]);
         let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
-        assert!(ok, "the system's publisher's package installs: {stderr}");
+        assert!(
+            !ok,
+            "a live device with no system store judges no package: {stderr}"
+        );
+        assert!(
+            stderr.contains("names no system store to judge its publisher"),
+            "the refusal says there is no list to read: {stderr}"
+        );
     }
 
     phase a_development_build_is_refused_where_no_daemon_lists_its_device;
@@ -558,7 +642,7 @@ tilo_test_env::scenario! {
         let payload_dir = tempfile::tempdir().unwrap();
         write_payload(payload_dir.path());
         let tapp_path = env.home.path().join("forged.tapp");
-        let identity = SigningIdentity::from_signing_key(publisher_sk.clone());
+        let identity = SigningIdentity::from_signing_key(publisher_sk);
         let packed = pack(payload_dir.path(), &manifest, &identity).expect("pack");
         let mut root = packed.meta.root.clone();
         root.signature = Some([0x5a; 64]);
