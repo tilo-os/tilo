@@ -119,8 +119,10 @@ pub struct ResourceService {
     /// Whether the service reads and writes the workspace's store
     /// ([`Service::keep_in_workspace`]).
     in_workspace: bool,
-    /// Whether a move into the workspace began its seed ([`Seeding`]).
-    seeding: Seeding,
+    /// The workspace store a move began its seed in. A move asked again after a pass went on
+    /// without the workspace's answers seeds that workspace again, whatever of the seed it took:
+    /// that part is the resources this seed writes, not a workspace that holds the app already.
+    seeding: Option<std::rc::Weak<dyn tilo_service::WorkspaceStore>>,
     /// Where the app's resources open on the web, where this host mints their links
     /// ([`tilolang_tilo::share`]): set by the session that knows the workspace's entry.
     link_home: Option<tilolang_tilo::share::LinkHome>,
@@ -140,15 +142,6 @@ struct Unanswered {
     arguments: Map<String, Json>,
     invoker: tilo_actions::ActionInvoker,
     answer: tilo_actions::remote::Completer<Result<ActionOutput, ApiError>>,
-}
-
-/// Whether a move into the workspace began its seed. A move asked again after a pass went on
-/// without the workspace's answers seeds again, whatever of the seed the workspace took: that part
-/// is the resources this seed writes, not a workspace that holds the app already.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Seeding {
-    NotBegun,
-    Began,
 }
 
 /// Whether `error` is a run that met a read the workspace's store has not answered yet: one that
@@ -186,7 +179,7 @@ impl ResourceService {
             session_document: false,
             seed: None,
             in_workspace: false,
-            seeding: Seeding::NotBegun,
+            seeding: None,
             link_home: None,
             out: None,
             unanswered: Vec::new(),
@@ -1578,10 +1571,17 @@ impl Service for ResourceService {
             };
         // A seed that began on an earlier pass is seeded again whole: what the workspace took of
         // it is the same resources this pass writes, and is no workspace holding the app's own.
-        if (self.seeding == Seeding::Began || !held)
+        // A seed that began in another workspace (the person was shown another before that one
+        // answered) is no seed of this one, and only the person's own workspace is seeded.
+        let began_here = self
+            .seeding
+            .as_ref()
+            .is_some_and(|began| std::ptr::addr_eq(began.as_ptr(), std::rc::Rc::as_ptr(store)));
+        if owns
+            && (began_here || !held)
             && let Some(seed) = &self.seed
         {
-            self.seeding = Seeding::Began;
+            self.seeding = Some(std::rc::Rc::downgrade(store));
             seed(&host)?;
             if let Some(refused) = host.store().take_refusal() {
                 return Err(refused);

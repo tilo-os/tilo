@@ -579,6 +579,36 @@ fn a_seed_fills_no_workspace_the_person_joined() {
     );
 }
 
+/// A seed that began in Ada's own workspace, whose pass went on without its answer, is no seed of
+/// the next workspace the move is asked into: shown Bo's, which she joined, before her own
+/// answered, the move writes nothing of the seed there.
+#[test]
+fn a_seed_begun_in_one_workspace_fills_no_other_the_move_is_asked_into() {
+    let (mut service, source) = talk_service("ada");
+    let own: std::rc::Rc<dyn tilo_service::WorkspaceStore> = std::rc::Rc::new(Slow::new(1));
+    let began = service
+        .keep_in_workspace(&own)
+        .expect_err("the seed's first write is on its way");
+    assert!(
+        tilolang_tilo::runtime::store::not_answered(&began),
+        "the move waits for her workspace's answer: {began}"
+    );
+    let mut policy = tilo_action_policy::WorkspacePolicy::new("workspace", "bo");
+    policy
+        .members
+        .insert("ada".to_owned(), tilo_action_policy::Role::Editor.into());
+    let bos: std::rc::Rc<dyn tilo_service::WorkspaceStore> =
+        std::rc::Rc::new(Store::governed(policy));
+    service
+        .keep_in_workspace(&bos)
+        .expect("the app moves into the workspace Ada joined");
+    assert_eq!(
+        said_in(&source, &bos),
+        "",
+        "nothing of the seed begun in her own workspace was written into Bo's"
+    );
+}
+
 /// [`Store`], counting the commands it is asked.
 struct Counting(Store, std::cell::Cell<usize>);
 
