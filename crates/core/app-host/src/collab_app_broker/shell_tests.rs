@@ -1601,6 +1601,66 @@ async fn a_press_the_app_announces_is_admitted_not_refused() {
     );
 }
 
+/// A session's shell link that ends takes the presses its compositor attested with it, before its
+/// seat takes the next session's link: that session's compositor counts its serials from the
+/// start, in windows it shows again under the same ids, and none of the one before it stands in
+/// their way.
+#[tokio::test(flavor = "current_thread")]
+async fn a_sessions_presses_end_with_its_shell_link() {
+    use runtime_collab::wire::shell::{ShellCall, ShellReply};
+    const SEAT: u64 = 1000;
+    let host = device_with_shell().await;
+    let state = host
+        .daemon
+        .fanout
+        .app_broker()
+        .expect("the daemon serves apps");
+    let (ended, mut seat_ended) = tokio::sync::mpsc::unbounded_channel();
+    host.links.when_seat_ends(Arc::new(move |seat| {
+        let _ = ended.send(seat);
+    }));
+    let secret = host.links.make_for(
+        ShellCaller {
+            person: root(3).verifying_key().to_bytes(),
+        },
+        Some(SEAT),
+    );
+    let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
+    opening.extend_from_slice(&secret);
+    let session = runtime_collab::ShellClient::open(
+        Endpoint::connect(&host.daemon_socket, &opening)
+            .await
+            .stream,
+    )
+    .0;
+    assert_eq!(
+        session
+            .call(ShellCall::Press {
+                window: WINDOW,
+                serial: 30,
+                at: None,
+            })
+            .await
+            .expect("the shell link takes the press"),
+        ShellReply::Pressed
+    );
+    assert!(
+        state.presses.find(Some(WINDOW), Some(30)).is_some(),
+        "the session's press is kept while its link stands"
+    );
+    drop(session);
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(30), seat_ended.recv())
+            .await
+            .expect("the daemon sees the session's link end"),
+        Some(SEAT)
+    );
+    assert!(
+        state.presses.find(Some(WINDOW), Some(30)).is_none(),
+        "the ended session's press proves nothing, and orders no serial of the next one's"
+    );
+}
+
 /// A published resource that never moves: its watch holds the reading as it stands.
 #[derive(Default)]
 struct Still {

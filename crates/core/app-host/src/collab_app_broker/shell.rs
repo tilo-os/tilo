@@ -50,6 +50,9 @@ pub(super) struct Shell {
     /// Where the device's writes stood when the link opened: what a follow that names no cursor
     /// reads on from, so no write taken after the link opened is missed.
     writes_from: runtime_collab::wire::shell::WritesCursor,
+    /// Which of the daemon's shell links this is: what the presses its compositor attests are
+    /// kept by ([`super::presses::PressLink`]), until it ends ([`LinkPresses`]).
+    presses: u64,
 }
 
 impl Shell {
@@ -101,17 +104,9 @@ pub(super) async fn serve(
         tracing::warn!("refused a connection that named no shell link the daemon made");
         return Ok(());
     };
-    // A seat has one shell: a second link for it is refused, so two shells never act as one
-    // person. The link that took the seat lets it go when it ends.
-    if let Some(seat) = seat
-        && !services.links.began(seat)
-    {
+    let Some(_seat) = SeatLink::take(&services.links, seat) else {
         tracing::warn!("refused a second shell link for a seat that has one");
         return Ok(());
-    }
-    let _seat = SeatLink {
-        links: Arc::clone(&services.links),
-        seat,
     };
     let unstarted = Arc::new(std::sync::Mutex::new(Vec::new()));
     let _launches = LinkLaunches {
@@ -146,7 +141,11 @@ pub(super) async fn serve(
             crate::BrokerError::failed(format!("a shell link does not open: {error}"))
         })?;
     let writes_from = services.links.writes(|| (services.document_writes)()).now();
+    // Declared after the seat's hold, so it is let go first: what the link's compositor attested
+    // is forgotten before the seat takes the next session's link.
+    let presses = LinkPresses::begin(Arc::clone(&broker.state));
     let shell = Shell {
+        presses: presses.link,
         caller,
         seat,
         writes_from,
@@ -327,6 +326,27 @@ async fn dispatched(
     .await
 }
 
+/// The presses a shell link's compositor attested, which prove nothing once the link ends.
+struct LinkPresses {
+    state: Arc<super::AppBrokerState>,
+    link: u64,
+}
+
+impl LinkPresses {
+    /// A new shell link's presses, under a number no other link of this daemon has had.
+    fn begin(state: Arc<super::AppBrokerState>) -> Self {
+        static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let link = LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self { state, link }
+    }
+}
+
+impl Drop for LinkPresses {
+    fn drop(&mut self) {
+        self.state.shell_link_ended(self.link);
+    }
+}
+
 /// A shell link's hold on its seat: the seat takes no new link until this one ends.
 struct SeatLink {
     links: Arc<crate::shell::ShellLinks>,
@@ -353,6 +373,23 @@ impl Drop for LinkLaunches {
         {
             launcher.link_ended(&unstarted);
         }
+    }
+}
+
+impl SeatLink {
+    /// The hold of a link made for `seat` on it: `None` while another link holds it. A seat has
+    /// one shell, so two shells never act as one person; the link that took the seat lets it go
+    /// when it ends.
+    fn take(links: &Arc<crate::shell::ShellLinks>, seat: Option<u64>) -> Option<Self> {
+        if let Some(seat) = seat
+            && !links.began(seat)
+        {
+            return None;
+        }
+        Some(Self {
+            links: Arc::clone(links),
+            seat,
+        })
     }
 }
 
@@ -875,7 +912,10 @@ async fn answered(shell: Shell, call: ShellCall) -> Result<ShellReply, String> {
                 // The compositor saw the person's input reach this window and issued `serial` with
                 // it: the daemon keeps it, and a call whose app connection is that window runs as
                 // the person once when it names it.
-                shell.broker.state.note_press(window, serial, at);
+                shell
+                    .broker
+                    .state
+                    .note_press(shell.presses, (window, serial), at);
                 ShellReply::Pressed
             }
             ShellCall::Writes { after } => ShellReply::Writes(

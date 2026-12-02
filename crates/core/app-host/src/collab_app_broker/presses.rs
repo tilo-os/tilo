@@ -15,6 +15,12 @@
 //! it has attested a later serial in that window, a serial the call named that was never attested
 //! will never come: the call is refused rather than held open.
 //!
+//! Those serials are ordered only within one compositor's run, and a window outlives it: the
+//! session's window ids are its tabs', which a restarted session shows again, while its new
+//! compositor counts its serials from the start. So a serial is kept by the shell link that
+//! attested it ([`PressLink`]), the order is read within one link, and what a link attested is
+//! forgotten once it ends.
+//!
 //! A press also says where in its window it was ([`Presses::find`]): a question the call it
 //! made raises stands there, whether or not the press proved the call.
 
@@ -34,10 +40,16 @@ pub const MAX_PRESS_AGE: Duration = Duration::from_secs(10);
 /// [`MAX_PRESS_AGE`].
 const KEPT: usize = 64;
 
-/// A press of the person's in `window`, issued serial `serial` at `at`, where in the window it
-/// was `point`.
+/// The shell link a press was attested on: the compositor run that issued its serial, whose
+/// serials are ordered among themselves and no other's. `None` for a press a member signed on a
+/// page, which no shell link attested.
+pub(crate) type PressLink = Option<u64>;
+
+/// A press of the person's in `window`, issued serial `serial` at `at` by the compositor on
+/// `link`, where in the window it was `point`.
 #[derive(Clone, Debug)]
 struct Press {
+    link: PressLink,
     window: u64,
     serial: u32,
     point: Option<PressPoint>,
@@ -98,13 +110,13 @@ pub(super) struct Presses {
     gone: Mutex<BTreeSet<u64>>,
     /// Wakes the calls waiting on a press in a window that went away.
     departed: Notify,
-    /// The serials the compositor attested too late to prove anything, by window and serial: a
-    /// call waiting on one waits no more.
-    stale: Mutex<BTreeSet<(u64, u32)>>,
-    /// The newest press serial the compositor attested in each window. Its serials are ordered,
-    /// so a call naming an older serial there that was never attested is refused: the press it
-    /// says made it will never come.
-    newest: Mutex<BTreeMap<u64, u32>>,
+    /// The serials the compositor attested too late to prove anything, by window and serial, and
+    /// the link that attested each: a call waiting on one waits no more.
+    stale: Mutex<BTreeMap<(u64, u32), PressLink>>,
+    /// The newest press serial the compositor attested in each window, and the link it came on.
+    /// Its serials are ordered on that link, so a call naming an older serial there that was
+    /// never attested is refused: the press it says made it will never come.
+    newest: Mutex<BTreeMap<u64, (PressLink, u32)>>,
     /// The person's own calls a press on the shell's own surfaces proved, by invocation and the
     /// person, and when: what the app the call is delivered to runs as their act.
     proved: Mutex<VecDeque<(tilo_actions::InvocationId, String, Instant)>>,
@@ -160,9 +172,16 @@ impl Presses {
     }
 
     /// The person pressed in `window` at `point` in it, delivered with the input serial
-    /// `serial`.
-    pub(super) fn note(&self, window: u64, serial: u32, point: Option<PressPoint>, at: Instant) {
+    /// `serial`, as the compositor on the shell link `link` attested.
+    pub(super) fn note(
+        &self,
+        link: u64,
+        (window, serial): (u64, u32),
+        point: Option<PressPoint>,
+        at: Instant,
+    ) {
         self.noted(Press {
+            link: Some(link),
             window,
             serial,
             point,
@@ -177,7 +196,7 @@ impl Presses {
     /// `press`, attested now: kept until it proves one call or grows too old.
     fn noted(&self, press: Press) {
         let now = tilo_clock::now();
-        let (window, serial) = (press.window, press.serial);
+        let (link, window, serial) = (press.link, press.window, press.serial);
         // A press the compositor issued too long ago proves no call: the app's call naming it is
         // answered no rather than waited on forever.
         let stale = now.saturating_duration_since(press.at) > MAX_PRESS_AGE;
@@ -192,17 +211,21 @@ impl Presses {
         }
         if let Ok(mut marked) = self.stale.lock() {
             if stale {
-                marked.insert((window, serial));
+                marked.insert((window, serial), link);
             } else {
                 marked.remove(&(window, serial));
             }
         }
         // The compositor issues its serials in order, so the newest press it attested in a window
-        // is what every older serial there has to come before: one that did not is refused.
+        // is what every older serial there has to come before: one that did not is refused. A
+        // press another link attested there is a later compositor's, counting from its start:
+        // its serial is the window's newest, whatever the one before it reached.
         if let Ok(mut newest) = self.newest.lock() {
-            let newest = newest.entry(window).or_insert(serial);
-            if serial > *newest {
-                *newest = serial;
+            let newest = newest.entry(window).or_insert((link, serial));
+            // One link per seat (`SeatLink::take`) ends the old link, forgetting what it
+            // attested, before the new one's first press: two links never alternate here.
+            if newest.0 != link || serial > newest.1 {
+                *newest = (link, serial);
             }
         }
         // A window id is the session's to issue: a press in one that came back is a press in a
@@ -211,6 +234,16 @@ impl Presses {
             gone.remove(&window);
         }
         self.attested.notify_waiters();
+    }
+
+    /// The shell link `link` ended, and the compositor that attested presses on it with it: its
+    /// serials order nothing any more, and a press it attested proves no call, so a later
+    /// compositor's serials in the same windows are read as its own.
+    pub(super) fn link_ended(&self, link: u64) {
+        let link = Some(link);
+        self.seen.lock_recover().retain(|press| press.link != link);
+        self.stale.lock_recover().retain(|_, by| *by != link);
+        self.newest.lock_recover().retain(|_, (by, _)| *by != link);
     }
 
     /// The window `window` went away: a call waiting for the person's press in it waits no more.
@@ -313,7 +346,7 @@ impl Presses {
             if self
                 .stale
                 .lock()
-                .is_ok_and(|stale| stale.contains(&(window, serial)))
+                .is_ok_and(|stale| stale.contains_key(&(window, serial)))
             {
                 return Looked::NotThere;
             }
@@ -330,7 +363,7 @@ impl Presses {
                 .newest
                 .lock()
                 .ok()
-                .and_then(|newest| newest.get(&window).copied());
+                .and_then(|newest| newest.get(&window).map(|(_, serial)| *serial));
             // The compositor attested a later press in this window: its serials are ordered, so
             // this one will never come.
             if newest.is_some_and(|newest| newest > serial) {
@@ -420,10 +453,22 @@ impl Presses {
 
 impl super::AppBrokerState {
     /// The person pressed in `window` on their desktop at `point` in it, as the compositor that
-    /// saw the input attested it over the shell link: `serial` is the input serial it issued to
-    /// that window with the press.
-    pub(crate) fn note_press(&self, window: u64, serial: u32, point: Option<PressPoint>) {
-        self.presses.note(window, serial, point, tilo_clock::now());
+    /// saw the input attested it over the shell link `link`: `serial` is the input serial it
+    /// issued to that window with the press.
+    pub(crate) fn note_press(
+        &self,
+        link: u64,
+        (window, serial): (u64, u32),
+        point: Option<PressPoint>,
+    ) {
+        self.presses
+            .note(link, (window, serial), point, tilo_clock::now());
+    }
+
+    /// The shell link `link` ended: the presses its compositor attested prove nothing more
+    /// ([`Presses::link_ended`]).
+    pub(crate) fn shell_link_ended(&self, link: u64) {
+        self.presses.link_ended(link);
     }
 
     /// The member `signer` certifies pressed in `window`, as the act they signed on a page on
@@ -441,6 +486,7 @@ impl super::AppBrokerState {
         ),
     ) {
         self.presses.noted(Press {
+            link: None,
             window,
             serial,
             point: None,
@@ -452,14 +498,14 @@ impl super::AppBrokerState {
         });
     }
 
-    /// A press older than the window it would prove, for a test that makes one.
+    /// A press older than the window it would prove, on [`TEST_LINK`], for a test that makes one.
     #[cfg(test)]
     pub(crate) fn note_stale_press(&self, window: u64, serial: u32) {
         let stale = tilo_clock::now()
             .checked_sub(MAX_PRESS_AGE)
             .and_then(|at| at.checked_sub(Duration::from_millis(1)));
         if let Some(stale) = stale {
-            self.presses.note(window, serial, None, stale);
+            self.presses.note(TEST_LINK, (window, serial), None, stale);
         }
     }
 
@@ -518,6 +564,10 @@ impl super::AppBrokerState {
     }
 }
 
+/// The shell link a test's presses are attested on.
+#[cfg(test)]
+pub(crate) const TEST_LINK: u64 = 1;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -532,7 +582,7 @@ mod tests {
     async fn a_press_proves_one_call_in_its_window_while_it_is_fresh() {
         let presses = Presses::default();
         let start = tilo_clock::now();
-        presses.note(7, 11, None, at(start, 0));
+        presses.note(TEST_LINK, (7, 11), None, at(start, 0));
         assert!(
             presses.take(Some(7), Some(11)).await,
             "the window it was issued to"
@@ -688,6 +738,7 @@ mod tests {
             &tilo_actions::remote::InvokeArgument::None,
         );
         let press = |serial| Press {
+            link: None,
             window: 7,
             serial,
             point: None,
@@ -736,7 +787,7 @@ mod tests {
     async fn a_press_says_where_it_was_after_it_proved_its_call() {
         let presses = Presses::default();
         let point = PressPoint { x: 120, y: 48 };
-        presses.note(7, 11, Some(point), tilo_clock::now());
+        presses.note(TEST_LINK, (7, 11), Some(point), tilo_clock::now());
         assert_eq!(presses.find(Some(8), Some(11)), None, "another window's");
         assert!(presses.take(Some(7), Some(11)).await);
         assert_eq!(
@@ -754,7 +805,7 @@ mod tests {
         let start = tilo_clock::now();
         let noting = tokio::task::spawn_blocking(move || {
             std::thread::sleep(Duration::from_millis(10));
-            behind.note(5, 33, None, start);
+            behind.note(TEST_LINK, (5, 33), None, start);
         });
         assert!(
             presses.take(Some(5), Some(33)).await,
@@ -774,8 +825,8 @@ mod tests {
             tilo_actions::InvocationId::new(),
         );
         let ada = || "ada".to_owned();
-        presses.note(SHELL_SURFACES, 40, None, tilo_clock::now());
-        presses.note(7, 41, None, tilo_clock::now());
+        presses.note(TEST_LINK, (SHELL_SURFACES, 40), None, tilo_clock::now());
+        presses.note(TEST_LINK, (7, 41), None, tilo_clock::now());
         presses.prove_shell_call((pick, ada()), Some(40)).await;
         assert!(presses.proved(pick, "ada"), "the palette's pick is her act");
         assert!(
@@ -807,7 +858,7 @@ mod tests {
             .checked_sub(MAX_PRESS_AGE)
             .and_then(|at| at.checked_sub(Duration::from_millis(1)))
             .expect("the test's clock is past its press window");
-        presses.note(7, 21, None, stale);
+        presses.note(TEST_LINK, (7, 21), None, stale);
         assert!(!presses.take(Some(7), Some(21)).await);
     }
 
@@ -821,7 +872,7 @@ mod tests {
         let start = tilo_clock::now();
         let noting = tokio::task::spawn_blocking(move || {
             std::thread::sleep(Duration::from_millis(250));
-            behind.note(5, 33, None, start);
+            behind.note(TEST_LINK, (5, 33), None, start);
         });
         assert!(
             presses.take(Some(5), Some(33)).await,
@@ -857,7 +908,7 @@ mod tests {
             .checked_sub(MAX_PRESS_AGE)
             .and_then(|at| at.checked_sub(Duration::from_millis(1)))
             .expect("the test's clock is past its press window");
-        presses.note(7, 40, None, tilo_clock::now());
+        presses.note(TEST_LINK, (7, 40), None, tilo_clock::now());
         assert!(
             presses.take(Some(7), Some(40)).await,
             "fresh, it proves its call"
@@ -888,7 +939,7 @@ mod tests {
         let start = tilo_clock::now();
         let noting = tokio::task::spawn_blocking(move || {
             std::thread::sleep(Duration::from_millis(20));
-            behind.note(5, 34, None, start);
+            behind.note(TEST_LINK, (5, 34), None, start);
         });
         let taken = presses.taken(Some(5), Some(33), None).await;
         assert!(
@@ -897,7 +948,7 @@ mod tests {
         );
         noting.await.expect("the note lands");
         // A press the compositor attested before its call still proves that call.
-        presses.note(5, 35, None, tilo_clock::now());
+        presses.note(TEST_LINK, (5, 35), None, tilo_clock::now());
         assert!(
             presses.take(Some(5), Some(35)).await,
             "the later press proves its own call"

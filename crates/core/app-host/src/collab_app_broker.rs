@@ -58,6 +58,8 @@ mod external_moderation;
 mod local_document_action;
 mod observed_launch;
 mod presses;
+#[cfg(test)]
+pub(crate) use presses::TEST_LINK;
 mod subscriptions;
 mod surface_publication;
 #[cfg(test)]

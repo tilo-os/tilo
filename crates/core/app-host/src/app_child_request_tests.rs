@@ -316,7 +316,8 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
 
             // The person presses in the app's window: the app's call of its own action is
             // theirs, and so is the call its code makes of another app while it runs.
-            rig.state.note_press(WINDOW, 7, None);
+            rig.state
+                .note_press(crate::collab_app_broker::TEST_LINK, (WINDOW, 7), None);
             let press = id(0xc4c1);
             {
                 use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
@@ -385,7 +386,8 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
             assert!(refused(&forged), "{forged:?}");
             // Nor does a serial the compositor issued to another window, or one that proved its
             // call already.
-            rig.state.note_press(WINDOW + 1, 8, None);
+            rig.state
+                .note_press(crate::collab_app_broker::TEST_LINK, (WINDOW + 1, 8), None);
             for (serial, own) in [(8, id(0xc4c3)), (7, id(0xc4c4))] {
                 use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
                 let own_call = RemoteActionMessage::Invoke(durable_request(own));
@@ -399,7 +401,8 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
             // A serial the compositor never attested is refused as soon as it attests a later
             // press in the same window: its serials are ordered, so the call it names cannot have
             // been pressed, and it is answered in words rather than held open.
-            rig.state.note_press(WINDOW, 15, None);
+            rig.state
+                .note_press(crate::collab_app_broker::TEST_LINK, (WINDOW, 15), None);
             {
                 use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
                 let own_call = RemoteActionMessage::Invoke(durable_request(id(0xc4c5)));
@@ -418,6 +421,74 @@ async fn a_call_continuing_the_persons_press_is_theirs_and_an_app_cannot_make_on
         .await;
 }
 
+/// A restarted session's compositor counts its serials from the start again, in windows the
+/// session shows again under the same ids: once the shell link of the compositor before it ended,
+/// a press it attests proves the call naming it, though the one before it issued that serial in
+/// that window and went past it. Its own serials stay ordered: one it pressed past is refused.
+#[tokio::test(flavor = "current_thread")]
+async fn a_restarted_sessions_press_is_the_persons() {
+    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = Environment::new(true).await;
+            let (rig, _launcher) = pressed_opens_rig(&env).await;
+            let app = rig.worker.handle.clone();
+            let person = tilo_actions::Actor::from(tilo_actions::MemberId::person(
+                person_id_for_root(env.cert.user_public_key),
+            ));
+            let pressed = |invocation: tilo_actions::InvocationId, serial: u32| {
+                let app = app.clone();
+                async move {
+                    let frame = RemoteActionFrame::new(RemoteActionMessage::Invoke(
+                        durable_request(invocation),
+                    ))
+                    .pressed(Some(serial));
+                    let answer = app.remote_action(&frame.encode().unwrap()).await.unwrap();
+                    RemoteActionFrame::decode(&answer).unwrap().message
+                }
+            };
+            let delivered = |invocation: tilo_actions::InvocationId| {
+                let stream = rig.stream.as_ref().unwrap();
+                async move {
+                    let delivered = stream.read().await.unwrap();
+                    assert_eq!(delivered.invocation_uuid, *invocation.0.as_bytes());
+                    delivered.actor
+                }
+            };
+            let before = crate::collab_app_broker::TEST_LINK;
+            let after = before + 1;
+
+            // The session before: its press 7 proved a call, and its compositor went on to 15.
+            rig.state.note_press(before, (WINDOW, 7), None);
+            rig.state.note_press(before, (WINDOW, 15), None);
+            let first = id(0xc501);
+            pressed(first, 7).await;
+            assert_eq!(delivered(first).await, person, "the first session's press");
+
+            // The session restarts: its shell link ends, and the next one's compositor issues 7
+            // in the same window again.
+            rig.state.shell_link_ended(before);
+            rig.state.note_press(after, (WINDOW, 7), None);
+            let again = id(0xc502);
+            pressed(again, 7).await;
+            assert_eq!(
+                delivered(again).await,
+                person,
+                "the restarted session's press is the person's, not refused for the session before"
+            );
+
+            // Its serials are ordered too: 3 was never attested and it pressed past it.
+            let answer = pressed(id(0xc503), 3).await;
+            assert_eq!(
+                refused_in_words(&answer).as_deref(),
+                Some("the press never reached this window"),
+                "{answer:?}"
+            );
+            rig.stop().await;
+        })
+        .await;
+}
+
 /// A window's code calls another app's action for the person's press (the Assistant's sign-in
 /// asking the workspace's model providers): the call is theirs, decided and delivered as them,
 /// though the app holds no grant there. The press makes that one call; the app's next call naming
@@ -431,7 +502,8 @@ async fn a_press_makes_the_one_call_of_another_apps_action_its_window_sends_thei
             let mut notes = publish_notes(&rig, &env);
             let app = rig.worker.handle.clone();
 
-            rig.state.note_press(WINDOW, 7, None);
+            rig.state
+                .note_press(crate::collab_app_broker::TEST_LINK, (WINDOW, 7), None);
             let pressed = new_note(None);
             let made = app_asks_pressed(&app, pressed.clone(), Some(7)).await;
             assert!(admitted(&made), "{made:?}");
