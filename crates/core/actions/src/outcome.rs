@@ -366,6 +366,9 @@ mod tests {
             format!("blake3:{hash}"),
             format!("blake3:{hash}:not-a-length"),
             format!("blake3:{hash}:-1"),
+            format!("blake3:{hash}:+40"),
+            format!("blake3:{hash}: 40"),
+            format!("blake3:{hash}:40: {sealed}"),
             format!("blake3:{hash}:40:"),
             format!("blake3:{hash}:40:not-a-reference"),
             // A third part is the sealed reference the bytes are kept under, or none.

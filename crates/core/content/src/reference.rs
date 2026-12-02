@@ -113,14 +113,23 @@ pub struct StoredForm<'a> {
 
 impl<'a> StoredForm<'a> {
     /// `text` read as exactly one stored form. Anything less is none: a short or non-hex hash, a
-    /// length that is no number, a third part that is no sealed reference.
+    /// length that is not digits alone, a third part that is no sealed reference or has anything
+    /// around it.
     #[must_use]
     pub fn parse(text: &'a str) -> Option<Self> {
         let mut parts = text.strip_prefix(STORED_PREFIX)?.splitn(3, ':');
         let hash = parts.next().filter(|hash| crate::valid_hash(hash))?;
-        let len = parts.next()?.parse().ok()?;
+        // Digits alone: no sign, no space.
+        let len = parts
+            .next()
+            .filter(|len| !len.is_empty() && len.bytes().all(|byte| byte.is_ascii_digit()))?
+            .parse()
+            .ok()?;
         let sealed = match parts.next() {
-            Some(reference) if is_sealed(reference) => Some(reference),
+            // The reference exactly, as it is written: nothing around it.
+            Some(reference) if reference.trim() == reference && is_sealed(reference) => {
+                Some(reference)
+            }
             Some(_) => return None,
             None => None,
         };
@@ -131,5 +140,40 @@ impl<'a> StoredForm<'a> {
     #[must_use]
     pub fn reference(&self) -> &'a str {
         self.sealed.unwrap_or(self.hash)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stored form is read exactly as it is written, and nothing more loosely: its length is
+    /// digits alone and its sealed reference stands with nothing around it.
+    #[test]
+    fn a_stored_form_is_read_exactly() {
+        let hash = "a1".repeat(32);
+        let sealed = format!("{}.{}", "b2".repeat(32), "c".repeat(43));
+        let text = format!("{STORED_PREFIX}{hash}:40:{sealed}");
+        let stored = StoredForm::parse(&text).expect("a sealed stored form");
+        assert_eq!(
+            (stored.hash, stored.len, stored.sealed),
+            (hash.as_str(), 40, Some(sealed.as_str()))
+        );
+        assert_eq!(stored.reference(), sealed);
+        let plain = format!("{STORED_PREFIX}{hash}:40");
+        assert_eq!(
+            StoredForm::parse(&plain).map(|stored| stored.reference()),
+            Some(hash.as_str())
+        );
+        for loose in [
+            format!("{STORED_PREFIX}{hash}:+40"),
+            format!("{STORED_PREFIX}{hash}: 40"),
+            format!("{STORED_PREFIX}{hash}:40 "),
+            format!("{STORED_PREFIX}{hash}:40: {sealed}"),
+            format!("{STORED_PREFIX}{hash}:40:{sealed} "),
+            format!("{STORED_PREFIX}{hash}:40:{}", "b2".repeat(32)),
+        ] {
+            assert_eq!(StoredForm::parse(&loose), None, "{loose:?} is read as none");
+        }
     }
 }
