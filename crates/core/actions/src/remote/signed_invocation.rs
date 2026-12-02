@@ -42,6 +42,12 @@ pub const INVOCATION_SIGNATURE_TOLERANCE_NS: u64 = 5 * 60 * 1_000_000_000;
 /// checks this on signed times alone, so it bounds the longest run a press may start and wait
 /// on, such as an install. A change written later reads as no press.
 pub const PRESS_RUN_LIMIT_NS: u64 = 30 * 60 * 1_000_000_000;
+/// How long a press in a window whose instance runs the action itself lasts, from the time its
+/// act was signed: no broker delivers that call, so nothing here sees it end, and this bound
+/// covers the action the press starts, the calls it composes and what it writes. A write under
+/// the press after it is the app's own, and asks as one. It is the writer's freshness for any
+/// signed call, so it holds what it held before the run was kept.
+pub const WINDOW_PRESS_RUN_NS: u64 = INVOCATION_SIGNATURE_TOLERANCE_NS;
 
 /// The largest signer certificate an envelope carries: a certificate and
 /// its issuer's, with room for long labels.

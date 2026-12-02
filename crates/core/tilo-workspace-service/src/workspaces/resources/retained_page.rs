@@ -553,13 +553,14 @@ impl Workspaces {
         decided: Decided,
     ) -> Result<Provisional, String> {
         let (context, mut command) = decided.into_parts();
+        let press_ran = |press: &_| self.press_ran(press);
         super::stamp_resource_write(
             &context,
             &self.inner.host.surfaces,
             &window.workspace,
             &mut command,
             device,
-            true,
+            (true, &press_ran),
         )
         .map_err(|_| "the Browser page author was not admitted")?;
         let writes = {

@@ -58,6 +58,7 @@ mod execution_activity;
 #[cfg(test)]
 mod execution_activity_tests;
 mod external_moderation;
+mod press_runs;
 mod presses;
 #[cfg(test)]
 pub(crate) use presses::TEST_LINK;
