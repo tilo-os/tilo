@@ -421,6 +421,47 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase the_bar_and_the_person_menu_name_the_person_their_own_presence_names;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        // A person alone, whom nobody named yet: their own card is where they name themselves,
+        // and their presence carries the name to every surface that shows it. They are here by
+        // their key, as a person with an identity is, so nobody else names them meanwhile.
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let sync = crate::common::untethered("");
+        let mut session = Session::headless(
+            Options {
+                sync: Some(std::rc::Rc::clone(&sync)),
+                person: key.to_owned(),
+                ..options()
+            },
+            &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        )
+        .expect("session");
+        until(&mut session, |session| {
+            says(session, "You: open your card")
+        });
+        // Naming themselves gives their own presence the name, as their card's field does: the
+        // bar names them from the very next reading, without another open.
+        let mut own = sync.own();
+        "Ada".clone_into(&mut own.label);
+        sync.set_own(own);
+        until(&mut session, |session| {
+            says(session, "Ada: open your card")
+        });
+        // The person menu on a bar that keeps no workspace menu names them too: it reads the
+        // same window reading the bar does, never another copy.
+        session
+            .run_shell_action(
+                "show_style",
+                vec![serde_json::Value::from("so.tilo.shell:frames")],
+            )
+            .expect("the shell shows the frames");
+        until(&mut session, |session| {
+            says(session, "Ada: style and workspaces")
+        });
+    }
+
     phase the_bar_shows_the_time_the_workspace_its_strip_and_the_person_the_session_publishes;
     {
         let _settled = tilo_ui_base::motion::testing::settled();

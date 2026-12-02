@@ -468,10 +468,17 @@ impl Host {
         // A view shows a name and a face the workspace keeps, and the reading below names its
         // members by their actor alone: someone renamed, or with another picture, moves no actor,
         // and still every view showing them runs again. A row joining or leaving is the reading's
-        // move, not this one.
+        // move, not this one, except the person at the window's: a row of theirs that arrives
+        // named, leaves, or is renamed runs the bar's face and the person menu too, which name
+        // them without reading the list.
+        let viewer = self.viewer().member_id().cloned();
         let renamed = before.iter().any(|(id, was)| {
             now.get(id)
                 .is_some_and(|now| was.name != now.name || was.avatar != now.avatar)
+        }) || viewer.as_ref().is_some_and(|viewer| {
+            let was = before.get(viewer).map_or("", |row| row.name.trim());
+            let now = now.get(viewer).map_or("", |row| row.name.trim());
+            was != now
         });
         *self.inner.member_rows.borrow_mut() = Rc::new(now);
         let me = self.viewer().clone();

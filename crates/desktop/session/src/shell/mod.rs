@@ -1054,48 +1054,60 @@ impl Shell {
     ///
     /// A workspace keeps no name of its own for a member who has not given it one, and a person's
     /// own name is what their devices say of them here (`people`, the session's roster): a row
-    /// without one is named by its person's, so the bar names them and draws their face by it.
+    /// without one is named by its person's. The person at this device is named by `self_name`,
+    /// the name their own card and presence give them, even before any workspace answers, so the
+    /// bar names them and draws their face by one reading, never a copy.
     pub(crate) fn publish_members(
         &mut self,
         view: Option<&std::sync::Arc<tilo_session_client::workspace_view::WorkspaceView>>,
         services: &tilo_service::Services,
         workspace: &str,
+        self_name: &str,
     ) {
-        let Some(view) = view else {
-            return;
-        };
-        if workspace.is_empty() {
-            return;
-        }
-        let revision = view.revision();
+        let revision = view.map_or(0, |view| view.revision());
         // The workspace's own member list, once this device has read it. Until it does, the
         // people here are still published: the person at this device has a face from the first
         // frame, named and coloured as the roster says them, rather than an icon until someone
         // else arrives.
-        let members = view.members(workspace).ok();
+        let members = view.and_then(|view| view.members(workspace).ok());
         let complete = members.is_some();
         // A name the roster newly gives names a row the workspace keeps none for: the roster is
         // the services', read again for it once they moved, though the workspace's own view has
         // not.
         let services_revision = services.revision();
-        // The name the person at this device gave, as their own card holds it. A workspace whose
-        // member record names nobody, and a roster that has not read them yet, leave the bar
-        // naming the runtime's stand-in ("Unknown member") where their own card names them, so
-        // this names them and a rename publishes the members again.
-        let self_name = crate::platform::person::given_name(
-            ::collaboration::local_identity::load().map(|identity| identity.display_name),
-        )
-        .unwrap_or_default();
         let seen = self.members_seen.as_ref();
         if self.members_services.get() == Some(services_revision)
             && seen.is_some_and(|(held, was, whole, named)| {
-                held == workspace && *was == revision && *whole == complete && *named == self_name
+                held == workspace && *was == revision && *whole == complete && named == self_name
             })
         {
             return;
         }
         self.members_services.set(Some(services_revision));
-        self.members_seen = Some((workspace.to_owned(), revision, complete, self_name.clone()));
+        self.members_seen = Some((
+            workspace.to_owned(),
+            revision,
+            complete,
+            self_name.to_owned(),
+        ));
+        // With no workspace in front, the person at this device is still here: their own card
+        // names them, and their bar reads that name from this, their own reading, until a
+        // workspace answers.
+        let Some(view) = view.filter(|_| !workspace.is_empty()) else {
+            let people: Vec<Value> = if self_name.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![
+                    collab_types::Member::named(
+                        collab_types::MemberId::person(self.person.as_str()),
+                        self_name,
+                    )
+                    .members_row(false),
+                ]
+            };
+            self.publish_member_reading(&people);
+            return;
+        };
         // Read only now that they are published: the roster is a reading this pass pays for
         // when it moved, never on a pass that has nothing to say.
         let roster = services.read(crate::people_device::RESOURCE);
@@ -1146,7 +1158,7 @@ impl Shell {
                 }
                 row.colour = *colour;
             }
-            name_self(&mut row, &mine_id, &self_name);
+            name_self(&mut row, &mine_id, self_name);
             listed.push(member.id.clone());
             people.push(
                 row.members_row(
@@ -1165,7 +1177,7 @@ impl Shell {
                 continue;
             }
             let mut row = collab_types::Member::named(id, name);
-            name_self(&mut row, &mine_id, &self_name);
+            name_self(&mut row, &mine_id, self_name);
             row.colour = colour;
             people.push(row.members_row(false));
         }
@@ -2983,9 +2995,20 @@ impl crate::Session {
             _ => front.as_str(),
         };
         shell.own_calls(&self.shared.daemon, keeps);
+        // The name the person at this device goes by, as their own card and presence say it: the
+        // member reading the shell's views name them from carries it, so a person nobody else
+        // has named yet is named on their own bar the moment they name themselves.
+        let own = self.shared.sync.as_ref().map(|sync| sync.own());
+        let self_name = match own {
+            Some(own) => crate::people::own_face(Some(&own), &self.shared.person).0,
+            None => crate::platform::person::given_name(
+                ::collaboration::local_identity::load().map(|identity| identity.display_name),
+            )
+            .unwrap_or_default(),
+        };
         {
             let mut services = self.shared.services.borrow_mut();
-            shell.publish_members(self.shared.view.as_ref(), &services, &front);
+            shell.publish_members(self.shared.view.as_ref(), &services, &front, &self_name);
             shell.publish_readings(&services);
             shell.follow_places(&layout, &mut services);
         }
