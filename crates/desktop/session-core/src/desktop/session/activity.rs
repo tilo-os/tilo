@@ -342,6 +342,20 @@ impl ActivityRequests {
         }
     }
 
+    /// What the follow `invocation` read since its result `seen` (`0` for none yet): its newest
+    /// result and that result's number, or `None` when it has sent none since. A reader that keeps
+    /// the number copies a read only when the model sent it something new.
+    #[must_use]
+    pub fn served_after(&self, invocation: &InvocationId, seen: u64) -> Option<(u64, Value)> {
+        let state = self.api.state.lock_recover();
+        match &state.follows.get(invocation)?.update {
+            InvocationUpdate::Item {
+                sequence, value, ..
+            } if *sequence != seen => Some((*sequence, value.clone())),
+            _ => None,
+        }
+    }
+
     /// How many new results the model's reads have sent: a session that tells apps when what they
     /// follow reads differently watches it. A read followed after the model last moved still
     /// counts its first result.

@@ -84,6 +84,32 @@ impl Read {
         Self::Focus,
     ];
 
+    /// The field of the reading it is published as.
+    const fn field(self) -> &'static str {
+        match self {
+            Self::Feed => "feed",
+            Self::Everywhere => "everywhere",
+            Self::Summary => "summary",
+            Self::Replay => "replay",
+            Self::Sessions => "sessions",
+            Self::Focus => "focus",
+        }
+    }
+
+    /// What its field of the reading holds of the model's answer `value`: the answer read as the
+    /// type an app reads it into, or that type's default when it is not of that shape. The focus
+    /// the model offers none of reads as none, which is not a shape an app cannot read: what it
+    /// opens is unasked for until someone asks.
+    fn reading(self, value: &Value) -> Value {
+        match self {
+            Self::Feed | Self::Everywhere => part::<Feed>(self, value),
+            Self::Summary => part::<Summary>(self, value),
+            Self::Replay => part::<Replay>(self, value),
+            Self::Sessions => part::<Sessions>(self, value),
+            Self::Focus => json_or_null(&part_of::<Option<Focus>>(self, value).flatten()),
+        }
+    }
+
     /// The read's action of [`RESOURCE`].
     const fn action(self) -> &'static str {
         match self {
@@ -116,6 +142,22 @@ impl Read {
     }
 }
 
+/// The model's answer `value` to `read` as `T`, or `T`'s default when it is not of that shape.
+fn part<T: serde::de::DeserializeOwned + Serialize + Default>(read: Read, value: &Value) -> Value {
+    json_or_null(&part_of::<T>(read, value).unwrap_or_default())
+}
+
+/// The model's answer `value` to `read` as `T`: none when it is not of that shape.
+fn part_of<T: serde::de::DeserializeOwned>(read: Read, value: &Value) -> Option<T> {
+    match T::deserialize(value) {
+        Ok(typed) => Some(typed),
+        Err(error) => {
+            tracing::warn!(?read, %error, "a read of the activity is not the shape an app reads");
+            None
+        }
+    }
+}
+
 /// `value` as a read is asked with it: the object its own type writes.
 fn read_arguments(value: &impl Serialize) -> Map<String, Value> {
     match serde_json::to_value(value) {
@@ -124,11 +166,21 @@ fn read_arguments(value: &impl Serialize) -> Map<String, Value> {
     }
 }
 
-/// The model's last read of one action.
+/// The model's read of one action.
 struct Followed {
     invocation: tilo_actions::InvocationId,
-    /// The reading the model last served, as a value of the type it is read into.
-    last: Option<Value>,
+    /// The number of the model's last result of it taken in (`0` for none): a result taken in is
+    /// never copied again.
+    seen: u64,
+}
+
+impl Followed {
+    const fn new(invocation: tilo_actions::InvocationId) -> Self {
+        Self {
+            invocation,
+            seen: 0,
+        }
+    }
 }
 
 /// The activity, published as a resource of the session.
@@ -136,9 +188,14 @@ pub(crate) struct Served {
     requests: ActivityRequests,
     /// The reads followed, once the service first polled.
     followed: Option<BTreeMap<Read, Followed>>,
-    /// What the reads last built, and the reading an app gets of it.
-    reading: Activity,
+    /// The reading an app gets: [`empty`] until the model's first answer, then each read's field
+    /// as it last answered, the ones it has not answered yet as their defaults.
     json: Value,
+    /// Whether the model answered any read yet.
+    answered: bool,
+    /// How many fields of the reading were made again, as a test counts the work of a pass.
+    #[cfg(test)]
+    made: usize,
     /// The readings views asked for by a key, each followed while one shows it.
     keyed: std::cell::RefCell<Keyed>,
     /// The resources whose readings moved since the last [`Served::moved`].
@@ -310,8 +367,10 @@ impl Served {
         Self {
             requests,
             followed: None,
-            reading: Activity::default(),
             json: empty(),
+            answered: false,
+            #[cfg(test)]
+            made: 0,
             keyed: std::cell::RefCell::new(Keyed::default()),
             moved: Vec::new(),
             taken: None,
@@ -335,13 +394,7 @@ impl Served {
             {
                 continue;
             }
-            followed.insert(
-                read,
-                Followed {
-                    invocation,
-                    last: None,
-                },
-            );
+            followed.insert(read, Followed::new(invocation));
         }
         self.followed = Some(followed);
     }
@@ -357,23 +410,24 @@ impl Served {
         let served = self.requests.served_revision();
         let fresh = self.taken != Some(served);
         self.taken = Some(served);
-        let mut changed = false;
+        // Only a read the model sent something new is copied, and only its own field of the
+        // reading is made again: the feed moving costs the feed, never the other five.
+        let mut answered: Vec<(Read, Value)> = Vec::new();
         if let Some(followed) = self.followed.as_mut().filter(|_| fresh) {
-            for entry in followed.values_mut() {
-                let Some(Ok(value)) = self.requests.served(&entry.invocation) else {
+            for (read, entry) in followed.iter_mut() {
+                let Some((seen, value)) = self.requests.served_after(&entry.invocation, entry.seen)
+                else {
                     continue;
                 };
-                if entry.last.as_ref() != Some(&value) {
-                    entry.last = Some(value);
-                    changed = true;
-                }
+                entry.seen = seen;
+                answered.push((*read, value));
             }
         }
-        if !changed {
+        if answered.is_empty() {
             // Nothing of the whole moved; a keyed reading a view asked for since still may.
             return self.take_keyed(fresh);
         }
-        self.build();
+        self.take_in(answered);
         self.moved.push(RESOURCE.to_owned());
         let _ = self.take_keyed(fresh);
         true
@@ -399,26 +453,18 @@ impl Served {
             {
                 continue;
             }
-            keyed.followed.insert(
-                id,
-                Followed {
-                    invocation,
-                    last: None,
-                },
-            );
+            keyed.followed.insert(id, Followed::new(invocation));
         }
         if !fresh {
             return false;
         }
         let mut changed: Vec<(String, Value)> = Vec::new();
         for (id, entry) in &mut keyed.followed {
-            let Some(Ok(value)) = self.requests.served(&entry.invocation) else {
+            let Some((seen, value)) = self.requests.served_after(&entry.invocation, entry.seen)
+            else {
                 continue;
             };
-            if entry.last.as_ref() == Some(&value) {
-                continue;
-            }
-            entry.last = Some(value.clone());
+            entry.seen = seen;
             let reading = Key::of(id).map_or_else(|| Value::Null, |key| key.reading(&value));
             changed.push((id.clone(), reading));
         }
@@ -431,43 +477,29 @@ impl Served {
         !changed.is_empty()
     }
 
-    /// The model's last read of `read`, as the type an app reads it into.
-    fn last<T: serde::de::DeserializeOwned>(&self, read: Read) -> Option<T> {
-        let value = self.followed.as_ref()?.get(&read)?.last.clone()?;
-        match serde_json::from_value(value) {
-            Ok(typed) => Some(typed),
-            Err(error) => {
-                tracing::warn!(?read, %error, "a read of the activity is not the shape an app reads");
-                None
-            }
+    /// Take the model's new answers `answered` into the reading: each its own field, the rest
+    /// as they stand. The first answers start the reading from every read's default.
+    fn take_in(&mut self, answered: Vec<(Read, Value)>) {
+        if !std::mem::replace(&mut self.answered, true) {
+            self.json = json_or_null(&Activity {
+                feed: Some(Feed::default()),
+                everywhere: Some(Feed::default()),
+                summary: Some(Summary::default()),
+                replay: Some(Replay::default()),
+                sessions: Some(Sessions::default()),
+                focus: None,
+            });
         }
-    }
-
-    /// The model's last read of `read`, which answers none it may offer as `null`: the value an
-    /// app reads, or none when the model offered none. What the focus is until someone asks.
-    fn last_offered<T: serde::de::DeserializeOwned>(&self, read: Read) -> Option<T> {
-        self.last::<Option<T>>(read).flatten()
-    }
-
-    /// Build the reading an app gets from the reads' last values.
-    fn build(&mut self) {
-        let feed: Feed = self.last(Read::Feed).unwrap_or_default();
-        let everywhere: Feed = self.last(Read::Everywhere).unwrap_or_default();
-        let summary: Summary = self.last(Read::Summary).unwrap_or_default();
-        let replay: Replay = self.last(Read::Replay).unwrap_or_default();
-        let sessions: Sessions = self.last(Read::Sessions).unwrap_or_default();
-        // The model answers the focus with none offered as `null`, which is the reading an app
-        // gets and not a shape it cannot read: what it opens is unasked for until someone asks.
-        let focus: Option<Focus> = self.last_offered(Read::Focus);
-        self.reading = Activity {
-            feed: Some(feed),
-            everywhere: Some(everywhere),
-            summary: Some(summary),
-            replay: Some(replay),
-            sessions: Some(sessions),
-            focus,
+        let Some(reading) = self.json.as_object_mut() else {
+            return;
         };
-        self.json = json_or_null(&self.reading);
+        for (read, value) in answered {
+            #[cfg(test)]
+            {
+                self.made = self.made.saturating_add(1);
+            }
+            reading.insert(read.field().to_owned(), read.reading(&value));
+        }
     }
 }
 
@@ -1095,34 +1127,71 @@ mod tests {
 
     #[test]
     fn the_focus_the_model_offers_reads_as_offered_and_none_as_none() {
-        let requests = activity_requests(Arc::new(AtomicBool::new(false)));
-        let mut served = Served::new(requests);
-        let answering = |value: Value| Followed {
-            invocation: tilo_actions::InvocationId::new(),
-            last: Some(value),
-        };
         // No one asked the app to open anything: the model answers none, as an app reads none.
-        served.followed = Some(BTreeMap::from([(Read::Focus, answering(Value::Null))]));
         assert_eq!(
-            served.last_offered::<Focus>(Read::Focus),
-            None,
+            Read::Focus.reading(&Value::Null),
+            Value::Null,
             "none offered is none, not a reading of another shape"
         );
-        served.build();
-        assert!(
-            served.reading.focus.is_none(),
-            "the activity reads with no focus"
-        );
-
         // Someone asked: what it asked for is the focus the app gets.
-        served.followed = Some(BTreeMap::from([(
-            Read::Focus,
-            answering(serde_json::json!({"serial": 3, "view": "history"})),
-        )]));
-        let offered = served
-            .last_offered::<Focus>(Read::Focus)
-            .expect("the focus offered reads");
+        let offered: Focus = serde_json::from_value(
+            Read::Focus.reading(&serde_json::json!({"serial": 3, "view": "history"})),
+        )
+        .expect("the focus offered reads");
         assert_eq!(offered.serial, 3);
         assert_eq!(offered.view, wire::View::History);
+    }
+
+    /// A pass makes again only the fields of the reading whose read the model answered anew: the
+    /// feeds moving cost the feeds, a pass with nothing new costs nothing, and the reading an app
+    /// gets is the whole of it all the same.
+    #[test]
+    fn a_pass_makes_again_only_what_the_model_answered_anew() {
+        let requests = activity_requests(Arc::new(AtomicBool::new(false)));
+        let mut model = Model::new();
+        let mut served = Served::new(requests.clone());
+        let _ = served.poll();
+        serve(&requests, &mut model);
+        assert!(served.poll(), "the model's first answers are taken in");
+        assert_eq!(
+            served.made,
+            Read::ALL.len(),
+            "the first answers make every field"
+        );
+
+        // The model moved, but what it reads did not: nothing is made again.
+        model.revision += 1;
+        serve(&requests, &mut model);
+        assert!(!served.poll(), "a pass with nothing new moves nothing");
+        assert!(!served.poll(), "nor does the pass after it");
+        assert_eq!(served.made, Read::ALL.len(), "nothing was made again");
+
+        // A change the feeds show: the two feeds are made again, and nothing else.
+        model.summary = "Moved a note".to_owned();
+        model.revision += 1;
+        serve(&requests, &mut model);
+        assert!(served.poll(), "the feeds moved");
+        assert_eq!(
+            served.made,
+            Read::ALL.len() + 2,
+            "only this workspace's feed and every workspace's were made again"
+        );
+        let reading: Activity =
+            serde_json::from_value(served.read(RESOURCE).expect("the activity is published"))
+                .expect("the reading reads");
+        assert_eq!(
+            reading.feed.expect("the feed").entries[0].summary,
+            "Moved a note"
+        );
+        assert_eq!(
+            reading.everywhere.expect("every workspace's feed").entries[0].summary,
+            "Moved a note"
+        );
+        assert_eq!(
+            reading.summary.expect("the summary").briefs[0].title,
+            "A morning of notes",
+            "what did not move reads as it did"
+        );
+        assert!(reading.replay.is_some() && reading.sessions.is_some());
     }
 }
