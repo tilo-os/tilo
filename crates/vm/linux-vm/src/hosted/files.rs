@@ -36,8 +36,9 @@ const RESOLVE: ResolveFlags = ResolveFlags::BENEATH.union(ResolveFlags::NO_MAGIC
 /// The most files one connection keeps open at once.
 const MAX_HANDLES: usize = 1024;
 
-/// Nodes from here on are this server's own, for files whose inode cannot be
-/// their node: one on another filesystem mounted beneath the share.
+/// Nodes from here on are this server's own, for a file whose inode another
+/// live file on the share already names: one on another filesystem mounted
+/// beneath it.
 const OWN_NODES: u64 = 1 << 63;
 
 /// What makes a watched directory's entries, or a file in it, change.
@@ -95,11 +96,13 @@ fn from_rustix(error: rustix::io::Errno) -> io::Error {
 /// One mounted share, as one connection sees it.
 pub struct ShareServer {
     root: OwnedFd,
-    /// The share's filesystem: a file on it has its inode as its node.
-    device: u64,
     read_only: bool,
     nodes: HashMap<u64, PathBuf>,
     by_path: HashMap<PathBuf, u64>,
+    /// The `(device, inode)` each node that is a file's inode stands for: two
+    /// devices beneath one share may name different files by the same inode,
+    /// and only the one whose pair the node was given keeps it.
+    inoded: HashMap<u64, (u64, u64)>,
     /// How many lookups the kernel holds of each node, and so how many it
     /// may still drop: a path's lookup, a create, a link. The node goes
     /// when the last one is dropped, never before.
@@ -134,17 +137,16 @@ impl ShareServer {
             Mode::empty(),
         )
         .map_err(from_rustix)?;
-        let device = rustix::fs::fstat(&root).map_err(from_rustix)?.st_dev;
         let mut nodes = HashMap::new();
         nodes.insert(ROOT_NODE, PathBuf::new());
         let mut by_path = HashMap::new();
         by_path.insert(PathBuf::new(), ROOT_NODE);
         Ok(Self {
             root,
-            device,
             read_only: share.read_only,
             nodes,
             by_path,
+            inoded: HashMap::new(),
             lookups: HashMap::new(),
             next_node: OWN_NODES,
             handles: HashMap::new(),
@@ -374,7 +376,13 @@ impl ShareServer {
         }
         let inode = stat.st_ino;
         let own_inode = (ROOT_NODE + 1..OWN_NODES).contains(&inode);
-        let node = if stat.st_dev == self.device && own_inode {
+        // One tree may span devices: the directories of an overlay, a filesystem
+        // mounted beneath the share. A file's inode is its node wherever it lives,
+        // unless another file already holds that number here.
+        let identity = (stat.st_dev, inode);
+        let unheld = self.inoded.get(&inode).is_none_or(|held| *held == identity);
+        let node = if own_inode && unheld {
+            self.inoded.insert(inode, identity);
             inode
         } else if let Some(node) = self
             .by_path
@@ -573,6 +581,7 @@ impl ShareServer {
         let Some(path) = self.nodes.remove(&node) else {
             return;
         };
+        self.inoded.remove(&node);
         if self.by_path.get(&path) == Some(&node) {
             self.by_path.remove(&path);
         }
