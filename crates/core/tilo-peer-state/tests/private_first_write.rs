@@ -88,7 +88,7 @@ async fn a_members_first_private_write_finds_their_group_founded_and_writes_no_k
         },
         own_device::vault_key(&key),
         endpoint.clone(),
-        Arc::new(tilo_app_host::workspace_keys::NoSealChecks),
+        Arc::new(key_group::NoSealChecks),
         |config| ServiceConfig {
             reaching: Reaching::OnItsOwn,
             founding_registries: tilo_workspace_service::service::RegistriesFile::default(),

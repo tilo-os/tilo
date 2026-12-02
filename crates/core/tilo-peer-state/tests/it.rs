@@ -39,8 +39,6 @@ mod direct_reach;
 mod direct_two_devices;
 #[path = "private_first_write.rs"]
 mod private_first_write;
-#[path = "renewed_enrollment.rs"]
-mod renewed_enrollment;
 #[path = "sealed_draft_cost.rs"]
 mod sealed_draft_cost;
 #[path = "sealed_held_memory.rs"]

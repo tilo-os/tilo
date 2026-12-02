@@ -18,5 +18,6 @@ mod kept_limits;
 mod listed_workspaces;
 mod member_list_access;
 mod remote_action_routing;
+mod renewed_enrollment;
 mod tenant_isolation;
 mod workspace_admission;

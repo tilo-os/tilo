@@ -15,8 +15,8 @@
     reason = "in a test these are the assertion, not a hazard"
 )]
 
-use crate::common::localhost_endpoint;
 use tilo_workspace_join::WorkspaceId;
+use tilo_workspace_service::workspaces::fixtures::loopback_endpoint as localhost_endpoint;
 
 use std::time::Duration;
 

@@ -103,7 +103,7 @@ impl Desktop {
             },
             own_device::vault_key(&key),
             endpoint.clone(),
-            Arc::new(tilo_app_host::workspace_keys::NoSealChecks),
+            Arc::new(key_group::NoSealChecks),
             |config| ServiceConfig {
                 // The group's endpoints reach each other on this machine alone: no other
                 // machine names where they are reached.
