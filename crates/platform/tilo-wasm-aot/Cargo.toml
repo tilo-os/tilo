@@ -20,6 +20,9 @@ wasmtime = { version = "50.0.0", default-features = false, features = [
 blake3.workspace = true
 # Compiled modules are written beside their place in the cache, then renamed into it.
 tempfile.workspace = true
+# A module's compile is one process's: the others wait on the entry's lock, which a process that
+# dies releases with it.
+tilo-advisory-lock = { version = "0.1.0", path = "../../platform/advisory-lock" }
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
 

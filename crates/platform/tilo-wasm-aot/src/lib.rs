@@ -148,6 +148,18 @@ pub fn lookups() -> u64 {
     LOOKUPS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How many modules this process compiled ([`Cache::ensure`]), since it started: what a test
+/// reads to hold that a path read a module the device already compiled rather than compiling it.
+#[cfg(feature = "compile")]
+static COMPILES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The compiles this process made: [`Cache::ensure`]'s count.
+#[cfg(feature = "compile")]
+#[must_use]
+pub fn compiles() -> u64 {
+    COMPILES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The entry `dir` holds for `module`, without compiling: what a runtime reads from the store the
 /// daemon owns, which it is granted read-only. `None` when no entry there is the one made for
 /// these bytes.
@@ -184,7 +196,9 @@ pub fn kept_in(dir: &Path, module: &[u8]) -> Option<Vec<u8>> {
 /// writes them.
 ///
 /// One engine serves every compile, so a module is laid out and optimized on one warmed
-/// compiler rather than one made per module.
+/// compiler rather than one made per module. A module compiles once for the device, not once per
+/// process: the first process to ask holds the entry's lock file, and every other waits on it and
+/// reads the entry that process wrote.
 #[cfg(feature = "compile")]
 pub struct Cache {
     dir: PathBuf,
@@ -250,6 +264,12 @@ impl Cache {
         self.compiling.get(at)
     }
 
+    /// The lock file a module's compile holds, beside its entry: named for the entry and not an
+    /// entry itself (a store read takes only `.cwasm` files).
+    fn lock_name(&self, module: &[u8]) -> String {
+        format!("{}.lock", self.name(module))
+    }
+
     /// The compiled entry for `module`: from the cache when it holds one, else compiled now.
     ///
     /// # Errors
@@ -263,6 +283,15 @@ impl Cache {
         {
             return Ok(bytes);
         }
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|error| format!("{}: {error}", self.dir.display()))?;
+        // One module compiles once for the device, not once per process: a process that arrives
+        // while another compiles this module waits on the entry's lock, then reads what that one
+        // wrote. A compile that dies releases the lock with its process, and an entry is only ever
+        // renamed into place whole, so a waiter reads a whole entry or none and compiles it.
+        let lock = self.dir.join(self.lock_name(module));
+        let _entry = advisory_lock::FileLock::open(&lock, advisory_lock::LockMode::Exclusive)
+            .map_err(|error| format!("{}: {error}", lock.display()))?;
         // One module compiles once: a caller that arrives while it compiles waits, then reads
         // the entry the first wrote.
         let _turn = self
@@ -275,12 +304,11 @@ impl Cache {
         }
         let compiled = wasmtime::Module::new(&self.engine, module)
             .map_err(|error| format!("the module does not compile: {error}"))?;
+        COMPILES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let serialized = compiled
             .serialize()
             .map_err(|error| format!("the compiled module is not writable: {error}"))?;
         let entry = seal(module, &serialized);
-        std::fs::create_dir_all(&self.dir)
-            .map_err(|error| format!("{}: {error}", self.dir.display()))?;
         let mut written = tempfile::NamedTempFile::new_in(&self.dir)
             .map_err(|error| format!("{}: {error}", self.dir.display()))?;
         std::io::Write::write_all(&mut written, &entry)
