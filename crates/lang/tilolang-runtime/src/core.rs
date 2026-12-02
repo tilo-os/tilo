@@ -24,9 +24,9 @@ use Imp::{
     ActChooseFolder, ActClose, ActKeep, ActMadeFrom, ActMany, ActNameVersion, ActOpen, ActRef,
     ActRestore, ActRunLine, ActSave, ActSet, ActThen, ActUndo, Actions, ActorAgent, ActorApp,
     ActorEq, ActorHoldsConnection, ActorId, ActorKind, ActorName, ActorPerson, ActorPrincipal,
-    ActorRole, AgentNamed, ArgAt, Base64Decode, Blake3, BytesLength, Call, CallFn, CallInputs,
-    CallMembers, CanvasCombine, CanvasCompare, CanvasDiff, CanvasDiffPicture, CanvasExport,
-    CanvasFind, CanvasGrade, CanvasInspect, CanvasLook, CanvasMeasure, CanvasOpen,
+    ActorRole, ActorShown, AgentNamed, ArgAt, Base64Decode, Blake3, BytesLength, Call, CallFn,
+    CallInputs, CallMembers, CanvasCombine, CanvasCompare, CanvasDiff, CanvasDiffPicture,
+    CanvasExport, CanvasFind, CanvasGrade, CanvasInspect, CanvasLook, CanvasMeasure, CanvasOpen,
     CanvasRemoveAlong, CanvasSample, CanvasSave, CanvasSelect, CanvasSvg, CanvasSvgImport,
     CanvasWand, ChangeView, ClipboardCopyImage, ClipboardCopySecret, ClipboardCopyText,
     ClipboardPasteImage, ClipboardPasteText, CollCount, CollCounted, CollEmpty, CollInsert,
@@ -913,10 +913,9 @@ impl Core {
             | ResourceRef => self.resource_import(imp, a),
             ActRef | Invoke | TryInvoke | Call | TryCall | Suggest | ProposalNote | CallFn
             | IsError | Outside | OutsideAt | Withdraw | ModelCall | Notify | Notice
-            | WindowState | Presence | Invoker | MadeFrom | ActorEq | ActorName | QueueBlock
-            | Now | TimeShift | PersonNamed | AgentNamed | InvocationPush | InvocationPop => {
-                self.effect_import(imp, a)
-            }
+            | WindowState | Presence | Invoker | MadeFrom | ActorEq | ActorName | ActorShown
+            | QueueBlock | Now | TimeShift | PersonNamed | AgentNamed | InvocationPush
+            | InvocationPop => self.effect_import(imp, a),
             WebGet | WebPost | WebPostBytes | WebOk | WebStatus | WebDurationMs | WebStatusText
             | WebHeaders | WebBody | WebText | BytesLength | Base64Decode | TextBytes => {
                 self.web_import(imp, a)

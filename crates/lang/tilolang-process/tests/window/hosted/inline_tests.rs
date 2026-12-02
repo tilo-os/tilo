@@ -70,7 +70,7 @@ fn who_edited_a_page_reads_as_the_name_the_member_list_calls_them_never_their_ke
     let key = find(&root, &|node| {
         matches!(node.props.get("placeholder"), Some(tilo_app_window::Value::Text(p)) if p == "Title")
     })
-    .expect("the page has its title field")
+    .unwrap_or_else(|| panic!("the page has its title field: {root:#?}"))
     .key
     .clone();
     let rect = widget_by_id(session.window.root(), &key)
