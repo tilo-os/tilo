@@ -15,6 +15,50 @@ fn wakeups(host: &TilolangProcess, rounds: usize) -> usize {
         .count()
 }
 
+/// How long a host with nothing to do is watched: past the longest timer that used to wake it, so
+/// a poll cannot hide just past the window's end.
+const REST: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// Whether the host's wake was written since this was last asked: work off the frame has
+/// something for its loop.
+fn woken() -> bool {
+    WOKEN.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Run the host's loop with nothing done to it for [`REST`]: wait as long as it says it may, and
+/// count what woke it — the work off the frame writing its wake, a descriptor with something for
+/// it, or a timer it asked for coming due. At rest every one of those is a wake nobody asked for.
+fn wakes_at_rest(host: &mut TilolangProcess, window: &mut Window) -> usize {
+    let wake = tilolang_process::wait::Wake::new().unwrap();
+    let began = std::time::Instant::now();
+    let mut wakes: usize = 0;
+    loop {
+        // Work off the frame may have been ready before the loop waited again.
+        if woken() {
+            wakes = wakes.saturating_add(1);
+            host.turn();
+            window.take();
+            continue;
+        }
+        let Some(left) = REST.checked_sub(began.elapsed()) else {
+            return wakes;
+        };
+        let timeout = host.wakes_in().map_or(left, |wait| wait.min(left));
+        let millis = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+        let ready = tilolang_process::wait::wait(None, &wake, None, host, millis).unwrap();
+        let due = host.wakes_in().is_some_and(|wait| wait.is_zero());
+        if !ready.any() && !due && !woken() {
+            continue;
+        }
+        wakes = wakes.saturating_add(1);
+        if ready.wake {
+            wake.consume().unwrap();
+        }
+        host.turn();
+        window.take();
+    }
+}
+
 tilo_test_env::scenario! {
     fn the_hosts_loop_wakes_once_per_writing_and_sleeps_while_idle;
 
@@ -47,9 +91,9 @@ tilo_test_env::scenario! {
         let (mut host, mut window, _sent, _inbox, _route) = running("ada");
         settle(&mut host, &mut window);
         assert_eq!(
-            wakeups(&host, 100),
+            wakes_at_rest(&mut host, &mut window),
             0,
-            "an idle running instance woke its host"
+            "an idle running instance woke its host over a window"
         );
 
         // A second instance whose workspace has not answered its join, its window sending before
@@ -104,7 +148,11 @@ tilo_test_env::scenario! {
         );
         host.turn();
         window.take();
-        assert_eq!(wakeups(&host, 100), 0, "the frame left the press unread");
+        assert_eq!(
+            wakes_at_rest(&mut host, &mut window),
+            0,
+            "the frame left the press unread, and nothing else woke the host over a window"
+        );
 
         // An opening instance's window closing wakes the loop, which ends that opening.
         drop(second);

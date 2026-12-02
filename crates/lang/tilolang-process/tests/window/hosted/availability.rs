@@ -75,6 +75,17 @@ fn answer(session: &Session, catalogue: &ui::tilo_actions::remote::CataloguePage
     }
 }
 
+/// Tell the window that the workspace's records moved, as the device does when what an action's
+/// availability is stated from changed: the window reads the catalogue again then.
+fn moved(session: &Session) {
+    session
+        .inbox()
+        .borrow_mut()
+        .push_back(CollabEvent::RecordsMoved {
+            records: Vec::new(),
+        });
+}
+
 /// The node the window shows for its one control.
 fn volume_up(session: &mut Session) -> (ui::accesskit::NodeId, ui::accesskit::Node) {
     session
@@ -108,8 +119,16 @@ fn a_control_over_another_apps_action_draws_what_the_catalogue_says_of_it() {
         "and it says why"
     );
 
-    // The device publishes it can run again: the view runs again and the control enables, with no
-    // reload.
+    // The workspace's records move, as they do when what the action's availability is stated from
+    // changes: the window reads the catalogue again. The device says it can run now, so the view
+    // runs again and the control enables, with no reload.
+    let asked_before = asked(&session).len();
+    moved(&session);
+    session.settle();
+    assert!(
+        asked(&session).len() > asked_before,
+        "the window reads the catalogue again after the workspace's records moved"
+    );
     answer(&session, &page(None));
     session.settle();
     let (_, node) = volume_up(&mut session);

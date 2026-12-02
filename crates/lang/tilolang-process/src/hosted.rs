@@ -1992,10 +1992,6 @@ enum MediaSaid {
     Playing(runtime_portal::process_link::MediaView),
 }
 
-/// How often a window asks the catalogue what cannot run now: a control bound to another app's
-/// action enables or disables within this of the app publishing it.
-const CATALOGUE_READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// The correlations a window's catalogue asks carry: apart from the shell page's own, which
 /// counts from one in the same instance, so each answer reaches the ask it answers.
 const CATALOGUE_CORRELATION_BASE: u64 = 1 << 62;
@@ -2004,14 +2000,49 @@ const CATALOGUE_CORRELATION_BASE: u64 = 1 << 62;
 /// (a connection that went away mid-ask) costs a control its statement for no longer than this.
 const CATALOGUE_ANSWER_PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// A window's ask of the catalogue: when it last asked, the correlation its answer comes under,
-/// and whether that answer is still due. One ask is outstanding at a time, so an answer the
-/// window takes up is always the statement it is currently drawing.
+/// A window's read of the catalogue: the correlation its answer comes under, whether that answer
+/// is still due, and whether what the catalogue states may have moved since it was last read. One
+/// ask is outstanding at a time, so an answer the window takes up is always the statement it is
+/// currently drawing. A change that comes while an ask is out is kept: the window reads again once
+/// that answer is in, so nothing it was told about is lost.
 #[derive(Default)]
 struct CatalogueRead {
     asked_at: Option<std::time::Instant>,
     correlation: u64,
     waiting: bool,
+    /// What the catalogue states may differ now from the answer last taken up: the next frame
+    /// reads it.
+    due: bool,
+    /// Whether the connection was ready at the last frame: a link that comes back reads again, as
+    /// what it lists may be another device's.
+    linked: bool,
+}
+
+impl CatalogueRead {
+    /// A host's first read: due at once, before anything the window shows waits on it.
+    const fn first() -> Self {
+        Self {
+            asked_at: None,
+            correlation: 0,
+            waiting: false,
+            due: true,
+            linked: false,
+        }
+    }
+}
+
+/// Whether `event` may leave the catalogue stating something else: a workspace's records moved,
+/// the apps the device holds changed, or a route's access did — what an action's availability is
+/// stated from. Presence, a call, an invocation and a document's own content say nothing of it.
+fn moves_catalogue(event: &CollabEvent) -> bool {
+    matches!(
+        event,
+        CollabEvent::Context { .. }
+            | CollabEvent::ResourcesArrived { .. }
+            | CollabEvent::RecordsMoved { .. }
+            | CollabEvent::ResourceUnavailable { .. }
+            | CollabEvent::KeyAccess { .. }
+    )
 }
 
 /// The system Edit actions an instance offers for the broker, as its own resource: what it was
@@ -2702,7 +2733,7 @@ impl Hosted {
             builds,
             published: None,
             directory: PublishedDirectory::default(),
-            catalogue: CatalogueRead::default(),
+            catalogue: CatalogueRead::first(),
             directory_behind: false,
             directory_from: None,
             published_from: None,
@@ -3693,6 +3724,11 @@ impl Hosted {
     /// Take in who else is here, who writes and what they run from the frame's `events`, before
     /// the views that show them run. Whether any took one.
     fn take_events(&mut self, events: &mut Vec<CollabEvent>) -> bool {
+        // What the catalogue states may have moved with what the connections carried: the window
+        // reads it again on this frame, once the ask it may have out is answered.
+        if events.iter().any(moves_catalogue) {
+            self.catalogue.due = true;
+        }
         let before = events.len();
         events.retain(|event| {
             !self.invocations.take(event)
@@ -4633,11 +4669,26 @@ impl Hosted {
             .read(&host, |target| read_now.contains(target))
     }
 
-    /// Ask the catalogue what cannot run now, as often as [`CATALOGUE_READ_AGAIN`] allows, and
-    /// take the answer up when it comes ([`Self::answered`]): a control the views bind to another
-    /// app's action is drawn disabled, with the reason the app publishes, though this window
-    /// holds no resource of that app.
+    /// Read the catalogue what cannot run now, when it may state something else than the window
+    /// shows, and take the answer up when it comes ([`Self::answered`]): a control the views bind
+    /// to another app's action is drawn disabled, with the reason the app publishes, though this
+    /// window holds no resource of that app.
+    ///
+    /// The first read comes once the link is up, and each after what the catalogue states may have
+    /// moved ([`moves_catalogue`]); a window nobody changes reads nothing and wakes for nothing.
     fn follow_catalogue(&mut self) {
+        let ready = self.connection.manager().state().is_ready();
+        if ready && !self.catalogue.linked {
+            // What the catalogue stated before a link went may be another device's now, and the
+            // ask the old link carried was never answered: read it whole.
+            self.catalogue.due = true;
+            self.catalogue.waiting = false;
+            self.catalogue.asked_at = None;
+        }
+        self.catalogue.linked = ready;
+        if !self.catalogue.due {
+            return;
+        }
         let now = std::time::Instant::now();
         // One ask at a time: an answer is applied as the statement the window draws, so a second
         // ask must not leave the first's answer naming an ask the window no longer waits for.
@@ -4646,13 +4697,6 @@ impl Hosted {
                 .catalogue
                 .asked_at
                 .is_some_and(|asked| now.duration_since(asked) < CATALOGUE_ANSWER_PATIENCE)
-        {
-            return;
-        }
-        if self
-            .catalogue
-            .asked_at
-            .is_some_and(|asked| now.duration_since(asked) < CATALOGUE_READ_AGAIN)
         {
             return;
         }
@@ -4675,6 +4719,7 @@ impl Hosted {
             });
         if sent {
             self.catalogue.waiting = true;
+            self.catalogue.due = false;
         } else {
             // The connection could not take it: asked again on the next frame.
             self.catalogue.asked_at = None;
