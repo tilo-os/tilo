@@ -493,6 +493,19 @@ fn uid_of(user: &str) -> Option<u32> {
     line.split(':').nth(2)?.trim().parse().ok()
 }
 
+/// What the machine's identity tree at `paths` holds. Its device key is certified by any
+/// certificate a person's root signed for it: the one a person founded here files beside their
+/// key, and the one a ticket spent at boot files alone, for a person whom no account of the
+/// machine made.
+fn machine_identity_in(
+    paths: &tilo_device_identity::IdentityPaths,
+) -> crate::apply::MachineIdentity {
+    crate::apply::MachineIdentity {
+        person: paths.user_pubkey.is_file(),
+        certified: tilo_device_identity::login::served_cert(paths).is_some(),
+    }
+}
+
 impl Apply for SystemdApply {
     fn device_action_owner(&mut self, session: &Session) -> bool {
         let Some(home) =
@@ -679,11 +692,7 @@ impl Apply for SystemdApply {
     }
 
     fn machine_identity(&mut self) -> crate::apply::MachineIdentity {
-        let paths = tilo_device_identity::IdentityPaths::default_system();
-        crate::apply::MachineIdentity {
-            person: paths.user_pubkey.is_file(),
-            certified: paths.owner_cert().ok().flatten().is_some(),
-        }
+        machine_identity_in(&tilo_device_identity::IdentityPaths::default_system())
     }
 
     fn joined_person(&mut self, uid: u32) -> Result<(), DaemonError> {
@@ -1811,6 +1820,47 @@ fn cohort_view_name(account: &str, prior: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A machine a ticket joined at boot holds its person's certificate and no key of theirs: it
+    /// is certified, so its person's account is said to the daemon before it signs in (and is
+    /// never walked through onboarding as a machine nobody's yet). One with nothing is neither.
+    #[test]
+    fn a_machine_a_ticket_joined_is_certified_for_its_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = tilo_device_identity::IdentityPaths::under(dir.path());
+        paths.ensure_directories().unwrap();
+        assert_eq!(
+            super::machine_identity_in(&paths),
+            crate::apply::MachineIdentity::default()
+        );
+
+        let root = ed25519_dalek::SigningKey::from_bytes(&[73; 32]);
+        let device = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+        let mut cert = tilo_user_identity::DeviceCert {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: device.verifying_key().to_bytes(),
+            device_label: "tilo".into(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: 1,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut cert, &root).unwrap();
+        // As a ticket files it: the certificate under its person, and no person's key beside it.
+        tilo_device_identity::persist::write_device_cert(
+            &paths.device_cert_for_user(&cert.user_public_key),
+            &cert,
+        )
+        .unwrap();
+        assert_eq!(
+            super::machine_identity_in(&paths),
+            crate::apply::MachineIdentity {
+                person: false,
+                certified: true
+            }
+        );
+    }
+
     #[test]
     fn a_transient_usr_overlay_is_named_when_the_system_layers_cannot_merge() {
         let failed = || super::DaemonError::Apply {
