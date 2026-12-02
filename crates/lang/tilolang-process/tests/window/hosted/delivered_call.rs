@@ -110,6 +110,7 @@ fn press_pair(session: &mut Session) {
         session.settle();
     }
     session.window.press_named(PAIR);
+    session.settle();
 }
 
 /// The books the window's app publishes, by title, with their addresses.
@@ -135,6 +136,8 @@ fn titles(session: &mut Session) -> Vec<String> {
 // makes several things shows the first rather than a pile of pages.
 #[test]
 fn pressing_new_pair_in_the_window_shows_the_first_book() {
+    // The menu the press opens stands where it rests, so the press on its item lands there.
+    let _settled = ui::motion::testing::settled();
     let mut session = Session::new(HANDMADE, "ada");
     session.settle();
     press_pair(&mut session);
@@ -460,17 +463,18 @@ fn pair_delivered_to_the_window(
 }
 
 // USER REQUIREMENT: a call delivered to the window itself (its app running in the window's own
-// process) keeps the same rule as one its workspace's host delivers: an agent's call leaves the
-// window as it was.
+// process) keeps the same rule as one its workspace's host delivers: a call no press made leaves
+// the window as it was. A window with no workspace runs only its person's calls (an agent's is
+// refused there), so the call is the person's, made without a press: a script's or a tool's.
 #[test]
-fn an_agents_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
-    let agent = tilo_actions::Actor::Member(tilo_actions::MemberId::agent("helper", "ada"));
-    let (before, after, _) = pair_delivered_to_the_window(agent, None);
+fn an_unpressed_new_pair_delivered_to_the_window_leaves_it_where_it_was() {
+    let person = tilo_actions::Actor::Member(tilo_actions::MemberId::person("ada"));
+    let (before, after, _) = pair_delivered_to_the_window(person, None);
     assert_eq!(after, before, "the window stays as it was");
     assert_ne!(
         after.as_deref(),
         Some("One"),
-        "no book of the agent's opened"
+        "no book the call made opened"
     );
 }
 
