@@ -38,11 +38,6 @@ static DEV_SESSION_BUILD_MARKER: [u8; 32] = *b"tilo-app-session-build-marker-v1"
 #[used]
 static DEV_IMAGE_SESSION_BUILD_MARKER: [u8; 27] = *b"tilo-dev-image-session-v1--";
 
-/// How long a pass of the session's loop may work before the stall watch says what it was doing:
-/// a pass is a frame, and a wait this long is one a person sees as a frozen desktop.
-#[cfg(target_os = "linux")]
-const LOOP_STALL: std::time::Duration = std::time::Duration::from_secs(5);
-
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::too_many_lines,
@@ -93,10 +88,6 @@ fn main() -> std::process::ExitCode {
     // Everything this process reports, and the panic that would end it, goes through the one log
     // from here on — including the render service, which is this binary in its own mode.
     tilo_session_logging::install();
-    // A pass of the session's loop that runs for seconds holds every frame and every answer of the
-    // control socket, and says nothing on its own: the watch logs what the pass was doing, with
-    // every thread's stack, while it lasts.
-    tilo_rt::stall::watch(LOOP_STALL);
     // Until this session has read the person's settings from their workspace, what it reads is
     // what the profile's previous session left for processes outside it: its shell starts in
     // their theme and language, and the watchers this startup installs have a source.

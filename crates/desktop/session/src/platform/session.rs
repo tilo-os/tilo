@@ -112,6 +112,11 @@ impl Session {
         start: impl FnOnce(Box<dyn WindowPolicy>) -> Result<Compositor, Error>,
     ) -> Result<Self, crate::Error> {
         tilo_startup_metrics::mark("session-build-start");
+        // A pass of the session's loop that runs for seconds holds every frame and every answer of
+        // the control socket, and says nothing on its own: the watch logs what the pass was doing,
+        // with every thread's stack, while it lasts. A session a test runs is watched the same way,
+        // so a test that hangs says where.
+        tilo_rt::stall::watch(crate::pass::LOOP_STALL);
         // The settings everything in this process reads: the workspace's, once the daemon holds
         // the person's. They are in place before anything below reads them or watches them change.
         let settings = options

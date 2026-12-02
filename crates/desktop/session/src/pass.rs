@@ -17,6 +17,10 @@ use crate::Error;
 /// drawing is read this often all the same.
 const KEEP_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How long a pass of the session's loop may work before the stall watch says what it was doing:
+/// a pass is a frame, and a wait this long is one a person sees as a frozen desktop.
+pub(crate) const LOOP_STALL: Duration = Duration::from_secs(5);
+
 /// How long until the loop looks again at a search that still fills in: an application's answer
 /// arrives on its own clock, at the search's own answer pace, and the pass that takes it in is the
 /// one that stops the card saying it is searching. `None` once every source that owed a row has
