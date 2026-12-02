@@ -257,7 +257,7 @@ impl Workspaces {
     /// its administrators, names no new address: its holders are that
     /// person's to name, and the address it signed is the one they named. It
     /// signs that address anew only to take less work than it says, as its
-    /// work setting changed. Nor does a holder its owners have not named yet, other than the
+    /// work setting changed. Nor does a host its owners have not named yet, other than the
     /// device the workspace was founded on: whoever hands it the workspace
     /// names it, in the role they chose for it.
     pub(super) async fn name_own_host(&self, hosted: &mut HostedWorkspace) -> Result<(), String> {
@@ -2096,15 +2096,25 @@ impl Workspaces {
         .await;
     }
 
-    /// Take `work` from now on, as its person changed this device's work setting, and sign its
-    /// address anew in every workspace it serves when that changed anything: the address says
-    /// whether it runs the members' work there, their shortcuts among it
-    /// ([`tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::takes_members_work`]).
+    /// Take the work setting `latest` reads from now on, as its person changed this device's
+    /// work setting, and sign its address anew in every workspace it serves when that changed
+    /// anything: the address says whether it runs the members' work there, their shortcuts among
+    /// it ([`tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::takes_members_work`]).
+    /// Changes are taken one at a time, each reading the setting when its turn comes, so an
+    /// earlier change taken late never overtakes a later one.
     ///
-    /// Answers whether a workspace it keeps still names it as taking less than the setting now
-    /// gives, which only one of that workspace's administrators can widen: a device signs its
-    /// own address anew, whatever its person's role, only to take less.
-    pub async fn take_work(&self, work: tilo_server_protocol::WorkSetting) -> bool {
+    /// Gives `answer`, while the turn is still taken, the names of the workspaces it keeps that
+    /// still name it as taking less than the setting now gives, which only one of each one's
+    /// administrators can widen: a device signs its own address anew, whatever its person's
+    /// role, only to take less. Answered in turn, the last answer given is the one for the
+    /// setting as it stands.
+    pub async fn take_work(
+        &self,
+        latest: impl FnOnce() -> tilo_server_protocol::WorkSetting + Send,
+        answer: impl FnOnce(Vec<String>) + Send,
+    ) {
+        let _turn = self.inner.host.work_turn.lock().await;
+        let work = latest();
         let changed = {
             let mut current = self.inner.host.work.write_recover();
             let changed = *current != work;
@@ -2122,16 +2132,23 @@ impl Workspaces {
             .values()
             .cloned()
             .collect::<Vec<_>>();
+        let mut waiting = Vec::new();
         for workspace in workspaces {
             let hosted = workspace.lock().await;
-            if self
-                .own_address(&hosted)
-                .is_some_and(|(named, wanted)| widens(&named, &wanted))
+            if let Some((named, wanted)) = self.own_address(&hosted)
+                && widens(&named, &wanted)
             {
-                return true;
+                waiting.push(
+                    hosted
+                        .peer()
+                        .governance()
+                        .workspace_name()
+                        .unwrap_or_else(|| named.workspace_id.to_string()),
+                );
             }
         }
-        false
+        waiting.sort();
+        answer(waiting);
     }
 
     /// The address `hosted`'s governance names this device by, and the same address as this

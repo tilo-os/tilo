@@ -107,17 +107,14 @@ impl Served {
         }
     }
 
-    /// Say beside the settings, when `waits`, that a workspace this device keeps names it as
-    /// taking less work than its setting gives until one of its administrators allows more; and
-    /// say it no more otherwise. Answers whether the reading changed.
-    fn waits_for_admin(&mut self, waits: bool) -> bool {
-        let said = crate::i18n::t("device-server-work-waits-for-admin");
-        let problem = match (&self.current.problem, waits) {
-            (None, true) => Some(said),
-            (Some(problem), false) if *problem == said => None,
-            _ => return false,
-        };
-        self.current.problem = problem;
+    /// Name `waiting`, the workspaces this device keeps that list it as taking less work than
+    /// its setting gives until one of each one's administrators allows more. Answers whether the
+    /// reading changed.
+    fn waits_for_admin_in(&mut self, waiting: Vec<String>) -> bool {
+        if self.current.waits_for_admin_in == waiting {
+            return false;
+        }
+        self.current.waits_for_admin_in = waiting;
         self.revision = self.revision.wrapping_add(1).max(1);
         true
     }
@@ -224,6 +221,7 @@ fn settings_of(
     ServerSettings {
         configured,
         problem,
+        waits_for_admin_in: Vec::new(),
         web: Web {
             domain: domain_of(&config.web_tls),
         },
@@ -331,6 +329,30 @@ impl Published {
         }
     }
 
+    /// Hand the work setting to the workspaces this device serves, which sign it in their
+    /// addresses where it changed, and name in the reading the ones still waiting for an admin
+    /// to allow it. The workspaces read the setting as it is saved when they take it, so a
+    /// change made meanwhile is the one taken, and name the waiting ones before the next change
+    /// is taken, so the reading ends on the names for the setting as it stands.
+    fn take_work(&self) {
+        let Some(workspaces) = self.taking.clone() else {
+            return;
+        };
+        let (served, watches) = (Arc::clone(&self.served), Arc::clone(&self.watches));
+        tokio::spawn(async move {
+            let latest = {
+                let served = Arc::clone(&served);
+                move || served.lock_recover().config.work.clone()
+            };
+            let answer = move |waiting| {
+                if served.lock_recover().waits_for_admin_in(waiting) {
+                    publish(&served, &watches);
+                }
+            };
+            workspaces.take_work(latest, answer).await;
+        });
+    }
+
     /// The reading as it stands, encoded for the wire.
     fn encoded(&self) -> (u64, Option<Vec<u8>>) {
         encoded(&self.served)
@@ -409,6 +431,9 @@ impl PublishedResources for Published {
         self.watches
             .lock_recover()
             .push(Watch { id, sink, revision });
+        // Whether a workspace still waits for its admins is the workspace's to say, and it may
+        // have changed since: read it again for whoever looks now.
+        self.take_work();
         Ok(id)
     }
 
@@ -448,23 +473,10 @@ impl PublishedResources for Published {
                 return answered;
             }
         };
-        let answer = {
-            let mut served = self.served.lock_recover();
-            served
-                .apply(action, &arguments)
-                .map(|()| served.config.work.clone())
-        };
-        if let (Ok(work), Some(workspaces)) = (&answer, &self.taking) {
-            let (work, workspaces) = (work.clone(), workspaces.clone());
-            let (served, watches) = (Arc::clone(&self.served), Arc::clone(&self.watches));
-            tokio::spawn(async move {
-                let waits = workspaces.take_work(work).await;
-                if served.lock_recover().waits_for_admin(waits) {
-                    publish(&served, &watches);
-                }
-            });
+        let answer = self.served.lock_recover().apply(action, &arguments);
+        if answer.is_ok() {
+            self.take_work();
         }
-        let answer = answer.map(|_| ());
         let receipt = match answer {
             Ok(()) => runtime_collab::wire::Receipt::Done(
                 serde_json::to_vec(&ActionOutput::default()).unwrap_or_default(),

@@ -28,6 +28,9 @@ view device_server_pane() {
             role: .caption,
             secondary: true,
         )
+        for workspace in s.waits_for_admin_in {
+            ui.StatusLine("Waiting for an admin of {workspace} to allow this.", status: .warning)
+        }
         row(gap: .related, align: .center, wrap: true) {
             ui.Button(
                 if s.work.when.charging_only {

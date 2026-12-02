@@ -711,6 +711,12 @@ file = "apps/tl/settings/0006-apps-from-several-publishers.scenario.tl"
 title = "apps from several publishers"
 
 [[scenario]]
+name = "settings/a-server-waiting-for-admins"
+app = "settings"
+file = "apps/tl/settings/0007-a-server-waiting-for-admins.scenario.tl"
+title = "a server waiting for admins"
+
+[[scenario]]
 name = "shell/the-default-shell"
 app = "shell"
 file = "apps/tl/shell/0001-the-default-shell.scenario.tl"

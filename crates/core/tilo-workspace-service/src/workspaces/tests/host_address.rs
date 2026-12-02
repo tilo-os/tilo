@@ -247,11 +247,15 @@ async fn a_host_signs_whether_it_takes_the_members_work_as_its_setting_changes()
     assert!(workspaces.takes_members_work_in(&created.workspace));
 
     // Taking less is the host's own to sign, whatever its person's role: nothing waits.
-    assert!(
-        !workspaces
-            .take_work(tilo_server_protocol::WorkSetting::own_person())
-            .await
-    );
+    let answered = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let answer = {
+        let answered = std::sync::Arc::clone(&answered);
+        move |waiting| *answered.lock().unwrap() = Some(waiting)
+    };
+    workspaces
+        .take_work(tilo_server_protocol::WorkSetting::own_person, answer)
+        .await;
+    assert_eq!(*answered.lock().unwrap(), Some(Vec::<String>::new()));
     assert!(
         !workspaces.takes_members_work_in(&created.workspace),
         "what arms and runs a member's shortcut here reads the setting as it is now"
@@ -265,6 +269,82 @@ async fn a_host_signs_whether_it_takes_the_members_work_as_its_setting_changes()
     assert!(
         !runs_members().await,
         "a member's shortcuts no longer run here"
+    );
+    host.shutdown().await;
+}
+
+/// A person who switches the work setting twice in quick succession ends on what they chose
+/// last. The first change is taken while the second is made: the second waits for the first
+/// to be signed and answered, then reads the setting as it stands, so neither signs over the
+/// other and the last answer given is the one for the last choice.
+#[tokio::test]
+async fn two_quick_changes_of_the_work_setting_end_on_the_last() {
+    use std::sync::{Arc, Mutex};
+    use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
+    use tilo_server_protocol::{WorkFrom, WorkSetting};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let created = workspaces.create("Demo").await.unwrap();
+    assert!(workspaces.takes_members_work_in(&created.workspace));
+    let anyone = WorkSetting {
+        from: WorkFrom::Anyone,
+        ..WorkSetting::own_person()
+    };
+    // What each change did, in order: the setting it read, and its answer.
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let saved = Arc::new(Mutex::new(WorkSetting::own_person()));
+    let change = |name: &'static str| {
+        let (saved, read, answered) = (Arc::clone(&saved), Arc::clone(&seen), Arc::clone(&seen));
+        let workspaces = workspaces.clone();
+        tokio::spawn(async move {
+            workspaces
+                .take_work(
+                    move || {
+                        let work = saved.lock().unwrap().clone();
+                        read.lock()
+                            .unwrap()
+                            .push(format!("{name} read {:?}", work.from));
+                        work
+                    },
+                    move |_| answered.lock().unwrap().push(format!("{name} answered")),
+                )
+                .await;
+        })
+    };
+    // The person takes only their own devices' work: that change starts signing the address
+    // anew. Before it is done they choose anyone's work again.
+    let first = change("first");
+    while seen.lock().unwrap().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    *saved.lock().unwrap() = anyone;
+    let second = change("second");
+    let (first, second) = tokio::join!(first, second);
+    first.unwrap();
+    second.unwrap();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "first read OwnDevices",
+            "first answered",
+            "second read Anyone",
+            "second answered"
+        ],
+        "each change is taken and answered before the next reads the setting"
+    );
+    assert!(
+        workspaces.takes_members_work_in(&created.workspace),
+        "the last choice, anyone's work, is the one it takes"
+    );
+    let signed = WorkspaceDeviceHintV1::from_transport_hint(
+        &workspaces.hosts(&created.workspace).await.unwrap()[0],
+    )
+    .unwrap();
+    assert!(
+        signed.takes_members_work,
+        "and the one it signs: {signed:?}"
     );
     host.shutdown().await;
 }

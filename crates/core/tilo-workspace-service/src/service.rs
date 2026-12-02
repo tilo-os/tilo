@@ -460,6 +460,7 @@ impl ServiceSessions {
             blocked: self.handler.blocked.clone(),
             environments: self.handler.environments.clone(),
             work: Arc::new(std::sync::RwLock::new(cfg.work.clone())),
+            work_turn: Arc::new(tokio::sync::Mutex::new(())),
             reachability: cfg.reachability.clone(),
             reaching: cfg.reaching,
             holder: Arc::new(std::sync::RwLock::new(crate::workspaces::HolderClaim {

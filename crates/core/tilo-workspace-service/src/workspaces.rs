@@ -1135,6 +1135,9 @@ pub(crate) struct WorkspaceServices {
     /// takes the placing person's work. Its person changes it while the device runs
     /// ([`Workspaces::take_work`]).
     pub(crate) work: Arc<std::sync::RwLock<tilo_server_protocol::WorkSetting>>,
+    /// Held while a changed work setting is taken ([`Workspaces::take_work`]), so each change
+    /// is taken in turn, as the setting stands when its turn comes.
+    pub(crate) work_turn: Arc<tokio::sync::Mutex<()>>,
     /// The relays this device holds back until something needs it reachable.
     pub(crate) reachability: tilo_endpoint_reachability::Reachability,
     /// Whether the endpoint had named where it is reached when the service opened, or names it

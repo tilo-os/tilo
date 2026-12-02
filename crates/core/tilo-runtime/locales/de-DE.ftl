@@ -121,8 +121,6 @@ so-tilo-device-server-set-work = Wessen Arbeit dieses Gerät annimmt
 so-tilo-device-server-set-work-room = Einen Teil des Rechners freihalten
 so-tilo-device-server-set-work-while-charging = Arbeit nur beim Laden annehmen
 
-device-server-work-waits-for-admin = Ein Admin muss das erlauben: Ein Arbeitsbereich führt dieses Gerät noch so, dass es keine Arbeit seiner Mitglieder annimmt.
-
 ## Die Kopien, die die Geräte der Person füreinander tragen
 
 so-tilo-clipboard-share = Teilen, was dieses Gerät kopiert hat

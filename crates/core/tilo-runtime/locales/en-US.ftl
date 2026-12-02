@@ -139,9 +139,6 @@ so-tilo-device-server-set-work = Whose work this device takes
 so-tilo-device-server-set-work-room = Keep part of the machine free
 so-tilo-device-server-set-work-while-charging = Take work only while charging
 
-# Beside the server settings, when a workspace this device keeps lists it as taking less of its members' work than the setting now gives: only one of that workspace's admins can widen it.
-device-server-work-waits-for-admin = An admin has to allow this: a workspace still lists this device as taking none of its members' work.
-
 ## Where this device is
 
 so-tilo-device-location-locate = Where this device is now, as its latitude and longitude

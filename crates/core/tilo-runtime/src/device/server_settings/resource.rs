@@ -132,6 +132,9 @@ pub struct ServerSettings {
     pub configured: bool,
     /// Why the configuration could not be read or saved, when it could not.
     pub problem: Option<String>,
+    /// The workspaces, by name, that still list this device as taking less work than its
+    /// setting gives, until one of each one's administrators allows more.
+    pub waits_for_admin_in: Vec<String>,
     /// The web page it serves browsers, as its configuration places it.
     pub web: Web,
     pub work: Work,
