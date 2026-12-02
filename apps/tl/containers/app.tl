@@ -605,12 +605,12 @@ view stats_pane(item: device.Container) {
             ui.ProgressBar(value: mem_fraction(item.stats), label: "Memory")
             if item.stats.mem_limit_bytes > 0 {
                 ui.Text(
-                    "{std.size_of(item.stats.mem_bytes, item.stats.mem_limit_bytes)}",
+                    "{std.memory_of(item.stats.mem_bytes, item.stats.mem_limit_bytes)}",
                     role: .caption,
                     secondary: true,
                 )
             } else {
-                ui.Text("{std.size(item.stats.mem_bytes)}", role: .caption, secondary: true)
+                ui.Text("{std.memory(item.stats.mem_bytes)}", role: .caption, secondary: true)
             }
             ui.PropertyList {
                 ui.Property("Processes", "{item.stats.pids}")

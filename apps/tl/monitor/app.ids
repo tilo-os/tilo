@@ -12,7 +12,6 @@ Row.memory_bytes = u6hj324t
 Row.process = uoc4p4dx
 Row.threads = cwilirks
 apply_cadence@Monitor = mycnv7ws
-bytes_words = x6zdquhf
 copy_pid@device.Process = 5232uzdu
 end_app = 4imh4jjl
 end_process@device.Process = yfdtemas
@@ -56,3 +55,6 @@ window.sort = nvsbsbed
 window.tab = cgb247zo
 window.tree = gjem3hhh
 window.with_children = nhbqhg5r
+
+# retired
+bytes_words = x6zdquhf

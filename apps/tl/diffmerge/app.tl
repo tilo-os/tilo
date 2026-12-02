@@ -936,12 +936,6 @@ fn count(n: Int) -> Text {
     "{n}"
 }
 
-fn size(bytes: Int) -> Text {
-    if bytes >= 1048576 {
-        "{bytes / 1048576} MB"
-    } else if bytes >= 1024 { "{bytes / 1024} KB" } else { "{bytes} B" }
-}
-
 fn kind_word(kind: Text) -> Text {
     if kind == "added" { "Added" } else if kind == "removed" { "Removed" } else { "Modified" }
 }
@@ -2079,11 +2073,11 @@ view folders_page(s: Session) {
 
 fn folder_secondary(e: FolderEntry) -> Text {
     if e.kind == "added" {
-        "only here, {size(e.left_len)}"
+        "only here, {std.size(e.left_len)}"
     } else if e.kind == "removed" {
-        "only there, {size(e.right_len)}"
+        "only there, {std.size(e.right_len)}"
     } else if e.by_length {
-        "{size(e.left_len)} became {size(e.right_len)}"
+        "{std.size(e.left_len)} became {std.size(e.right_len)}"
     } else { "different contents" }
 }
 

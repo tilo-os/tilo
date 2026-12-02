@@ -239,12 +239,12 @@ fn the_pane_shows_what_this_device_holds_of_each_workspace() {
         shown(&view)
     );
     assert!(
-        contains(&view, "Also on another device: 4 KB"),
+        contains(&view, "Also on another device: 4 kB"),
         "{:?}",
         shown(&view)
     );
     assert!(
-        contains(&view, "Fetched files, safe to free: 3 KB"),
+        contains(&view, "Fetched files, safe to free: 3 kB"),
         "{:?}",
         shown(&view)
     );
@@ -259,7 +259,7 @@ fn the_pane_shows_what_this_device_holds_of_each_workspace() {
     assert!(
         contains(
             &view,
-            "Kept on this device, Ada's laptop - Also on another device: 4 KB"
+            "Kept on this device, Ada's laptop - Also on another device: 4 kB"
         ),
         "both devices hold the studio: {:?}",
         shown(&view)
@@ -276,7 +276,7 @@ fn the_pane_shows_what_this_device_holds_of_each_workspace() {
     assert!(has(&view, "Your other devices"), "{:?}", shown(&view));
     assert!(has(&view, "Ada's laptop"), "{:?}", shown(&view));
     assert!(
-        contains(&view, "It holds studio: 4 KB, archive: 2 KB"),
+        contains(&view, "It holds studio: 4 kB, archive: 2 kB"),
         "{:?}",
         shown(&view)
     );
@@ -293,7 +293,7 @@ fn a_workspace_is_kept_here_or_its_fetched_files_freed_on_the_storage_resource()
     let sent = Sent::default();
     host.runtime().set_invoker(sent.clone());
 
-    let free = menu_item(&view, "studio", "Free 3 KB");
+    let free = menu_item(&view, "studio", "Free 3 kB");
     view.fire_answering(&host, &me(), &free, "choose")
         .expect("freeing the fetched files");
     let asked = sent.last_args_acting_on("free-workspace-cache", &storage());
@@ -345,7 +345,7 @@ fn a_workspace_is_kept_here_or_its_fetched_files_freed_on_the_storage_resource()
     );
     let studio = menu_labels(&view, "studio");
     assert!(
-        studio.iter().any(|label| label == "Free 3 KB"),
+        studio.iter().any(|label| label == "Free 3 kB"),
         "the fetched files of the studio are offered: {studio:?}"
     );
 }
@@ -492,8 +492,8 @@ fn the_fetched_files_that_can_be_freed_are_freed_one_by_one_or_all_at_once() {
 
     // Each file the device may free is listed with the workspace it is in and its size.
     assert!(has(&view, "/films/rough-cut.mov"), "{:?}", shown(&view));
-    assert!(contains(&view, "studio - 2 KB"), "{:?}", shown(&view));
-    assert!(contains(&view, "studio - 1 KB"), "{:?}", shown(&view));
+    assert!(contains(&view, "studio - 2 kB"), "{:?}", shown(&view));
+    assert!(contains(&view, "studio - 1 kB"), "{:?}", shown(&view));
 
     let one = row_button(&view, "/films/rough-cut.mov", "Free");
     view.fire_answering(&host, &me(), &one, "press")
@@ -507,7 +507,7 @@ fn the_fetched_files_that_can_be_freed_are_freed_one_by_one_or_all_at_once() {
         Value::text("/films/rough-cut.mov")
     );
 
-    let all = row_button(&view, "Free fetched files", "Free 3 KB");
+    let all = row_button(&view, "Free fetched files", "Free 3 kB");
     view.fire_answering(&host, &me(), &all, "press")
         .expect("every file is freed");
     let freeing_all = sent.last_args_acting_on("free-synced-files", &storage());

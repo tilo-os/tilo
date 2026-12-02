@@ -632,12 +632,6 @@ d-0k4octol = Name von
     .w-applications = Programme
     .w-files = Dateien
 
-d-gfdx17m7 = Größe von
-    .w-b = { $n } B
-    .w-kb = { $value } KB
-    .w-mb = { $value } MB
-    .w-gb = { $value } GB
-
 d-809samc3 = Art von
     .w-folder = Ordner
     .w-image = Bild
@@ -843,7 +837,6 @@ d-mhe7mk2n-transfer = Übertragung
 d-gidwg2mc = Übertragung anhalten~present
 
 d-mxaz5hjr = Übertragungszeile
-    .w-of = { $size_of } von { $size_of2 }
     .w-stop = Anhalten
     .w-dismiss = Schließen
     .w-start-again = Erneut starten
@@ -958,7 +951,7 @@ d-2op5ougp = Teilenzeile
 d-ttry6qg6 = Aufbewahrung
     .w-storage = Speicher
     .w-on-this-device = Auf diesem Gerät
-    .w-partly-of = Teilweise, { $size_of } von { $size_of2 }
+    .w-partly = Teilweise, { $size_of }
     .w-not-yet = Noch nicht
     .w-keeping = Aufbewahrung
     .w-kept-offline = Offline behalten
@@ -972,7 +965,7 @@ d-ttry6qg6 = Aufbewahrung
     .w-can-be-freed = Freigebbar
     .w-use-automatic-storage = Automatischen Speicher verwenden
     .w-keep-offline = Offline behalten
-    .w-free-here = { $size_of } hier freigeben
+    .w-free-here = { $size } hier freigeben
     .w-on-this-device-using-automatic-storage = Auf diesem Gerät, mit automatischem Speicher.
 
 d-dh6siypq = Reihenfolge

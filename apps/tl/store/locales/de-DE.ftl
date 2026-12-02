@@ -1148,11 +1148,6 @@ d-yijdkrzm = Geräteworte
     .w-kept-version = Behalten: Version { $installed }
     .w-version-may-be-cleaned-up-when = Version { $installed }, wird bei Nichtnutzung eventuell aufgeräumt
 
-d-5ncgpk2g = Größenworte
-    .w-gb = { $rounded } GB
-    .w-mb = { $rounded } MB
-    .w-kb = { $rounded } KB
-
 d-zwhg2wf4 = Berechtigungsworte
     .w-uses-the-internet = Nutzt das Internet
     .w-opens-and-saves-files-you-choose = Öffnet und speichert Dateien, die du auswählst
@@ -1406,7 +1401,7 @@ d-qh6h44ko = Fortschritt
     .doc = Was die laufende Änderung tut, in den Worten des Fensters; leer, wenn nichts läuft.
 
 d-h5t6oagr = Installierte gesamt
-    .w-installed-in-all = { $len } installiert, { $size_words } insgesamt
+    .w-installed-in-all = { $len } installiert, { $size } insgesamt
     .w-installed = { $len } installiert
 
 d-idxiwrfq = Hinweis

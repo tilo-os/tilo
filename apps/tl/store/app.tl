@@ -627,20 +627,6 @@ fn device_words(a: App) -> Text {
     }
 }
 
-fn size_words(bytes: Int) -> Text {
-    if bytes <= 0 {
-        ""
-    } else if bytes >= 1073741824 {
-        "{rounded(bytes / 1073741824)} GB"
-    } else if bytes >= 1048576 {
-        "{rounded(bytes / 1048576)} MB"
-    } else { "{rounded(bytes / 1024)} KB" }
-}
-
-fn rounded(n: Int) -> Text {
-    "{n}"
-}
-
 fn parts_words(n: Int, one: Text, many: Text) -> Text {
     if n == 1 { "1 {one}" } else { "{n} {many}" }
 }

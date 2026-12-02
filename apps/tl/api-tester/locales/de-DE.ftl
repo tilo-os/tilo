@@ -682,19 +682,13 @@ d-tjbrnghg = Dauertext
     .w-ms = { $ms } ms
     .w-s = { $value },{ $two_digits } s
 
-d-le75uzfp = Größentext
-    .w-b = { $bytes } B
-    .w-kb = { $value },{ $value2 } KB
-    .w-mb = { $value },{ $value2 } MB
-    .w-gb = { $value },{ $value2 } GB
-
 d-wsttivix = Größenbeschriftung
-    .w-more-than = Mehr als { $size_text }
+    .w-more-than = Mehr als { $size }
 
 d-7jn7wdbj = Anzeigebeschriftung
-    .w-first-shown-as-hex = Die ersten { $size_text } als Hex angezeigt
+    .w-first-shown-as-hex = Die ersten { $size } als Hex angezeigt
     .w-shown-as-hex = Als Hex angezeigt
-    .w-first-shown = Die ersten { $size_text } angezeigt
+    .w-first-shown = Die ersten { $size } angezeigt
 
 d-trvx3jrh = Entwurfstitel
     .w-new-request = Neue Anfrage

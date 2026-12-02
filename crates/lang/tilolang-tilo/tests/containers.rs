@@ -229,6 +229,18 @@ impl Installed {
                 tilo_ui_base::format::words(),
             )
         });
+        app.host.runtime().set_memory_by(|bytes| {
+            tilo_formats::memory(bytes, tilo_formats::RegionFormats::default(), "de-DE")
+        });
+        app.host.runtime().set_memory_of_by(|part, whole| {
+            tilo_formats::memory_of(
+                part,
+                whole,
+                tilo_formats::RegionFormats::default(),
+                "de-DE",
+                tilo_ui_base::format::words(),
+            )
+        });
         app
     }
 
@@ -506,7 +518,7 @@ fn the_usage_tab_reads_memory_in_german() {
         ("chosen", "9f3c1a7be4d2c0118af26b5d4e9f01a2"),
         ("tab", "stats"),
     ]);
-    assert!(has(&window, "18,9 MB von 268,4 MB"), "{:?}", shown(&window));
+    assert!(has(&window, "18 MiB von 256 MiB"), "{:?}", shown(&window));
 }
 
 #[test]
@@ -824,9 +836,10 @@ fn a_pull_runs_in_the_apps_engine_and_its_output_shows() {
     );
 }
 
-/// A German window reads a pull's progress in German: the sentence is the app's own message with
-/// the sizes joined by the standard library's own words, so they read with a comma and with
-/// "von".
+/// A German window reads a pull's progress in German: the sentence is the app's own message, its
+/// sizes joined by the standard library's own words, so they read with a comma and with "von".
+/// The sizes themselves changed with the shared formatter; the memory caption below is the test
+/// that pins a string this series changes (`18 MiB von 256 MiB` from `18 MB von 268 MB`).
 #[test]
 fn a_pull_reads_in_german() {
     let app = Installed::in_german(READING).with_engine();

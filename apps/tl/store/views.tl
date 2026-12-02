@@ -438,7 +438,7 @@ view app_page(a: App) {
                     ui.Fact("Latest: version {a.available}", icon: .package)
                 }
                 if a.size > 0 {
-                    ui.Fact(size_words(a.size), icon: .download)
+                    ui.Fact(std.size(a.size), icon: .download)
                 }
                 if a.awaiting_developer {
                     ui.Fact(
@@ -551,11 +551,11 @@ view facts_section(a: App, technical: Bool) {
         ui.PropertyList {
             ui.Property("Source", origin_words(a))
             ui.Property("Version", if a.available != "" { a.available } else { a.installed })
-            if size_words(a.size) != "" {
-                ui.Property("Download size", size_words(a.size))
+            if a.size > 0 {
+                ui.Property("Download size", std.size(a.size))
             }
-            if size_words(a.installed_size) != "" {
-                ui.Property("Installed size", size_words(a.installed_size))
+            if a.installed_size > 0 {
+                ui.Property("Installed size", std.size(a.installed_size))
             }
             if a.developer != "" {
                 ui.Property("Developer", a.developer)
@@ -889,7 +889,7 @@ fn places_of() -> List<Filter<App>> {
 fn installed_total(apps: List<App>) -> Text {
     let bytes = apps.map(a -> a.installed_size).sum()
     if bytes > 0 {
-        "{apps.len()} installed, {size_words(bytes)} in all"
+        "{apps.len()} installed, {std.size(bytes)} in all"
     } else { "{apps.len()} installed" }
 }
 

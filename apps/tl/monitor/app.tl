@@ -59,17 +59,6 @@ fn tab_key(index: Int) -> Text {
     if index == 1 { "resources" } else { "processes" }
 }
 
-/// Bytes in the words a person reads: `18.2 MiB`, `1.5 GiB`.
-fn bytes_words(bytes: Int) -> Text {
-    if bytes < 1024 {
-        std.say("{bytes} B")
-    } else if bytes < 1048576 {
-        std.say("{bytes / 1024} KiB")
-    } else if bytes < 1073741824 {
-        std.say("{bytes / 1048576} MiB")
-    } else { std.say("{bytes / 1073741824} GiB") }
-}
-
 /// Bytes a second in the words a person reads.
 fn rate_words(bytes: Float) -> Text {
     if bytes < 1024.0 {
@@ -500,7 +489,7 @@ view processes_pane(
         }
         ui.StatTile(
             "Memory in use",
-            bytes_words(machine.memory.total - machine.memory.available),
+            std.memory(machine.memory.total - machine.memory.available),
             samples: machine.memory.history,
         )
         ui.StatTile(
@@ -564,7 +553,7 @@ view process_row(line: Row, chosen: State<Text>, closed: State<List<Int>>) {
         indent(line.depth) + branch + process.name,
         secondary: process.user,
         value: percent_words(line.cpu),
-        meta: bytes_words(line.memory_bytes),
+        meta: std.memory(line.memory_bytes),
         dense: true,
         selected: chosen == lifetime(process),
     ) {
@@ -611,7 +600,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
     ui.ObjectHeader(process.name, caption: process.user, icon: .activity)
     ui.StatGroup {
         ui.StatTile("CPU", "{process.cpu.to_int()}", unit: "%", samples: process.cpu_history)
-        ui.StatTile("Memory (RSS)", bytes_words(process.memory_bytes))
+        ui.StatTile("Memory (RSS)", std.memory(process.memory_bytes))
     }
     ui.PropertyList {
         if with_children and has_descendants(now.processes, process) {
@@ -621,7 +610,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
             )
             ui.Property(
                 "Memory with children",
-                bytes_words(process.memory_bytes + subtree_memory(now.processes, process.pid, 0)),
+                std.memory(process.memory_bytes + subtree_memory(now.processes, process.pid, 0)),
             )
         }
         ui.Property("PID", "{process.pid}", copyable: true)
@@ -634,7 +623,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
             ui.Property("Parent", parent.name)
         }
         ui.Property("Threads", "{process.threads}")
-        ui.Property("Virtual memory", bytes_words(process.virtual_bytes))
+        ui.Property("Virtual memory", std.memory(process.virtual_bytes))
         ui.Property("Running for", uptime_words(process.run_secs))
         if let cmd = process.cmd {
             ui.Property("Command line", cmd, copyable: true)
@@ -687,7 +676,7 @@ view resources_pane(now: device.Processes) {
                 (machine.memory.total - machine.memory.available).to_float() / machine.memory.total.to_float()
             } else { 0.0 },
             label: "RAM",
-            readout: "{bytes_words(machine.memory.total - machine.memory.available)} of {bytes_words(machine.memory.total)}",
+            readout: "{std.memory_of(machine.memory.total - machine.memory.available, machine.memory.total)}",
             warning: 0.75,
             danger: 0.9,
         )
@@ -696,7 +685,7 @@ view resources_pane(now: device.Processes) {
                 (machine.memory.swap_total - machine.memory.swap_free).to_float() / machine.memory.swap_total.to_float()
             } else { 0.0 },
             label: "Swap",
-            readout: "{bytes_words(machine.memory.swap_total - machine.memory.swap_free)} of {bytes_words(machine.memory.swap_total)}",
+            readout: "{std.memory_of(machine.memory.swap_total - machine.memory.swap_free, machine.memory.swap_total)}",
             warning: 0.75,
             danger: 0.9,
         )
@@ -740,13 +729,10 @@ view resources_pane(now: device.Processes) {
                 if let mount = disk.mount {
                     ui.Property(
                         disk.device,
-                        "{bytes_words(disk.used_bytes)} of {bytes_words(disk.total_bytes)} at {mount}",
+                        "{std.size_of(disk.used_bytes, disk.total_bytes)} at {mount}",
                     )
                 } else {
-                    ui.Property(
-                        disk.device,
-                        "{bytes_words(disk.used_bytes)} of {bytes_words(disk.total_bytes)}",
-                    )
+                    ui.Property(disk.device, "{std.size_of(disk.used_bytes, disk.total_bytes)}")
                 }
             }
         }

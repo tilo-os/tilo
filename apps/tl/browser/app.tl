@@ -4605,11 +4605,11 @@ view download_gone(p: Page, d: Download) {
 /// What a download says under its name: how far it has come, or how it ended.
 fn download_secondary(now: DownloadJob) -> Text {
     if now.state == "running" {
-        let done = size_text(now.done)
         if now.total > 0 {
-            let total = size_text(now.total)
-            std.say("{done} of {total}")
-        } else { std.say("{done} downloaded") }
+            std.say("{std.size_of(now.done, now.total)}")
+        } else {
+            std.say("{std.size(now.done)} downloaded")
+        }
     } else if now.state == "done" {
         std.say("Saved to {now.path}")
     } else if now.state == "failed" {
@@ -4630,23 +4630,6 @@ fn zoomed_out(level: Float) -> Float {
 /// `level` kept to the sizes a person can still read a page at.
 fn clamped_zoom(level: Float) -> Float {
     if level < 0.25 { 0.25 } else if level > 5.0 { 5.0 } else { level }
-}
-
-/// How many bytes come to a person: `812 B`, `4.2 KB`, `2.0 MB`.
-fn size_text(bytes: Int) -> Text {
-    if bytes < 1000 {
-        return "{bytes} B"
-    }
-    if bytes < 1000000 {
-        let tenths = bytes / 100
-        return "{tenths / 10}.{tenths % 10} KB"
-    }
-    if bytes < 1000000000 {
-        let tenths = bytes / 100000
-        return "{tenths / 10}.{tenths % 10} MB"
-    }
-    let tenths = bytes / 100000000
-    "{tenths / 10}.{tenths % 10} GB"
 }
 
 /// What a step says under its action: the element it acted on, or the address it went to.

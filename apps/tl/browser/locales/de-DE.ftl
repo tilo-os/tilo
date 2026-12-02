@@ -1805,8 +1805,7 @@ d-wzylglss = Benannte Erweiterung
     .w-extension = Erweiterung
 
 d-cyhcwuuf = Downloadzeile
-    .w-of = { $done } von { $total }
-    .w-downloaded = { $done } heruntergeladen
+    .w-downloaded = { $size } heruntergeladen
     .w-saved-to = Gespeichert in { $path }
     .w-the-download-failed = Der Download ist fehlgeschlagen
     .w-cancelled = Abgebrochen
@@ -1979,12 +1978,6 @@ d-nlo24ksh = Worte zum Berechtigungsstand
 
 d-pulvdqia = Berechtigungszeile
     .w-a-permission-of-this-site = Eine Berechtigung dieser Seite
-
-d-5vnoo4xz = Größenangabe
-    .w-b = { $bytes } B
-    .w-kb = { $value }.{ $value2 } KB
-    .w-mb = { $value }.{ $value2 } MB
-    .w-gb = { $value }.{ $value2 } GB
 
 d-azjhqpod = Herkunft von
     .w-https = https

@@ -680,7 +680,7 @@ action open_app(app_name: Text) {
             assert!(
                 properties
                     .iter()
-                    .any(|(label, value)| label == "Installed size" && value == "12 MB"),
+                    .any(|(label, value)| label == "Installed size" && value == "12.6 MB"),
                 "the page says the bytes it takes installed: {properties:?}"
             );
             let permissions: Vec<String> = m
@@ -1052,7 +1052,7 @@ action open_app(app_name: Text) {
             assert!(
                 properties
                     .iter()
-                    .any(|(label, value)| label == "Download size" && value == "42 MB"),
+                    .any(|(label, value)| label == "Download size" && value == "44 MB"),
                 "the page says the bytes it downloads: {properties:?}"
             );
             assert!(
@@ -1127,7 +1127,7 @@ action open_app(app_name: Text) {
             window.poll_patches().unwrap();
             let words = dump(window.tree());
             assert!(
-                words.contains("1 installed, 12 MB in all"),
+                words.contains("1 installed, 12.6 MB in all"),
                 "the place names its apps and what they take: {words}"
             );
         }

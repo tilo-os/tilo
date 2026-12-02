@@ -198,7 +198,6 @@ set_endian@Document = 2cks257j
 set_mode@Document = hffonsed
 show@Document = ryi5rumk
 shown_byte = urdnhuvu
-size_text = abtjis45
 span_start = vedqv27l
 span_text = mhrncbzt
 start_goto@Document = s5cyut7x
@@ -215,4 +214,5 @@ value_of = iurtizvd
 
 # retired
 chars_bytes = oily6cxv
+size_text = abtjis45
 text_bytes = vc4iovga

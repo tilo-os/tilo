@@ -43,13 +43,6 @@ d-hagdje6k-device_name = Gerätename
 
 d-hagdje6k-filesystem = Dateisystem
 
-d-3cndvboj = Größenwörter
-    .w-b = { $bytes } B
-    .w-kb = { $value } kB
-    .w-mb = { $value } MB
-    .w-gb = { $value } GB
-    .w-tb = { $value } TB
-
 d-mtgfincv = Ratenwörter
     .w-kb-s = { $to_int } kB/s
     .w-mb-s = { $to_int } MB/s
@@ -97,14 +90,14 @@ d-uirmn2hc = Dateisystemzeile
     .w-mounted-at = Eingehängt unter { $mount }
 
 d-5c5yeqp2 = Freier Platz
-    .w-free = { $size_words } frei
+    .w-free = { $size } frei
 
 d-vgpm5svw = Löschen verliert
     .w-everything-on-it-is-erased-for = Alles darauf wird endgültig gelöscht.
     .w-its-partition-and-every-file-on = Seine Partition und jede Datei darauf werden endgültig gelöscht.
     .w-its-partitions-and-every-file-on = Seine { $count } Partitionen und jede Datei darauf werden endgültig gelöscht.
-    .w-the-of-files-on-are-erased = Die { $size_words } an Dateien auf „{ $label }“ werden endgültig gelöscht.
-    .w-the-of-files-on-it-are = Die { $size_words } an Dateien darauf werden endgültig gelöscht.
+    .w-the-of-files-on-are-erased = Die { $size } an Dateien auf „{ $label }“ werden endgültig gelöscht.
+    .w-the-of-files-on-it-are = Die { $size } an Dateien darauf werden endgültig gelöscht.
     .w-every-file-on-is-erased-for = Jede Datei auf „{ $label }“ wird endgültig gelöscht.
     .w-every-file-on-it-is-erased = Jede Datei darauf wird endgültig gelöscht.
 
@@ -137,7 +130,6 @@ d-iq7enjwf = Fenster
     .w-close = Schließen
     .w-locked-unlock-it-first = Gesperrt; zuerst entsperren
     .w-erase = Löschen…
-    .w-of = { $size_words } von { $size_words2 }
     .w-how-it-is-divided = Wie es aufgeteilt ist
     .w-the-whole-drive = Das ganze Laufwerk
     .w-unallocated = Nicht zugeteilt

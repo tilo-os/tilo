@@ -1112,42 +1112,25 @@ fn two_digits(n: Int) -> Text {
     "{n}"
 }
 
-/// How many bytes read to a person: `812 B`, `4.2 KB`, `2.0 MB`.
-fn size_text(bytes: Int) -> Text {
-    if bytes < 1000 {
-        return "{bytes} B"
-    }
-    if bytes < 1000000 {
-        let tenths = bytes / 100
-        return "{tenths / 10}.{tenths % 10} KB"
-    }
-    if bytes < 1000000000 {
-        let tenths = bytes / 100000
-        return "{tenths / 10}.{tenths % 10} MB"
-    }
-    let tenths = bytes / 100000000
-    "{tenths / 10}.{tenths % 10} GB"
-}
-
 /// The body's size; a lower bound when the service declared none and only its start arrived.
 fn size_caption(a: Answer) -> Text {
     if a.size_exact {
-        return size_text(a.size_bytes)
+        return std.size(a.size_bytes)
     }
-    "More than {size_text(a.size_bytes)}"
+    "More than {std.size(a.size_bytes)}"
 }
 
 /// How the response pane shows the body when it is not the whole of it, and nothing when it is.
 fn shown_caption(a: Answer) -> Text {
     let partial = not a.size_exact or a.shown_bytes < a.size_bytes
     if a.binary and partial {
-        return "First {size_text(a.shown_bytes)} shown as hex"
+        return "First {std.size(a.shown_bytes)} shown as hex"
     }
     if a.binary {
         return "Shown as hex"
     }
     if partial {
-        return "First {size_text(a.shown_bytes)} shown"
+        return "First {std.size(a.shown_bytes)} shown"
     }
     ""
 }

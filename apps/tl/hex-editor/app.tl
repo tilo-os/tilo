@@ -242,15 +242,6 @@ fn rows_of(length: Int, columns: Int) -> Int {
     if columns <= 0 or length <= 0 { 0 } else { (length + columns - 1) / columns }
 }
 
-/// How many bytes a person reads a count as: `812 B`, `4.2 MB`.
-fn size_text(n: Int) -> Text {
-    if n < 1000 {
-        "{n} B"
-    } else if n < 1000000 {
-        "{n / 1000} KB"
-    } else if n < 1000000000 { "{n / 1000000} MB" } else { "{n / 1000000000} GB" }
-}
-
 fn byte_count(n: Int) -> Text {
     if n == 1 { "1 byte" } else { "{n} bytes" }
 }
@@ -660,7 +651,7 @@ action save(d: Document) uses files (
                 .ok(saved) => {
                     rebased(d, saved.address, saved.length)
                     if let desk = d.desks.first() {
-                        say(desk, "Saved {size_text(saved.length)}", "success")
+                        say(desk, "Saved {std.size(saved.length)}", "success")
                     }
                 }
                 .err(why) => {
@@ -1369,7 +1360,7 @@ view library(lib: Library) {
                                     title: doc.name,
                                     secondary: if doc.edited > 0 {
                                         "{doc.edited} changed"
-                                    } else { size_text(doc.length) },
+                                    } else { std.size(doc.length) },
                                     icon: .file_code,
                                     value: if doc.path == "" { "Not on disk" } else { "On disk" },
                                 ) {

@@ -27,7 +27,7 @@ view data_usage_pane() {
             if let counted = usage.counters.get(key) {
                 ui.ListRow(
                     connection_name(usage, key),
-                    secondary: "{readable_bytes(counted.received)} received, {readable_bytes(counted.sent)} sent",
+                    secondary: "{std.size(counted.received)} received, {std.size(counted.sent)} sent",
                     icon: .bar_chart,
                 ) {
                     trailing: {
@@ -63,16 +63,4 @@ fn connection_name(usage: settings.NetworkUsage, key: Text) -> Text {
     if let connection = usage.connections.get(key) {
         connection.name
     } else if key == "" { "Every connection" } else { key }
-}
-
-/// A number of bytes as a person reads it: the largest whole unit that fits.
-fn readable_bytes(bytes: Int) -> Text {
-    let thousand = 1000
-    let million = 1000000
-    let billion = 1000000000
-    if bytes >= billion {
-        "{bytes / billion} GB"
-    } else if bytes >= million {
-        "{bytes / million} MB"
-    } else if bytes >= thousand { "{bytes / thousand} kB" } else { "{bytes} B" }
 }

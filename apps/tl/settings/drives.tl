@@ -100,7 +100,7 @@ view drives_pane() {
 
 /// What a drive is, in a line: its size, where it sits, and whether it is open.
 fn drive_words(drive: device.DriveVolume) -> Text {
-    let size = drive_size_words(drive.size_bytes)
+    let size = std.size(drive.size_bytes)
     let where_ = if drive.placement == .external { "external" } else { "inside this computer" }
     if let mounted = drive.mounted {
         let path = mounted.path
@@ -110,13 +110,4 @@ fn drive_words(drive: device.DriveVolume) -> Text {
     } else if drive.needs_consent {
         "{size}, {where_} - asked about before it opens"
     } else { "{size}, {where_} - not open" }
-}
-
-/// How many bytes read to a person: `4 GB`, `812 MB`.
-fn drive_size_words(n: Int) -> Text {
-    if n < 1000 {
-        "{n} B"
-    } else if n < 1000000 {
-        "{n / 1000} KB"
-    } else if n < 1000000000 { "{n / 1000000} MB" } else { "{n / 1000000000} GB" }
 }

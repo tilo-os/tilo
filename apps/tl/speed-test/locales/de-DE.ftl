@@ -199,9 +199,3 @@ d-y5lrri6f = Fehlertext
 d-d4zsligl = Einheit von
     .w-ms = ms
     .w-mbps = Mbps
-
-d-xnneile4 = Größe von
-    .w-b = { $n } B
-    .w-kb = { $value } KB
-    .w-mb = { $value } MB
-    .w-gb = { $value } GB

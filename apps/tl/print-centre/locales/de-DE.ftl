@@ -431,11 +431,6 @@ d-ltarphln = Auftragswörter
     .w-failed = Fehlgeschlagen
     .w-printed = Gedruckt
 
-d-cc2z6dbc = Größenwörter
-    .w-b = { $bytes } B
-    .w-kb = { $value } KB
-    .w-mb = { $value } MB
-
 d-vlvvan3h = Seitenbereichsfehler
     .w-that-page-range-is-too-long = Dieser Seitenbereich ist zu lang für einen Auftrag.
 

@@ -38,9 +38,9 @@ view vpn_pane(page: State<Text>, chosen: State<Text>, s: Settings) {
                     ui.PropertyList {
                         ui.Property(
                             "Received",
-                            "{rate_words(p.received_rate)} · {bytes_words(p.received)}",
+                            "{rate_words(p.received_rate)} · {std.size(p.received)}",
                         )
-                        ui.Property("Sent", "{rate_words(p.sent_rate)} · {bytes_words(p.sent)}")
+                        ui.Property("Sent", "{rate_words(p.sent_rate)} · {std.size(p.sent)}")
                         if let seconds = p.handshake {
                             ui.Property("Last handshake", std.ago(seconds))
                         }
@@ -532,19 +532,6 @@ fn tenths_of(value: Float, unit: Float) -> Text {
     let parts = (value / unit * 10.0 + 0.5).to_int()
     let rest = parts - parts / 10 * 10
     if rest == 0 { "{parts / 10}" } else { "{parts / 10}.{rest}" }
-}
-
-/// A count of bytes as a person reads it: `999 B`, `1.5 kB`, `84.2 MB`.
-fn bytes_words(bytes: Int) -> Text {
-    if bytes < 1000 {
-        "{bytes} B"
-    } else if bytes < 1000000 {
-        "{tenths_of(bytes.to_float(), 1000.0)} kB"
-    } else if bytes < 1000000000 {
-        "{tenths_of(bytes.to_float(), 1000000.0)} MB"
-    } else {
-        "{tenths_of(bytes.to_float(), 1000000000.0)} GB"
-    }
 }
 
 /// The VPNs in one word for the network page's row.

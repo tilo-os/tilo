@@ -231,15 +231,6 @@ fn job_failed(job: device.PrintJob) -> Bool {
     job.state == .failed or job.state == .stopped
 }
 
-/// A size in the words a person reads.
-fn size_words(bytes: Int) -> Text {
-    if bytes < 1000 {
-        std.say("{bytes} B")
-    } else if bytes < 1000000 {
-        std.say("{bytes / 1000} KB")
-    } else { std.say("{bytes / 1000000} MB") }
-}
-
 /// Why `pages` is not a range this printer can take; empty when it is, or when every page prints.
 ///
 /// The same shape `lp` takes: `1-3`, `1,4,9`, `2-`. Pages are counted from 1, a range never runs
@@ -1055,7 +1046,7 @@ view job_row(job: device.PrintJob, printers: device.Printers, cancel: State<Text
             "{job.destination} - {reason}"
         } else { "{job.destination} - {job.owner}" },
         value: job_words(job.state),
-        meta: size_words(job.size_bytes),
+        meta: std.size(job.size_bytes),
         meta_tone: if job.state == .failed {
             .danger
         } else if job.state == .printing { .info } else { .neutral },

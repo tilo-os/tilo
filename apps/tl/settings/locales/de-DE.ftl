@@ -393,7 +393,7 @@ d-epn7dy5e = Agent models pane
     .w-set-up-the-accelerator-this-computer = Den Beschleuniger einrichten, den dieser Rechner braucht
     .w-preparing-the-accelerator-this-computer-needs = Der Beschleuniger, den dieser Rechner braucht, wird vorbereitet.
     .w-the-accelerator-is-ready-after-this = Der Beschleuniger ist nach einem Neustart dieses Rechners bereit.
-    .w-to-download = { $local_size_words } zum Herunterladen
+    .w-to-download = { $memory } zum Herunterladen
     .w-install = Installieren
     .w-at-its-licence-page = { $license }, auf seiner Lizenzseite
     .w-the-model-s-licence = Die Lizenz des Modells
@@ -424,7 +424,7 @@ d-jzowamau = Worte zur lokalen Eignung
     .w-too-large-for-this-computer = Zu groß für diesen Rechner
 
 d-ytalmtyb = Worte zum lokalen Fortschritt
-    .w-downloading-of = { $local_size_words } von { $local_size_words2 } werden heruntergeladen
+    .w-downloading = { $memory_of } werden heruntergeladen
     .w-installing = Wird installiert
     .w-running = Läuft
     .w-running-at = Läuft unter { $endpoint }
@@ -432,12 +432,6 @@ d-ytalmtyb = Worte zum lokalen Fortschritt
     .w-failed = Fehlgeschlagen: { $message }
     .w-failed-2 = Fehlgeschlagen
     .w-not-set-up = Nicht eingerichtet
-
-d-6cw24ejb = Lokale Größen
-    .w-b = { $bytes } B
-    .w-kib = { $local_tenths } KiB
-    .w-mib = { $local_tenths } MiB
-    .w-gib = { $local_tenths } GiB
 
 d-i67tvpqg = Settings window
     .w-diagnostics = Diagnose
@@ -1056,12 +1050,6 @@ d-i6pzdoy4 = Laufwerkswörter
     .w-open-at = { $size }, { $where_ } - geöffnet unter { $path }
     .w-asked-about-before-it-opens = { $size }, { $where_ } - wird vor dem Öffnen gefragt
     .w-not-open = { $size }, { $where_ } - nicht geöffnet
-
-d-qxvnmgwu = Laufwerksgrößen
-    .w-b = { $n } B
-    .w-kb = { $value } KB
-    .w-mb = { $value } MB
-    .w-gb = { $value } GB
 
 d-uu3j7bjy = Firmwarewörter
     .w-to = { $from } auf { $to }
@@ -1857,7 +1845,7 @@ d-psdd5qyk = Speakers page
 
 d-v6duuqqr = Storage pane
     .w-this-device = Dieses Gerät
-    .w-of-used = { $size_words } von { $size_words2 } belegt
+    .w-used-2 = { $size_of } belegt
     .w-used = Belegt
     .w-free = Frei
     .w-total = Gesamt
@@ -1866,10 +1854,10 @@ d-v6duuqqr = Storage pane
     .w-where-workspace-files-are-kept = Wo die Dateien der Arbeitsbereiche liegen
     .w-what-this-device-holds-of-each = Was dieses Gerät von jedem Arbeitsbereich hält, den es einbindet: Dateien, die nur hier liegen, sind beim Löschen dieses Geräts verloren; die anderen liegen auf einem anderen Gerät oder werden erneut geladen.
     .w-this-device-holds-no-workspace-s = Dieses Gerät hält keine Dateien eines Arbeitsbereichs.
-    .w-only-here = { $size_words } nur hier
+    .w-only-here = { $size } nur hier
     .w-kept-here = Hier behalten
     .w-more-for = Mehr für { $workspace }
-    .w-free-2 = { $size_words } freigeben
+    .w-free-2 = { $size } freigeben
     .w-stop-keeping-here = Nicht mehr hier behalten
     .w-keep-here = Hier behalten
     .w-fetched-workspace-files = Geholte Arbeitsbereichsdateien
@@ -1880,18 +1868,18 @@ d-v6duuqqr = Storage pane
     .w-how-much-of-this-disk-fetched = Wie viel dieser Platte geholte Dateien belegen dürfen
     .w-prefetching-pauses-on-metered-networks-low = Das Vorausladen pausiert in getakteten Netzen, bei niedrigem Akkustand und auf einer vollen Platte. Offline behaltene Dateien und Dateien, die nur auf diesem Gerät liegen, zählen nicht gegen diesen Platz.
     .w-free-fetched-files = Geholte Dateien freigeben
-    .w-in-files-can-be-freed-they = { $size_words } in { $len } Dateien lassen sich freigeben; sie werden beim Öffnen erneut geladen
+    .w-in-files-can-be-freed-they = { $size } in { $len } Dateien lassen sich freigeben; sie werden beim Öffnen erneut geladen
     .w-your-other-devices = Deine anderen Geräte
     .w-none-of-your-other-devices-is = Noch ist keines deiner anderen Geräte hier.
     .w-kinds = Arten
     .w-no-scan-has-answered-yet = Noch hat kein Scan geantwortet.
-    .w-in-files = { $size_words } in { $files } Dateien
+    .w-in-files = { $size } in { $files } Dateien
     .w-cache = Zwischenspeicher
     .w-apps-cache = Zwischenspeicher der Apps
-    .w-can-be-freed-apps-download-it = { $size_words } lassen sich freigeben; Apps laden sie bei Bedarf erneut herunter
+    .w-can-be-freed-apps-download-it = { $size } lassen sich freigeben; Apps laden sie bei Bedarf erneut herunter
     .w-nothing-to-free = Nichts freizugeben
     .w-clear-the-cache = Den Cache leeren
-    .w-clearing-gives-back-from-apps = Das Leeren gibt { $size_words } von { $len } Apps zurück.
+    .w-clearing-gives-back-from-apps = Das Leeren gibt { $size } von { $len } Apps zurück.
     .w-largest-items = Größte Einträge
     .w-nothing-large-was-found = Es wurde nichts Großes gefunden.
     .w-storage-tools = Speicherwerkzeuge
@@ -2121,12 +2109,6 @@ d-6kew6xt7 = Anzeige
 d-sahm4dsa = Verbindungsname
     .w-every-connection = Jede Verbindung
 
-d-jmydf576 = Lesbare Bytes
-    .w-gb = { $value } GB
-    .w-mb = { $value } MB
-    .w-kb = { $value } kB
-    .w-b = { $bytes } B
-
 d-zrm56aft = Kontowörter
     .w-administrator = Administrator
     .w-standard = Standard
@@ -2292,7 +2274,7 @@ d-hhckohxm = Data usage pane
     .w-the-counts-are-this-device-s = Die Zählungen gehören diesem Gerät: Ein anderes Gerät zählt seinen eigenen Verkehr.
     .w-connections = Verbindungen
     .w-nothing-has-been-counted-yet = Noch wurde nichts gezählt
-    .w-received-sent = { $readable_bytes } empfangen, { $readable_bytes2 } gesendet
+    .w-received-sent = { $size } empfangen, { $size2 } gesendet
     .w-start-again = Neu beginnen
     .w-forget-its-history = Den Verlauf vergessen
 
@@ -2685,10 +2667,10 @@ d-kdxlunml = Meter
     .w-m = { $one_decimal } m
 
 d-hmc6d5uw = Was ein Gerät hält
-    .w-kept-here-also-on-another-device = Hier behalten, auch auf einem anderen Gerät: { $size_words }
-    .w-also-on-another-device = Auch auf einem anderen Gerät: { $size_words }
-    .w-on-no-other-device-in-files = Auf keinem anderen Gerät: { $size_words } in { $only_here_files } Dateien
-    .w-fetched-files-safe-to-free = Geladene Dateien, unbedenklich freizugeben: { $size_words }
+    .w-kept-here-also-on-another-device = Hier behalten, auch auf einem anderen Gerät: { $size }
+    .w-also-on-another-device = Auch auf einem anderen Gerät: { $size }
+    .w-on-no-other-device-in-files = Auf keinem anderen Gerät: { $size } in { $only_here_files } Dateien
+    .w-fetched-files-safe-to-free = Geladene Dateien, unbedenklich freizugeben: { $size }
     .w-kept-on-nothing-of-it-is = Liegt auf { $keepers } - nichts davon liegt hier.
     .w-kept-on = Liegt auf { $keepers } - { $join }
 
@@ -2703,12 +2685,6 @@ d-ybsxvql4 = Was andere Geräte halten
 d-kap65mlg = Wann ein Gerät zuletzt da war
     .w-never-heard-from = noch nie gehört
     .w-last-seen = zuletzt gesehen { $day }, { $clock }
-
-d-mfs3depl = Größenwörter
-    .w-b = { $n } B
-    .w-kb = { $value } KB
-    .w-mb = { $value } MB
-    .w-gb = { $value } GB
 
 d-hlpmp5i4 = Betreiberwörter
     .w-in-use = In Gebrauch
@@ -3030,12 +3006,6 @@ d-4dz3r5ir = Geschwindigkeitswörter
     .w-kb-s = { $tenths_of } kB/s
     .w-mb-s = { $tenths_of } MB/s
     .w-gb-s = { $tenths_of } GB/s
-
-d-brqrqv6t = Byte-Wörter
-    .w-b = { $bytes } B
-    .w-kb = { $tenths_of } kB
-    .w-mb = { $tenths_of } MB
-    .w-gb = { $tenths_of } GB
 
 d-zsgf3wtd = Personenname
     .w-you = Du

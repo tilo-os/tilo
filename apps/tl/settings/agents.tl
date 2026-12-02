@@ -627,7 +627,7 @@ view agent_models_pane() {
                 if let package = local.recommendation {
                     ui.ListRow(
                         package.name,
-                        secondary: "{local_size_words(package.download_bytes)} to download",
+                        secondary: "{std.memory(package.download_bytes)} to download",
                         icon: .download,
                     ) {
                         trailing: {
@@ -798,7 +798,7 @@ view agent_models_pane() {
             for variant in offer.variants {
                 ui.ListRow(
                     variant.variant,
-                    secondary: "{variant.format} · {local_size_words(variant.size_bytes)} · {local_fit_words(variant.fit)}",
+                    secondary: "{variant.format} · {std.memory(variant.size_bytes)} · {local_fit_words(variant.fit)}",
                     icon: .download,
                 ) {
                     trailing: {
@@ -920,7 +920,7 @@ fn local_fit_words(fit: Text) -> Text {
 fn local_phase_words(model: models.LocalModel) -> Text {
     let phase = model.phase
     if phase.state == "downloading" {
-        "Downloading {local_size_words(phase.downloaded_bytes)} of {local_size_words(phase.total_bytes)}"
+        "Downloading {std.memory_of(phase.downloaded_bytes, phase.total_bytes)}"
     } else if phase.state == "installing" {
         if phase.message != "" { phase.message } else { "Installing" }
     } else if phase.state == "ready" {
@@ -939,24 +939,6 @@ fn local_in_use(p: models.ModelProviders, model: models.LocalModel) -> Bool {
         and p.providers.any(
             x -> x.endpoint == model.phase.endpoint and p.default_provider == .some(x.id),
         )
-}
-
-/// Bytes in the words a person reads: `18.2 GiB`, `740 MiB`.
-fn local_size_words(bytes: Int) -> Text {
-    if bytes < 1024 {
-        "{bytes} B"
-    } else if bytes < 1048576 {
-        "{local_tenths(bytes, 1024)} KiB"
-    } else if bytes < 1073741824 {
-        "{local_tenths(bytes, 1048576)} MiB"
-    } else { "{local_tenths(bytes, 1073741824)} GiB" }
-}
-
-/// `bytes` divided by `unit`, to one place, without a trailing zero.
-fn local_tenths(bytes: Int, unit: Int) -> Text {
-    let whole = bytes / unit
-    let part = bytes % unit * 10 / unit
-    if part == 0 { "{whole}" } else { "{whole}.{part}" }
 }
 
 /// The model `provider` runs when agents choose it and no model is named: its own default, else

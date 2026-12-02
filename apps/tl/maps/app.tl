@@ -1824,25 +1824,6 @@ action open_poi(a: Atlas, poi: Text) (icon: .map_pin, label: "Open place of inte
 // Offline maps: keeping the imagery of an area on this device, so a trip with no network still
 // shows it. The tiles are the device's work (`engine.call` and `engine.start` on the app's own
 // engine), and what a device keeps is listed as its own resource.
-/// A number of bytes as a person reads it: `980 B`, `18.2 kB`, `3.4 MB`.
-fn size_text(bytes: Int) -> Text {
-    if bytes < 1000 {
-        "{bytes} B"
-    } else if bytes < 1000000 {
-        "{precise(bytes.to_float() / 1000.0)} kB"
-    } else if bytes < 1000000000 {
-        "{precise(bytes.to_float() / 1000000.0)} MB"
-    } else {
-        "{precise(bytes.to_float() / 1000000000.0)} GB"
-    }
-}
-
-/// A number to one decimal place, with `.0` left off.
-fn precise(value: Float) -> Text {
-    let tenths = (value * 10.0).round()
-    if tenths % 10 == 0 { "{tenths / 10}" } else { "{tenths / 10}.{tenths.abs() % 10}" }
-}
-
 /// How fast a way of travelling gets there, for an estimate with no service to ask: kilometres
 /// in an hour.
 fn mode_speed_kmh(mode: TravelMode) -> Float {
@@ -2939,7 +2920,7 @@ view offline_sheet(
         }
         if a.estimate_bytes > 0 {
             ui.Text(
-                "About {size_text(a.estimate_bytes)} to download",
+                "About {std.size(a.estimate_bytes)} to download",
                 role: .caption,
                 secondary: true,
             )
@@ -3010,7 +2991,7 @@ view area_row(a: Atlas, area: KeptArea) {
             ui.ProgressBar(done.to_float() / total.to_float())
         }
         if area.bytes > 0 {
-            ui.Text("{size_text(area.bytes)} on this device", role: .caption, secondary: true)
+            ui.Text("{std.size(area.bytes)} on this device", role: .caption, secondary: true)
         }
         if area.stopped {
             ui.Text(

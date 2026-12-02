@@ -402,7 +402,7 @@ view results_column(st: SpeedTest, run: Option<Run>, phase: Text) {
                 }
                 if let r = run {
                     if r.bytes > 0 {
-                        ui.Property("Data used", size_of(r.bytes))
+                        ui.Property("Data used", std.size(r.bytes))
                     }
                 }
             }
@@ -558,13 +558,4 @@ fn one(v: Float) -> Text {
 /// A whole number, as milliseconds and pings read.
 fn whole(v: Float) -> Text {
     v.round().to_text()
-}
-
-/// How many bytes read to a person: `12 MB`.
-fn size_of(n: Int) -> Text {
-    if n < 1000 {
-        "{n} B"
-    } else if n < 1000000 {
-        "{n / 1000} KB"
-    } else if n < 1000000000 { "{n / 1000000} MB" } else { "{n / 1000000000} GB" }
 }

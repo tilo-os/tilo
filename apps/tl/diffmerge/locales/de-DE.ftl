@@ -655,11 +655,6 @@ d-6d7v4sf5-s = S
 
 d-kpjayokp = Hinweis ausblenden
 
-d-g7qwzn3m = Größe
-    .w-mb = { $value } MB
-    .w-kb = { $value } KB
-    .w-b = { $bytes } B
-
 d-q532zjx6 = Artwort
     .w-added = Hinzugefügt
     .w-removed = Entfernt

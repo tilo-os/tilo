@@ -2866,15 +2866,6 @@ fn playing_time(ms: Int) -> Text {
     "{minutes / 60}:{within}:{clock}"
 }
 
-/// How many bytes read to a person: `4.2 MB`, `812 B`.
-fn size_of(n: Int) -> Text {
-    if n < 1000 {
-        "{n} B"
-    } else if n < 1000000 {
-        "{n / 1000} KB"
-    } else if n < 1000000000 { "{n / 1000000} MB" } else { "{n / 1000000000} GB" }
-}
-
 /// The entries `entries` the person may see, in the order the window sorts them: folders above
 /// files.
 fn shown(entries: List<Entry>, s: Session) -> List<Entry> {
@@ -3721,9 +3712,9 @@ view keeping(f: Files, s: Session, e: Entry) {
                         ui.Property(
                             "On this device",
                             if k.local {
-                                size_of(k.local_bytes)
+                                std.size(k.local_bytes)
                             } else if k.local_bytes > 0 {
-                                "Partly, {size_of(k.local_bytes)} of {size_of(k.bytes)}"
+                                "Partly, {std.size_of(k.local_bytes, k.bytes)}"
                             } else { "Not yet" },
                         )
                         ui.Property("Keeping", if k.pinned { "Kept offline" } else { "Automatic" })
@@ -3743,7 +3734,7 @@ view keeping(f: Files, s: Session, e: Entry) {
                             )
                         }
                         if k.reclaimable_bytes > 0 {
-                            ui.Property("Can be freed", size_of(k.reclaimable_bytes))
+                            ui.Property("Can be freed", std.size(k.reclaimable_bytes))
                         }
                     }
                     row(gap: .related, align: .center, wrap: true) {
@@ -3758,7 +3749,7 @@ view keeping(f: Files, s: Session, e: Entry) {
                         }
                         if k.reclaimable_bytes > 0 {
                             ui.Button(
-                                "Free {size_of(k.reclaimable_bytes)} here",
+                                "Free {std.size(k.reclaimable_bytes)} here",
                                 icon: .trash,
                                 role: .destructive,
                                 size: .small,
@@ -4052,9 +4043,7 @@ view transfer_row(f: Files, t: Transfer) {
             title: t.label,
             secondary: if t.failed != "" {
                 t.failed
-            } else if t.total > 0 {
-                "{size_of(t.done)} of {size_of(t.total)}"
-            } else { t.current },
+            } else if t.total > 0 { "{std.size_of(t.done, t.total)}" } else { t.current },
             mark: if t.failed != "" { .triangle_alert } else { .copy },
         )
         if t.failed == "" {
@@ -4151,7 +4140,7 @@ view entry_card(s: Session, e: Entry) {
             )
         }
         if not e.folder {
-            text(size_of(e.size), role: .caption, secondary: true)
+            text(std.size(e.size), role: .caption, secondary: true)
         }
     }
 }
@@ -4189,7 +4178,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                 ui.ListRow(
                     title: item.name,
                     icon: if item.folder { .folder } else { .file },
-                    secondary: if item.folder { "Folder" } else { size_of(item.size) },
+                    secondary: if item.folder { "Folder" } else { std.size(item.size) },
                     mark: .check,
                 ) {
                     on activate: if item.folder {
@@ -4200,7 +4189,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                 ui.ListRow(
                     title: item.name,
                     icon: if item.folder { .folder } else { .file },
-                    secondary: if item.folder { "Folder" } else { size_of(item.size) },
+                    secondary: if item.folder { "Folder" } else { std.size(item.size) },
                 ) {
                     on activate: if item.folder {
                         enter_cloud(f, item.key, item.name)
@@ -4237,7 +4226,7 @@ view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
         } else if is_text(e.name) { .file_text } else { .file },
         picture: if smaller { "" } else { picture_url(s, e) },
         meta: e.modified,
-        value: if e.folder { "" } else { size_of(e.size) },
+        value: if e.folder { "" } else { std.size(e.size) },
         dense: smaller,
     ) {
         // A preview of what it is, where the device made one from the entry as it stands: the row
@@ -4339,7 +4328,7 @@ view inspected(f: Files, s: Session, entries: List<Entry>) {
             ui.PropertyList {
                 ui.Property("Type", kind_of(e))
                 if not e.folder {
-                    ui.Property("Size", size_of(e.size))
+                    ui.Property("Size", std.size(e.size))
                 }
                 if let x = s.facts {
                     if x.width > 0 {

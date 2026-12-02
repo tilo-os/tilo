@@ -706,7 +706,7 @@ d-tqnx77nc = Abschnitt einer Fahrt
     .w-towards = { $line } towards { $headsign }
 
 d-3p2cxc7k = Zeile eines behaltenen Bereichs
-    .w-on-this-device = { $size_text } auf diesem Gerät
+    .w-on-this-device = { $size } auf diesem Gerät
     .w-of-tiles = { $done } von { $total } Kacheln
     .w-delete-downloaded-area = Heruntergeladenes Gebiet löschen
     .w-stop-downloading = Download stoppen
@@ -881,7 +881,7 @@ d-l4j52bmq-area = Bereich
 d-l4j52bmq-j = Auftrag
 
 d-oeeojlox = Karte
-    .w-about-to-download = Etwa { $size_text } zum Herunterladen
+    .w-about-to-download = Etwa { $size } zum Herunterladen
     .w-search-places = Search places
     .w-results = Results
     .w-nearby = Nearby
@@ -1007,11 +1007,5 @@ d-bmcrzcpz-most_zoom = Größte Stufe
 
 d-g2c2z6xq = Gespeicherte Größen lesen
     .doc = Liest, was jedes gespeicherte Gebiet auf diesem Gerät einnimmt, wie der Kachelmotor seine Bilder misst.
-
-d-45o6dckm = Größe als Text
-    .w-b = { $bytes } B
-    .w-kb = { $precise } kB
-    .w-mb = { $precise } MB
-    .w-gb = { $precise } GB
 
 
