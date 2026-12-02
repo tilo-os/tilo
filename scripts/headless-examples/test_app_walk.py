@@ -33,10 +33,10 @@ HOST_ACTIONS = frozenset({
 
 
 def steps():
-    """Every step file in `app-walks/`: the walks themselves, not the record
-    of where a capability went, which `compare` reads as data."""
+    """Every step file in `app-walks/`: the walks themselves, not the records
+    of where a capability or a step went, which `compare` reads as data."""
     for path in sorted((HERE / "app-walks").glob("*.json")):
-        if path == walk.MOVED:
+        if path in (walk.MOVED, walk.STEPS_MOVED):
             continue
         yield path, json.loads(path.read_text())
 
