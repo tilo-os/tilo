@@ -1461,6 +1461,12 @@ file = "apps/tl/shell/0137-three-strips-of-places.scenario.tl"
 title = "three strips of places"
 
 [[scenario]]
+name = "shell/a-window-whose-save-was-refused"
+app = "shell"
+file = "apps/tl/shell/0138-a-window-whose-save-was-refused.scenario.tl"
+title = "a window whose save was refused"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"
