@@ -36,6 +36,9 @@ pub enum RefusalReason {
     /// The write holds a change to the workspace's members that its writer did not sign as it
     /// wrote it: written by an older version of Tilo, or changed on the way.
     Unsigned,
+    /// A step through history takes back, or brings back again, another member's step, which
+    /// only they or someone who moderates the record may.
+    NotYourStep,
 }
 
 impl RefusalReason {
@@ -50,7 +53,8 @@ impl RefusalReason {
             | Self::NotCertified
             | Self::Forbidden
             | Self::Malformed
-            | Self::Unsigned => true,
+            | Self::Unsigned
+            | Self::NotYourStep => true,
             Self::MissingDependency | Self::Conflict | Self::Full | Self::Other => false,
         }
     }
@@ -69,6 +73,7 @@ impl RefusalReason {
             Self::Full => "the device is full",
             Self::Other => "refused",
             Self::Unsigned => "it holds member changes its writer did not sign",
+            Self::NotYourStep => "another member's step",
         }
     }
 }

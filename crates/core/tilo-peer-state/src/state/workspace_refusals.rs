@@ -68,9 +68,11 @@ impl ChangeRefused {
             changes,
             refusal: match refusal {
                 collab_types::ReceiptRefusal::NotGranted { .. }
-                | collab_types::ReceiptRefusal::CallerNotGranted { .. }
-                | collab_types::ReceiptRefusal::NotYourStep => {
+                | collab_types::ReceiptRefusal::CallerNotGranted { .. } => {
                     tilo_server_protocol::refusal::Refusal::NotGranted(refusal.to_string())
+                }
+                collab_types::ReceiptRefusal::NotYourStep => {
+                    tilo_server_protocol::refusal::Refusal::NotYourStep
                 }
                 other => tilo_server_protocol::refusal::Refusal::NotAllowed(other.to_string()),
             },
@@ -96,6 +98,7 @@ impl ChangeRefused {
             Refusal::Invalid(_) => RefusalReason::Malformed,
             Refusal::Conflict => RefusalReason::Conflict,
             Refusal::Other(_) | Refusal::Listed => RefusalReason::Other,
+            Refusal::NotYourStep => RefusalReason::NotYourStep,
         }
     }
 }

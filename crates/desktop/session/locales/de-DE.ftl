@@ -127,6 +127,7 @@ send-to-refused-title = Nicht an { $to } gesendet
 refused-write-app = Änderungen
 refused-write-title = { $device } nimmt deine Änderung nicht an
 refused-write-body = Deine Änderung bleibt auf den Geräten, die sie angenommen haben: { $reason }.
+refused-write-not-your-step = Du kannst hier nur deine eigenen Änderungen rückgängig machen.
 
 ## Eine Einstellung, die die Person geändert hat, wurde nicht dort abgelegt, wo die
 ## Programme dieses Rechners sie lesen: sie ist gespeichert, und sie handeln
@@ -158,6 +159,7 @@ refusal-reason-conflict = eine andere Änderung hält ihren Platz
 refusal-reason-full = dort ist kein Platz mehr
 refusal-reason-other = der Grund ist nicht bekannt
 refusal-reason-unsigned = sie ändert, wer zum Arbeitsbereich gehört, und stammt aus einer älteren Tilo-Version oder wurde unterwegs verändert
+refusal-reason-not-your-step = nur wer sie gemacht hat, darf sie rückgängig machen
 
 # Was eine Person am geteilten Schreibtisch eines Arbeitsbereichs geändert hat,
 # ist dort nicht angekommen: die Änderung bleibt auf diesem Gerät.

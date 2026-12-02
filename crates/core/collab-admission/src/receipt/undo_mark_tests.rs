@@ -104,10 +104,6 @@ tilo_test_env::scenario! {
             Err(ReceiptRefusal::NotYourStep),
             "an Editor may not take back Ada's step"
         );
-        assert_eq!(
-            ReceiptRefusal::NotYourStep.to_string(),
-            "You can only undo your own changes here."
-        );
         let mos = undo_by(&doc, &Acting::person("mo"), "notes.md");
         assert_eq!(
             decided(&mos, Some(&doc), "mo"),

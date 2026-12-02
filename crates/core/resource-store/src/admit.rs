@@ -53,16 +53,18 @@ pub enum TakenBack {
 /// the declared schema ([`crate::Schema::verbs`]). A refusal says which check failed, in the
 /// words the holder logs it with.
 pub trait Admit {
-    fn admit(&self, proposal: &Proposal<'_>) -> Result<(), String>;
+    fn admit(&self, proposal: &Proposal<'_>) -> Result<(), Refusal>;
 }
 
 /// A check that only answers yes or no: its refusal names no reason of its own.
 impl<F: Fn(&Proposal<'_>) -> bool> Admit for F {
-    fn admit(&self, proposal: &Proposal<'_>) -> Result<(), String> {
+    fn admit(&self, proposal: &Proposal<'_>) -> Result<(), Refusal> {
         if self(proposal) {
             Ok(())
         } else {
-            Err("its author may not make it".to_owned())
+            Err(Refusal::NotPermitted(
+                "its author may not make it".to_owned(),
+            ))
         }
     }
 }
@@ -95,6 +97,9 @@ pub enum Refusal {
     Underived(String),
     /// Its author may not make it, and the check that said so.
     NotPermitted(String),
+    /// It takes back, or brings back again, another member's step, and its author may not
+    /// moderate the record: a class its author reads in their own language.
+    NotYourStep,
     /// It writes records of other kinds than the op that carried it claims.
     Misclaimed(String),
     /// The call it names by digest is not kept by its document, or is not the one it keeps.
@@ -111,6 +116,7 @@ impl std::fmt::Display for Refusal {
             | Self::NotPermitted(why)
             | Self::Misclaimed(why) => f.write_str(why),
             Self::Uncalled(why) => write!(f, "{why}"),
+            Self::NotYourStep => f.write_str("the step it moves is another member's"),
         }
     }
 }

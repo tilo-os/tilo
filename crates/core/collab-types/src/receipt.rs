@@ -132,9 +132,6 @@ pub enum Receipt {
     Hold,
 }
 
-/// What a person who takes back someone else's step is told ([`may_take_back`]).
-pub const NOT_YOUR_STEP: &str = "You can only undo your own changes here.";
-
 /// Whether `by` may take back, or bring back again, a step `of` made: their own step, one taken for
 /// them or by an agent of theirs, or one taken by an agent for the person they act for. Anyone
 /// else's step is acting on
@@ -212,7 +209,7 @@ pub enum ReceiptRefusal {
     NotGranted { node: String, kind: ActionKind },
     /// A step through history takes back, or brings back again, a step someone else made, and
     /// its author may not moderate the record ([`may_take_back`]).
-    #[error("{}", NOT_YOUR_STEP)]
+    #[error("the step it moves is another member's")]
     NotYourStep,
     /// The claim names a unit its action may not write.
     #[error("{action} may not write the unit {unit}")]

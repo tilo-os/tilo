@@ -446,6 +446,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "RefusalReason::Malformed" = "#4 unit"
 "RefusalReason::MissingDependency" = "#5 unit"
 "RefusalReason::NotCertified" = "#2 unit"
+"RefusalReason::NotYourStep" = "#10 unit"
 "RefusalReason::Other" = "#8 unit"
 "RefusalReason::Revoked" = "#0 unit"
 "RefusalReason::Unsigned" = "#9 unit"

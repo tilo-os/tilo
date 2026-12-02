@@ -1728,6 +1728,7 @@ pub(crate) fn refused_words(refusal: &tilo_resource_store::Refusal) -> String {
     let key = match refusal {
         Refusal::Undeclared(_) => "store-refused-undeclared",
         Refusal::NotPermitted(_) => "store-refused-not-permitted",
+        Refusal::NotYourStep => "store-refused-not-your-step",
         Refusal::Uncalled(_) => "store-refused-uncalled",
         Refusal::Unplaced | Refusal::OnRefused => REFUSED_UNPLACED,
         Refusal::Underived(_) | Refusal::Misclaimed(_) => {
@@ -5788,22 +5789,30 @@ struct WriteAdmission {
 }
 
 impl tilo_resource_store::Admit for WriteAdmission {
-    fn admit(&self, proposal: &tilo_resource_store::Proposal<'_>) -> Result<(), String> {
+    fn admit(
+        &self,
+        proposal: &tilo_resource_store::Proposal<'_>,
+    ) -> Result<(), tilo_resource_store::Refusal> {
+        use tilo_resource_store::Refusal;
         let Some(stamp) = proposal.stamp else {
-            return self.permitted.clone();
+            return self.permitted.clone().map_err(Refusal::NotPermitted);
         };
         if stamp.verb == collab_types::Stamp::ORIGIN_VERB {
-            return self.origin.as_ref().map_or_else(
-                || Err("no writer of the origin's write was read".to_owned()),
-                |leave| leave.admits(proposal),
-            );
+            return self
+                .origin
+                .as_ref()
+                .map_or_else(
+                    || Err("no writer of the origin's write was read".to_owned()),
+                    |leave| leave.admits(proposal),
+                )
+                .map_err(Refusal::NotPermitted);
         }
-        self.permitted.clone()?;
+        self.permitted.clone().map_err(Refusal::NotPermitted)?;
         if !platform_write_belongs(Some(stamp), self.author_person) {
-            return Err(format!(
+            return Err(Refusal::NotPermitted(format!(
                 "its `{}` names no person its author's device is, and carries no call of theirs",
                 stamp.verb
-            ));
+            )));
         }
         for (record, touch) in &proposal.touched.resources {
             if let Some(kind) = touch.kind.as_deref() {
@@ -5821,8 +5830,11 @@ struct OriginAdmission<'a> {
 }
 
 impl tilo_resource_store::Admit for OriginAdmission<'_> {
-    fn admit(&self, proposal: &tilo_resource_store::Proposal<'_>) -> Result<(), String> {
-        admits_origin(self.origin, proposal)
+    fn admit(
+        &self,
+        proposal: &tilo_resource_store::Proposal<'_>,
+    ) -> Result<(), tilo_resource_store::Refusal> {
+        admits_origin(self.origin, proposal).map_err(tilo_resource_store::Refusal::NotPermitted)
     }
 }
 

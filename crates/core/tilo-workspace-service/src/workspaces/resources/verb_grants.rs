@@ -156,7 +156,7 @@ impl VerbGrants {
         stamp: &collab_types::Stamp,
         taken_back: &tilo_resource_store::TakenBack,
         (kind, record): (&str, &str),
-    ) -> Result<(), String> {
+    ) -> Result<(), tilo_resource_store::Refusal> {
         let refused = |verb: &str| match &self.access {
             _ if *author != self.author => "another device's change is not this write's".to_owned(),
             Err(why) => format!(
@@ -167,10 +167,12 @@ impl VerbGrants {
             ),
         };
         if !self.may(author, &stamp.verb, (kind, record)) {
-            return Err(refused(&stamp.verb));
+            return Err(tilo_resource_store::Refusal::NotPermitted(refused(
+                &stamp.verb,
+            )));
         }
         if !self.may_take_back(author, stamp, taken_back, (kind, record)) {
-            return Err(collab_types::receipt::NOT_YOUR_STEP.to_owned());
+            return Err(tilo_resource_store::Refusal::NotYourStep);
         }
         Ok(())
     }
@@ -395,13 +397,26 @@ mod tests {
                 &TakenBack::Step(Some(owners.clone())),
                 at
             ),
-            Err(collab_types::receipt::NOT_YOUR_STEP.to_owned()),
+            Err(tilo_resource_store::Refusal::NotYourStep),
             "an Editor may not take back the owner's step"
         );
         assert_eq!(
             editor.judge(&DEVICE, &undo_by(EDITOR), &TakenBack::Step(None), at),
-            Err(collab_types::receipt::NOT_YOUR_STEP.to_owned()),
+            Err(tilo_resource_store::Refusal::NotYourStep),
             "nor a step that names nobody"
+        );
+        assert_eq!(
+            super::super::refused_words(&tilo_resource_store::Refusal::NotYourStep),
+            "You can only undo your own changes here.",
+            "the Editor reads why in their words"
+        );
+        assert_eq!(
+            crate::i18n::message(
+                Some("de-DE"),
+                "store-refused-not-your-step",
+                &tilo_history::FluentArgs::new()
+            ),
+            "Du kannst hier nur deine eigenen Änderungen rückgängig machen."
         );
         let own = tilo_actions::Acting::person(EDITOR);
         assert_eq!(
@@ -465,7 +480,7 @@ mod tests {
         for (grants, stamp, why) in rows {
             assert_eq!(
                 grants.judge(&DEVICE, &stamp, &TakenBack::Nothing, (KIND, "a-task")),
-                Err(why.to_owned())
+                Err(tilo_resource_store::Refusal::NotPermitted(why.to_owned()))
             );
         }
         assert_eq!(

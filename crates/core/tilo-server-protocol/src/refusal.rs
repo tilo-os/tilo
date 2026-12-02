@@ -65,6 +65,10 @@ pub enum Refusal {
     /// copy go once it verifies ([`crate::ended`]). [`Self::WorkspaceDeleted`] says the same
     /// with nothing to check, and a device keeps its copy on it.
     Deleted(Box<crate::ended::WorkspaceDeletion>),
+    /// A step through history takes back, or brings back again, a step someone else made, and its
+    /// author may not moderate the record: a member takes back only their own steps there. The
+    /// person reads it in their own language, from the class alone.
+    NotYourStep,
 }
 
 /// A person's own workspace keeps as much as the host keeps for them, so the
@@ -111,6 +115,7 @@ impl Refusal {
             Self::Conflict => "conflict",
             Self::Other(_) => "refused",
             Self::Listed => "listed",
+            Self::NotYourStep => "not_your_step",
         }
     }
 
@@ -119,7 +124,7 @@ impl Refusal {
     pub fn plain(&self) -> Cow<'static, str> {
         match self {
             Self::Full => PLAIN_FULL.into(),
-            Self::NotGranted(_) => PLAIN_NOT_GRANTED.into(),
+            Self::NotGranted(_) | Self::NotYourStep => PLAIN_NOT_GRANTED.into(),
             Self::NotAllowed(_) => PLAIN_NOT_ALLOWED.into(),
             Self::NotAMember(_) | Self::Revoked(_) | Self::NotAdmitted => PLAIN_NOT_A_MEMBER.into(),
             Self::DeviceRevoked => PLAIN_DEVICE_REVOKED.into(),
@@ -160,6 +165,7 @@ impl std::fmt::Display for Refusal {
             Self::Other(detail) => f.write_str(detail),
             Self::Listed => f.write_str("the device is on the member list now: dial again"),
             Self::DeviceRevoked => f.write_str("the device's key was revoked by its person's root"),
+            Self::NotYourStep => f.write_str("the step it moves is another member's"),
         }
     }
 }

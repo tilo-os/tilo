@@ -338,6 +338,8 @@ tilo-backups-plans-verified = A run was checked
 # what happened, and what they can do about it.
 store-refused-undeclared = This version of the app can't save this change. Update or reinstall the app, then try again.
 store-refused-not-permitted = You don't have permission to make this change here. Ask a workspace owner for access.
+# Taking back, or bringing back, a change another member made, which only they or a moderator may.
+store-refused-not-your-step = You can only undo your own changes here.
 store-refused-uncalled = This change names an action its record doesn't hold, so it wasn't kept. Try again.
 store-refused-unplaced = This change didn't fit the record it was for, so it wasn't kept. Try again.
 

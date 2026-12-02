@@ -121,6 +121,7 @@ send-to-refused-title = Not sent to { $to }
 refused-write-app = Changes
 refused-write-title = { $device } will not take your change
 refused-write-body = Your change stays on the devices that took it: { $reason }.
+refused-write-not-your-step = You can only undo your own changes here.
 
 ## A setting the person changed was not left where this computer's own programs
 ## read it: it is kept, and they may still act on what was set before.
@@ -151,6 +152,7 @@ refusal-reason-conflict = another change holds its place
 refusal-reason-full = there is no room left there
 refusal-reason-other = the reason is not known
 refusal-reason-unsigned = it changes who is in the workspace, and an older version of Tilo made it or it was changed on the way
+refusal-reason-not-your-step = only the member who made it may undo it
 
 # What a person changed on a workspace's shared shell did not arrive there: the
 # change stays on this device.

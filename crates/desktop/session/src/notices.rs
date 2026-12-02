@@ -645,20 +645,26 @@ pub(crate) fn reason_in_words(reason: neighbour_wire::RefusalReason) -> String {
         RefusalReason::Full => "refusal-reason-full",
         RefusalReason::Other => "refusal-reason-other",
         RefusalReason::Unsigned => "refusal-reason-unsigned",
+        RefusalReason::NotYourStep => "refusal-reason-not-your-step",
     })
 }
 
 /// The notice that a device stopped taking one of this device's writes, and why: waiting changes
-/// nothing, so the change stays on the devices that took it.
+/// nothing, so the change stays on the devices that took it. Undoing a step another member made
+/// is refused for a reason the person can act on, so it says only that.
 pub(crate) fn refused_write_notice(device: &str, reason: neighbour_wire::RefusalReason) -> Notice {
+    let body = match reason {
+        neighbour_wire::RefusalReason::NotYourStep => t("refused-write-not-your-step"),
+        reason => t_args(
+            "refused-write-body",
+            &[("reason", reason_in_words(reason).into())],
+        ),
+    };
     Notice::new(
         t("refused-write-app"),
         2,
         t_args("refused-write-title", &[("device", device.into())]),
-        t_args(
-            "refused-write-body",
-            &[("reason", reason_in_words(reason).into())],
-        ),
+        body,
     )
 }
 
@@ -1304,6 +1310,23 @@ mod tests {
                 .expect("the action is offered");
             assert_eq!(*tapped.lock().unwrap(), [(id, RESTART_ACTION.to_owned())]);
         }
+    }
+
+    /// Undoing a step another member made is refused with the one thing the person can act on,
+    /// in their language, whatever device refused it.
+    #[test]
+    fn an_undo_of_another_members_step_says_only_your_own_changes_undo() {
+        let body =
+            || refused_write_notice("Studio", neighbour_wire::RefusalReason::NotYourStep).body;
+        let english = body();
+        tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
+        let german = body();
+        tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+        assert_eq!(english, "You can only undo your own changes here.");
+        assert_eq!(
+            german,
+            "Du kannst hier nur deine eigenen Änderungen rückgängig machen."
+        );
     }
 
     /// The notice that a workspace did not take the window layout names the workspace by
