@@ -133,3 +133,9 @@ the VM lock, waits until it is off, starts it and waits for its device to answer
 may change the VM behind tilo-vm) with phase timings (sync, build, assemble, transfer, import, apply, session-ready,
 download) and flags phases slower than the goals: warm build < 60s, swap
 plus restart < 10s, cached boot < 30s.
+
+**A debugger or `strace` cannot attach.** The image forbids it
+(`kernel.yama.ptrace_scope = 3`, `os/usr/lib/sysctl.d/60-tilo-hardening.conf`).
+In a disposable dev VM, copy `os/dev/guest-ptrace-override.sh` into the guest,
+run it with `sudo` and reboot; it lowers the setting for that VM only. Use the
+session's own profiling (`docs/performance-flags.md`) where it is enough.

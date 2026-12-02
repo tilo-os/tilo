@@ -46,6 +46,15 @@ while read -r key expected; do
   fi
 done < <(awk '$1 !~ /^#/ && NF == 3 && $2 == "=" { sub(/^-/, "", $1); print $1, $3 }' "$sysctl_file")
 
+# No process of the person's attaches to another of theirs. The session trusts the screen reader
+# it started by its process alone, so a same-user process that could attach to it could ask for
+# every key and press as the person; at 1 or more only an ancestor (or root) could.
+if grep -Eqx 'kernel\.yama\.ptrace_scope = 3' "$sysctl_file"; then
+  ok "kernel.yama.ptrace_scope stays 3"
+else
+  bad "kernel.yama.ptrace_scope must stay 3: a same-user process could drive the screen reader"
+fi
+
 for required in \
   CONFIG_MODULE_SIG_FORCE=y \
   CONFIG_MODULE_FORCE_LOAD=n \
