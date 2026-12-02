@@ -469,7 +469,21 @@ if [[ -z $runtime_version ]]; then
 fi
 runtime_id=tilo-runtime/$runtime_version
 
-# The tilolang apps among `--apps`: each is built into its signed package against the runtime
+# The version of the tilolang runtime bundle this session bakes, before any package is built:
+# a function of this tree's standard library and the Tilo runtime above
+# (tools/apps/tilolang_packages.sh). Every package below names it, rather than whatever default
+# the `tilolang` binary carries: that binary is a piece main may have built at another commit,
+# and a package that named its runtime would not run on this session's.
+tilolang_bin=$thin/tilolang-process
+tilolang_version=
+if [[ -f $tilolang_bin ]]; then
+    # shellcheck source=/dev/null
+    . "$repo_root/tools/apps/tilolang_packages.sh"
+    tilolang_version=$(tilolang_runtime_version "$repo_root" "$runtime_id") \
+        || die "cannot read the tilolang runtime version"
+fi
+
+# The tilolang apps among `--apps`: each is built into its signed package against the runtimes
 # above, as an app walk builds `apps/tl/<name>` (`tilolang build --locked`), and installed with
 # the packages handed in with `--install-tapp` below.
 for name in "${tl_apps[@]}"; do
@@ -479,8 +493,10 @@ for name in "${tl_apps[@]}"; do
     out=$state/work/tl-apps/${name//\//-}
     rm -rf "$out"
     mkdir -p "$out"
-    "$bin/tilolang" build --locked "$dir" --search "$repo_root/apps/tl" \
-        --out "$out" --tilo-runtime "$runtime_id" --identity "$identity" \
+    build_args=(--out "$out" --tilo-runtime "$runtime_id" --identity "$identity")
+    [[ -z $tilolang_version ]] \
+        || build_args+=(--tilolang-runtime "tilolang/$tilolang_version")
+    "$bin/tilolang" build --locked "$dir" --search "$repo_root/apps/tl" "${build_args[@]}" \
         || die "could not build $dir"
     # The build writes the app's package beside those of the packages it uses (Notes'
     # Discussion, Settings' Files): every one is installed, so the app is there to open, and a
@@ -499,16 +515,11 @@ done
 
 # The tilolang runtime bundle: the binary every tilolang app's entrypoint
 # executes (crates/lang/tilolang-process/tilo-runtime.toml), built against the runtime above
-# and signed with the same key. Its version is the one the bundle provides,
-# and `tilolang run` reads it from .tilolang-version. It holds the binaries
-# alone (--binaries-only): the launcher runs it on the app's runtime, whose
-# loader and libraries it links, so a loader set of its own is never read.
-tilolang_bin=$thin/tilolang-process
+# and signed with the same key. Its version is the one read above, and `tilolang run` reads it
+# from .tilolang-version. It holds the binaries alone (--binaries-only): the launcher runs it on
+# the app's runtime, whose loader and libraries it links, so a loader set of its own is never
+# read.
 if [[ -f $tilolang_bin ]]; then
-    # shellcheck source=/dev/null
-    . "$repo_root/tools/apps/tilolang_packages.sh"
-    tilolang_version=$(tilolang_runtime_version "$repo_root" "tilo-runtime/$runtime_version") \
-        || die "cannot read the tilolang runtime version"
     tilolang_key=$( { printf '%s\n' binaries-only "$tilolang_version" "$runtime_version" "$pubkey"; sha256sum "$tilolang_bin"; } | sha256sum | cut -c1-64)
     if [[ ! -f $runtimes/.tilolang-key || $(<"$runtimes/.tilolang-key") != "$tilolang_key" \
           || ! -f $runtimes/$tilolang_version/bundle.toml ]]; then
@@ -686,9 +697,12 @@ mkdir -p "$stamps" "$TILO_APPS_DATA_DIR"
 # the image's own. The person's store keeps what they install themselves.
 in_system_store() { env -u TILO_APPS_SYSTEM_DIR TILO_APPS_DATA_DIR="$system_store" "$@"; }
 # The session is not running yet, so no device daemon is either: like an
-# image build, every change below names the store it writes (`--offline-store`).
-installed=$(in_system_store "$bin/app" list 2>/dev/null || true)
-user_installed=$(env -u TILO_APPS_SYSTEM_DIR "$bin/app" list 2>/dev/null || true)
+# image build, every read and change below names the store it reads or writes
+# (`--offline-store`). A read that names none asks the desktop's action API
+# for the catalogues, which waits for a desktop that is not up.
+installed=$(in_system_store "$bin/app" --offline-store "$system_store" list 2>/dev/null || true)
+user_installed=$(env -u TILO_APPS_SYSTEM_DIR "$bin/app" \
+    --offline-store "$TILO_APPS_DATA_DIR" list 2>/dev/null || true)
 # The selected apps' catalog entries, read before the loop: a failing filter
 # in a process substitution would install nothing and say nothing.
 catalog=$(jq -r '.catalog[] | select(.name | IN($ARGS.positional[]))
@@ -797,17 +811,31 @@ fi
 
 # A package pins the modules of the apps it uses and leaves them out: each installs after them.
 if ((${#install_tapps[@]})); then
-    install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" "${install_tapps[@]}") \
+    install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" --ids "${install_tapps[@]}") \
         || die "cannot read the manifests of the packages to install"
-    mapfile -t install_tapps <<<"$install_order"
 fi
-for tapp in "${install_tapps[@]}"; do
+while IFS=$'\t' read -r pkg_id pkg_runtime pkg_entry tapp; do
+    [[ -n $tapp ]] || continue
     [[ -f $tapp ]] || die "no package $tapp"
     name=$(basename "$tapp")
+    # A package runs only on the runtimes it names: this session's Tilo runtime build, and, for
+    # a tilolang app, the language runtime it bakes. One built for another session's (an earlier
+    # build of this state's, kept across a session that changed the runtimes) is installed
+    # again, and a build that names another runtime than this session's is from a reused build.
+    declares_session=
+    if [[ $pkg_runtime == "$runtime_id" ]] \
+        && { [[ -z $pkg_entry ]] \
+             || [[ $pkg_entry == "$runtime_id" || $pkg_entry == "tilolang/$tilolang_version" ]]; }; then
+        declares_session=1
+    fi
     # A package this state already installed, unchanged since, is not installed again: a walk
-    # prepares its session and then starts it, and the same packages are handed to both.
-    handed_key="$name-$(wc -c < "$tapp")-$(stat -c %Y "$tapp" 2>/dev/null || stat -f %m "$tapp")"
-    if [[ -f $stamps/handed-$name && $(<"$stamps/handed-$name") == "$handed_key" ]]; then
+    # prepares its session and then starts it, and the same packages are handed to both. The
+    # stamp is the package's own bytes: the build writes a fresh file for an unchanged app, so
+    # its size and time say nothing about whether the store already holds it.
+    handed_key=$(sha256sum "$tapp" | cut -d' ' -f1)
+    if [[ -n $declares_session && -n $pkg_id && -f $stamps/handed-$name \
+          && $(<"$stamps/handed-$name") == "$handed_key" ]] \
+        && grep -q "^$pkg_id " <<<"$user_installed"; then
         continue
     fi
     say "installing $name"
@@ -817,7 +845,7 @@ for tapp in "${install_tapps[@]}"; do
     "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" install "$tapp" --allow-self-signed --force \
         --ignore-missing-runtime >/dev/null
     printf '%s\n' "$handed_key" > "$stamps/handed-$name"
-done
+done <<<"$install_order"
 
 ((prepare_only)) && { say "prepared $state"; exit 0; }
 
