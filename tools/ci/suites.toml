@@ -1047,6 +1047,7 @@ readers = [
   "crates/lang/tilolang-tilo/tests/chat_emoji.rs",
   "crates/lang/tilolang-tilo/tests/chat_liveshare.rs",
   "crates/lang/tilolang-tilo/tests/chat_members.rs",
+  "crates/lang/tilolang-tilo/tests/chat_owed.rs",
   "crates/lang/tilolang-tilo/tests/chat_small.rs",
   "crates/lang/tilolang-tilo/tests/chat_persona_shot.rs",
   "crates/lang/tilolang-tilo/tests/containers.rs",
