@@ -51,15 +51,19 @@ repo_name() {
 }
 
 # The paths `check`'s build reads of the tree, a line each: what a kept build is taken for only
-# when this tree's copies are its commit's. A compiler's kind is decided by its own crates (the
-# tilolang compiler and its std, not the toolkit it happens to be built beside); a program's by
-# every crate it links. A check whose inputs this does not know takes no kept build.
+# when this tree's copies are its commit's. A compiler is judged by its own crates, the language
+# and its std (`crates/lang`), not the toolkit it is built beside: a program by the packages its
+# cargo build's graph holds, resolved from the workspace's manifests, which is narrower than
+# every crate in `crates` when the only census was that. A check with no cargo build of its own
+# names its files by hand. A check whose cargo build this can't resolve takes no kept build: its
+# inputs are not known, so a kept build might be of other sources.
 #
 # A compiler's tests, benches and examples are no part of it: `cargo build --bin` compiles none of
 # them, and a package's lib does not read them. A tree whose crates/lang differs only there is the
 # kept run's compiler, and comparing them rebuilt it for a test-only edit: commits that add a test
 # under `crates/lang/` beside an app's change each cost a full compile of the binary.
 check_inputs() {
+    local rc=0
     case $1 in
         session-cli | session-tilolang | app-open-tilolang)
             printf '%s\n' crates/lang Cargo.toml Cargo.lock .cargo vendor \
@@ -72,19 +76,116 @@ check_inputs() {
             printf '%s\n' crates/ui/ui-core/assets/fonts tools/font-catalog.py ;;
         env-runtime-*)
             printf '%s\n' os tools/ci/publish ;;
-        session-* | tilolang-runtime | tilo-sh-programs)
-            printf '%s\n' crates Cargo.toml Cargo.lock .cargo vendor ;;
-        *) return 1 ;;
+        *)
+            cargo_inputs "$1" || rc=$?
+            case $rc in
+                0) return 0 ;;
+                1) : ;;
+                *) return 1 ;;
+            esac
+            case $1 in
+                session-* | tilolang-runtime | tilo-sh-programs)
+                    printf '%s\n' crates Cargo.toml Cargo.lock .cargo vendor ;;
+                *) return 1 ;;
+            esac ;;
     esac
 }
 
-# Whether this tree's copies of `check`'s inputs are `commit`'s. With `index`, what the commit
-# stages, as the .tl hook reads it (TILO_KEPT_INDEX names the index where the caller's differs
-# from git's default); else the working tree, and a file it has not added is a difference too.
+# The local packages `check`'s declared `cargo` build links, from `cargo tree`: the graph the
+# build's own packages resolve to (their features, and the dev dependencies of a test, an example
+# or `--all-targets`), with the root files every compile is keyed by. The workspace's own
+# `cargo metadata` is not this: it unifies features across every member, which a build of a few
+# packages never does, and would take the whole toolchain for a piece of it. Nothing where the
+# check declares no cargo build or names no package: its files are not these.
+cargo_inputs() {
+    local check=$1
+    python3 - "$tree" "$check" <<'PY'
+import os, re, subprocess, sys, tomllib
+
+tree, check = sys.argv[1], sys.argv[2]
+root = os.path.abspath(tree)
+
+
+def none():
+    raise SystemExit(1)
+
+
+try:
+    manifest = tomllib.load(open(os.path.join(root, "t.toml"), "rb"))
+except Exception:
+    none()
+defs = {c.get("name"): c for c in manifest.get("check", []) if isinstance(c, dict)}
+cargo = (defs.get(check) or {}).get("cargo")
+if not cargo:
+    none()
+argv = cargo.split()
+sub = argv[0] if argv else ""
+packages, features, extra = [], [], []
+tests = sub in ("test", "nextest", "bench")
+i = 1
+while i < len(argv):
+    a = argv[i]
+    take = lambda: argv[i + 1] if i + 1 < len(argv) else ""
+    if a in ("-p", "--package"):
+        packages.append(take())
+        i += 2
+    elif a.startswith("--package="):
+        packages.append(a.split("=", 1)[1])
+        i += 1
+    elif a in ("-F", "--features"):
+        features.extend(take().replace(",", " ").split())
+        i += 2
+    elif a.startswith("--features="):
+        features.extend(a.split("=", 1)[1].replace(",", " ").split())
+        i += 1
+    elif a in ("--all-features", "--no-default-features"):
+        extra.append(a)
+        i += 1
+    elif a in ("--tests", "--examples", "--all-targets", "--benches"):
+        tests = True
+        i += 1
+    else:
+        i += 1
+if not packages:
+    # A cargo build this can't resolve to packages: its inputs are unknown, and no kept build is
+    # taken (exit 2, where 1 is a check with no cargo build of its own).
+    raise SystemExit(2)
+edges = "normal,build,dev" if tests else "normal,build"
+command = ["cargo", "tree", "--frozen", "--prefix", "none", "--format", "{p}", "-e", edges]
+for p in packages:
+    command += ["-p", p]
+if features:
+    command += ["--features", ",".join(features)]
+command += extra
+try:
+    listed = subprocess.check_output(command, cwd=root, stderr=subprocess.DEVNULL, text=True)
+except Exception:
+    raise SystemExit(2)
+# A package of this checkout prints its path; a registry crate prints none, and is no input here.
+path = re.compile(r"\((?:path\+file://)?(/[^)]*)\)")
+paths = set()
+for line in listed.splitlines():
+    m = path.search(line)
+    if not m:
+        continue
+    rel = os.path.relpath(m.group(1), root)
+    if rel.startswith(".."):
+        continue
+    paths.add("Cargo.toml" if rel == "." else rel)
+paths.update(["Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".cargo", "vendor"])
+for p in sorted(paths):
+    print(p)
+PY
+}
+
+# Whether this tree's copies of `check`'s inputs (the paths after the index) are `commit`'s. With
+# `index`, what the commit stages, as the .tl hook reads it (TILO_KEPT_INDEX names the index where
+# the caller's differs from git's default); else the working tree, and a file it has not added is
+# a difference too. The paths are worked out once by `kept`, not per commit it weighs.
 inputs_match() {
-    local commit=$1 check=$2 index=$3 paths=() ios=()
-    mapfile -t paths < <(check_inputs "$check") || return 1
-    ((${#paths[@]})) || return 1
+    local commit=$1 index=$2 ios=()
+    shift 2
+    local -a paths=("$@")
     paths+=(':!*.md')
     if [[ -n $index ]]; then
         [[ -n ${TILO_KEPT_INDEX:-} ]] && ios=(env GIT_INDEX_FILE="$TILO_KEPT_INDEX")
@@ -148,14 +249,17 @@ head() {
 # newest commit of main it passed at whose inputs are this tree's: older heads are passed over
 # until one is, since a tree branched from an older head is that head's compiler.
 kept() {
-    local check=$1 index=$2 commit run
+    local check=$1 index=$2 commit run paths=()
     ((WAIT != 0)) || return 1
     # The commit must be here for `t test --rev` to name it. A copy of the tree with no git (a t
     # job's) has no history to read, and takes nothing: it cannot say the inputs are the commit's.
     git -C "$tree" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+    # What this tree's copies of its inputs are, worked out once for every commit weighed.
+    mapfile -t paths < <(check_inputs "$check")
+    ((${#paths[@]})) || return 1
     while IFS= read -r commit; do
         git -C "$tree" cat-file -e "$commit^{commit}" 2>/dev/null || continue
-        inputs_match "$commit" "$check" "$index" || continue
+        inputs_match "$commit" "$index" "${paths[@]}" || continue
         run=$(cd "$repo_root" && t test --rev "$commit" "$check" --detach --json 2>/dev/null \
             | python3 -c 'import json, sys
 try: print(json.load(sys.stdin).get("run", ""))

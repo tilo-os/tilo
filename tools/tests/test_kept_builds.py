@@ -18,7 +18,7 @@ case $1 in
         if [ -n "${T_FAKE_COVERAGE:-}" ]; then
             cat "$T_FAKE_COVERAGE"
         else
-            printf '{"repo":"tilo","warm":[],"commits":[{"sha":"%s","checks":{"session-tilolang":true}}]}\n' "$T_FAKE_SHA"
+            printf '{"repo":"tilo","warm":[],"commits":[{"sha":"%s","checks":{"session-tilolang":true,"prog":true}}]}\n' "$T_FAKE_SHA"
         fi
         ;;
     test)
@@ -169,3 +169,46 @@ class KeptBuildsTests(unittest.TestCase):
         self.assertEqual(self.run_helper("head", "never").returncode, 1)
         self.assertEqual(self.run_helper("kept", "never").returncode, 1)
         self.assertEqual(self.run_helper("fetch", "never", self.directory.name + "/none").returncode, 1)
+
+    def test_a_cargo_checks_inputs_are_the_packages_its_build_links(self):
+        # A workspace where `prog` builds `a`, which links `b`; `c` is no part of it.
+        tree = Path(self.directory.name) / "cargo-tree"
+        for name in ("a", "b", "c"):
+            (tree / name / "src").mkdir(parents=True)
+            (tree / name / "src/lib.rs").write_text("pub fn f() {}\n")
+            (tree / name / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
+            )
+        (tree / "a/Cargo.toml").write_text(
+            '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n'
+            '\n[dependencies]\nb = { path = "../b" }\n'
+        )
+        (tree / "Cargo.toml").write_text('[workspace]\nmembers = ["a", "b", "c"]\nresolver = "2"\n')
+        (tree / "t.toml").write_text('[[check]]\nname = "prog"\ncargo = "build -p a"\nrun = "true"\n')
+        git = lambda *args: subprocess.run(
+            ["git", "-C", str(tree), "-c", "user.name=test", "-c", "user.email=test@example.com", *args],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        git("init", "-q")
+        # A checkout carries its lockfile, which the graph is read from (`--frozen`): one missing
+        # is another tree's state, and no kept build is taken for it.
+        (tree / "Cargo.lock").write_text(
+            'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\ndependencies = [\n "b",\n]\n'
+            '\n[[package]]\nname = "b"\nversion = "0.1.0"\n\n[[package]]\nname = "c"\nversion = "0.1.0"\n'
+        )
+        git("add", "-A")
+        git("commit", "-q", "-m", "the kept head")
+        kept = git("rev-parse", "HEAD")
+        env = dict(
+            self.environment,
+            TILO_KEPT_TREE=str(tree),
+            XDG_CACHE_HOME=str(tree / "cache"),
+            T_FAKE_SHA=kept,
+        )
+        # A change to a package the build does not link leaves its inputs the kept commit's.
+        (tree / "c/src/lib.rs").write_text("pub fn f() { changed() }\n")
+        self.assertEqual(self.run_helper("kept", "prog", env=env).returncode, 0)
+        self.assertEqual(self.run_helper("kept", "prog", env=env).stdout.strip(), f"{kept} rkept")
+        # A change to a package it links is its inputs' own, and it builds.
+        (tree / "b/src/lib.rs").write_text("pub fn f() { changed() }\n")
+        self.assertEqual(self.run_helper("kept", "prog", env=env).returncode, 1)
