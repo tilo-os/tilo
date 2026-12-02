@@ -72,6 +72,27 @@ if merge_head=$(git rev-parse -q --verify MERGE_HEAD); then
 fi
 note() { printf '  %s\n' "$*" >&2; }
 
+# Main's kept tilolang compiler: the `session-cli` check's `tilolang`, at the newest commit of
+# main that passed it (dist/dev/kept-builds.sh, which the development session and the local
+# tilo.sh stack take their programs through), when the tilolang crates this commit stages are
+# that commit's. A commit after a rebase finds a stamp from another tree and used to build the
+# compiler for minutes there before it could format a `.tl` file. Prints the binary's path, or
+# nothing: another tree's tilolang crates are another compiler, and the tree builds its own.
+kept_tilolang() {
+  local out sha dir
+  [ -x "$root/dist/dev/kept-builds.sh" ] || return 1
+  command -v t >/dev/null 2>&1 || return 1
+  out=$(TILO_KEPT_WAIT=60 "$root/dist/dev/kept-builds.sh" kept session-cli 2>/dev/null) || return 1
+  sha=${out%% *}
+  [ -n "$sha" ] && [ "$sha" != "$out" ] || return 1
+  git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
+  git -C "$root" diff --cached --quiet "$sha" -- 'crates/lang/tilolang*' || return 1
+  dir=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/kept-builds/session-cli
+  TILO_KEPT_WAIT=60 "$root/dist/dev/kept-builds.sh" fetch session-cli "$dir" >/dev/null 2>&1 || return 1
+  [ -x "$dir/target/session-pieces/cli/tilolang" ] || return 1
+  printf '%s\n' "$dir/target/session-pieces/cli/tilolang"
+}
+
 # Every crate on disk must be a workspace member (`check-workspace-complete.sh`),
 # and the policy scripts judge each staged file by its own text read from the index.
 # They are all read-only against the index, so run them in parallel and print their
@@ -617,6 +638,8 @@ except ValueError:
       if [ -n "$tl_stamp" ] && [ -x "$tl_target/debug/tilolang" ] && [ -f "$tl_stamp_file" ] \
          && [ "$(cat "$tl_stamp_file" 2>/dev/null)" = "$tl_stamp" ]; then
         tl_fmt="$tl_target/debug/tilolang"
+      elif tl_kept=$(kept_tilolang); then
+        tl_fmt=$tl_kept
       else
         if [ -n "$tl_target" ]; then
           rm -f "$tl_target/debug/tilolang" "$tl_stamp_file"
