@@ -83,14 +83,17 @@ impl Platform for Device {
     }
 }
 
+/// What the store was asked, in the order it was asked.
+type Asked = Rc<RefCell<Vec<String>>>;
+/// Whether the store answers only as it gets to reads.
+type Stalled = Rc<std::cell::Cell<bool>>;
+/// Ada's window of the calendar: its instance, the far end it is sent to, what its store was
+/// asked, and whether that store answers reads.
+type Window = (Instance, End, Asked, Stalled);
+
 /// Ada's window of the calendar, over a store that says what it was asked, and the far end the
 /// window is sent to.
-fn window() -> (
-    Instance,
-    End,
-    Rc<RefCell<Vec<String>>>,
-    Rc<std::cell::Cell<bool>>,
-) {
+fn window() -> Window {
     let (app_end, far) = pair();
     let asked = Rc::new(RefCell::new(Vec::new()));
     let stalled = Rc::new(std::cell::Cell::new(false));
@@ -128,9 +131,9 @@ fn sent(far: &mut End) -> Vec<ToUi> {
 }
 
 /// The event a press of New event makes, as the host runs it.
-fn make_an_event(instance: &mut Instance) -> (ResourceRef, tilolang_runtime::Meta) {
+fn make_an_event(instance: &Instance) -> (ResourceRef, tilolang_runtime::Meta) {
     let host = instance.host().expect("the window opened");
-    let meta = host.package(APP).expect("the calendar").meta.clone();
+    let meta = host.package(APP).expect("the calendar").meta;
     let root = host.root_of(APP).expect("the calendar's root");
     let made = match host
         .runtime()
@@ -154,7 +157,7 @@ fn make_an_event(instance: &mut Instance) -> (ResourceRef, tilolang_runtime::Met
 #[test]
 fn deleting_the_event_closes_its_page_in_one_update() {
     let (mut instance, mut far, _asked, _stalled) = window();
-    let (made, meta) = make_an_event(&mut instance);
+    let (made, meta) = make_an_event(&instance);
     instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &made.id_string()));
     instance.show_ran();
     instance.sync();
@@ -209,7 +212,7 @@ fn opened_page(far: &mut End) -> patch::Node {
 #[test]
 fn a_member_removed_from_its_collection_closes_its_page() {
     let (mut instance, mut far, _asked, _stalled) = window();
-    let (made, meta) = make_an_event(&mut instance);
+    let (made, meta) = make_an_event(&instance);
     instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &made.id_string()));
     instance.show_ran();
     instance.sync();
