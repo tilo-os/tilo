@@ -880,6 +880,7 @@ else
   host_udev_dir=/run/udev
 fi
 run_args+=(-v "$host_udev_dir:/run/udev:ro")
+run_args+=(-e RUST_LOG=bootc_lib=info,bootc=info)
 bootc_argv=(bootc)
 if [ -n "$BOOTC_HELPER" ]; then
   run_args+=(-v "$BOOTC_HELPER:/run/tilo-installer-bootc:ro"
