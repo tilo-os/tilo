@@ -5631,3 +5631,64 @@ fn the_workspaces_record_is_changed_through_its_own_provider_and_its_tree_decide
     );
     assert!(!holds(&EMOJI, "vera"), "and the record holds none of it");
 }
+
+const PROGRAMS_RUN_TEST: &str =
+    "device::services::tests::the_run_a_persons_programs_are_handed_admits_them";
+
+/// The run the daemon hands a person's programs admits the very caller it hands them, the
+/// device's keys and the run's execution alike, so each call of theirs acts as the person.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_run_a_persons_programs_are_handed_admits_them() {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let Some(root) = isolated_root(PROGRAMS_RUN_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (run, caller) = daemon
+        .person_programs_api(&workspace)
+        .expect("the person's programs have a run in their workspace");
+    let cert = daemon.workspaces.device_cert();
+    assert_eq!(
+        caller.acting().person_id(),
+        Some(hex::encode(cert.user_public_key).as_str()),
+        "the programs act as the person: {caller:?}"
+    );
+    assert_eq!(
+        caller.device_public_key(),
+        Some(&cert.device_public_key),
+        "the programs' calls carry this device's key: {caller:?}"
+    );
+    let issue = || tilo_actions::remote::InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: tilo_device_identity::login::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_device_identity::login::RESOURCE,
+                tilo_device_identity::login::ISSUE,
+            ),
+        },
+        argument: InvokeArgument::Json(serde_json::Map::from_iter([(
+            "server".to_owned(),
+            true.into(),
+        )])),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let call = |request| {
+        run.invoke(&caller, request)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the daemon answers the call")
+    };
+    call(issue()).expect("the run admits the caller it handed the programs");
+}

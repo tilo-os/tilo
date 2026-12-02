@@ -2276,9 +2276,9 @@ impl Daemon {
             None => caller,
         };
         let caller = caller.in_workspace(workspace);
-        let provider = self
-            .person()?
-            .provider_at(workspace, caller.clone(), (None, false))?;
+        let provider =
+            self.person()?
+                .provider_at(workspace, Some(caller.clone()), (None, false))?;
         let tasks = self.task_hosts(provider.clone(), caller.clone(), &self.actor);
         Ok(tilo_api::session::Reached {
             provider: Arc::new(provider),
@@ -2482,9 +2482,9 @@ impl Daemon {
         workspace: &str,
         caller: Caller,
     ) -> io::Result<(tilo_api::session::Provider, Caller)> {
-        let provider = self
-            .person()?
-            .provider_at(workspace, caller.clone(), (None, false))?;
+        let provider =
+            self.person()?
+                .provider_at(workspace, Some(caller.clone()), (None, false))?;
         let api = self.api()?;
         let named = workspace.to_owned();
         let joined = block_on_owned(async move { api.joined(&named, Arc::new(provider)).await })
@@ -5703,7 +5703,7 @@ impl PersonDispatch {
 
     /// The dispatch the person's calls in `workspace` reach.
     pub(super) fn provider(&self, workspace: &str) -> io::Result<RuntimeActionProvider> {
-        self.provider_at(workspace, self.caller(workspace), (None, false))
+        self.provider_at(workspace, Some(self.caller(workspace)), (None, false))
     }
 
     /// The dispatch the calls of `agent` in `workspace` reach: an agent the person admitted on
@@ -5744,16 +5744,31 @@ impl PersonDispatch {
         workspace: &str,
         pressed: Option<runtime_collab::wire::shell::ShellPress>,
     ) -> io::Result<RuntimeActionProvider> {
-        self.provider_at(workspace, self.caller(workspace), (pressed, true))
+        self.provider_at(workspace, Some(self.caller(workspace)), (pressed, true))
     }
 
-    /// The dispatch the calls of `caller` in `workspace` reach: every action of one answered
-    /// locally, and no other caller let in. `own_shell` where it serves the person's own shell
-    /// alone ([`AdmittedRuntimeSession::own_shell`]).
+    /// The dispatch a program of the person's runs through in `workspace`, and the caller its
+    /// calls go as: the run's own admission, in that run's execution. The program's host is
+    /// handed exactly that run, so the run admits the caller it handed out, its keys and
+    /// execution alike, and no other.
+    pub(super) fn programs_provider(
+        &self,
+        workspace: &str,
+    ) -> io::Result<(RuntimeActionProvider, Caller)> {
+        let provider = self.provider_at(workspace, None, (None, false))?;
+        let caller = provider
+            .admission_caller()
+            .ok_or_else(|| io::Error::other("the person's run was not admitted"))?;
+        Ok((provider, caller))
+    }
+
+    /// The dispatch the calls of `caller` in `workspace` reach (none: the run's own admission):
+    /// every action of one answered locally, and no other caller let in. `own_shell` where it
+    /// serves the person's own shell alone ([`AdmittedRuntimeSession::own_shell`]).
     fn provider_at(
         &self,
         workspace: &str,
-        caller: Caller,
+        caller: Option<Caller>,
         (pressed, own_shell): (Option<runtime_collab::wire::shell::ShellPress>, bool),
     ) -> io::Result<RuntimeActionProvider> {
         // A call that arrives as this computer's login enters the workspace waits for the copy
@@ -5783,12 +5798,13 @@ impl PersonDispatch {
             .certified_local_action_provider(
                 admission.caller(),
                 admission.presentation(),
-                caller.is_own_connection(),
+                caller.as_ref().is_some_and(Caller::is_own_connection),
             )
             .map_err(io::Error::other)?;
         admission
             .check(self.workspaces.copies())
             .map_err(io::Error::other)?;
+        let projection = caller.unwrap_or_else(|| admission.caller().clone());
         Ok(RuntimeActionProvider {
             broker: self.broker.clone(),
             workspace: workspace.to_owned(),
@@ -5799,7 +5815,7 @@ impl PersonDispatch {
                 provider,
                 admission,
                 agent: None,
-                projection: Some(caller),
+                projection: Some(projection),
                 pressed,
                 own_shell,
             })),
@@ -5995,12 +6011,10 @@ impl Daemon {
         &self,
         workspace: &str,
     ) -> Result<(Arc<dyn ActionProvider + Send + Sync>, Caller), String> {
-        let provider = self
-            .provider_for(workspace)
+        let (provider, caller) = self
+            .person()
+            .and_then(|person| person.programs_provider(workspace))
             .map_err(|error| error.to_string())?;
-        let caller = provider
-            .admission_caller()
-            .ok_or_else(|| "the person's run was not admitted".to_owned())?;
         Ok((Arc::new(provider), caller))
     }
 
