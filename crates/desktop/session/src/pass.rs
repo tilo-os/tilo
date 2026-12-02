@@ -118,6 +118,9 @@ impl Session {
                 .collect(),
         );
         steps.step("records moved");
+        // What the workspace's store answered that a pass went on without, which the services
+        // read again: what they publish says what a read of the record does.
+        services.store_answered(&self.shared.store_answers.take_for_services());
         services.poll();
         steps.step("services poll");
         // What the sound service heard of the microphone and of who captures, handed to privacy

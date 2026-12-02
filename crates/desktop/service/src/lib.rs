@@ -242,6 +242,11 @@ pub trait Service {
     /// next poll, and nothing else. A service that reads no workspace ignores it.
     fn records_moved(&mut self, _records: &std::collections::BTreeSet<String>) {}
 
+    /// The store of the workspace it keeps resources in answered a command of the app `app` that
+    /// a pass had gone on without: what it read as not answered yet it reads again at its next
+    /// poll. A service that reads no workspace ignores it.
+    fn store_answered(&mut self, _app: &str) {}
+
     /// The resources whose readings moved since the last call, by id: what
     /// a reader following a few of them reads again, and only those. `None`
     /// when it cannot say which, so any of its readings may have moved.
@@ -630,6 +635,16 @@ impl Services {
         }
         for service in &mut self.started {
             service.records_moved(records);
+        }
+    }
+
+    /// Tell every service the workspace's store answered commands of the apps `apps` that a pass
+    /// had gone on without ([`Service::store_answered`]).
+    pub fn store_answered(&mut self, apps: &[String]) {
+        for service in &mut self.started {
+            for app in apps {
+                service.store_answered(app);
+            }
         }
     }
 

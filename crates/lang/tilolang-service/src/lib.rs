@@ -1726,6 +1726,17 @@ impl Service for ResourceService {
         }
     }
 
+    /// What its views and publication read as not answered yet is read again: the store holds the
+    /// answer now. A store answering wakes the session without any record moving, so this is the
+    /// only word the service gets of it.
+    fn store_answered(&mut self, app: &str) {
+        if !self.in_workspace || self.only.as_deref() != Some(app) {
+            return;
+        }
+        self.host.runtime().store_answered();
+        self.publications.store_answered();
+    }
+
     fn moved(&mut self) -> Option<Vec<String>> {
         self.watched();
         let moved = std::mem::take(&mut self.moved);

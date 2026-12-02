@@ -1841,6 +1841,9 @@ pub struct Publications {
     /// stands, and each is read again, as if a change were written in it, on the first update
     /// the store tells of a change: one it answers again by.
     unanswered: BTreeSet<String>,
+    /// The store answered a read it had not answered yet ([`Self::store_answered`]): the next
+    /// update reads again what it had not answered.
+    answered: bool,
 }
 
 /// What a window reaches of a document, by the resource holding it: the resources under it the
@@ -1932,7 +1935,16 @@ impl Publications {
             shown: None,
             listed: Vec::new(),
             unanswered: BTreeSet::new(),
+            answered: false,
         }
+    }
+
+    /// The store answered a read it had not answered yet: the documents it had not answered are
+    /// read again on the next [`Self::update`], as when it tells of a change. A store that answers
+    /// without anything moving would otherwise leave them unpublished until something else did,
+    /// while a read of the same record already says what the answer holds.
+    pub fn store_answered(&mut self) {
+        self.answered = true;
     }
 
     /// Publish what a window reaches, not the whole workspace: a window's surface holds the
@@ -2589,7 +2601,7 @@ impl Publications {
         // those of a type one declares now are published.
         let reloaded = std::mem::replace(&mut self.packages, host.package_ids()) != self.packages;
         // A store that tells of a change answers again: what it had not answered is read now.
-        let answering = !moved.is_empty();
+        let answering = std::mem::take(&mut self.answered) || !moved.is_empty();
         let all = std::mem::take(&mut self.fresh) || reworded || reloaded || moved.everything;
         let mut touched = Vec::new();
         let mut relabels = Some(Vec::new());

@@ -301,28 +301,40 @@ pub(crate) fn held_stores(
 /// The apps whose store answered a command a pass had given up waiting for, since the session
 /// last took them: what the views that waited for it run again on.
 #[derive(Clone, Default)]
-pub(crate) struct StoreAnswers(
-    std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
-);
+pub(crate) struct StoreAnswers(std::sync::Arc<std::sync::Mutex<Answered>>);
+
+/// The apps whose store answered, for each that reads them: the shell's views, and the session's
+/// own services, which publish what they read of the same store.
+#[derive(Default)]
+struct Answered {
+    shell: std::collections::BTreeSet<String>,
+    services: std::collections::BTreeSet<String>,
+}
 
 impl StoreAnswers {
     /// Say `app`'s store answered a command a pass waited on: its views run again.
     fn answered(&self, app: &str) {
+        let mut answered = self.lock();
+        answered.shell.insert(app.to_owned());
+        answered.services.insert(app.to_owned());
+    }
+
+    /// The apps whose store answered since the shell last asked.
+    pub(crate) fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().shell).into_iter().collect()
+    }
+
+    /// The apps whose store answered since the session's services were last told.
+    pub(crate) fn take_for_services(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().services)
+            .into_iter()
+            .collect()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Answered> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(app.to_owned());
-    }
-
-    /// The apps whose store answered since this was last asked.
-    pub(crate) fn take(&self) -> Vec<String> {
-        let taken = std::mem::take(
-            &mut *self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
-        taken.into_iter().collect()
     }
 }
 

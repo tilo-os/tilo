@@ -635,3 +635,101 @@ fn an_idle_service_asks_the_workspace_nothing_until_a_record_moves() {
     let _ = service.poll();
     assert!(counting.1.get() > settled, "a moved record is read again");
 }
+
+/// [`Store`] over a device that, while it holds, has not answered: every command is answered as on
+/// its way, and nothing is asked of the workspace.
+struct Holding(Store, std::cell::Cell<bool>);
+
+impl tilo_service::WorkspaceStore for Holding {
+    fn command(&self, app: &str, command: &[u8]) -> Result<Vec<u8>, String> {
+        if self.1.get() {
+            return Ok(Slow::on_its_way());
+        }
+        self.0.command(app, command)
+    }
+
+    fn access(&self) -> Option<tilo_action_policy::MemberAccess> {
+        self.0.access()
+    }
+}
+
+/// The lines the talk's service publishes as resources of its root.
+fn published_lines(service: &ResourceService) -> usize {
+    service
+        .resources()
+        .iter()
+        .flat_map(|resource| resource.children.iter())
+        .filter(|child| child.kind == "tl.test.talk.Line")
+        .count()
+}
+
+/// A line another device wrote, which the store had not answered the service's read of when it
+/// was told the record moved, is published once the store answers: the store answering is the
+/// service's word to read again what it had not answered, with no record moving for it. A read
+/// of the record says what the answer holds, and what the service publishes says it too.
+#[test]
+fn what_the_store_had_not_answered_is_published_once_it_answers() {
+    let holding = std::rc::Rc::new(Holding(Store::ada_alone(), std::cell::Cell::new(false)));
+    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = holding.clone();
+    let source = talk("ada");
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[(source.as_str(), TALK_IDS)]);
+    let mut service = ResourceService::of_app("test.talk", ada.host, "ada");
+    service
+        .keep_in_workspace(&store)
+        .expect("the workspace takes the app's resources");
+    let _ = service.poll();
+    assert_eq!(published_lines(&service), 0, "the talk holds no line yet");
+
+    // Ada's other device writes a line, and this one is told the talk's record moved while its
+    // store has not answered.
+    let (other, _) = Replica::new("ada", Workspace::new(), &[(source.as_str(), TALK_IDS)]);
+    let mut writer = ResourceService::of_app("test.talk", other.host, "ada");
+    writer
+        .keep_in_workspace(&store)
+        .expect("the other device opens the workspace");
+    let write = writer
+        .host()
+        .package("test.talk")
+        .and_then(|package| {
+            package
+                .meta
+                .actions
+                .iter()
+                .find(|action| action.name == "write")
+                .map(|action| action.id.clone())
+        })
+        .expect("the app's write");
+    let talk = writer.host().root_of("test.talk").expect("the talk");
+    writer
+        .host()
+        .runtime()
+        .invoke_action(
+            &tilolang_runtime::Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+            (
+                write.as_str(),
+                vec![
+                    tilolang_runtime::Value::resource(&talk),
+                    tilolang_runtime::Value::Text("Morning".to_owned()),
+                ],
+            ),
+        )
+        .expect("the other device writes a line");
+    holding.1.set(true);
+    service.records_moved(&std::collections::BTreeSet::from([String::new()]));
+    let _ = service.poll();
+    assert_eq!(
+        published_lines(&service),
+        0,
+        "nothing is published of a read on its way"
+    );
+
+    // The store answers.
+    holding.1.set(false);
+    service.store_answered("test.talk");
+    let _ = service.poll();
+    assert_eq!(
+        published_lines(&service),
+        1,
+        "the line the store answered with is published"
+    );
+}
