@@ -2995,17 +2995,17 @@ impl crate::Session {
             _ => front.as_str(),
         };
         shell.own_calls(&self.shared.daemon, keeps);
-        // The name the person at this device goes by, as their own card and presence say it: the
-        // member reading the shell's views name them from carries it, so a person nobody else
-        // has named yet is named on their own bar the moment they name themselves.
-        let own = self.shared.sync.as_ref().map(|sync| sync.own());
-        let self_name = match own {
-            Some(own) => crate::people::own_face(Some(&own), &self.shared.person).0,
-            None => crate::platform::person::given_name(
-                ::collaboration::local_identity::load().map(|identity| identity.display_name),
-            )
-            .unwrap_or_default(),
-        };
+        // The name the person at this device goes by, as their own presence carries it: the name
+        // their card sets, which the member reading the shell's views name them from carries, so
+        // a person nobody else has named yet is named on their own bar the moment they name
+        // themselves. A session with no presence here has no name of its own yet: the window says
+        // "You", never the Unix account the identity was provisioned under.
+        let self_name = self
+            .shared
+            .sync
+            .as_ref()
+            .map(|sync| sync.own().label.trim().to_owned())
+            .unwrap_or_default();
         {
             let mut services = self.shared.services.borrow_mut();
             shell.publish_members(self.shared.view.as_ref(), &services, &front, &self_name);

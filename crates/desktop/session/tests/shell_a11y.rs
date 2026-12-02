@@ -157,6 +157,20 @@ fn holding(tree: &TreeUpdate, words: &str) -> Option<(NodeId, Node)> {
 #[test]
 fn the_shell_is_a_screen_whose_bar_and_windows_a_screen_reader_reads() {
     let _settled = tilo_ui_base::motion::testing::settled();
+    // This computer's identity is named for the account it was provisioned under, as a
+    // person who has not named themselves yet has: the bar must say the name the session
+    // knows them by, never the account's.
+    let _account = tilo_test_env::lock();
+    ::collaboration::local_identity::install_source(Some(std::sync::Arc::new(
+        ::collaboration::local_identity::FixedIdentity(
+            ::collaboration::local_identity::LocalIdentity {
+                group_public_key: [7; 32],
+                display_name: "job".to_owned(),
+                avatar_color: [40, 80, 120],
+                device_public_key: None,
+            },
+        ),
+    )));
     let (notebook, titles) = notes(&crate::common::TITLES[..1]);
     let mut session = crate::common::headless_on(
         &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
@@ -256,6 +270,7 @@ fn the_shell_is_a_screen_whose_bar_and_windows_a_screen_reader_reads() {
         !node.is_hidden(),
         "the window the shell draws is a node a screen reader reaches"
     );
+    ::collaboration::local_identity::install_source(None);
 }
 
 /// A control the export names is one a screen reader presses: activating the bar's bell through
