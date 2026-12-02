@@ -17,6 +17,7 @@ mod agent_queries;
 mod api_tester;
 mod apps;
 mod calendar_export;
+mod calendar_page_draws;
 mod chat_system;
 mod chip_design;
 mod common;

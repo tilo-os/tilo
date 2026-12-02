@@ -3884,6 +3884,33 @@ impl Instance {
                     host.runtime().set_unavailable_actions(unpublished);
                 }
             }
+            // A page of what the store no longer holds closes, as the person's own Back does:
+            // the record it shows was removed, or it left the collection it stood in. The change
+            // is what woke this frame; no frame a change did not wake reads the store for it. The
+            // history the window shows is the system's page about a resource, its removal
+            // included, and stays.
+            let page_is_gone = self.window_history.is_none()
+                && self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| self.store.known_gone(&detail.target));
+            if page_is_gone {
+                if self.root.is_some() {
+                    self.close_detail();
+                } else {
+                    self.show_gone(Level::Detail);
+                    self.detail = None;
+                    self.facts = None;
+                }
+            }
+            let root_gone = self
+                .root
+                .as_ref()
+                .is_some_and(|root| self.store.known_gone(&root.target));
+            if root_gone {
+                self.show_gone(Level::Root);
+                self.root = None;
+            }
             self.send_bound(Level::Root);
             self.send_bound(Level::Detail);
         } else if let Some(publication) = self

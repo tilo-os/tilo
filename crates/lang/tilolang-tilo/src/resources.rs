@@ -306,6 +306,11 @@ struct Inner {
     absent: RefCell<HashSet<(String, String)>>,
     /// Written and not yet sent: `None` for a resource removed.
     local: RefCell<HashMap<String, Option<Held>>>,
+    /// The ids this store knows are gone: removed by a write here, or by a change that named
+    /// them and the store no longer held them. Kept across a whole-store move, whose forgetting
+    /// spans what was read rather than what the store answered is not there, so a page of one
+    /// closes on the frame the change wakes.
+    gone: RefCell<std::collections::BTreeSet<String>>,
     /// Committed and not yet sent.
     unsent: RefCell<Vec<Command>>,
     txn: RefCell<Option<TxnState>>,
@@ -734,6 +739,7 @@ impl ResourceStore {
                 cache: RefCell::default(),
                 absent: RefCell::default(),
                 local: RefCell::default(),
+                gone: RefCell::default(),
                 unsent: RefCell::default(),
                 txn: RefCell::default(),
                 next_txn: StdCell::new(1),
@@ -1736,6 +1742,12 @@ impl ResourceStore {
             .borrow_mut()
             .retain(|_, (_, pages)| pages.kind != kind);
         let now = self.held(kind, id).ok().flatten();
+        // What the store no longer holds of this id was removed, as a collection's member is:
+        // the store knows it, and the change-driven frame closes the page of it with no read of
+        // its own.
+        if now.is_none() {
+            self.inner.gone.borrow_mut().insert(id.to_owned());
+        }
         let holders: BTreeSet<String> = [&was, &now]
             .into_iter()
             .filter_map(|held| held.as_ref()?.parent.clone())
@@ -2315,6 +2327,21 @@ impl ResourceStore {
             .then_some(ty)
     }
 
+    /// Whether this store knows the resource `at` is gone: this window removed it, or the store
+    /// answered it holds none. A page of what is no longer there closes. A store that has not
+    /// answered says nothing here, so a read still on its way never closes a page.
+    #[must_use]
+    pub fn known_gone(&self, at: &ResourceRef) -> bool {
+        let id = at.id_string();
+        if self.inner.gone.borrow().contains(&id) {
+            return true;
+        }
+        match self.inner.local.borrow().get(&id) {
+            Some(written) => written.is_none(),
+            None => matches!(self.inner.cache.borrow().get(&id), Some(None)),
+        }
+    }
+
     /// What the field `at`'s type names its resources by holds: its first text, plain or rich.
     #[must_use]
     pub fn title_value(&self, at: &ResourceRef) -> Option<FieldValue> {
@@ -2741,7 +2768,13 @@ impl ResourceStore {
                 }
                 // What was sent is what the store holds now, so it is read from here.
                 let mut cache = self.inner.cache.borrow_mut();
+                let mut gone = self.inner.gone.borrow_mut();
                 for (id, held) in local {
+                    if held.is_none() {
+                        gone.insert(id.clone());
+                    } else {
+                        gone.remove(&id);
+                    }
                     cache.insert(id, held);
                 }
                 Ok(())
@@ -2850,6 +2883,7 @@ impl ResourceStore {
         };
         match &held {
             Some(_) => {
+                self.inner.gone.borrow_mut().remove(id);
                 self.inner
                     .cache
                     .borrow_mut()
