@@ -322,63 +322,20 @@ build_thin() {
 # head is usually 20-40 commits past the newest head a warm run finished. Building the tree's own
 # state there compiles everything above the crates main changed since (t.tilo.so, 2026-12-02: a
 # fresh `cargo headless` took about an hour, nearly all of it the session's programs). Instead,
-# the pieces come from the newest commit of main each check passed at, as t's board knows it: the
-# same build with nothing to compile. A check with no passed head in the last `COVERAGE` commits,
-# and a checkout without t, builds this tree's own as before.
-COVERAGE=200
-coverage_json=$target/nested-session.main-coverage.json
-coverage_ready=
+# the pieces come from the newest commit of main each check passed at (dist/dev/kept-builds.sh,
+# which the local tilo.sh stack's checks take too): the same build with nothing to compile. A
+# check with no passed head in its window, and a checkout without t, builds this tree's own.
+#
 # The pieces taken from main's kept builds, as `<check> <commit>`: the session's start says them.
 # Written from the pieces' subshells, so it is a file, not a variable.
 warmed_file=$target/nested-session.warm-sources
-# `t main --coverage`, read once for this build. Called before the pieces start, so they share it.
-warm_heads() {
-    [[ -n $from_t ]] || return 1
-    if [[ -z $coverage_ready ]]; then
-        coverage_ready=1
-        local repo
-        repo=$(basename "$(git remote get-url origin 2>/dev/null)" .git 2>/dev/null) || true
-        [[ -n ${repo:-} ]] || repo=tilo
-        t main --repo "$repo" --coverage=$COVERAGE --json > "$coverage_json" 2>/dev/null || return 1
-    fi
-    [[ -s $coverage_json ]]
-}
-# The newest commit of main `check` has a passing verdict at, from that coverage; nothing where
-# the last `COVERAGE` commits have none for it.
-warm_head() {
-    warm_heads || return 1
-    python3 - "$coverage_json" "$1" <<'PY'
-import json, sys
-try:
-    commits = json.load(open(sys.argv[1])).get("commits", [])
-except Exception:
-    raise SystemExit(1)
-for commit in commits:
-    if commit.get("checks", {}).get(sys.argv[2]) is True:
-        print(commit["sha"])
-        raise SystemExit(0)
-raise SystemExit(1)
-PY
-}
-# A run of `check` at `head` whose answer is t's kept one: `t test --rev` asks at that commit and
-# the cache answers, so the run it starts names the artifacts `t outputs --run` reads.
-kept_run() {
-    local head=$1 check=$2 run
-    git cat-file -e "$head^{commit}" 2>/dev/null || git fetch --quiet origin "$head" 2>/dev/null || return 1
-    run=$(t test --rev "$head" "$check" --detach --json 2>/dev/null \
-        | python3 -c 'import json, sys
-try: print(json.load(sys.stdin).get("run", ""))
-except Exception: print("")' 2>/dev/null) || return 1
-    [[ -n $run ]] || return 1
-    printf '%s\n' "$run"
-}
 # `check`'s outputs as main's kept build of it: the newest head it passed at, that run's artifacts.
 # A fetch that does not come in a couple of minutes is a head whose kept answer went (or a check
 # that is really building): this tree's own build is asked instead.
 from_kept() {
     local check=$1 dir=$2 head run
-    head=$(warm_head "$check") || return 1
-    run=$(kept_run "$head" "$check") || return 1
+    read -r head run < <("$repo_root/dist/dev/kept-builds.sh" kept "$check") || return 1
+    [[ -n ${head:-} && -n ${run:-} ]] || return 1
     echo "==> $check from main's build of ${head:0:10} ($run)" >&2
     if fetch_check "$check" "$dir" "$head" "${TILO_NESTED_KEPT_WAIT:-180}" --run "$run"; then
         printf '%s %s\n' "$check" "$head" >> "$warmed_file"
@@ -674,9 +631,6 @@ if [[ -z $from_t ]]; then
     export MAKEFLAGS="-j$jobs --jobserver-auth=fifo:$jobserver"
 fi
 rm -f "$target"/nested-session.{thin,env-runtime,chromium,fonts} "$warmed_file"
-# Which of main's heads each check passed at, read once here so the pieces share it: a checkout
-# with t asks its kept builds first, and builds this tree's own only where main has none.
-warm_heads || true
 # The env-runtime sealed here needs the host build's packer, so without t it follows that build.
 started=()
 if [[ -n ${TILO_ENV_RUNTIME:-} || -n $from_t ]]; then

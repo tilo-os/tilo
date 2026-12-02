@@ -1955,16 +1955,34 @@ bundle_whole() {
 # same directory each time, where t brings only the files that changed.
 from_t() { [[ -z ${TILO_SH_PROGRAMS:-} && $build == t ]]; }
 t_fetched=$native/t
+# The commit of main the web bundle came from, where it is main's kept build (t_build), not
+# this checkout's: lay_out_web serves it in place of one built from this commit.
+bundle_kept=
 
-# t_build WHAT CHECK…: one t run of the CHECKs for this checkout, and what
-# each CHECK made fetched into $t_fetched: `t outputs` gives one check's own
-# outputs alone, so each named check is fetched.
-# A checkout with no changes is built as its commit (--rev): git's files,
-# never ones edited while the build runs. One with changes is built as t
-# finds it when the run starts, which is when t takes its copy.
+# t_build WHAT CHECK…: what each CHECK made, fetched into $t_fetched. Each first as main's kept
+# build of it (dist/dev/kept-builds.sh, as a session's pieces are taken): main keeps the checks a
+# stack starts from as it builds them, and a checkout at its newest head, 20-40 commits past the
+# head a warm run finished, otherwise compiles the whole module for itself (28 minutes of
+# web-entry-wasm on t.tilo.so, 2026-12-02). A check main has no kept build of is one t run of the
+# rest for this checkout, fetched as `t outputs` lists them.
+# A checkout with no changes is built as its commit (--rev): git's files, never ones edited while
+# the build runs. One with changes is built as t finds it when the run starts, which is when t
+# takes its copy.
 t_build() {
-  local what=$1 began=$SECONDS run rev=()
+  local what=$1 began=$SECONDS run rev=() check log missing=()
   shift
+  mkdir -p "$t_fetched" "$state/logs"
+  for check in "$@"; do
+    log=$state/logs/t-kept-${check//\//-}.log
+    if "$repo/dist/dev/kept-builds.sh" fetch "$check" "$t_fetched" > "$log" 2>&1; then
+      say "$check from main's kept build: $(sed -n 's/^kept-builds: [^ ]* from main \([0-9a-f]*\).*/\1/p' "$log" | head -1) ($(grep -cv ' (unchanged)$' "$log") files new or changed, $(grep -c ' (unchanged)$' "$log") kept)"
+      [[ $check == web-entry-bundle ]] && bundle_kept=$(sed -n 's/^kept-builds: [^ ]* from main \([0-9a-f]*\).*/\1/p' "$log" | head -1)
+    else
+      missing+=("$check")
+    fi
+  done
+  ((${#missing[@]})) || { say "$what from main's kept builds ($((SECONDS - began))s)"; return 0; }
+  set -- "${missing[@]}"
   [[ -n $(git -C "$repo" status --porcelain 2>/dev/null) ]] || rev=(--rev "$commit")
   say "building $what on t (t test ${rev[*]} $*)"
   run=$(cd "$repo" && t --json test "${rev[@]}" --detach "$@" \
@@ -1974,7 +1992,6 @@ t_build() {
   # checks t skipped (a newer run of this session asked them at another tree) built nothing
   # here, though it fails none: what would be fetched is an earlier build's.
   local followed=$state/logs/t-follow-$run.log
-  mkdir -p "$state/logs"
   (cd "$repo" && t follow "$run" 2>&1 | sed -u '/^opt-in checks/,$d' | tee "$followed" >&2
     exit "${PIPESTATUS[0]}") \
     || die "t could not build $what (run $run; t log CHECK says why)"
@@ -1983,8 +2000,6 @@ t_build() {
   rm -f "$followed"
   say "$what built on t ($((SECONDS - began))s)"
   began=$SECONDS
-  mkdir -p "$t_fetched" "$state/logs"
-  local check log
   for check in "$@"; do
     log=$state/logs/t-outputs-${check//\//-}.log
     (cd "$repo" && t outputs "$check" --run "$run" --to "$t_fetched" > "$log" 2>&1) \
@@ -2033,8 +2048,13 @@ lay_out_web() {
   # built after it, showed codes the server never knew.
   local built
   built=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("revision", ""))' "$bundle/build.json")
-  [[ $built == "$commit" || $commit == unknown || ${TILO_SH_BUNDLE_ANY_COMMIT:-0} == 1 ]] \
-    || die "the desktop bundle at $bundle was built from ${built:0:11}, the programs from ${commit:0:11}: build the bundle from this checkout (stack.sh restart web), or TILO_SH_BUNDLE_ANY_COMMIT=1 to serve it anyway"
+  if [[ -n $bundle_kept && ${built:0:11} == "${bundle_kept:0:11}" ]]; then
+    say "the web bundle is main's kept build of ${bundle_kept:0:11}, not this checkout's ${commit:0:11}: its page and this checkout's programs may disagree (stack.sh restart web builds one from here)"
+  elif [[ $built == "$commit" || $commit == unknown || ${TILO_SH_BUNDLE_ANY_COMMIT:-0} == 1 ]]; then
+    :
+  else
+    die "the desktop bundle at $bundle was built from ${built:0:11}, the programs from ${commit:0:11}: build the bundle from this checkout (stack.sh restart web), or TILO_SH_BUNDLE_ANY_COMMIT=1 to serve it anyway"
+  fi
   local stamp
   stamp=$(sha256sum "$bundle/build.json" | cut -c1-16)
   if [[ $(cat "$native/web/stamp" 2>/dev/null) != "$stamp" ]]; then
