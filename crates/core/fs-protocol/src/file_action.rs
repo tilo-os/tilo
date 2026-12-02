@@ -172,8 +172,33 @@ impl FileAction {
 
     /// [`Self::write`] of a [`Self::Create`].
     fn write_create(&self, doc: &mut Doc, nodes: &ObjId) -> Result<(), ActionError> {
+        let Self::Create { node, .. } = self else {
+            return Ok(());
+        };
+        // The node and its fields go into the document as one object: a put per field cost
+        // a file ten times what making the whole node at once does, and a folder of ten
+        // thousand files spent over a second on them.
+        let fields: std::collections::HashMap<&str, automerge::hydrate::Value> = self
+            .created_fields()?
+            .into_iter()
+            .map(|(key, value)| (key, automerge::hydrate::Value::Scalar(value)))
+            .collect();
+        doc.batch_create_object(
+            nodes,
+            node.as_str(),
+            &automerge::hydrate::Value::Map(fields.into()),
+            false,
+        )?;
+        Ok(())
+    }
+
+    /// The fields the node a [`Self::Create`] makes holds once it is written, each under its
+    /// key: what a reader of the node reads, before it is written as well as after.
+    ///
+    /// # Errors
+    /// The action is no create, or its name is none a folder can hold.
+    pub fn created_fields(&self) -> Result<Vec<(&'static str, ScalarValue)>, ActionError> {
         let Self::Create {
-            node,
             document_id,
             parent,
             name,
@@ -182,45 +207,34 @@ impl FileAction {
             size,
             mtime,
             author,
+            ..
         } = self
         else {
-            return Ok(());
+            return Err(ActionError::Refused("only a create makes a node".into()));
         };
         check_name(name)?;
-        // The node and its fields go into the document as one object: a put per field cost
-        // a file ten times what making the whole node at once does, and a folder of ten
-        // thousand files spent over a second on them.
-        let field = |value: ScalarValue| automerge::hydrate::Value::Scalar(value);
-        let mut fields = std::collections::HashMap::from([
-            (PARENT_KEY, field(parent.as_str().into())),
-            (PREV_PARENT_KEY, field(parent.as_str().into())),
-            (NAME_KEY, field(name.0.clone().into())),
-            (PLACEMENT_NAME_KEY, field(name.0.clone().into())),
+        let mut fields = vec![
+            (PARENT_KEY, parent.as_str().into()),
+            (PREV_PARENT_KEY, parent.as_str().into()),
+            (NAME_KEY, name.0.clone().into()),
+            (PLACEMENT_NAME_KEY, name.0.clone().into()),
             (
                 KIND_KEY,
-                field(
-                    match kind {
-                        FileNodeKind::Directory => "dir",
-                        FileNodeKind::File => "file",
-                    }
-                    .into(),
-                ),
+                match kind {
+                    FileNodeKind::Directory => "dir",
+                    FileNodeKind::File => "file",
+                }
+                .into(),
             ),
-            (SIZE_KEY, field((*size).into())),
-            (MTIME_KEY, field((*mtime).into())),
-            (AUTHOR_KEY, field(author.as_str().into())),
-            (DOCUMENT_ID_KEY, field(document_id.0.to_string().into())),
-        ]);
+            (SIZE_KEY, (*size).into()),
+            (MTIME_KEY, (*mtime).into()),
+            (AUTHOR_KEY, author.as_str().into()),
+            (DOCUMENT_ID_KEY, document_id.0.to_string().into()),
+        ];
         if let Some(hash) = hash {
-            fields.insert(HASH_KEY, field(hash.as_str().into()));
+            fields.push((HASH_KEY, hash.as_str().into()));
         }
-        doc.batch_create_object(
-            nodes,
-            node.as_str(),
-            &automerge::hydrate::Value::Map(fields.into()),
-            false,
-        )?;
-        Ok(())
+        Ok(fields)
     }
 
     /// [`Self::write`] of a [`Self::Write`].

@@ -1028,3 +1028,88 @@ fn a_created_file_answers_the_attributes_it_reads_back_as() {
     assert!(ns.is_live(ROOT_INO));
     assert!(!ns.is_live(u64::MAX), "an inode the tree never gave out");
 }
+
+/// A file a mount's `create` makes is read as any node while it is open: its folder lists it, its
+/// name finds it, and it is there. No record holds it until it is written: its content's write
+/// makes it, with that content, as one file action; a file closed with nothing written, one
+/// renamed while open and one `fsyncdir` keeps are made as they were created, then changed.
+#[test]
+fn a_file_open_since_its_create_is_made_with_its_content_as_one_action() {
+    let mut ns = Namespace::new("opened").unwrap();
+    let folder = ns.create_dir(ROOT_INO, "folder", 5).unwrap();
+    ns.doc.keep_intents(1);
+    let mut opened = BTreeMap::new();
+    for name in ["copied", "empty", "draft", "synced"] {
+        let (ino, attr) = ns.create_file_with_mode(folder, name, 0o644, 10).unwrap();
+        assert_eq!(attr.unwrap().size, 0, "{name}");
+        opened.insert(name, ino);
+    }
+    let listed: Vec<Vec<u8>> = ns
+        .readdir(folder)
+        .unwrap()
+        .into_iter()
+        .map(|(_, _, name)| name.0)
+        .collect();
+    for (name, ino) in &opened {
+        assert_eq!(ns.lookup(folder, name).unwrap().ino.0, *ino, "{name}");
+        assert!(listed.contains(&name.as_bytes().to_vec()), "{name}");
+        assert!(ns.is_live(*ino), "{name}");
+        assert_eq!(ns.getattr(*ino).unwrap().size, 0, "{name}");
+    }
+    assert!(
+        ns.doc.take_intents(None).is_empty(),
+        "no file is written yet"
+    );
+    let mut saved = Namespace::from_bytes("saved", &ns.save()).unwrap();
+    let saved_folder = saved.lookup(ROOT_INO, "folder").unwrap().ino.0;
+    assert_eq!(
+        saved.readdir(saved_folder).unwrap().len(),
+        2,
+        "no record holds an open file: the folder lists only itself and its parent"
+    );
+
+    assert!(ns.set_content(opened["copied"], Some(&h(3)), 3, 20));
+    assert!(ns.write_opened(opened["empty"]));
+    assert!(ns.rename(folder, "draft", folder, "final", 21));
+    assert!(ns.write_every_opened());
+    let written: Vec<fs_protocol::FileAction> = ns
+        .doc
+        .take_intents(None)
+        .into_iter()
+        .map(|intent| intent.action)
+        .collect();
+    assert!(
+        matches!(
+            written.as_slice(),
+            [
+                fs_protocol::FileAction::Create {
+                    hash: Some(_),
+                    size: 3,
+                    mtime: 20,
+                    ..
+                },
+                fs_protocol::FileAction::Create {
+                    hash: None,
+                    size: 0,
+                    ..
+                },
+                fs_protocol::FileAction::Create { .. },
+                fs_protocol::FileAction::Move { .. },
+                fs_protocol::FileAction::Create { .. },
+            ]
+        ),
+        "{written:?}"
+    );
+
+    let mut saved = Namespace::from_bytes("saved", &ns.save()).unwrap();
+    let saved_folder = saved.lookup(ROOT_INO, "folder").unwrap().ino.0;
+    for (name, size) in [("copied", 3), ("empty", 0), ("final", 0), ("synced", 0)] {
+        let attr = saved
+            .lookup(saved_folder, name)
+            .unwrap_or_else(|| panic!("{name} is kept"));
+        assert_eq!(attr.size, size, "{name}");
+    }
+    let copied = saved.lookup(saved_folder, "copied").unwrap().ino.0;
+    assert_eq!(saved.hash_for(copied), Some(h(3)));
+    assert!(saved.lookup(saved_folder, "draft").is_none());
+}

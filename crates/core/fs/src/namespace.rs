@@ -959,11 +959,55 @@ impl Namespace {
     /// Write `action` into the tree as whoever this thread acts for ([`Self::acting`]).
     fn write_action(&mut self, action: &fs_protocol::FileAction) -> bool {
         let _writes = tracing::trace_span!("namespace.write_action").entered();
-        let ambient = self.acting();
+        let ambient = tracing::trace_span!("namespace.acting").in_scope(|| self.acting());
         let process = PROCESS.with(std::cell::Cell::get);
         let written = self.doc.write_action(action, (ambient.as_ref(), process));
         if let Err(error) = &written {
             tracing::warn!(?error, ?action, "a file action did not apply to the tree");
+        }
+        written.is_ok()
+    }
+
+    /// Make the file `create` makes as an open file, written with its content at its close
+    /// ([`chunks::Chunks::open_create`]), as whoever this thread acts for.
+    fn open_action(&mut self, create: &fs_protocol::FileAction) -> bool {
+        let _opens = tracing::trace_span!("namespace.open_create").entered();
+        let ambient = self.acting();
+        let process = PROCESS.with(std::cell::Cell::get);
+        let opened = self.doc.open_create(create, (ambient.as_ref(), process));
+        if let Err(error) = &opened {
+            tracing::warn!(?error, ?create, "a file could not be opened in the tree");
+        }
+        opened.is_ok()
+    }
+
+    /// Write the file `ino`, open since its create, into its record as it was made, when no
+    /// write of its content did: a file closed with nothing written, or one whose name must be
+    /// kept before its close. Whether the tree holds it now.
+    pub fn write_opened(&mut self, ino: u64) -> bool {
+        let Some(id) = self.ino_to_id.get(&ino).map(ToString::to_string) else {
+            return false;
+        };
+        if !self.doc.is_opened(&id) {
+            return true;
+        }
+        let written = self.doc.write_opened(&id);
+        if let Err(error) = &written {
+            tracing::warn!(
+                ?error,
+                id,
+                "an open file's create did not apply to the tree"
+            );
+        }
+        written.is_ok()
+    }
+
+    /// [`Self::write_opened`] of every file open since its create: what keeping every name the
+    /// tree has so far, as `fsync` of a folder does, writes first.
+    pub fn write_every_opened(&mut self) -> bool {
+        let written = self.doc.write_every_opened();
+        if let Err(error) = &written {
+            tracing::warn!(?error, "an open file's create did not apply to the tree");
         }
         written.is_ok()
     }
@@ -1303,7 +1347,7 @@ impl Namespace {
             .create_node_as(
                 &parent_id,
                 &binding.name,
-                expected_kind,
+                (expected_kind, false),
                 None,
                 0,
                 binding.observed_at_ms,
@@ -1342,7 +1386,7 @@ impl Namespace {
         self.create_node_as(
             &parent_id,
             &binding.name,
-            expected_kind,
+            (expected_kind, false),
             None,
             0,
             binding.observed_at_ms,
@@ -1869,7 +1913,7 @@ impl Namespace {
         self.create_node_as(
             parent_id,
             name,
-            kind,
+            (kind, false),
             hash,
             size,
             mtime,
@@ -1885,17 +1929,20 @@ impl Namespace {
         FileDocumentId::in_chunk(fs_protocol::tree::chunk_for_new(newest, nodes))
     }
 
+    /// [`Self::create_node`] as the record `document_id`; `opened` makes a file opened as it is
+    /// made, which its close writes with its content ([`Self::open_action`]).
     fn create_node_as(
         &mut self,
         parent_id: &str,
         name: impl AsRef<[u8]>,
-        kind: NodeKind,
+        (kind, opened): (NodeKind, bool),
         hash: Option<&Hash>,
         size: u64,
         mtime: u64,
         document_id: FileDocumentId,
     ) -> Option<String> {
         let name = name.as_ref();
+        let prepares = tracing::trace_span!("namespace.create.prepare").entered();
         // Node identity is derived from the stable record identity, not from the local author
         // counter, so a peer rebuilding this record from the signed log creates the same Automerge
         // object key and the two namespaces merge instead of making two nodes for one record.
@@ -1924,7 +1971,13 @@ impl Namespace {
             mtime,
             author: self.node_author(),
         };
-        if !self.write_action(&created) {
+        drop(prepares);
+        let made = if opened {
+            self.open_action(&created)
+        } else {
+            self.write_action(&created)
+        };
+        if !made {
             return None;
         }
         let _indexes = tracing::trace_span!("namespace.create.index").entered();
@@ -1968,19 +2021,22 @@ impl Namespace {
     ) -> Option<(u64, Option<FileAttr>)> {
         let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
         let document_id = self.document_id_for_new();
+        // A record made now has no attributes yet: only a mode other than the default is kept.
+        let attrs = PosixAttrs::of_local(mode, false, false);
+        let default_mode = attrs == PosixAttrs::default_for(false);
+        // The file is written with its content at its close; one given a mode of its own is
+        // written now, with the mode beside it.
         let id = self.create_node_as(
             &parent_id,
             name,
-            NodeKind::File,
+            (NodeKind::File, default_mode),
             None,
             0,
             mtime,
             document_id,
         )?;
         let ino = self.ino_for_id(&id);
-        // A record made now has no attributes yet: only a mode other than the default is kept.
-        let attrs = PosixAttrs::of_local(mode, false, false);
-        if attrs != PosixAttrs::default_for(false) && !self.put_posix_attrs(document_id, &attrs) {
+        if !default_mode && !self.put_posix_attrs(document_id, &attrs) {
             return Some((ino, None));
         }
         let mut attr = Self::attr_for(ino, NodeKind::File, 0, mtime);
@@ -2015,7 +2071,7 @@ impl Namespace {
         let id = self.create_node_as(
             &parent_id,
             name,
-            NodeKind::File,
+            (NodeKind::File, false),
             hash,
             size,
             mtime,
@@ -2054,8 +2110,15 @@ impl Namespace {
             return None;
         }
         let parent_id = self.ino_to_id.get(&parent_ino)?.to_string();
-        let id =
-            self.create_node_as(&parent_id, name, NodeKind::Dir, None, 0, mtime, document_id)?;
+        let id = self.create_node_as(
+            &parent_id,
+            name,
+            (NodeKind::Dir, false),
+            None,
+            0,
+            mtime,
+            document_id,
+        )?;
         Some(self.ino_for_id(&id))
     }
 

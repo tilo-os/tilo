@@ -1523,7 +1523,19 @@ impl QuickFS {
     }
 
     fn flush_inode(&self, ino: u64) -> Result<(), i32> {
-        self.persist_buffer(ino, PersistIntent::Close, true)
+        let persisted = self.persist_buffer(ino, PersistIntent::Close, true);
+        self.write_opened(ino);
+        persisted
+    }
+
+    /// Write the file `ino` into its record when its create made it and nothing wrote its
+    /// content: a file closed with nothing written, or whose content could not be kept, keeps
+    /// its name as a close leaves it.
+    fn write_opened(&self, ino: u64) {
+        let mut ns = self.ns();
+        if !ns.write_opened(ino) {
+            eprintln!("inode {ino}: the file a create made could not be written into the tree");
+        }
     }
 
     /// `fsync`: make the buffer durable, and the name it is reached by.
@@ -1541,6 +1553,9 @@ impl QuickFS {
     /// directory promises for the names in it. Without a hook there is nothing to make
     /// durable.
     fn sync_namespace(&self) -> Result<(), i32> {
+        if !self.ns().write_every_opened() {
+            return Err(EIO);
+        }
         self.keep_held();
         let Some(hook) = self.durability_hook.get() else {
             return Ok(());
@@ -1606,7 +1621,9 @@ impl QuickFS {
         };
         let live = self.ns_read().is_live(ino);
         let result = if live && released_writable {
-            self.persist_buffer(ino, PersistIntent::Close, true)
+            let persisted = self.persist_buffer(ino, PersistIntent::Close, true);
+            self.write_opened(ino);
+            persisted
         } else {
             Ok(())
         };
@@ -3431,6 +3448,7 @@ impl QuickFS {
         let _installs = tracing::trace_span!("folder.install").entered();
         let document_id = {
             let mut ns = self.ns();
+            let reads = tracing::trace_span!("folder.install.read").entered();
             self.check_version_scope(&ns, ino, workspace)?;
             let attr = ns.getattr(ino).ok_or_else(|| crate::errno::error(ENOENT))?;
             if ns.hash_for(ino) == hash && attr.size == byte_len {
@@ -3450,10 +3468,12 @@ impl QuickFS {
             {
                 return Err(io::Error::other("could not tag the version with its lease"));
             }
+            drop(reads);
             let _sets = tracing::trace_span!("namespace.set_content").entered();
             ns.set_content(ino, hash.as_ref(), byte_len, stamp);
             document_id
         };
+        let _after = tracing::trace_span!("folder.install.after").entered();
         self.wrote_content(ino, hash);
         self.note_current_content(document_id, hash);
         self.publish();

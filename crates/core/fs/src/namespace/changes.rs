@@ -121,7 +121,7 @@ pub(super) struct ChangeTrackedDoc {
 const ACTIONS_PER_CHANGE: usize = 2 * fs_protocol::tree::CHUNK_NODES;
 
 /// The next [`ChangeTrackedDoc::revision`] of any document in the process.
-fn next_revision() -> u64 {
+pub(super) fn next_revision() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
@@ -169,6 +169,7 @@ impl ChangeTrackedDoc {
         (ambient, process): (Option<&ActionContext>, Option<u32>),
         number: u64,
     ) -> Result<(), tilo_actions::ActionError> {
+        let closes = tracing::trace_span!("namespace.action.close_change").entered();
         if self.naming.as_ref().is_some_and(|naming| {
             naming.ambient.as_ref() != ambient
                 || naming.process != process
@@ -177,7 +178,9 @@ impl ChangeTrackedDoc {
         {
             self.commit_named();
         }
+        drop(closes);
         tracing::trace_span!("namespace.action.write").in_scope(|| action.write(self))?;
+        let _names = tracing::trace_span!("namespace.action.name").entered();
         self.name(document, action.described().what, action.node(), ambient);
         if let Some(naming) = self.naming.as_mut() {
             naming.process = process;

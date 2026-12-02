@@ -54,10 +54,49 @@ pub(super) struct Chunk {
     pub(super) nodes: ObjId,
 }
 
+/// Where the nodes of files a create made and no close wrote yet are read from: no record's
+/// chunk ([`Chunks::open_create`]).
+pub(crate) const OPENED: TreeChunk = TreeChunk::MAX;
+
+/// Who the objects of open files are numbered by: no actor of any document.
+const OPENED_ACTOR: &[u8] = b"opened";
+
+/// The files a create made that no close wrote yet, each read as any node is, from the fields
+/// its create gives it: no record holds it, no journal keeps it and nobody is sent it until its
+/// close writes it into its record, made with its content, as one file action.
+#[derive(Clone, Default)]
+struct Opened {
+    nodes: HashMap<String, OpenedNode>,
+    /// The number the next file opened is read as an object by.
+    next: u64,
+    /// Moves on as a file is opened or written: what a read of one is kept by
+    /// ([`Chunks::node_state`]).
+    revision: u64,
+}
+
+/// An open file's create, who made it, and what it reads as.
+#[derive(Clone)]
+struct OpenedNode {
+    create: fs_protocol::FileAction,
+    ambient: Option<tilo_actions::ActionContext>,
+    process: Option<u32>,
+    /// The object its fields are read from.
+    obj: ObjId,
+    fields: Vec<(&'static str, automerge::ScalarValue)>,
+}
+
+impl Opened {
+    fn by_obj(&self, obj: &ObjId) -> Option<(&String, &OpenedNode)> {
+        self.nodes.iter().find(|(_, node)| node.obj == *obj)
+    }
+}
+
 /// The tree's own record and its chunks, each a document of its own.
 pub(crate) struct Chunks {
     index: ChangeTrackedDoc,
     held: BTreeMap<TreeChunk, Chunk>,
+    /// The nodes of the files open since their create, read from no record yet.
+    opened: Opened,
     /// The chunk each node lives in, as the chunks hold them.
     located: HashMap<String, TreeChunk>,
     /// The last chunk whose node count was asked for, and the count, packed in one word: making
@@ -99,6 +138,7 @@ impl Clone for Chunks {
         Self {
             index: self.index.clone(),
             held: self.held.clone(),
+            opened: self.opened.clone(),
             located: self.located.clone(),
             counted: AtomicU64::new(self.counted.load(Ordering::Relaxed)),
             workspace: self.workspace.clone(),
@@ -127,6 +167,7 @@ impl Chunks {
         Self {
             index: ChangeTrackedDoc::new(index, person),
             held: BTreeMap::new(),
+            opened: Opened::default(),
             located: HashMap::new(),
             counted: AtomicU64::new(NOT_COUNTED),
             workspace,
@@ -188,6 +229,9 @@ impl Chunks {
     pub(super) fn revision_of(&self, chunk: TreeChunk) -> Option<u64> {
         if chunk == 0 {
             return Some(self.index.revision());
+        }
+        if chunk == OPENED {
+            return Some(self.opened.revision);
         }
         self.held.get(&chunk).map(|held| held.doc.revision())
     }
@@ -384,6 +428,9 @@ impl Chunks {
                 self.located.insert(id, chunk);
             }
         }
+        for id in self.opened.nodes.keys() {
+            self.located.insert(id.clone(), OPENED);
+        }
     }
 
     /// The node `id`'s object.
@@ -392,14 +439,92 @@ impl Chunks {
     /// into. Two reads at the same state read the same node.
     pub(super) fn node_state(&self, id: &str) -> Option<(TreeChunk, u64, u64)> {
         let chunk = *self.located.get(id)?;
-        let held = self.held.get(&chunk)?;
-        Some((chunk, held.doc.revision(), self.index.revision()))
+        let revision = self.revision_of(chunk)?;
+        Some((chunk, revision, self.index.revision()))
     }
 
     pub(super) fn node(&self, id: &str) -> Option<Obj> {
         let chunk = *self.located.get(id)?;
+        if chunk == OPENED {
+            let id = self.opened.nodes.get(id)?.obj.clone();
+            return Some(Obj { chunk, id });
+        }
         let held = self.held.get(&chunk)?;
         map_object(&held.doc, &held.nodes, id).map(|id| Obj { chunk, id })
+    }
+
+    /// Make the node `create` makes, a file opened as it is made, done in `ambient` by
+    /// `process`, to be written with its content at its close: read as any node is until then,
+    /// but held by no record, kept by no journal and sent to nobody. A file that is never closed,
+    /// because the process ends while it is open, is lost with the bytes written to it.
+    pub(super) fn open_create(
+        &mut self,
+        create: &fs_protocol::FileAction,
+        (ambient, process): (Option<&tilo_actions::ActionContext>, Option<u32>),
+    ) -> Result<(), tilo_actions::ActionError> {
+        let fields = create.created_fields()?;
+        let node = create.node();
+        let number = self.opened.next;
+        self.opened.next = number.saturating_add(1);
+        self.opened.revision = super::changes::next_revision();
+        self.opened.nodes.insert(
+            node.to_owned(),
+            OpenedNode {
+                create: create.clone(),
+                ambient: ambient.cloned(),
+                process,
+                obj: ObjId::Id(number, automerge::ActorId::from(OPENED_ACTOR), 0),
+                fields,
+            },
+        );
+        self.located.insert(node.to_owned(), OPENED);
+        Ok(())
+    }
+
+    /// Whether `id` is a file open since its create, which no record holds yet.
+    pub(super) fn is_opened(&self, id: &str) -> bool {
+        self.located.get(id) == Some(&OPENED)
+    }
+
+    /// How many of the open files are made in chunk `chunk`.
+    fn opened_in(&self, chunk: TreeChunk) -> usize {
+        self.opened
+            .nodes
+            .values()
+            .filter(|node| match &node.create {
+                fs_protocol::FileAction::Create { document_id, .. } => document_id.chunk() == chunk,
+                _ => false,
+            })
+            .count()
+    }
+
+    /// Take the open file `id` out of the open files: what writing it into its record starts
+    /// with.
+    fn take_opened(&mut self, id: &str) -> Option<OpenedNode> {
+        let node = self.opened.nodes.remove(id)?;
+        self.opened.revision = super::changes::next_revision();
+        if self.located.get(id) == Some(&OPENED) {
+            self.located.remove(id);
+        }
+        Some(node)
+    }
+
+    /// Write the create of the open file `id` into its record, as it was made: the file is then a
+    /// node as any other, which every change after it changes.
+    pub(super) fn write_opened(&mut self, id: &str) -> Result<(), tilo_actions::ActionError> {
+        let Some(node) = self.take_opened(id) else {
+            return Ok(());
+        };
+        self.write_action(&node.create, (node.ambient.as_ref(), node.process))
+    }
+
+    /// [`Self::write_opened`] of every open file.
+    pub(super) fn write_every_opened(&mut self) -> Result<(), tilo_actions::ActionError> {
+        let ids: Vec<String> = self.opened.nodes.keys().cloned().collect();
+        for id in ids {
+            self.write_opened(&id)?;
+        }
+        Ok(())
     }
 
     /// Make the node `id` in chunk `chunk`, an empty map: what a test that builds a tree by
@@ -422,6 +547,14 @@ impl Chunks {
         action: &fs_protocol::FileAction,
         (ambient, process): (Option<&tilo_actions::ActionContext>, Option<u32>),
     ) -> Result<(), tilo_actions::ActionError> {
+        let merged;
+        let action = match self.settle_opened(action, (ambient, process))? {
+            Some(create) => {
+                merged = create;
+                &merged
+            }
+            None => action,
+        };
         let number = self.next_action;
         let chunk = self.write_numbered(action, (ambient, process), number)?;
         self.next_action = number.saturating_add(1);
@@ -435,6 +568,58 @@ impl Chunks {
             });
         }
         Ok(())
+    }
+
+    /// Before `action` is written on a file open since its create: its first write, by whoever
+    /// made it, is its create with that content, answered to be written in its place; anything
+    /// else is written after the create as it was made.
+    fn settle_opened(
+        &mut self,
+        action: &fs_protocol::FileAction,
+        (ambient, process): (Option<&tilo_actions::ActionContext>, Option<u32>),
+    ) -> Result<Option<fs_protocol::FileAction>, tilo_actions::ActionError> {
+        let node = action.node();
+        if matches!(action, fs_protocol::FileAction::Create { .. }) || !self.is_opened(node) {
+            return Ok(None);
+        }
+        let Some(opened) = self.take_opened(node) else {
+            return Ok(None);
+        };
+        let opened_create = &opened.create;
+        if let (
+            fs_protocol::FileAction::Write {
+                hash,
+                size,
+                mtime,
+                author,
+                ..
+            },
+            fs_protocol::FileAction::Create {
+                node,
+                document_id,
+                parent,
+                name,
+                kind,
+                ..
+            },
+        ) = (action, opened_create)
+            && opened.ambient.as_ref() == ambient
+            && opened.process == process
+        {
+            return Ok(Some(fs_protocol::FileAction::Create {
+                node: node.clone(),
+                document_id: *document_id,
+                parent: parent.clone(),
+                name: name.clone(),
+                kind: *kind,
+                hash: hash.clone(),
+                size: *size,
+                mtime: *mtime,
+                author: author.clone(),
+            }));
+        }
+        self.write_action(opened_create, (opened.ambient.as_ref(), opened.process))?;
+        Ok(None)
     }
 
     /// Write `intent` again, as the journal kept it: a file action written before the process
@@ -460,6 +645,7 @@ impl Chunks {
         number: u64,
     ) -> Result<TreeChunk, tilo_actions::ActionError> {
         let node = action.node();
+        let locates = tracing::trace_span!("namespace.action.locate").entered();
         let chunk = match action {
             fs_protocol::FileAction::Create { document_id, .. } => {
                 let chunk = document_id.chunk();
@@ -489,7 +675,9 @@ impl Chunks {
         let doc = self
             .doc_mut(chunk)
             .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no chunk {chunk}")))?;
+        drop(locates);
         doc.write_action(&document, action, (ambient, process), number)?;
+        let _locates = tracing::trace_span!("namespace.action.locate").entered();
         if matches!(action, fs_protocol::FileAction::Purge { .. }) {
             self.located.remove(node);
         } else {
@@ -524,6 +712,12 @@ impl Chunks {
     /// How many nodes chunk `chunk` holds. Counting it in the document walks every node, so the
     /// answer is kept: placing a node asks the newest chunk's count before every create.
     pub(super) fn nodes_in(&self, chunk: TreeChunk) -> usize {
+        self.nodes_held_in(chunk)
+            .saturating_add(self.opened_in(chunk))
+    }
+
+    /// [`Self::nodes_in`] that the chunk's document holds.
+    fn nodes_held_in(&self, chunk: TreeChunk) -> usize {
         if let Some((counted, count)) = counted_value(self.counted.load(Ordering::Relaxed))
             && counted == chunk
         {
@@ -574,6 +768,11 @@ impl Chunks {
         obj: &Obj,
         prop: impl Into<Prop>,
     ) -> Result<Option<(Value<'_>, Obj)>, AutomergeError> {
+        if obj.chunk == OPENED {
+            return Ok(self
+                .opened_field(obj, prop.into())
+                .map(|value| (value, obj.clone())));
+        }
         let doc = self.doc_of(obj)?;
         Ok(doc.get(&obj.id, prop)?.map(|(value, id)| {
             (
@@ -591,6 +790,13 @@ impl Chunks {
         obj: &Obj,
         prop: impl Into<Prop>,
     ) -> Result<Vec<(Value<'_>, Obj)>, AutomergeError> {
+        if obj.chunk == OPENED {
+            return Ok(self
+                .opened_field(obj, prop.into())
+                .map(|value| (value, obj.clone()))
+                .into_iter()
+                .collect());
+        }
         let doc = self.doc_of(obj)?;
         Ok(doc
             .get_all(&obj.id, prop)?
@@ -608,6 +814,18 @@ impl Chunks {
     }
 
     pub(super) fn keys(&self, obj: &Obj) -> Vec<String> {
+        if obj.chunk == OPENED {
+            return self
+                .opened
+                .by_obj(&obj.id)
+                .map(|(_, node)| {
+                    node.fields
+                        .iter()
+                        .map(|(key, _)| (*key).to_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
         self.doc(obj.chunk)
             .map(|doc| doc.keys(&obj.id).collect())
             .unwrap_or_default()
@@ -619,7 +837,8 @@ impl Chunks {
         prop: impl Into<Prop>,
         value: impl Into<automerge::ScalarValue>,
     ) -> Result<(), AutomergeError> {
-        self.doc_of_mut(obj)?.put(&obj.id, prop, value)
+        let obj = self.written(obj)?;
+        self.doc_of_mut(&obj)?.put(&obj.id, prop, value)
     }
 
     pub(super) fn delete(
@@ -627,7 +846,37 @@ impl Chunks {
         obj: &Obj,
         prop: impl Into<Prop>,
     ) -> Result<(), AutomergeError> {
-        self.doc_of_mut(obj)?.delete(&obj.id, prop)
+        let obj = self.written(obj)?;
+        self.doc_of_mut(&obj)?.delete(&obj.id, prop)
+    }
+
+    /// The field `prop` of the open file whose node is `obj`, as its create gives it.
+    fn opened_field(&self, obj: &Obj, prop: Prop) -> Option<Value<'_>> {
+        let Prop::Map(key) = prop else {
+            return None;
+        };
+        let (_, node) = self.opened.by_obj(&obj.id)?;
+        node.fields
+            .iter()
+            .find(|(field, _)| *field == key)
+            .map(|(_, value)| Value::Scalar(std::borrow::Cow::Borrowed(value)))
+    }
+
+    /// `obj` as its record holds it: an open file's node is written into its record first, so
+    /// an edit of it is never made where nothing keeps it.
+    fn written(&mut self, obj: &Obj) -> Result<Obj, AutomergeError> {
+        if obj.chunk != OPENED {
+            return Ok(obj.clone());
+        }
+        let node = self
+            .opened
+            .by_obj(&obj.id)
+            .map(|(id, _)| id.clone())
+            .ok_or_else(|| AutomergeError::InvalidObjId(obj.to_string()))?;
+        self.write_opened(&node)
+            .map_err(|error| AutomergeError::InvalidObjId(error.to_string()))?;
+        self.node(&node)
+            .ok_or_else(|| AutomergeError::InvalidObjId(node))
     }
 
     fn doc_of(&self, obj: &Obj) -> Result<&ChangeTrackedDoc, AutomergeError> {
