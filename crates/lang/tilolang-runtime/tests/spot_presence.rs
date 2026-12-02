@@ -11,8 +11,18 @@ mod cases {
     )]
     use crate::support::*;
     use tilolang_runtime::{
-        Actor, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewInstance,
+        Actor, InvokeOutcome, NameHost, ResourceRef, Runtime, UiNode, Value, ViewInstance,
     };
+
+    /// The names a window reads from the workspace's members: this one names
+    /// everyone by the id that stands for them.
+    struct Named;
+
+    impl NameHost for Named {
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(who.id().to_owned())
+        }
+    }
 
     /// An app whose one view draws a document and says where its person is in it: their place
     /// is a field of the board, so an action moving it is the person moving.
@@ -52,6 +62,7 @@ fn teammates(b: Board) -> Text {
         fn new() -> Self {
             let app = App::compile(SOURCE, &[]);
             let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+            rt.set_name_host(Named);
             app.load(&rt);
             let board = rt.create("Board").unwrap();
             Self { rt, app, board }
