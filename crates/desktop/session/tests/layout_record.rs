@@ -265,13 +265,14 @@ fn window_name(session: &Session, tab: u64) -> String {
 }
 
 /// The bar of the window named `name`, as the shell lays it on screen: the widest control across
-/// the window's top, never the whole frame the same name also names nor a corner's mark.
+/// the window's top, never the whole frame the same name also names, a corner's mark, nor the
+/// dock's square button for the window's app, which stands before the window's bar is laid out.
 fn bar_of(session: &mut Session, name: &str) -> (f64, f64, f64, f64) {
     crate::common::wait_for(session, "the window's bar", |session| {
         session
             .shell_controls(name)
             .into_iter()
-            .filter(|rect| rect.3 < 100.0)
+            .filter(|rect| rect.3 < 100.0 && rect.2 > rect.3 * 2.0)
             .max_by(|a, b| a.2.total_cmp(&b.2))
     })
 }
