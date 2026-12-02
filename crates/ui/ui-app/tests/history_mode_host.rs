@@ -619,8 +619,8 @@ fn folder_activity_keeps_the_wide_live_surface() {
     );
 }
 
-const TOOLKIT_EN: &str = include_str!("../../ui-base/locales/en-US.ftl");
-const TOOLKIT_DE: &str = include_str!("../../ui-base/locales/de-DE.ftl");
+const TOOLKIT_EN: &str = include_str!("../../tilo-i18n/locales/en-US.ftl");
+const TOOLKIT_DE: &str = include_str!("../../tilo-i18n/locales/de-DE.ftl");
 
 #[test]
 fn history_chrome_follows_the_shell_language() {

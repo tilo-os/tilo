@@ -74,8 +74,8 @@ const QUICK_ACTION_SETTINGS: &[&str] = &[
 
 /// The index's copy, in the desktop's language: every window offers the same
 /// settings, so these words ride along in its language instead of deciding it.
-static CATALOG: tilo_ui_base::i18n::EmbeddedCatalog = {
-    let catalog = tilo_ui_base::i18n::EmbeddedCatalog::new("en-US", index::CATALOGUES)
+static CATALOG: tilo_i18n::EmbeddedCatalog = {
+    let catalog = tilo_i18n::EmbeddedCatalog::new("en-US", index::CATALOGUES)
         .with_system_locale()
         .as_shared();
     #[cfg(test)]

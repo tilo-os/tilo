@@ -18044,6 +18044,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tilo-i18n"
+version = "0.1.0"
+dependencies = [
+ "fluent",
+ "thiserror 2.0.21",
+ "tilo-actions",
+ "tilo-files",
+ "tilo-history",
+ "tilo-paths",
+ "tilo-process",
+ "tilo-resource",
+ "tilo-settings-model",
+ "tracing",
+ "unic-langid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "tilo-identity"
 version = "0.1.0"
 dependencies = [
@@ -18919,12 +18937,12 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tilo-desktop-model",
+ "tilo-i18n",
  "tilo-identity",
  "tilo-lock",
  "tilo-media",
  "tilo-neighbour-wire",
  "tilo-runtime-collab",
- "tilo-ui-base",
  "tilo-workspace-service",
  "tracing",
  "workspace-hack",
@@ -21188,6 +21206,7 @@ dependencies = [
  "tilo-files",
  "tilo-fleet-catalogue",
  "tilo-formats",
+ "tilo-i18n",
  "tilo-lock",
  "tilo-member-types",
  "tilo-paths",
@@ -21197,7 +21216,6 @@ dependencies = [
  "tilo-search",
  "tilo-settings-model",
  "tilo-test-env",
- "tilo-ui-base",
  "tracing",
  "workspace-hack",
 ]
@@ -22032,6 +22050,7 @@ dependencies = [
  "tilo-headless-schema",
  "tilo-highlight-grammars",
  "tilo-history",
+ "tilo-i18n",
  "tilo-image-codec",
  "tilo-local-identity",
  "tilo-local-time",
@@ -24013,6 +24032,7 @@ dependencies = [
 name = "tilolang-youtube"
 version = "0.1.0"
 dependencies = [
+ "image",
  "rquickjs-sys",
  "rustypipe",
  "serde",
@@ -24026,7 +24046,6 @@ dependencies = [
  "tilo-rt",
  "tilo-runtime-portal",
  "tilo-socket",
- "tilo-ui-base",
  "tilo-wire-frame",
  "tilolang-runtime",
  "tilolang-tilo",
@@ -29105,6 +29124,7 @@ dependencies = [
  "tilo-highlight-grammars",
  "tilo-history",
  "tilo-host-search",
+ "tilo-i18n",
  "tilo-identity",
  "tilo-identity-client",
  "tilo-image-codec",

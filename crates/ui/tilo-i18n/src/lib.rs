@@ -5,6 +5,19 @@ use std::sync::Arc;
 use thiserror::Error;
 use unic_langid::LanguageIdentifier;
 
+static REGION_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Changes whenever the person's region formats change (bumped by `tilo_ui_base::format::region`).
+#[must_use]
+pub fn region_revision() -> u64 {
+    REGION_REVISION.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Record that the person's region formats changed so retained text re-renders.
+pub fn bump_region_revision() {
+    REGION_REVISION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
 /// An owned value to interpolate into a localized message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ArgValue {
@@ -256,22 +269,25 @@ fn shared_resource(text: std::borrow::Cow<'_, str>) -> Result<Arc<FluentResource
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     let hash = hasher.finish();
-    let mut parsed = PARSED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    parsed.retain(|(_, resource)| resource.strong_count() > 0);
-    if let Some(resource) = parsed
-        .iter()
-        .filter(|(held, _)| *held == hash)
-        .filter_map(|(_, resource)| resource.upgrade())
-        .find(|resource| resource.source() == text.as_ref())
-    {
-        return Ok(resource);
-    }
-    let resource =
-        FluentResource::try_new(text.into_owned()).map_err(|(_, errors)| format!("{errors:?}"))?;
-    let resource = Arc::new(resource);
-    parsed.push((hash, Arc::downgrade(&resource)));
+    let resource = {
+        let mut parsed = PARSED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        parsed.retain(|(_, resource)| resource.strong_count() > 0);
+        if let Some(resource) = parsed
+            .iter()
+            .filter(|(held, _)| *held == hash)
+            .filter_map(|(_, resource)| resource.upgrade())
+            .find(|resource| resource.source() == text.as_ref())
+        {
+            return Ok(resource);
+        }
+        let resource = FluentResource::try_new(text.into_owned())
+            .map_err(|(_, errors)| format!("{errors:?}"))?;
+        let resource = Arc::new(resource);
+        parsed.push((hash, Arc::downgrade(&resource)));
+        resource
+    };
     Ok(resource)
 }
 
@@ -1075,7 +1091,7 @@ impl I18nManager {
             if let (Some(mgr), Some(lang_id)) = (m.borrow_mut().as_mut(), lang_id)
                 && mgr.current_locale != lang_id
             {
-                mgr.current_locale = lang_id.clone();
+                mgr.current_locale = lang_id;
                 mgr.parse_shown();
                 mgr.revision = mgr.revision.wrapping_add(1);
             }
@@ -1158,9 +1174,8 @@ impl I18nManager {
     }
 
     /// Monotonic retained-widget invalidation token. It changes only when a
-    /// catalog, the active locale or the person's region formats
-    /// ([`crate::format::region`]) change, so text that shows dates and
-    /// numbers re-renders with the language.
+    /// catalog, the active locale or the person's region formats change, so
+    /// text that shows dates and numbers re-renders with the language.
     #[must_use]
     pub fn revision() -> u64 {
         let catalog = MANAGER.with(|manager| {
@@ -1171,7 +1186,7 @@ impl I18nManager {
         });
         catalog
             .wrapping_add(PSEUDO_REVISION.with(Cell::get))
-            .wrapping_add(crate::format::region::revision())
+            .wrapping_add(region_revision())
     }
 
     /// Enable or disable pseudo-localized output.
@@ -1697,13 +1712,11 @@ impl EmbeddedCatalog {
     pub fn every_value(&self, key: &str) -> Vec<String> {
         // Keys are few and the answer never depends on the selected language,
         // so it is read once per catalogue until the language packs move.
+        type EveryValueSlot = (usize, Option<&'static str>, String);
+        type EveryValueCache = std::collections::HashMap<EveryValueSlot, (u64, Vec<String>)>;
         thread_local! {
-            static VALUES: std::cell::RefCell<
-                std::collections::HashMap<
-                    (usize, Option<&'static str>, String),
-                    (u64, Vec<String>),
-                >,
-            > = std::cell::RefCell::new(std::collections::HashMap::new());
+            static VALUES: std::cell::RefCell<EveryValueCache> =
+                std::cell::RefCell::new(std::collections::HashMap::new());
         }
         let catalogue = self.catalogs.as_ptr().addr();
         let generation = PACKS_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
@@ -1915,17 +1928,17 @@ impl EmbeddedCatalog {
 #[macro_export]
 macro_rules! embedded_catalog {
     ($vis:vis static $name:ident, [$($locale:literal),+ $(,)?]) => {
-        $vis static $name: $crate::i18n::EmbeddedCatalog = {
+        $vis static $name: $crate::EmbeddedCatalog = {
             // Only the source catalogue is embedded; the other languages
             // come from the language packs.
-            let catalog = $crate::i18n::EmbeddedCatalog::new(
+            let catalog = $crate::EmbeddedCatalog::new(
                 "en-US",
                 &[(
                     "en-US",
                     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/locales/en-US.ftl")),
                 )],
             )
-            .with_language_pack($crate::i18n::LanguagePack {
+            .with_language_pack($crate::LanguagePack {
                 id: env!("CARGO_PKG_NAME"),
                 locales: &[$($locale),+],
                 source_dir: concat!(env!("CARGO_MANIFEST_DIR"), "/locales"),
@@ -1945,7 +1958,7 @@ macro_rules! embedded_catalog {
         }
 
         #[allow(dead_code, reason = "a crate may resolve only plain or only interpolated copy")]
-        $vis fn t_args(key: &str, args: &[(&str, $crate::i18n::ArgValue)]) -> String {
+        $vis fn t_args(key: &str, args: &[(&str, $crate::ArgValue)]) -> String {
             CATALOG.t_args(key, args)
         }
     };

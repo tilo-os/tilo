@@ -125,6 +125,7 @@ members = [
     "crates/engines/tilo-webview",
     "crates/sdk/tilo-process-services",
     "crates/ui/tilo-formats",
+    "crates/ui/tilo-i18n",
     "crates/core/tilo-resource",
     "crates/core/tilo-surface-compile",
     "crates/ui/tilo-component-scan",

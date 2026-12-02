@@ -3,7 +3,6 @@
 //! language.
 
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use tilo_lock::RwLockRecover as _;
 
@@ -16,7 +15,6 @@ pub fn configured_formats() -> RegionFormats {
 }
 
 static CURRENT: RwLock<Option<RegionFormats>> = RwLock::new(None);
-static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// The person's formats, read from their settings on first use and kept
 /// until the next [`refresh`].
@@ -49,7 +47,7 @@ pub fn install(formats: RegionFormats) -> bool {
     let first = current.is_none();
     *current = Some(formats);
     if !first {
-        REVISION.fetch_add(1, Ordering::AcqRel);
+        tilo_i18n::bump_region_revision();
     }
     !first
 }
@@ -77,7 +75,7 @@ pub fn install_here(formats: Option<RegionFormats>, zone: Option<crate::clock::Z
         changed
     });
     if changed {
-        REVISION.fetch_add(1, Ordering::AcqRel);
+        tilo_i18n::bump_region_revision();
     }
     changed
 }
@@ -104,5 +102,5 @@ pub fn chosen_zone(chosen: Option<&str>) -> Option<crate::clock::Zone> {
 /// Changes whenever the person's formats change.
 #[must_use]
 pub fn revision() -> u64 {
-    REVISION.load(Ordering::Acquire)
+    tilo_i18n::region_revision()
 }

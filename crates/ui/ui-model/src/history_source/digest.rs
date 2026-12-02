@@ -516,8 +516,14 @@ mod tests {
             "en-US",
             "de-DE",
             &[
-                ("en-US", include_str!("../../../ui-base/locales/en-US.ftl")),
-                ("de-DE", include_str!("../../../ui-base/locales/de-DE.ftl")),
+                (
+                    "en-US",
+                    include_str!("../../../tilo-i18n/locales/en-US.ftl"),
+                ),
+                (
+                    "de-DE",
+                    include_str!("../../../tilo-i18n/locales/de-DE.ftl"),
+                ),
             ],
         )
         .unwrap();

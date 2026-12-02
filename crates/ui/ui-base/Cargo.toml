@@ -28,7 +28,7 @@ default = ["native", "broker-transport"]
 # history and undo, presence, search and the resource-backed views. Without
 # it the crate is a UI toolkit that knows nothing about Tilo. `tilo-app` turns
 # it on.
-model = ["dep:collab-types", "dep:tilo-resource", "dep:tilo-reference", "settings-model/model", "tilo-actions/document-read"]
+model = ["dep:collab-types", "dep:tilo-resource", "dep:tilo-reference", "settings-model/model", "tilo-actions/document-read", "tilo-i18n/model"]
 # The native runner and its services: the winit event loop with its
 # AccessKit adapter, the Wayland clipboard, the OS URI handler, startup
 # warmup, the system appearance a standalone app follows, and the
@@ -149,6 +149,7 @@ settings-model = { package = "tilo-settings-model", version = "0.1.0", path = ".
 # Dates, clocks and numbers as the person set them, without the toolkit, so a host
 # that has no toolkit answers the same as a window (tilo-formats).
 tilo-formats = { version = "0.1.0", path = "../tilo-formats" }
+tilo-i18n = { version = "0.1.0", path = "../tilo-i18n" }
 # `storage`: app files through tilo-files in tilo-paths' per-app locations.
 tilo-files = { version = "0.1.0", path = "../../platform/tilo-files", features = ["json"] }
 tilo-paths.workspace = true

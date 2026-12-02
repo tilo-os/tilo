@@ -7,7 +7,7 @@
 
 pub mod behaviour;
 mod i18n {
-    tilo_ui_base::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
+    tilo_i18n::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
 }
 pub mod fabric;
 

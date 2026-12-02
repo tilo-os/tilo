@@ -21,11 +21,11 @@ const TRANSLATIONS: &[(&str, &str)] = &[(
 /// in a window and in what its host wrote beside it.
 const TOOLKIT: (&str, &str) = (
     "en-US",
-    include_str!("../../../ui/ui-base/locales/en-US.ftl"),
+    include_str!("../../../ui/tilo-i18n/locales/en-US.ftl"),
 );
 const TOOLKIT_TRANSLATIONS: &[(&str, &str)] = &[(
     "de-DE",
-    include_str!("../../../ui/ui-base/locales/de-DE.ftl"),
+    include_str!("../../../ui/tilo-i18n/locales/de-DE.ftl"),
 )];
 
 /// `translations`' phrases of `wanted`, in its own language when there are any, else `source`.

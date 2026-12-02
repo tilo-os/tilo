@@ -377,8 +377,8 @@ tilo_test_env::scenario! {
 }
 #[test]
 fn every_builtin_kind_is_named_in_the_shells_language() {
-    const SOURCE: &str = include_str!("../../../../ui-base/locales/en-US.ftl");
-    const GERMAN: &str = include_str!("../../../../ui-base/locales/de-DE.ftl");
+    const SOURCE: &str = include_str!("../../../../tilo-i18n/locales/en-US.ftl");
+    const GERMAN: &str = include_str!("../../../../tilo-i18n/locales/de-DE.ftl");
     let kinds = [
         ResourceKind::Action,
         ResourceKind::Application,

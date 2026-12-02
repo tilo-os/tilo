@@ -94,10 +94,15 @@ fn views_count(text: &str) -> u64 {
 /// An 8 by 8 PNG, as the picture fetch answers: a real still, which the window's own decoder
 /// reads as a picture.
 fn png() -> Vec<u8> {
+    use image::ImageEncoder as _;
     let rgba: Vec<u8> = std::iter::repeat_n([40u8, 120, 200, 255], 8 * 8)
         .flatten()
         .collect();
-    tilo_ui_base::png::encode_rgba8(8, 8, &rgba).expect("a png")
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(&rgba, 8, 8, image::ExtendedColorType::Rgba8)
+        .expect("a png");
+    bytes
 }
 
 /// The recording as the client's page: its pictures fetched (answering a real PNG) and kept in

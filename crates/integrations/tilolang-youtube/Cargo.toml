@@ -7,7 +7,6 @@ license.workspace = true
 description = "The YouTube origin of tilolang packages: keeps a package's youtube types in step with YouTube, through the InnerTube client the platform ships."
 
 [dependencies]
-tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 tilolang-tilo = { path = "../../lang/tilolang-tilo" }
 wire-frame = { package = "tilo-wire-frame", path = "../../platform/wire-frame" }
 tilolang-runtime = { path = "../../lang/tilolang-runtime" }
@@ -41,6 +40,7 @@ connector = ["dep:runtime-portal"]
 [dev-dependencies]
 # The documents the native Tube kept, read as a workspace hands them to the migration.
 automerge.workspace = true
+image = { workspace = true, features = ["png"] }
 tempfile.workspace = true
 
 [lints]

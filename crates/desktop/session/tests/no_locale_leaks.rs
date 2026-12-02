@@ -17,7 +17,7 @@ use tilo_ui_base::{i18n::ArgValue, i18n::EmbeddedCatalog, i18n::I18nManager};
 /// The toolkit's widget labels, in the languages every binary carries them.
 const TOOLKIT_EN: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../ui/ui-base/locales/en-US.ftl"
+    "/../../ui/tilo-i18n/locales/en-US.ftl"
 ));
 
 /// The Settings index: every window offers the same settings, in the same words.

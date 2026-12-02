@@ -696,8 +696,8 @@ fn draw_once(vp: &mut VideoPlayer) {
 #[test]
 fn a_german_shell_hears_the_transport_in_german() {
     use tilo_ui_base::i18n::I18nManager;
-    const EN: &str = include_str!("../../ui-base/locales/en-US.ftl");
-    const DE: &str = include_str!("../../ui-base/locales/de-DE.ftl");
+    const EN: &str = include_str!("../../tilo-i18n/locales/en-US.ftl");
+    const DE: &str = include_str!("../../tilo-i18n/locales/de-DE.ftl");
     I18nManager::install("en-US", "de-DE", &[("en-US", EN), ("de-DE", DE)]).unwrap();
 
     let mut engine = media::MediaEngine::new_synthesized();

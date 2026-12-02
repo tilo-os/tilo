@@ -135,7 +135,8 @@ pub mod held_images;
 #[cfg(feature = "native")]
 pub mod host_appearance;
 pub mod host_data;
-pub mod i18n;
+pub use tilo_i18n as i18n;
+pub use tilo_i18n::embedded_catalog;
 pub mod icons;
 pub mod image_decoders;
 pub mod image_store;
