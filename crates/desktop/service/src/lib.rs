@@ -448,6 +448,13 @@ pub trait WorkspaceStore {
     /// The workspace's resources moved on elsewhere: answers the store kept of the reads it was
     /// asked are read again. A store that keeps none has nothing to forget.
     fn moved(&self) {}
+
+    /// Whether the apps' records are moving into the workspace ([`Service::keep_in_workspace`]):
+    /// a move is asked again from its start until the workspace answered all of it, and while it
+    /// is under way each pass reads what the first read, so a step asked again writes what it
+    /// wrote then. Once it is done, what was read is read again. A store that keeps no answers
+    /// has nothing to hold.
+    fn moving(&self, _moving: bool) {}
 }
 
 /// `resource` offering every action of the vocabulary `E`.

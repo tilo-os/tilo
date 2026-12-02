@@ -63,6 +63,9 @@ impl crate::Shared {
         // the pass the store wakes the loop for ([`patience`]): an answer still on its way is the
         // move asked again then, never a workspace refusal, which would leave the records where
         // they are for good. A thread off the loop waits for the device's answers instead.
+        // Each pass of the move reads what its first read, so a step asked again writes what it
+        // wrote then, and a write on its way is answered once ([`Told::moving`]).
+        store.moving(true);
         let moved = {
             let _waits = WaitsForAnswers::now();
             self.services.borrow_mut().keep_in_workspace(&store)
@@ -107,6 +110,7 @@ impl crate::Shared {
                 tracing::warn!("the apps' calls of other apps reach no workspace");
             }
         }
+        store.moving(false);
         *self.app_stores.borrow_mut() = kept;
     }
 }
@@ -445,6 +449,9 @@ struct GaveUp {
     /// The reads on their way when this device wrote what they read: each answer wakes the pass
     /// that waits for it, and is not kept, so that pass asks again and reads what the write left.
     outdated: std::collections::BTreeSet<String>,
+    /// Whether the apps' records are moving into the workspace: nothing kept is let go until the
+    /// move is done ([`Told::moving`]).
+    moving: bool,
 }
 
 impl Told {
@@ -457,8 +464,13 @@ impl Told {
     fn answered(&self, key: &str, answer: &Result<Vec<u8>, String>) {
         let waited = {
             let mut held = self.lock();
+            // Past the bound reads go first: a write's answer is what keeps it from being sent
+            // again.
             if held.answers.len() >= Self::KEPT {
-                held.answers.clear();
+                held.answers.retain(|key, _| writes(key));
+                if held.answers.len() >= Self::KEPT {
+                    held.answers.clear();
+                }
             }
             if !held.outdated.remove(key) {
                 held.answers.insert(key.to_owned(), answer.clone());
@@ -503,6 +515,9 @@ impl Told {
     /// being kept. What a write answered stays: a write asked again unchanged is answered once.
     fn wrote(&self, app: &str) {
         let mut held = self.lock();
+        if held.moving {
+            return;
+        }
         let read_of_app = |key: &str| app_of(key) == app && !writes(key);
         held.answers.retain(|key, _| !read_of_app(key));
         let coming: Vec<String> = held
@@ -518,12 +533,35 @@ impl Told {
     /// still on its way answers what stood before the move: its answer wakes the pass waiting for
     /// it, which asks again, and is not kept. Forgotten with the rest, that answer would wake
     /// nothing, and a view that drew its waiting state for it (the shell's layout right after
-    /// its own write moved the record) would wait for good.
+    /// its own write moved the record) would wait for good. A write is not let go: one on its
+    /// way is never asked again, and what one answered answers the step that asks it again.
+    /// While the apps' records move in, nothing is let go.
     fn forget(&self) {
         let mut held = self.lock();
-        held.answers.clear();
-        let coming: Vec<String> = held.waited.iter().cloned().collect();
+        if held.moving {
+            return;
+        }
+        held.answers.retain(|key, _| writes(key));
+        let coming: Vec<String> = held
+            .waited
+            .iter()
+            .filter(|key| !writes(key))
+            .cloned()
+            .collect();
         held.outdated.extend(coming);
+    }
+
+    /// The apps' records begin moving into the workspace, or are done moving. A move is asked
+    /// again from its start until the workspace answered all of it: while it is under way every
+    /// pass reads what the first read, so a step asked again writes what it wrote then and is
+    /// answered from what that write answered. Read again, a step would see its own write and
+    /// make another (a project placed after the last, itself), one more each pass. Once the move
+    /// is done, what was read is read again.
+    fn moving(&self, moving: bool) {
+        let was = std::mem::replace(&mut self.lock().moving, moving);
+        if was && !moving {
+            self.forget();
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, GaveUp> {
@@ -546,6 +584,48 @@ enum Kept {
 /// The app a command's key names ([`HeldStore::command`]): the part before the first separator.
 fn app_of(key: &str) -> &str {
     key.split('\u{0}').next().unwrap_or(key)
+}
+
+/// The key `command` of `app` is asked and answered under ([`asked_of`]). A read is its command.
+/// A write is what it writes and the invocation it carries, never when it was stamped: the same
+/// step of an invocation asked again on a later pass is the same write, answered once, and two
+/// presses of the same thing are two invocations, two writes.
+fn key_of(app: &str, command: &str) -> String {
+    let key = format!("{app}\u{0}{command}");
+    if !writes(&key) {
+        return key;
+    }
+    tilo_failure::ignored!(
+        "a write that is no JSON carries no stamp to leave out, and is keyed as it is",
+        serde_json::from_str::<serde_json::Value>(command).map_or(key, |mut written| {
+            unstamp(&mut written);
+            format!("{app}\u{0}{written}")
+        })
+    )
+}
+
+/// `written` with every stamp's time left out: when the step ran, which a step asked again
+/// stamps anew.
+fn unstamp(written: &mut serde_json::Value) {
+    match written {
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields.iter_mut() {
+                if name == "stamp"
+                    && let serde_json::Value::Object(stamp) = value
+                {
+                    if let Some(at) = stamp.get_mut("at") {
+                        *at = serde_json::Value::String(String::new());
+                    }
+                    if let Some(moment) = stamp.get_mut("moment") {
+                        *moment = serde_json::Value::from(0_u64);
+                    }
+                }
+                unstamp(value);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(unstamp),
+        _ => {}
+    }
 }
 
 /// Whether the command a key names ([`HeldStore::command`]) writes. One that does not parse is
@@ -643,7 +723,7 @@ fn asked_of(
     command: &str,
     ask: impl std::future::Future<Output = Result<Vec<u8>, String>> + Send + 'static,
 ) -> Result<Vec<u8>, String> {
-    let key = format!("{app}\u{0}{command}");
+    let key = key_of(app, command);
     // A write moves what the app's reads read: none of their answers is read again after it.
     if writes(&key) {
         told.wrote(app);
@@ -715,6 +795,10 @@ impl tilo_service::WorkspaceStore for HeldStore {
 
     fn moved(&self) {
         self.told.forget();
+    }
+
+    fn moving(&self, moving: bool) {
+        self.told.moving(moving);
     }
 }
 
@@ -1059,12 +1143,190 @@ mod tests {
         drop(waits);
     }
 
-    /// A read the pass gave up on, whose answer comes after the workspace moved on, still wakes
-    /// the pass, which asks again and reads the record as it moved. A view that drew its waiting
-    /// state for the read waits for that wake: the shell's layout, right after its own write came
-    /// back from the device as a move of its record.
+    /// A write of a step, `title`d, as the invocation `invocation` stamps it at `moment`: what a
+    /// step asked again on a later pass writes, the same but for when it was stamped.
+    fn put(invocation: &str, title: &str, moment: u64) -> String {
+        let fields = std::collections::BTreeMap::from([(
+            "title".to_owned(),
+            collab_types::store::Cell::One(collab_types::store::Value::Text(title.to_owned())),
+        )]);
+        serde_json::to_string(&Command::Put {
+            kind: "tl.app.Task".to_owned(),
+            id: "task".to_owned(),
+            resource: collab_types::store::Resource {
+                readers: "*".to_owned(),
+                parent: None,
+                order: None,
+                fields,
+                read: None,
+            },
+            stamp: collab_types::Stamp {
+                verb: "new_task".to_owned(),
+                invocation: invocation.to_owned(),
+                at: format!("2026-12-02T11:41:{:02}Z", moment % 60),
+                moment,
+                ..collab_types::Stamp::default()
+            },
+        })
+        .unwrap()
+    }
+
+    /// What the daemon answers a command it must not be asked for: one on its way.
+    fn asked_again() -> Daemon {
+        Box::pin(async { panic!("the device is asked again for a command on its way") })
+    }
+
+    /// A step asked again on pass after pass while its write is on its way is the same write,
+    /// stamped anew: the device is asked for it once, every pass in between waits for that
+    /// answer, and the pass the answer wakes reads it. A store asking each pass's write would send
+    /// the device one more on every pass while it is slow to answer, and fall further behind.
     #[test]
-    fn a_read_on_its_way_when_the_workspace_moves_wakes_the_pass_and_is_asked_again() {
+    fn a_step_asked_again_while_its_write_is_on_its_way_is_sent_once() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        // The device answers the write only once the test lets it.
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        let first = {
+            let record = Arc::clone(&record);
+            asked_of(
+                &told,
+                &asked,
+                runtime.handle(),
+                "app",
+                &put("r-1", "Book the ferry", 1),
+                async move {
+                    let _ = answering.await;
+                    record.fetch_add(1, Ordering::SeqCst);
+                    Ok(b"taken".to_vec())
+                },
+            )
+        };
+        assert_eq!(
+            first.unwrap(),
+            super::pending().unwrap(),
+            "the write is on its way"
+        );
+        for pass in 2..12 {
+            let again = asked_of(
+                &told,
+                &asked,
+                runtime.handle(),
+                "app",
+                &put("r-1", "Book the ferry", pass),
+                asked_again(),
+            );
+            assert_eq!(
+                again.unwrap(),
+                super::pending().unwrap(),
+                "pass {pass} waits for it"
+            );
+        }
+        answer.send(()).unwrap();
+        wakes.recv().unwrap();
+        let read = asked_of(
+            &told,
+            &asked,
+            runtime.handle(),
+            "app",
+            &put("r-1", "Book the ferry", 12),
+            asked_again(),
+        );
+        assert_eq!(
+            read.unwrap(),
+            b"taken",
+            "the woken pass reads what the write answered"
+        );
+        assert_eq!(
+            record.load(Ordering::SeqCst),
+            1,
+            "the device took the write once"
+        );
+    }
+
+    /// The workspace moving on (another device's change, or this write landing) lets go of what
+    /// was read, never of a write: one on its way is not asked again, and the step asked again
+    /// after it reads what it answered.
+    #[test]
+    fn a_write_on_its_way_when_the_workspace_moves_is_sent_once() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, _record) = kept_store(woken);
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        let first = asked_of(
+            &told,
+            &asked,
+            runtime.handle(),
+            "app",
+            &put("r-1", "Ferry", 1),
+            async move {
+                let _ = answering.await;
+                Ok(b"taken".to_vec())
+            },
+        );
+        assert_eq!(first.unwrap(), super::pending().unwrap());
+        told.forget();
+        let again = asked_of(
+            &told,
+            &asked,
+            runtime.handle(),
+            "app",
+            &put("r-1", "Ferry", 2),
+            asked_again(),
+        );
+        assert_eq!(
+            again.unwrap(),
+            super::pending().unwrap(),
+            "still on its way, not asked again"
+        );
+        answer.send(()).unwrap();
+        wakes.recv().unwrap();
+        told.forget();
+        let read = asked_of(
+            &told,
+            &asked,
+            runtime.handle(),
+            "app",
+            &put("r-1", "Ferry", 3),
+            asked_again(),
+        );
+        assert_eq!(
+            read.unwrap(),
+            b"taken",
+            "what it answered outlives the workspace moving on"
+        );
+    }
+
+    /// Two presses of the same thing are two invocations: each is its own write, whatever they
+    /// write alike, and the device takes both.
+    #[test]
+    fn two_presses_writing_alike_are_two_writes() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let _waits = WaitsForAnswers::now();
+        for invocation in ["r-1", "r-2"] {
+            let written = asked_of(
+                &told,
+                &asked,
+                runtime.handle(),
+                "app",
+                &put(invocation, "", 1),
+                write_of(&record),
+            );
+            assert_eq!(written.unwrap(), b"taken");
+        }
+        assert_eq!(
+            record.load(Ordering::SeqCst),
+            2,
+            "the device took both presses"
+        );
+    }
+
+    /// A read on its way when the workspace moves on wakes the pass waiting for it, which asks
+    /// it again once and reads what the workspace holds now.
+    #[test]
+    fn a_read_on_its_way_when_the_workspace_moves_is_asked_again_once() {
         let runtime = runtime();
         let (woken, wakes) = std::sync::mpsc::channel();
         let (told, asked, record) = kept_store(woken);
@@ -1074,29 +1336,61 @@ mod tests {
             let _ = answering.await;
             Ok(b"0".to_vec())
         });
-        assert!(
-            first.is_ok_and(|reply| reply == super::pending().unwrap()),
-            "the read is on its way"
-        );
-        record.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(first.unwrap(), super::pending().unwrap());
+        record.store(1, Ordering::SeqCst);
         told.forget();
-        answer.send(()).unwrap();
-        wakes
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("the answer wakes the pass that waited for it");
-        let _waits = WaitsForAnswers::now();
+        let waiting = asked_of(&told, &asked, runtime.handle(), "app", &read, asked_again());
         assert_eq!(
-            asked_of(
-                &told,
-                &asked,
-                runtime.handle(),
-                "app",
-                &read,
-                read_of(&record)
-            )
-            .unwrap(),
+            waiting.unwrap(),
+            super::pending().unwrap(),
+            "it waits for the read on its way"
+        );
+        answer.send(()).unwrap();
+        wakes.recv().unwrap();
+        let _waits = WaitsForAnswers::now();
+        let again = asked_of(
+            &told,
+            &asked,
+            runtime.handle(),
+            "app",
+            &read,
+            read_of(&record),
+        );
+        assert_eq!(
+            again.unwrap(),
             b"1",
-            "the woken pass reads the record as it moved"
+            "the read is asked again and reads what moved"
+        );
+    }
+
+    /// While the apps' records move into the workspace, each pass of the move reads what its
+    /// first pass read, whatever lands meanwhile, so a step asked again writes what it wrote then;
+    /// once the move is done, the read is asked again. A move that read its own write would write
+    /// again on every pass: a project placed after the last project, itself.
+    #[test]
+    fn a_move_reads_what_its_first_pass_read_until_it_is_done() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, write) = commands();
+        let _waits = WaitsForAnswers::now();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(&told, &asked, runtime.handle(), "app", command, daemon)
+        };
+        told.moving(true);
+        assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+        assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
+        told.forget();
+        assert_eq!(
+            ask(&read, read_of(&record)).unwrap(),
+            b"0",
+            "the pass asked again reads what the move read first"
+        );
+        told.moving(false);
+        assert_eq!(
+            ask(&read, read_of(&record)).unwrap(),
+            b"1",
+            "the move done, the read reads what the workspace holds"
         );
     }
 
