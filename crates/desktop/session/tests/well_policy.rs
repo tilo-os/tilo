@@ -468,3 +468,300 @@ fn a_window_stays_in_its_well_through_a_theme_switch_input_and_a_move() {
     );
     stands(&mut policy, "after the move");
 }
+
+/// A card an app draws floats over the windows where the layer puts it: the compositor stands it
+/// above them, and it takes no focus as it shows, so the person's keys stay in the window they work
+/// in. A window of the shell's own takes its tab, and the focus, as before.
+#[test]
+fn a_card_stands_over_the_windows_and_leaves_the_focus_where_it_is() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let shell = desktop(tilo_desktop_model::WorkspaceId::new(), 7);
+    let mut policy = shell.well_policy();
+    let outputs = output();
+    let (window, _key) = mapped(&mut policy, 44, "org.example.App");
+    assert!(
+        !policy.overlay(&window) && policy.focus_on_map(&window),
+        "an app's own window is no card: it stands among the windows and takes the focus"
+    );
+    // The app's route asks to float: the session grants its card and the layer places it.
+    let at = ui::kurbo::Rect::new(900.0, 40.0, 1200.0, 200.0);
+    shell.with_policy(|policy| policy.cards().place("r0ute", (300, 160), Some(at)));
+    let card = window_of(45, "so.tilo.shell-float.r0ute");
+    assert_eq!(
+        policy.initial_size(&card, &outputs),
+        Some((300, 160)),
+        "the card opens at the size its app asked for"
+    );
+    assert!(
+        policy.well_key(45).is_none(),
+        "the card takes no tab of the shell's"
+    );
+    assert!(
+        policy.overlay(&card),
+        "the card stands over the windows, not among them"
+    );
+    assert!(
+        !policy.focus_on_map(&card),
+        "the card takes no focus as it shows"
+    );
+    assert_eq!(
+        policy.place(&card, (300, 160), &outputs),
+        LayoutPoint::from((900, 40)),
+        "it stands where the layer put it"
+    );
+    assert_eq!(
+        policy.focused(),
+        Some(44),
+        "the window the person works in keeps the focus"
+    );
+}
+
+/// The keys a person types at a window on its way to them wait for it: a window the shell placed
+/// takes the focus but has drawn nothing, so a key sent now would reach no one. Once it shows a
+/// buffer (the compositor lists it) the keys flow again, and a window gone before it showed holds
+/// nothing either.
+#[test]
+fn keys_wait_for_the_window_in_front_until_it_shows() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut policy = desktop(tilo_desktop_model::WorkspaceId::new(), 7).well_policy();
+    let outputs = output();
+    assert!(
+        !policy.keyboard_awaits_window(),
+        "with no window coming, no key waits"
+    );
+    let (window, _key) = mapped(&mut policy, 46, "org.example.App");
+    assert_eq!(policy.focused(), Some(46), "the new window is in front");
+    assert!(
+        policy.keyboard_awaits_window(),
+        "the keys wait for the window in front, which has not shown yet"
+    );
+    let size = policy.initial_size(&window, &outputs).expect("a size");
+    let at = policy.place(&window, size, &outputs);
+    policy
+        .arrange(&[(window, LayoutRect::new(at, size.into()))], &outputs)
+        .expect("a placement");
+    assert!(
+        !policy.keyboard_awaits_window(),
+        "a window that has shown takes the keys at once"
+    );
+    // A second window opens, and goes before it shows: nothing is left to wait for.
+    let (second, _key) = mapped(&mut policy, 47, "org.example.Other");
+    assert!(policy.keyboard_awaits_window());
+    policy.withdrawn(&second);
+    assert!(
+        !policy.keyboard_awaits_window(),
+        "a window gone before it showed holds no key"
+    );
+}
+
+/// A window of `app_id` as a client names itself, made by no app the session started.
+fn window_of(id: u64, app_id: &str) -> WindowInfo {
+    WindowInfo {
+        id,
+        app_id: Some(app_id.into()),
+        ..WindowInfo::default()
+    }
+}
+
+/// A dialog stands centred over its window in the same pass its window's well moves: a canvas pan
+/// carries the dialog with the window, never leaving it a frame behind.
+#[test]
+fn a_dialog_moves_with_its_windows_well_in_the_same_pass() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut policy = desktop(tilo_desktop_model::WorkspaceId::new(), 7).well_policy();
+    let outputs = output();
+    let (window, key) = mapped(&mut policy, 48, "org.example.Editor");
+    let wells = policy.wells();
+    let canvas: Element = Box::new(Map::new().pin(
+        "pin",
+        PinPlace {
+            x: 100.0,
+            y: 100.0,
+            width: 400.0,
+            height: None,
+            band: 0.0,
+            hug: false,
+            grows: false,
+        },
+        Box::new(WindowWell::new(key.clone())),
+    ));
+    let mut harness = Driver::new(ui::State::new(), canvas, VIEWPORT);
+    let _installed = window_well::install(wells.clone());
+    harness.relayout();
+    let size = policy.initial_size(&window, &outputs).expect("a size");
+    let at = policy.place(&window, size, &outputs);
+    let shown = LayoutRect::new(at, size.into());
+    let dialog = WindowInfo {
+        parent: Some(48),
+        ..window_of(49, "org.example.Editor")
+    };
+    assert_eq!(
+        policy.initial_size(&dialog, &outputs),
+        None,
+        "a dialog picks its own size"
+    );
+    let asked = (120, 80);
+    let dialog_at = policy.place(&dialog, asked, &outputs);
+    let drawn = LayoutRect::new(dialog_at, asked.into());
+    // The window stands at its well's whole-pixel corner, at the well's size.
+    let centred = |well: ui::kurbo::Rect| {
+        LayoutPoint::from((
+            round(f64::from(round(well.x0)) + (well.width() - f64::from(asked.0)) / 2.0),
+            round(f64::from(round(well.y0)) + (well.height() - f64::from(asked.1)) / 2.0),
+        ))
+    };
+    let arranged = |policy: &mut WellPolicy| {
+        policy
+            .arrange(
+                &[(window.clone(), shown), (dialog.clone(), drawn)],
+                &outputs,
+            )
+            .expect("a placement")
+            .into_iter()
+            .find(|placed| placed.id == 49)
+            .expect("the dialog is placed")
+    };
+    let before = wells.well(&key).expect("the well is on screen");
+    let placed = arranged(&mut policy);
+    assert_eq!(placed.location, centred(before), "centred over its window");
+    assert!(placed.size.is_none(), "it keeps the size it chose");
+    // The canvas pans: the window's well moves, and the dialog with it in this pass.
+    let map = harness
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<Map>())
+        .expect("the canvas is the root");
+    let mut camera = map.camera();
+    camera.pan_by(ui::kurbo::Vec2::new(60.0, 40.0));
+    map.set_camera(camera);
+    harness.recompose().expect("the canvas lays out");
+    let after = wells.well(&key).expect("the well is still on screen");
+    assert_ne!(after, before, "the pan moved the well");
+    assert_eq!(
+        arranged(&mut policy).location,
+        centred(after),
+        "the dialog moved with its window in the same pass"
+    );
+}
+
+/// A window asking to be moved or resized by the pointer is refused: the shell lays its windows
+/// out, so a grab would be undone a frame later. Covering the display stays the compositor's.
+#[test]
+fn a_window_asking_to_move_or_resize_itself_is_refused() {
+    use tilo_compositor::WindowRequest;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut policy = desktop(tilo_desktop_model::WorkspaceId::new(), 7).well_policy();
+    let (window, _key) = mapped(&mut policy, 50, "org.example.App");
+    for refused in [
+        WindowRequest::Move,
+        WindowRequest::Resize(tilo_compositor::ResizeEdges::default()),
+        WindowRequest::Minimize,
+    ] {
+        assert!(
+            !policy.request(&window, &refused),
+            "{refused:?} asks for nothing"
+        );
+    }
+    assert!(policy.request(
+        &window,
+        &WindowRequest::Fullscreen {
+            on: true,
+            output: None
+        }
+    ));
+}
+
+/// A dialog of a window in a strip other than the one in front stands over its window: the shell
+/// draws every strip of the workspace, so a window whose strip is not in front is still on screen,
+/// in its well, and its dialog with it.
+#[test]
+fn a_dialog_of_a_window_in_another_strip_stands_over_it() {
+    use tilo_session_core::desktop::navigation::ChromeEffect;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let shell = desktop(tilo_desktop_model::WorkspaceId::new(), 7);
+    let mut policy = shell.well_policy();
+    let outputs = output();
+    let (editor, editor_key) = mapped(&mut policy, 52, "org.example.Editor");
+    let (other, other_key) = mapped(&mut policy, 53, "org.example.Other");
+    // The shell draws both windows, one under the other, as it draws each strip as a row.
+    let wells = policy.wells();
+    let frame: Element = Box::new(
+        Column::new()
+            .with_no_padding()
+            .push(Box::new(WindowWell::new(editor_key.clone())))
+            .push(Box::new(WindowWell::new(other_key))),
+    );
+    let mut harness = Driver::new(ui::State::new(), frame, VIEWPORT);
+    let _installed = window_well::install(wells.clone());
+    harness.relayout();
+    let editor_well = wells
+        .well(&editor_key)
+        .expect("the editor's well is on screen");
+    // The other window goes to a strip of its own, and that strip comes in front: the editor's
+    // strip is not the one in front any more.
+    let other_tab = shell.tab_of(53).expect("its tab");
+    shell
+        .with_policy(|policy| {
+            policy.handle().perform_verb(&ChromeEffect::MoveToNewStrip {
+                tab: other_tab.to_string(),
+            })
+        })
+        .expect("the window moves to a strip of its own");
+    shell.pass();
+    let placed = |policy: &mut WellPolicy, window: &WindowInfo| {
+        let size = policy.initial_size(window, &outputs).expect("a size");
+        LayoutRect::new(policy.place(window, size, &outputs), size.into())
+    };
+    let (editor_at, other_at) = (placed(&mut policy, &editor), placed(&mut policy, &other));
+    assert_eq!(
+        shell.with_policy(|policy| policy.focused()),
+        Some(53),
+        "the other window's strip is in front"
+    );
+    let dialog = WindowInfo {
+        parent: Some(52),
+        ..window_of(54, "org.example.Editor")
+    };
+    assert_eq!(policy.initial_size(&dialog, &outputs), None);
+    let asked = (120, 80);
+    let drawn = LayoutRect::new(policy.place(&dialog, asked, &outputs), asked.into());
+    let placed = policy
+        .arrange(
+            &[
+                (editor, editor_at),
+                (other, other_at),
+                (dialog.clone(), drawn),
+            ],
+            &outputs,
+        )
+        .expect("a placement")
+        .into_iter()
+        .find(|placed| placed.id == 54)
+        .expect("the dialog is placed");
+    assert_eq!(
+        placed.location,
+        LayoutPoint::from((
+            round(f64::from(round(editor_well.x0)) + (editor_well.width() - 120.0) / 2.0),
+            round(f64::from(round(editor_well.y0)) + (editor_well.height() - 80.0) / 2.0),
+        )),
+        "the dialog stands centred over its window, whose strip is not in front"
+    );
+}
+
+/// A presentation's audience window is the compositor's to place on the audience's display: the
+/// shell never places it, so the keys never wait for it, even while it is the window in front.
+#[test]
+fn keys_never_wait_for_an_audience_window() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut policy = desktop(tilo_desktop_model::WorkspaceId::new(), 7).well_policy();
+    let (_audience, _key) = mapped(&mut policy, 55, "org.example.Slides.audience");
+    assert_eq!(
+        policy.focused(),
+        Some(55),
+        "the audience window is in front"
+    );
+    assert!(
+        !policy.keyboard_awaits_window(),
+        "no key waits for a window the shell never places"
+    );
+}

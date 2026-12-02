@@ -1539,9 +1539,13 @@ impl Apps {
             // holds it yet. The open waits in the tab the shell held for it rather than starting
             // the app in a workspace that refuses it.
             let awaited_workspace = self.state.borrow().awaited_workspace;
-            if awaited_workspace.is_some_and(|awaited_workspace| {
+            let aside = awaited_workspace.is_some_and(|awaited_workspace| {
                 self.workspace_of(asked.tab).id == awaited_workspace.to_string()
-            }) {
+            });
+            if let Some(tab) = asked.tab {
+                desktop.with_policy(|policy| policy.set_launch_aside(tab, aside));
+            }
+            if aside {
                 self.state.borrow_mut().deferred.push(asked);
                 continue;
             }

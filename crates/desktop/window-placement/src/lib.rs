@@ -623,6 +623,9 @@ pub struct DesktopPolicy {
     names: AppNames,
     /// The tabs held for the apps' coming windows.
     held: Held,
+    /// The held tabs whose launch the session set aside until the workspace it opens into arrives
+    /// on this device: nothing is starting there, so no key waits for them.
+    set_aside: BTreeSet<TabId>,
     /// The tabs the person carried to another workspace, waiting for the
     /// session.
     carried: Carried,
@@ -736,6 +739,7 @@ impl DesktopPolicy {
             placed: BTreeSet::new(),
             mapped: Vec::new(),
             floating: BTreeMap::new(),
+            set_aside: BTreeSet::new(),
             displays: Vec::new(),
             cards: cards::Placements::new(),
             launched_into: None,
@@ -1141,6 +1145,29 @@ impl DesktopPolicy {
     #[must_use]
     pub fn card_size(&self, window: u64) -> Option<(i32, i32)> {
         self.cards.size_of(window)
+    }
+
+    /// Whether `window` is a dialog: it floats over the window it belongs to, in a tab of no
+    /// strip, and keeps the size it chose.
+    #[must_use]
+    pub fn floats(&self, window: u64) -> bool {
+        self.floating.contains_key(&window)
+    }
+
+    /// The window the dialog `window` floats over: the one it belongs to, or the one the dialog it
+    /// is a dialog of belongs to. `None` for a window that is no dialog, or one that belongs to no
+    /// window the desktop holds.
+    #[must_use]
+    pub fn dialog_root(&self, window: u64) -> Option<u64> {
+        let mut root = window;
+        for _ in 0..=self.floating.len() {
+            match self.floating.get(&root) {
+                Some(Some(parent)) => root = *parent,
+                Some(None) => return None,
+                None => return (root != window).then_some(root),
+            }
+        }
+        None
     }
 
     /// Whether `app` has a window shown on the shell now: the activity it
@@ -2061,6 +2088,17 @@ impl DesktopPolicy {
         Some(window)
     }
 
+    /// The session set the launch held in `tab` aside (`true`) until the workspace it opens into
+    /// arrives on this device, or took it up again (`false`): while it is set aside nothing starts
+    /// there, so the person's keys do not wait for it.
+    pub fn set_launch_aside(&mut self, tab: TabId, aside: bool) {
+        if aside {
+            self.set_aside.insert(tab);
+        } else {
+            self.set_aside.remove(&tab);
+        }
+    }
+
     /// Whether the place the person is at waits for the window a launch brings, none having come:
     /// the tab a launch holds is in front of them, or the shell is still making the tab of one they
     /// started in front of them. Their keys are for that window. A session that starts no windows
@@ -2077,9 +2115,15 @@ impl DesktopPolicy {
         if active.is_some_and(|(_, shows_window)| shows_window) {
             return false;
         }
+        // A launch that failed in its tab brings no window: the tab says why instead, and the
+        // keys typed there go on to whatever the person does next.
+        let crashed = self.crashed.borrow();
         let held = self.held.borrow();
         held.values().flatten().any(|held| {
             !held.background
+                && !held
+                    .tab
+                    .is_some_and(|tab| crashed.contains_key(&tab) || self.set_aside.contains(&tab))
                 && match (held.tab, active) {
                     (Some(tab), Some((front, _))) => tab == front,
                     (Some(_), None) => false,

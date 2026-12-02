@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use tilo_compositor::policy::{LayoutPoint, LayoutRect};
-use tilo_compositor::{GestureEvent, WindowInfo, WindowPlacement, WindowPolicy};
+use tilo_compositor::{GestureEvent, WindowInfo, WindowPlacement, WindowPolicy, WindowRequest};
 
 use ui::widget::Wells;
 use ui::widget::arrange::rem_of;
@@ -72,6 +72,9 @@ pub struct WellPolicy {
     /// Those of them that have not shown a buffer yet: they wait in their well, which the
     /// compositor does not list among its windows.
     pending: Vec<u64>,
+    /// Those of them that are a presentation's audience window: the compositor places it on the
+    /// audience's display itself, so it never shows here and no key waits for it.
+    audience: Vec<u64>,
     /// The size each window was last configured to, by its id: what the policy compares a
     /// well against. A client is configured when the room its well gives it changes, not
     /// when what it last committed differs from that room: a terminal rounds what it commits
@@ -92,6 +95,7 @@ impl WellPolicy {
             mapped: Vec::new(),
             gestures: GestureReader::default(),
             pending: Vec::new(),
+            audience: Vec::new(),
             configured: HashMap::new(),
             followers: WindowFollowers::default(),
         }
@@ -126,7 +130,7 @@ impl WellPolicy {
         outputs: &[LayoutRect],
     ) -> (i32, i32) {
         if let Some(size) = self
-            .well_for(window, tab)
+            .well_for(window.id, tab)
             .filter(|well| well.width() >= 1.0 && well.height() >= 1.0)
         {
             return (extent(size.width()), extent(size.height()));
@@ -153,14 +157,97 @@ impl WellPolicy {
             .flatten()
     }
 
+    /// Whether `window` is a dialog: it floats over the window it belongs to and takes no place
+    /// in a strip, so it keeps the size it chose and stands centred over its parent. A card an app
+    /// draws floats too, and takes the size and place its app asked for instead.
+    fn floats(&self, window: &WindowInfo) -> bool {
+        let policy = self.desktop.policy();
+        policy.floats(window.id) && !policy.draws_card(window.id)
+    }
+
+    /// Where the dialog `window` floats at `size`, in the compositor's layout: centred over the
+    /// well of the window it belongs to, wherever the shell stands that window (any row, any
+    /// display), or over the display the person works on while its window is not shown. `None`
+    /// while it is hidden with its window.
+    fn floating_at(&self, window: u64, size: (i32, i32)) -> Option<LayoutPoint> {
+        let (root, tab) = {
+            let policy = self.desktop.policy();
+            let root = policy.dialog_root(window);
+            (root, root.and_then(|root| policy.tab_of(root)))
+        };
+        if let (Some(root), Some(tab)) = (root, tab)
+            && let Some(well) = self
+                .well_for(root, Some(&tab.to_string()))
+                .filter(|well| well.width() >= 1.0 && well.height() >= 1.0)
+        {
+            // The window stands at its well's whole-pixel corner, at the well's size.
+            let area = ui::kurbo::Rect::from_origin_size(
+                (f64::from(round(well.x0)), f64::from(round(well.y0))),
+                well.size(),
+            );
+            let at = tilo_desktop_policy::floating::centred(
+                area,
+                (f64::from(size.0), f64::from(size.1)),
+            );
+            return Some(LayoutPoint::from((round(at.x), round(at.y))));
+        }
+        let policy = self.desktop.policy();
+        let (_, area) = policy
+            .placement()
+            .floating
+            .into_iter()
+            .find(|(id, _)| *id == window)?;
+        drop(policy);
+        let (ox, oy) = self.desktop.origin();
+        let at =
+            tilo_desktop_policy::floating::centred(area, (f64::from(size.0), f64::from(size.1)));
+        Some(LayoutPoint::from((
+            ox.saturating_add(round(at.x)),
+            oy.saturating_add(round(at.y)),
+        )))
+    }
+
+    /// Where a window that takes no well stands, when `window` is one: a card the app draws
+    /// itself, where the session says (the person moving the picture moves the window), or a
+    /// dialog, centred over the window it belongs to (or the display in use) at the size it chose,
+    /// never configured, and off the display while hidden with its parent.
+    fn floating_placement(
+        &self,
+        window: &WindowInfo,
+        current: &LayoutRect,
+    ) -> Option<WindowPlacement> {
+        if let Some(at) = self.card_place(window) {
+            return Some(WindowPlacement {
+                id: window.id,
+                location: LayoutPoint::from((round(at.x0), round(at.y0))),
+                size: Some((extent(at.width()), extent(at.height()))),
+                clip: None,
+                fullscreen: None,
+            });
+        }
+        if !self.floats(window) {
+            return None;
+        }
+        let size = (current.size.w, current.size.h);
+        Some(WindowPlacement {
+            id: window.id,
+            location: self
+                .floating_at(window.id, size)
+                .unwrap_or_else(|| LayoutPoint::from((OFFSTAGE, 0))),
+            size: None,
+            clip: None,
+            fullscreen: None,
+        })
+    }
+
     /// The well of `window`'s tab `key`: the one the part drawing `window`'s display laid out,
     /// so a strip two displays' parts both drew places the window on its own display. A window
     /// on a desktop of one display, or one whose display is not yet known, reads any part's.
-    fn well_for(&self, window: &WindowInfo, tab: Option<&str>) -> Option<ui::kurbo::Rect> {
+    fn well_for(&self, window: u64, tab: Option<&str>) -> Option<ui::kurbo::Rect> {
         let key = tab?;
         self.desktop
             .policy()
-            .display_of(window.id)
+            .display_of(window)
             .and_then(|display| self.wells.well_on(&display.to_string(), key))
             .or_else(|| self.wells.well(key))
     }
@@ -168,7 +255,7 @@ impl WellPolicy {
     /// The room the well of tab `key` leaves a window that opened with no well (the frame has
     /// not laid out): off the output.
     fn place_of(&self, window: &WindowInfo, tab: Option<&str>) -> Option<LayoutPoint> {
-        let well = self.well_for(window, tab)?;
+        let well = self.well_for(window.id, tab)?;
         if well.width() < 1.0 || well.height() < 1.0 {
             return None;
         }
@@ -315,16 +402,65 @@ impl WellPolicy {
 }
 
 impl WindowPolicy for WellPolicy {
-    /// A press the shell wrote to the window in front and its window has not read: the keys
-    /// typed after it wait for the read, in order, so what the press opens is where they go. A
-    /// press already read holds nothing, so a key costs no wait.
+    /// The keyboard waits for the window in front of the person while it cannot take keys yet:
+    /// a press the shell wrote to it that it has not read (the keys typed after it go where the
+    /// press leads, in order), a window the shell placed that has not shown a buffer, or, with no
+    /// window in front, the one a launch is bringing there. A press already read and a window
+    /// already shown hold nothing, so a key costs no wait.
     fn keyboard_awaits_window(&mut self) -> bool {
-        self.desktop
-            .with_policy(|policy| policy.handle().keys_await_press())
+        let (pending, audience) = (&self.pending, &self.audience);
+        self.desktop.with_policy(|policy| {
+            policy.handle().keys_await_press()
+                || match policy.focused() {
+                    Some(window) => pending.contains(&window) && !audience.contains(&window),
+                    None => policy.awaits_launched_window(),
+                }
+        })
+    }
+
+    /// A card's window stands over the windows: it floats where the layer puts it, above the
+    /// workspace it belongs to.
+    fn overlay(&self, window: &WindowInfo) -> bool {
+        self.desktop.policy().draws_card(window.id)
+    }
+
+    /// A card's window takes no focus: the person works in the workspace it floats over, and the
+    /// card is a view of the activity, not a place to type.
+    fn focus_on_map(&mut self, window: &WindowInfo) -> bool {
+        !self.desktop.policy().draws_card(window.id)
     }
 
     fn monitors(&mut self, monitors: &[(LayoutRect, String)], primary: Option<&str>) {
         self.desktop.monitors(monitors, primary);
+    }
+
+    /// Focus follows the pointer onto another display: the display it reaches takes the focus,
+    /// onto the window last focused there, so the person's keys reach a window where they are.
+    fn pointer_moved(&mut self, x: f64, y: f64) {
+        let handle = self.desktop.policy().handle().clone();
+        let (ox, oy) = self.desktop.origin();
+        let (x, y) = (x - f64::from(ox), y - f64::from(oy));
+        let under = handle.read(|tree| {
+            if !tree.is_partitioned() {
+                return None;
+            }
+            tree.outputs
+                .displays
+                .iter()
+                .find(|display| {
+                    x >= display.x
+                        && x < display.x + display.width
+                        && y >= display.y
+                        && y < display.y + display.height
+                })
+                .map(|display| display.id)
+        });
+        if let Some(display) = under
+            && handle.focused_display() != Some(display)
+            && handle.focus_display(display)
+        {
+            self.desktop.ask();
+        }
     }
 
     fn initial_size(&mut self, window: &WindowInfo, outputs: &[LayoutRect]) -> Option<(i32, i32)> {
@@ -333,8 +469,25 @@ impl WindowPolicy for WellPolicy {
         if !self.pending.contains(&window.id) {
             self.pending.push(window.id);
         }
-        if let Some(size) = self.card_size(window) {
-            return Some(size);
+        // A presentation's audience window is the compositor's to place on the display the
+        // audience looks at: it is never placed here, so it never stops pending, and no key may
+        // wait for it.
+        if window
+            .app_id
+            .as_deref()
+            .is_some_and(|app| app.ends_with(tilo_compositor::AUDIENCE_SUFFIX))
+            && !self.audience.contains(&window.id)
+        {
+            self.audience.push(window.id);
+        }
+        if self.desktop.policy().draws_card(window.id) {
+            // A card takes the size its app asked for, and none before it asked: never a share
+            // of the output, which is no card's size.
+            return self.card_size(window);
+        }
+        // A dialog picks its own size: it is configured with none, and keeps what it chose.
+        if self.floats(window) {
+            return None;
         }
         Some(self.well_or_initial_size(tab.as_deref(), window, outputs))
     }
@@ -342,7 +495,7 @@ impl WindowPolicy for WellPolicy {
     fn place(
         &mut self,
         window: &WindowInfo,
-        _size: (i32, i32),
+        size: (i32, i32),
         outputs: &[LayoutRect],
     ) -> LayoutPoint {
         self.desktop.cover(outputs);
@@ -350,6 +503,11 @@ impl WindowPolicy for WellPolicy {
         self.pending.retain(|id| *id != window.id);
         if let Some(at) = self.card_place(window) {
             return LayoutPoint::from((round(at.x0), round(at.y0)));
+        }
+        if self.floats(window) {
+            return self
+                .floating_at(window.id, size)
+                .unwrap_or_else(|| LayoutPoint::from((OFFSTAGE, 0)));
         }
         self.place_of(window, tab.as_deref())
             .unwrap_or_else(|| LayoutPoint::from((OFFSTAGE, 0)))
@@ -387,7 +545,9 @@ impl WindowPolicy for WellPolicy {
         }
         self.mapped.retain(|id| !gone.contains(id));
         self.configured.retain(|id, _| !gone.contains(id));
+        self.audience.retain(|id| !gone.contains(id));
         let mut placement = Vec::with_capacity(windows.len());
+        let mut floating = Vec::new();
         // Where each tab's window stands this pass, from the desktop's origin: what the desktop
         // finds a window's own controls by, so a point aimed at one lands on it.
         let (ox, oy) = self.desktop.origin();
@@ -405,19 +565,13 @@ impl WindowPolicy for WellPolicy {
                 self.desktop.policy().set_app_id(window.id, app_id);
             }
             let tab = self.tab(window);
-            if let Some(at) = self.card_place(window) {
-                // A card the app draws itself takes no well of the shell's: the session says
-                // where its window stands, and the person moving the picture moves the window.
-                placement.push(WindowPlacement {
-                    id: window.id,
-                    location: LayoutPoint::from((round(at.x0), round(at.y0))),
-                    size: Some((extent(at.width()), extent(at.height()))),
-                    clip: None,
-                    fullscreen: None,
-                });
+            if self.card_place(window).is_some() || self.floats(window) {
+                // Placed once every well of this pass stands: a dialog centres over where its
+                // parent stands now, not where it stood a frame ago.
+                floating.push((window, current));
                 continue;
             }
-            let Some(well) = self.well_for(window, tab.as_deref()) else {
+            let Some(well) = self.well_for(window.id, tab.as_deref()) else {
                 // No well on screen: the window waits off it, with the size it has.
                 placement.push(WindowPlacement {
                     id: window.id,
@@ -473,11 +627,17 @@ impl WindowPolicy for WellPolicy {
         self.place_unmapped_wells(&mut contents, (ox, oy));
         self.desktop.policy().handle().place_contents(contents);
         self.desktop.policy().handle().place_drawn_contents(drawn);
+        placement.extend(
+            floating
+                .into_iter()
+                .filter_map(|(window, current)| self.floating_placement(window, current)),
+        );
         Some(placement)
     }
 
     fn withdrawn(&mut self, window: &WindowInfo) {
         self.pending.retain(|id| *id != window.id);
+        self.audience.retain(|id| *id != window.id);
         self.mapped.retain(|id| *id != window.id);
         self.configured.remove(&window.id);
         self.followers.gone(window.id);
@@ -486,6 +646,17 @@ impl WindowPolicy for WellPolicy {
         }
         self.desktop.policy().unmap(window.id);
         self.desktop.ask();
+    }
+
+    /// A window's own asking to be moved or resized with the pointer asks for nothing: the shell's
+    /// wells lay its windows out, and a dialog stands centred over its parent, so a grab the
+    /// compositor started would be undone on the next frame. Minimizing needs somewhere to bring
+    /// a window back from, which the shell has not. Covering the display stays the compositor's.
+    fn request(&mut self, _window: &WindowInfo, request: &WindowRequest) -> bool {
+        !matches!(
+            request,
+            WindowRequest::Move | WindowRequest::Resize(_) | WindowRequest::Minimize
+        )
     }
 
     fn focus_on_click(&mut self, window: &WindowInfo) -> bool {

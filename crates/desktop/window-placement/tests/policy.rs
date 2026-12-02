@@ -1640,3 +1640,59 @@ fn the_keyboard_waits_for_the_window_a_launch_in_front_of_the_person_brings() {
     settle(&mut policy);
     assert!(!policy.awaits_launched_window());
 }
+
+#[test]
+fn a_launch_that_failed_in_front_of_the_person_holds_no_key() {
+    let mut policy = mount();
+    let launch = ChromeEffect::OpenApp {
+        app: "so.tilo.notes".into(),
+        beside: None,
+        background: None,
+        float: None,
+    };
+    policy.handle().dispatch(launch).unwrap();
+    settle(&mut policy);
+    let tab = policy.take_launches()[0].tab.expect("a held tab");
+    assert!(
+        policy.awaits_launched_window(),
+        "the keys wait for the window the launch in front brings"
+    );
+    // It could not start: the tab says why, and no window is coming to take the keys.
+    let answer = tilo_session_core::desktop::outcome::Outcome::new("Notes could not open")
+        .saying("it is not installed here")
+        .retryable("Try again");
+    policy.failed_at(tab, "so.tilo.notes", answer);
+    settle(&mut policy);
+    assert!(
+        !policy.awaits_launched_window(),
+        "a launch that failed brings no window, so no key waits for one"
+    );
+}
+
+#[test]
+fn a_launch_set_aside_until_its_workspace_arrives_holds_no_key() {
+    let mut policy = mount();
+    let launch = ChromeEffect::OpenApp {
+        app: "so.tilo.notes".into(),
+        beside: None,
+        background: None,
+        float: None,
+    };
+    policy.handle().dispatch(launch).unwrap();
+    settle(&mut policy);
+    let tab = policy.take_launches()[0].tab.expect("a held tab");
+    assert!(policy.awaits_launched_window());
+    // The workspace it opens into has not arrived here: the session sets the launch aside, and
+    // nothing is starting, so the person's keys go on.
+    policy.set_launch_aside(tab, true);
+    assert!(
+        !policy.awaits_launched_window(),
+        "a launch set aside holds no key"
+    );
+    // The workspace arrived and the launch starts: its window is on its way again.
+    policy.set_launch_aside(tab, false);
+    assert!(
+        policy.awaits_launched_window(),
+        "the launch taken up again waits for its window"
+    );
+}

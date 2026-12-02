@@ -527,6 +527,25 @@ fn a_dialog_floats_centred_over_its_parent_without_a_tab() {
     let mut client = client(&mut session);
     let parent = tab(&mut session, &mut client, "org.example.Editor");
     let parent_toplevel = client.toplevel(parent).clone();
+    // The shell lays the window out in its own place once it has a frame of it, and configures
+    // the client to the room that place gives it. Draw at each size it is configured to, as a
+    // client does, so the window stands where its place does before a dialog opens over it.
+    let mut drawn = (0, 0);
+    for _ in 0..64 {
+        if let Some(configured) = client.seen.size_at(parent)
+            && configured != drawn
+        {
+            client.show(
+                parent,
+                configured.0,
+                configured.1,
+                crate::common::window::WINDOW_BYTES,
+            );
+            drawn = configured;
+        }
+        client.exchange();
+        session.step(Duration::from_millis(16)).unwrap();
+    }
     map(
         &mut session,
         &mut client,
