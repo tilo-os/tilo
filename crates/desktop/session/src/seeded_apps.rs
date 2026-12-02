@@ -14,7 +14,8 @@
 //!
 //! Each app's resources are the ones its windows open: once the session holds the workspace the
 //! person is in, they are kept in the workspace's store ([`tilo_service::Service::keep_in_workspace`]),
-//! filled with the seed data where the workspace holds none of the app's yet, so the app's window,
+//! filled with the seed data where the workspace is the person's own and holds none of the app's
+//! yet (a workspace they joined is never seeded), so the app's window,
 //! the REPL, an agent's programs and the canvas read and change one copy. Until then they are kept
 //! in memory.
 //!

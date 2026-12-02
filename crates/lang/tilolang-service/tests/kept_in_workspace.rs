@@ -434,6 +434,23 @@ fn a_seed_taken_wholly_as_the_person_lands_whole() {
     );
 }
 
+/// Ada's session moving into Bo's workspace, which she joined as an editor, seeds nothing there:
+/// a development session's sample data is for the person's own workspace, and Bo's holds only
+/// what its members wrote, however many of Ada's devices join it.
+#[test]
+fn a_seed_fills_no_workspace_the_person_joined() {
+    let mut policy = tilo_action_policy::WorkspacePolicy::new("workspace", "bo");
+    policy
+        .members
+        .insert("ada".to_owned(), tilo_action_policy::Role::Editor.into());
+    let (kept, said) = seed_as_ada("ada", policy);
+    kept.expect("the app moves into the workspace Ada joined");
+    assert_eq!(
+        said, "",
+        "nothing of the seed was written into Bo's workspace"
+    );
+}
+
 /// [`Store`], counting the commands it is asked.
 struct Counting(Store, std::cell::Cell<usize>);
 

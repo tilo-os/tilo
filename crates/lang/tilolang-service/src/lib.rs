@@ -214,8 +214,9 @@ impl ResourceService {
         self.link_home = home;
     }
 
-    /// Fill the app's resources with `seed` where they are kept in a workspace that holds none of
-    /// them yet ([`Service::keep_in_workspace`]): a development session's seed data, written once.
+    /// Fill the app's resources with `seed` where they are kept in a workspace the person owns
+    /// that holds none of them yet ([`Service::keep_in_workspace`]): a development session's seed
+    /// data, written once, and never into a workspace the person joined.
     pub fn set_seed(&mut self, seed: impl Fn(&Host) -> Result<(), String> + 'static) {
         self.seed = Some(Box::new(seed));
     }
@@ -1467,9 +1468,15 @@ impl Service for ResourceService {
         // access there, as their window decides it: who the workspace's members are, and what the
         // person may do. A host with no access would decide each as owning the whole tree, so
         // nothing runs there before the workspace's policy has reached this device.
-        if store.access().is_none() {
+        let Some(access) = store.access() else {
             return Err("the workspace's policy has not reached this device yet".to_owned());
-        }
+        };
+        // A development session's seed is sample data for the person's own workspace: a
+        // workspace they joined is someone else's, and holds what its members wrote, never a
+        // fixture each joining device would write into it again.
+        let owns = access
+            .person_id()
+            .is_some_and(|person| access.policy.is_owner(person));
         let port: std::rc::Rc<dyn tilolang_tilo::resources::Port> =
             std::rc::Rc::new(WorkspacePort::new(std::rc::Rc::clone(store), &app));
         let deciding = std::rc::Rc::clone(store);
@@ -1484,27 +1491,28 @@ impl Service for ResourceService {
         host.runtime().decide_by_workspace();
         // Seeded once something besides the app's root is kept: a root alone is what a seed the
         // workspace refused partway left (its keys were not here yet), and it is seeded again.
-        let held = match host.package(&app) {
-            Some(package) => {
-                let mut held = false;
-                for ty in &package.meta.types {
-                    if package.meta.roots.contains(&ty.id) {
-                        continue;
+        let held = !owns
+            || match host.package(&app) {
+                Some(package) => {
+                    let mut held = false;
+                    for ty in &package.meta.types {
+                        if package.meta.roots.contains(&ty.id) {
+                            continue;
+                        }
+                        if !host
+                            .store()
+                            .resources_of(&ty.id)
+                            .map_err(|error| error.to_string())?
+                            .is_empty()
+                        {
+                            held = true;
+                            break;
+                        }
                     }
-                    if !host
-                        .store()
-                        .resources_of(&ty.id)
-                        .map_err(|error| error.to_string())?
-                        .is_empty()
-                    {
-                        held = true;
-                        break;
-                    }
+                    held
                 }
-                held
-            }
-            None => true,
-        };
+                None => true,
+            };
         if !held && let Some(seed) = &self.seed {
             seed(&host)?;
             if let Some(refused) = host.store().take_refusal() {
