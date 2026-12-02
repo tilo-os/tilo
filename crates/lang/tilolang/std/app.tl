@@ -1606,31 +1606,47 @@ view history<R>(of: R) {
                                 // it changes anything; what a step of the person's own offers to
                                 // take back stands beside it.
                                 if let v = s.versions.last() {
+                                    // A version this record cannot review a restore of says why
+                                    // instead of being offered: a menu item that cannot be built
+                                    // never takes the step's row with it.
+                                    let gap = version_gap(of, change_of(v))
                                     ui.MenuButton(
                                         phrase("tilolang-history-actions"),
                                         icon: .more_horizontal,
                                         icon_only: true,
                                         role: .plain,
                                     ) {
-                                        ui.MenuItem(
-                                            phrase("tilolang-history-restore"),
-                                            icon: .history,
-                                        ) {
-                                            // What restoring it would change, read now and
-                                            // pinned, so the restore is refused once anything
-                                            // moved and the person reviews again. A version the
-                                            // record does not hold says why instead.
-                                            on choose: if version_gap(of, change_of(v)) == "" {
-                                                set(review, review_restore(of, change_of(v)))
+                                        if gap == "" {
+                                            ui.MenuItem(
+                                                phrase("tilolang-history-restore"),
+                                                icon: .history,
+                                            ) {
+                                                // What restoring it would change, read now and
+                                                // pinned, so the restore is refused once anything
+                                                // moved and the person reviews again.
+                                                on choose: set(
+                                                        review,
+                                                        review_restore(of, change_of(v)),
+                                                    )
                                                     .then(
                                                         set(problem, ""),
                                                     )
-                                            } else {
-                                                set(
+                                            }
+                                        } else {
+                                            ui.MenuItem(
+                                                phrase("tilolang-history-restore"),
+                                                icon: .history,
+                                                disabled: true,
+                                                description: phrase(
+                                                    "tilolang-history-unavailable",
+                                                    reason: gap,
+                                                ),
+                                            ) {
+                                                on choose: set(
                                                     problem,
                                                     phrase(
                                                         "tilolang-history-unavailable",
-                                                        reason: version_gap(of, change_of(v)),
+                                                        reason: gap,
                                                     ),
                                                 )
                                             }

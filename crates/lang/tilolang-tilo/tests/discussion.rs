@@ -695,6 +695,51 @@ fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration()
                 || word.contains("made_from")),
         "an entry never reads what the action documents: {said:?}"
     );
+    // Every step offers Restore. The newest is Bo's comment, a version made in the discussion's
+    // own document: its review reads, and neither step's row goes without its menu.
+    let restores: Vec<(bool, String)> = section
+        .of_kind("ui.MenuItem")
+        .into_iter()
+        .filter(|node| {
+            matches!(
+                node.props.get("label"),
+                Some(Value::Text(label)) if label == "tilolang-history-restore"
+            )
+        })
+        .map(|node| {
+            let disabled = matches!(node.props.get("disabled"), Some(Value::Bool(true)));
+            let why = match node.props.get("description") {
+                Some(Value::Text(why)) => why.clone(),
+                _ => String::new(),
+            };
+            (disabled, why)
+        })
+        .collect();
+    assert_eq!(
+        restores,
+        [(false, String::new()), (false, String::new())],
+        "each step offers its restore: {restores:?}"
+    );
+    let source = r#"view probe(of: host.Resource) {
+    stack {
+        for s in steps(of) {
+            if let v = s.versions.last() {
+                ui.Text("{review_restore(of, change_of(v)).version}", role: .caption)
+            }
+        }
+    }
+}"#;
+    let mut reviewed = ada
+        .host
+        .runtime()
+        .open_written_view(&viewer, source, &viewer, vec![Value::resource(&task)])
+        .expect("every step's restore is reviewed");
+    let reviewed: Vec<String> = crate::tasks::texts(reviewed.tree());
+    assert_eq!(
+        reviewed.len(),
+        2,
+        "each step reviews a restore: {reviewed:?}"
+    );
 }
 
 /// Ada's workspace with Tasks' discussion scenario run in it: the task it answers with, and what
