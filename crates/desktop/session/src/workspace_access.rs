@@ -19,8 +19,8 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::followed_resource::FollowedResource;
@@ -32,6 +32,7 @@ use tilo_app::tilo_workspace_emoji::{
 };
 use tilo_desktop_model::Workspace;
 use tilo_dialogs::chosen::{AppKey, ChosenTable, Kind as ChosenKind};
+use tilo_lock::MutexRecover as _;
 use tilo_service::{Service, Started};
 use tilo_session_client::daemon_documents::DaemonShell;
 use tilo_session_client::daemon_documents::DaemonWritesFeed;
@@ -386,6 +387,8 @@ struct Inputs {
     tree: u64,
     chosen: u64,
     mounts: u64,
+    /// The records the worker found: a grant on one names its file once it was read.
+    paths: u64,
     outside: u64,
     emoji: u64,
 }
@@ -452,30 +455,101 @@ struct EmojiOpen {
     record: FollowedResource<EmojiRecord>,
 }
 
+/// A record's place as a worker read it: the mounts' revision it was read at, the record, and
+/// where it stands on the host with its path in the workspace's tree, when the mounts hold it.
+type Found = (u64, [u8; 16], Option<(PathBuf, String)>);
+
 /// The host paths, and the workspace tree paths, record ids were read as, at the mounts'
-/// revision they were read at.
-#[derive(Default)]
+/// revision they were read at. The record index is a read of the mount, which waits on the disk
+/// and on the file system's daemon: a worker of its own reads it, and the reading is made again
+/// once it answered ([`Self::revision`]).
+#[cfg_attr(test, derive(Default))]
 struct Paths {
     at: Option<u64>,
-    resolved: std::collections::HashMap<[u8; 16], Option<(PathBuf, String)>>,
+    resolved: std::collections::HashMap<[u8; 16], (PathBuf, String)>,
+    /// The records asked of the worker at these mounts and not answered yet.
+    asked: std::collections::HashSet<[u8; 16]>,
+    /// Where records are asked for; `None` where no worker reads them (a test's, or one that
+    /// could not start, which the error said): nothing is found there.
+    asks: Option<std::sync::mpsc::Sender<(u64, [u8; 16])>>,
+    /// What the worker found, not taken in yet.
+    found: Arc<Mutex<Vec<Found>>>,
+    /// How many records the worker found: a reading made before one landed is made again.
+    landed: Arc<AtomicU64>,
 }
 
 impl Paths {
+    /// Records read on a worker of their own, which wakes the loop with `wake` once it found one.
+    fn new(wake: tilo_service::Wake) -> Self {
+        let found: Arc<Mutex<Vec<Found>>> = Arc::default();
+        let landed: Arc<AtomicU64> = Arc::default();
+        let (asks, asked) = std::sync::mpsc::channel::<(u64, [u8; 16])>();
+        let (finding, landing) = (Arc::clone(&found), Arc::clone(&landed));
+        let started = std::thread::Builder::new()
+            .name("access-records".into())
+            .spawn(move || {
+                while let Ok((mounts, record)) = asked.recv() {
+                    let node = tilo_app_launch::downloaded::workspace_node(record);
+                    let is_found = node.is_some();
+                    finding.lock_recover().push((mounts, record, node));
+                    // A record the mounts do not hold makes no reading again: it is asked for
+                    // again when the reading is made for anything else.
+                    if is_found {
+                        landing.fetch_add(1, Ordering::AcqRel);
+                        wake();
+                    }
+                }
+            });
+        let asks = match started {
+            Ok(_) => Some(asks),
+            Err(error) => {
+                tracing::error!(%error, "the files grants name are not found: the worker that reads the record index did not start");
+                None
+            }
+        };
+        Self {
+            at: None,
+            resolved: std::collections::HashMap::new(),
+            asked: std::collections::HashSet::new(),
+            asks,
+            found,
+            landed,
+        }
+    }
+
+    /// How many records the worker found so far: an input of the reading.
+    fn revision(&self) -> u64 {
+        self.landed.load(Ordering::Acquire)
+    }
+
     /// The record `record` as the mounts at `mounts` say: where it stands on the host, and its
-    /// path in the workspace's tree. Read from the record index when the mounts moved since the
-    /// ones held, or when `record` was not found before. A record the mounts do not hold yet — a
-    /// mount that is not up — is no path kept, so it is looked for again the next time the
-    /// reading is read.
+    /// path in the workspace's tree, once the worker read it from the record index. Read again
+    /// when the mounts moved since. A record not read yet is asked for and is no path now; one the
+    /// mounts do not hold yet — a mount that is not up — is no path kept, so it is looked for
+    /// again the next time the reading is made.
     fn node(&mut self, mounts: u64, record: [u8; 16]) -> Option<&(PathBuf, String)> {
         if self.at != Some(mounts) {
             self.resolved.clear();
+            self.asked.clear();
             self.at = Some(mounts);
         }
-        if let std::collections::hash_map::Entry::Vacant(hole) = self.resolved.entry(record) {
-            let found = tilo_app_launch::downloaded::workspace_node(record)?;
-            hole.insert(Some(found));
+        let landed = std::mem::take(&mut *self.found.lock_recover());
+        for (at, found, node) in landed {
+            if at != mounts {
+                continue;
+            }
+            self.asked.remove(&found);
+            if let Some(node) = node {
+                self.resolved.insert(found, node);
+            }
         }
-        self.resolved.get(&record).and_then(Option::as_ref)
+        if !self.resolved.contains_key(&record)
+            && self.asked.insert(record)
+            && let Some(asks) = &self.asks
+        {
+            let _ = asks.send((mounts, record));
+        }
+        self.resolved.get(&record)
     }
 
     /// The host path of `record` as the mounts at `mounts` say: what a caller reaching the file
@@ -511,7 +585,7 @@ impl Served {
             mounts,
             read_from: RefCell::new(None),
             last: RefCell::new(None),
-            paths: RefCell::new(Paths::default()),
+            paths: RefCell::new(Paths::new(Arc::clone(&wake))),
             daemon,
             wake,
             emoji: RefCell::new(None),
@@ -533,6 +607,7 @@ impl Served {
             tree: self.handle.revision(),
             chosen: self.chosen.as_ref().map_or(0, |table| table.revision()),
             mounts: self.mounts.revision(),
+            paths: self.paths.borrow().revision(),
             // What the packages declare moves only when a surface is named or arrives here: the
             // count of those is read, never the declarations rebuilt and compared each pass.
             outside: collab_types::app_surface::Surfaces::process().registered(),
@@ -2386,6 +2461,56 @@ mod tests {
 
     fn paths() -> Paths {
         Paths::default()
+    }
+
+    /// The record index is read on a worker, never on the thread that makes the reading: asking
+    /// for a record answers at once with no place, and its place lands, waking the loop and
+    /// moving the reading's inputs, once the worker read the mount.
+    #[test]
+    fn a_records_place_is_read_off_the_loop_and_lands_later() {
+        use fs_protocol::projection::{
+            DOCUMENT_INDEX_BY_ID_XATTR_PREFIX, DOCUMENT_INDEX_V2_VERSION, DocumentIndexEntryV1,
+            DocumentIndexExactV2,
+        };
+        let mount = tempfile::tempdir().expect("a mount");
+        let id = uuid::Uuid::from_u128(0x5eed);
+        let exact = DocumentIndexExactV2 {
+            schema_version: DOCUMENT_INDEX_V2_VERSION,
+            revision: "ab".repeat(32),
+            record: DocumentIndexEntryV1 {
+                document_id: fs_protocol::files::FileDocumentId(id),
+                path: "/Plans/trip.md".into(),
+                is_dir: false,
+            },
+        };
+        host_fs::attributes::set(
+            mount.path(),
+            format!("{DOCUMENT_INDEX_BY_ID_XATTR_PREFIX}{id}"),
+            &serde_json::to_vec(&exact).expect("the index entry"),
+        )
+        .expect("the mount's record index");
+        let mut scoped = tilo_test_env::ScopedEnv::new();
+        scoped.set("TILO_WORKSPACE_ROOTS", mount.path());
+        let (woke, woken) = std::sync::mpsc::channel();
+        let woke = Mutex::new(woke);
+        let mut paths = Paths::new(Arc::new(move || {
+            let _ = woke.lock_recover().send(());
+        }));
+        let before = paths.revision();
+        assert_eq!(
+            paths.tree_path(1, *id.as_bytes()),
+            None,
+            "the caller is answered at once, before the mount was read"
+        );
+        woken
+            .recv()
+            .expect("the worker found the record and woke the loop");
+        assert!(paths.revision() > before, "the reading is made again");
+        assert_eq!(paths.tree_path(1, *id.as_bytes()), Some("Plans/trip.md"));
+        assert_eq!(
+            paths.of(1, *id.as_bytes()),
+            Some(&mount.path().join("Plans/trip.md"))
+        );
     }
 
     /// A wake for a service a test drives itself, which nothing wakes.
