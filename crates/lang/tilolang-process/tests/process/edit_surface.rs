@@ -266,3 +266,80 @@ fn an_editor_takes_a_step_back_through_the_published_undo_unasked() {
         "ada's step stands, and her Undo still takes it back"
     );
 }
+
+/// Type one key at the start of the scratchpad's note in `window`, as its person.
+fn type_a_key(host: &mut TilolangProcess, window: &mut Window) {
+    let field = node_with(
+        window.root.as_ref().expect("the scratchpad is shown"),
+        "placeholder",
+        "Start writing",
+    )
+    .expect("the scratchpad's editor is shown")
+    .key
+    .clone();
+    let rich = matches!(window.bound.get(&field), Some(patch::Value::Rich(_)));
+    let target = window
+        .root_target
+        .clone()
+        .expect("the level shows the note");
+    window.send(&[key_edit(rich, Level::Root, &target, &field, 0, 0, "a", 'a')]);
+    settle(host, window);
+}
+
+/// Undo takes back the person's own steps, so it is offered as they can run it: in a note two
+/// members share, a member who wrote nothing yet sees Undo and Redo unavailable however much the
+/// other wrote, and Undo becomes available once they type themselves.
+#[test]
+fn another_members_steps_leave_undo_unavailable_until_the_person_types() {
+    let (app, bundle) = shipped(&shipped_dir().join("scratchpad"));
+    let bus = Rc::<Bus>::default();
+    let route = RouteSpec::app(&app, uuid::Uuid::new_v4());
+    let mut ada_host = TilolangProcess::new(wake());
+    let (mut ada, ada_sent, _) = instance_on(
+        &mut ada_host,
+        spec(1, "ada", &route),
+        bundle.clone(),
+        &route,
+        Rc::default(),
+        &bus,
+    );
+    settle(&mut ada_host, &mut ada);
+    type_a_key(&mut ada_host, &mut ada);
+    assert_eq!(
+        undo_available(&ada_sent, "undo"),
+        Some(true),
+        "ada's Undo takes back what she typed"
+    );
+
+    // Bob opens the note ada wrote in: none of its steps are his.
+    let mut bob_host = TilolangProcess::new(wake());
+    let (mut bob, bob_sent, _) = instance_on(
+        &mut bob_host,
+        spec(2, "bob", &route),
+        bundle,
+        &route,
+        Rc::default(),
+        &bus,
+    );
+    settle(&mut bob_host, &mut bob);
+    assert_eq!(
+        undo_available(&bob_sent, "undo"),
+        Some(false),
+        "bob has no step to take back, so his Undo is unavailable: {:?}",
+        published_undo(&bob_sent, "undo")
+    );
+    assert_eq!(
+        undo_available(&bob_sent, "redo"),
+        Some(false),
+        "and nothing for his Redo to bring back"
+    );
+
+    // Bob types: a step of his own, which his Undo now takes back.
+    type_a_key(&mut bob_host, &mut bob);
+    assert_eq!(
+        undo_available(&bob_sent, "undo"),
+        Some(true),
+        "what bob typed is a step his Undo is offered for: {:?}",
+        published_undo(&bob_sent, "undo")
+    );
+}
