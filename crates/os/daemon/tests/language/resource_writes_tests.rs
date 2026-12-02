@@ -26,7 +26,7 @@ use tilo_workspace_service::workspaces::fixtures::ContentKeys;
 use tilo_actions::remote::CatalogueQuery;
 use tilo_app_host::services::ResourceRequestContext;
 use tilo_workspace_service::workspaces::fixtures::{
-    TestGroupKeys, TestHost, declare_app, given, guest_device, hosting_device_with,
+    TestGroupKeys, TestHost, declare_app, given, guest_device, hosting_device_with, install_app,
     install_app_rooted, invitation_text, member_device, runs_app,
 };
 use tilo_workspace_service::workspaces::{MemberDevice, Workspaces};
@@ -310,6 +310,9 @@ impl Writer {
     ) -> Result<(), String> {
         let mut stamp = create();
         stamp.verb = verb.to_owned();
+        // Each mark is a write of its own: a write repeating an invocation the workspace already
+        // took is that same write.
+        stamp.invocation = uuid::Uuid::new_v4().to_string();
         stamp.args = vec![name.into(), id.into()];
         if let Some(person) = person {
             stamp.invoker = Stamp::by(&tilo_member_types::Actor::Member(
@@ -339,6 +342,9 @@ impl Writer {
             read: None,
         };
         let mut stamp = create();
+        // Each write is a write of its own: a write repeating an invocation the workspace already
+        // took is that same write.
+        stamp.invocation = uuid::Uuid::new_v4().to_string();
         if let Some(person) = &self.of {
             stamp.invoker = Stamp::by(&tilo_member_types::Actor::Member(
                 tilo_member_types::MemberId::person(person.clone()),
@@ -360,16 +366,43 @@ impl Writer {
         (placed, bodies)
     }
 
+    /// Seal `plaintext` as this device's write of `doc`, naming the surface the workspace runs the
+    /// app at: a change that names none is set aside until the workspace runs a version it names.
     fn seal(&mut self, workspace: &str, doc: &str, plaintext: &[u8]) -> Vec<u8> {
         self.seq = self.seq.saturating_add(1);
-        tilo_peer_state::fixture::sealed(
-            &self.keys,
-            (workspace, APP, doc),
-            &self.key,
-            plaintext,
-            self.seq,
+        let artifact = collab_types::document_artifact_id(APP, workspace, doc);
+        let retention = ContentRetention::of_frame(plaintext);
+        let (encryption, mut payload) = self
+            .keys
+            .seal_content(artifact, retention, plaintext)
+            .unwrap();
+        if retention == ContentRetention::Checkpoint {
+            payload = collab_types::SealedCheckpoint::new([], payload)
+                .encode()
+                .unwrap();
+        }
+        let author =
+            collab_types::Ed25519PublicKey::from_bytes(self.key.verifying_key().to_bytes());
+        let mut envelope = collab_types::SignedOp::new_unsigned_with_encryption(
+            payload,
+            artifact,
+            author,
+            collab_types::document_attestation_id(APP, workspace, doc),
+            collab_types::OpKind::Change,
             tilo_clock::wall(),
+            self.seq,
+            encryption,
         )
+        .with_surface(collab_types::app_surface::hash_of(APP));
+        collab_types::sign_op(&mut envelope, &self.key).unwrap();
+        neighbour_wire::NeighbourMsg::AppDocument {
+            peer: tilo_peer_state::peer_handle(author.as_bytes()),
+            app_id: APP.into(),
+            cluster_id: workspace.into(),
+            document_id: doc.into(),
+            envelope: Box::new(envelope),
+            readers: None,
+        }
         .encode()
         .unwrap()
     }
@@ -542,7 +575,7 @@ async fn assert_scribed_as_agent(
     workspaces: &Workspaces,
     context: &ResourceRequestContext,
     cert: &tilo_user_identity::DeviceCert,
-    resource: Resource,
+    title: &str,
     stamp: &Stamp,
 ) -> tilo_actions::Actor {
     // The agent works for the person whose device carried the write: what every receiver
@@ -583,8 +616,9 @@ async fn assert_scribed_as_agent(
             Command::Put {
                 kind: KIND.to_owned(),
                 id: "i-1".to_owned(),
-                resource,
+                resource: signed_issue(title),
                 stamp: Stamp {
+                    verb: tilo_resource_store::FIELD_EDIT.to_owned(),
                     invocation: delivered.0.to_string(),
                     acted_for: Some(acted_for),
                     ..stamp.clone()
@@ -612,6 +646,8 @@ async fn a_device_writes_its_resources_through_the_service_and_reads_them_back()
     }));
     let created = workspaces.create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let context = context(&workspace, &cert);
     // The workspace's content keys are here before an app writes in it.
     let route = super::record_route(&workspace, APP);
@@ -632,28 +668,51 @@ async fn a_device_writes_its_resources_through_the_service_and_reads_them_back()
     };
     assert_delegated_write_refused(&workspaces, &context, &cert, issue("Denied"), stamp.clone())
         .await;
-    for title in ["First", "Renamed"] {
-        workspaces
-            .resource_command(tilo_app_host::services::Decided::by_the_test_device(
-                context.clone(),
-                Command::Put {
-                    kind: KIND.to_owned(),
-                    id: "i-1".to_owned(),
-                    resource: issue(title),
-                    stamp: stamp.clone(),
+    // The first write makes the issue; the second changes it by its kind's field edit, each a
+    // write of its own.
+    workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            Command::Put {
+                kind: KIND.to_owned(),
+                id: "i-1".to_owned(),
+                resource: issue("First"),
+                stamp: Stamp {
+                    invocation: "i1".to_owned(),
+                    ..stamp.clone()
                 },
-            ))
-            .await
-            .unwrap();
-        assert_eq!(
-            title_through_service(&workspaces, &context, "i-1").await,
-            Some(Value::Text(title.into())),
-            "the write is read back at once"
-        );
-    }
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        title_through_service(&workspaces, &context, "i-1").await,
+        Some(Value::Text("First".into())),
+        "the write is read back at once"
+    );
+    workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            context.clone(),
+            Command::Put {
+                kind: KIND.to_owned(),
+                id: "i-1".to_owned(),
+                resource: issue("Renamed"),
+                stamp: Stamp {
+                    verb: tilo_resource_store::FIELD_EDIT.to_owned(),
+                    invocation: "i2".to_owned(),
+                    ..stamp.clone()
+                },
+            },
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        title_through_service(&workspaces, &context, "i-1").await,
+        Some(Value::Text("Renamed".into())),
+        "the write is read back at once"
+    );
     assert_sealed_claims_the_issue(&workspaces, &workspace).await;
-    let agent =
-        assert_scribed_as_agent(&workspaces, &context, &cert, issue("Scribed"), &stamp).await;
+    let agent = assert_scribed_as_agent(&workspaces, &context, &cert, "Scribed", &stamp).await;
     assert_peer_holds_issue(&workspaces, &workspace).await;
     // A reader the issue's set leaves out reads nothing of it.
     assert!(
@@ -952,16 +1011,19 @@ async fn a_members_resource_writes_are_queryable_on_the_host_and_after_a_restart
     let workspaces = server.workspaces().clone();
     let created = workspaces.create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let (member_key, member) = member_device(&workspaces, &workspace, &cert, 3).await;
     let mut writer = Writer::for_member(&workspaces, &workspace, member_key, &member).await;
 
     let mut woken = workspaces.document_writes();
     writer.put(&workspaces, &workspace, "i-1", "First").await;
-    let write = woken.try_recv().expect("the workspace's bots are woken");
-    assert_eq!(
-        (write.app.as_str(), write.workspace.as_str()),
-        (APP, workspace.as_str())
-    );
+    // The workspace's own document may still be told of the install and the member's enrolment
+    // first: the write wakes the bots of its app, among whatever else was written.
+    let write = std::iter::from_fn(|| woken.try_recv().ok())
+        .find(|write| write.app == APP)
+        .expect("the workspace's bots are woken");
+    assert_eq!(write.workspace, workspace);
     assert!(collab_types::is_store_document(&write.record));
     assert_eq!(
         title(&workspaces, &workspace, "i-1").await,
@@ -1040,6 +1102,8 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
         signer: Arc::new(key.clone()),
     }));
     let workspace = workspaces.create("Tasks").await.unwrap().workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let context = context(&workspace, &cert);
     let route = super::record_route(&workspace, APP);
     let _ = workspaces.own_route_keys(&route, true).await.unwrap();
@@ -1055,6 +1119,24 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
         },
         stamp: Stamp {
             verb: "$create".to_owned(),
+            invocation: invocation.to_owned(),
+            ..Stamp::default()
+        },
+    };
+    // A later write changes the issue by its kind's field edit: a making of a record the
+    // workspace holds already is the same write, and changes nothing.
+    let edit = |title: &str, invocation: &str| Command::Put {
+        kind: KIND.to_owned(),
+        id: "i-1".to_owned(),
+        resource: Resource {
+            readers: "*".into(),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text(title.into())))]),
+            read: None,
+        },
+        stamp: Stamp {
+            verb: tilo_resource_store::FIELD_EDIT.to_owned(),
             invocation: invocation.to_owned(),
             ..Stamp::default()
         },
@@ -1089,7 +1171,7 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
     workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
-            put("First", "i2"),
+            edit("First", "i2"),
         ))
         .await
         .unwrap();
@@ -1100,7 +1182,7 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
     workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
-            put("Renamed", "i3"),
+            edit("Renamed", "i3"),
         ))
         .await
         .unwrap();
@@ -1113,7 +1195,7 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
     workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
-            put("Again", "i4"),
+            edit("Again", "i4"),
         ))
         .await
         .unwrap();
@@ -1136,6 +1218,8 @@ async fn a_members_store_document_reads_back_the_content_its_cells_name() {
     let workspaces = server.workspaces().clone();
     let created = workspaces.create("Photos").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let (member_key, member) = member_device(&workspaces, &workspace, &cert, 3).await;
     let mut writer = Writer::for_member(&workspaces, &workspace, member_key, &member).await;
     let hash = "ab".repeat(32);
@@ -1205,7 +1289,7 @@ async fn index_retained_checkpoint(
     let refused = workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
-            put_signed_issue("i-1", "No signed base"),
+            edit_signed_issue("i-1", "No signed base"),
         ))
         .await
         .unwrap_err();
@@ -1213,7 +1297,7 @@ async fn index_retained_checkpoint(
     let refused = workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
-            Command::Batch(vec![put_signed_issue("i-1", "Unsigned")]),
+            Command::Batch(vec![edit_signed_issue("i-1", "Unsigned")]),
         ))
         .await
         .unwrap_err();
@@ -1252,12 +1336,32 @@ fn signed_issue(title: &str) -> Resource {
     }
 }
 
+/// The making of issue `id` titled `title`, a write of its own: the workspace takes a making it
+/// holds already as the same write, so each is named by an invocation of its own.
 fn put_signed_issue(id: &str, title: &str) -> Command {
     Command::Put {
         kind: KIND.into(),
         id: id.into(),
         resource: signed_issue(title),
-        stamp: create(),
+        stamp: Stamp {
+            invocation: uuid::Uuid::new_v4().to_string(),
+            ..create()
+        },
+    }
+}
+
+/// The issue `id` retitled `title` by the store's field edit, a write of its own: a record the
+/// workspace holds is changed by its fields, never by making it again.
+fn edit_signed_issue(id: &str, title: &str) -> Command {
+    Command::Put {
+        kind: KIND.into(),
+        id: id.into(),
+        resource: signed_issue(title),
+        stamp: Stamp {
+            verb: tilo_resource_store::FIELD_EDIT.to_owned(),
+            invocation: uuid::Uuid::new_v4().to_string(),
+            ..Stamp::default()
+        },
     }
 }
 
@@ -1338,6 +1442,8 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
     }));
     let created = workspaces.create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let route = super::record_route(&workspace, APP);
     let context = context(&workspace, &cert);
     let records = workspaces.workspace_documents();
@@ -1354,9 +1460,23 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
         ))
         .await;
     assert_eq!(refused.unwrap_err(), "this channel has no keys yet");
+    // Nothing of Tasks is retained for the refused write. The workspace's own document may still
+    // be keeping the install meanwhile, which is no frame of the write.
+    let of_tasks = |frames: &[tilo_workspace_service::workspace_documents::RetainedBody]| {
+        frames
+            .iter()
+            .filter(|frame| {
+                matches!(
+                    neighbour_wire::NeighbourMsg::decode(&frame.body),
+                    Ok(neighbour_wire::NeighbourMsg::AppDocument { app_id, .. }) if app_id == APP
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        records.retained(created.workspace_id).await.unwrap(),
-        before
+        of_tasks(&records.retained(created.workspace_id).await.unwrap()),
+        of_tasks(&before)
     );
     let title = title_through_service(&workspaces, &context, "i-1").await;
     assert_eq!(
@@ -1389,7 +1509,7 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
     let frames = whole_writes(&records, created.workspace_id).await;
     let batch = Command::Batch(vec![
         put_signed_issue("i-1", "First"),
-        put_signed_issue("i-1", "Second"),
+        edit_signed_issue("i-1", "Second"),
         Command::Remove {
             kind: KIND.into(),
             id: "missing".into(),
@@ -1445,7 +1565,7 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
             context.clone(),
             Command::Batch(vec![
                 put_signed_issue("i-1", "First"),
-                put_signed_issue("i-1", "Second"),
+                edit_signed_issue("i-1", "Second"),
             ]),
         ))
         .await
@@ -1462,8 +1582,8 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
             Command::Batch(vec![
-                put_signed_issue("i-1", "Third"),
-                put_signed_issue("i-1", "Fourth"),
+                edit_signed_issue("i-1", "Third"),
+                edit_signed_issue("i-1", "Fourth"),
             ]),
         ))
         .await
@@ -1477,20 +1597,29 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
     // A step the store judges only once the batch is kept — a field its kind does not declare —
     // refuses the batch, and the steps before it are neither retained nor applied.
     let frames = whole_writes(&records, created.workspace_id).await;
-    let mut undeclared = signed_issue("Fifth");
-    undeclared
-        .fields
-        .insert("undeclared".into(), Cell::One(Value::Text("x".into())));
     let refused = workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
             Command::Batch(vec![
-                put_signed_issue("i-1", "Fifth"),
+                edit_signed_issue("i-1", "Fifth"),
                 Command::Put {
                     kind: KIND.into(),
                     id: "i-1".into(),
-                    resource: undeclared,
-                    stamp: create(),
+                    resource: Resource {
+                        readers: "*".into(),
+                        parent: None,
+                        order: None,
+                        fields: BTreeMap::from([
+                            ("title".to_owned(), Cell::One(Value::Text("Fifth".into()))),
+                            ("undeclared".to_owned(), Cell::One(Value::Text("x".into()))),
+                        ]),
+                        read: None,
+                    },
+                    stamp: Stamp {
+                        verb: tilo_resource_store::FIELD_EDIT.to_owned(),
+                        invocation: uuid::Uuid::new_v4().to_string(),
+                        ..Stamp::default()
+                    },
                 },
             ]),
         ))
@@ -1647,6 +1776,10 @@ async fn a_member_copy_reads_resources_that_reached_it_before_its_keys() {
     }));
     let created = owner.workspaces().create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(owner.workspaces(), &workspace, APP)
+        .await
+        .unwrap();
     let route = super::record_route(&workspace, APP);
     owner
         .workspaces()
@@ -1806,6 +1939,8 @@ async fn retained_store_checkpoint_restores_signed_history_on_open() {
     }));
     let created = workspaces.create("Tasks").await.unwrap();
     let workspace = created.workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let (member_key, member) = member_device(&workspaces, &workspace, &cert, 3).await;
     let document = index_retained_checkpoint(
         &workspaces,
@@ -1861,7 +1996,7 @@ async fn retained_store_checkpoint_restores_signed_history_on_open() {
     workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
             context.clone(),
-            put_signed_issue("i-1", "Edited"),
+            edit_signed_issue("i-1", "Edited"),
         ))
         .await
         .unwrap();
@@ -2280,6 +2415,8 @@ async fn a_viewers_checkpoint_is_refused_by_the_workspaces_write_check() {
     let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
     let workspaces = server.workspaces().clone();
     let workspace = workspaces.create("Tasks").await.unwrap().workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let (editor_key, editor_cert) = member_device(&workspaces, &workspace, &cert, 3).await;
     let mut editor = Writer::for_member(&workspaces, &workspace, editor_key, &editor_cert).await;
     let fields = BTreeMap::from([("title".to_owned(), Cell::One(Value::Text("First".into())))]);
@@ -2355,6 +2492,8 @@ async fn a_history_mark_naming_another_person_is_refused() {
     let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
     let workspaces = server.workspaces().clone();
     let workspace = workspaces.create("Tasks").await.unwrap().workspace;
+    // The workspace runs Tasks: its store takes only the kinds an installed app declares.
+    install_app(&workspaces, &workspace, APP).await.unwrap();
     let (member_key, member) = member_device(&workspaces, &workspace, &cert, 3).await;
     let mut writer = Writer::for_member(&workspaces, &workspace, member_key, &member).await;
     let fields = BTreeMap::from([("title".to_owned(), Cell::One(Value::Text("First".into())))]);
