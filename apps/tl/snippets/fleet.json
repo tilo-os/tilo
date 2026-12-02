@@ -124,7 +124,7 @@
       "description": "Takes a tag off every snippet that carries it.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "tag",

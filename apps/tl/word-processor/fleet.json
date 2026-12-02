@@ -245,7 +245,7 @@
       "description": "Deletes a row of a table of the document, counted from its head at 1.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "row",
@@ -264,7 +264,7 @@
       "description": "Deletes a column of a table of the document, counted from its left at 1.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "column",
@@ -283,7 +283,7 @@
       "description": "Deletes a table of the document and everything it holds; the words around it stay.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [],
       "keywords": [],
       "icon": "trash"
@@ -406,7 +406,7 @@
       "description": "Deletes a style the document made: its paragraphs go back to the body's look. The styles",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "style",
@@ -605,7 +605,7 @@
       "description": "Deletes the picture whose address is `image`.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "image",

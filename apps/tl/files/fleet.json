@@ -1346,7 +1346,7 @@
       "description": "Removes the entry at `path` for good.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "path",

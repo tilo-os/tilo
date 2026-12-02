@@ -145,7 +145,7 @@
       "description": "Takes back every change of the client's newest session: the card's own Undo session, by the",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [
         {
           "name": "client",

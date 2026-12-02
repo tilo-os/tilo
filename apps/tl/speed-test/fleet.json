@@ -119,7 +119,7 @@
       "description": "Forgets every measurement.",
       "kind": "undoable",
       "operation": "document",
-      "confirm": false,
+      "confirm": true,
       "asks": [],
       "keywords": [],
       "icon": "trash"
