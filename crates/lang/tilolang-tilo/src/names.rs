@@ -86,9 +86,10 @@ impl NameHost for Installed {
 /// knows otherwise. The sheet a view draws is the one place a name is resolved, so a rename, a
 /// new member or one removed moves every view with the host's next read.
 pub struct HostNames {
-    /// The instance's host, not held: the host's runtime holds these names, and a strong hold
-    /// here would keep the host, and the instance's connection, after the instance ended.
-    host: std::rc::Weak<RefCell<Option<crate::host::Host>>>,
+    /// The host whose last members read names people, not held: the host's runtime holds these
+    /// names, and a strong hold here would keep the host, and the instance's connection, after
+    /// the instance ended.
+    host: Held,
     /// What presence named the apps' personas it heard by ([`Persona::shown`]): someone an app
     /// carries in from another service is no member, so the members' resource never names them.
     ///
@@ -97,12 +98,46 @@ pub struct HostNames {
     otherwise: Rc<dyn NameHost>,
 }
 
+/// The host a [`HostNames`] reads its rows from: one made after the names, as an instance's is,
+/// or one whose runtime holds the names itself.
+enum Held {
+    /// An instance's host: made after its names, and remade when its store is replaced.
+    Instance(std::rc::Weak<RefCell<Option<crate::host::Host>>>),
+    /// A host itself, whose runtime holds these names from the moment it opens.
+    Own(std::rc::Weak<crate::host::HostInner>),
+}
+
+impl Held {
+    fn rows(&self) -> Option<Rc<std::collections::HashMap<MemberId, collab_types::Member>>> {
+        match self {
+            Self::Instance(host) => {
+                let host = host.upgrade()?;
+                let host = host.borrow();
+                Some(host.as_ref()?.member_rows())
+            }
+            Self::Own(host) => Some(Rc::clone(&host.upgrade()?.member_rows.borrow())),
+        }
+    }
+}
+
 impl HostNames {
     /// The names read from `host`'s last members read, and what its embedder knows otherwise.
     #[must_use]
     pub fn new(otherwise: Rc<dyn NameHost>, host: &Rc<RefCell<Option<crate::host::Host>>>) -> Self {
         Self {
-            host: Rc::downgrade(host),
+            host: Held::Instance(Rc::downgrade(host)),
+            personas: Rc::default(),
+            otherwise,
+        }
+    }
+
+    /// The names read from `host`'s own last members read, and what its catalogue knows
+    /// otherwise: a host no instance was made over names people by its own reading, as a window
+    /// does by the reading its instance hands it.
+    #[must_use]
+    pub(crate) fn of_host(host: &Rc<crate::host::HostInner>, otherwise: Rc<dyn NameHost>) -> Self {
+        Self {
+            host: Held::Own(Rc::downgrade(host)),
             personas: Rc::default(),
             otherwise,
         }
@@ -116,20 +151,13 @@ impl HostNames {
 
     /// The row the workspace keeps for `member`, as the host last read it.
     fn row(&self, member: &MemberId) -> Option<collab_types::Member> {
-        let host = self.host.upgrade()?;
-        let host = host.borrow();
-        host.as_ref()?.member_rows().get(member).cloned()
+        self.host.rows()?.get(member).cloned()
     }
 }
 
 impl NameHost for HostNames {
     fn readable(&self) -> bool {
-        let Some(host) = self.host.upgrade() else {
-            return false;
-        };
-        let host = host.borrow();
-        host.as_ref()
-            .is_some_and(|host| !host.member_rows().is_empty())
+        self.host.rows().is_some_and(|rows| !rows.is_empty())
     }
 
     fn name(&self, who: &Actor) -> Option<String> {

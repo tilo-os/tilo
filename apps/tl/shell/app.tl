@@ -428,10 +428,10 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
             // devices, pairing a new one and Settings. A question put to them shows as its dot
             // here, and their card is where it is asked properly; a person the session has not
             // named yet still has a face, since that is where the name is set.
-            // The name their own face carries, as the session publishes it for the bar, the
-            // person menu and their presence alike, or none while nobody has named them: the card
-            // is where that name is set, so it says "You" meanwhile.
-            let person = layout.person
+            // The name the workspace calls whoever holds the face, as the session publishes it to
+            // this window's reading, or none while nobody has named them: the card is where that
+            // name is set, so it says "You" meanwhile.
+            let person = invoker.name() ?? ""
             ui.Button(
                 if device.overlays.ask != "" {
                     std.say("{device.overlays.ask}: open your card")
@@ -670,7 +670,7 @@ action rename_strip(key: Text, name: Text) {
 /// the bar keeps no style switch and no workspace menu of its own (the canvas), this is where a
 /// person finds them; Settings has the same.
 view person_menu() {
-    let me = if layout.person != "" { layout.person } else { "You" }
+    let me = invoker.name() ?? "You"
     let face = invoker
     ui.MenuButton(
         "{me}: style and workspaces",

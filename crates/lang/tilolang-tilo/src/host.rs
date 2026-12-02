@@ -1509,6 +1509,16 @@ impl Host {
                 None => Err("the host closed".to_owned()),
             });
         let host = Self { inner };
+        // A host names the people its own member reading names, and what its catalogue knows
+        // otherwise, as a window names them by the reading its instance hands it: a host no
+        // instance was made over (a service's, a test's) names them too. An instance made over
+        // this host replaces these names with its own, which read the same rows.
+        host.inner
+            .runtime
+            .set_name_host(crate::names::HostNames::of_host(
+                &host.inner,
+                Rc::new(crate::names::Installed),
+            ));
         // What an app reads of the workspace's members stands from the first frame: the policy
         // the host decides by (or the empty list of a host that has none yet).
         host.follow_members();
