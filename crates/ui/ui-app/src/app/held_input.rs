@@ -647,7 +647,8 @@ impl HeldInput {
                 false
             }
             Held::Bar(_, _, event) => !for_app(event),
-            _ => true,
+            #[cfg(feature = "native")]
+            Held::Press(_) | Held::Action(_) => true,
         });
         self.dropped_keys.extend(dropped);
         self.dropped_pointers.extend(dropped_pointers);
@@ -887,7 +888,8 @@ impl super::App {
     #[cfg(not(feature = "native"))]
     #[expect(
         clippy::unused_self,
-        reason = "a window without controls to list aims at none"
+        clippy::needless_pass_by_ref_mut,
+        reason = "a window without controls to list aims at none; the native build's takes the window mutably"
     )]
     fn aim_at(&mut self, _: winit::dpi::PhysicalPosition<f64>, _: f64) -> Option<Aim> {
         None
@@ -897,7 +899,8 @@ impl super::App {
     #[cfg(not(feature = "native"))]
     #[expect(
         clippy::unused_self,
-        reason = "a window without controls to list aims at none"
+        clippy::needless_pass_by_ref_mut,
+        reason = "a window without controls to list aims at none; the native build's takes the window mutably"
     )]
     fn aimed_at(&mut self, _: &Aim, _: f64) -> Option<winit::dpi::PhysicalPosition<f64>> {
         None
@@ -907,7 +910,8 @@ impl super::App {
     #[cfg(not(feature = "native"))]
     #[expect(
         clippy::unused_self,
-        reason = "a window without controls to list reaches none"
+        clippy::needless_pass_by_ref_mut,
+        reason = "a window without controls to list reaches none; the native build's takes the window mutably"
     )]
     fn reaches_none(&mut self, _: winit::dpi::PhysicalPosition<f64>, _: f64) -> bool {
         true
