@@ -133,6 +133,15 @@ fn live_sessions() -> &'static LiveSessions {
 /// `device` 's live session in the test workspace, with every live session joined before it hearing it, and it
 /// hearing them.
 fn live_session(device: EndpointId) -> BTreeMap<String, crate::live::Sessions> {
+    live_session_publishing(device, true)
+}
+
+/// `device` 's live session in the test workspace, as [`live_session`], publishing what it sends
+/// only when `publish` says so: otherwise it only listens.
+fn live_session_publishing(
+    device: EndpointId,
+    publish: bool,
+) -> BTreeMap<String, crate::live::Sessions> {
     let live = live_sessions();
     let _entered = live.runtime.enter();
     let mut joined = live.joined.lock().expect("the joined live sessions");
@@ -149,7 +158,7 @@ fn live_session(device: EndpointId) -> BTreeMap<String, crate::live::Sessions> {
                 device: *device.as_bytes(),
                 keys: live.keys.clone().into(),
                 roster: LiveRoster::new(devices.iter().copied()),
-                publish: true,
+                publish,
                 presence: true,
             },
         )

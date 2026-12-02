@@ -128,6 +128,18 @@ impl WindowShares {
         waiting_for(self.live.get(workspace))
     }
 
+    /// What the pictures of the window of `tab`, shared in `workspace`, wait for: what its live
+    /// session waits for, and under an open live session, while a device asked for the window and
+    /// nothing of it goes out, that its pictures have not gone out to the devices showing it.
+    fn pictures_wait_for(&self, tab: TabId, workspace: &str) -> String {
+        let live_session = self.waiting_for(workspace);
+        if !live_session.is_empty() || self.goes_out(tab) || self.viewers(tab).is_empty() {
+            live_session
+        } else {
+            t("session-window-share-pictures-unsent")
+        }
+    }
+
     /// What the pictures of a window watched in `workspace` wait for: what its live session waits for,
     /// and in a live session this device is in on lent keys, that it opens nothing another device sends.
     pub(super) fn watching_waits_for(&self, workspace: &str) -> String {
@@ -190,7 +202,7 @@ impl WindowShares {
                     "streaming": self.goes_out(*tab),
                     // Pictures of the window are what goes out.
                     "as_page": false,
-                    "waiting_for": self.waiting_for(&hosted.workspace),
+                    "waiting_for": self.pictures_wait_for(*tab, &hosted.workspace),
                     "opened_from": self.opened.get(tab).cloned().unwrap_or_default(),
                 })
             })
