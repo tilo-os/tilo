@@ -1754,6 +1754,7 @@ d-bjlqmfvd = Device server pane
     .w-nobody = Niemand
     .w-my-devices = Meine Geräte
     .w-anyone-whose-workspace-it-holds = Alle, deren Arbeitsbereich es hält
+    .w-anyone-s-work-includes-the-shortcuts = Zur Arbeit aller gehören die Kurzbefehle, die andere Mitglieder in den Arbeitsbereichen gespeichert haben, die es hält.
     .w-taking-work-only-while-charging = Arbeit nur beim Laden annehmen
     .w-taking-work-while-on-the-battery = Arbeit auch im Akkubetrieb annehmen
     .w-kept-free-for-the-people-at = Für die Personen an diesem Gerät freigehalten

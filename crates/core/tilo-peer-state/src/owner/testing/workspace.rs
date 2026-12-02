@@ -62,6 +62,7 @@ pub fn holding_hint(
         version: 1,
         holds_keys: true,
         runs_work: false,
+        takes_members_work: false,
         label: String::new(),
         cloud: false,
         origin: None,

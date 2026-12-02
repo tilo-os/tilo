@@ -2035,10 +2035,19 @@ impl Workspaces {
             .next()
             .map_or_else(|| "iroh:direct".to_owned(), ToString::to_string);
         let claim = host.holder();
+        let (runs_work, takes_members_work) = {
+            let work = host.work.read_recover();
+            let runs_work = holds_keys && !work.takes_nothing();
+            (
+                runs_work,
+                runs_work && work.from.takes_members_of(&workspace_id),
+            )
+        };
         tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
             version: 1,
             holds_keys,
-            runs_work: holds_keys && !host.work.takes_nothing(),
+            runs_work,
+            takes_members_work,
             label: claim.label,
             cloud: claim.cloud,
             origin: claim.origin,
@@ -2067,6 +2076,21 @@ impl Workspaces {
             true
         })
         .await;
+    }
+
+    /// Take `work` from now on, as its person changed this device's work setting, and sign its
+    /// address anew in every workspace it serves when that changed anything: the address says
+    /// whether it runs the members' work there, their shortcuts among it
+    /// ([`tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::takes_members_work`]).
+    pub async fn take_work(&self, work: tilo_server_protocol::WorkSetting) {
+        {
+            let mut current = self.inner.host.work.write_recover();
+            if *current == work {
+                return;
+            }
+            *current = work;
+        }
+        self.name_own_hosts().await;
     }
 
     /// Change what this keeper says of itself among the holders with

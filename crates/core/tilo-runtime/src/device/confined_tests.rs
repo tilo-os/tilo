@@ -56,6 +56,7 @@ fn hint_for(workspace: &str) -> tilo_workspace_join::TransportHint {
         version: 1,
         holds_keys: true,
         runs_work: true,
+        takes_members_work: false,
         label: String::new(),
         cloud: false,
         origin: None,

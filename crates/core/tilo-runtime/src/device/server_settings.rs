@@ -272,6 +272,9 @@ struct Watch {
 /// change it, applied to the configuration this device keeps.
 pub struct Published {
     served: Arc<std::sync::Mutex<Served>>,
+    /// The workspaces this device serves, which take a changed work setting at once and sign
+    /// it in their addresses ([`tilo_workspace_service::workspaces::Workspaces::take_work`]).
+    taking: Option<tilo_workspace_service::workspaces::Workspaces>,
     watches: std::sync::Mutex<Vec<Watch>>,
     next_watch: AtomicU64,
 }
@@ -294,8 +297,22 @@ impl Published {
     pub fn new(served: Served) -> Self {
         Self {
             served: Arc::new(std::sync::Mutex::new(served)),
+            taking: None,
             watches: std::sync::Mutex::default(),
             next_watch: AtomicU64::new(1),
+        }
+    }
+
+    /// [`Self::new`], handing each change of the work setting to `workspaces`, which this
+    /// device serves.
+    #[must_use]
+    pub fn taking_work_in(
+        self,
+        workspaces: tilo_workspace_service::workspaces::Workspaces,
+    ) -> Self {
+        Self {
+            taking: Some(workspaces),
+            ..self
         }
     }
 
@@ -406,7 +423,17 @@ impl PublishedResources for Published {
                 return answered;
             }
         };
-        let answer = self.served.lock_recover().apply(action, &arguments);
+        let answer = {
+            let mut served = self.served.lock_recover();
+            served
+                .apply(action, &arguments)
+                .map(|()| served.config.work.clone())
+        };
+        if let (Ok(work), Some(workspaces)) = (&answer, &self.taking) {
+            let (work, workspaces) = (work.clone(), workspaces.clone());
+            tokio::spawn(async move { workspaces.take_work(work).await });
+        }
+        let answer = answer.map(|_| ());
         let receipt = match answer {
             Ok(()) => runtime_collab::wire::Receipt::Done(
                 serde_json::to_vec(&ActionOutput::default()).unwrap_or_default(),

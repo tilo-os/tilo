@@ -1982,18 +1982,32 @@ fn run_step(mut context: ActionContext, verb: &str) -> ActionContext {
 }
 
 /// Another member's device, which the workspace's governance (the owner's device `owner`, by
-/// the founder's `founder`) names as keeping it and running its work.
+/// the founder's `founder`) names as keeping it and running its members' work.
 fn allowed_host(
     receiver: &mut StatePeer,
     (founder, owner): (&SigningKey, &SigningKey),
     now: SystemTime,
 ) -> (SigningKey, DeviceCert) {
     let (key, cert, _) = add_member_with(receiver, founder, now, 31, 32);
+    name_host(receiver, (&key, &cert), owner, true, now);
+    (key, cert)
+}
+
+/// The address the host `cert` signs with `key`, saying it runs the workspace's work and, when
+/// `members`, its members' too, as the owner's device `owner` names it in the governance.
+fn name_host(
+    receiver: &mut StatePeer,
+    (key, cert): (&SigningKey, &DeviceCert),
+    owner: &SigningKey,
+    members: bool,
+    now: SystemTime,
+) {
     let workspace = tilo_server_protocol::WorkspaceId::parse(WORKSPACE).unwrap();
     let hint = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
         version: 1,
         holds_keys: true,
         runs_work: true,
+        takes_members_work: members,
         label: String::new(),
         cloud: false,
         origin: None,
@@ -2005,7 +2019,7 @@ fn allowed_host(
         device_certificate: cert.clone(),
         packet_relay_url: "iroh:direct".into(),
     }
-    .transport_hint(&key)
+    .transport_hint(key)
     .unwrap();
     assert!(
         receiver
@@ -2013,7 +2027,6 @@ fn allowed_host(
             .author_keeping_device(&hint, owner, now)
             .unwrap()
     );
-    (key, cert)
 }
 
 tilo_test_env::scenario! {
@@ -2123,5 +2136,23 @@ tilo_test_env::scenario! {
         let message = written(&receiver, &key, &context, "nightly ran", now);
         let refused = take(&mut receiver, message, now).unwrap_err();
         assert!(refused.reason.contains("steps its saver saved"), "{}", refused.reason);
+    }
+
+    phase a_host_whose_person_stopped_taking_members_work_is_refused;
+    {
+        // The host's person switches its work setting to their own devices: it signs its address
+        // again without the members' work, and the owner's next run from it is refused.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let run = nightly_for(&bc);
+        let context = run_step(unasked((&cert, &key), &run, now), STEP_VERB);
+        let message = written(&receiver, &key, &context, "nightly ran", now);
+        take(&mut receiver, message, now).expect("a host that takes members' work runs it");
+        name_host(&mut receiver, (&key, &cert), &b, false, now);
+        let message = written(&receiver, &key, &context, "nightly again", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains("steps its saver saved"), "{}", refused.reason);
+        assert!(!value(&receiver).contains("nightly again"), "{}", value(&receiver));
     }
 }

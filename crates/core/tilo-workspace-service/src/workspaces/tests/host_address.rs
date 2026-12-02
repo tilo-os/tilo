@@ -211,3 +211,51 @@ async fn a_keeper_names_itself_and_its_rented_machine_in_the_address_it_signs() 
     keeper.shutdown().await;
     endpoint.close().await;
 }
+
+/// A host whose person takes anyone's work signs, in each workspace it serves, that it runs the
+/// members' work there, and runs a member's shortcuts for them; switched to its own person's
+/// devices, it signs its address anew without it, and runs them no longer.
+#[tokio::test]
+async fn a_host_signs_whether_it_takes_the_members_work_as_its_setting_changes() {
+    use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let created = workspaces.create("Demo").await.unwrap();
+    let signed = async || {
+        WorkspaceDeviceHintV1::from_transport_hint(
+            &workspaces.hosts(&created.workspace).await.unwrap()[0],
+        )
+        .unwrap()
+    };
+    let runs_members = async || {
+        workspaces
+            .state(&created.workspace)
+            .await
+            .unwrap()
+            .runs_shortcuts_of(
+                &cert.device_public_key,
+                &hex::encode(cert.user_public_key),
+                &hex::encode([0x4d; 32]),
+            )
+    };
+    let first = signed().await;
+    assert!(first.runs_work && first.takes_members_work, "{first:?}");
+    assert!(runs_members().await, "it runs a member's shortcuts");
+
+    workspaces
+        .take_work(tilo_server_protocol::WorkSetting::own_person())
+        .await;
+    let after = signed().await;
+    assert!(after.runs_work, "it still runs its own person's work");
+    assert!(
+        !after.takes_members_work,
+        "and signs that it runs no member's"
+    );
+    assert!(
+        !runs_members().await,
+        "a member's shortcuts no longer run here"
+    );
+    host.shutdown().await;
+}

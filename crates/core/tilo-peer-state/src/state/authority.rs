@@ -2059,7 +2059,7 @@ impl StatePeer {
     /// shortcuts `saver` saved in this workspace: one `saver` did not keep their work off
     /// ([`WorkspacePolicy::excludes_work`]) that is a device of theirs, or one this workspace's
     /// governance names among the devices keeping it, by the address that device signed saying
-    /// it runs the workspace's work. What arms a saved shortcut's triggers on a device and
+    /// it runs the work of the workspace's members, as its person chose. What arms a saved shortcut's triggers on a device and
     /// what admits its runs' writes from one.
     #[must_use]
     pub fn runs_shortcuts_of(&self, device: &[u8; 32], device_person: &str, saver: &str) -> bool {
@@ -2085,7 +2085,8 @@ impl StatePeer {
                 )
             })
             .any(|address| {
-                address.runs_work && address.device_certificate.device_public_key == *device
+                address.takes_members_work
+                    && address.device_certificate.device_public_key == *device
             })
     }
 

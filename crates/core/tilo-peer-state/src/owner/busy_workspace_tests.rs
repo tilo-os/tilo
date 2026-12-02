@@ -147,6 +147,7 @@ fn busy_workspace(messages_each: u64) -> BusyWorkspace {
         version: 1,
         holds_keys: true,
         runs_work: false,
+        takes_members_work: false,
         label: String::new(),
         cloud: false,
         origin: None,

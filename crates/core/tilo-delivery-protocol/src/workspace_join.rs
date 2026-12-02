@@ -86,6 +86,10 @@ impl ServedWorkspace {
 /// Canonical payload for the signed Iroh address of a workspace's device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate signed fact of the device that earlier builds read by its name"
+)]
 pub struct WorkspaceDeviceHintV1 {
     /// Frozen payload version.
     pub version: u32,
@@ -95,6 +99,12 @@ pub struct WorkspaceDeviceHintV1 {
     /// Whether the device runs this workspace's work — its records' actions, their indexes —
     /// for the rest of the person's devices, as its work setting takes it.
     pub runs_work: bool,
+    /// Whether it runs the work of this workspace's other members too, their saved shortcuts
+    /// among it, as its person chose in its work setting: what lets it run a member's shortcut
+    /// while none of that member's own devices is up. Left out when it does not, so a device
+    /// that runs only its own person's work signs what earlier builds read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub takes_members_work: bool,
     /// What the holder goes by among the workspace's holders: a server's
     /// name from its person's admin workspace, or a hosting service's site
     /// name. Empty when it names none, and the workspace shows its device's
@@ -363,6 +373,11 @@ impl WorkspaceDeviceHintV1 {
         if self.runs_work && !self.holds_keys {
             return Err(WorkspaceJoinError::Protocol(
                 "a device that runs a workspace's work holds no keys for it".into(),
+            ));
+        }
+        if self.takes_members_work && !self.runs_work {
+            return Err(WorkspaceJoinError::Protocol(
+                "a device that runs no work of a workspace runs none of its members'".into(),
             ));
         }
         if self.label.chars().count() > MAX_HOLDER_LABEL_CHARS

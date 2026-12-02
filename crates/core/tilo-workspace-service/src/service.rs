@@ -459,7 +459,7 @@ impl ServiceSessions {
             trust_policy: self.handler.trust_policy.clone(),
             blocked: self.handler.blocked.clone(),
             environments: self.handler.environments.clone(),
-            work: cfg.work.clone(),
+            work: Arc::new(std::sync::RwLock::new(cfg.work.clone())),
             reachability: cfg.reachability.clone(),
             reaching: cfg.reaching,
             holder: Arc::new(std::sync::RwLock::new(crate::workspaces::HolderClaim {

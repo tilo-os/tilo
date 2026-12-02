@@ -84,6 +84,17 @@ impl WorkFrom {
         }
     }
 
+    /// Whether it takes the work of `workspace`'s members other than its own person: anyone's,
+    /// or that workspace's as one it names.
+    #[must_use]
+    pub fn takes_members_of(&self, workspace: &WorkspaceId) -> bool {
+        match self {
+            Self::Nobody | Self::OwnDevices => false,
+            Self::Workspaces(named) => named.contains(workspace),
+            Self::Anyone => true,
+        }
+    }
+
     /// Whether this device takes the work `whose` describes from whom asked.
     #[must_use]
     pub fn admits(&self, whose: &Whose) -> bool {

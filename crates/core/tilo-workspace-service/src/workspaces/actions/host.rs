@@ -2072,7 +2072,8 @@ impl Workspaces {
         now: u64,
     ) -> Result<Option<[u8; 32]>, String> {
         let host = &self.inner.host;
-        if super::super::work_takes(&host.work, caller, &host.cert, request) {
+        let work = tilo_lock::RwLockRecover::read_recover(&*host.work).clone();
+        if super::super::work_takes(&work, caller, &host.cert, request) {
             return Ok(None);
         }
         // A workspace of its own person's was taken above, whatever the work

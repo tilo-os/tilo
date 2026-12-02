@@ -4724,7 +4724,8 @@ fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
     // This device's server settings: the one copy its daemon keeps, read and changed by the apps
     // attached to it here and by a desktop session's apps over the shell link.
     let server_settings: Arc<dyn PublishedResources> = Arc::new(
-        super::server_settings::Published::new(super::server_settings::Served::this_device()),
+        super::server_settings::Published::new(super::server_settings::Served::this_device())
+            .taking_work_in(parts.workspaces.copies().clone()),
     );
     // This device's timing diagnostics: the setting its launches read their flags from and
     // the launches it made lately, kept once and served here and to the shell. A first frame

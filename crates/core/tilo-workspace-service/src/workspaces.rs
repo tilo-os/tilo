@@ -1132,8 +1132,9 @@ pub(crate) struct WorkspaceServices {
     /// machines ([`crate::environment`]): none of them is a device of a person's own.
     pub(crate) environments: crate::environment::EnvironmentRegistry,
     /// The work this device takes: it serves a workspace placed on it only when the setting
-    /// takes the placing person's work.
-    pub(crate) work: tilo_server_protocol::WorkSetting,
+    /// takes the placing person's work. Its person changes it while the device runs
+    /// ([`Workspaces::take_work`]).
+    pub(crate) work: Arc<std::sync::RwLock<tilo_server_protocol::WorkSetting>>,
     /// The relays this device holds back until something needs it reachable.
     pub(crate) reachability: tilo_endpoint_reachability::Reachability,
     /// Whether the endpoint had named where it is reached when the service opened, or names it

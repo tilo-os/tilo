@@ -23,6 +23,11 @@ view device_server_pane() {
                 on press: device.set_work(device.server, "anyone")
             }
         }
+        ui.Text(
+            "Anyone's work includes the shortcuts other members saved in the workspaces it holds.",
+            role: .caption,
+            secondary: true,
+        )
         row(gap: .related, align: .center, wrap: true) {
             ui.Button(
                 if s.work.when.charging_only {
