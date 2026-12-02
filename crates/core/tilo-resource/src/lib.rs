@@ -140,6 +140,9 @@ mod kept;
 pub mod keyed;
 pub mod kind;
 pub mod label;
+// The declarations name their words through `tilo-label`'s macros, which read its catalogue
+// contract: `tilo_resource::declared_catalogue!` is the same macro.
+pub use tilo_label::{declared_catalogue, declared_names};
 mod map;
 pub mod members;
 pub mod model;

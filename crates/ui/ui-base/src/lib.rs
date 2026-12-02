@@ -135,8 +135,15 @@ pub mod held_images;
 #[cfg(feature = "native")]
 pub mod host_appearance;
 pub mod host_data;
-pub use tilo_i18n as i18n;
+pub mod i18n {
+    //! The toolkit's words: its catalogues, the locale it reads them in, and the words it says
+    //! about Tilo's model (an edit it declined), which the catalogue crate below it does not know.
+    pub use tilo_i18n::*;
+
+    pub use crate::i18n_words::declined_text;
+}
 pub use tilo_i18n::embedded_catalog;
+mod i18n_words;
 pub mod icons;
 pub mod image_decoders;
 pub mod image_store;

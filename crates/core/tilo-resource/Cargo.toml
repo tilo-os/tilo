@@ -31,6 +31,8 @@ tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 # desktop's start module large.
 tilo-sort = { version = "0.1.0", path = "../../platform/tilo-sort" }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
+# A kind's name and the host's catalogue lookup that reads it, below the model.
+tilo-label = { version = "0.1.0", path = "../../platform/tilo-label" }
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 automerge.workspace = true
 blake3.workspace = true

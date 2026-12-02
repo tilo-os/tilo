@@ -292,6 +292,7 @@ static FALLBACK: RwLock<Option<Fallback>> = RwLock::new(None);
 /// library: a process that registered none reads every setting's default.
 pub fn register_fallback(fallback: Fallback) {
     *FALLBACK.write_recover() = Some(fallback);
+    publish_interface_language();
 }
 
 /// The settings of this process: the source its host installed, else the fallback its starter
@@ -315,6 +316,15 @@ pub struct DeferredFailure {
 pub fn install_source(source: Option<Arc<dyn SettingsSource>>) {
     *SOURCE.write_recover() = source;
     INSTALLED.fetch_add(1, Ordering::AcqRel);
+    publish_interface_language();
+}
+
+/// Publish the language the settings say this process reads to the process itself
+/// ([`tilo_process::environment::install_interface_language`]), so a crate below the settings
+/// reads the person's language without the settings: it is read afresh each time, so a choice
+/// made later is the language from then on.
+fn publish_interface_language() {
+    tilo_process::environment::install_interface_language(crate::appearance::preferred_language);
 }
 
 /// How many settings documents this process has installed in place of others.
@@ -352,6 +362,7 @@ pub fn scoped_source(source: Option<Arc<dyn SettingsSource>>) -> SourceScope {
     // A document put in front of the one this thread read is a new version of it, as
     // [`install_source`]'s is.
     INSTALLED.fetch_add(1, Ordering::AcqRel);
+    publish_interface_language();
     SourceScope {
         _not_send: std::marker::PhantomData,
     }

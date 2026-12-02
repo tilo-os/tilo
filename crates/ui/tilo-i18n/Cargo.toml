@@ -13,22 +13,18 @@ description = "Fluent catalogues, locale selection and embedded translations for
 name = "tilo_i18n"
 path = "src/lib.rs"
 
-[features]
-# Resource label and noun hooks (`tilo_resource::label`), enabled when the model layer is active.
-model = ["dep:tilo-resource"]
-
 [dependencies]
 fluent.workspace = true
 unic-langid.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../../sdk/settings-model", default-features = false }
-tilo-actions = { version = "0.1.0", path = "../../core/actions" }
-tilo-history = { version = "0.1.0", path = "../../core/tilo-history" }
+# The name a declaration gives a kind, and the lookup a host installs to read it in every language.
+tilo-label = { version = "0.1.0", path = "../../platform/tilo-label" }
+# The message a bundle formats and the language a window chooses, shared with the history.
+tilo-language = { version = "0.1.0", path = "../../platform/tilo-language" }
 tilo-process = { version = "0.1.0", path = "../../platform/tilo-process" }
 tilo-paths.workspace = true
 tilo-files = { version = "0.1.0", path = "../../platform/tilo-files" }
-tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

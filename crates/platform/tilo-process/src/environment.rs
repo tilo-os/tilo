@@ -246,6 +246,24 @@ pub fn install_environment(environment: ProcessEnvironment) {
     }
 }
 
+/// The interface language this process reads, when the host that knows the person's choice
+/// published it: the settings do ([`install_interface_language`]) as they are installed. A
+/// process with none published, such as a window of the toolkit alone, reads the system locale.
+static INTERFACE_LANGUAGE: std::sync::OnceLock<fn() -> Option<String>> = std::sync::OnceLock::new();
+
+/// Publish what this process's interface language is, as the host knows it: read each time a
+/// caller asks, so a language the person chooses later is read then.
+pub fn install_interface_language(source: fn() -> Option<String>) {
+    let _ = INTERFACE_LANGUAGE.set(source);
+}
+
+/// The interface language `source` published ([`install_interface_language`]), or `None` where
+/// none did.
+#[must_use]
+pub fn interface_language() -> Option<String> {
+    INTERFACE_LANGUAGE.get().and_then(|source| source())
+}
+
 /// The host inputs for this process: the installed ones, else (with `native`) what the
 /// runner reads from the process environment afresh on each call, else none.
 pub fn environment() -> Arc<ProcessEnvironment> {

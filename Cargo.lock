@@ -15063,6 +15063,7 @@ dependencies = [
  "tilo-content",
  "tilo-content-types",
  "tilo-failure",
+ "tilo-label",
  "tilo-lock",
  "tilo-member-types",
  "tilo-rt",
@@ -18024,6 +18025,7 @@ dependencies = [
  "fluent",
  "serde_json",
  "tilo-actions",
+ "tilo-language",
  "tilo-paths",
  "unic-langid",
  "workspace-hack",
@@ -18049,13 +18051,11 @@ version = "0.1.0"
 dependencies = [
  "fluent",
  "thiserror 2.0.21",
- "tilo-actions",
  "tilo-files",
- "tilo-history",
+ "tilo-label",
+ "tilo-language",
  "tilo-paths",
  "tilo-process",
- "tilo-resource",
- "tilo-settings-model",
  "tracing",
  "unic-langid",
  "workspace-hack",
@@ -18315,6 +18315,24 @@ dependencies = [
  "tilo-winit",
  "workspace-hack",
  "xkbcommon",
+]
+
+[[package]]
+name = "tilo-label"
+version = "0.1.0"
+dependencies = [
+ "tilo-test-env",
+ "workspace-hack",
+]
+
+[[package]]
+name = "tilo-language"
+version = "0.1.0"
+dependencies = [
+ "fluent",
+ "tilo-paths",
+ "unic-langid",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -19997,6 +20015,7 @@ dependencies = [
  "tilo-clock",
  "tilo-content",
  "tilo-failure",
+ "tilo-label",
  "tilo-lock",
  "tilo-member-types",
  "tilo-resource",
@@ -29136,6 +29155,8 @@ dependencies = [
  "tilo-keyboard-catalog",
  "tilo-keyboard-engine",
  "tilo-keyboard-map",
+ "tilo-label",
+ "tilo-language",
  "tilo-layout-check",
  "tilo-libvirt-domain",
  "tilo-live",

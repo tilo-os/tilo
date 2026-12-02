@@ -184,6 +184,8 @@ toolkit_reaches = [
     "tilo-identity-client",             # crates/core/tilo-identity-client
     "tilo-image-codec",                 # crates/platform/image-codec
     "tilo-image-info",                  # crates/platform/image-info
+    "tilo-label",                       # crates/platform/tilo-label
+    "tilo-language",                    # crates/platform/tilo-language
     "tilo-local-identity",              # crates/platform/local-identity
     "tilo-local-time",                  # crates/platform/local-time
     "tilo-lock",                        # crates/platform/tilo-lock

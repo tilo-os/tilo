@@ -323,6 +323,8 @@ members = [
     "crates/platform/tilo-canonical-json",
     "crates/core/tilo-selector",
     "crates/platform/tilo-face",
+    "crates/platform/tilo-label",
+    "crates/platform/tilo-language",
     "crates/platform/tilo-presence",
     "crates/platform/tilo-mime",
     "crates/platform/tilo-wake",

@@ -55,12 +55,11 @@ impl From<std::borrow::Cow<'_, str>> for ArgValue {
     }
 }
 
-#[cfg(feature = "model")]
-impl From<&tilo_resource::label::Argument> for ArgValue {
-    fn from(argument: &tilo_resource::label::Argument) -> Self {
+impl From<&tilo_label::Argument> for ArgValue {
+    fn from(argument: &tilo_label::Argument) -> Self {
         match argument {
-            tilo_resource::label::Argument::Text(text) => ArgValue::Text(text.clone()),
-            tilo_resource::label::Argument::Number(number) => ArgValue::Number(*number),
+            tilo_label::Argument::Text(text) => ArgValue::Text(text.clone()),
+            tilo_label::Argument::Number(number) => ArgValue::Number(*number),
         }
     }
 }
@@ -475,11 +474,17 @@ pub fn parse_locale(locale: &str) -> Result<LanguageIdentifier, I18nError> {
         .ok_or_else(|| I18nError::InvalidLocale(locale.to_owned()))
 }
 
-/// The language this shell speaks, as a BCP 47 tag: the one the person chose in Settings, or else the
-/// locale the device runs in ([`settings_model::appearance::preferred_language`]).
+/// The language this process reads, as a BCP 47 tag: the one the person chose in Settings, which
+/// the settings publish to the process ([`tilo_process::environment::interface_language`]), or
+/// else the locale the device runs in.
 #[must_use]
 pub fn preferred_language() -> Option<String> {
-    settings_model::appearance::preferred_language()
+    tilo_process::environment::interface_language().or_else(system_language)
+}
+
+fn system_language() -> Option<String> {
+    let locale = tilo_process::environment::environment().locale.clone()?;
+    tilo_process::environment::parse_posix_locale(&locale).map(|locale| locale.to_string())
 }
 
 fn preferred_locale() -> Option<LanguageIdentifier> {
@@ -544,7 +549,7 @@ pub fn follow_configured_language() {
 #[must_use]
 pub fn window_language(shipped: &[&str]) -> String {
     let preference = person_locale();
-    tilo_history::window_language(preference.as_deref(), shipped)
+    tilo_language::window_language(preference.as_deref(), shipped)
 }
 
 /// Install a package's catalogues (`(locale, Fluent text)`) and make this window speak one language:
@@ -627,7 +632,7 @@ struct Resolution<'k, 'a> {
 
 impl Resolution<'_, '_> {
     fn attempt(&mut self, bundle: &Bundle) -> Option<String> {
-        match tilo_history::format_message(bundle, self.key, self.args)? {
+        match tilo_language::format_message(bundle, self.key, self.args)? {
             (value, true) => Some(value),
             (value, false) => {
                 self.partial.get_or_insert(value);
@@ -677,21 +682,6 @@ pub fn widget_text_with(key: &str, args: Option<&fluent::FluentArgs<'_>>) -> Str
     I18nManager::lookup(key, args)
 }
 
-/// What a window says about an edit an app declined ([`tilo_actions::Declined`]) in the language
-/// this thread reads, for a window that draws it itself.
-#[must_use]
-pub fn declined_text(reason: tilo_actions::Declined) -> String {
-    let (key, args) = reason.words();
-    if args.is_empty() {
-        return widget_text(&key);
-    }
-    let mut fluent = FluentArgs::new();
-    for (name, value) in &args {
-        fluent.set(name.as_str(), value.as_str());
-    }
-    widget_text_with(&key, Some(&fluent))
-}
-
 /// The name a control is announced by: `name` taken as text when the caller resolved it (`resolved`,
 /// the row's caption an app localized itself), else as the message id [`widget_text`] resolves.
 #[must_use]
@@ -705,14 +695,13 @@ pub fn spoken_name(name: &str, resolved: bool) -> Option<String> {
 }
 
 /// A resource's name in the language this thread reads: the catalogue entry for its kind
-/// ([`tilo_resource::label::message_key`]) when one is loaded, and nothing when none is, so the
+/// ([`tilo_label::message_key`]) when one is loaded, and nothing when none is, so the
 /// resource keeps the name it declares.
-#[cfg(feature = "model")]
 fn resource_label(
-    catalogue: Option<&'static tilo_resource::label::Catalogue>,
+    catalogue: Option<&'static tilo_label::Catalogue>,
     key: &str,
-    arguments: &[(&str, tilo_resource::label::Argument)],
-    fill: tilo_resource::label::Fill,
+    arguments: &[(&str, tilo_label::Argument)],
+    fill: tilo_label::Fill,
 ) -> Option<String> {
     if let Some(catalogue) = catalogue {
         declared_catalogue(catalogue).ensure();
@@ -722,7 +711,7 @@ fn resource_label(
         .iter()
         .map(|(name, value)| (*name, ArgValue::from(value)))
         .collect();
-    if fill == tilo_resource::label::Fill::Whole {
+    if fill == tilo_label::Fill::Whole {
         // A message with no placeable takes no arguments: handing Fluent an
         // empty set of them is not the same as asking for the whole message.
         if arguments.is_empty() {
@@ -741,10 +730,7 @@ fn resource_label(
 /// The catalogue a declaration names its words in, loaded as any crate's embedded one: its words ride
 /// along in the window's language ([`EmbeddedCatalog::as_shared`]), its other languages read from the
 /// language packs.
-#[cfg(feature = "model")]
-fn declared_catalogue(
-    catalogue: &'static tilo_resource::label::Catalogue,
-) -> &'static EmbeddedCatalog {
+fn declared_catalogue(catalogue: &'static tilo_label::Catalogue) -> &'static EmbeddedCatalog {
     // One crate's catalogue and a test's, or another build's, share a package
     // name: which messages they hold is the directory they were read from.
     static LOADED: std::sync::Mutex<Vec<((&'static str, &'static str), &'static EmbeddedCatalog)>> =
@@ -775,11 +761,10 @@ fn declared_catalogue(
 /// Name every resource and action this process publishes through this thread's catalogues
 /// ([`resource_label`]), and read one answer's words in the language its caller declares
 /// ([`reading`]): what a window does when it loads its words, and a daemon when it starts.
-#[cfg(feature = "model")]
 pub fn install_resource_words() {
-    tilo_resource::label::install(resource_label, I18nManager::revision);
-    tilo_resource::label::install_noun(resource_noun);
-    tilo_resource::label::install_reading(reading);
+    tilo_label::install(resource_label, I18nManager::revision);
+    tilo_label::install_noun(resource_noun);
+    tilo_label::install_reading(reading);
 }
 
 /// This thread reading its words in `language` until the answer drops, its own words back then: a
@@ -787,7 +772,6 @@ pub fn install_resource_words() {
 /// other the person's language ([`preferred_language`]). A language no catalogue has reads the
 /// source. Each language's words are kept on the thread between answers, so work that reads them
 /// each time it runs loads them once.
-#[cfg(feature = "model")]
 fn reading(language: Option<&str>) -> Box<dyn std::any::Any> {
     thread_local! {
         static READERS: std::cell::RefCell<HashMap<String, I18nManager>> =
@@ -870,7 +854,7 @@ fn resource_noun(key: &str, count: u32) -> Option<String> {
 }
 
 /// What one of the collection `key` names is, in this window's language, with its article ("an issue",
-/// "eine Aufgabe"): the noun the app's catalogue writes for it ([`tilo_resource::label::noun_key`]).
+/// "eine Aufgabe"): the noun the app's catalogue writes for it ([`tilo_label::noun_key`]).
 #[must_use]
 pub fn noun(key: &str) -> Option<String> {
     resource_noun(key, 1)
@@ -922,7 +906,6 @@ impl I18nManager {
         // From here on every resource this thread publishes is named in the
         // language it just selected, and named again when that moves; so are
         // the nouns search names it by.
-        #[cfg(feature = "model")]
         install_resource_words();
     }
 

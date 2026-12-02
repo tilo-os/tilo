@@ -31,26 +31,7 @@ const SOURCE_LOCALE: &str = "en-US";
 const SOURCE: (&str, &str) = (SOURCE_LOCALE, include_str!("../locales/en-US.ftl"));
 const FRAMEWORK: &[(&str, &str)] = &[SOURCE, ("de-DE", include_str!("../locales/de-DE.ftl"))];
 
-/// Format the message `key` of `bundle`, or the attribute it names (`message.attribute`:
-/// Fluent keys hold no `.`), with whether it formatted without errors (a missing variable, an
-/// unknown reference).
-pub fn format_message<R: std::borrow::Borrow<FluentResource>>(
-    bundle: &FluentBundle<R>,
-    key: &str,
-    args: Option<&FluentArgs<'_>>,
-) -> Option<(String, bool)> {
-    let pattern = if let Some(message) = bundle.get_message(key) {
-        message.value()?
-    } else {
-        let (name, attribute) = key.rsplit_once('.')?;
-        bundle.get_message(name)?.get_attribute(attribute)?.value()
-    };
-    let mut errors = Vec::new();
-    let text = bundle
-        .format_pattern(pattern, args, &mut errors)
-        .into_owned();
-    Some((text, errors.is_empty()))
-}
+pub use tilo_language::format_message;
 
 /// A catalogue of messages in one locale: the app's, for its own entries.
 pub trait Messages {
@@ -261,35 +242,10 @@ impl Messages for Catalogue {
 }
 
 fn langid(locale: &str) -> LanguageIdentifier {
-    tilo_paths::locale_tag(locale)
-        .parse()
-        .or_else(|_| SOURCE_LOCALE.parse())
-        .unwrap_or_default()
+    tilo_language::tag(locale)
 }
 
-/// The language a window speaks, chosen once from the person's preference and the languages
-/// what it shows ships: the language they prefer when it ships it (`de-DE` for a `de-DE`
-/// preference), the language of theirs it ships in another region (`de-DE` for `de-AT`), the
-/// source language when it ships that, else the first language it ships. A window speaks one
-/// language: an app that ships a translation leaves nothing in it in another. No preference (or
-/// a malformed one) is the source language when it ships, the first one otherwise.
-#[must_use]
-pub fn window_language(preference: Option<&str>, shipped: &[&str]) -> String {
-    if shipped.is_empty() {
-        return preference.map_or_else(|| SOURCE_LOCALE.to_owned(), |p| langid(p).to_string());
-    }
-    if let Some(preference) = preference
-        && let Some(position) = tilo_paths::matching(preference, shipped.iter().copied())
-        && let Some(tag) = shipped.get(position)
-    {
-        return (*tag).to_owned();
-    }
-    shipped
-        .iter()
-        .find(|tag| tilo_paths::language_of(tag) == tilo_paths::language_of(SOURCE_LOCALE))
-        .or_else(|| shipped.first())
-        .map_or_else(|| SOURCE_LOCALE.to_owned(), |tag| (*tag).to_owned())
-}
+pub use tilo_language::window_language;
 
 thread_local! {
     static FRAMEWORK_CATALOGUES: RefCell<HashMap<String, Rc<Catalogue>>> = RefCell::new(HashMap::new());

@@ -41,6 +41,8 @@ allowed = [
     "tilo-i18n",
     "tilo-image-codec",
     "tilo-image-info",
+    "tilo-label",
+    "tilo-language",
     "tilo-local-identity",
     "tilo-local-time",
     "tilo-lock",
