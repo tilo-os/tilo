@@ -128,8 +128,8 @@ pub struct DeviceKeyLock {
     key: SigningKey,
     path: PathBuf,
     /// The exclusive lock that makes this process the device's one writer: on the key file
-    /// itself, or, for a key kept in the platform's secret store, on a lock file beside where
-    /// the store's key is named ([`platform_store_lock`]).
+    /// itself, or, for a key kept in the platform's secret store, on a per-boot lock file named
+    /// for it ([`platform_store_lock`]).
     _lock: advisory_lock::FileLock,
 }
 
@@ -161,8 +161,9 @@ impl std::fmt::Debug for DeviceKeyLock {
 ///
 /// A key file is locked itself: `flock` on Unix, `LockFileEx` on Windows. A key kept in the
 /// platform's secret store (the login Keychain on macOS, the Keystore-wrapped store on Android)
-/// has no file of its own, so the lock is taken on a lock file beside the place its key is
-/// named, which records the process that took it.
+/// has no file of its own, so the lock is taken on a per-boot lock file named for the key
+/// ([`lock_record_path`]), which records the process that took it. The holder of either records
+/// itself there too, never beside the key, and nothing needs to write the key's directory.
 ///
 /// # Errors
 /// Another process took the key ([`PersistError::KeyInUse`]), this process took it already, or
@@ -179,9 +180,9 @@ pub fn take_device_key(paths: &IdentityPaths) -> Result<DeviceKeyLock, PersistEr
         });
     }
     let (key, lock) = if paths.device_key_ownership == super::DeviceKeyOwnership::File {
-        take_file(&path)?
+        take_file(paths, &path)?
     } else {
-        let lock = platform_store_lock(&path)?;
+        let lock = platform_store_lock(paths, &path)?;
         (super::load_device_key(paths)?, lock)
     };
     taken.push(Taken {
@@ -197,29 +198,93 @@ pub fn take_device_key(paths: &IdentityPaths) -> Result<DeviceKeyLock, PersistEr
     })
 }
 
-/// The record beside the key that names the process which took its lock: the lock file of a key
-/// the platform's secret store keeps, or, for a key kept in its own file, the record of who
-/// keeps it. Either way a process the key refuses reads it to name the holder, which
-/// `/proc/locks` cannot always answer (a container's mount or another filesystem need not list
-/// the key's lock there).
-fn owner_record_path(path: &Path) -> PathBuf {
-    path.with_file_name("keypair.lock")
+/// The per-boot directory this process keeps the record of a device key's lock holder in: the one
+/// `paths` names, else the unit's `$RUNTIME_DIRECTORY` (systemd's `RuntimeDirectory=`), else the
+/// person's `$XDG_RUNTIME_DIR`. Never the key's own directory: that one is the device daemon's
+/// alone, and read-only to every other unit, which must not need a write there to prove it holds
+/// the key.
+///
+/// A holder's pid only means something for this boot, so a record belongs in a directory this
+/// boot owns and removes. A process started without one (a test's harness, a job) has nowhere to
+/// record and is refused by the lock alone; one that runs several people's daemons, or a test,
+/// names a directory with [`IdentityPaths::with_lock_records`].
+fn lock_records_dir(paths: &IdentityPaths) -> Option<PathBuf> {
+    if let Some(dir) = &paths.lock_records {
+        return Some(dir.clone());
+    }
+    if let Some(unit) = std::env::var_os("RUNTIME_DIRECTORY")
+        .and_then(|dirs| std::env::split_paths(&dirs).find(|dir| dir.is_absolute()))
+    {
+        return Some(unit.join("device-key-records"));
+    }
+    #[cfg(windows)]
+    let runtime = Some(std::env::temp_dir());
+    #[cfg(not(windows))]
+    let runtime = tilo_paths::xdg::runtime_dir();
+    runtime.map(|dir| dir.join("tilo").join("device-key-records"))
+}
+
+/// The file the holder of the lock on the key at `path` records itself in, and the one a process
+/// the key refuses reads: named for the key, in [`lock_records_dir`], so two keys taken in one
+/// process never share a record. The record is also the lock file of a key the platform's secret
+/// store keeps, which has no file of its own to lock.
+fn lock_record_path(paths: &IdentityPaths, path: &Path) -> Option<PathBuf> {
+    lock_records_dir(paths).map(|dir| dir.join(format!("{}.lock", record_name(path))))
+}
+
+/// The name a key's record is filed under: a digest of where the key is kept, stable across
+/// processes and builds, so a process refused the key knows where its holder recorded itself.
+fn record_name(path: &Path) -> String {
+    // FNV-1a over the path, whose bytes every platform names the same way.
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in path.as_os_str().as_encoded_bytes() {
+        digest ^= u64::from(*byte);
+        digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("device-key-{digest:016x}")
 }
 
 /// Record this process as the key's lock holder, so a second process is told which one took it.
 /// Diagnostic, as the lock's own record is: the lock alone decides who writes as the device.
-fn record_lock_owner(path: &Path) -> io::Result<()> {
-    let record = owner_record_path(path);
+fn record_lock_owner(paths: &IdentityPaths, path: &Path) -> io::Result<()> {
+    let Some(record) = lock_record_path(paths, path) else {
+        // This process has no per-boot directory to record in, so there is nothing a peer could
+        // read: not writing beside the key is the point.
+        return Ok(());
+    };
     if let Some(parent) = record.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&record, std::process::id().to_string())
+    write_record(&record, std::process::id().to_string().as_bytes())
+}
+
+/// Replace the record at `record` with `pid`: the record's name says where a key is kept, and a
+/// peer may have made one, so the name is replaced rather than followed.
+#[cfg(windows)]
+fn write_record(record: &Path, pid: &[u8]) -> io::Result<()> {
+    tilo_files::native::private::write_atomic(record, pid)
+}
+
+/// [`write_record`] on Unix: a temporary name and a rename, so the record is never half-written
+/// and a name a peer made is replaced, never followed.
+#[cfg(not(windows))]
+fn write_record(record: &Path, pid: &[u8]) -> io::Result<()> {
+    tilo_files::native::atomic::write_with_mode(record, pid, 0o600)
 }
 
 /// The exclusive lock on the lock file of a key kept in the platform's secret store, with this
-/// process recorded in it so a second process is told which one took the key.
-fn platform_store_lock(path: &Path) -> Result<advisory_lock::FileLock, PersistError> {
-    let lock_path = owner_record_path(path);
+/// process recorded in it so a second process is told which one took the key. The store has no
+/// key file to lock, so its lock is this per-boot file: without one the key cannot be held at all.
+fn platform_store_lock(
+    paths: &IdentityPaths,
+    path: &Path,
+) -> Result<advisory_lock::FileLock, PersistError> {
+    let lock_path = lock_record_path(paths, path).ok_or_else(|| {
+        PersistError::Io(io::Error::new(
+            io::ErrorKind::NotFound,
+            "this process has no runtime directory to keep the device key's lock in",
+        ))
+    })?;
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -240,7 +305,10 @@ fn platform_store_lock(path: &Path) -> Result<advisory_lock::FileLock, PersistEr
 }
 
 #[cfg(unix)]
-fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), PersistError> {
+fn take_file(
+    paths: &IdentityPaths,
+    path: &Path,
+) -> Result<(SigningKey, advisory_lock::FileLock), PersistError> {
     super::protect_secret_process()?;
     let file = super::open_regular_without_symlinks(path).map_err(|error| {
         PersistError::Io(io::Error::new(
@@ -256,10 +324,11 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
     let lock = match advisory_lock::FileLock::try_exclusive(file) {
         Ok(lock) => lock,
         Err(advisory_lock::TryLockError::WouldBlock) => {
-            // The holder records itself beside the key as it takes it; `/proc/locks` is the
-            // fallback for a record a holder has not written yet (or one it could not).
-            let pid =
-                advisory_lock::owner_pid(&owner_record_path(path)).or_else(|| lock_owner(opened));
+            // The holder records itself as it takes the key; `/proc/locks` is the fallback for a
+            // holder that has no per-boot directory to record in.
+            let pid = lock_record_path(paths, path)
+                .and_then(|record| advisory_lock::owner_pid(&record))
+                .or_else(|| lock_owner(opened));
             return Err(PersistError::KeyInUse {
                 pid,
                 program: pid.and_then(program_of),
@@ -267,7 +336,7 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
         }
         Err(advisory_lock::TryLockError::Error(error)) => return Err(error.into()),
     };
-    record_lock_owner(path)?;
+    record_lock_owner(paths, path)?;
     let key = super::signing_key_from_open_file(
         lock.file(),
         path,
@@ -284,9 +353,13 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
 /// On Windows the key file is locked with `LockFileEx` over the whole file: a second process
 /// cannot lock it, nor read the bytes the lock covers, while the daemon keeps it. The key is read
 /// through the handle that took the lock. Windows does not say which process has a file locked,
-/// so the holder records itself beside the key and a refusal names it from there.
+/// so a holder records itself in its per-boot directory ([`lock_records_dir`]) and a refusal
+/// names it from there.
 #[cfg(not(unix))]
-fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), PersistError> {
+fn take_file(
+    paths: &IdentityPaths,
+    path: &Path,
+) -> Result<(SigningKey, advisory_lock::FileLock), PersistError> {
     let file = fs::File::open(path).map_err(|error| {
         PersistError::Io(io::Error::new(
             error.kind(),
@@ -296,7 +369,8 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
     let lock = match advisory_lock::FileLock::try_exclusive(file) {
         Ok(lock) => lock,
         Err(advisory_lock::TryLockError::WouldBlock) => {
-            let pid = advisory_lock::owner_pid(&owner_record_path(path));
+            let pid =
+                lock_record_path(paths, path).and_then(|record| advisory_lock::owner_pid(&record));
             return Err(PersistError::KeyInUse {
                 pid,
                 program: pid.and_then(program_of),
@@ -304,7 +378,7 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
         }
         Err(advisory_lock::TryLockError::Error(error)) => return Err(error.into()),
     };
-    record_lock_owner(path)?;
+    record_lock_owner(paths, path)?;
     let key = super::signing_key_from_open_file(
         lock.file(),
         path,
@@ -383,16 +457,20 @@ mod tests {
     const FILE_TEST: &str =
         "persist::one_writer::tests::a_second_process_taking_the_key_is_refused_naming_the_first";
     const STORE_TEST: &str = "persist::one_writer::tests::a_second_process_taking_a_key_the_platform_store_keeps_is_refused_naming_the_first";
+    const READ_ONLY_TEST: &str = "persist::one_writer::tests::a_read_only_key_directory_still_takes_the_lock_and_names_its_holder";
 
     /// A key under `root`, in a file or in the platform's secret store, which this thread's
-    /// store keeps for the test.
+    /// store keeps for the test. Its lock holder records itself in `root/run`, the per-boot
+    /// directory this test gives it in place of a runtime directory: the key's own directory
+    /// stays as the daemon left it.
     fn device_key_under(root: &Path, store: bool) -> IdentityPaths {
         let paths = IdentityPaths::under(root);
         let paths = if store {
             paths.with_device_key_ownership(super::super::DeviceKeyOwnership::PlatformStore)
         } else {
             paths
-        };
+        }
+        .with_lock_records(root.join("run"));
         super::super::load_or_create_device_key(&paths).unwrap();
         paths
     }
@@ -465,6 +543,75 @@ mod tests {
         );
         drop(lock);
         drop(take_device_key(&paths).expect("a key let go of is taken again"));
+    }
+
+    /// The names in the key's own directory, sorted: the key, and whatever else a holder wrote
+    /// there.
+    fn key_directory_entries(paths: &IdentityPaths) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(paths.device_privkey.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A key's own directory is the daemon's alone and read-only to every other unit: a holder
+    /// records itself in its per-boot directory, so taking the key writes nothing beside it, and
+    /// a process given only read access to the key is refused by name when the holder has it.
+    fn read_only_key_directory() {
+        use std::io::{BufRead as _, BufReader};
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::{Command, Stdio};
+        use tilo_test_env::SpawnUnderEnvLock as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let paths = device_key_under(root.path(), false);
+        let key_dir = paths.device_privkey.parent().unwrap().to_path_buf();
+        // Read and enter, never write: what every unit but the daemon has.
+        fs::set_permissions(&key_dir, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", READ_ONLY_TEST, "--nocapture", "--test-threads=1"])
+            .env(CHILD, root.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = child.spawn_locked().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        assert!(
+            lines.any(|line| line.is_ok_and(|line| line.trim_end().ends_with(SAID_TAKEN))),
+            "the first process took the key with no write access to its directory"
+        );
+
+        let refused = take_device_key(&paths).expect_err("a second process is refused");
+        assert!(
+            matches!(refused, PersistError::KeyInUse { pid: Some(pid), .. } if pid == child.id()),
+            "{refused:?}"
+        );
+
+        fs::set_permissions(&key_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(
+            key_directory_entries(&paths),
+            vec!["keypair.bin".to_owned()],
+            "the holder wrote nothing beside the key"
+        );
+        assert!(
+            lock_records_dir(&paths)
+                .unwrap()
+                .read_dir()
+                .unwrap()
+                .any(|entry| entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("device-key-")),
+            "the holder recorded itself in its per-boot directory"
+        );
+
+        drop(child.stdin.take());
+        assert!(child.wait().unwrap().success());
     }
 
     /// The seed the key file at `path` keeps, as the file itself says.
@@ -586,6 +733,17 @@ mod tests {
             return;
         }
         second_process_is_refused(FILE_TEST, false);
+    }
+
+    /// The daemon's key directory is read-only to every other unit: a holder's record lives in
+    /// its per-boot directory, so the lock is taken without writing beside the key.
+    #[test]
+    fn a_read_only_key_directory_still_takes_the_lock_and_names_its_holder() {
+        if let Some(root) = std::env::var_os(CHILD) {
+            take_in_child(Path::new(&root));
+            return;
+        }
+        read_only_key_directory();
     }
 
     /// The login Keychain and the Android Keystore have no file to lock: the lock beside the

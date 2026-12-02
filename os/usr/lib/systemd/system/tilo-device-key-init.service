@@ -20,6 +20,11 @@ Before=shutdown.target
 Type=oneshot
 ExecStart=/usr/libexec/tilo/tilo-device-key-init
 RemainAfterExit=yes
+# The per-boot directory where this boot's holder of the key records itself for a process it
+# refuses, which systemd makes writable inside ProtectSystem=strict. The key's own directory
+# belongs to the daemon and is never written by anything else.
+RuntimeDirectory=tilo-device-key-init
+RuntimeDirectoryMode=0700
 UMask=0027
 LimitCORE=0
 NoNewPrivileges=yes

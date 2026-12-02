@@ -240,6 +240,11 @@ pub struct IdentityPaths {
     pub device_dir: std::path::PathBuf,
     /// Where the device key itself is kept.
     pub device_key_ownership: DeviceKeyOwnership,
+    /// Where this process keeps the per-boot record of the key's lock holder. `None` uses its
+    /// runtime directory ([`take_device_key`]); a test, or a process running several people's
+    /// daemons, names one with [`IdentityPaths::with_lock_records`]. Nothing is ever written
+    /// beside the key.
+    pub lock_records: Option<std::path::PathBuf>,
 }
 
 /// Where a layout keeps this device's private key.
@@ -309,6 +314,7 @@ impl IdentityPaths {
             device_privkey: root.join("device-private/keypair.bin"),
             device_dir: root.join("device"),
             device_key_ownership: DeviceKeyOwnership::File,
+            lock_records: None,
         }
     }
 
@@ -316,6 +322,15 @@ impl IdentityPaths {
     #[must_use]
     pub fn with_device_key_ownership(mut self, ownership: DeviceKeyOwnership) -> Self {
         self.device_key_ownership = ownership;
+        self
+    }
+
+    /// This layout with the per-boot records of the key's lock holder kept in `dir`: for a
+    /// process without a runtime directory of its own (a test's harness, a host running several
+    /// people's daemons).
+    #[must_use]
+    pub fn with_lock_records(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.lock_records = Some(dir.into());
         self
     }
 
