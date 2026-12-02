@@ -113,15 +113,21 @@ impl Part {
             });
             runtime.shutdown_timeout(within.unwrap_or_default());
         })?;
-        let id = PARTS.fetch_add(1, Ordering::Relaxed).saturating_add(1);
         let runtime: &'static AppRuntime = Box::leak(Box::new(runtime));
         let holds = Arc::new(Holds::default());
-        *RUNNING.lock_recover() = Some(Running {
-            runtime,
-            ended,
-            holds: Arc::clone(&holds),
-            id,
-        });
+        // Registered and counted under one lock: a handover between the two would read a part
+        // that never began as one that ended ([`with_part_runtime`]).
+        let id = {
+            let mut running = RUNNING.lock_recover();
+            let id = PARTS.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            *running = Some(Running {
+                runtime,
+                ended,
+                holds: Arc::clone(&holds),
+                id,
+            });
+            id
+        };
         Ok(Self {
             ending,
             shutting,
@@ -184,6 +190,41 @@ pub fn part() -> &'static AppRuntime {
     match &*RUNNING.lock_recover() {
         Some(running) => running.runtime,
         None => crate::app(),
+    }
+}
+
+/// Work for a part's services has no runtime here: the part this process ran has ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServicesEnded;
+
+impl std::fmt::Display for ServicesEnded {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the device's services have ended")
+    }
+}
+
+impl std::error::Error for ServicesEnded {}
+
+/// Run `work` on the runtime that serves this process's part, or on the app runtime where no
+/// part ever ran, all under one lock: a part that ends as `work` begins is refused rather than
+/// served by the app runtime.
+///
+/// Work that belongs to the services a part runs must not outlive them. [`part`] answers the app
+/// runtime once the part has ended, which would keep such work for the process's life; this
+/// refuses it ([`ServicesEnded`]) instead.
+///
+/// # Errors
+/// The part this process ran has ended.
+pub fn with_part_runtime<T>(
+    work: impl FnOnce(&'static AppRuntime) -> T,
+) -> Result<T, ServicesEnded> {
+    let running = RUNNING.lock_recover();
+    match &*running {
+        Some(running) => Ok(work(running.runtime)),
+        // Counted under the same lock [`Part::begin`] takes: a part being registered is seen as
+        // running, never as one that ended.
+        None if PARTS.load(Ordering::Relaxed) == 0 => Ok(work(crate::app())),
+        None => Err(ServicesEnded),
     }
 }
 
@@ -304,6 +345,70 @@ mod tests {
 
     /// One part runs in a process at a time, so these tests take turns.
     static ONE_PART: Mutex<()> = Mutex::new(());
+
+    /// A process that never began a part hands its work the app runtime; one whose part ended
+    /// refuses it instead of falling back to the app runtime, where it would outlive the services
+    /// it belongs to.
+    #[test]
+    fn services_left_with_the_app_runtime_only_before_a_part_ever_ran() {
+        if !tilo_test_env::in_own_process_here(
+            module_path!(),
+            "services_left_with_the_app_runtime_only_before_a_part_ever_ran",
+        ) {
+            return;
+        }
+        let before = with_part_runtime(AppRuntime::thread_id).expect("no part ran: the app serves");
+        assert_eq!(before, crate::app().thread_id());
+        let part = Part::begin().unwrap();
+        let during = with_part_runtime(AppRuntime::thread_id).expect("a part runs");
+        assert_ne!(during, crate::app().thread_id());
+        part.end(Duration::from_secs(1));
+        assert!(
+            with_part_runtime(|_| ()).is_err(),
+            "work for the services was handed the app runtime after the part ended"
+        );
+    }
+
+    /// A part ending while work begins waits for that work: the lock that says which runtime
+    /// serves is held from the answer to the spawn, so the part cannot end between them.
+    #[test]
+    fn work_beginning_as_its_part_ends_is_served_by_that_part() {
+        let _turn = ONE_PART.lock_recover();
+        let part = Part::begin().unwrap();
+        let (begun, begun_rx) = std::sync::mpsc::channel();
+        let (release, releasing) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            with_part_runtime(|runtime| {
+                begun.send(runtime.thread_id()).unwrap();
+                // Held while the part is asked to end: the end waits for it.
+                releasing.recv().unwrap();
+            })
+        });
+        let served = begun_rx.recv().unwrap();
+        assert_ne!(served, crate::app().thread_id());
+        let (asking, asking_rx) = std::sync::mpsc::channel();
+        let (done, done_rx) = std::sync::mpsc::channel();
+        let closer = std::thread::spawn(move || {
+            asking.send(()).unwrap();
+            part.end(Duration::from_secs(30));
+            let _ = done.send(());
+        });
+        asking_rx.recv().unwrap();
+        assert!(
+            matches!(
+                done_rx.recv_timeout(Duration::from_millis(50)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ),
+            "the part ended while work for its services was still being given its runtime"
+        );
+        release.send(()).unwrap();
+        assert!(worker.join().unwrap().is_ok());
+        done_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the part ended once the work returned");
+        closer.join().unwrap();
+        assert!(with_part_runtime(|_| ()).is_err());
+    }
 
     /// What a part spawned is dropped when it ends, and the part after it runs on a runtime of
     /// its own.

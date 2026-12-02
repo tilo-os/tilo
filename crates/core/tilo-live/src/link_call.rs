@@ -417,13 +417,16 @@ fn send_audio(live: &LiveSession, body: &[u8]) {
 }
 
 /// Hand the desktop what the live session hears, one object each, until the session ends.
+///
+/// It waits on the session's moves rather than looking at its queue on a clock: an idle session
+/// costs the task nothing, and a heard object is handed over as soon as it is queued.
 async fn hand_heard(live: Arc<LiveSession>, track: moq_net::track::Producer) {
     let mut sequence = 0_u64;
+    let mut moves = live.moves();
     loop {
-        if live.ended() {
-            break;
-        }
-        let mut wrote = false;
+        // Marked seen before the queue is read: a move after this is either in the read or bumps
+        // the version again, so no wakeup is lost and a batch is handed over once.
+        moves.borrow_and_update();
         while let Some(heard) = live.try_recv() {
             let Ok(body) = postcard::to_allocvec(&HeardWire::of(&heard)) else {
                 continue;
@@ -431,19 +434,28 @@ async fn hand_heard(live: Arc<LiveSession>, track: moq_net::track::Producer) {
             if !write_one(&track, &mut sequence, &body) {
                 return;
             }
-            wrote = true;
         }
-        if !wrote {
-            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        if live.ended() {
+            break;
+        }
+        // The sender lives in the session this task holds, so this is never an error: the end is
+        // seen above, from `ended`, after `end` made it true and bumped the watch.
+        if moves.changed().await.is_err() {
+            break;
         }
     }
 }
 
 /// Tell the desktop what anybody asks the live session for, until it ends.
+///
+/// It waits on demands moving, not on the session's other moves or a clock: an object heard costs
+/// the task no wake, and a demand that moved is said at once.
 async fn say_demands(live: Arc<LiveSession>, track: moq_net::track::Producer) {
     let mut said = u64::MAX;
     let mut sequence = 0_u64;
+    let mut moves = live.demand_moves();
     loop {
+        moves.borrow_and_update();
         if live.ended() {
             return;
         }
@@ -468,14 +480,30 @@ async fn say_demands(live: Arc<LiveSession>, track: moq_net::track::Producer) {
                 return;
             }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        // As above: the end is seen from `ended`, never from this error.
+        if moves.changed().await.is_err() {
+            return;
+        }
     }
 }
 
+/// The least time between two state messages: the old clock said how far the session came four
+/// times a second, and an active call says it no more often than that.
+const STATE_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Say how far the live session came, until it ends.
+///
+/// Each of these is a move of the session, so it is said as one happens and nothing is looked at
+/// while none does. A move that arrives sooner than [`STATE_EVERY`] after the last state waits
+/// out the rest of it, so an active call is no more expensive than it was on a clock and an idle
+/// one wakes for no state at all.
 async fn say_state(live: Arc<LiveSession>, track: moq_net::track::Producer) {
     let mut sequence = 0_u64;
+    let mut moves = live.moves();
     loop {
+        // Marked seen before the state is read, so a move made during the pacing sleep is said
+        // once, not again as an unchanged state after it.
+        moves.borrow_and_update();
         let ended = live.ended();
         let state = State {
             ended,
@@ -491,10 +519,19 @@ async fn say_state(live: Arc<LiveSession>, track: moq_net::track::Producer) {
         let Ok(body) = serde_json::to_vec(&state) else {
             return;
         };
+        let said = tilo_clock::now();
         if !write_one(&track, &mut sequence, &body) || ended {
             return;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        // The sender lives in the session this task holds, so this is never an error: the end is
+        // seen above, from `ended`, after `end` made it true and bumped the watch.
+        if moves.changed().await.is_err() {
+            return;
+        }
+        let left = STATE_EVERY.saturating_sub(tilo_clock::now().saturating_duration_since(said));
+        if !left.is_zero() {
+            tokio::time::sleep(left).await;
+        }
     }
 }
 

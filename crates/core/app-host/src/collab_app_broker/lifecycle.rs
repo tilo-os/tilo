@@ -195,8 +195,25 @@ fn local_set_runtime(quit: &Arc<AtomicBool>) -> std::io::Result<tokio::runtime::
             let busy = Arc::clone(&busy);
             move || busy.parked()
         })
-        .on_thread_unpark(move || busy.unparked())
+        .on_thread_unpark(move || {
+            #[cfg(test)]
+            WAKES.fetch_add(1, Ordering::Relaxed);
+            busy.unparked();
+        })
         .build()
+}
+
+/// How often a broker thread in this process came back from a rest: what a test reads to say an
+/// idle broker did not wake, where a count of turns would miss a task that woke the thread
+/// without a turn. Kept by `local_set_runtime`'s unpark, the one place every such return passes.
+#[cfg(test)]
+static WAKES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How often a broker thread in this process came back from a rest ([`WAKES`]).
+#[cfg(test)]
+#[must_use]
+pub(super) fn wakes() -> u64 {
+    WAKES.load(Ordering::Relaxed)
 }
 
 /// Since when the local set has run without resting: `None` while its thread is parked,

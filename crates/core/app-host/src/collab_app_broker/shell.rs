@@ -482,17 +482,50 @@ impl Handed {
     }
 }
 
+/// Serve one end of a connection the shell handed over, as the service that carries it, until it
+/// ends: on the device's service runtime, never on the broker's own loop.
+///
+/// The stream is made before the shell is answered, with that runtime's context entered, so it
+/// registers with the runtime that will poll it and a stream that cannot be made is refused to
+/// the shell as it was when the broker served the link itself.
+///
+/// A carried link waits on frames and on clocks of its own for as long as the shell holds it. Run
+/// on the broker's loop — one thread that answers every app and the shell — each of those waits
+/// would wake that thread, and an idle link would keep it waking with nothing to answer.
+///
+/// A handover that lands after the part the device's services ran in ended is refused: the check
+/// and the spawn are one act on the part's runtime ([`tilo_rt::with_part_runtime`]), so a part
+/// ending as the link arrives refuses it instead of leaving it on the app runtime.
+fn carry_service<F>(what: &str, connection: tilo_socket::Stream, service: F) -> Result<(), String>
+where
+    F: FnOnce(tilo_socket::tokio::Stream) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>>
+        + Send
+        + 'static,
+{
+    tilo_rt::with_part_runtime(|runtime| {
+        let stream = {
+            let _on_the_services = runtime.handle().enter();
+            tilo_socket::tokio::from_std(connection)
+                .map_err(|error| format!("{what} cannot be carried: {error}"))?
+        };
+        runtime.spawn(service(stream));
+        Ok(())
+    })
+    .map_err(|_| format!("{what} cannot be carried: the device's services have ended"))?
+}
+
+/// `service`, or the error saying this device serves none: `what` names it as a person reads it.
+fn served<T>(service: Option<T>, what: &str) -> Result<T, String> {
+    service.ok_or_else(|| format!("this device serves no {what}"))
+}
+
 /// Carry `connection`, which the shell handed over as a link of its live session, into the
 /// device's live session until it ends.
 fn carry_live(shell: &Shell, connection: std::os::fd::OwnedFd) -> Result<ShellReply, String> {
-    let live = shell
-        .services
-        .live
-        .clone()
-        .ok_or("this device runs no live session")?;
-    let stream = tilo_socket::tokio::from_std(handed_stream(connection)?)
-        .map_err(|error| format!("the live link cannot be carried: {error}"))?;
-    tokio::spawn(live(stream));
+    let live = served(shell.services.live.clone(), "live session")?;
+    carry_service("the live link", handed_stream(connection)?, move |stream| {
+        live(stream)
+    })?;
     Ok(ShellReply::Vouched)
 }
 
@@ -592,28 +625,24 @@ fn vouch_for(
         if app.is_some() {
             return Err("a device VPN link is vouched for by no launch".to_owned());
         }
-        let vpn = shell
-            .services
-            .vpn
-            .clone()
-            .ok_or("this device serves no device VPN")?;
-        let stream = tilo_socket::tokio::from_std(handed_stream(connection)?)
-            .map_err(|error| format!("the device VPN link cannot be carried: {error}"))?;
-        tokio::spawn(vpn(stream));
+        let vpn = served(shell.services.vpn.clone(), "device VPN")?;
+        carry_service(
+            "the device VPN link",
+            handed_stream(connection)?,
+            move |stream| vpn(stream),
+        )?;
         return Ok(ShellReply::Vouched);
     }
     if to == runtime_collab::wire::shell::HandedTo::Speakers {
         if app.is_some() {
             return Err("a speakers link is vouched for by no launch".to_owned());
         }
-        let speakers = shell
-            .services
-            .speakers
-            .clone()
-            .ok_or("this device serves no speakers link")?;
-        let stream = tilo_socket::tokio::from_std(handed_stream(connection)?)
-            .map_err(|error| format!("a speakers link cannot be carried: {error}"))?;
-        tokio::spawn(speakers(stream));
+        let speakers = served(shell.services.speakers.clone(), "speakers link")?;
+        carry_service(
+            "a speakers link",
+            handed_stream(connection)?,
+            move |stream| speakers(stream),
+        )?;
         return Ok(ShellReply::Vouched);
     }
     if matches!(

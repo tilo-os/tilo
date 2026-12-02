@@ -448,3 +448,245 @@ tilo_test_env::scenario! {
         });
     }
 }
+
+/// The desktop's opening: a socket pair whose serving end this test carries into `live`, as the
+/// daemon does with the link a shell hands over.
+fn opening_for(
+    live: &Arc<LiveSession>,
+) -> impl Fn() -> tilo_live::link::Opening + Send + Sync + 'static {
+    let serving = Arc::clone(live);
+    move || {
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let serving = Arc::clone(&serving);
+        tokio::spawn(async move {
+            let (mut reader, writer) = theirs.into_split();
+            let Ok(_toward) = tilo_live::link::read_route(&mut reader).await else {
+                return;
+            };
+            let session =
+                tilo_live::link::Session::new(reader, writer, tilo_live::link::End::Listener);
+            let _ = tilo_live::link_call::serve(session, serving).await;
+        });
+        Box::pin(async move {
+            let (reader, writer) = ours.into_split();
+            Ok((
+                Box::new(reader) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+                Box::new(writer) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+            ))
+        }) as tilo_live::link::Opening
+    }
+}
+
+/// Changes reach the desktop through the watch the session bumps, with no clock to wait on.
+///
+/// The runtime's clock is paused and the polling loop never parks the runtime, so a task that
+/// waited for a timer to deliver a change would time out here; the phase then asserts the paused
+/// clock never moved. Heard objects and demand moves are proven clock-free. The state summary is
+/// paced by design (`STATE_EVERY`), and is covered by the tests below instead.
+#[tokio::test(start_paused = true, flavor = "current_thread")]
+async fn what_moves_reaches_the_desktop_without_a_clock() {
+    let relay = local_relay();
+    let keys = keys();
+    let daemon = Arc::new(joined(&relay, DAEMON, &keys));
+    let peer = Arc::new(joined(&relay, PEER, &keys));
+    let call = Call::open(opening_for(&daemon), WORKSPACE.to_owned(), DAEMON)
+        .await
+        .unwrap();
+    // After opening: whatever a link's opening needed may have moved the clock. What follows
+    // must not.
+    let started = tokio::time::Instant::now();
+
+    // A heard object reaches the desktop as soon as it is queued.
+    peer.publish_burst(Track::Presence, &[(1, &said("here"))])
+        .unwrap();
+    let heard = without_a_clock(|| {
+        call.try_recv()
+            .filter(|heard| heard.track == Track::Presence && heard.sender == PEER)
+    })
+    .await
+    .expect("the desktop hears the peer with no clock to wait on");
+    assert!(collab_types::presence::Presence::decode(&heard.body).is_some());
+
+    // A demand the peer shows moves, and the desktop is told.
+    let before = call.demand_revision();
+    peer.show(DAEMON, &[Track::Page(1)]);
+    without_a_clock(|| (call.demand_revision() != before).then_some(()))
+        .await
+        .expect("the desktop hears what anybody asks of it with no clock to wait on");
+    assert_eq!(
+        call.wanted_pages(),
+        [1],
+        "what the peer asked for is what the desktop reads"
+    );
+
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started,
+        "delivering these changes needed time to pass"
+    );
+}
+
+/// `probe`'s answer as soon as it has one, letting the runtime's tasks run without advancing its
+/// paused clock.
+async fn without_a_clock<T>(mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+    for _ in 0..20_000 {
+        if let Some(value) = probe() {
+            return Some(value);
+        }
+        tokio::task::yield_now().await;
+    }
+    None
+}
+
+/// One link as the daemon serves it, against a peer that says itself on the relay. The relay is
+/// returned beside them: it serves their routes, and a route neither holds yet — a peer showing a
+/// track of the daemon, say — is made through it while it lives.
+async fn call_and_peer() -> (Relay, Arc<LiveSession>, Arc<LiveSession>, Arc<Call>) {
+    let relay = local_relay();
+    let keys = keys();
+    let daemon = Arc::new(joined(&relay, DAEMON, &keys));
+    let peer = Arc::new(joined(&relay, PEER, &keys));
+    let call = Call::open(opening_for(&daemon), WORKSPACE.to_owned(), DAEMON)
+        .await
+        .unwrap();
+    (relay, daemon, peer, call)
+}
+
+/// Let every task the runtime holds run to rest, without moving its paused clock.
+async fn settle() {
+    for _ in 0..2_000 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The least time between two state messages, as the link paces them.
+const PACING: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// One pacing window of the link's clock: the tasks rest, the clock moves one window, and the
+/// tasks run again.
+async fn pass_a_window() {
+    settle().await;
+    tokio::time::advance(PACING).await;
+    settle().await;
+}
+
+/// The last object of a burst reaches the desktop in a state message, not only in the queue the
+/// state summarizes: the state said after a pacing sleep carries what the burst made.
+#[tokio::test(start_paused = true, flavor = "current_thread")]
+async fn the_last_state_of_a_burst_reaches_the_desktop() {
+    let (_relay, _daemon, peer, call) = call_and_peer().await;
+    let heard_before = call.heard_total();
+    peer.publish_burst(
+        Track::Presence,
+        &[(1, &said("one")), (2, &said("two")), (3, &said("three"))],
+    )
+    .unwrap();
+    // The burst may arrive over more than one state, each paced: within a few windows the last
+    // state says all three.
+    for _ in 0..4 {
+        pass_a_window().await;
+        if call.presence_from().get(&PEER) == Some(&(3, 0)) {
+            break;
+        }
+    }
+    assert_eq!(
+        call.presence_from().get(&PEER).copied(),
+        Some((3, 0)),
+        "no state after the last object said it; the desktop last heard {} of {}",
+        call.heard_total(),
+        heard_before.saturating_add(3)
+    );
+    assert!(
+        call.heard_total() >= heard_before.saturating_add(3),
+        "the state after the burst heard {} of the {} objects",
+        call.heard_total(),
+        heard_before.saturating_add(3)
+    );
+}
+
+/// A session hearing many objects says its state no more often than one per pacing window,
+/// however much it hears.
+///
+/// Every object the desktop receives wakes its callback once, and so does every state message;
+/// with no demand asked for in the window, what was received beyond the heard objects is the
+/// state messages. Before the state waited on the session's moves alone, each heard object cost
+/// a state message.
+#[tokio::test(start_paused = true, flavor = "current_thread")]
+async fn states_say_no_more_than_one_per_pacing_window() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let (_relay, _daemon, peer, call) = call_and_peer().await;
+    let messages = Arc::new(AtomicU64::new(0));
+    {
+        let messages = Arc::clone(&messages);
+        call.set_wake(Arc::new(move || {
+            messages.fetch_add(1, Ordering::Relaxed);
+        }));
+    }
+    pass_a_window().await;
+    while call.try_recv().is_some() {}
+    let heard_before = call.heard_total();
+    let messages_before = messages.load(Ordering::Relaxed);
+    // A second of paused time, two objects every 10 ms: four pacing windows at most.
+    let mut sequence = 1_u32;
+    for _ in 0..100 {
+        peer.publish_burst(
+            Track::Presence,
+            &[
+                (sequence, &said("busy")),
+                (sequence.saturating_add(1), &said("busy")),
+            ],
+        )
+        .unwrap();
+        sequence = sequence.saturating_add(2);
+        settle().await;
+        tokio::time::advance(std::time::Duration::from_millis(10)).await;
+        while call.try_recv().is_some() {}
+    }
+    // The last window's state is said before the traffic stops being paced.
+    pass_a_window().await;
+    while call.try_recv().is_some() {}
+    let heard = call.heard_total().saturating_sub(heard_before);
+    let said = messages
+        .load(Ordering::Relaxed)
+        .saturating_sub(messages_before)
+        .saturating_sub(heard);
+    assert!(
+        (1..=6).contains(&said),
+        "the session said {said} states in four pacing windows over {heard} heard objects"
+    );
+}
+
+/// A demand of the device wakes what says demands, and an object heard does not: the demand task
+/// waits on its own signal, not on every move of the session.
+#[tokio::test(start_paused = true, flavor = "current_thread")]
+async fn demands_wait_on_demands_not_on_what_is_heard() {
+    let (_relay, daemon, peer, call) = call_and_peer().await;
+    let mut moves = daemon.demand_moves();
+    moves.borrow_and_update();
+
+    // A heard object reaches the desktop, and moves no demand.
+    peer.publish_burst(Track::Presence, &[(1, &said("here"))])
+        .unwrap();
+    without_a_clock(|| {
+        call.try_recv()
+            .filter(|heard| heard.track == Track::Presence && heard.sender == PEER)
+    })
+    .await
+    .expect("the desktop hears the peer");
+    assert!(
+        !moves.has_changed().unwrap(),
+        "an object heard woke what says demands"
+    );
+    let before = call.demand_revision();
+
+    // What anybody asks of it does.
+    peer.show(DAEMON, &[Track::Page(1)]);
+    without_a_clock(|| (call.demand_revision() != before).then_some(()))
+        .await
+        .expect("the desktop hears what anybody asks of it");
+    assert!(
+        moves.has_changed().unwrap(),
+        "a demand moved and woke nothing that says demands"
+    );
+}

@@ -369,6 +369,17 @@ pub(crate) struct Shared {
     /// Advances whenever the call moves: a reader of call media reads again under the call's name.
     call_revision: AtomicU64,
     wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Counts what a reader of the session may act on: an object heard, a demand of this
+    /// device moved, a frame refused, a device no longer heard, and its end. What serves a link
+    /// waits on one of these instead of looking again on a clock of its own. Kept where a link is
+    /// served (`relay`'s builds), which are the builds that run a task of their own on it.
+    #[cfg(feature = "relay")]
+    moved: tokio::sync::watch::Sender<u64>,
+    /// Advances when a demand of this device moves, and at its end: what waits on
+    /// [`LiveSession::demand_moves`] reads what anybody asks of the device. Kept apart from
+    /// [`Self::moved`] so that task does not wake for every object the session hears.
+    #[cfg(feature = "relay")]
+    demands_moved: tokio::sync::watch::Sender<u64>,
     /// Told once, when the live session ends: what rejoins the scope elsewhere.
     ended_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -449,6 +460,10 @@ impl Shared {
             call: Mutex::new(None),
             call_revision: AtomicU64::new(0),
             wake: Mutex::new(None),
+            #[cfg(feature = "relay")]
+            moved: tokio::sync::watch::channel(0).0,
+            #[cfg(feature = "relay")]
+            demands_moved: tokio::sync::watch::channel(0).0,
             ended_hook: Mutex::new(None),
         }))
     }
@@ -489,6 +504,11 @@ impl Shared {
                 hook();
             }
             self.wake();
+            #[cfg(feature = "relay")]
+            {
+                self.moved();
+                self.demands_changed();
+            }
             // A reader waiting for a hold has nothing left to wait for.
             self.wake_waiting();
         }
@@ -507,6 +527,8 @@ impl Shared {
         if let Some(hook) = hook {
             hook();
         }
+        #[cfg(feature = "relay")]
+        self.moved();
     }
     /// Take a hold for `device`, whose broadcast is carried here: at once
     /// when its other tracks' readers hold one or one is free, and otherwise
@@ -610,6 +632,31 @@ impl Shared {
             wake();
         }
     }
+    /// A move: what waits on [`LiveSession::moves`] looks again.
+    ///
+    /// Every writer of what a link's tasks read calls this once its write stands: `deliver`,
+    /// `refused`, `unheard_moved` and `end`. A new writer of any of those fields calls it too, or
+    /// a task waits for a change that already happened. A demand of this device moved has its own
+    /// signal ([`LiveSession::demand_moves`]): which devices ask for what is none of the state a
+    /// link says, and waiting on both would wake that task for every object heard.
+    ///
+    /// The `wake`, `unheard_hook` and `ended_hook` slots stay beside it: each is one callback
+    /// a host sets ([`LiveSession::set_wake`], [`LiveSession::set_unheard_changed`],
+    /// [`LiveSession::set_ended`]), run on the thread that wrote, inside the write, which may be
+    /// no runtime's; a watch receiver runs on a runtime, and moving those onto one would change
+    /// when their hosts hear of a write.
+    #[cfg(feature = "relay")]
+    fn moved(&self) {
+        self.moved
+            .send_modify(|moves| *moves = moves.wrapping_add(1));
+    }
+    /// A demand of this device moved, or the session ended: what waits on
+    /// [`LiveSession::demand_moves`] looks again.
+    #[cfg(feature = "relay")]
+    fn demands_changed(&self) {
+        self.demands_moved
+            .send_modify(|moves| *moves = moves.wrapping_add(1));
+    }
     fn deliver(&self, heard: Heard) {
         if heard.track == Track::Presence {
             let left = heard.body.is_empty();
@@ -649,6 +696,8 @@ impl Shared {
         }
         self.heard_total.fetch_add(1, Ordering::Relaxed);
         self.wake();
+        #[cfg(feature = "relay")]
+        self.moved();
     }
     /// The name the call media `track` of `device` is read under now, and the call's revision it
     /// names: `None` while this device is in no call or its call does not let `device` speak.
@@ -784,6 +833,8 @@ impl Shared {
             .entry(refusal.to_string())
             .and_modify(|count| *count = count.saturating_add(1))
             .or_insert(1);
+        #[cfg(feature = "relay")]
+        self.moved();
     }
     /// Queue one received picture, or start its track over at the next
     /// keyframe when its reader fell behind: a decoder is never handed a
@@ -821,6 +872,8 @@ impl Shared {
     fn demand_moved(&self) {
         self.demand_revision.fetch_add(1, Ordering::Relaxed);
         self.wake();
+        #[cfg(feature = "relay")]
+        self.demands_changed();
     }
     /// The peers' requests for this device's picture tracks, taken once.
     fn take_demands(&self) -> Option<moq_net::broadcast::Dynamic> {
@@ -1358,6 +1411,25 @@ impl LiveSession {
     #[must_use]
     pub fn try_recv(&self) -> Option<Heard> {
         self.shared.heard.lock_recover().pop_front()
+    }
+
+    /// A receiver that sees every move of this session after it is made, but a demand of this
+    /// device: an object heard, a frame refused, a device no longer heard, and its end.
+    ///
+    /// What serves a link waits on these and reads what moved, instead of looking again on a
+    /// clock: an idle session costs no wake at all.
+    #[cfg(feature = "relay")]
+    #[must_use]
+    pub fn moves(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.moved.subscribe()
+    }
+
+    /// A receiver that sees a demand of this device move, and the session's end, and nothing
+    /// else: what says demands waits on, so an object heard wakes it not.
+    #[cfg(feature = "relay")]
+    #[must_use]
+    pub fn demand_moves(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.demands_moved.subscribe()
     }
 
     /// How many objects this live session opened from the peers it reads.

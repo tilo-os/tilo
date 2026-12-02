@@ -145,6 +145,21 @@ impl WorkspaceTree {
         WorkspaceTreeHandle(Arc::new(parking_lot::RwLock::new(self)))
     }
 }
+
+/// A committed tree that announces its writes, as the shell's host does: what makes the broker
+/// re-check policy on an announcement rather than on a clock.
+pub struct Announcing(pub WorkspaceTreeHandle);
+
+impl WorkspaceAuthority for Announcing {
+    fn with_tree(&self, read: &mut dyn FnMut(&tilo_desktop_model::Layout)) -> Result<(), String> {
+        read(&self.0.read().desktop);
+        Ok(())
+    }
+
+    fn announces_policy_changes(&self) -> bool {
+        true
+    }
+}
 /// Name what signs the evidence this process's fixtures keep — one synthetic device, served once
 /// for the whole process — and open `workspaces`, the ones the fixture's host serves: a host
 /// signs the receipts of the workspaces it opens, and no others.

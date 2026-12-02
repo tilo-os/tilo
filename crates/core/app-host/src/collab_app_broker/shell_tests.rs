@@ -415,6 +415,16 @@ async fn device_serving(
     native_parts: Option<crate::shell::ShellNativeParts>,
     published: Option<Arc<dyn PublishedResources>>,
 ) -> Device {
+    device_serving_by(live, native_parts, published, false).await
+}
+
+/// [`device_serving`], its tree announcing its writes when `announces` says a shell's host does.
+async fn device_serving_by(
+    live: Option<crate::shell::LiveLinks>,
+    native_parts: Option<crate::shell::ShellNativeParts>,
+    published: Option<Arc<dyn PublishedResources>>,
+    announces: bool,
+) -> Device {
     let dir = tempfile::tempdir().unwrap();
     super::tests::secure_socket_parent(dir.path()).unwrap();
     let (key, cert) = tilo_workspace_service::workspaces::fixtures::hosting_device();
@@ -438,6 +448,11 @@ async fn device_serving(
     let mut tree = crate::test_support::WorkspaceTree::default();
     tree.workspaces.push(workspace);
     let membership = tree.shared();
+    let authority: crate::services::WorkspaceAuthorityHandle = if announces {
+        Arc::new(crate::test_support::Announcing(membership.clone()))
+    } else {
+        membership.authority()
+    };
     let trusted = || Some(Arc::new(vec![device(3).verifying_key().to_bytes()]));
 
     let daemon_socket = dir.path().join("daemon.sock");
@@ -447,7 +462,7 @@ async fn device_serving(
     let launched = Arc::new(Launched::default());
     let daemon = crate::collab_broker::spawn_with_test_services(
         daemon_socket.clone(),
-        Some(membership.authority()),
+        Some(authority),
         PeerPublisher::disabled(),
         None,
         ProcessServices {
@@ -791,13 +806,102 @@ async fn the_daemon_carries_a_live_link_the_shell_hands_over() {
     assert_eq!(&heard, b"voice before video");
 }
 
-/// A device that runs no live session refuses a live link, saying so.
+/// A link the shell hands over to the device's live session is carried off the broker's own
+/// loop, on a runtime of the services: one that waits on a clock of its own — as the live
+/// session's do — never wakes the broker while it waits.
+///
+/// What is counted is the broker's thread coming back from a rest, not turns: a task's own timer
+/// wakes the thread without a turn, so a count of turns would not see it. The device's tree
+/// announces its writes, as a shell's host does, so no re-check runs on a clock: an idle app host
+/// has nothing to wake it, and the one wake the budget allows is the link's own settling.
+///
+/// The service's sleeps are counted too, so the test shows a clock-driven service ran: a quiet
+/// broker proves nothing if the carry never started.
+#[tokio::test(flavor = "current_thread")]
+async fn a_handed_service_waiting_on_a_clock_does_not_wake_the_idle_app_host() {
+    /// Sets the wait's flag on drop, so a failing test stops the service it started.
+    struct Stop(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Relaxed);
+        }
+    }
+    // In a process of its own: another test's announcement moves the policy epoch, which would
+    // wake the broker this test says stays asleep.
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_handed_service_waiting_on_a_clock_does_not_wake_the_idle_app_host",
+    ) {
+        return;
+    }
+    let polling = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let sleeps = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let _stop = Stop(Arc::clone(&polling));
+    let live: crate::shell::LiveLinks = Arc::new({
+        let polling = Arc::clone(&polling);
+        let sleeps = Arc::clone(&sleeps);
+        move |_stream| {
+            let (polling, sleeps) = (Arc::clone(&polling), Arc::clone(&sleeps));
+            Box::pin(async move {
+                while polling.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(2)).await;
+                    sleeps.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        }
+    });
+    let device = device_serving_by(Some(live), None, None, true).await;
+    let _link = device.shell.live().await.unwrap();
+    // Long enough for what the shell's own link started with to settle: the count below is of
+    // what the carried service wakes, not of the link opening.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let settled = (wakes(), sleeps.load(Ordering::Relaxed));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let woke = wakes().saturating_sub(settled.0);
+    let slept = sleeps.load(Ordering::Relaxed).saturating_sub(settled.1);
+    assert!(
+        slept >= 200,
+        "the carried service slept {slept} times in two seconds: it was not the clock-driven \
+         service this test carries"
+    );
+    assert!(
+        woke <= 1,
+        "the idle app host woke {woke} times in two seconds while a handed service waited on a \
+         clock of its own"
+    );
+}
+
+/// A handover that lands after the part the device's services ran in ended is refused, and the
+/// shell hears why: a link given the app runtime would outlive every service it serves.
+#[tokio::test(flavor = "current_thread")]
+async fn a_live_link_handed_over_after_the_services_ended_is_refused() {
+    // In a process of its own: the part this test ends is the process's.
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_live_link_handed_over_after_the_services_ended_is_refused",
+    ) {
+        return;
+    }
+    let device = device_with_shell().await;
+    tilo_rt::Part::begin()
+        .expect("a part for this test")
+        .end(Duration::ZERO);
+    let refused = device.shell.live().await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("the device's services have ended"),
+        "{refused}"
+    );
+}
+
+/// A device that serves no live session refuses a live link, saying so.
 #[tokio::test(flavor = "current_thread")]
 async fn a_live_link_is_refused_where_no_live_session_runs() {
     let device = device_carrying(None, None).await;
     let refused = device.shell.live().await.unwrap_err();
     assert!(
-        refused.to_string().contains("runs no live session"),
+        refused.to_string().contains("serves no live session"),
         "{refused}"
     );
 }

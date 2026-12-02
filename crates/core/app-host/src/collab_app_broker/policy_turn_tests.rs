@@ -7,27 +7,13 @@ use super::*;
 // `HeldWorkspace`) exist on Linux.
 #[cfg(target_os = "linux")]
 use crate::policy_schedule::RECHECK_INTERVAL;
-use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
+use crate::test_support::{Announcing, Workspace, WorkspaceId, WorkspaceTree};
 use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
 use tilo_action_types::{KindSet, Lifetime};
 #[cfg(target_os = "linux")]
 use tilo_identity::policy_change;
 
 const NS: u64 = 1_000_000_000;
-
-/// A committed tree that announces its writes, as the shell's does.
-struct Announcing(crate::test_support::WorkspaceTreeHandle);
-
-impl crate::services::WorkspaceAuthority for Announcing {
-    fn with_tree(&self, read: &mut dyn FnMut(&tilo_desktop_model::Layout)) -> Result<(), String> {
-        read(&self.0.read().desktop);
-        Ok(())
-    }
-
-    fn announces_policy_changes(&self) -> bool {
-        true
-    }
-}
 
 /// A committed tree that announces its writes, as the shell's does, and keeps the wall time of
 /// every read the broker makes of it: each re-check of the workspaces' policy reads the tree
