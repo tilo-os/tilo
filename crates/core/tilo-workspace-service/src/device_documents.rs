@@ -15,7 +15,7 @@ use crate::service::ServiceSlot;
 use crate::workspace_documents::{
     DeviceWrites, DocumentPort, DocumentRead, DocumentServing, DocumentWrite,
 };
-use crate::workspaces::{KeptDocument, Workspaces};
+use crate::workspaces::{KeptDocument, RecordRead, Workspaces};
 
 /// The most bytes of one document a session's own read hands out.
 const MAX_DEVICE_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
@@ -138,7 +138,7 @@ impl DocumentPort for ServiceDocuments {
             {
                 // A reader that keeps up is handed what came after what it holds, not the whole
                 // record again for each change.
-                Ok(Some(KeptDocument::After { heads, changes })) => {
+                Ok(RecordRead::Kept(Some(KeptDocument::After { heads, changes }))) => {
                     let revision = collab_types::document::revision(&heads);
                     let (mut now, mut was) = (heads.clone(), held);
                     now.sort_unstable();
@@ -152,7 +152,7 @@ impl DocumentPort for ServiceDocuments {
                         bytes: changes,
                     })
                 }
-                Ok(Some(KeptDocument::Whole(bytes))) => {
+                Ok(RecordRead::Kept(Some(KeptDocument::Whole(bytes)))) => {
                     let mut document =
                         automerge::AutoCommit::load(&bytes).map_err(|error| error.to_string())?;
                     let revision = collab_types::document::revision(&document.get_heads());
@@ -177,10 +177,9 @@ impl DocumentPort for ServiceDocuments {
                         hint: None,
                     })
                 }
-                Ok(None) => Ok(DocumentRead::Absent),
-                Err(error) if error.to_string().contains("is still arriving") => {
-                    Ok(DocumentRead::Pending)
-                }
+                Ok(RecordRead::Kept(None)) => Ok(DocumentRead::Absent),
+                // The record is on its way here: a reader of it asks again once it is.
+                Ok(RecordRead::Arriving) => Ok(DocumentRead::Pending),
                 Err(error) => Err(error.to_string()),
             }
         })

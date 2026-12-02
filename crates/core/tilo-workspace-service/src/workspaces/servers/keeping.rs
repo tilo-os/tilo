@@ -424,7 +424,10 @@ impl Workspaces {
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
         let (id, own) = (workspace.to_string(), self.own_list());
-        let list = person_workspace::read_on::<WorkspaceList>(self, &own, IDENTITY_LIST).await?;
+        // The join is what a person's own list names it from: this device reads the list once
+        // it is here, rather than naming the workspace from a list that is still arriving.
+        let list =
+            person_workspace::read_waiting_on::<WorkspaceList>(self, &own, IDENTITY_LIST).await?;
         // One listed already keeps its name until the workspace's own is read.
         let name = list.get(workspace).map(|listed| listed.name.clone());
         let kept = KeptAt {

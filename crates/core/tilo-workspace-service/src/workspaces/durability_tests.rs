@@ -507,3 +507,31 @@ const TEN_THOUSAND_RECORDS_BUDGET_MS: u64 = 1_000;
 /// What a start with seven workspaces may take, in milliseconds of CPU.
 #[cfg(feature = "device-keys")]
 const SEVEN_WORKSPACES_BUDGET_MS: u64 = 3_000;
+
+/// A record the workspace holds nothing of answers at once: a read waits for a record on its
+/// way, never for one that is not.
+#[tokio::test]
+async fn a_record_the_workspace_holds_none_of_answers_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let made = server
+        .workspaces()
+        .create("Silent")
+        .await
+        .expect("the workspace is made");
+    let read = server
+        .workspaces()
+        .resource_document(&made.workspace, "test.app", "never-written");
+    tokio::pin!(read);
+    let waker = std::task::Waker::noop();
+    let mut context = std::task::Context::from_waker(waker);
+    let answered = std::future::Future::poll(read.as_mut(), &mut context);
+    let std::task::Poll::Ready(answered) = answered else {
+        panic!("a record the workspace holds none of is answered by the first read");
+    };
+    assert!(
+        answered.expect("the record reads").is_none(),
+        "the workspace holds none of the record"
+    );
+}

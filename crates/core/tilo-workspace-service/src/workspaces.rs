@@ -1657,6 +1657,58 @@ pub type Register = fn(&Workspaces);
 /// What hears of a device revoked, by its person's key and its own ([`Workspaces::on_device_revoked`]).
 pub type DeviceRevoked = Arc<dyn Fn(&[u8; 32], &[u8; 32]) + Send + Sync>;
 
+/// What a read of a record found ([`Workspaces::resource_document_after`]): it, or the news that
+/// it is on its way here.
+pub enum RecordRead {
+    /// The record, as the reader asked it: `None` where the workspace holds nothing of it.
+    Kept(Option<KeptDocument>),
+    /// It is on its way: its frames or the keys that open it have not arrived.
+    Arriving,
+}
+
+/// What woke a read waiting for a record on its way ([`Workspaces::resource_document`]): a change
+/// of the workspace's keys, or a write of the record's route.
+enum Woken {
+    /// Where the workspace's keys stand now, or that this device's key service never says.
+    Keys(Option<u64>),
+    /// A write of the record's route is in hand: read it again.
+    Wrote,
+    /// The workspace stopped before the record arrived, and nothing more can wake the read.
+    Closed,
+}
+
+/// Wait for what may bring `record` in: a change of the workspace's keys (`changed`, made before
+/// the read so a change since answers at once) or a write of its route. Writes of other routes
+/// pass; a receiver that fell behind missed writes, which is no answer but asks for the read
+/// again. `Woken::Closed` is the one end: the workspace stopped.
+async fn arrival(
+    changed: Option<KeysChangedFuture<'_>>,
+    writes: &mut tokio::sync::broadcast::Receiver<ResourceWrite>,
+    (workspace, app, record): (&str, &str, &str),
+) -> Woken {
+    match changed {
+        Some(mut changed) => loop {
+            tokio::select! {
+                change = &mut changed => return Woken::Keys(change),
+                write = writes.recv() => match write {
+                    Ok(write) if write.is(workspace, app, record) => return Woken::Wrote,
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        return Woken::Closed;
+                    }
+                },
+            }
+        },
+        None => loop {
+            match writes.recv().await {
+                Ok(write) if write.is(workspace, app, record) => return Woken::Wrote,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return Woken::Closed,
+            }
+        },
+    }
+}
+
 impl Workspaces {
     /// What a crate built on these workspaces keeps beside them, of type `T`: made the first
     /// time it is asked for, and the same value every time after, for as long as the workspaces
@@ -2914,9 +2966,56 @@ impl Workspaces {
         app: &str,
         record: &str,
     ) -> Result<Option<Vec<u8>>, CollaborationError> {
-        self.resource_document_after(workspace, app, record, &[])
-            .await
-            .map(|kept| kept.map(KeptDocument::into_bytes))
+        match self
+            .resource_document_after(workspace, app, record, &[])
+            .await?
+        {
+            RecordRead::Kept(kept) => Ok(kept.map(KeptDocument::into_bytes)),
+            RecordRead::Arriving => Err(CollaborationError::new(format!(
+                "{record} of {app} is still arriving"
+            ))),
+        }
+    }
+
+    /// [`Self::resource_document`] for a reader that must not act on a record half arrived: the
+    /// read answers [`RecordRead::Arriving`], and this waits on what carries the record in, a
+    /// write of its route or a change of the workspace's keys, reading again when it wakes. Both
+    /// are watched before the read, so a write or key that lands between the read and the wait
+    /// still wakes it, and the wait ends when the caller's future does. A reader that asks of a
+    /// join, or the port that answers peers, reads [`Self::resource_document_after`] instead.
+    pub async fn resource_document_waiting(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+    ) -> Result<Option<Vec<u8>>, CollaborationError> {
+        let keys = self.device_keys();
+        let mut keys_says = keys.is_some();
+        let mut writes = self.document_writes();
+        let mut keys_after = 0;
+        loop {
+            let changed = keys
+                .as_ref()
+                .filter(|_| keys_says)
+                .map(|keys| keys.keys_changed(workspace, keys_after));
+            match self
+                .resource_document_after(workspace, app, record, &[])
+                .await?
+            {
+                RecordRead::Kept(kept) => return Ok(kept.map(KeptDocument::into_bytes)),
+                RecordRead::Arriving => {}
+            }
+            match arrival(changed, &mut writes, (workspace, app, record)).await {
+                Woken::Keys(Some(after)) => keys_after = after,
+                Woken::Keys(None) => keys_says = false,
+                Woken::Wrote => {}
+                Woken::Closed => {
+                    return Err(CollaborationError::new(format!(
+                        "{record} of {app} is arriving, and this workspace stopped before it did"
+                    )));
+                }
+            }
+        }
     }
 
     /// [`Self::resource_document`] for a reader that holds `since` of the record: the changes
@@ -2931,7 +3030,7 @@ impl Workspaces {
         app: &str,
         record: &str,
         since: &[automerge::ChangeHash],
-    ) -> Result<Option<KeptDocument>, CollaborationError> {
+    ) -> Result<RecordRead, CollaborationError> {
         // Every read answers from the workspace's reading: its store and its copy, a command or a
         // read at a time. A write holds the workspace across what takes long (asking the key
         // service, a link), and the change read here was kept before the write told anyone of it.
@@ -2956,7 +3055,7 @@ impl Workspaces {
                 })
                 .await;
             if let Some(kept) = kept {
-                return Ok(kept);
+                return Ok(RecordRead::Kept(kept));
             }
         }
         let held: Vec<[u8; 32]> = since.iter().map(|head| head.0).collect();
@@ -2966,24 +3065,32 @@ impl Workspaces {
             .map_err(CollaborationError::new)?
         {
             tilo_peer_state::workspace_documents::DocumentRead::Whole { bytes, .. } => {
-                Ok(Some(KeptDocument::Whole(bytes)))
+                Ok(RecordRead::Kept(Some(KeptDocument::Whole(bytes))))
             }
             tilo_peer_state::workspace_documents::DocumentRead::Changes {
                 heads, bytes, ..
-            } => Ok(Some(KeptDocument::After {
+            } => Ok(RecordRead::Kept(Some(KeptDocument::After {
                 heads: heads.into_iter().map(automerge::ChangeHash).collect(),
                 changes: bytes,
-            })),
+            }))),
             tilo_peer_state::workspace_documents::DocumentRead::Unchanged(_) => {
-                Ok(Some(KeptDocument::After {
+                Ok(RecordRead::Kept(Some(KeptDocument::After {
                     heads: since.to_vec(),
                     changes: Vec::new(),
-                }))
+                })))
             }
-            tilo_peer_state::workspace_documents::DocumentRead::Absent => Ok(None),
-            _ => Err(CollaborationError::new(format!(
-                "{record} of {app} is still arriving"
-            ))),
+            tilo_peer_state::workspace_documents::DocumentRead::Absent => {
+                Ok(RecordRead::Kept(None))
+            }
+            // On its way: the keys that open it or the frames that complete it have not come.
+            tilo_peer_state::workspace_documents::DocumentRead::Pending
+            | tilo_peer_state::workspace_documents::DocumentRead::Arriving
+            | tilo_peer_state::workspace_documents::DocumentRead::CheckpointPending
+            | tilo_peer_state::workspace_documents::DocumentRead::Later => Ok(RecordRead::Arriving),
+            // A listing's word for a record it holds is no document a reader asked for.
+            tilo_peer_state::workspace_documents::DocumentRead::Held => Err(
+                CollaborationError::new(format!("{record} of {app} is still arriving")),
+            ),
         }
     }
 

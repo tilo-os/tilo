@@ -2815,3 +2815,65 @@ async fn the_newest_device_of_a_person_is_the_one_the_workspace_admits() {
     assert_eq!(w.newest_device_of(id, &[9; 32], None).await, None);
     server.shutdown().await;
 }
+
+/// The write of a record's route that a read waits on is found even after the wait's receiver
+/// fell behind: the writes it missed are no answer, only a reason to read again, and writes of
+/// other routes pass it by.
+#[tokio::test]
+async fn a_wait_finds_its_write_after_missing_writes_and_other_routes() {
+    let (sent, mut writes) = tokio::sync::broadcast::channel(1);
+    let write = |record: &str| super::ResourceWrite {
+        workspace: "w".into(),
+        app: "a".into(),
+        record: record.into(),
+        together: std::sync::Arc::default(),
+    };
+    for record in ["other", "another", "r"] {
+        sent.send(write(record))
+            .expect("the wait's channel takes it");
+    }
+    assert!(
+        matches!(
+            super::arrival(None, &mut writes, ("w", "a", "r")).await,
+            super::Woken::Wrote
+        ),
+        "the write of its route wakes the wait, past the two writes it missed"
+    );
+}
+
+/// A wait ends when the workspace stops: a closed channel is the one end, and says so, where a
+/// receiver that fell behind reads again.
+#[tokio::test]
+async fn a_wait_ends_when_the_workspace_stops() {
+    let (sent, mut writes) = tokio::sync::broadcast::channel(1);
+    drop(sent);
+    assert!(matches!(
+        super::arrival(None, &mut writes, ("w", "a", "r")).await,
+        super::Woken::Closed
+    ));
+}
+
+/// The wait wakes on a change of the workspace's keys, and a key service that never says ends it
+/// as one that answers no change: neither holds a read back.
+#[tokio::test]
+async fn a_wait_wakes_on_keys_or_on_a_key_service_that_never_says() {
+    let (_sent, mut writes) = tokio::sync::broadcast::channel(1);
+    let (keys_sent, keys_seen) = tokio::sync::watch::channel(0u64);
+    keys_sent.send(1).expect("the keys' watch takes it");
+    let changed: super::KeysChangedFuture<'_> = Box::pin(async move {
+        let mut keys = keys_seen;
+        keys.wait_for(|count| *count != 0)
+            .await
+            .ok()
+            .map(|count| *count)
+    });
+    assert!(matches!(
+        super::arrival(Some(changed), &mut writes, ("w", "a", "r")).await,
+        super::Woken::Keys(Some(1))
+    ));
+    let never: super::KeysChangedFuture<'_> = Box::pin(std::future::ready(None));
+    assert!(matches!(
+        super::arrival(Some(never), &mut writes, ("w", "a", "r")).await,
+        super::Woken::Keys(None)
+    ));
+}

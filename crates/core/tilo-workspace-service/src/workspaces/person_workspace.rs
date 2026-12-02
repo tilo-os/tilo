@@ -508,7 +508,20 @@ pub async fn read<R: Resource>(
     workspaces: &Workspaces,
     resource: (&str, &str),
 ) -> Result<R::State, String> {
-    read_on::<R>(workspaces, &workspace_id(workspaces), resource).await
+    read_waiting_on::<R>(workspaces, &workspace_id(workspaces), resource).await
+}
+
+/// [`read`] of `workspace`, waiting for a record on its way: a reader that must not act on a
+/// record half arrived, such as a device reading what another kept before its copy caught up.
+///
+/// # Errors
+/// As [`read`].
+pub async fn read_waiting_on<R: Resource>(
+    workspaces: &Workspaces,
+    workspace: &str,
+    (app, name): (&str, &str),
+) -> Result<R::State, String> {
+    read_prepared::<R>(workspaces, workspace, (app, name), true).await
 }
 
 /// [`read`] of `workspace`.
@@ -520,11 +533,25 @@ pub async fn read_on<R: Resource>(
     workspace: &str,
     (app, name): (&str, &str),
 ) -> Result<R::State, String> {
-    let replica = match workspaces
-        .resource_document(workspace, app, name)
-        .await
-        .map_err(|error| error.to_string())?
-    {
+    read_prepared::<R>(workspaces, workspace, (app, name), false).await
+}
+
+/// [`read_on`] for a record that `waiting` asks for once it is here, rather than answering that
+/// it is still arriving.
+async fn read_prepared<R: Resource>(
+    workspaces: &Workspaces,
+    workspace: &str,
+    (app, name): (&str, &str),
+    waiting: bool,
+) -> Result<R::State, String> {
+    let document = if waiting {
+        workspaces
+            .resource_document_waiting(workspace, app, name)
+            .await
+    } else {
+        workspaces.resource_document(workspace, app, name).await
+    };
+    let replica = match document.map_err(|error| error.to_string())? {
         Some(bytes) => Replica::<R>::load(&bytes).map_err(|error| error.to_string())?,
         None => Replica::<R>::from_doc(genesis::<R>(workspace)?),
     };

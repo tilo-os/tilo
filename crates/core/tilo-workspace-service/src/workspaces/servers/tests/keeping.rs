@@ -532,3 +532,157 @@ async fn a_follower_waiting_out_its_retry_ends_when_its_service_stops() {
         "the follower waited {took:?} out after its service stopped"
     );
 }
+
+/// The phone's person's own workspace list, sealed for a group the phone takes part in and holds
+/// no keys of: the state a reader that must not act on a half-arrived list waits in.
+struct Arriving {
+    phone: TestHost,
+    keys: Arc<TestGroupKeys>,
+    owners: Arc<TestGroupKeys>,
+    own: String,
+    _dir: tempfile::TempDir,
+}
+
+/// [`Arriving`], through the same route the join test takes: the laptop keeps the list, and the
+/// phone holds it sealed without the keys that open it.
+async fn arriving_list() -> Arriving {
+    let devices = desk_and_laptop().await;
+    let workspaces = devices.laptop.workspaces();
+    list_workspace(workspaces, &devices.made, "Desk", &devices.hint).await;
+    let keys = Arc::new(TestGroupKeys::admitted_only());
+    let dir = tempfile::tempdir().unwrap();
+    let (phone_key, phone_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "phone-arriving",
+        DeviceCapabilities::member(),
+    );
+    let person = hosting_device().1;
+    let own = person_workspace_id(&person.user_public_key);
+    let phone_host =
+        test_host_holding_as_member(dir.path(), &phone_key, &phone_cert, Arc::clone(&keys)).await;
+    workspaces
+        .enter(&own, (&phone_cert, &phone_key))
+        .await
+        .expect("the laptop admits the phone");
+    let at = workspaces.hosts(&own).await.unwrap().remove(0);
+    let own_id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
+    phone_host
+        .workspaces()
+        .hold_as_members([(own_id, vec![at])])
+        .await;
+    tilo_test_env::within("the list reaches the phone sealed", async {
+        while person_workspace::read_on::<WorkspaceList>(
+            phone_host.workspaces(),
+            &own,
+            IDENTITY_LIST,
+        )
+        .await
+        .is_ok()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    Arriving {
+        phone: phone_host,
+        keys,
+        owners: Arc::clone(&devices.keys),
+        own,
+        _dir: dir,
+    }
+}
+
+/// A read begun before the keys that open its record arrive reads the record once they do: the
+/// keys' arrival wakes it, and nothing looks again for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn arriving_a_waiting_read_returns_the_record_once_its_keys_do() {
+    let arriving = arriving_list().await;
+    let waiting = tokio::spawn({
+        let workspaces = arriving.phone.workspaces().clone();
+        let own = arriving.own.clone();
+        async move {
+            workspaces
+                .resource_document_waiting(&own, IDENTITY_LIST.0, IDENTITY_LIST.1)
+                .await
+        }
+    });
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished(), "the read waits for the keys");
+    arriving
+        .keys
+        .hand_every_member_of(&arriving.owners, &arriving.own);
+    let bytes = waiting
+        .await
+        .expect("the read's task")
+        .expect("the list reads")
+        .expect("the phone holds the list");
+    assert!(!bytes.is_empty(), "the list is read");
+    arriving.phone.shutdown().await;
+}
+
+/// A key that arrives between the read's answer and its wait is not missed: the waiting read
+/// answers the record by the same call, never saying it is still arriving.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn arriving_between_the_read_and_the_wait_is_not_missed() {
+    let arriving = arriving_list().await;
+    {
+        let read = arriving.phone.workspaces().resource_document_waiting(
+            &arriving.own,
+            IDENTITY_LIST.0,
+            IDENTITY_LIST.1,
+        );
+        tokio::pin!(read);
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
+        assert!(
+            std::future::Future::poll(read.as_mut(), &mut context).is_pending(),
+            "the list waits for the keys that open it"
+        );
+        // The keys land now, between the read's answer and the wait the next poll enters.
+        arriving
+            .keys
+            .hand_every_member_of(&arriving.owners, &arriving.own);
+        let bytes = read
+            .await
+            .expect("the list reads")
+            .expect("the phone holds the list");
+        assert!(!bytes.is_empty(), "the list is read");
+    }
+    arriving.phone.shutdown().await;
+}
+
+/// Dropping the waiting read ends its wait: its task is gone, and the phone still reads the list
+/// once the keys arrive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn arriving_dropped_read_ends_its_wait() {
+    let arriving = arriving_list().await;
+    let waiting = tokio::spawn({
+        let workspaces = arriving.phone.workspaces().clone();
+        let own = arriving.own.clone();
+        async move {
+            workspaces
+                .resource_document_waiting(&own, IDENTITY_LIST.0, IDENTITY_LIST.1)
+                .await
+        }
+    });
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished(), "the read waits for the keys");
+    waiting.abort();
+    assert!(
+        matches!(waiting.await, Err(error) if error.is_cancelled()),
+        "the read's task ended with it"
+    );
+    arriving
+        .keys
+        .hand_every_member_of(&arriving.owners, &arriving.own);
+    assert!(
+        arriving
+            .phone
+            .workspaces()
+            .resource_document_waiting(&arriving.own, IDENTITY_LIST.0, IDENTITY_LIST.1)
+            .await
+            .is_ok_and(|list| list.is_some()),
+        "the phone reads the list once its keys are here, with no wait left behind"
+    );
+    arriving.phone.shutdown().await;
+}
