@@ -52,7 +52,7 @@ d-uzztpcqp = Pfad
     .doc = Der Ort, den sie auflistet: ein Pfad oder `trash` für den Papierkorb dieses Geräts.
 
 d-9ilrk28j = Einträge
-    .doc = Was der Ort enthält, jeder Eintrag eine eigene Ressource, damit die Aktionen einer Zeile – ihn an ein Gerät in der Nähe zu senden – überall veröffentlicht sind, wo eine Person oder ein Agent ihn erreicht.
+    .doc = Was der Ort enthält; jeder Eintrag ist eine eigene Ressource, damit die Aktionen einer Zeile, etwa ihn an ein Gerät in der Nähe zu senden, überall veröffentlicht sind, wo eine Person oder ein Agent ihn erreicht.
 
 d-qwo5qxtp = Fehler
     .doc = Warum er nicht gelesen werden konnte; leer, wenn doch.

@@ -58,8 +58,8 @@ type Entry {
 type Listing {
     /// The place it lists: a path, or `trash` for this device's trash.
     path: Text = ""
-    /// What the place holds, each entry a resource of its own so a row's actions — sending it
-    /// to a nearby device — are published wherever a person or an agent reaches it.
+    /// What the place holds; each entry is a resource of its own, so a row's actions, such as
+    /// sending it to a nearby device, are published wherever a person or an agent reaches it.
     entries: Collection<Entry>
     /// Why it could not be read; empty when it was.
     error: Text = ""
