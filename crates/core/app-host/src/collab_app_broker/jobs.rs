@@ -372,19 +372,27 @@ impl Inner {
     /// such handler or the invocation no longer runs.
     fn call(&self, job: &Job, kind: &str) -> Option<InvocationReceipt> {
         let handler = job.handler(kind)?;
-        let admitted = self
-            .broker
-            .invoke_job_handler(
-                job.invocation,
-                &job.workspace,
-                &job.app,
-                &handler,
-                &job.record,
-            )?
-            .wait_timeout(HANDLER_DEADLINE)
-            .ok()
-            .flatten()
-            .and_then(Result::ok)?;
+        let Some(asked) = self.broker.invoke_job_handler(
+            job.invocation,
+            &job.workspace,
+            &job.app,
+            &handler,
+            &job.record,
+        ) else {
+            tracing::warn!(job = %job.id, kind, invocation = %job.invocation, "a job's handler has no running call to run under");
+            return None;
+        };
+        let admitted = match asked.wait_timeout(HANDLER_DEADLINE) {
+            Ok(Some(Ok(admitted))) => admitted,
+            Ok(Some(Err(error))) => {
+                tracing::warn!(job = %job.id, kind, %error, "a job's handler was refused");
+                return None;
+            }
+            Ok(None) | Err(_) => {
+                tracing::warn!(job = %job.id, kind, "a job's handler was not answered");
+                return None;
+            }
+        };
         Some(self.outcome(admitted))
     }
 
