@@ -53,6 +53,9 @@ struct Naming {
     one_node: bool,
     /// Who they were done by and in which call: `None` for the person at this device.
     ambient: Option<ActionContext>,
+    /// The process that did them, where the mount knows it: an editor's save during a copy is a
+    /// step of its own, which Undo takes back apart from the copy.
+    process: Option<u32>,
 }
 
 impl Naming {
@@ -100,7 +103,22 @@ pub(super) struct ChangeTrackedDoc {
     /// reading the document's heads, so a write into one of a large tree's documents costs that
     /// document and not every one ([`Self::revision`]).
     revision: u64,
+    /// The number of the last file action written into this document, and of the last one a
+    /// change it committed holds: what the journal's frames say they cover
+    /// ([`crate::kept_documents`]).
+    written: u64,
+    committed: u64,
+    /// How many of the pending edits file actions made: edits beyond them are ones no file action
+    /// the journal holds would make again.
+    by_actions: usize,
+    /// Whether a change this document committed holds edits no file action made, and is not in
+    /// the journal yet: what keeps the tree writes it out whole rather than the actions.
+    unjournaled: bool,
 }
+
+/// How many file actions one change of a document holds at most: a copy's window of files is
+/// one change, each file made and written, up to a chunk's worth of files.
+const ACTIONS_PER_CHANGE: usize = 2 * fs_protocol::tree::CHUNK_NODES;
 
 /// The next [`ChangeTrackedDoc::revision`] of any document in the process.
 fn next_revision() -> u64 {
@@ -116,6 +134,10 @@ impl ChangeTrackedDoc {
             person,
             changes: Arc::new(watch::Sender::new(())),
             revision: next_revision(),
+            written: 0,
+            committed: 0,
+            by_actions: 0,
+            unjournaled: false,
         }
     }
 
@@ -127,29 +149,41 @@ impl ChangeTrackedDoc {
             person: with.person.clone(),
             changes: Arc::clone(&with.changes),
             revision: next_revision(),
+            written: 0,
+            committed: 0,
+            by_actions: 0,
+            unjournaled: false,
         }
     }
 
-    /// Write `action` into this document, the document `document` of the tree, done in `ambient`
-    /// (who did it and in which call; `None`: the person at this device). Edits of one writer gather into one change, as
-    /// a folder copied in is one change per document; a different writer's edit closes the
-    /// change first, so each change names only who made it.
+    /// Write `action`, file action number `number`, into this document, the document
+    /// `document` of the tree, done in `ambient` (who did it and in which call; `None`: the
+    /// person at this device) by `process`. Edits of one writer gather into one change, as a
+    /// folder copied in is one change per document; a different writer's edit, or another
+    /// process's, closes the change first, so each change names only who made it and is one step
+    /// of theirs.
     pub(super) fn write_action(
         &mut self,
         document: &str,
         action: &FileAction,
-        ambient: Option<&ActionContext>,
+        (ambient, process): (Option<&ActionContext>, Option<u32>),
+        number: u64,
     ) -> Result<(), tilo_actions::ActionError> {
-        if self
-            .naming
-            .as_ref()
-            .is_some_and(|naming| naming.ambient.as_ref() != ambient)
-            || (self.naming.is_none() && self.doc.pending_ops() > 0)
+        if self.naming.as_ref().is_some_and(|naming| {
+            naming.ambient.as_ref() != ambient
+                || naming.process != process
+                || usize::try_from(naming.count).unwrap_or(usize::MAX) >= ACTIONS_PER_CHANGE
+        }) || self.doc.pending_ops() > self.by_actions
         {
             self.commit_named();
         }
         action.write(self)?;
         self.name(document, action.described().what, action.node(), ambient);
+        if let Some(naming) = self.naming.as_mut() {
+            naming.process = process;
+        }
+        self.by_actions = self.doc.pending_ops();
+        self.written = self.written.max(number);
         Ok(())
     }
 
@@ -173,6 +207,7 @@ impl ChangeTrackedDoc {
             self.commit_named();
         }
         self.name(document, verb, node, ambient);
+        self.by_actions = self.doc.pending_ops();
     }
 
     fn name(&mut self, document: &str, verb: Did, node: &str, ambient: Option<&ActionContext>) {
@@ -221,6 +256,9 @@ impl ChangeTrackedDoc {
     pub(super) fn commit_founding(&mut self) {
         self.naming = None;
         if self.doc.pending_ops() > 0 {
+            self.unjournaled = true;
+            self.by_actions = 0;
+            self.committed = self.written;
             self.doc.commit_with(
                 CommitOptions::default().with_message(FrameworkChange::Genesis.change_message()),
             );
@@ -264,9 +302,15 @@ impl ChangeTrackedDoc {
     /// is refused wherever it is read, and the record it belongs to never goes out.
     pub(super) fn commit_named(&mut self) {
         let naming = self.naming.take();
-        if self.doc.pending_ops() == 0 {
+        let pending = self.doc.pending_ops();
+        if pending == 0 {
+            self.by_actions = 0;
             return;
         }
+        // Edits no file action made are kept by writing the change out, not by the actions.
+        self.unjournaled |= pending > self.by_actions;
+        self.by_actions = 0;
+        self.committed = self.written;
         let messages = tracing::trace_span!("namespace.change_message").entered();
         let mut naming = naming.and_then(|naming| naming.context());
         if let Some(context) = naming.as_mut()
@@ -293,6 +337,23 @@ impl ChangeTrackedDoc {
     /// heads, and an edit moves it on.
     pub(super) const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether the document holds an edit the file actions written into it since its journal
+    /// last took it do not make again: one made outside a file action, pending or committed.
+    pub(super) fn holds_unjournaled(&self) -> bool {
+        self.unjournaled || self.doc.pending_ops() > self.by_actions
+    }
+
+    /// The number of the last file action the changes this document committed hold: what a
+    /// frame of its changes covers, read once every edit is committed.
+    pub(super) const fn committed_action(&self) -> u64 {
+        self.committed
+    }
+
+    /// The journal took every change this document committed.
+    pub(super) const fn journaled(&mut self) {
+        self.unjournaled = false;
     }
 
     pub(super) fn get_heads(&mut self) -> Vec<ChangeHash> {
@@ -409,6 +470,10 @@ impl Clone for ChangeTrackedDoc {
             person: self.person.clone(),
             changes: Arc::clone(&self.changes),
             revision: self.revision,
+            written: self.written,
+            committed: self.committed,
+            by_actions: self.by_actions,
+            unjournaled: self.unjournaled,
         }
     }
 }

@@ -5,6 +5,7 @@ use super::*;
 use collab_types::Ed25519PublicKey;
 use ed25519_dalek::SigningKey;
 use fs_protocol::FileActor;
+use std::sync::MutexGuard;
 
 struct Fixture {
     namespace: Arc<Mutex<Namespace>>,
@@ -93,6 +94,15 @@ fn insert_handle(fs: &QuickFS, ino: u64, writable: bool, append: bool) -> u64 {
         },
     );
     handle
+}
+
+/// The namespace a start reads from what is kept at `kept_at`: each document's changes, then the
+/// file actions the journals hold that no change does, written again.
+fn restarted(kept_at: &std::path::Path) -> Namespace {
+    let (kept, documents) = crate::kept_documents::KeptDocuments::open(kept_at).unwrap();
+    let (mut namespace, read) = Namespace::from_documents_read("restarted", documents).unwrap();
+    kept.opened(&mut namespace, read).unwrap();
+    namespace
 }
 
 async fn committed_bytes(fs: &QuickFS, ino: u64) -> Vec<u8> {
@@ -470,7 +480,11 @@ async fn every_change_the_mount_answered_for_outlives_a_kill() {
     {
         let fs = fixture.mount(true).with_change_journal({
             let kept = Arc::clone(&kept);
-            Arc::new(move |namespace: &Mutex<Namespace>| kept.journal(namespace))
+            Arc::new(
+                move |namespace: &Mutex<Namespace>, held: Option<MutexGuard<'_, Namespace>>| {
+                    kept.journal(namespace, held)
+                },
+            )
         });
         for n in 0..1_500 {
             let (ino, fh) = create_open(&fs, &format!("object-{n}"));
@@ -483,12 +497,7 @@ async fn every_change_the_mount_answered_for_outlives_a_kill() {
             .unwrap();
     }
     // Killed: nothing saved the namespace; only what the journal kept is on disk.
-    let (_, documents) = crate::kept_documents::KeptDocuments::open(&kept_at).unwrap();
-    fixture.namespace = Arc::new(Mutex::new(
-        Namespace::from_documents_read("restarted", documents)
-            .unwrap()
-            .0,
-    ));
+    fixture.namespace = Arc::new(Mutex::new(restarted(&kept_at)));
     let fs = fixture.mount(true);
     for n in [0, 1_023, 1_024, 1_499] {
         let ino = fs
@@ -526,10 +535,12 @@ async fn a_copied_file_is_journaled_once_and_outlives_a_kill_once_closed() {
     {
         let fs = fixture.mount(true).with_change_journal({
             let (kept, journals) = (Arc::clone(&kept), Arc::clone(&journals));
-            Arc::new(move |namespace: &Mutex<Namespace>| {
-                journals.fetch_add(1, Ordering::Relaxed);
-                kept.journal(namespace)
-            })
+            Arc::new(
+                move |namespace: &Mutex<Namespace>, held: Option<MutexGuard<'_, Namespace>>| {
+                    journals.fetch_add(1, Ordering::Relaxed);
+                    kept.journal(namespace, held)
+                },
+            )
         });
         let folder = fs
             .mkdir_request(pid, crate::namespace::ROOT_INO, b"copied", 0o755)
@@ -564,12 +575,7 @@ async fn a_copied_file_is_journaled_once_and_outlives_a_kill_once_closed() {
     }
 
     // Killed: nothing saved the namespace; only what the journal kept is on disk.
-    let (_, documents) = crate::kept_documents::KeptDocuments::open(&kept_at).unwrap();
-    fixture.namespace = Arc::new(Mutex::new(
-        Namespace::from_documents_read("restarted", documents)
-            .unwrap()
-            .0,
-    ));
+    fixture.namespace = Arc::new(Mutex::new(restarted(&kept_at)));
     let fs = fixture.mount(true);
     let folder = fs
         .ns()
@@ -590,4 +596,109 @@ async fn a_copied_file_is_journaled_once_and_outlives_a_kill_once_closed() {
         fs.ns().lookup(folder, "synced-open").is_some(),
         "a file kept by fsyncdir outlived the kill"
     );
+}
+
+/// Five hundred files copied in, each answered as its close returns, and the process killed with
+/// no change of the tree made since the copy began: what kept them is each file's actions in the
+/// journal, and every file is there again with its bytes. With the journal cut in the middle of
+/// a frame, as a kill while writing one leaves it, every file whose close was kept before that
+/// frame is whole, and nothing after it comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closes_kept_as_their_actions_outlive_a_kill_and_a_cut_journal() {
+    const FILES: u32 = 500;
+    let bytes_of = |n: u32| format!("file {n} of the copy, ").repeat(20);
+    for cut in [false, true] {
+        let mut fixture = Fixture::new();
+        let kept_at = fixture.dir.path().join("tree");
+        let (kept, _) = crate::kept_documents::KeptDocuments::open(&kept_at).unwrap();
+        kept.opened(
+            &mut fixture.namespace.lock().unwrap(),
+            std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        let kept = Arc::new(kept);
+        let pid = std::process::id();
+        let chunk = {
+            let fs = fixture.mount(true).with_change_journal({
+                let kept = Arc::clone(&kept);
+                Arc::new(
+                    move |namespace: &Mutex<Namespace>, held: Option<MutexGuard<'_, Namespace>>| {
+                        kept.journal(namespace, held)
+                    },
+                )
+            });
+            let folder = fs
+                .mkdir_request(pid, crate::namespace::ROOT_INO, b"copied", 0o755)
+                .unwrap()
+                .ino
+                .0;
+            let mut chunk = None;
+            for n in 0..FILES {
+                let name = format!("file-{n}");
+                let (attr, fh) = fs
+                    .create_request(pid, folder, name.as_bytes(), 0o644, libc::O_WRONLY)
+                    .unwrap();
+                let ino = attr.ino.0;
+                chunk.get_or_insert_with(|| fs.ns().document_id_for(ino).unwrap().chunk());
+                fs.write_request(ino, fh, 0, bytes_of(n).as_bytes())
+                    .unwrap();
+                assert_eq!(fs.flush_request(pid, ino), Ok(()));
+                assert_eq!(fs.release_request(ino, fh), Ok(()));
+            }
+            chunk.unwrap()
+        };
+        drop(kept);
+        if cut {
+            // Killed while writing a frame halfway through the copy.
+            let journal = kept_at.join(format!("{chunk}.changes"));
+            let bytes = std::fs::read(&journal).unwrap();
+            let mut starts = Vec::new();
+            let mut at = 0_usize;
+            while let Some(length) = bytes.get(at..at + 4) {
+                starts.push(at);
+                let length = u32::from_le_bytes(length.try_into().unwrap()) & !(1 << 31);
+                at += 4 + length as usize;
+            }
+            let middle = starts[starts.len() / 2];
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&journal)
+                .unwrap()
+                .set_len((middle + 6) as u64)
+                .unwrap();
+        }
+
+        fixture.namespace = Arc::new(Mutex::new(restarted(&kept_at)));
+        let fs = fixture.mount(true);
+        let folder = fs
+            .ns()
+            .lookup(crate::namespace::ROOT_INO, "copied")
+            .expect("the folder outlived the kill")
+            .ino
+            .0;
+        let (mut whole, mut ended) = (0_u32, false);
+        for n in 0..FILES {
+            let found = fs.ns().lookup(folder, format!("file-{n}"));
+            let held = match found {
+                Some(attr) => committed_bytes(&fs, attr.ino.0).await,
+                None => Vec::new(),
+            };
+            if held == bytes_of(n).as_bytes() {
+                assert!(!ended, "file-{n} came back after a file the cut lost");
+                whole += 1;
+            } else {
+                assert!(cut, "file-{n} did not outlive the kill whole");
+                assert!(held.is_empty(), "file-{n} came back holding other bytes");
+                ended = true;
+            }
+        }
+        if cut {
+            assert!(
+                (FILES / 3..FILES).contains(&whole),
+                "{whole} files whole with the journal cut halfway"
+            );
+        } else {
+            assert_eq!(whole, FILES);
+        }
+    }
 }

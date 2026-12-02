@@ -14,9 +14,15 @@
 //! disk the journal set aside goes. A process killed between the two reads the old save, the
 //! journal set aside and the new one, and a change read twice is one change.
 //!
-//! A journal holds frames, each the length of some changes and those changes: a frame the
-//! process was killed while adding is cut off where it ends, and only that frame is lost, never
-//! a change made before it.
+//! A journal holds frames, each its length and what it holds: a frame the process was killed
+//! while adding is cut off where it ends, and only that frame is lost, never one before it.
+//!
+//! A frame holds either changes or one file action. A close answers once its file actions are in
+//! the journal, one small write; the change they become is made later, once for many closes (a
+//! copy's window of files is one change), and its frame says the number of the last file action
+//! it holds. Opening reads the changes, then writes again each file action numbered past what the
+//! document's changes cover ([`crate::namespace::Namespace::replay`]): exactly those, as a trash
+//! that moved a file twice would put it back in the wrong folder.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -27,7 +33,7 @@ use std::sync::{Condvar, Mutex};
 use fs_protocol::TreeChunk;
 use tilo_lock::MutexRecover as _;
 
-use crate::namespace::Namespace;
+use crate::namespace::{Intent, Namespace};
 
 /// A document saved whole.
 const SAVED: &str = "automerge";
@@ -38,6 +44,14 @@ const SET_ASIDE: &str = "changes.kept";
 /// Where each document stood at the workspace when this device last merged it: the record's
 /// heads. Beside the documents, so a restart asks each record only what changed since.
 const RECORDS: &str = "records";
+
+/// The bit of a frame's length that says the frame names what it holds in its first byte. A
+/// frame without it is changes alone, as journals held them before they kept file actions.
+const TYPED: u32 = 1 << 31;
+/// A frame of changes: the number of the last file action they hold, then the changes.
+const CHANGES_FRAME: u8 = 1;
+/// A frame of one file action: its number, then the action as JSON.
+const INTENT_FRAME: u8 = 2;
 
 /// Documents of the tree as read from disk: each chunk's number and its document.
 pub type Documents = Vec<(TreeChunk, Vec<u8>)>;
@@ -58,6 +72,25 @@ pub struct KeptDocuments {
     group: Mutex<Group>,
     /// Told when a journal of the group ends.
     grouped: Condvar,
+    /// The file actions the journals read hold that no change on disk does, and the number the
+    /// next file action takes: written again as the namespace opens ([`Self::opened`]).
+    replay: Mutex<Replay>,
+}
+
+/// What [`KeptDocuments::opened`] writes again.
+#[derive(Debug, Default)]
+struct Replay {
+    intents: Vec<Intent>,
+    next: u64,
+}
+
+/// What one journal holds: its changes, the number of the last file action they hold, and the
+/// file actions it kept.
+#[derive(Default)]
+struct Read {
+    changes: Vec<u8>,
+    covers: u64,
+    intents: Vec<Intent>,
 }
 
 /// How far the journals asked for got: each [`KeptDocuments::journal`] takes a turn after its
@@ -81,6 +114,8 @@ struct Frame {
     heads: Vec<automerge::ChangeHash>,
     /// The document's revision the heads were read at ([`Namespace::document_revision`]).
     revision: Option<u64>,
+    /// The number of the last file action the changes hold.
+    covers: u64,
     changes: Vec<u8>,
 }
 
@@ -118,6 +153,7 @@ impl KeptDocuments {
             unsynced: AtomicBool::new(true),
             group: Mutex::default(),
             grouped: Condvar::new(),
+            replay: Mutex::default(),
         };
         let documents = kept.documents()?;
         Ok((kept, documents))
@@ -143,13 +179,30 @@ impl KeptDocuments {
             }
         }
         let mut documents = Vec::new();
+        let mut replay = Replay {
+            intents: Vec::new(),
+            next: 1,
+        };
         for chunk in chunks {
             let mut bytes = read_or_none(&file(&self.dir, chunk, SAVED))?;
+            let mut kept = Read::default();
             for kind in [SET_ASIDE, JOURNAL] {
-                bytes.extend(frames(&read_or_none(&file(&self.dir, chunk, kind))?));
+                let read = frames(chunk, &read_or_none(&file(&self.dir, chunk, kind))?);
+                bytes.extend(read.changes);
+                kept.covers = kept.covers.max(read.covers);
+                kept.intents.extend(read.intents);
+            }
+            replay.next = replay.next.max(kept.covers.saturating_add(1));
+            for intent in kept.intents {
+                replay.next = replay.next.max(intent.number.saturating_add(1));
+                if intent.number > kept.covers {
+                    replay.intents.push(intent);
+                }
             }
             documents.push((chunk, bytes));
         }
+        replay.intents.sort_by_key(|intent| intent.number);
+        *self.replay.lock_recover() = replay;
         Ok(documents)
     }
 
@@ -159,6 +212,8 @@ impl KeptDocuments {
     /// # Errors
     /// A save cannot be read.
     pub fn saved_only(&self) -> io::Result<Documents> {
+        // The file actions build on the journals' changes, which are not read.
+        self.replay.lock_recover().intents.clear();
         let mut documents = Vec::new();
         for entry in std::fs::read_dir(&self.dir)? {
             let path = entry?.path();
@@ -182,6 +237,7 @@ impl KeptDocuments {
     pub fn forget(&self) -> io::Result<()> {
         let _keeping = self.keep.lock_recover();
         *self.heads.lock_recover() = Heads::default();
+        *self.replay.lock_recover() = Replay::default();
         for entry in std::fs::read_dir(&self.dir)? {
             let path = entry?.path();
             if path.is_file() {
@@ -243,10 +299,12 @@ impl KeptDocuments {
     }
 
     /// `namespace` was opened from what [`Self::open`] answered, which held each document at
-    /// `read` ([`Namespace::from_documents_read`]; none for a namespace made new): what opening
+    /// `read` ([`Namespace::from_documents_read`]; none for a namespace made new): the file
+    /// actions the journals kept that no change on disk holds are written again, and what opening
     /// changed since is journaled now. A document kept here that `read` does not name was made
     /// anew in place of what was kept of it (founded again): it is saved whole now, and its
-    /// journal goes, whose changes build on the document it replaced.
+    /// journal goes, whose changes build on the document it replaced. From now on the namespace
+    /// keeps each file action for the journal ([`Namespace::keep_intents`]).
     ///
     /// # Errors
     /// A journal could not be added to, or a document made anew could not be saved.
@@ -255,6 +313,9 @@ impl KeptDocuments {
         namespace: &mut Namespace,
         mut read: BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
     ) -> io::Result<()> {
+        let replay = std::mem::take(&mut *self.replay.lock_recover());
+        namespace.replay(&replay.intents);
+        namespace.keep_intents(replay.next);
         for (chunk, heads) in namespace.document_heads() {
             let kept = [SAVED, JOURNAL, SET_ASIDE]
                 .iter()
@@ -286,10 +347,41 @@ impl KeptDocuments {
         self.journal_locked(namespace)
     }
 
-    /// Add what each document of `namespace` changed since it was last kept to its journal, so a
-    /// change is on disk before anything answers for it. What changed is read under the
-    /// namespace's lock; the frames are written once it is let go, so a write to the disk is the
-    /// writer's wait, never a reader's.
+    /// Keep on disk what `namespace` changed since it was last kept, before anything answers for
+    /// it: the file actions written since, one small frame each, read under the namespace's lock
+    /// (`held`, the caller's hold of it, or one taken here) and written once it is let go, so a
+    /// write to the disk is the writer's wait, never a reader's. The change they become is made
+    /// and journaled later, once for many ([`Self::keep`], [`Self::journal_locked`]).
+    ///
+    /// A document holding an edit no file action makes again has its changes journaled instead
+    /// ([`Self::journal_changes`]).
+    ///
+    /// # Errors
+    /// A journal could not be added to; what was journaled before it is kept.
+    pub fn journal(
+        &self,
+        namespace: &Mutex<Namespace>,
+        held: Option<std::sync::MutexGuard<'_, Namespace>>,
+    ) -> io::Result<()> {
+        let mut locked = held.unwrap_or_else(|| namespace.lock_recover());
+        if locked.holds_unjournaled() {
+            drop(locked);
+            return self.journal_changes(namespace);
+        }
+        let intents = locked.take_intents(None);
+        if intents.is_empty() {
+            return Ok(());
+        }
+        // Taken before the namespace is let go: a journal of changes, which takes the namespace
+        // and then this, writes after these intents, never before them.
+        let mut kept = self.heads.lock_recover();
+        drop(locked);
+        self.append_intents(&mut kept, &intents)
+    }
+
+    /// Add what each document of `namespace` changed since it was last kept to its journal,
+    /// after the file actions written since: every change made so far is committed. What changed
+    /// is read under the namespace's lock; the frames are written once it is let go.
     ///
     /// The tree's own document goes last. It lists the chunks, and a process that ends between
     /// two documents' frames must not come back with a tree that lists a chunk whose nodes it
@@ -302,7 +394,7 @@ impl KeptDocuments {
     /// Journals are written in groups: a change made while another change's frames are being
     /// written waits for them, and the next journal then carries every change made meanwhile,
     /// one frame per document for all of them, so a burst of closes shares its writes.
-    pub fn journal(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
+    pub fn journal_changes(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
         let mut group = self.group.lock_recover();
         group.asked = group.asked.saturating_add(1);
         let turn = group.asked;
@@ -363,10 +455,38 @@ impl KeptDocuments {
         self.append(&mut kept, frames)
     }
 
+    /// [`Self::journal_locked`] of the one document `chunk`, about to go out: the tree's own
+    /// document, which lists the chunks, journals every document, itself last.
+    ///
+    /// # Errors
+    /// The journal could not be added to.
+    #[allow(
+        clippy::significant_drop_tightening,
+        reason = "the heads stay held across the frame's write, so a save's set-aside never races it"
+    )]
+    pub fn journal_document_locked(
+        &self,
+        namespace: &mut Namespace,
+        chunk: TreeChunk,
+    ) -> io::Result<()> {
+        if chunk == 0 {
+            return self.journal_locked(namespace);
+        }
+        let mut kept = self.heads.lock_recover();
+        drop(namespace.take_intents(Some(chunk)));
+        let frames = Self::pending_of(namespace, &kept, chunk)
+            .into_iter()
+            .collect();
+        self.append(&mut kept, frames)
+    }
+
     /// The frames that carry what `namespace` changed since each document was last kept, in the
     /// order they must reach the disk: the tree's own document, which lists the chunks, last.
+    /// Every change is committed to be read, so the frames hold every file action written so
+    /// far, and the ones not journaled yet need no frame of their own.
     fn pending(namespace: &mut Namespace, kept: &Heads) -> Vec<Frame> {
         let _reads = tracing::trace_span!("journal.pending").entered();
+        drop(namespace.take_intents(None));
         let mut chunks = namespace.records();
         chunks.sort_by_key(|chunk| (*chunk == 0, *chunk));
         chunks
@@ -383,12 +503,14 @@ impl KeptDocuments {
             return None;
         }
         let heads = namespace.document_heads_of(chunk)?;
+        let covers = namespace.document_journaled(chunk);
         let known = kept.journaled.get(&chunk).cloned().unwrap_or_default();
         if known == heads {
             return Some(Frame {
                 chunk,
                 heads,
                 revision,
+                covers,
                 changes: Vec::new(),
             });
         }
@@ -399,8 +521,34 @@ impl KeptDocuments {
             chunk,
             heads,
             revision,
+            covers,
             changes,
         })
+    }
+
+    /// Write `intents` to the journals of the documents they were written into, in order, one
+    /// write per journal.
+    fn append_intents(&self, kept: &mut Heads, intents: &[Intent]) -> io::Result<()> {
+        let _appends = tracing::trace_span!("journal.intents").entered();
+        let mut by_chunk: BTreeMap<TreeChunk, Vec<u8>> = BTreeMap::new();
+        for intent in intents {
+            let bytes = by_chunk.entry(intent.chunk).or_default();
+            let action = serde_json::to_vec(&KeptIntent {
+                action: &intent.action,
+                ambient: intent.ambient.as_ref(),
+            })
+            .map_err(io::Error::other)?;
+            let mut body = Vec::with_capacity(action.len().saturating_add(9));
+            body.push(INTENT_FRAME);
+            body.extend_from_slice(&intent.number.to_le_bytes());
+            body.extend_from_slice(&action);
+            push_frame(bytes, &body, true)?;
+        }
+        for (chunk, bytes) in by_chunk {
+            append_bytes(&self.dir, kept, chunk, &bytes)?;
+            self.unsynced.store(true, Ordering::Release);
+        }
+        Ok(())
     }
 
     /// Write `frames` to their journals, in order, recording each document's heads as its frame
@@ -408,7 +556,13 @@ impl KeptDocuments {
     fn append(&self, kept: &mut Heads, frames: Vec<Frame>) -> io::Result<()> {
         for frame in frames {
             if !frame.changes.is_empty() {
-                append_frame(&self.dir, kept, frame.chunk, &frame.changes)?;
+                let mut body = Vec::with_capacity(frame.changes.len().saturating_add(9));
+                body.push(CHANGES_FRAME);
+                body.extend_from_slice(&frame.covers.to_le_bytes());
+                body.extend_from_slice(&frame.changes);
+                let mut bytes = Vec::with_capacity(body.len().saturating_add(4));
+                push_frame(&mut bytes, &body, true)?;
+                append_bytes(&self.dir, kept, frame.chunk, &bytes)?;
                 self.unsynced.store(true, Ordering::Release);
             }
             kept.journaled.insert(frame.chunk, frame.heads);
@@ -506,7 +660,9 @@ impl KeptDocuments {
             let mut namespace = namespace.lock_recover();
             let mut kept = self.heads.lock_recover();
             // What the document changed since its last frame goes into its journal first: the
-            // journal set aside then holds every change up to the save.
+            // journal set aside then holds every change up to the save. The frame holds the file
+            // actions not journaled yet, which then need none of their own.
+            drop(namespace.take_intents(Some(chunk)));
             let frame = Self::pending_of(&mut namespace, &kept, chunk);
             self.append(&mut kept, frame.into_iter().collect())?;
             saved.extend(self.save_if_due(&mut namespace, &mut kept, chunk)?);
@@ -697,15 +853,38 @@ fn set_aside(dir: &Path, chunk: TreeChunk) -> io::Result<()> {
     remove_or_none(&journal)
 }
 
-/// Add `changes` to `chunk`'s journal as one frame, through the file kept open for it. A write
-/// that fails drops that file, so the next append opens the journal again rather than adding to
-/// one whose frame may be cut off.
-fn append_frame(dir: &Path, kept: &mut Heads, chunk: TreeChunk, changes: &[u8]) -> io::Result<()> {
-    let length = u32::try_from(changes.len())
-        .map_err(|_| io::Error::other("changes too long for one frame"))?;
-    let mut frame = Vec::with_capacity(changes.len().saturating_add(4));
-    frame.extend_from_slice(&length.to_le_bytes());
-    frame.extend_from_slice(changes);
+/// A file action as a journal's frame holds it.
+#[derive(serde::Serialize)]
+struct KeptIntent<'a> {
+    action: &'a fs_protocol::FileAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ambient: Option<&'a tilo_actions::ActionContext>,
+}
+
+/// [`KeptIntent`], read back.
+#[derive(serde::Deserialize)]
+struct ReadIntent {
+    action: fs_protocol::FileAction,
+    #[serde(default)]
+    ambient: Option<tilo_actions::ActionContext>,
+}
+
+/// Add `body` to `bytes` as one frame: its length, marked [`TYPED`] when `typed`, then it.
+fn push_frame(bytes: &mut Vec<u8>, body: &[u8], typed: bool) -> io::Result<()> {
+    let length = u32::try_from(body.len())
+        .ok()
+        .filter(|length| length & TYPED == 0)
+        .ok_or_else(|| io::Error::other("changes too long for one frame"))?;
+    let length = if typed { length | TYPED } else { length };
+    bytes.extend_from_slice(&length.to_le_bytes());
+    bytes.extend_from_slice(body);
+    Ok(())
+}
+
+/// Add `frames`, whole frames, to `chunk`'s journal in one write, through the file kept open for
+/// it. A write that fails drops that file, so the next append opens the journal again rather than
+/// adding to one whose frame may be cut off.
+fn append_bytes(dir: &Path, kept: &mut Heads, chunk: TreeChunk, frame: &[u8]) -> io::Result<()> {
     let journal = match kept.journals.entry(chunk) {
         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::btree_map::Entry::Vacant(entry) => entry.insert(std::sync::Arc::new(
@@ -716,26 +895,60 @@ fn append_frame(dir: &Path, kept: &mut Heads, chunk: TreeChunk, changes: &[u8]) 
         )),
     };
     let _appends = tracing::trace_span!("journal.append").entered();
-    if let Err(error) = (&**journal).write_all(&frame) {
+    if let Err(error) = (&**journal).write_all(frame) {
         kept.journals.remove(&chunk);
         return Err(error);
     }
     Ok(())
 }
 
-/// The changes a journal's frames hold, one after another; a frame cut off ends them.
-fn frames(journal: &[u8]) -> Vec<u8> {
-    let mut changes = Vec::new();
+/// What document `chunk`'s journal `journal` holds: the changes its frames hold, one after
+/// another, the last file action they cover, and the file actions it kept. A frame cut off ends
+/// them.
+fn frames(chunk: TreeChunk, journal: &[u8]) -> Read {
+    let mut read = Read::default();
     let mut rest = journal;
     while let Some((length, after)) = rest.split_first_chunk::<4>() {
-        let length = u32::from_le_bytes(*length) as usize;
-        let Some((frame, after)) = after.split_at_checked(length) else {
+        let length = u32::from_le_bytes(*length);
+        let Some((frame, after)) = after.split_at_checked((length & !TYPED) as usize) else {
             break;
         };
-        changes.extend_from_slice(frame);
         rest = after;
+        if length & TYPED == 0 {
+            read.changes.extend_from_slice(frame);
+            continue;
+        }
+        let Some((&kind, body)) = frame.split_first() else {
+            continue;
+        };
+        let Some((number, body)) = body.split_first_chunk::<8>() else {
+            continue;
+        };
+        let number = u64::from_le_bytes(*number);
+        match kind {
+            CHANGES_FRAME => {
+                read.changes.extend_from_slice(body);
+                read.covers = read.covers.max(number);
+            }
+            INTENT_FRAME => match serde_json::from_slice::<ReadIntent>(body) {
+                Ok(intent) => read.intents.push(Intent {
+                    chunk,
+                    number,
+                    action: intent.action,
+                    ambient: intent.ambient,
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, chunk, number, "a kept file action does not read");
+                }
+            },
+            _ => tracing::warn!(
+                chunk,
+                kind,
+                "a journal frame of a kind this build does not know"
+            ),
+        }
     }
-    changes
+    read
 }
 
 #[cfg(test)]
@@ -950,7 +1163,8 @@ mod tests {
                     let bytes = read_or_none(&path).unwrap();
                     let (mut count, mut rest) = (0_usize, bytes.as_slice());
                     while let Some((length, after)) = rest.split_first_chunk::<4>() {
-                        rest = after.get(u32::from_le_bytes(*length) as usize..).unwrap();
+                        let length = u32::from_le_bytes(*length) & !TYPED;
+                        rest = after.get(length as usize..).unwrap();
                         count += 1;
                     }
                     count
@@ -968,7 +1182,7 @@ mod tests {
                             .lock_recover()
                             .create_file(ROOT_INO, &name, None, 1, 1)
                             .unwrap();
-                        kept.journal(namespace).unwrap();
+                        kept.journal_changes(namespace).unwrap();
                         // Answered: the journals on disk hold it, whatever the other threads do.
                         if n % 50 == 49 {
                             let (_, documents) = KeptDocuments::open(dir).unwrap();
@@ -1176,7 +1390,7 @@ mod tests {
                 .lock_recover()
                 .create_file(folder, format!("g{n:07}"), None, 1, 1)
                 .unwrap();
-            kept.journal(&shared).unwrap();
+            kept.journal_changes(&shared).unwrap();
             n += 1;
         }
         kept.keep(&shared).unwrap();
@@ -1224,6 +1438,124 @@ mod tests {
         // And what is not a record line is no place at all rather than a start refused.
         std::fs::write(dir.path().join(RECORDS), "not a number\n").unwrap();
         assert!(again.records().is_err());
+    }
+
+    /// A file trashed and journaled as its action alone, the process then killed before, while
+    /// or after the change holding the trash reached its journal: the trash is done once, never
+    /// twice, and restoring the file puts it back in the folder it was trashed from. A trash
+    /// written again over one a change holds would note the trash as where the file was.
+    #[test]
+    fn a_trash_kept_as_its_action_is_done_once_whenever_the_process_ends() {
+        #[derive(Clone, Copy, Debug)]
+        /// When the process ends: before the change holding the trash is journaled, while it
+        /// is written, or after.
+        enum Killed {
+            Before,
+            Midway,
+            After,
+        }
+        for killed in [Killed::Before, Killed::Midway, Killed::After] {
+            let dir = tempfile::tempdir().unwrap();
+            let (kept, namespace) = open(dir.path());
+            let namespace = Mutex::new(namespace);
+            let (letter, chunk) = {
+                let mut namespace = namespace.lock_recover();
+                let folder = namespace.create_dir(ROOT_INO, "drafts", 1).unwrap();
+                let file = namespace
+                    .create_file(folder, "letter.txt", None, 1, 1)
+                    .unwrap();
+                kept.journal_locked(&mut namespace).unwrap();
+                let id = namespace.id_for_ino(file).unwrap().to_owned();
+                let chunk = namespace.document_id_for(file).unwrap().chunk();
+                let removed = namespace.remove(file);
+                drop(namespace);
+                assert!(removed);
+                (id, chunk)
+            };
+            // The trash is on disk as its action, as a close answers.
+            kept.journal(&namespace, None).unwrap();
+            let journal = file(dir.path(), chunk, JOURNAL);
+            let before = std::fs::metadata(&journal).unwrap().len();
+            match killed {
+                Killed::Before => {}
+                Killed::Midway | Killed::After => {
+                    kept.journal_locked(&mut namespace.lock_recover()).unwrap();
+                    let after = std::fs::metadata(&journal).unwrap().len();
+                    assert!(after > before, "the change holding the trash is journaled");
+                    if matches!(killed, Killed::Midway) {
+                        let cut = std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(&journal)
+                            .unwrap();
+                        cut.set_len(after - 3).unwrap();
+                    }
+                }
+            }
+            drop((kept, namespace));
+
+            let (_, mut again) = open(dir.path());
+            let folder = again.lookup(ROOT_INO, "drafts").unwrap().ino.0;
+            assert!(
+                again.lookup(folder, "letter.txt").is_none(),
+                "{killed:?}: the trash outlived the kill"
+            );
+            assert!(
+                again.restore(&letter),
+                "{killed:?}: the file is in the trash"
+            );
+            assert!(
+                again.lookup(folder, "letter.txt").is_some(),
+                "{killed:?}: restoring puts the file back where it was trashed from"
+            );
+        }
+    }
+
+    /// Hundreds of files made in one go are kept as their actions as each is made, and become a
+    /// change or two per document, not a change each: a copy's window of files is one change.
+    #[test]
+    fn a_burst_of_files_is_a_change_or_two_per_document() {
+        const FILES: usize = 1_000;
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, namespace) = open(dir.path());
+        let namespace = Mutex::new(namespace);
+        let changes = |namespace: &Mutex<Namespace>| -> BTreeMap<TreeChunk, usize> {
+            let mut namespace = namespace.lock_recover();
+            namespace
+                .records()
+                .into_iter()
+                .map(|chunk| {
+                    let saved = namespace.save_document(chunk).unwrap();
+                    let mut doc = automerge::AutoCommit::load(&saved).unwrap();
+                    (chunk, doc.get_changes(&[]).len())
+                })
+                .collect()
+        };
+        let before = changes(&namespace);
+        for n in 0..FILES {
+            {
+                let mut locked = namespace.lock_recover();
+                let ino = locked
+                    .create_file(ROOT_INO, format!("file-{n}.txt"), None, 0, 1)
+                    .unwrap();
+                let set = locked.set_content(ino, None, 10, 2);
+                drop(locked);
+                assert!(set);
+            }
+            kept.journal(&namespace, None).unwrap();
+        }
+        kept.journal_locked(&mut namespace.lock_recover()).unwrap();
+        let bound = FILES.div_ceil(fs_protocol::tree::CHUNK_NODES) + 1;
+        for (chunk, count) in changes(&namespace) {
+            let made = count - before.get(&chunk).copied().unwrap_or(0);
+            assert!(
+                made <= bound,
+                "{FILES} files made {made} changes of document {chunk}, at most {bound}"
+            );
+        }
+        let heads = namespace.lock_recover().document_heads();
+        drop((kept, namespace));
+        let (_, mut again) = open(dir.path());
+        assert_eq!(again.document_heads(), heads);
     }
 
     /// A frame cut off as the process was killed while adding it costs that frame alone.

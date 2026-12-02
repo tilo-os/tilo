@@ -73,15 +73,7 @@ impl Namespace {
             .each_mut()
             .map(|(chunk, doc)| (chunk, doc.get_heads()))
             .collect();
-        // Resume the id counter past ids we authored before, so a restart can't reuse a node id.
-        let prefix = format!("{}/", mount.author);
-        let max_local = docs
-            .node_ids()
-            .filter_map(|id| id.strip_prefix(&prefix)?.parse::<u64>().ok())
-            .map(|n| n.saturating_add(1))
-            .max()
-            .unwrap_or(0);
-        let mut ns = Self::over(docs, mount, max_local);
+        let mut ns = Self::of_chunks(docs, mount);
         // A record founded again was not read as it is kept: what keeps it keeps it whole anew.
         let mut read = read;
         for chunk in ns.doc.found_again()? {
@@ -95,6 +87,73 @@ impl Namespace {
             doc.commit_named();
         }
         Ok((ns, read))
+    }
+
+    /// A namespace over `docs`, every node located, as its records hold them.
+    fn of_chunks(docs: Chunks, mount: super::MountAuthor) -> Self {
+        // Resume the id counter past ids we authored before, so a restart can't reuse a node id.
+        let prefix = format!("{}/", mount.author);
+        let max_local = docs
+            .node_ids()
+            .filter_map(|id| id.strip_prefix(&prefix)?.parse::<u64>().ok())
+            .map(|n| n.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        Self::over(docs, mount, max_local)
+    }
+
+    /// Keep each file action written from now on, numbered on from `next` at least, for the
+    /// journal to take ([`Self::take_intents`]): it writes the actions as they are answered, and
+    /// the change they become once it is made.
+    pub fn keep_intents(&mut self, next: u64) {
+        self.doc.keep_intents(next);
+    }
+
+    /// The file actions written since they were last taken, record `chunk`'s alone when one is
+    /// named, in the order they were written.
+    pub fn take_intents(&mut self, chunk: Option<TreeChunk>) -> Vec<super::Intent> {
+        self.doc.take_intents(chunk)
+    }
+
+    /// Whether a record holds an edit no file action taken since its journal last took it makes
+    /// again: one the journal keeps by writing the record's change out.
+    #[must_use]
+    pub fn holds_unjournaled(&self) -> bool {
+        self.doc.holds_unjournaled()
+    }
+
+    /// The number of the last file action the changes record `chunk` committed hold, and
+    /// that the journal now holds every change of it: what its frame says it covers. Read after
+    /// its heads, which commit what it holds.
+    pub fn document_journaled(&mut self, chunk: TreeChunk) -> u64 {
+        self.doc.doc_mut(chunk).map_or(0, |doc| {
+            doc.journaled();
+            doc.committed_action()
+        })
+    }
+
+    /// Write `intents` again, in order: file actions the journal kept that no change on disk
+    /// holds, because the process ended before one did. Each is written as it was, by whoever
+    /// did it, and the namespace is read again from its records.
+    pub fn replay(&mut self, intents: &[super::Intent]) {
+        if intents.is_empty() {
+            return;
+        }
+        let mount = self.mount();
+        let placeholder = Chunks::new(AutoCommit::new(), None, String::new());
+        let mut docs = std::mem::replace(&mut self.doc, placeholder);
+        for intent in intents {
+            if let Err(error) = docs.replay(intent) {
+                tracing::warn!(
+                    ?error,
+                    number = intent.number,
+                    "a kept file action does not apply again"
+                );
+            }
+        }
+        docs.locate_all();
+        *self = Self::of_chunks(docs, mount);
+        self.rebuild_document_index();
     }
 
     /// Every record of the tree, kept as one: what [`Self::from_bytes`] reads back.

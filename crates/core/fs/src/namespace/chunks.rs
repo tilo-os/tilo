@@ -68,6 +68,12 @@ pub(crate) struct Chunks {
     counted: AtomicU64,
     /// The workspace whose tree these are: a chunk made here is founded within it.
     workspace: String,
+    /// The number the next file action written here takes: what the journal orders the file
+    /// actions it keeps by, and what a change it keeps says it covers.
+    next_action: u64,
+    /// The file actions written since the journal last took them, when a journal keeps them
+    /// ([`Chunks::keep_intents`]).
+    intents: Option<Vec<super::Intent>>,
 }
 
 /// What [`Chunks::counted`] holds when no chunk's count is kept.
@@ -96,6 +102,8 @@ impl Clone for Chunks {
             located: self.located.clone(),
             counted: AtomicU64::new(self.counted.load(Ordering::Relaxed)),
             workspace: self.workspace.clone(),
+            next_action: self.next_action,
+            intents: self.intents.clone(),
         }
     }
 }
@@ -122,7 +130,41 @@ impl Chunks {
             located: HashMap::new(),
             counted: AtomicU64::new(NOT_COUNTED),
             workspace,
+            next_action: 1,
+            intents: None,
         }
+    }
+
+    /// Keep each file action written from now on until [`Self::take_intents`] takes it, numbered
+    /// on from `next` at least: what the journal writes in place of the change it is part of.
+    pub(super) fn keep_intents(&mut self, next: u64) {
+        self.next_action = self.next_action.max(next);
+        self.intents.get_or_insert_with(Vec::new);
+    }
+
+    /// The file actions kept since they were last taken, of chunk `chunk` alone when one is
+    /// named, in the order they were written.
+    pub(super) fn take_intents(&mut self, chunk: Option<TreeChunk>) -> Vec<super::Intent> {
+        let Some(intents) = self.intents.as_mut() else {
+            return Vec::new();
+        };
+        match chunk {
+            None => std::mem::take(intents),
+            Some(chunk) => {
+                let (taken, kept) = std::mem::take(intents)
+                    .into_iter()
+                    .partition(|intent| intent.chunk == chunk);
+                *intents = kept;
+                taken
+            }
+        }
+    }
+
+    /// Whether a document holds an edit no file action kept since its journal last took it
+    /// makes again ([`ChangeTrackedDoc::holds_unjournaled`]).
+    pub(super) fn holds_unjournaled(&self) -> bool {
+        self.index.holds_unjournaled()
+            || self.held.values().any(|held| held.doc.holds_unjournaled())
     }
 
     /// The document of chunk `chunk`: the tree's own record for 0.
@@ -378,14 +420,51 @@ impl Chunks {
     pub(super) fn write_action(
         &mut self,
         action: &fs_protocol::FileAction,
-        ambient: Option<&tilo_actions::ActionContext>,
+        (ambient, process): (Option<&tilo_actions::ActionContext>, Option<u32>),
     ) -> Result<(), tilo_actions::ActionError> {
+        let number = self.next_action;
+        let chunk = self.write_numbered(action, (ambient, process), number)?;
+        self.next_action = number.saturating_add(1);
+        if let Some(intents) = self.intents.as_mut() {
+            intents.push(super::Intent {
+                chunk,
+                number,
+                action: action.clone(),
+                ambient: ambient.cloned(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Write `intent` again, as the journal kept it: a file action written before the process
+    /// ended, which no change on disk holds.
+    pub(super) fn replay(
+        &mut self,
+        intent: &super::Intent,
+    ) -> Result<(), tilo_actions::ActionError> {
+        self.write_numbered(
+            &intent.action,
+            (intent.ambient.as_ref(), None),
+            intent.number,
+        )?;
+        self.next_action = self.next_action.max(intent.number.saturating_add(1));
+        Ok(())
+    }
+
+    /// [`Self::write_action`] of file action number `number`: answers the chunk it wrote.
+    fn write_numbered(
+        &mut self,
+        action: &fs_protocol::FileAction,
+        (ambient, process): (Option<&tilo_actions::ActionContext>, Option<u32>),
+        number: u64,
+    ) -> Result<TreeChunk, tilo_actions::ActionError> {
         let node = action.node();
         let chunk = match action {
             fs_protocol::FileAction::Create { document_id, .. } => {
                 let chunk = document_id.chunk();
+                let listed = self.index.revision();
                 self.chunk_or_new(chunk, true)?;
-                if self.index.pending_ops() > 0 {
+                if self.index.revision() != listed && self.index.pending_ops() > 0 {
                     // The chunk was listed for this node: that is part of making it.
                     let described = action.described();
                     self.index.name_as(
@@ -409,7 +488,7 @@ impl Chunks {
         let doc = self
             .doc_mut(chunk)
             .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no chunk {chunk}")))?;
-        doc.write_action(&document, action, ambient)?;
+        doc.write_action(&document, action, (ambient, process), number)?;
         if matches!(action, fs_protocol::FileAction::Purge { .. }) {
             self.located.remove(node);
         } else {
@@ -426,7 +505,7 @@ impl Chunks {
                 Ordering::Relaxed,
             );
         }
-        Ok(())
+        Ok(chunk)
     }
 
     /// Every node id, in order.

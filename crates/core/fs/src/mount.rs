@@ -288,8 +288,12 @@ pub(super) async fn run_mount(
     let journal: Option<tilo_fs::fs::ChangeJournal> = kept.as_ref().map(|kept| {
         let kept = Arc::clone(kept);
         Arc::new(
-            move |namespace: &Mutex<Namespace>| match kept.lock_recover().as_ref() {
-                Some(kept) => kept.journal(namespace),
+            move |namespace: &Mutex<Namespace>,
+                  held: Option<std::sync::MutexGuard<'_, Namespace>>| match kept
+                .lock_recover()
+                .as_ref()
+            {
+                Some(kept) => kept.journal(namespace, held),
                 None => Ok(()),
             },
         ) as tilo_fs::fs::ChangeJournal

@@ -593,6 +593,38 @@ thread_local! {
     /// What the file actions this thread writes are part of ([`acting_as`]).
     static ACTING: std::cell::RefCell<Option<tilo_actions::ActionContext>> =
         const { std::cell::RefCell::new(None) };
+    /// The process whose request this thread answers ([`written_by`]).
+    static PROCESS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// A file action as the journal keeps it until a change holds it: which chunk's document it was
+/// written into, its number among the namespace's file actions, the action and who did it. A
+/// process that ends before the change is kept writes it again from this as it starts
+/// ([`Namespace::replay`]).
+#[derive(Clone, Debug)]
+pub struct Intent {
+    pub chunk: TreeChunk,
+    pub number: u64,
+    pub action: fs_protocol::FileAction,
+    pub ambient: Option<tilo_actions::ActionContext>,
+}
+
+/// The file actions this thread writes until the guard is dropped are process `pid`'s: one
+/// change of the tree holds one process's actions, so an editor's save made while a copy runs is
+/// a step of its own.
+#[must_use]
+pub fn written_by(pid: Option<u32>) -> WrittenBy {
+    WrittenBy(PROCESS.with(|process| process.replace(pid)))
+}
+
+/// Puts back the process the thread wrote for before [`written_by`].
+pub struct WrittenBy(Option<u32>);
+
+impl Drop for WrittenBy {
+    fn drop(&mut self) {
+        let before = self.0.take();
+        PROCESS.with(|process| process.set(before));
+    }
 }
 
 /// Write this thread's file actions as part of `ambient` until the guard is dropped: who does
@@ -927,7 +959,8 @@ impl Namespace {
     /// Write `action` into the tree as whoever this thread acts for ([`Self::acting`]).
     fn write_action(&mut self, action: &fs_protocol::FileAction) -> bool {
         let ambient = self.acting();
-        let written = self.doc.write_action(action, ambient.as_ref());
+        let process = PROCESS.with(std::cell::Cell::get);
+        let written = self.doc.write_action(action, (ambient.as_ref(), process));
         if let Err(error) = &written {
             tracing::warn!(?error, ?action, "a file action did not apply to the tree");
         }

@@ -702,7 +702,12 @@ impl TreeSync {
     /// it: the change goes into its document's journal on disk.
     pub fn journal(&self) -> crate::fs::ChangeJournal {
         let kept = Arc::clone(&self.kept);
-        Arc::new(move |namespace: &Mutex<Namespace>| kept.journal(namespace))
+        Arc::new(
+            move |namespace: &Mutex<Namespace>,
+                  held: Option<std::sync::MutexGuard<'_, Namespace>>| {
+                kept.journal(namespace, held)
+            },
+        )
     }
 
     /// Where the tree's parts are kept on disk, for a mount that saves them on its own
@@ -1683,10 +1688,11 @@ impl Sync {
         // document, and a folder written into in bulk has many chunks to walk: it goes to the
         // blocking pool, so the workers answering the holder's clients and the agents stay free.
         let encoding = Instant::now();
-        let writes = in_turns(&self.namespace, due, 1, |namespace, (chunk, sent)| {
-            namespace.document_write(chunk, &sent, WRITE_BUDGET)
-        })
-        .await;
+        let due = due
+            .into_iter()
+            .map(|(chunk, sent)| (chunk, sent, Arc::clone(&self.kept)))
+            .collect();
+        let writes = in_turns(&self.namespace, due, 1, journaled_write).await;
         let encoding = encoding.elapsed();
         let writes = match writes {
             Ok(writes) => writes,
@@ -2080,6 +2086,23 @@ const COUNT_BATCH: usize = 256;
 /// the namespace for that turn alone. A walk over a whole tree takes a second; the lock is not
 /// fair, so one thread taking it back at once would starve a mount's request for all of it,
 /// while between two turns the namespace goes to whoever waits for it.
+/// What document `chunk` holds beyond `sent`, to go out, once its journal holds it.
+///
+/// What goes out is in the journal first: the file actions the mount answered for become changes
+/// here, and a change that left before the journal held it would be made again, by another
+/// actor, by the next start. Each document is journaled in its own turn, so a first tree of many
+/// files never holds the namespace for all of them.
+fn journaled_write(
+    namespace: &mut Namespace,
+    (chunk, sent, kept): (TreeChunk, Vec<automerge::ChangeHash>, Arc<KeptDocuments>),
+) -> Option<crate::namespace::ResourceWrite> {
+    if let Err(error) = kept.journal_document_locked(namespace, chunk) {
+        tracing::warn!(%error, chunk, "the workspace's tree is not journaled; it goes out once it is");
+        return None;
+    }
+    namespace.document_write(chunk, &sent, WRITE_BUDGET)
+}
+
 async fn in_turns<I: Send + 'static, T: Send + 'static>(
     namespace: &Arc<std::sync::Mutex<Namespace>>,
     items: Vec<I>,

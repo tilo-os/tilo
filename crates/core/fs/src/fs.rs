@@ -95,15 +95,22 @@ pub const SYNC_WINDOW: Duration = Duration::from_millis(200);
 /// Keeps on disk what the namespace changed since it last did, the moment the mount changed
 /// it ([`QuickFS::with_change_journal`]), before the request that made it is answered. What a
 /// request was answered for then outlives the process, killed or not, however long the
-/// namespace's own copy on disk lags. It takes the lock itself for what it reads, and writes
-/// once it has let the lock go: a write to the disk is the writer's wait, never a reader's.
+/// namespace's own copy on disk lags. It reads what changed under the step's own hold of the
+/// namespace (or a hold it takes, when handed none), and writes once it has let the lock go: a
+/// write to the disk is the writer's wait, never a reader's.
 ///
 /// One request is kept with the one after it: a file `create` makes is the open file's until it
 /// is closed, as the bytes written to it are, and is kept with the close (or with any change,
-/// `fsync` or `fsyncdir` before it). A copy's file is then one change, made and written, rather
-/// than an empty file and an edit, each journaled; a process killed while a file is open loses
-/// the file it had not closed, and nothing it had.
-pub type ChangeJournal = Arc<dyn Fn(&Mutex<Namespace>) -> io::Result<()> + Send + Sync>;
+/// `fsync` or `fsyncdir` before it). A process killed while a file is open loses the file it had
+/// not closed, and nothing it had.
+pub type ChangeJournal = Arc<
+    dyn for<'a> Fn(
+            &'a Mutex<Namespace>,
+            Option<std::sync::MutexGuard<'a, Namespace>>,
+        ) -> io::Result<()>
+        + Send
+        + Sync,
+>;
 
 /// The namespace, locked for one step of the mount; what the step changed is handed to the
 /// mount's [`ChangeJournal`] as the lock is let go.
@@ -128,11 +135,12 @@ pub(crate) struct Journaled {
 }
 
 impl Journaled {
-    /// Keep what the namespace changed: every step's change made so far, held ones too.
-    fn keep(&self) {
+    /// Keep what the namespace changed: every step's change made so far, held ones too. `held`
+    /// is the step's hold of the namespace, when it has one: the journal reads under it.
+    fn keep(&self, held: Option<std::sync::MutexGuard<'_, Namespace>>) {
         self.held.store(false, Ordering::Release);
         let _journals = tracing::trace_span!("namespace.journal").entered();
-        if let Err(error) = (self.journal)(&self.namespace) {
+        if let Err(error) = (self.journal)(&self.namespace, held) {
             eprintln!("the namespace's change could not be kept on disk: {error}");
         }
     }
@@ -177,11 +185,10 @@ impl Drop for NamespaceGuard<'_> {
             journaled.held.store(true, Ordering::Release);
             return;
         }
-        // Let the namespace go before the journal writes: what it keeps is computed under the
-        // lock and written after it, so a read of settled content beside a fresh write waits for
-        // the change, never for the write that puts it on disk.
-        drop(namespace);
-        journaled.keep();
+        // The journal reads what the step changed under this hold and writes it once it lets
+        // the namespace go, so a read of settled content beside a fresh write waits for the
+        // change, never for the write that puts it on disk.
+        journaled.keep(Some(namespace));
     }
 }
 
@@ -381,7 +388,11 @@ fn unsaved_copy_name_for(name: &[u8], digest: &blake3::Hash) -> Vec<u8> {
 
 /// Whom the file actions of the request this thread answers are done by, until the request
 /// returns.
-struct WriterNote(Option<crate::namespace::ActingAs>);
+struct WriterNote(
+    Option<crate::namespace::ActingAs>,
+    #[allow(dead_code, reason = "held for the process it puts back when dropped")]
+    crate::namespace::WrittenBy,
+);
 
 /// Who one request writes for.
 struct Writing {
@@ -389,16 +400,23 @@ struct Writing {
     resolved: bool,
     /// The invoker its file actions name: `None` for the person at this device.
     invoker: Option<tilo_actions::ActionInvoker>,
+    /// The process writing: its file actions are a step of their own, apart from another
+    /// process's.
+    process: Option<u32>,
 }
 
 impl Writing {
     fn noted(self) -> WriterNote {
-        WriterNote(self.resolved.then(|| {
-            crate::namespace::acting_as(
-                self.invoker
-                    .map(|invoker| tilo_actions::ActionContext::default().with_invoker(invoker)),
-            )
-        }))
+        WriterNote(
+            self.resolved.then(|| {
+                crate::namespace::acting_as(
+                    self.invoker.map(|invoker| {
+                        tilo_actions::ActionContext::default().with_invoker(invoker)
+                    }),
+                )
+            }),
+            crate::namespace::written_by(self.process),
+        )
     }
 }
 
@@ -799,7 +817,7 @@ impl QuickFS {
         if let Some(journaled) = &self.journal
             && journaled.held.load(Ordering::Acquire)
         {
-            journaled.keep();
+            journaled.keep(None);
         }
     }
 
@@ -2060,6 +2078,7 @@ impl QuickFS {
             return Writing {
                 resolved: false,
                 invoker: None,
+                process: Some(pid),
             };
         };
         // A mount the workspace admits writes for the person it knows this device as; one it
@@ -2071,6 +2090,7 @@ impl QuickFS {
         Writing {
             resolved: true,
             invoker: writers.resolve(pid).invoker(person.as_deref()),
+            process: Some(pid),
         }
     }
 

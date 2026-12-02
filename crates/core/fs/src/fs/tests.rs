@@ -2389,18 +2389,22 @@ mod settled_read_tests {
         let release_rx = Mutex::new(release_rx);
         let journal: ChangeJournal = {
             let hold = Arc::clone(&hold);
-            Arc::new(move |_namespace: &Mutex<Namespace>| {
-                // The first journal after this is armed is the one held open: later calls
-                // (a file's name and its content each journal once) pass at once.
-                if hold.swap(false, Ordering::AcqRel) {
-                    let _ = entered_tx.send(());
-                    let _ = release_rx
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(tilo_test_env::hang_bound());
-                }
-                Ok(())
-            })
+            Arc::new(
+                move |_: &Mutex<Namespace>, held: Option<std::sync::MutexGuard<'_, Namespace>>| {
+                    // What a journal writes, it writes with the namespace let go.
+                    drop(held);
+                    // The first journal after this is armed is the one held open: later calls
+                    // (a file's name and its content each journal once) pass at once.
+                    if hold.swap(false, Ordering::AcqRel) {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(tilo_test_env::hang_bound());
+                    }
+                    Ok(())
+                },
+            )
         };
         let (fs, _store) = service(dir.path(), &handle, Some(journal));
         let bytes = pseudo(4096, 1);
