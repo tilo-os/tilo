@@ -546,6 +546,24 @@ fn writes_signed(
     Ok(())
 }
 
+/// Whether the changes `doc` holds past its base hold a member write [`writes_signed`] refuses:
+/// one an older build of Tilo took in, which every device now refuses in a whole copy of the
+/// workspace. They are judged as the device holding them sends them, one keeping the workspace's
+/// checkpoints; history that cannot be read is judged refused. A history no base started over
+/// starts from its founding, which a member holds from its first answer and never judges.
+pub(crate) fn holds_unsigned(doc: &mut AutoCommit) -> bool {
+    let base = doc
+        .get_changes_meta(&[])
+        .into_iter()
+        .find(|change| change.deps.is_empty())
+        .map(|change| change.hash);
+    let Ok(before) = doc.fork_at(base.as_slice()) else {
+        return true;
+    };
+    let past = doc.get_changes(base.as_slice());
+    writes_signed((&before, &*doc), &past, true).is_err()
+}
+
 /// Whether the member list row of `op`'s author, as `after` holds it, was last written by the
 /// change that keeps `op` ([`keeps`]): the row stands as the device's signed write wrote it, never
 /// as another device wrote it beside that. A base, whose changes are not at hand, is one change its

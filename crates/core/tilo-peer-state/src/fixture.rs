@@ -364,6 +364,35 @@ pub fn restored(peer: &StatePeer, now: SystemTime) -> Result<StatePeer, String> 
     )
 }
 
+/// Take into `peer`, unjudged as an older build of Tilo took it in, a member write `writer` made
+/// apart from its operation: the workspace named `name` in a change of its own, and in the change
+/// after it an operation of `writer`'s that signs nothing of it.
+pub fn written_apart(
+    peer: &mut StatePeer,
+    writer: &(SigningKey, DeviceCert),
+    name: &str,
+    at_ns: u64,
+) {
+    use crate::members::{MembershipOpCommand, SignedMembershipOp, op};
+    let mut doc = peer.admitted_workspace().unwrap().clone();
+    doc.put(ROOT, "name", name).unwrap();
+    doc.commit();
+    let parents = crate::members::heads(&crate::members::ops(&doc));
+    let signed = SignedMembershipOp::signed_writing(
+        &writer.1,
+        &writer.0,
+        (parents, at_ns),
+        MembershipOpCommand::Project {
+            changes: Vec::new(),
+        },
+        Some(op::pending_writes(&doc).unwrap()),
+    )
+    .unwrap();
+    op::put_op(&mut doc, &signed).unwrap();
+    doc.commit();
+    peer.keep_unjudged(doc);
+}
+
 /// An invitation into `peer`'s workspace that `issuer` signs at `now`: an
 /// editor's, issued by the certificate `peer` holds for `issuer`, open to
 /// anyone, valid for ten seconds, unless `grant` says otherwise.

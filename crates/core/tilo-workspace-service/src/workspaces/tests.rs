@@ -2369,6 +2369,79 @@ async fn the_owners_device_starts_the_history_over_for_a_hand_over() {
     server.shutdown().await;
 }
 
+/// A history an older build of Tilo took in, a member write apart from its operation, is refused
+/// whole by a member's device. The owner's device starts it over from a base it signs as it
+/// starts, and the member's device then takes the workspace in with the members it holds.
+#[tokio::test]
+async fn the_owners_device_starts_over_a_history_holding_unsigned_member_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspace = server.workspaces().create("Demo").await.unwrap().workspace;
+    let hosted = server.workspaces().workspace(&workspace).await.unwrap();
+    let member = hosted.lock().await.peer().clone();
+    assert!(
+        !member.holds_unsigned_member_writes(),
+        "a workspace this build founds holds none"
+    );
+    {
+        let mut hosted = hosted.lock().await;
+        let mut candidate = hosted.peer().clone();
+        let at_ns = tilo_peer_state::fixture::ns(tilo_clock::wall());
+        tilo_peer_state::fixture::written_apart(
+            &mut candidate,
+            &(key.clone(), cert.clone()),
+            "Renamed",
+            at_ns,
+        );
+        hosted
+            .keep(candidate, &key, tilo_clock::wall(), |record, _| {
+                Ok(record.collaboration.clone())
+            })
+            .unwrap();
+        assert!(hosted.peer().holds_unsigned_member_writes());
+    }
+    let catch_up = |member: &StatePeer, host: &StatePeer| {
+        let mut member = member.clone();
+        member
+            .receive_from(
+                TransportOrigin::ServerDelta(cert.device_public_key),
+                host.workspace_message(),
+                tilo_clock::wall(),
+            )
+            .map(|_| member)
+    };
+    let Err(refused) = catch_up(&member, &hosted.lock().await.peer().clone()) else {
+        unreachable!("a member's device refuses the history whole");
+    };
+    assert_eq!(refused.reason(), neighbour_wire::RefusalReason::Unsigned);
+    drop(hosted);
+    server.shutdown().await;
+
+    let server = test_host(dir.path(), &key, &cert).await;
+    let hosted = server.workspaces().workspace(&workspace).await.unwrap();
+    let host = hosted.lock().await.peer().clone();
+    assert!(
+        !host.holds_unsigned_member_writes(),
+        "the history started over"
+    );
+    let caught_up = catch_up(&member, &host).expect("the member's device takes the base in");
+    let governance = |peer: &StatePeer| {
+        tilo_peer_state::workspace::governance_of(peer.admitted_workspace()).identities
+    };
+    assert_eq!(
+        governance(&caught_up),
+        governance(&host),
+        "the same members"
+    );
+    assert_eq!(
+        caught_up.governance().workspace_name().as_deref(),
+        Some("Renamed")
+    );
+    drop(hosted);
+    server.shutdown().await;
+}
+
 /// A host that renamed its own certificate — the same device key, the same
 /// capabilities, a new label — serves the workspaces that certificate
 /// already hosts: a name is not what hosts a workspace, and

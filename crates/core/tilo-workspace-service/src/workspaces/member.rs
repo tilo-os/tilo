@@ -3000,7 +3000,7 @@ impl Workspaces {
         let opened = open_side_by_side(paths, device.as_ref(), dir).await?;
         let mut workspaces = std::collections::BTreeMap::new();
         for opened in opened {
-            let workspace = match opened {
+            let mut workspace = match opened {
                 Ok(workspace) => workspace,
                 Err(UnopenedRecord { file, reason }) => {
                     // The record is named after the workspace it holds: its id is the file's.
@@ -3012,6 +3012,7 @@ impl Workspaces {
                     continue;
                 }
             };
+            self.start_over_unsigned(&mut workspace);
             let name = workspace.workspace().to_owned();
             let reading = workspace.reading();
             let state = if let Some(member) = workspace.member.clone() {
@@ -3027,6 +3028,26 @@ impl Workspaces {
             workspaces.insert(name, state);
         }
         Ok(workspaces)
+    }
+
+    /// Start `workspace`'s history over from a base this device signs when it serves the
+    /// workspace, its person administers the workspace's history, and the history past its base
+    /// holds a member write no operation signed: an older build of Tilo took it in, and every
+    /// device the workspace is sent whole to would refuse it. The base holds the workspace as it
+    /// stands, so they take in its members as this device holds them.
+    fn start_over_unsigned(&self, workspace: &mut HostedWorkspace) {
+        let host = &self.inner.host;
+        if workspace.member.is_some()
+            || !workspace
+                .peer()
+                .administers_history(&host.cert.user_public_key)
+            || !workspace.peer().holds_unsigned_member_writes()
+        {
+            return;
+        }
+        if let Err(error) = workspace.start_history_over(&host.key, tilo_clock::wall()) {
+            tracing::warn!(%error, workspace = %workspace.workspace(), "the workspace's history holds member writes no operation signed, and it did not start over");
+        }
     }
 
     /// Keep `hosted`, a member copy this service opened, bound and ready to

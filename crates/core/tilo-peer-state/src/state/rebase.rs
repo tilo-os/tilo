@@ -117,6 +117,26 @@ impl StatePeer {
     }
 }
 
+impl StatePeer {
+    /// Whether the history past the workspace's base holds a member write no operation of its
+    /// writer's signed: every device refuses a whole copy carrying it. A base its owner's or an
+    /// administrator's device signs ([`Self::compact_workspace`]) holds the workspace as it
+    /// stands, and is taken in.
+    #[must_use]
+    pub fn holds_unsigned_member_writes(&self) -> bool {
+        self.core.workspace_doc.as_deref().is_some_and(|doc| {
+            workspace::membership::holds_unsigned(&mut automerge::AutoCommit::clone(doc))
+        })
+    }
+
+    /// Keep `doc` as the workspace, unjudged, as an older build took a history in
+    /// ([`crate::fixture::written_apart`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn keep_unjudged(&mut self, doc: automerge::AutoCommit) {
+        self.core.workspace_doc = Some(doc.into());
+    }
+}
+
 /// Changes past a base after which the workspace's history starts over from a new one, however
 /// light they are ([`StatePeer::compaction_due`]).
 const MAX_CHANGES_PAST_BASE: usize = 256;
