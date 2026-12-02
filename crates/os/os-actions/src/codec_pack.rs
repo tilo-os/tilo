@@ -276,7 +276,7 @@ mod tests {
             );
             assert_eq!(
                 bytes.summary(),
-                "Downloading 12 MB of 40 MB (step 3 of 5)\u{2026}"
+                "Downloading 12.5 MB of 40 MB (step 3 of 5)\u{2026}"
             );
         }
 
