@@ -163,8 +163,10 @@ fn row_where(session: &mut Session, name: &str) -> (f64, f64) {
             .then(|| node.bounds())
             .flatten()
         })
-        .map(|rect| (rect.x0.midpoint(rect.x1), rect.y0.midpoint(rect.y1)))
-        .unwrap_or_else(|| panic!("the window draws no row {name:?}"))
+        .map_or_else(
+            || panic!("the window draws no row {name:?}"),
+            |rect| (rect.x0.midpoint(rect.x1), rect.y0.midpoint(rect.y1)),
+        )
 }
 
 /// A person's single click on a library row opens its buffer, as a click on a file in Files
