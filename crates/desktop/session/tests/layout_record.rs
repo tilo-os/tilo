@@ -276,10 +276,30 @@ fn bar_of(session: &mut Session, name: &str) -> (f64, f64, f64, f64) {
     })
 }
 
-/// Where a hand takes the bar: its middle across, near its top edge, above the tabs it shows and
-/// on no window control.
-fn bar_grip((x, y, w, _h): (f64, f64, f64, f64)) -> (f64, f64) {
-    (x + w / 2.0, y + 14.0)
+/// Where a hand takes the bar: the point on its middle line nearest its middle that no control on
+/// it stands over. The bar's buttons and its tabs take a press of their own, and where they stand
+/// on a narrow window is the bar's own layout, never a fixed share of its width.
+fn bar_grip(session: &Session, bar: (f64, f64, f64, f64)) -> (f64, f64) {
+    let (x, y, w, h) = bar;
+    let on_bar: Vec<_> = session
+        .accessible_labels()
+        .iter()
+        .flat_map(|label| session.shell_controls(label))
+        .filter(|rect| rect.2 < w && rect.1 < y + h && rect.1 + rect.3 > y)
+        .collect();
+    let free = |at: f64| {
+        !on_bar
+            .iter()
+            .any(|rect| at >= rect.0 - 4.0 && at <= rect.0 + rect.2 + 4.0)
+    };
+    let middle = x + w / 2.0;
+    (0_u16..1024)
+        .map(|step| f64::from(step) * 4.0)
+        .take_while(|by| *by < w / 2.0)
+        .flat_map(|by| [middle - by, middle + by])
+        .find(|at| free(*at))
+        .map(|at| (at, y + h / 2.0))
+        .expect("the bar has room no control stands over")
 }
 
 /// The places standing in the strip `strip`, in the record's order.
@@ -313,8 +333,10 @@ fn a_tab_dragged_onto_another_window_lands_and_one_undo_puts_it_back() {
     let second_name = window_name(&session, second);
     // The first window's bar is pressed and dragged onto the second window's bar, where the second
     // window's drop target takes the place it carries.
-    let from = bar_grip(bar_of(&mut session, &first_name));
-    let to = bar_grip(bar_of(&mut session, &second_name));
+    let first_bar = bar_of(&mut session, &first_name);
+    let second_bar = bar_of(&mut session, &second_name);
+    let from = bar_grip(&session, first_bar);
+    let to = bar_grip(&session, second_bar);
     crate::common::drag(&mut session, from, to);
     crate::common::wait_for(&mut session, "the tab landed", |session| {
         (strip_of(session, first) == Some(second_strip)).then_some(())
