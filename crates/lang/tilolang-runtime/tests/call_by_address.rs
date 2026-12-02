@@ -8,6 +8,7 @@ mod cases {
     use crate::support::*;
     use serde_json::{Value as Json, json};
     use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
+    use tilolang_runtime::run::RunOutcome;
     use tilolang_runtime::{InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.probe "Probe"
@@ -27,6 +28,8 @@ action try_find(arguments: json.Value) -> Text {
     #[derive(Clone, Default)]
     struct Answers {
         refusal: Rc<RefCell<Option<String>>>,
+        /// The calls go out later: each waits under this id.
+        later: Rc<RefCell<Option<String>>>,
     }
 
     impl Invoker for Answers {
@@ -34,14 +37,17 @@ action try_find(arguments: json.Value) -> Text {
             panic!("a call by address is the dispatch's call: {invocation:?}");
         }
 
-        fn call(&self, address: &str, arguments: &Json) -> Result<Json, String> {
+        fn call(&self, address: &str, arguments: &Json) -> Invoked {
             let wanted = ("so.tilo.notes/notes/n1#find", &json!({"query": "x"}));
             if (address, arguments) != wanted {
-                return Err(format!("unexpected call {address} {arguments}"));
+                return Invoked::Refused(format!("unexpected call {address} {arguments}"));
+            }
+            if let Some(call) = self.later.borrow().clone() {
+                return Invoked::Pending(call);
             }
             match self.refusal.borrow().clone() {
-                Some(why) => Err(why),
-                None => Ok(json!({"matches": 5})),
+                Some(why) => Invoked::Refused(why),
+                None => Invoked::Done(Value::Json(Box::new(json!({"matches": 5})))),
             }
         }
     }
@@ -70,6 +76,46 @@ action try_find(arguments: json.Value) -> Text {
         assert!(
             err.to_string().contains("You may not read this note"),
             "{err}"
+        );
+    }
+
+    /// A call that cannot go out yet waits: the run stops at it, and goes on once its answer is
+    /// given, reading it as the call's value. A refusal given later reaches the code in the
+    /// dispatch's words, as one given at once does, and never ends the run itself.
+    #[test]
+    fn a_call_that_goes_out_later_goes_on_with_its_answer() {
+        let dispatch = Answers::default();
+        *dispatch.later.borrow_mut() = Some("call-1".to_owned());
+        let app = App::compile(SOURCE, &[]);
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        rt.set_foreign_invoker(dispatch);
+        app.load(&rt);
+        let waits = |name: &str| {
+            let action = app.action(name);
+            let arguments = Value::Json(Box::new(json!({"query": "x"})));
+            match rt.invoke_action(&me(), (action.as_str(), vec![arguments])) {
+                Ok(InvokeOutcome::Waits { run, call }) => {
+                    assert_eq!(call, "call-1", "the run waits on the call it made");
+                    run
+                }
+                other => panic!("{name} waits for its call: {other:?}"),
+            }
+        };
+        let found = json!({"matches": 5});
+        let run = waits("find");
+        assert_eq!(
+            rt.answer_call(&run, Invoked::Done(Value::Json(Box::new(found.clone()))))
+                .expect("the run goes on"),
+            RunOutcome::Done(Value::Json(Box::new(found))),
+        );
+        let run = waits("try_find");
+        assert_eq!(
+            rt.answer_call(
+                &run,
+                Invoked::Refused("You may not read this note".to_owned())
+            )
+            .expect("a refusal is the code's to read"),
+            RunOutcome::Done(Value::Text("You may not read this note".to_owned())),
         );
     }
 }

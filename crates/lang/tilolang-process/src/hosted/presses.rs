@@ -6,7 +6,9 @@
 //!
 //! The dispatch hands the press back to this instance, which already ran it: the instance answers
 //! it with how it came out rather than running it again. A call the press made waits until then,
-//! so the dispatch knows the press it continues; the press itself never waits on the dispatch.
+//! so the dispatch knows the press it continues, whichever way it goes out (the window's own
+//! connection, or the daemon's line for a call by address); the press itself never waits on the
+//! dispatch.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -48,10 +50,27 @@ struct Press {
     /// How it ended, while the dispatch has not handed it back.
     ended: Option<InvocationUpdate>,
     /// The calls it made before the dispatch handed it back, in order.
-    held: Vec<InvokeRequest>,
+    held: Vec<Held>,
     /// The serial of the input it began with, which the dispatch is told it is the press of:
     /// the one it began under, whatever this thread handles by the time it is told.
     serial: Option<u32>,
+}
+
+/// A call a press made, which goes out once the dispatch has the press.
+pub(super) enum Held {
+    /// One of the window's own connection.
+    Window(InvokeRequest),
+    /// One by address, on the daemon's line: the run that made it waits for its answer.
+    Line(InvokeRequest),
+}
+
+impl Held {
+    /// The call, whichever way it goes out.
+    pub(super) const fn request(&self) -> &InvokeRequest {
+        match self {
+            Self::Window(request) | Self::Line(request) => request,
+        }
+    }
 }
 
 /// What the dispatch handing a press back comes to.
@@ -59,7 +78,7 @@ pub(super) struct HandedBack {
     /// How the press ended, when it already did: its answer.
     pub ended: Option<InvocationUpdate>,
     /// The calls it made meanwhile, to send now.
-    pub held: Vec<InvokeRequest>,
+    pub held: Vec<Held>,
 }
 
 impl Presses {
@@ -94,19 +113,15 @@ impl Presses {
         self.open.get(&press).and_then(|open| open.serial)
     }
 
-    /// The child call `request`, made while `served` runs: given back to send now, unless
-    /// `served` is a press the dispatch has not handed back, which keeps it until it does.
-    pub(super) fn hold(
-        &mut self,
-        served: InvocationId,
-        request: InvokeRequest,
-    ) -> Option<InvokeRequest> {
+    /// The child call `call`, made while `served` runs: given back to send now, unless `served`
+    /// is a press the dispatch has not handed back, which keeps it until it does.
+    pub(super) fn hold(&mut self, served: InvocationId, call: Held) -> Option<Held> {
         match self.open.get_mut(&served) {
             Some(press) if press.delivered.is_none() => {
-                press.held.push(request);
+                press.held.push(call);
                 None
             }
-            _ => Some(request),
+            _ => Some(call),
         }
     }
 
@@ -144,7 +159,7 @@ impl Presses {
 
     /// The dispatch refused `press`: the calls it made, which nothing continues. `None` when it
     /// is no press waiting for the dispatch.
-    pub(super) fn refused(&mut self, press: InvocationId) -> Option<Vec<InvokeRequest>> {
+    pub(super) fn refused(&mut self, press: InvocationId) -> Option<Vec<Held>> {
         if self
             .open
             .get(&press)

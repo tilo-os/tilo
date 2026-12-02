@@ -2753,7 +2753,18 @@ impl Invoker for TreeAnswers {
         Invoked::Done(Value::Unit)
     }
 
-    fn call(
+    fn call(&self, address: &str, arguments: &serde_json::Value) -> Invoked {
+        match self.tree_call(address, arguments) {
+            Ok(answer) => Invoked::Done(Value::Json(Box::new(answer))),
+            Err(refusal) => Invoked::Refused(refusal),
+        }
+    }
+}
+
+impl TreeAnswers {
+    /// What the workspace's tree answers the call `address` with `arguments`: its answer, or
+    /// the words it refused with.
+    fn tree_call(
         &self,
         address: &str,
         arguments: &serde_json::Value,

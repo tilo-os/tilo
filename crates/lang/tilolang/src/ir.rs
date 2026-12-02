@@ -151,6 +151,9 @@ pub struct Facts {
     /// action the compiler knows: what that call changes is the named action's, decided when the
     /// call is admitted ([`crate::meta::ActionMeta::calls_by_address`]).
     pub calls_by_address: bool,
+    /// The body calls an action by address (`call`, `try_call`): that call is a call of another
+    /// action, so a run of it journals what it reads and may wait for the answer.
+    pub calls_at: bool,
     pub invokes: BTreeSet<ActionRef>,
     pub action_values: BTreeSet<ActionRef>,
     pub views: BTreeSet<usize>,

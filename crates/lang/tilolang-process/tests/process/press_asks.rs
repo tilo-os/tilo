@@ -560,3 +560,230 @@ tilo_test_env::scenario! {
         tilo_ui_base::press::forget();
     }
 }
+
+const LOOKER: &str = "so.tilo.lang.looker";
+
+/// A log whose one button looks a word up in another app by address (`try_call`) and keeps what
+/// it was answered, or why it was not.
+const LOOKER_SOURCE: &str = r#"app so.tilo.lang.looker "Looker"
+
+type Log {
+    found: Text
+}
+
+type Ask {
+    q: Text
+}
+
+root Log
+
+default view log for Log
+
+/// Looks the word up in the notes.
+action look(l: Log) (icon: .search, label: "Look") {
+    match json.parse(json.encode(Ask(q: "plum"))) {
+        .err(why) => {
+            l.found = why
+        }
+        .ok(arguments) => match try_call("so.tilo.notes/notes/n1", "find", arguments) {
+            .ok(answer) => {
+                l.found = json.encode(answer)
+            }
+            .err(why) => {
+                l.found = why
+            }
+        },
+    }
+}
+
+view log(l: Log) {
+    std.page(l) {
+        section("Log") {
+            ui.Text(l.found)
+        }
+        button(look(l)) as look
+    }
+}
+"#;
+
+fn looker() -> Bundle {
+    let compiled = compile(LOOKER_SOURCE, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|diagnostics| panic!("the looker package compiles: {diagnostics:?}"));
+    Bundle::new(&compiled, [])
+}
+
+/// What the log keeps of its lookup, as the instance keeps it.
+fn found(host: &TilolangProcess) -> String {
+    let hosted = host.instances().next().expect("the app runs");
+    let instance = hosted.instance();
+    let host = instance.host().unwrap();
+    let root = host.root_of(LOOKER).unwrap();
+    match host.runtime().read(&root, "found").unwrap() {
+        Value::Text(found) => found,
+        other => panic!("the log keeps {other:?}"),
+    }
+}
+
+/// The device's daemon on this process's line: it answers every call with what it is set to,
+/// and keeps each call as it reached it.
+#[derive(Clone, Default)]
+struct Daemon {
+    reached: Arc<std::sync::Mutex<Vec<tilo_actions::remote::InvokeRequest>>>,
+}
+
+impl tilo_actions::remote::ActionProvider for Daemon {
+    fn query(
+        &self,
+        _caller: &tilo_actions::remote::Caller,
+        _query: tilo_actions::remote::CatalogueQuery,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::CataloguePage, tilo_actions::remote::ActionCallError>,
+    > {
+        tilo_actions::remote::Pending::ready(Err(
+            tilo_actions::remote::ActionCallError::UnknownAction,
+        ))
+    }
+
+    fn invoke(
+        &self,
+        _caller: &tilo_actions::remote::Caller,
+        request: tilo_actions::remote::InvokeRequest,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
+    > {
+        let invocation = request.invocation;
+        self.reached.lock().unwrap().push(request);
+        tilo_actions::remote::Pending::ready(Ok(tilo_actions::remote::InvocationReceipt {
+            invocation,
+            status: tilo_actions::remote::ReceiptStatus::Completed {
+                output: tilo_actions::ActionOutput {
+                    value: Some(serde_json::json!({ "hits": 3 })),
+                    resources: Vec::new(),
+                },
+            },
+        }))
+    }
+
+    fn observe(
+        &self,
+        _caller: &tilo_actions::remote::Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        None
+    }
+
+    fn cancel(
+        &self,
+        _caller: &tilo_actions::remote::Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<Result<(), tilo_actions::remote::ActionCallError>> {
+        tilo_actions::remote::Pending::ready(Err(
+            tilo_actions::remote::ActionCallError::UnknownInvocation,
+        ))
+    }
+}
+
+/// Hand this process its daemon's line, as the daemon that starts an app's process does: the
+/// calls it reaches the daemon with.
+fn daemon_line() -> Daemon {
+    use std::io::BufReader;
+    use std::os::unix::net::UnixStream;
+    let daemon = Daemon::default();
+    let (process, end) = UnixStream::pair().unwrap();
+    let input = BufReader::new(end.try_clone().unwrap());
+    let serving = daemon.clone();
+    std::thread::spawn(move || {
+        tilo_action_line_serve::serve_lines_with(
+            move |_| {
+                Ok((
+                    serving.clone(),
+                    tilo_actions::remote::Caller::local_system(),
+                ))
+            },
+            &tilo_actions::remote::HostedContentPuts::default(),
+            None,
+            input,
+            end,
+            None,
+            None,
+        );
+    });
+    tilolang_process::daemon_line::keep(std::os::fd::OwnedFd::from(process));
+    daemon
+}
+
+tilo_test_env::scenario! {
+    fn a_presss_call_by_address_continues_the_press_once_the_dispatch_has_it;
+
+    phase the_call_waits_for_the_hand_back_then_goes_and_the_press_ends_with_its_answer;
+    {
+        let daemon = daemon_line();
+        let (mut host, mut window, sent, inbox, _route) = running_app("ada", LOOKER, looker());
+        let press = press_only_button(&mut host, &mut window, &sent);
+        // The dispatch has not registered the press yet: a call continuing it would name an
+        // invocation it does not know, so it waits, and the press with it.
+        assert!(
+            daemon.reached.lock().unwrap().is_empty(),
+            "no call reached the daemon before the dispatch had the press"
+        );
+        assert_eq!(found(&host), "", "the press waits on its call");
+
+        let announcement = invokes(&sent)
+            .into_iter()
+            .find(|invoke| invoke.invocation == press)
+            .expect("the press was announced");
+        deliver(&inbox, 6, press, &announcement.target.address, "ada");
+        settle(&mut host, &mut window);
+        let reached = daemon.reached.lock().unwrap().clone();
+        assert_eq!(reached.len(), 1, "the call went once the press was handed back");
+        assert_eq!(
+            reached[0].on_behalf_of,
+            Some(press),
+            "the call continues the press, decided as its caller's"
+        );
+        assert_eq!(found(&host), r#"{"hits":3}"#, "the press went on with the answer");
+        assert!(
+            matches!(
+                answer_of(&sent, 6),
+                Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+            ),
+            "the press ends with how it came out: {:?}",
+            answer_of(&sent, 6)
+        );
+        tilo_ui_base::press::forget();
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_refused_press_never_makes_its_call_by_address;
+
+    phase the_refusal_answers_the_waiting_call_and_nothing_reaches_the_daemon;
+    {
+        let daemon = daemon_line();
+        let (mut host, mut window, sent, inbox, _route) = running_app("ada", LOOKER, looker());
+        let press = press_only_button(&mut host, &mut window, &sent);
+        inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+            message: tilo_actions::remote::RemoteActionMessage::Receipt(
+                tilo_actions::remote::InvocationReceipt {
+                    invocation: press,
+                    status: tilo_actions::remote::ReceiptStatus::Rejected {
+                        error: tilo_actions::remote::ActionCallError::Refused {
+                            reason: "Looker may not look here".to_owned(),
+                        },
+                    },
+                },
+            ),
+        });
+        settle(&mut host, &mut window);
+        assert!(
+            daemon.reached.lock().unwrap().is_empty(),
+            "a refused press's call continues nothing, so it never goes"
+        );
+        assert_eq!(
+            found(&host),
+            "refused: Looker may not look here",
+            "the run reads the dispatch's refusal, as a refused call of its own reads"
+        );
+        tilo_ui_base::press::forget();
+    }
+}

@@ -2149,7 +2149,7 @@ impl Core {
                     journal = next;
                     self.freeze_listings(run, &mut journal);
                     match journal.pending.clone() {
-                        Some(Pending::Call { call, .. }) => {
+                        Some(Pending::Call { call, .. } | Pending::Read { call_at: call }) => {
                             self.store.borrow_mut().save_journal(run, &journal)?;
                             let run = run.clone();
                             return Ok(RunEnd::Waits(RunOutcome::Waits { run, call }));
@@ -2802,8 +2802,22 @@ impl Core {
     ) -> Result<RunOutcome, RuntimeError> {
         use crate::delegate::Invoked;
         let mut journal = self.waiting_journal(run)?;
-        let Some(Pending::Call { action, .. }) = journal.pending.take() else {
-            return Err(RuntimeError::NotPending(run.clone()));
+        let action = match journal.pending.take() {
+            Some(Pending::Call { action, .. }) => action,
+            // A call by address reads its answer as the value it gave, or the reason it was
+            // refused, as it does when the call is answered at once: a refusal is the program's
+            // to read, never the run's end.
+            Some(Pending::Read { .. }) => {
+                let value = match answer {
+                    Invoked::Done(value) => value,
+                    Invoked::Failed(reason) | Invoked::Refused(reason) => Value::Error(reason),
+                    Invoked::Pending(_) => return Err(RuntimeError::NotPending(run.clone())),
+                };
+                journal.entries.push(JournalEntry::Read { value });
+                self.store.borrow_mut().save_journal(run, &journal)?;
+                return self.drive_chain(run, journal);
+            }
+            _ => return Err(RuntimeError::NotPending(run.clone())),
         };
         let entry = match answer {
             Invoked::Done(result) => JournalEntry::Invoked { action, result },
@@ -3354,14 +3368,30 @@ impl Core {
         let arguments =
             crate::value::to_argument(&self.val_whole(arguments_h)?).map_err(HostFail::Trap)?;
         let address = format!("{resource}#{action}");
-        let answer = self.journaled_read(|| match self.invoker.borrow().as_ref() {
-            Some(invoker) => match invoker.call(&address, &arguments) {
-                Ok(value) => Ok(Value::Json(Box::new(value))),
-                Err(reason) => Ok(Value::Error(reason)),
-            },
-            None => Ok(Value::Error(
-                "This host calls no action by address".to_owned(),
-            )),
+        let answer = self.journaled_read(|| {
+            let called = match self.invoker.borrow().as_ref() {
+                Some(invoker) => invoker.call(&address, &arguments),
+                None => crate::delegate::Invoked::Refused(
+                    "This host calls no action by address".to_owned(),
+                ),
+            };
+            match called {
+                crate::delegate::Invoked::Done(value) => Ok(value),
+                crate::delegate::Invoked::Failed(reason)
+                | crate::delegate::Invoked::Refused(reason) => Ok(Value::Error(reason)),
+                // The call goes out later: the run waits for its answer, and reads it from the
+                // journal when it runs again.
+                crate::delegate::Invoked::Pending(call_at) => {
+                    let mut frames = self.frames.borrow_mut();
+                    match frames.run_mut().filter(|run| run.journaled) {
+                        Some(run) => {
+                            run.journal.pending = Some(Pending::Read { call_at });
+                            Err(HostFail::Suspend)
+                        }
+                        None => trap("a call by address waits only in a run that journals it"),
+                    }
+                }
+            }
         })?;
         if imp == Imp::TryCall {
             return match answer {

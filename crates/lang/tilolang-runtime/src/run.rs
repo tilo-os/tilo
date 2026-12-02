@@ -145,6 +145,9 @@ pub enum Pending {
     /// The end of the job `job` the device runs (`engine.wait`): the run goes on once it ended,
     /// with the job's last record.
     Job { job: String },
+    /// The answer to the call by address (`call`, `try_call`) that went out as `call_at`: the
+    /// run reads it as the value the call gave, or the reason it was refused.
+    Read { call_at: String },
     /// The action the run invoked next: it runs from the journal, and the run goes on from its
     /// result.
     Step(Step),

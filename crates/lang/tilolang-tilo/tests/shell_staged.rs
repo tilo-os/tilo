@@ -166,8 +166,10 @@ impl tilolang_runtime::delegate::Invoker for StagedFind {
         tilolang_runtime::delegate::Invoked::Done(tilolang_runtime::Value::none())
     }
 
-    fn call(&self, _: &str, _: &serde_json::Value) -> Result<serde_json::Value, String> {
-        Ok(serde_json::json!({}))
+    fn call(&self, _: &str, _: &serde_json::Value) -> tilolang_runtime::delegate::Invoked {
+        tilolang_runtime::delegate::Invoked::Done(tilolang_runtime::Value::Json(Box::new(
+            serde_json::json!({}),
+        )))
     }
 
     fn state_shown(&self, address: &str, _: &str) -> Result<Option<serde_json::Value>, String> {

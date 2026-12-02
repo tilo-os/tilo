@@ -150,10 +150,13 @@ pub trait Invoker {
 
     /// Calls the action `address` names (`so.tilo.notes/notes/n1#find`) with `arguments` on
     /// the device's dispatch, which walks the address as an agent's call does: what it
-    /// answered, or why it refused. A host with no such line refuses.
-    fn call(&self, address: &str, arguments: &Json) -> Result<Json, String> {
+    /// answered (`Done` with the answer as JSON), or why it refused (`Failed`, `Refused`). A
+    /// call that cannot go out yet is `Pending` under the id it goes out with: the run waits,
+    /// and goes on once [`crate::Core::answer_call`] is given its answer. A host with no such
+    /// line refuses.
+    fn call(&self, address: &str, arguments: &Json) -> Invoked {
         let _ = (address, arguments);
-        Err("This host calls no action by address".to_owned())
+        Invoked::Refused("This host calls no action by address".to_owned())
     }
 
     /// What the window showing `address` keeps of its declared `state`, as the person's own

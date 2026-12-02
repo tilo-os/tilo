@@ -56,11 +56,11 @@ impl Invoker for AppLine {
         Invoked::Done(Value::none())
     }
 
-    fn call(&self, address: &str, arguments: &Json) -> Result<Json, String> {
+    fn call(&self, address: &str, arguments: &Json) -> Invoked {
         self.calls
             .borrow_mut()
             .push((address.to_owned(), arguments.clone()));
-        Ok(json!({}))
+        Invoked::Done(Value::Json(Box::new(json!({}))))
     }
 
     fn state_shown(&self, _: &str, _: &str) -> Result<Option<Json>, String> {

@@ -322,7 +322,7 @@ pub fn analyze(m: &Module, app: &str) -> Effects {
     let invokes = m
         .funcs
         .iter()
-        .map(|f| f.kind == FuncKind::Action && !f.facts.invokes.is_empty())
+        .map(|f| f.kind == FuncKind::Action && (!f.facts.invokes.is_empty() || f.facts.calls_at))
         .collect();
     Effects {
         class,

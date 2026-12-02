@@ -120,26 +120,13 @@ pub fn call(target: RemoteActionTarget, argument: Map<String, Value>) -> Result<
     ask(InvokeRequest::plain(target, argument))
 }
 
-/// Call the action at the settled address `address` (`so.tilo.notes/notes/n1#find`) with
-/// `argument`: the daemon walks the address as an agent's call and the command line do, and
-/// calls the target that walk finds. A call made while this process serves the invocation
-/// `serving` continues it, decided as whoever asked for it; with none it is this process's app's
-/// own.
+/// Ask `request` on the daemon's line, as this process's app, and read its receipt: a call by
+/// address (`InvokeRequest::at_path`) the daemon walks as an agent's call and the command line
+/// do, continuing the invocation it names `on_behalf_of`.
 ///
 /// # Errors
 /// As [`call`], and an address the walk does not resolve.
-pub fn call_at(
-    address: &str,
-    argument: Map<String, Value>,
-    serving: Option<tilo_actions::InvocationId>,
-) -> Result<Value, String> {
-    let mut request = InvokeRequest::at_path(address, argument);
-    request.on_behalf_of = serving;
-    ask(request)
-}
-
-/// Ask `request` on the daemon's line, as this process's app, and read its receipt.
-fn ask(request: InvokeRequest) -> Result<Value, String> {
+pub fn ask(request: InvokeRequest) -> Result<Value, String> {
     let line = line().get().ok_or_else(|| NO_LINE.to_owned())?;
     // The daemon knows the caller by the line: the call names nobody.
     let caller = Caller::local_person("");

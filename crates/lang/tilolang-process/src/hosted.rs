@@ -3510,6 +3510,7 @@ impl Hosted {
                         local: self.connection.is_local(),
                     },
                 ),
+                presses: Rc::clone(&self.presses),
                 platform: Rc::clone(&self.platform),
                 shown_asked: Rc::clone(&self.shown_asked),
                 shown_read: {
@@ -5003,7 +5004,7 @@ impl Hosted {
     /// What the dispatch says of a press it has not handed back: refused, the calls it made
     /// continue nothing, and each is answered so. Whether that was this answer's whole work.
     fn refused_press(&mut self, receipt: &tilo_actions::remote::InvocationReceipt) -> bool {
-        use tilo_actions::remote::{ActionCallError, ReceiptStatus, RemoteActionMessage};
+        use tilo_actions::remote::RemoteActionMessage;
         let Some((refusal, held)) = press_refusal(&receipt.status).and_then(|refusal| {
             let held = self.presses.borrow_mut().refused(receipt.invocation)?;
             Some((refusal, held))
@@ -5011,14 +5012,11 @@ impl Hosted {
             return false;
         };
         tracing::warn!(app = self.spec.app, refusal, "the dispatch refused a press");
+        // Each call is answered as the press was, in the dispatch's own words.
         for call in held {
             let refused = RemoteActionMessage::Receipt(tilo_actions::remote::InvocationReceipt {
-                invocation: call.invocation,
-                status: ReceiptStatus::Rejected {
-                    error: ActionCallError::Refused {
-                        reason: refusal.clone(),
-                    },
-                },
+                invocation: call.request().invocation,
+                status: receipt.status.clone(),
             });
             self.answered(&refused);
         }
@@ -5405,8 +5403,9 @@ impl Hosted {
 
     /// The dispatch handed back the invocation `invocation` under `id`: when it is a press of
     /// the person's, which ran here already, it is answered with how it came out, or once it
-    /// ends, and the calls it made meanwhile go now. Whether it was one.
-    fn handed_back(&self, id: u64, invocation: tilo_actions::InvocationId) -> bool {
+    /// ends, and the calls it made meanwhile go now: one by address is answered on the daemon's
+    /// line, and the run that waits on it goes on. Whether it was one.
+    fn handed_back(&mut self, id: u64, invocation: tilo_actions::InvocationId) -> bool {
         let Some(handed) = self.presses.borrow_mut().handed_back(invocation, id) else {
             return false;
         };
@@ -5416,7 +5415,14 @@ impl Hosted {
             held = handed.held.len(),
             "the dispatch handed the person's press back"
         );
-        for request in handed.held {
+        for held in handed.held {
+            let request = match held {
+                presses::Held::Window(request) => request,
+                presses::Held::Line(request) => {
+                    self.answer_line_call(request);
+                    continue;
+                }
+            };
             let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
             if let Err(error) = self
                 .connection
@@ -5433,6 +5439,33 @@ impl Hosted {
             self.answer_invocation(id, update);
         }
         true
+    }
+
+    /// Ask the call by address `request`, which a press made before the dispatch had it, on the
+    /// daemon's line now, and go on with the run that waits on its answer.
+    fn answer_line_call(&mut self, request: tilo_actions::remote::InvokeRequest) {
+        use tilolang_tilo::runtime::Value;
+        let call = request.invocation.0.to_string();
+        // Only a run that waits on the answer makes such a call: one whose run already ended
+        // (it stopped on the way) has nobody to answer, and is not made.
+        let Some(Child {
+            run: Some(run),
+            served,
+            person,
+            action,
+            signed,
+            caller,
+            ..
+        }) = self.children.borrow_mut().remove(&call)
+        else {
+            tracing::warn!(app = self.spec.app, %call, "a press's call by address has no run waiting on it, so it is not made");
+            return;
+        };
+        let answer = match crate::daemon_line::ask(request) {
+            Ok(answer) => Invoked::Done(Value::Json(Box::new(answer))),
+            Err(refusal) => Invoked::Refused(refusal),
+        };
+        self.resume(&run, served, (person, action, signed, caller), answer);
     }
 
     /// Hand the broker the outcome of the invocation `id`. An answer the connection does not
@@ -6620,6 +6653,9 @@ const FOLLOW_MS: u32 = 10_000;
 struct Apis {
     /// The calls the dispatch answers, sent on the instance's connection.
     calls: Dispatched<WindowLink>,
+    /// The person's presses the dispatch has not handed back: a call by address one makes waits
+    /// for that, as a call on the window's connection does.
+    presses: Rc<RefCell<Presses>>,
     /// The platform packages this window reads: their resources are no records here, and what a
     /// view changes of one runs where the session serves it, before the calling action goes on.
     platform: Rc<RefCell<Roots>>,
@@ -6681,7 +6717,13 @@ impl CallLink for WindowLink {
         let provider = request.target.provider.clone();
         let request = match &served {
             Some(served) => {
-                let keeping = self.presses.borrow_mut().hold(served.invocation, request);
+                let keeping = self
+                    .presses
+                    .borrow_mut()
+                    .hold(served.invocation, presses::Held::Window(request))
+                    .map(|held| match held {
+                        presses::Held::Window(request) | presses::Held::Line(request) => request,
+                    });
                 if keeping.is_none() {
                     tracing::debug!(
                         press = %served.invocation.0,
@@ -6788,13 +6830,37 @@ impl Invoker for Apis {
 
     /// One action at the settled address, called on the daemon's line. It continues the
     /// invocation this thread serves, decided as its caller's, as a child call does; with none
-    /// being served it is this app's own.
-    fn call(&self, address: &str, arguments: &Json) -> Result<Json, String> {
+    /// being served it is this app's own. A press the dispatch has not handed back keeps the
+    /// call until it does, so the dispatch knows the press it continues: the run waits for it
+    /// ([`Hosted::handed_back`]).
+    fn call(&self, address: &str, arguments: &Json) -> Invoked {
+        use tilolang_tilo::runtime::Value;
         let Some(arguments) = arguments.as_object().cloned() else {
-            return Err("`call` takes its arguments as one object, by name".to_owned());
+            return Invoked::Refused(
+                "`call` takes its arguments as one object, by name".to_owned(),
+            );
         };
-        let serving = SERVING.with(|served| served.borrow().as_ref().map(|s| s.invocation));
-        crate::daemon_line::call_at(address, arguments, serving)
+        let mut request = tilo_actions::remote::InvokeRequest::at_path(address, arguments);
+        request.on_behalf_of =
+            SERVING.with(|served| served.borrow().as_ref().map(|s| s.invocation));
+        let request = match request.on_behalf_of {
+            Some(served) => {
+                let call = request.invocation.0.to_string();
+                match self
+                    .presses
+                    .borrow_mut()
+                    .hold(served, presses::Held::Line(request))
+                {
+                    None => return Invoked::Pending(call),
+                    Some(presses::Held::Window(request) | presses::Held::Line(request)) => request,
+                }
+            }
+            None => request,
+        };
+        match crate::daemon_line::ask(request) {
+            Ok(answer) => Invoked::Done(Value::Json(Box::new(answer))),
+            Err(refusal) => Invoked::Refused(refusal),
+        }
     }
 
     /// What the window showing `address` keeps of its `state`, from the person's record: only
