@@ -293,6 +293,15 @@ pub struct Speakers {
 }
 
 impl Speakers {
+    /// Whether this reading follows from what the device fabric reports alone: no group is
+    /// formed and no calibration runs, so nothing in it moves while the fabric stays as it was.
+    /// A group's playback, microphones and calibration move with its devices' clocks and the
+    /// runs under way, which no revision of the fabric's counts.
+    #[must_use]
+    pub fn rests(&self) -> bool {
+        self.groups.is_empty() && self.calibrations.is_empty()
+    }
+
     /// The snapshot as the resource shows it.
     #[must_use]
     pub fn of(snapshot: &SpeakerSnapshot) -> Self {

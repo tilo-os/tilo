@@ -297,6 +297,11 @@ where
     pub(crate) fn get(&self) -> T {
         self.latest.lock_recover().1.clone()
     }
+
+    /// A number that moves each time the reading does.
+    pub(crate) fn revision(&self) -> u64 {
+        self.latest.lock_recover().0
+    }
 }
 
 /// The reading `answered` answers, as `T`: its default for a resource that reads nothing, and
@@ -331,7 +336,14 @@ pub(crate) struct DaemonFabric {
     cert: DeviceCert,
     local: Option<(DeviceId, String)>,
     continuity: Continuity,
+    /// What the fabric's revision was last counted from, and the count: it moves each time one
+    /// of them did.
+    counted: Mutex<(Option<Inputs>, u64)>,
 }
+
+/// What a reading of the fabric is made of, each by the number that moves when it does: the
+/// record's readings, the online and nearby readings, and whether media may move.
+type Inputs = (u64, u64, u64, bool);
 
 impl DaemonFabric {
     /// The person's devices, as `record` and `online` read at the daemon, with `cert` this
@@ -355,6 +367,7 @@ impl DaemonFabric {
             cert,
             local,
             continuity,
+            counted: Mutex::new((None, 0)),
         }
     }
 
@@ -427,6 +440,21 @@ impl Speakers for DaemonFabric {
             .media_permitted()
             .then_some(())
             .ok_or_else(|| "media continuity is turned off in this device's settings".to_owned())
+    }
+
+    fn revision(&self) -> u64 {
+        let now = (
+            self.record.revision(),
+            self.online.revision(),
+            self.nearby.revision(),
+            self.continuity.media_permitted(),
+        );
+        let mut counted = self.counted.lock_recover();
+        if counted.0 != Some(now) {
+            counted.0 = Some(now);
+            counted.1 = counted.1.wrapping_add(1);
+        }
+        counted.1
     }
 
     fn known(&self) -> Listing {

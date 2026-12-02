@@ -30,6 +30,9 @@ pub(crate) struct SpeakersRoot;
 pub(crate) struct Served {
     fabric: SharedLink,
     published: RefCell<Option<Speakers>>,
+    /// The fabric's revision the published reading was made at: while it stands and the reading
+    /// rests, a pass reads nothing of the fabric.
+    made_at: Option<u64>,
 }
 
 impl Served {
@@ -38,6 +41,7 @@ impl Served {
         Self {
             fabric,
             published: RefCell::new(None),
+            made_at: None,
         }
     }
 
@@ -95,7 +99,18 @@ impl Service for Served {
     }
 
     fn poll(&mut self) -> bool {
+        // Read before the reading is made, so a change while it is made moves it past this one.
+        let revision = self.fabric.revision();
+        let rests = self
+            .published
+            .borrow()
+            .as_ref()
+            .is_some_and(Speakers::rests);
+        if rests && self.made_at == Some(revision) {
+            return false;
+        }
         let now = self.current();
+        self.made_at = Some(revision);
         let mut published = self.published.borrow_mut();
         if published.as_ref() == Some(&now) {
             return false;
@@ -132,6 +147,22 @@ mod tests {
         local: DeviceId,
         person: [u8; 32],
         record: Devices,
+        /// How often the record and the devices it lists were read.
+        reads: std::sync::atomic::AtomicUsize,
+        /// The fabric's revision, moved by the test as the daemon's readings would move it.
+        revision: std::sync::atomic::AtomicU64,
+    }
+
+    impl Fabric {
+        fn reads(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::Relaxed)
+        }
+
+        /// A reading of the record or the online set moved at the daemon.
+        fn moved(&self) {
+            self.revision
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     impl Fabric {
@@ -177,12 +208,16 @@ mod tests {
                 local,
                 person,
                 record: record.state().expect("the record reads"),
+                reads: std::sync::atomic::AtomicUsize::new(0),
+                revision: std::sync::atomic::AtomicU64::new(0),
             }
         }
     }
 
     impl Record for Fabric {
         fn record(&self) -> Option<Devices> {
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Some(self.record.clone())
         }
 
@@ -216,7 +251,13 @@ mod tests {
             Ok(())
         }
 
+        fn revision(&self) -> u64 {
+            self.revision.load(std::sync::atomic::Ordering::Relaxed)
+        }
+
         fn known(&self) -> tilo_speaker_service::devices::Listing {
+            self.reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let online = self.online_device_ids();
             tilo_speaker_service::devices::known_from(
                 &self.record,
@@ -256,6 +297,44 @@ mod tests {
                 Some(ApiError::Unknown(_))
             ),
             "the verbs are the speakers' own"
+        );
+    }
+
+    /// The speakers' service is asked each pass of the session's loop whether its reading moved:
+    /// a pass after which the person's devices stayed as they were reads none of them again, and a
+    /// pass after one of the daemon's readings moved reads them once.
+    #[test]
+    fn a_pass_reads_the_devices_only_after_they_moved() {
+        let fabric = std::sync::Arc::new(Fabric::laptop());
+        let mut served = Served::new(std::sync::Arc::clone(&fabric) as SharedLink);
+        assert!(served.poll(), "the first pass publishes the reading");
+        let first = fabric.reads();
+        assert!(first > 0, "the first pass reads the devices");
+
+        for _ in 0..100 {
+            assert!(!served.poll(), "a pass that changed nothing is no revision");
+        }
+        assert_eq!(
+            fabric.reads(),
+            first,
+            "a hundred passes over devices that stayed as they were read none of them"
+        );
+
+        fabric.moved();
+        assert!(
+            !served.poll(),
+            "a reading that moved to the same devices is no revision"
+        );
+        assert_eq!(
+            fabric.reads(),
+            2 * first,
+            "the pass after the devices moved reads them once"
+        );
+        assert!(!served.poll());
+        assert_eq!(
+            fabric.reads(),
+            2 * first,
+            "and the next reads nothing again"
         );
     }
 }

@@ -88,6 +88,11 @@ pub trait Speakers: Record + Send + Sync {
     /// # Errors
     /// Why media continuity is off.
     fn require_media(&self) -> Result<(), String>;
+
+    /// A number that moves each time anything this link reports may have moved: the record of
+    /// the devices, which of them are online or nearby, and whether media may move between them.
+    /// A reader that read the link at one number has nothing new to read until it moves.
+    fn revision(&self) -> u64;
 }
 
 /// A link a service keeps beyond one call, for work it finishes later.
@@ -138,6 +143,10 @@ impl<T: Speakers + ?Sized> Speakers for Arc<T> {
 
     fn require_media(&self) -> Result<(), String> {
         (**self).require_media()
+    }
+
+    fn revision(&self) -> u64 {
+        (**self).revision()
     }
 }
 

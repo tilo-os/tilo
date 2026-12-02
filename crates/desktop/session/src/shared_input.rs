@@ -1608,6 +1608,11 @@ mod tests {
         fn known(&self) -> tilo_speaker_service::devices::Listing {
             tilo_speaker_service::devices::Listing::default()
         }
+
+        /// The laptop's fabric reports the same all along.
+        fn revision(&self) -> u64 {
+            0
+        }
     }
 
     /// The laptop's keyboard and pointer with the phone's screen to the right of its own, the

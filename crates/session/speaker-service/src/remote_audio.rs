@@ -2201,6 +2201,9 @@ mod tests {
         fn require_media(&self) -> Result<(), String> {
             Ok(())
         }
+        fn revision(&self) -> u64 {
+            0
+        }
     }
 
     tilo_test_env::scenario! {
