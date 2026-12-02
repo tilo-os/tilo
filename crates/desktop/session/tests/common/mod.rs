@@ -837,8 +837,8 @@ pub fn its_own_home(home: &mut tilo_test_env::TestHome) {
 /// No run built the launcher, or the shell does not install.
 pub fn launcher_for(home: &mut tilo_test_env::TestHome) -> std::path::PathBuf {
     // Before its daemon starts: the device runs the person's shell and their apps' actions
-    // ([`furnished`]).
-    let _ = furnished();
+    // ([`dev_apps::furnished`]).
+    let _ = dev_apps::furnished();
     let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
     let store = home.data().join("tilo-apps");
     home.env()
@@ -1302,34 +1302,6 @@ pub fn found_workspace(
         ),
         "the daemon founds {name}: {receipt:?}"
     );
-}
-
-/// The launcher, and the runtimes and publishers the apps it starts run on, named to this test
-/// process the first time a device is made: a device's daemon starts the person's shell and their
-/// apps' actions as tilolang processes, and finds all three in the variables a developer build
-/// honours (`TILO_LAUNCHER_BIN`, [`runtime_bundle::RUNTIME_DIR_ENV`],
-/// [`launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV`]). Pinned for the process, as the app store
-/// is ([`app_store`]), so every test that starts a device — not only one that opens a window — has
-/// the apps the run built.
-///
-/// `None` when the run built no launcher or host: a device then starts no tilolang process, and
-/// its home says so ([`launcher_for`] panics), as a test that needs an app's window does.
-fn furnished() -> Option<&'static Path> {
-    static FURNISHED: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-    FURNISHED
-        .get_or_init(|| {
-            let launcher = tilo_test_env::binary_if_built("launcher", "tilo-launcher")?;
-            tilo_test_env::binary_if_built("tilolang-process", "tilolang-process")?;
-            let runtimes = dev_apps::runtimes();
-            tilo_test_env::pin("TILO_LAUNCHER_BIN", &launcher);
-            tilo_test_env::pin(runtime_bundle::RUNTIME_DIR_ENV, &runtimes.bundles);
-            tilo_test_env::pin(
-                launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV,
-                &runtimes.trusted,
-            );
-            Some(launcher)
-        })
-        .as_deref()
 }
 
 /// Who made the last step of the workspace's layout, once the workspace has the change that made

@@ -850,6 +850,32 @@ pub struct Runtimes {
     pub libs: Vec<PathBuf>,
 }
 
+/// The launcher, and the runtimes and publishers the apps it starts run on, named to this test
+/// process the first time it is asked: a device's daemon starts the person's shell, their apps'
+/// actions and their own programs as tilolang processes, and finds all three in the variables a
+/// developer build honours (`TILO_LAUNCHER_BIN`, [`runtime_bundle::RUNTIME_DIR_ENV`],
+/// [`launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV`]). Pinned for the process, so every device a
+/// test starts afterwards has what the run built.
+///
+/// `None` when the run built no launcher or host: a device then starts no tilolang process.
+pub fn furnished() -> Option<&'static Path> {
+    static FURNISHED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FURNISHED
+        .get_or_init(|| {
+            let launcher = tilo_test_env::binary_if_built("launcher", "tilo-launcher")?;
+            tilo_test_env::binary_if_built("tilolang-process", "tilolang-process")?;
+            let runtimes = runtimes();
+            tilo_test_env::pin("TILO_LAUNCHER_BIN", &launcher);
+            tilo_test_env::pin(runtime_bundle::RUNTIME_DIR_ENV, &runtimes.bundles);
+            tilo_test_env::pin(
+                launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV,
+                &runtimes.trusted,
+            );
+            Some(launcher)
+        })
+        .as_deref()
+}
+
 /// [`Runtimes`] made once for a run, from the `tilolang-process` this run built (with
 /// `app-launch`, so it draws an app's windows as well as hosting its code) and the libraries it
 /// loads: the Tilo runtime is the loader and libraries the host needs, as the image's runtime

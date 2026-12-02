@@ -629,6 +629,15 @@ mod tests {
         person: &str,
         workspace: &str,
     ) -> Device {
+        // The daemon runs the line in a task's host it starts through the launcher, on the
+        // runtimes an installed app runs on: the launcher is named to this process and the shell
+        // installed in the device's store before the daemon starts, as a person's computer has
+        // them.
+        test_server::dev_apps::furnished()
+            .expect("the run built the launcher and the tilolang host a line runs in");
+        let store = tilo_paths::device_data_dir().expect("the device's app store");
+        test_server::dev_apps::install_named(&store, &["so.tilo.shell"]);
+        test_server::dev_apps::install_runtimes(&store.join("runtimes"));
         let mut device = power_session(state, app_wire, person, workspace, Vec::new());
         for _ in 0..4 {
             device.frame();

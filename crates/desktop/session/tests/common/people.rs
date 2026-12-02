@@ -2405,8 +2405,8 @@ impl Device {
     fn device_env(&self, command: &mut Command, logs: &Path) {
         // This device's daemon runs the person's shell and their apps' actions, and starts their
         // processes through the run's launcher on the runtimes it built: named to the test process,
-        // which the daemon inherits ([`super::furnished`]).
-        let _ = super::furnished();
+        // which the daemon inherits ([`super::dev_apps::furnished`]).
+        let _ = super::dev_apps::furnished();
         let root = self.home.path();
         command
             .env("HOME", root.join("home"))
