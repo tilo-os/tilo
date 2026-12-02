@@ -42,6 +42,11 @@
           }
         },
         {
+          "wait_for": {
+            "shown": "iCloud"
+          }
+        },
+        {
           "press": "iCloud"
         },
         {
