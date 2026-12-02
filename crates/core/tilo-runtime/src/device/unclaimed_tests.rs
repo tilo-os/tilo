@@ -199,7 +199,12 @@ fn this_account(_: &std::os::unix::net::UnixStream) -> std::io::Result<crate::se
 fn seated_by(
     key: &SigningKey,
     dir: &std::path::Path,
-) -> impl Fn(Admitted, Option<u32>) -> crate::device::unclaimed::DeviceOnly {
+) -> impl Fn(
+    Admitted,
+    Option<u32>,
+    bool,
+    Option<crate::seats::AppAt>,
+) -> crate::device::unclaimed::DeviceOnly {
     use crate::seats::{Seat, Seated, Seats};
     let keys = tilo_device_identity::IdentityPaths::under(dir.join("identity"));
     let own = rustix::process::geteuid().as_raw();
@@ -207,15 +212,15 @@ fn seated_by(
     let place = Place::at(dir.join("login"), keys);
     let answered = crate::device::unclaimed::DeviceOnly::new(key.clone(), place);
     let seats = Arc::new(Seats::new(admission, answered.clone(), this_account));
-    move |admitted, pid| {
+    move |admitted, pid, linked, app| {
         let seat = Seat {
             uid: own,
             pid,
             admitted,
             account: admitted,
-            app: None,
+            app,
             founding: false,
-            linked: false,
+            linked,
         };
         answered.seated(Seated::new(seat, Arc::clone(&seats)))
     }
@@ -256,14 +261,25 @@ async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
     let message = b"the device signs this";
     let seat = seated_by(&key, dir.path());
     let signing = json!({"message": hex::encode(message)});
-    let ask = |admitted| {
+    let ask = |admitted, linked, app| {
         let signs = request(SIGN, &signing, tilo_actions::InvocationId::new());
-        seat(admitted, None).invoke(&Caller::local_system(), signs)
+        seat(admitted, None, linked, app).invoke(&Caller::local_system(), signs)
     };
 
-    // This device's own account and its person: answered with the device's signature.
-    for admitted in [Admitted::Device, Admitted::Person([0x31; 32])] {
-        let receipt = ask(admitted)
+    // This device's own account and its person, from their linked shell or an app Tilo launched:
+    // answered with the device's signature, asking nobody.
+    let app = crate::seats::AppAt {
+        app: "so.tilo.notes".to_owned(),
+        workspace: String::new(),
+        pid: 1,
+        acts_for: crate::seats::ActsFor::App,
+    };
+    for (admitted, linked, app) in [
+        (Admitted::Device, true, None),
+        (Admitted::Device, false, Some(app)),
+        (Admitted::Person([0x31; 32]), true, None),
+    ] {
+        let receipt = ask(admitted, linked, app)
             .await
             .expect("a call is answered")
             .expect("the device signs for its own system and its person");
@@ -284,6 +300,17 @@ async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
             .expect("the signature is the device key's");
     }
 
+    // Any other program of the account is asked about on the person's devices: with no person
+    // here to ask, it is refused in words that say where it would have been asked.
+    let unasked = ask(Admitted::Device, false, None).await.unwrap().unwrap();
+    let ReceiptStatus::Failed { error } = unasked.status else {
+        panic!("a program nobody can be asked about is refused: {unasked:?}");
+    };
+    assert!(
+        error.message.contains("Tilo asks you on your devices"),
+        "{error:?}"
+    );
+
     // Any other account, another person's key and a founding link: refused, and no signature.
     for admitted in [
         Admitted::Stranger,
@@ -293,7 +320,7 @@ async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
         },
         Admitted::Founding { key: [0x34; 32] },
     ] {
-        let refused = ask(admitted)
+        let refused = ask(admitted, false, None)
             .await
             .expect("a refusal is an answer")
             .expect_err("the device key is not theirs to sign with");
@@ -318,11 +345,11 @@ async fn a_calls_answer_is_read_once_by_the_caller_that_made_it() {
     let (caller, id) = (Caller::local_system(), tilo_actions::InvocationId::new());
     let (me, another) = (std::process::id(), std::os::unix::process::parent_id());
     let (me, another) = (Some(me), Some(another));
-    let mine = seat(Device, me);
+    let mine = seat(Device, me, false, None);
     // A login with nothing to log in with: taken at once, and failed after.
     let invoked = mine.invoke(&caller, request(LOG_IN, &json!({}), id));
     invoked.await.unwrap().unwrap();
-    let read = |pid| seat(Device, pid).observe(&caller, &id);
+    let read = |pid| seat(Device, pid, false, None).observe(&caller, &id);
     assert!(read(another).is_none(), "another process reads it");
     assert!(read(None).is_none(), "an unnamed process reads it");
     let ended = || mine.observe(&caller, &id).filter(State::is_terminal);

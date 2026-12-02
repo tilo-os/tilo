@@ -80,7 +80,7 @@ const START: &str = "shells#start";
 const WAIT: &str = "shells#wait";
 /// The one request that establishes a shell link, on the daemon's own socket: `{token?}`, the
 /// one-use secret the daemon gave the shell the first time, answered the link as a descriptor.
-const LINK: &str = runtime_collab::wire::shell::SHELL_LINK;
+pub(crate) const LINK: &str = runtime_collab::wire::shell::SHELL_LINK;
 /// Hand the device's tilolang processes an instance: `{secret}`, the one-use secret the daemon
 /// answered the shell's link with, and the packet socket as the line's one descriptor.
 const PROCESSES: &str = runtime_collab::wire::shell::SHELL_PROCESSES;
@@ -1802,6 +1802,17 @@ impl Seated {
     /// them on.
     pub(crate) fn receives(&self, descriptors: Vec<Descriptor>) {
         *self.received.lock_recover() = descriptors;
+    }
+
+    /// Whether this connection is the person or Tilo itself: their linked shell, an app Tilo
+    /// launched, root, or anything the system daemon admits. Any other process of the account is
+    /// a program the person is asked about before the device key serves it. Stronger proofs of
+    /// the caller (its login session, its code signature) are decided here too.
+    pub(crate) fn proven(&self) -> bool {
+        self.seats.admission.system()
+            || self.seat.linked
+            || self.seat.app.is_some()
+            || self.seat.uid == ROOT
     }
 
     /// The seat action `action` with `args`, as this connection asks it.

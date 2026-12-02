@@ -151,7 +151,8 @@ impl DeviceDaemon {
             fields.insert("salt".into(), hex::encode(&salt[..]).into());
             fields.insert("account".into(), self.account.clone().into());
         }
-        let answer = self.actions.ask(action, args).map_err(|refusal| {
+        // The person may be asked first, on their devices: the call is followed until they answer.
+        let answer = self.actions.ask_followed(action, args).map_err(|refusal| {
             if refusal.not_running() {
                 Locked::NotRunning(refusal.message)
             } else {

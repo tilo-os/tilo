@@ -169,6 +169,17 @@ devices-add-always-for = for 24 hours
 asked-by-program = a program ({ $path })
 asked-by-a-program = a program
 asked-program-unanswered = No device of yours answered, so nothing changed.
+
+# A program Tilo cannot vouch for asks to use this computer's key; $program is its file name.
+asked-program-vault = { $program } wants to open the passwords you keep on this computer.
+asked-program-vault-seal = { $program } wants to save the passwords you keep on this computer.
+asked-program-sign = { $program } wants to sign as this computer.
+asked-program-over-ssh = { $program } over SSH on { $host }
+asked-program-unnamed = A program
+asked-program-once = Allow once
+asked-program-decline = Don't allow
+program-key-declined = You didn't allow this on your devices, so nothing changed.
+program-key-unasked = Tilo asks you on your devices before a program uses this computer's key, and it can't reach them yet. Sign in to Tilo on this computer, then try again.
 boot-unlock-no-root-device = None of your devices that keep your identity can be reached right now. Turn one on, connect it to the internet and sign in, then try again.
 
 # Another of the person's devices speaks a peer protocol version this one does not work with:

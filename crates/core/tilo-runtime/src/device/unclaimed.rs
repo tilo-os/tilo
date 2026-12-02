@@ -1434,14 +1434,14 @@ impl DeviceOnly {
     /// Answer `action`, one a person's programs ask with the device key
     /// ([`super::key_use::FOR_A_PERSON`]): the device's own system and its person's accounts
     /// alone, whose account could read the key before the daemon alone kept it. Answered in the
-    /// receipt and kept nowhere.
+    /// receipt and kept nowhere, except for a program the person is asked about
+    /// ([`super::key_asks`]).
     fn for_a_person(
         &self,
-        invocation: InvocationId,
-        action: &str,
-        argument: &InvokeArgument,
+        request: &InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         use tilo_api::daemon::admission::Admitted;
+        let (invocation, action) = (request.invocation, &request.target.address.action);
         let theirs = self.1.as_ref().is_some_and(|seated| {
             matches!(seated.seat.admitted, Admitted::Device | Admitted::Person(_))
         });
@@ -1451,16 +1451,33 @@ impl DeviceOnly {
                     .into(),
             }));
         }
-        let InvokeArgument::Json(argument) = argument else {
+        let InvokeArgument::Json(argument) = &request.argument else {
             return Pending::ready(Err(ActionCallError::Refused {
                 reason: "a device action asks with its arguments".into(),
             }));
         };
-        let update =
-            match super::key_use::answer(action, &Value::Object(argument.clone()), &self.0.key) {
+        let args = Value::Object(argument.clone());
+        let use_key = {
+            let (key, action) = (self.0.key.clone(), action.clone());
+            move || match super::key_use::answer(&action, &args, &key) {
                 Ok(value) => succeeded(invocation, value),
                 Err(refusal) => failed_as(invocation, refusal.code, &refusal.message),
-            };
+            }
+        };
+        // A program Tilo cannot vouch for uses the key only as the person allows it on their
+        // devices, and is refused with words that say so while none of them can be asked.
+        let unproven = self.1.as_ref().filter(|seated| !seated.proven());
+        let Some(seated) = unproven.filter(|_| super::key_asks::asked_for(action).is_some()) else {
+            return Pending::ready(Ok(InvocationState::new(invocation, use_key()).receipt()));
+        };
+        // A call that waits for its person is kept as it is asked, and followed here until they
+        // answered.
+        let me = self.clone();
+        let kept = move |update| drop(me.keep(invocation, update));
+        let asks = self.0.serving().and_then(|daemon| daemon.key_asks());
+        let asked = asks.and_then(|asks| asks.answer(request, seated.seat.pid, use_key, kept).ok());
+        let unasked = crate::i18n::t("program-key-unasked");
+        let update = asked.unwrap_or_else(|| failed_as(invocation, "unasked", &unasked));
         Pending::ready(Ok(InvocationState::new(invocation, update).receipt()))
     }
 
@@ -1724,7 +1741,7 @@ impl ActionProvider for DeviceOnly {
             return self.for_the_system(invocation, &address.action, &request.argument);
         }
         if super::key_use::FOR_A_PERSON.contains(&address.action.as_str()) {
-            return self.for_a_person(invocation, &address.action, &request.argument);
+            return self.for_a_person(&request);
         }
         if address.action == tilo_device_identity::login::RENEW_CERTIFICATES {
             return self.renew_certificates(invocation);

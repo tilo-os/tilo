@@ -40,6 +40,43 @@ fn the_daemon_seals_proves_and_signs_with_the_key_it_alone_takes() {
             tilo_runtime::device::services::device_root_record().expect("the person founded here"),
         )
         .unwrap();
+        // The device endorses a system image under the grant its person's root gave it, asked by
+        // the device's own system.
+        let cert = tilo_device_identity::persist::read_owner_cert(&paths)
+            .unwrap()
+            .unwrap();
+        let now = tilo_clock::unix_now_ns();
+        let mut grant = ImageSigningAuthorization {
+            user_public_key: cert.user_public_key,
+            device_public_key: cert.device_public_key,
+            issued_at_ns: now,
+            expires_at_ns: now + 60 * 60 * 1_000_000_000,
+            signature: [0; 64],
+        };
+        let digest = tilo_user_identity::image_signing_authorization_digest(&grant).unwrap();
+        grant.signature = root.sign_digest(&digest).unwrap();
+        let unsigned = ImageEndorsement {
+            image_manifest_sha256: [8; 32],
+            generation: 3,
+            issued_at_ns: now,
+            device_certificate: cert.clone(),
+            signing_authorization: grant,
+            signature: [0; 64],
+        };
+        let signed = ask(
+            ENDORSE_IMAGE,
+            json!({ "endorsement": hex::encode(canonical_bytes(&unsigned).unwrap()) }),
+        )
+        .expect("the device endorses the image");
+        let signed: ImageEndorsement =
+            from_canonical_bytes(&field(&signed, "endorsement")).unwrap();
+        tilo_user_identity::verify_image_endorsement_at(&signed, &cert.user_public_key, now)
+            .expect("the endorsement verifies under the person's root");
+        // This process is the person's seat, as their shell is: a program Tilo can't vouch for
+        // would be asked about first.
+        let _seat = running
+            .link_seat(std::time::Duration::from_secs(120))
+            .unwrap();
 
         // A person's Secret Service has its vault sealed and opened by the daemon.
         let salt = hex::encode([5_u8; 32]);
@@ -102,38 +139,6 @@ fn the_daemon_seals_proves_and_signs_with_the_key_it_alone_takes() {
         forged[0] ^= 1;
         assert_eq!(checked(forged).unwrap()["proven"], false);
 
-        // The device endorses a system image under the grant its person's root gave it.
-        let cert = tilo_device_identity::persist::read_owner_cert(&paths)
-            .unwrap()
-            .unwrap();
-        let now = tilo_clock::unix_now_ns();
-        let mut grant = ImageSigningAuthorization {
-            user_public_key: cert.user_public_key,
-            device_public_key: cert.device_public_key,
-            issued_at_ns: now,
-            expires_at_ns: now + 60 * 60 * 1_000_000_000,
-            signature: [0; 64],
-        };
-        let digest = tilo_user_identity::image_signing_authorization_digest(&grant).unwrap();
-        grant.signature = root.sign_digest(&digest).unwrap();
-        let unsigned = ImageEndorsement {
-            image_manifest_sha256: [8; 32],
-            generation: 3,
-            issued_at_ns: now,
-            device_certificate: cert.clone(),
-            signing_authorization: grant,
-            signature: [0; 64],
-        };
-        let signed = ask(
-            ENDORSE_IMAGE,
-            json!({ "endorsement": hex::encode(canonical_bytes(&unsigned).unwrap()) }),
-        )
-        .expect("the device endorses the image");
-        let signed: ImageEndorsement =
-            from_canonical_bytes(&field(&signed, "endorsement")).unwrap();
-        tilo_user_identity::verify_image_endorsement_at(&signed, &cert.user_public_key, now)
-            .expect("the endorsement verifies under the person's root");
-
         // A second process taking the device key is refused: this daemon has it.
         match tilo_device_identity::persist::take_device_key(&paths) {
             Err(tilo_device_identity::PersistError::KeyInUse { pid, .. }) => {
@@ -165,9 +170,9 @@ fn the_daemon_seals_proves_and_signs_with_the_key_it_alone_takes() {
 /// once waited up to five minutes for).
 const AT_ONCE: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A fresh computer's first sign-in: its daemon starts with a key and no person, signs and seals
-/// at once, founds its person as `tilo login --new-identity` does, and its key requests go on
-/// being answered at once while that person's services and workspace come up.
+/// A fresh computer's first sign-in: its daemon starts with a key and no person, answers key
+/// requests at once, founds its person as `tilo login --new-identity` does, goes on answering at
+/// once while that person's services and workspace come up, and signs from the person's seat.
 #[test]
 fn a_fresh_computer_signs_at_once_through_its_first_sign_in() {
     host::in_own_unclaimed_process(|profile| {
@@ -219,8 +224,27 @@ fn a_fresh_computer_signs_at_once_through_its_first_sign_in() {
                 asked.elapsed()
             );
         };
-        signs_at_once(b"a program proves it is this device");
-        seals_at_once();
+        // A program Tilo can't vouch for asks the person before it uses the key: with nobody
+        // signed in to ask, it is refused at once in words that say so, never left waiting.
+        let refused_at_once = || {
+            let asked = std::time::Instant::now();
+            let refused = actions.ask(
+                SEAL_VAULT,
+                json!({ "salt": hex::encode([5_u8; 32]),
+                "account": "1000", "plain": hex::encode(b"secrets") }),
+            );
+            assert!(
+                asked.elapsed() < AT_ONCE,
+                "refusing took {:?}",
+                asked.elapsed()
+            );
+            refused.expect_err("nobody was asked")
+        };
+        let refused = refused_at_once();
+        assert!(
+            refused.message.contains("Tilo asks you on your devices"),
+            "{refused:?}"
+        );
 
         // A disk unlock asked before any person signed in has no person's services to wait for
         // (a server whose join failed): it is told so at once, never left waiting.
@@ -271,10 +295,6 @@ fn a_fresh_computer_signs_at_once_through_its_first_sign_in() {
             Some(1),
             "the person certified this device: {info}"
         );
-        // Straight after it, while the person's services and workspace start, the key answers at
-        // once, as the same key.
-        signs_at_once(b"the first thing signed after signing in");
-        seals_at_once();
         // The daemon goes on answering while those services come up and their first work runs
         // (the apps a trigger starts, the content each window reads): none of it waits on the
         // thread every daemon task runs on. A session that signs in meanwhile asks to found its
@@ -300,6 +320,12 @@ fn a_fresh_computer_signs_at_once_through_its_first_sign_in() {
             signer.public_key(),
             "signing in keeps the device's key"
         );
+        // From the person's own seat, the key signs and seals at once, as the same key.
+        let _seat = running
+            .link_seat(std::time::Duration::from_secs(120))
+            .unwrap();
+        signs_at_once(b"the first thing signed from the person's seat");
+        seals_at_once();
 
         // The key file is the daemon's: a second process taking it is refused.
         let paths = tilo_identity::provisioning::collaboration_identity_paths();

@@ -383,12 +383,12 @@ impl DeviceActions {
     }
 
     /// `message` signed with this device's key by its daemon ([`super::SIGN`]): the key never
-    /// leaves it.
+    /// leaves it. A program Tilo cannot vouch for waits while the person is asked.
     ///
     /// # Errors
     /// The daemon does not answer, refused, or answered no 64-byte signature.
     pub fn sign(&self, message: &[u8]) -> Result<[u8; 64], DeviceRefusal> {
-        let signed = self.ask(
+        let signed = self.ask_followed(
             super::SIGN,
             serde_json::json!({ "message": hex::encode(message) }),
         )?;

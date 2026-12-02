@@ -358,9 +358,10 @@ fn a_founding_call_asked_for_tickets_is_followed_after_its_person_serves() {
     // Another process of the account that names the call is answered as for a call it never
     // made: nothing of the founding, nor that it exists.
     let unknown = tilo_actions::InvocationId::new().0.to_string();
+    let following = |id| followed_request("devices#found", &asked, Some(id), 5_000);
     assert_eq!(
-        from_another_process(&socket, &invocation),
-        from_another_process(&socket, &unknown),
+        from_another_process(&socket, &following(&invocation), &invocation),
+        from_another_process(&socket, &following(&unknown), &unknown),
         "another process reads the founding's call"
     );
     // The follow, as the founder makes it: the same call by its id, now that the person's
@@ -429,10 +430,10 @@ fn a_founding_call_asked_for_tickets_is_followed_after_its_person_serves() {
     drop(environment);
 }
 
-/// What another process of the account is answered when it follows the founding `invocation`
-/// on `socket` ([`a_founding_followed_from_another_process`]), with the id it named left out.
-fn from_another_process(socket: &Path, invocation: &str) -> String {
-    let follow = format!("{} {invocation}", socket.display());
+/// What another process of the account is answered for `request` on `socket`
+/// ([`a_request_from_another_process`]), with the id `invocation` it named left out.
+pub(super) fn from_another_process(socket: &Path, request: &Value, invocation: &str) -> String {
+    let follow = format!("{} {request}", socket.display());
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", FROM_ANOTHER_PROCESS_TEST, "--nocapture"])
         .env("TILO_TEST_FOLLOW", follow)
@@ -444,20 +445,18 @@ fn from_another_process(socket: &Path, invocation: &str) -> String {
     answer.replace(invocation, "")
 }
 
-const FROM_ANOTHER_PROCESS_TEST: &str =
-    "device::founding_tests::a_founding_followed_from_another_process";
+const FROM_ANOTHER_PROCESS_TEST: &str = "device::founding_tests::a_request_from_another_process";
 
-/// Run as a process of its own by [`from_another_process`]: the founding the environment names
-/// followed by its id, as the founder would, its answer printed. Nothing to do otherwise.
+/// Run as a process of its own by [`from_another_process`]: the request the environment names
+/// asked on its socket, its answer printed. Nothing to do otherwise.
 #[test]
-fn a_founding_followed_from_another_process() {
+fn a_request_from_another_process() {
     let Ok(follow) = std::env::var("TILO_TEST_FOLLOW") else {
         return;
     };
-    let (socket, invocation) = follow.split_once(' ').unwrap();
-    let asked = json!({ "name": "Ada", "tickets": ["server"] });
-    let follow = followed_request("devices#found", &asked, Some(invocation), 5_000);
-    println!("\nFOLLOWED {}", ask(Path::new(socket), &follow));
+    let (socket, request) = follow.split_once(' ').unwrap();
+    let request = serde_json::from_str(request).unwrap();
+    println!("\nFOLLOWED {}", ask(Path::new(socket), &request));
 }
 
 const SLOW_FOUNDING_TEST: &str =
@@ -1992,7 +1991,12 @@ const FOUNDING_WAIT_MS: u64 = 120_000;
 
 /// [`do_request`] as `tilo login --new-identity` makes it: the answer typed, the call waited on
 /// `wait_ms`, and the call `following` named asked again where it is.
-fn followed_request(path: &str, args: &Value, following: Option<&str>, wait_ms: u64) -> Value {
+pub(super) fn followed_request(
+    path: &str,
+    args: &Value,
+    following: Option<&str>,
+    wait_ms: u64,
+) -> Value {
     let mut arguments = json!({"path": path, "args": args, "wait_ms": wait_ms});
     if let Some(invocation) = following {
         arguments["invocation_id"] = json!(invocation);

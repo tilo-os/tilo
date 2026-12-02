@@ -109,6 +109,7 @@ pub(crate) mod jobs;
 /// serves it.
 pub mod journal;
 pub mod keep;
+pub(crate) mod key_asks;
 pub(crate) mod key_use;
 pub mod lan;
 pub(crate) mod layout;

@@ -168,6 +168,16 @@ devices-add-always-for = für 24 Stunden
 asked-by-program = ein Programm ({ $path })
 asked-by-a-program = ein Programm
 asked-program-unanswered = Keines deiner Geräte hat geantwortet, daher hat sich nichts geändert.
+
+asked-program-vault = { $program } möchte die Passwörter öffnen, die du auf diesem Computer aufbewahrst.
+asked-program-vault-seal = { $program } möchte die Passwörter speichern, die du auf diesem Computer aufbewahrst.
+asked-program-sign = { $program } möchte als dieser Computer unterschreiben.
+asked-program-over-ssh = { $program } über SSH auf { $host }
+asked-program-unnamed = Ein Programm
+asked-program-once = Einmal erlauben
+asked-program-decline = Nicht erlauben
+program-key-declined = Du hast das auf deinen Geräten nicht erlaubt, daher hat sich nichts geändert.
+program-key-unasked = Tilo fragt dich auf deinen Geräten, bevor ein Programm den Schlüssel dieses Computers verwendet, und kann sie noch nicht erreichen. Melde dich auf diesem Computer bei Tilo an und versuche es dann erneut.
 boot-unlock-no-root-device = Keines deiner Geräte, die deine Identität bewahren, ist gerade erreichbar. Schalte eines ein, verbinde es mit dem Internet und melde dich an, dann versuche es noch einmal.
 
 # Ein anderes Gerät der Person spricht eine Peer-Protokollversion, mit der dieses nicht

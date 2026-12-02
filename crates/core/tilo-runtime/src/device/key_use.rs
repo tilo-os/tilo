@@ -36,7 +36,8 @@ use tilo_user_identity::canonical::{canonical_bytes, from_canonical_bytes};
 
 /// The actions a person's programs ask with the device key: the Secret Service's, and a
 /// signature as the device. Their answers are kept in no invocation record: an opened vault is a
-/// secret, and these are a program's steps, never acts the person's history shows.
+/// secret. Only a program the person was asked about is recorded, as having been given one
+/// ([`super::key_asks`]).
 pub(crate) const FOR_A_PERSON: [&str; 4] = [SEAL_VAULT, OPEN_VAULT, CHECK_CALLER_PROOF, SIGN];
 
 /// The actions the device's own system asks (root, or the daemon's own account): the boot chain's,

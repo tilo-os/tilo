@@ -724,6 +724,27 @@ impl Running {
         ))
     }
 
+    /// This process linked as the person's seat once their services run (within `within`), as
+    /// their shell redeems the secret it is handed: its connections are the person's own for as
+    /// long as the link answered lives.
+    ///
+    /// # Errors
+    /// The person's services did not start in time, or the link was refused.
+    #[cfg(feature = "test-support")]
+    pub fn link_seat(&self, within: Duration) -> io::Result<Vec<std::os::fd::OwnedFd>> {
+        let token = hex::encode(self.person.within(within)?.shell_token());
+        let stream = std::os::unix::net::UnixStream::connect(&self.native)?;
+        let asked = json!({"native": crate::seats::LINK, "token": token});
+        writeln!(&stream, "{asked}")?;
+        let (answer, link) = runtime_portal::fd_transport::recv_with_fds(&stream)?;
+        let linked = serde_json::from_slice::<Value>(&answer)
+            .ok()
+            .filter(|it| it["error"].is_null());
+        linked
+            .map(|_| link)
+            .ok_or_else(|| io::Error::other(String::from_utf8_lossy(&answer).into_owned()))
+    }
+
     /// The person the daemon serves, by their id (the hex of their root), once their services
     /// run (within `within`): who a test's session in this process is the shell of
     /// ([`Self::link_shell`]), and whose own workspace the device's resources are read in.

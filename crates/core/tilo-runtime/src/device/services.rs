@@ -200,6 +200,8 @@ pub struct Daemon {
     /// The calls of the device's dispatch that wait for their person's yes, each as its asked
     /// record in the one store the workspaces here keep theirs in too.
     asked: Arc<super::asked::DeviceAsked>,
+    /// What the person is asked before a program Tilo cannot vouch for uses the device key.
+    key_asks: Option<Arc<super::key_asks::KeyAsks>>,
     /// The device this daemon is, as the API it serves locally acts.
     key: SigningKey,
     cert: DeviceCert,
@@ -3493,6 +3495,11 @@ impl Daemon {
                 None
             }
         };
+        let key_asks = asked_store(&workspaces).ok().map(|store| {
+            let tickets =
+                Arc::clone(&tickets) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>;
+            super::key_asks::KeyAsks::new(&workspaces, store, (Arc::clone(&invocations), tickets))
+        });
         let endpoint_router = serve_device_endpoint(EndpointServing {
             workspaces: &workspaces,
             take_work,
@@ -4121,6 +4128,7 @@ impl Daemon {
             tickets,
             invocations,
             asked,
+            key_asks,
             key: identity.key.clone(),
             cert: identity.cert,
             account: Mutex::new(None),
@@ -5455,6 +5463,10 @@ impl Daemon {
             Some(founding),
             bound,
         )
+    }
+
+    pub(crate) fn key_asks(&self) -> Option<Arc<super::key_asks::KeyAsks>> {
+        self.key_asks.clone()
     }
 }
 
