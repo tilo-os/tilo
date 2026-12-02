@@ -853,7 +853,7 @@ default = false
 name = "test-packaged-model"
 on = ["idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "set -euo pipefail\nbash tools/ci/pack-model-tapp.sh /target/packaged-model db-client\nTILO_APP_PACKAGE=/target/packaged-model/so.tilo.db-client.tapp cargo test --locked -p tilolang-tilo --test it packaged_app -- --ignored\n"
+run = "set -euo pipefail\nbash tools/ci/pack-model-tapp.sh /target/packaged-model db-client\nTILO_APP_PACKAGE=/target/packaged-model/so.tilo.db-client.tapp cargo test --locked -p tilolang-tilo --test it_windows packaged_app -- --ignored\n"
 
 [[check]]
 name = "codemap"
