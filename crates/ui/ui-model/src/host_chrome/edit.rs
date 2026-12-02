@@ -2,7 +2,7 @@
 //! implementation through the same API.
 
 use fluent::FluentArgs;
-use tilo_actions::{ActionSpec, Availability, OperationKind, ResourceSpec};
+use tilo_actions::{ActionKind, ActionSpec, Availability, OperationKind, ResourceSpec};
 
 use tilo_ui_base::i18n::I18nManager;
 use tilo_ui_base::{widget::undo_access::UndoRequest, widget::undo_access::UndoStatus};
@@ -34,6 +34,10 @@ pub fn edit_resource(status: &UndoStatus) -> ResourceSpec {
             &request,
         )
         .expect("unit Edit operation serializes");
+        // A step taken back or brought back is a change of the workspace's records, made where the
+        // step was made, and itself undone by the other: no effect outside Tilo. Whoever may make
+        // the step may take it back, unasked, an editor as much as the owner.
+        spec.type_mut().contract.kind = ActionKind::Undoable;
         if !status.can(request) {
             spec.type_mut().contract.availability = Availability::Unavailable {
                 code: "nothing_to_undo".into(),

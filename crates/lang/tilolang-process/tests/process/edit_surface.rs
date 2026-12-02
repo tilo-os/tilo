@@ -164,3 +164,105 @@ fn the_published_surface_offers_the_undo_the_person_can_take_back() {
         other => panic!("an undo with nothing to take back is refused: {other:?}"),
     }
 }
+
+/// Taking a step back changes the workspace's records, where the step was, and nothing outside
+/// it: a member who may edit the workspace, who is not its owner, runs the window's Undo and Redo
+/// through the broker unasked, as they run the edit the step was. Asked as an outside effect, an
+/// editor's undo would wait for a yes nobody at the window is shown, and take nothing back. Running
+/// unasked changes only that: whose step it takes back is still the caller's own, so the editor's
+/// undo of another member's step is refused, and that step stands.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one flow: admitted unasked, then refused another member's step"
+)]
+fn an_editor_takes_a_step_back_through_the_published_undo_unasked() {
+    use tilo_action_policy::{
+        Admission, Context, Invocation, MemberAccess, Role, WorkspacePolicy, admit_invocation,
+    };
+    let (app, bundle) = shipped(&shipped_dir().join("scratchpad"));
+    let (mut host, mut window, sent, inbox, route) = running_app("ada", &app, bundle);
+    settle(&mut host, &mut window);
+    let mut policy = WorkspacePolicy::new(route.cluster_id.to_string(), "ada");
+    policy.add_member("bob", Role::Editor);
+    let bob = MemberAccess::person(policy, "bob");
+    for action in ["undo", "redo"] {
+        let offered = published_undo(&sent, action).expect("the broker lists the window's Edit");
+        let need = offered.contract.need();
+        let node = tilo_actions::action_node(
+            &bob.policy.node(),
+            &app,
+            &offered.resource_kind,
+            &offered.address.resource,
+            need.field.as_deref(),
+            &offered.address.action,
+        );
+        let admitted = admit_invocation(
+            &bob.authority(),
+            bob.asker(true),
+            Invocation {
+                node: &node,
+                kind: need.kind,
+                privileged: need.privileged,
+                attended: offered.contract.is_attended(),
+                resource: None,
+                ceiling: None,
+            },
+            &Context::at_secs(10),
+        )
+        .map(|(admission, _)| admission);
+        assert_eq!(
+            admitted,
+            Ok(Admission::Runs),
+            "an editor's {action} runs without asking: {offered:?}"
+        );
+    }
+
+    // Ada types a key into the note: her step, which bob's undo does not take back.
+    let field = node_with(
+        window.root.as_ref().expect("the scratchpad is shown"),
+        "placeholder",
+        "Start writing",
+    )
+    .expect("the scratchpad's editor is shown")
+    .key
+    .clone();
+    let rich = matches!(window.bound.get(&field), Some(patch::Value::Rich(_)));
+    let target = window
+        .root_target
+        .clone()
+        .expect("the level shows the note");
+    window.send(&[key_edit(rich, Level::Root, &target, &field, 0, 0, "a", 'a')]);
+    settle(&mut host, &mut window);
+    inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
+        id: 93,
+        invocation: InvocationId::new(),
+        resource: EDIT_RESOURCE.to_owned(),
+        action: "undo".to_owned(),
+        argument: InvokeArgument::None.to_slot(),
+        actor: tilo_actions::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person("bob")),
+        context: None,
+    });
+    settle(&mut host, &mut window);
+    let answer = sent
+        .borrow()
+        .iter()
+        .rev()
+        .find_map(|request| match request {
+            CollabRequest::UpdateInvocation { id: 93, update } => Some(update.clone()),
+            _ => None,
+        });
+    match answer {
+        Some(InvocationUpdate::Failed { error, .. }) => assert!(
+            error.message.contains("nothing to undo"),
+            "bob is told he has no step of his own to take back: {error:?}"
+        ),
+        other => panic!("bob's undo of ada's step is refused, not answered done: {other:?}"),
+    }
+    assert_eq!(
+        undo_available(&sent, "undo"),
+        Some(true),
+        "ada's step stands, and her Undo still takes it back"
+    );
+}

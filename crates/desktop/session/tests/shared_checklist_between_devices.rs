@@ -254,8 +254,11 @@ fn undo(device: &Device) {
     loop {
         if let Some(target) = device.offered_by(SHARED_CHECKLIST, "tilo.host:edit", "undo") {
             let answer = device.act_wait(&target, &json!({}));
-            assert!(
-                answer.get("err").is_none(),
+            // Taken back is an undo that ran and succeeded: one still waiting for an answer, or
+            // one that failed, took nothing back.
+            assert_eq!(
+                answer.pointer("/update/state").and_then(Value::as_str),
+                Some("succeeded"),
                 "{} takes back its own step: {answer}\n{}",
                 device.label,
                 device.diagnostic()
