@@ -197,29 +197,16 @@ pub fn take_device_key(paths: &IdentityPaths) -> Result<DeviceKeyLock, PersistEr
     })
 }
 
-/// The record beside the key that names the process which took its lock: the lock file of a key
-/// the platform's secret store keeps, or, for a key kept in its own file, the record of who
-/// keeps it. Either way a process the key refuses reads it to name the holder, which
-/// `/proc/locks` cannot always answer (a container's mount or another filesystem need not list
-/// the key's lock there).
-fn owner_record_path(path: &Path) -> PathBuf {
+/// Where the lock of a key kept in the platform's secret store is taken: beside the place its
+/// key file would be, in the identity tree of the account whose store keeps it.
+fn platform_store_lock_path(path: &Path) -> PathBuf {
     path.with_file_name("keypair.lock")
-}
-
-/// Record this process as the key's lock holder, so a second process is told which one took it.
-/// Diagnostic, as the lock's own record is: the lock alone decides who writes as the device.
-fn record_lock_owner(path: &Path) -> io::Result<()> {
-    let record = owner_record_path(path);
-    if let Some(parent) = record.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&record, std::process::id().to_string())
 }
 
 /// The exclusive lock on the lock file of a key kept in the platform's secret store, with this
 /// process recorded in it so a second process is told which one took the key.
 fn platform_store_lock(path: &Path) -> Result<advisory_lock::FileLock, PersistError> {
-    let lock_path = owner_record_path(path);
+    let lock_path = platform_store_lock_path(path);
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -256,10 +243,7 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
     let lock = match advisory_lock::FileLock::try_exclusive(file) {
         Ok(lock) => lock,
         Err(advisory_lock::TryLockError::WouldBlock) => {
-            // The holder records itself beside the key as it takes it; `/proc/locks` is the
-            // fallback for a record a holder has not written yet (or one it could not).
-            let pid =
-                advisory_lock::owner_pid(&owner_record_path(path)).or_else(|| lock_owner(opened));
+            let pid = lock_owner(opened);
             return Err(PersistError::KeyInUse {
                 pid,
                 program: pid.and_then(program_of),
@@ -267,7 +251,6 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
         }
         Err(advisory_lock::TryLockError::Error(error)) => return Err(error.into()),
     };
-    record_lock_owner(path)?;
     let key = super::signing_key_from_open_file(
         lock.file(),
         path,
@@ -283,8 +266,7 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
 
 /// On Windows the key file is locked with `LockFileEx` over the whole file: a second process
 /// cannot lock it, nor read the bytes the lock covers, while the daemon keeps it. The key is read
-/// through the handle that took the lock. Windows does not say which process has a file locked,
-/// so the holder records itself beside the key and a refusal names it from there.
+/// through the handle that took the lock. Windows does not say which process has a file locked.
 #[cfg(not(unix))]
 fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), PersistError> {
     let file = fs::File::open(path).map_err(|error| {
@@ -296,15 +278,13 @@ fn take_file(path: &Path) -> Result<(SigningKey, advisory_lock::FileLock), Persi
     let lock = match advisory_lock::FileLock::try_exclusive(file) {
         Ok(lock) => lock,
         Err(advisory_lock::TryLockError::WouldBlock) => {
-            let pid = advisory_lock::owner_pid(&owner_record_path(path));
             return Err(PersistError::KeyInUse {
-                pid,
-                program: pid.and_then(program_of),
+                pid: None,
+                program: None,
             });
         }
         Err(advisory_lock::TryLockError::Error(error)) => return Err(error.into()),
     };
-    record_lock_owner(path)?;
     let key = super::signing_key_from_open_file(
         lock.file(),
         path,
