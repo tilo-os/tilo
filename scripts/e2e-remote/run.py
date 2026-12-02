@@ -653,8 +653,26 @@ class Run:
             except VmError as exc:
                 self.what_shows(box, f"onboarding attempt {attempt}")
                 if "did not finish" not in str(exc) or attempt == 3:
+                    self.sign_in_journal(box)
                     raise
                 print(f"{box.name}: onboarding still going after attempt {attempt}; again", flush=True)
+
+    def sign_in_journal(self, box: Box) -> None:
+        """How the account's sign-in went on `box`, into the log: whether its session was linked
+        to the device's service as its person's shell, what the sign-in's PAM module was told,
+        and what the daemon said of seats and persons this boot."""
+        try:
+            text = box.vm.root_exec(
+                f"journalctl -b --no-pager -o short-monotonic -t tilo-session-tds-{SLOT} "
+                "| grep -a -E 'tilo-session: (linked|started with no shell link|the link this)'; "
+                "journalctl -b --no-pager -o short-monotonic | grep -a -i -E "
+                "'pam_tilo|seats|signed.in|no person|shell link|withheld' | tail -n 60",
+                timeout=120, check=False)
+        except VmError as exc:
+            text = f"journalctl failed: {exc}"
+        print(f"--- {box.name}: its account's sign-in ---", flush=True)
+        for line in text.splitlines():
+            print("  " + line[:500], flush=True)
 
     def what_shows(self, box: Box, when: str) -> None:
         """What `box`'s session shows and holds now, into the log: a failed run keeps no outputs."""
