@@ -229,6 +229,7 @@ tilo-workspace-rename = Den Arbeitsbereich umbenennen
 tilo-workspace-member-name = Deinen Namen festlegen
 tilo-workspace-set-device-work = Deine Arbeit auf einem Gerät ausführen oder nicht
 tilo-workspace-unban = Entsperren
+tilo-workspace-delegate-connection = Einer App deine Verbindung überlassen
 tilo-workspace-call = Einen Anruf moderieren
 tilo-workspace-publish = Öffentlich machen
 tilo-workspace-unpublish = Privat machen
@@ -360,3 +361,9 @@ workspace-admit-not-member = Diese Person ist kein Mitglied dieses Arbeitsbereic
 keys-outside = Dieses Gerät kann die privaten Einträge dieses Arbeitsbereichs nicht lesen.
 keys-confirming = Warten, bis dein anderes Gerät dieses Gerät bestätigt
 keys-unconfirmed = Dein anderes Gerät hat dieses nicht rechtzeitig bestätigt, daher kann dieses Gerät die privaten Einträge dieses Arbeitsbereichs noch nicht lesen. Öffne Tilo auf deinem anderen Gerät und versuche es dann erneut.
+
+# Die Verben des Aktivitäts-Anbieters des Arbeitsbereichs (tilo.activity); der Host benennt die
+# Aktionen eines Anbieters als <App>-<Aktion>.
+tilo-activity-summary = Eine Zusammenfassung der Aktivität im Arbeitsbereich lesen
+tilo-activity-explain = Erklären, wie über aktuelle Aktivität entschieden wurde
+tilo-activity-ambient = Die gemeinsame Aktivität im Arbeitsbereich lesen

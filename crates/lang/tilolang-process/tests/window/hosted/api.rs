@@ -178,7 +178,7 @@ fn an_agent_reads_what_the_app_holds_and_each_item_it_names() {
         .unwrap();
     settle(&mut app);
     let read = |app: &mut Session, resource: &str| {
-        let read = action_id(app, resource, "Read the content");
+        let read = action_id(app, resource, "Read");
         let (invoker, context) = agent_session();
         app.invoke(Some(invoker), Some(&context), resource, &read, &Map::new())
             .unwrap()

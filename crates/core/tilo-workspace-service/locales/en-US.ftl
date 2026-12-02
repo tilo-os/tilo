@@ -235,6 +235,7 @@ tilo-workspace-rename = Rename the workspace
 tilo-workspace-member-name = Set your name
 tilo-workspace-set-device-work = Run your work on a device or not
 tilo-workspace-unban = Unban
+tilo-workspace-delegate-connection = Let an app keep your connection
 tilo-workspace-call = Moderate a call
 tilo-workspace-publish = Make public
 tilo-workspace-unpublish = Make private
@@ -366,3 +367,9 @@ workspace-admit-not-member = This person is not a member of the workspace.
 keys-outside = This device can't read this workspace's private records.
 keys-confirming = Waiting for your other device to confirm this one
 keys-unconfirmed = Your other device didn't confirm this one in time, so this device can't read this workspace's private records yet. Open Tilo on your other device, then try again.
+
+# The verbs of the workspace's activity provider (tilo.activity), read as the host names a
+# provider's actions: <app>-<action>.
+tilo-activity-summary = Read workspace activity summary
+tilo-activity-explain = Explain recent activity decisions
+tilo-activity-ambient = Read ambient workspace activity

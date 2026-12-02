@@ -199,6 +199,9 @@ device-files-copy-into = Copy
 device-files-trash = Move to Trash
 device-files-restore = Put back
 device-files-write-file = Write a file
+device-files-purge = Delete for good
+device-files-compress = Compress
+device-files-extract = Extract
 device-files-undo = Take back
 offload-place = Place
 

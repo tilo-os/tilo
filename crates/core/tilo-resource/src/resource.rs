@@ -1171,7 +1171,11 @@ pub(crate) fn field_edit_spec(
         vocabulary,
         (vocabulary.shape)(),
         schema,
-        format!("Edit a {} field", vocabulary.label),
+        crate::record_words::word_of_kind(
+            "record-field-edit",
+            "Change a { $kind } field",
+            (vocabulary.kind, vocabulary.label, vocabulary.catalogue),
+        ),
         "The path of the field from the record's root, and the operation",
         now,
     )
@@ -2261,7 +2265,11 @@ pub(crate) fn apply_spec(vocabulary: &'static Vocabulary) -> ActionSpec {
     };
     ActionSpec::typed(
         APPLY,
-        format!("Apply {} edit", vocabulary.label),
+        crate::record_words::word_of_kind(
+            "record-apply",
+            "Change { $kind }",
+            (vocabulary.kind, vocabulary.label, vocabulary.catalogue),
+        ),
         "Action as JSON",
         ExecutionLocus::ClientLocal,
         vec![apply_param(vocabulary)],
@@ -2397,7 +2405,11 @@ pub(crate) fn group_spec(vocabulary: &'static Vocabulary) -> ActionSpec {
     };
     ActionSpec::typed(
         crate::GROUP,
-        format!("Apply several {} edits as one", vocabulary.label),
+        crate::record_words::word_of_kind(
+            "record-group",
+            "Make several { $kind } changes at once",
+            (vocabulary.kind, vocabulary.label, vocabulary.catalogue),
+        ),
         "Invocations as JSON",
         ExecutionLocus::ClientLocal,
         vec![group_param(vocabulary)],
@@ -2613,9 +2625,22 @@ fn publish_own(
         }
         resource = resource.with_action(spec);
     }
-    resource = resource
-        .with_action(kept.apply.clone())
-        .with_action(kept.group.clone());
+    // The typed edit and the group are kept as they were built, but their labels are read
+    // again here: what a person reads them by is the language of this answer, not the one they
+    // were first built in.
+    let mut apply = kept.apply.clone();
+    apply.type_mut().label = crate::record_words::word_of_kind(
+        "record-apply",
+        "Change { $kind }",
+        (vocabulary.kind, vocabulary.label, vocabulary.catalogue),
+    );
+    let mut group = kept.group.clone();
+    group.type_mut().label = crate::record_words::word_of_kind(
+        "record-group",
+        "Make several { $kind } changes at once",
+        (vocabulary.kind, vocabulary.label, vocabulary.catalogue),
+    );
+    resource = resource.with_action(apply).with_action(group);
     if vocabulary.edits {
         resource = resource.with_action(field_edit_spec(vocabulary, own.now));
     }

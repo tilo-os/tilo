@@ -199,6 +199,9 @@ device-files-copy-into = Kopieren
 device-files-trash = In den Papierkorb legen
 device-files-restore = Zurücklegen
 device-files-write-file = Eine Datei schreiben
+device-files-purge = Endgültig löschen
+device-files-compress = Komprimieren
+device-files-extract = Entpacken
 device-files-undo = Zurücknehmen
 offload-place = Platzieren
 

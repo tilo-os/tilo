@@ -18,3 +18,10 @@ example-backups-restore = Restore a snapshot
 # The name an item nobody named is offered under: the label field it has none of is the record's
 # own, so the word stands in wherever the item is listed, in the reading person's language.
 resource-unnamed-item = Untitled
+
+# What every record's own actions are called: reading it, changing a field, applying a typed
+# change, and applying several as one. { $kind } is the record's name in the reader's language.
+record-read = Read
+record-apply = Change { $kind }
+record-group = Make several { $kind } changes at once
+record-field-edit = Change a { $kind } field

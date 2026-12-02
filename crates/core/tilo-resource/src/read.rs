@@ -91,10 +91,11 @@ pub fn resource_of(payload: &[u8]) -> Option<String> {
 
 fn spec_on(record: Option<&str>, item: Option<&str>) -> tilo_actions::ActionSpec {
     let (record, item) = (record.map(str::to_owned), item.map(str::to_owned));
+    let label = crate::record_words::word("record-read", "Read");
     let mut spec = tilo_actions::ActionSpec::typed_operation(
         "read",
-        "Read the content",
-        "Read the content",
+        label.clone(),
+        label,
         tilo_actions::OperationKind::View,
         TYPE,
         vec![
