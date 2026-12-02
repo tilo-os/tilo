@@ -742,3 +742,57 @@ fn a_revoked_device_is_refused_even_when_it_is_listed() {
         Ok((root.verifying_key().to_bytes(), false, true)),
     );
 }
+
+/// A link verified a workspace service's certificate before its device was revoked: the next
+/// admit reads the certificate again and refuses it, though no revocation names the service.
+#[test]
+fn a_linked_service_is_refused_once_its_device_is_revoked() {
+    let root = SigningKey::from_bytes(&[111; 32]);
+    let desk_key = SigningKey::from_bytes(&[112; 32]);
+    let mut workspace = crate::test_support::Workspace::new(
+        crate::test_support::WorkspaceId::from_u128(111),
+        "Desk",
+    );
+    workspace
+        .policy
+        .set_owner(person_id_for_root(root.verifying_key().to_bytes()));
+    let route = CrdtRoute::cluster(workspace.id().to_string());
+    let mut tree = WorkspaceTree::default();
+    tree.workspaces.push(workspace);
+    let membership = tree.shared();
+    let desk = device_certificate(&root, &desk_key);
+    let mut service = tilo_user_identity::prepare_service_cert(
+        &desk,
+        SigningKey::from_bytes(&[113; 32])
+            .verifying_key()
+            .to_bytes(),
+        "Desk's workspaces",
+        desk.issued_at_ns,
+    );
+    tilo_user_identity::sign_device_cert(&mut service, &desk_key).unwrap();
+    let fanout = Arc::new(FanoutState::new());
+    let (state, _bridge_rx) = AppBrokerState::new(
+        &fanout,
+        Arc::new(Mutex::new(BrokerChannels::default())),
+        PeerPublisher::disabled(),
+        Some(membership.clone()),
+        None,
+    );
+    state
+        .admit_certificate(&route, &service, false)
+        .expect("the desk's service is admitted while the desk is the person's");
+
+    let mut revocation = tilo_user_identity::RevocationEntry {
+        user_public_key: desk.user_public_key,
+        revoked_device_public_key: desk.device_public_key,
+        revoked_at_ns: desk.issued_at_ns + 1,
+        reason: tilo_user_identity::RevocationReason::Compromised,
+        signature: [0; 64],
+    };
+    tilo_user_identity::sign_revocation_entry(&mut revocation, &root).unwrap();
+    membership.write().revoked.insert(revocation).unwrap();
+    assert!(
+        state.admit_certificate(&route, &service, false).is_err(),
+        "the revoked desk's service is admitted no more"
+    );
+}
