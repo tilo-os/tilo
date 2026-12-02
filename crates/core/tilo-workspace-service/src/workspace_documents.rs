@@ -106,6 +106,23 @@ impl WorkspaceDocuments {
     /// `workspace_id` is not a workspace this host keeps, or a kept frame
     /// could not be read back.
     pub async fn retained(&self, workspace_id: WorkspaceId) -> Result<Vec<RetainedBody>, String> {
+        self.retained_since(workspace_id, &[]).await
+    }
+
+    /// Every channel's governance and change to the workspace's own state `workspace_id`'s store
+    /// keeps, as [`Self::retained`], then only the writes kept after `cursors`, in the store's
+    /// order: what a copy that took in every write up to `cursors` has yet to take in. A line
+    /// the store retired past its cursor (a checkpoint covers what it held) is read again from
+    /// the earliest frame the store keeps of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::retained`].
+    pub async fn retained_since(
+        &self,
+        workspace_id: WorkspaceId,
+        cursors: &[tilo_peer_state::store::Cursor],
+    ) -> Result<Vec<RetainedBody>, String> {
         // A workspace this host does not keep has nothing to replay, and a
         // caller must be able to tell that from a workspace that is here and
         // holds nothing yet. The registry is what keeps: a member copy this
@@ -120,7 +137,7 @@ impl WorkspaceDocuments {
         for (author, message) in self.store.channels(workspace_id) {
             bodies.push(body_of(author, &message)?);
         }
-        let mut cursors = Vec::new();
+        let mut cursors = cursors.to_vec();
         loop {
             let replay = self
                 .store
@@ -130,6 +147,15 @@ impl WorkspaceDocuments {
                     tilo_peer_state::store::Budget::default(),
                 )
                 .map_err(|error| error.to_string())?;
+            if !replay.floors.is_empty() {
+                cursors.retain(|cursor| {
+                    !replay
+                        .floors
+                        .iter()
+                        .any(|floor| floor.lineage == cursor.lineage)
+                });
+                continue;
+            }
             tilo_peer_state::store::advance(&mut cursors, &replay.frames);
             for message in &replay.frames {
                 let author = tilo_peer_state::store::author_of(message).unwrap_or_default();
@@ -191,9 +217,9 @@ impl WorkspaceDocuments {
         }
     }
 
-    /// Every kept body of `workspace_id`, as [`Self::retained`] once the
-    /// writes this host made are durable: the store is durable when it
-    /// answers, so this is the same read.
+    /// The kept bodies of `workspace_id` after `cursors`, as [`Self::retained_since`] once the
+    /// writes this host made are durable: the store is durable when it answers, so this is the
+    /// same read.
     ///
     /// # Errors
     ///
@@ -201,8 +227,9 @@ impl WorkspaceDocuments {
     pub(crate) async fn retained_settled(
         &self,
         workspace_id: WorkspaceId,
+        cursors: &[tilo_peer_state::store::Cursor],
     ) -> Result<Vec<RetainedBody>, String> {
-        self.retained(workspace_id).await
+        self.retained_since(workspace_id, cursors).await
     }
 
     /// The kept bodies of `channel`, one record's route, up to `max_bytes` of them.

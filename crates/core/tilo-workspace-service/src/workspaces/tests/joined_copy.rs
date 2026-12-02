@@ -1143,6 +1143,109 @@ async fn retains_document(workspaces: &Workspaces, workspace: &str, document: &s
         })
 }
 
+/// A replay of what the desk's store keeps, as an app surface that arrives or a write that lands
+/// asks for one: how many writes it read.
+async fn replay_read(desk: &TestHost, workspace: &str) -> usize {
+    replayed(desk.workspaces(), workspace).await;
+    *crate::workspaces::replays::of(workspace)
+        .last()
+        .expect("the replay was counted")
+}
+
+/// Every app surface that arrives and every write a replay lands asks for another replay. Each
+/// reads only what the store kept since the one before: none when nothing arrived, and the home
+/// device's next note when that arrived, never the whole history again.
+#[tokio::test]
+async fn a_replay_reads_only_what_arrived_since_the_last() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    tilo_test_env::within("the desk reads the home device's note", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let history: usize = crate::workspaces::replays::of(&workspace)
+        .iter()
+        .sum::<usize>()
+        + replay_read(&desk, &workspace).await;
+    assert!(
+        history > 0,
+        "the desk's store keeps the home device's writes"
+    );
+    assert_eq!(
+        replay_read(&desk, &workspace).await,
+        0,
+        "a replay after one that settled everything reads nothing"
+    );
+
+    write_note(home.workspaces(), &workspace, "later", "from home, later").await;
+    tilo_test_env::within("the desk reads the later note", async {
+        while !reads_note(desk.workspaces(), &workspace, "later").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let since = replay_read(&desk, &workspace).await;
+    assert!(
+        since < history,
+        "the replay after the later note reads what arrived since, not all {history} writes again: {since}"
+    );
+    assert_eq!(replay_read(&desk, &workspace).await, 0);
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// A write a replay cannot settle yet (here the home device's note, sealed under a reader group
+/// the desk is not let into yet) is read again by every replay after it, and lands once what it
+/// waits for arrives; a replay then reads nothing more of it.
+#[tokio::test]
+async fn a_write_waiting_for_its_keys_is_replayed_until_it_lands() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+    tilo_test_env::within("the desk waits for the group's keys", async {
+        while !desk_keys.joins(&workspace, &readers) {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(!reads_note(desk.workspaces(), &workspace, "home").await);
+    let waiting = replay_read(&desk, &workspace).await;
+    assert!(waiting > 0, "the note waiting for its keys is replayed");
+    assert_eq!(
+        replay_read(&desk, &workspace).await,
+        waiting,
+        "a replay while it waits reads it again"
+    );
+
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    tilo_test_env::within("the desk reads the home device's note", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    replay_read(&desk, &workspace).await;
+    assert_eq!(
+        replay_read(&desk, &workspace).await,
+        0,
+        "once the note landed, a replay reads nothing of it again"
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// Replay what `workspaces` keeps for `workspace`, and answer once that replay ended: woken by
 /// each replay's start and end, never by a clock.
 async fn replayed(workspaces: &Workspaces, workspace: &str) {

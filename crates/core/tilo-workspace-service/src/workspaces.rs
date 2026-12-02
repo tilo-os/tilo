@@ -423,6 +423,12 @@ pub struct HostedWorkspace {
     /// resources ([`Workspaces::recall_member_resources`]): a recall takes in only what was kept
     /// after. A line stops at a frame that waits for keys, so the recall after them takes it in.
     recalled: Vec<tilo_peer_state::store::Cursor>,
+    /// How far each line of the writes the store keeps was settled in this copy by a replay
+    /// ([`Workspaces::replay`]): the next replay reads only what was kept after. A line stops at
+    /// a write the copy does not hold for good yet (one waiting for keys or for its app's
+    /// surface, or one let go), so the replay after what it waits for takes it in. Kept in
+    /// memory: a start reads the whole history once anyway.
+    replayed: Vec<tilo_peer_state::store::Cursor>,
     /// For a member copy, the frames it kept and could not take in yet, by line and number:
     /// sealed under keys this device does not hold, or under a genesis that lost
     /// ([`Workspaces::take_in_what_keys_open`] tries them again as its keys change). `None` until
@@ -707,6 +713,7 @@ impl HostedWorkspace {
             handed_by: holding::handed_by(&path),
             member: member::member_of(&path)?,
             recalled: Vec::new(),
+            replayed: Vec::new(),
             unopened: None,
             keys_wanted: Arc::new(tokio::sync::Notify::new()),
             after_the_pass: Arc::default(),
@@ -3816,7 +3823,13 @@ impl Workspaces {
             let hosted = state.lock().await;
             (hosted.workspace_id(), hosted.peer().clone())
         };
-        let retained = match self.inner.records.retained_settled(workspace_id).await {
+        let replayed = state.lock().await.replayed.clone();
+        let retained = match self
+            .inner
+            .records
+            .retained_settled(workspace_id, &replayed)
+            .await
+        {
             Ok(retained) => retained,
             Err(error) => {
                 tracing::warn!(%workspace, %error, "hosted workspace did not replay what its members wrote");
@@ -3854,8 +3867,11 @@ impl Workspaces {
         {
             tracing::warn!(%workspace, %error, "the governance a replay judges by was not read ahead");
         }
+        #[cfg(test)]
+        replays::read(workspace, &retained);
         let mut hosted = state.lock().await;
-        self.recall_retained(&mut hosted, retained).await
+        self.recall_retained(&mut hosted, retained, follow::Replayed::Marked)
+            .await
     }
 
     /// Ask the key holders of `app`'s `record`'s channel in `workspace` to
@@ -4564,5 +4580,39 @@ impl Asked {
         } else {
             Self::Here
         }
+    }
+}
+
+/// How many writes each replay of a workspace read ([`Workspaces::replay`]), for a test to say a
+/// replay reads only what arrived since the one before.
+#[cfg(test)]
+pub(crate) mod replays {
+    use std::sync::Mutex;
+
+    static READ: Mutex<Vec<(String, usize)>> = Mutex::new(Vec::new());
+
+    pub(super) fn read(workspace: &str, retained: &[crate::workspace_documents::RetainedBody]) {
+        let writes = retained
+            .iter()
+            .filter(|retained| {
+                matches!(
+                    neighbour_wire::NeighbourMsg::decode(&retained.body),
+                    Ok(neighbour_wire::NeighbourMsg::AppDocument { .. })
+                )
+            })
+            .count();
+        READ.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((workspace.to_owned(), writes));
+    }
+
+    /// The writes each replay of `workspace` read so far, in order.
+    pub(crate) fn of(workspace: &str) -> Vec<usize> {
+        READ.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(of, _)| of == workspace)
+            .map(|(_, writes)| *writes)
+            .collect()
     }
 }

@@ -1453,7 +1453,9 @@ impl Workspaces {
                 _ => None,
             })
             .collect();
-        let _waiting = self.recall_retained(workspace, retained).await;
+        let _waiting = self
+            .recall_retained(workspace, retained, Replayed::Whole)
+            .await;
         self.carry_held(workspace, &kept)
     }
 
@@ -1516,8 +1518,11 @@ impl Workspaces {
         &self,
         workspace: &mut HostedWorkspace,
         retained: Vec<crate::workspace_documents::RetainedBody>,
+        replayed: Replayed,
     ) -> Option<collab_types::EncryptionMetadata> {
         let (mut changed, mut again) = (false, false);
+        // The lines a write not settled here stopped: nothing after it on its line is marked.
+        let mut stopped = Vec::new();
         let mut waiting: Option<collab_types::EncryptionMetadata> = None;
         // The documents this replay changed: whoever follows them is told, as a write taken in
         // as it is made tells them, since a replay runs again whenever something a write waited
@@ -1547,6 +1552,7 @@ impl Workspaces {
             if (own && !written_as_a_record(&message))
                 || matches!(message, neighbour_wire::NeighbourMsg::SyncResp { .. })
             {
+                replayed.mark(workspace, &mut stopped, &message, true);
                 continue;
             }
             // A write this host refused for good is settled: its verdict is on record and its
@@ -1557,6 +1563,7 @@ impl Workspaces {
                 .workspace()
                 .refused_for_good(&self.inner.host.cert, &message)
             {
+                replayed.mark(workspace, &mut stopped, &message, true);
                 continue;
             }
             let followed = self
@@ -1598,6 +1605,12 @@ impl Workspaces {
             }
             // A compaction whose record keys are not here yet is kept by the store it came
             // from: the next replay, once they are, takes it in.
+            // Settled: refused for good, or held by the copy now. A write waiting for keys or for
+            // its app's surface, or one the copy let go, is read again by the next replay.
+            let mut settled = !matches!(
+                restored,
+                super::resources::Restored::Waiting(_) | super::resources::Restored::Lost(_)
+            );
             if let Some(reason) =
                 refused.filter(|_| behind != Some(super::follow::BehindRefusal::Keys))
             {
@@ -1608,9 +1621,13 @@ impl Workspaces {
                     &reason,
                 );
                 changed |= filed.changed;
-            } else if took && self.landed(workspace, &message) {
-                changed = true;
+            } else {
+                if took && self.landed(workspace, &message) {
+                    changed = true;
+                }
+                settled &= behind.is_none() && holds_write(workspace, &message, restored);
             }
+            replayed.mark(workspace, &mut stopped, &message, settled);
         }
         if changed {
             let _ = tilo_failure::ignored!(
@@ -1744,6 +1761,76 @@ fn written_as_a_record(message: &neighbour_wire::NeighbourMsg) -> bool {
         neighbour_wire::NeighbourMsg::AppDocument { document_id, envelope, .. }
             if !envelope.is_whole_resource() || collab_types::is_store_document(document_id)
     )
+}
+
+/// Whether a replay marks how far it settled each line of the writes the store keeps
+/// ([`HostedWorkspace::replayed`]), so the next reads only what was kept after.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Replayed {
+    /// A replay of what arrived since the last ([`Workspaces::replay`]): it marks what it settled.
+    Marked,
+    /// A read of the whole history (a start, a link): it leaves the mark where it is.
+    Whole,
+}
+
+impl Replayed {
+    /// Move `workspace`'s mark past `message` when it is `settled` and its line was not stopped
+    /// before it in this replay; a write not settled stops its line.
+    fn mark(
+        self,
+        workspace: &mut HostedWorkspace,
+        stopped: &mut Vec<tilo_peer_state::store::Lineage>,
+        message: &neighbour_wire::NeighbourMsg,
+        settled: bool,
+    ) {
+        if self != Self::Marked {
+            return;
+        }
+        let Ok(frame) = tilo_peer_state::store::Frame::of(message) else {
+            return;
+        };
+        if !settled {
+            stopped.push(frame.lineage);
+        }
+        if !stopped.contains(&frame.lineage) {
+            tilo_peer_state::store::advance(&mut workspace.replayed, std::slice::from_ref(message));
+        }
+    }
+}
+
+/// Whether `workspace`'s copy holds `message`, a write of a record, taken in for good: one of the
+/// record's writes, none of the record's changes waits for what it builds on, and a record the
+/// workspace's store places is placed (`restored`). A write the copy let go, or holds until its
+/// app's version or record arrives, is not.
+fn holds_write(
+    workspace: &HostedWorkspace,
+    message: &neighbour_wire::NeighbourMsg,
+    restored: super::resources::Restored,
+) -> bool {
+    let neighbour_wire::NeighbourMsg::AppDocument {
+        app_id,
+        document_id,
+        envelope,
+        ..
+    } = message
+    else {
+        return true;
+    };
+    if collab_types::is_store_document(document_id)
+        && !matches!(
+            restored,
+            super::resources::Restored::Taken | super::resources::Restored::Held
+        )
+    {
+        return false;
+    }
+    let peer = workspace.peer();
+    !peer.holds_waiting(app_id, document_id)
+        && peer
+            .publication()
+            .sealed_history(app_id, document_id)
+            .iter()
+            .any(|write| write.signature == envelope.signature)
 }
 
 /// The write `retained` holds, decoded; `None` for one that is not a write to
