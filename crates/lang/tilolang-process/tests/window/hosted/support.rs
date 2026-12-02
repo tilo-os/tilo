@@ -102,11 +102,20 @@ enum Window {
 
 /// Run `act` on the display-less driver with the person's input: each press it hands the window
 /// carries the compositor's next serial, as a window process's surface says it, so a call the
-/// press makes is theirs and none a program makes inherits it.
+/// press makes is theirs and none a program makes inherits it. The harness window is the
+/// person's from its start ([`Window::in_harness_sized`]); this says so where the window's
+/// methods hand it the person's input.
 fn input<R>(window: &mut Driver, act: impl FnOnce(&mut Driver) -> R) -> R {
     window.note_person_input(true);
-    let out = act(window);
+    act(window)
+}
+
+/// Run `act` on the display-less driver as an act no press of the person's proves (a program's, a
+/// screen reader's): the driver serials none of it, so a call it makes names no press.
+fn as_a_program<R>(window: &mut Driver, act: impl FnOnce(&mut Driver) -> R) -> R {
     window.note_person_input(false);
+    let out = act(window);
+    window.note_person_input(true);
     out
 }
 
@@ -119,7 +128,12 @@ impl Window {
     /// The display-less driver over `hosted`, in a window `viewport` logical pixels: a phone's width,
     /// where a window is drawn at its narrowest.
     fn in_harness_sized(hosted: HostedWindow, viewport: (u32, u32)) -> Self {
-        let harness = Driver::new(ui::State::new(), Box::new(hosted), viewport);
+        let mut harness = Driver::new(ui::State::new(), Box::new(hosted), viewport);
+        // The window the harness stands in for is the person's: a click or a key it hands the
+        // window carries the compositor's serial, so the call the press makes is theirs and the
+        // window sends the app the press it was handled with. An act no press of the person's
+        // proves runs through [`as_a_program`].
+        harness.note_person_input(true);
         Self::Harness(Box::new(harness))
     }
 
