@@ -4607,6 +4607,7 @@ pub(crate) mod replays {
     }
 
     /// The writes each replay of `workspace` read so far, in order.
+    #[cfg(feature = "apps")]
     pub(crate) fn of(workspace: &str) -> Vec<usize> {
         READ.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

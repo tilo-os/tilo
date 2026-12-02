@@ -1604,6 +1604,7 @@ pub(crate) mod write_work {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// The work one measured write did.
+    #[cfg(all(unix, feature = "files", feature = "test-support"))]
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub(crate) struct Work {
         /// Changes the write's bytes decoded to.
@@ -1738,6 +1739,7 @@ pub(crate) mod write_work {
         add(&RELOADED_CHANGES, by);
     }
 
+    #[cfg(all(unix, feature = "files", feature = "test-support"))]
     pub(crate) fn snapshot() -> Work {
         Work {
             decoded: DECODED.load(Ordering::Relaxed),
@@ -1762,6 +1764,7 @@ pub(crate) mod write_work {
     }
 
     /// Zero the counts before one measured write.
+    #[cfg(all(unix, feature = "files", feature = "test-support"))]
     pub(crate) fn reset() {
         for counter in [
             &DECODED,
