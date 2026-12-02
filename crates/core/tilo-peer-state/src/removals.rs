@@ -177,6 +177,39 @@ pub fn recorded(doc: &AutoCommit) -> Result<BTreeSet<[u8; 32]>, String> {
         .collect())
 }
 
+/// The devices whose removal the workspace's device `rows` carry: each key a revocation names,
+/// and each row's key the revocations refuse through what issued it
+/// ([`tilo_user_identity::revocation::cert_refused`]), such as a revoked device's workspace
+/// service, which no revocation names and which leaves with the device. Every copy reads the
+/// same rows, so every copy cuts the same devices.
+pub(crate) fn removed<'a>(
+    rows: impl Iterator<Item = &'a crate::state::DeviceRow> + Clone,
+) -> BTreeSet<[u8; 32]> {
+    let entries = rows
+        .clone()
+        .flat_map(|row| &row.revocations)
+        .collect::<Vec<_>>();
+    let revoked_at = |root: &[u8; 32], key: &[u8; 32]| {
+        entries
+            .iter()
+            .filter(|entry| {
+                entry.user_public_key == *root && entry.revoked_device_public_key == *key
+            })
+            .map(|entry| entry.revoked_at_ns)
+            .min()
+    };
+    let issued = rows
+        .filter(|row| {
+            tilo_user_identity::revocation::cert_refused(&row.device_cert, None, revoked_at)
+        })
+        .map(|row| row.device_cert.device_public_key);
+    entries
+        .iter()
+        .map(|entry| entry.revoked_device_public_key)
+        .chain(issued)
+        .collect()
+}
+
 /// Write the cut of `device`'s removal into `doc`: `held`, what the writer had
 /// taken of the device, by route ([`crate::coverage::route_key`]). A removal
 /// whose cut is written keeps it: nothing is written, and the answer is

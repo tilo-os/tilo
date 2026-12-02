@@ -717,3 +717,51 @@ fn assert_foreign(peer: &StatePeer, source: [u8; 32], now: SystemTime, role: Rol
     let invite = roles::governance_action(peer.workspace_id(), roles::governance::ADD_MEMBER);
     assert!(!permissions.allows(&invite, ActionKind::Undoable, now));
 }
+
+/// A device's workspace service certified again after it wrote is judged by the certificate the
+/// workspace knows it by, and that one is refused once its device is revoked: the service goes
+/// with the device, though no revocation names it.
+#[test]
+fn a_service_judged_by_its_known_certificate_goes_with_its_revoked_device() {
+    let (a, (b, bc)) = (crate::fixture::device(1, 2), crate::fixture::device(1, 3));
+    let service_key = SigningKey::from_bytes(&[0x57; 32]);
+    let service_of = |issued_at_ns| {
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &bc,
+            service_key.verifying_key().to_bytes(),
+            "Desk's workspaces",
+            issued_at_ns,
+        );
+        tilo_user_identity::sign_device_cert(&mut service, &b).unwrap();
+        service
+    };
+    let known = service_of(bc.issued_at_ns);
+    let source = known.device_public_key;
+    let mut peer = crate::fixture::Founding::by(&a).with([&bc, &known]).peer();
+    let now = crate::fixture::at();
+    // The certificate it carries now was issued after the moment asked about.
+    peer.core.certificates.insert(
+        source,
+        VerifiedCertificate::historical_typed(service_of(now_ns(now + Duration::from_secs(3600))))
+            .unwrap(),
+    );
+    assert!(
+        peer.permissions(source, now).is_ok(),
+        "the workspace's certificate answers for it while the desk is the person's"
+    );
+
+    let mut revocation = tilo_user_identity::RevocationEntry {
+        user_public_key: bc.user_public_key,
+        revoked_device_public_key: bc.device_public_key,
+        revoked_at_ns: bc.issued_at_ns + 1,
+        reason: tilo_user_identity::RevocationReason::Compromised,
+        signature: [0; 64],
+    };
+    tilo_user_identity::sign_revocation_entry(&mut revocation, &SigningKey::from_bytes(&[1; 32]))
+        .unwrap();
+    peer.core.revocations.insert(revocation).unwrap();
+    assert!(
+        peer.permissions(source, now).is_err(),
+        "the revoked desk's service is no one's"
+    );
+}

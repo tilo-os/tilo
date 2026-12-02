@@ -120,11 +120,13 @@ impl PeerGovernance<'_> {
         let Ok(recorded) = crate::removals::recorded(doc) else {
             return false;
         };
-        doc.identities()
-            .values()
-            .filter_map(|identity| identity.as_ref().ok())
-            .flat_map(|identity| &identity.revocations)
-            .any(|entry| !recorded.contains(&entry.revoked_device_public_key))
+        crate::removals::removed(
+            doc.identities()
+                .values()
+                .filter_map(|identity| identity.as_ref().ok()),
+        )
+        .iter()
+        .any(|device| !recorded.contains(device))
     }
     /// Every removal the workspace's governance carries, from its device rows: what the
     /// workspace says of its devices, never what a copy's revocation list has heard.
@@ -1072,12 +1074,10 @@ impl PeerGovernanceMut<'_> {
         // this replica holds it now. A removal the governance carried before
         // cuts were kept gets its cut here too: this replica refused
         // everything of the device since, so what it holds of it is what the
-        // workspace had taken.
-        let removed: BTreeSet<[u8; 32]> = projected
-            .iter()
-            .flat_map(|(_, _, identity)| &identity.revocations)
-            .map(|entry| entry.revoked_device_public_key)
-            .collect();
+        // workspace had taken. What a removed device issued and leaves with it, such as its
+        // workspace service, gets its cut too, though no revocation names it: its writes are
+        // then history or refused, the same on every copy, and none waits for a cut.
+        let removed = crate::removals::removed(projected.iter().map(|(_, _, identity)| identity));
         for device in removed {
             changed |= crate::removals::write(&mut doc, &device, &self.peer.taken_from(&device))
                 .map_err(err)?;

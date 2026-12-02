@@ -685,3 +685,85 @@ tilo_test_env::scenario! {
         assert!(refused.contains("revoked"), "{refused}");
     }
 }
+
+/// A removed device's workspace service leaves with it, though no revocation names the service:
+/// its removal gets a cut beside the device's. A copy that took the service's write before the
+/// removal and one handed it afterwards then agree that it is history, and what the service
+/// signs after is refused on both, never held waiting for a cut.
+#[test]
+fn what_a_removed_device_issued_is_cut_with_it() {
+    let (a, (b, bc)) = (crate::fixture::device(1, 2), crate::fixture::device(1, 3));
+    let service_key = SigningKey::from_bytes(&[0x57; 32]);
+    let mut service = tilo_user_identity::prepare_service_cert(
+        &bc,
+        key_of(&service_key),
+        "Desk's workspaces",
+        bc.issued_at_ns,
+    );
+    tilo_user_identity::sign_device_cert(&mut service, &b).unwrap();
+    let mut document = AutoCommit::new();
+    document.put(ROOT, "value", "native").unwrap();
+    document.commit_edit("fixture", "value", &a.1.user_public_key);
+    let mut owner_copy = crate::fixture::Founding::by(&a)
+        .with([&bc, &service])
+        .seeding(DOCUMENT, document.save())
+        .peer();
+    let now = crate::fixture::at();
+    let founding = owner_copy
+        .publication_mut()
+        .bootstrap_messages(&a.0, now)
+        .unwrap();
+    let services = write_at(&mut owner_copy, &service_key, "service", now);
+    let mut before_removal = owner_copy.clone();
+    assert!(
+        owner_copy
+            .governance_mut()
+            .publish_member_revocations(&[removal_of(&b, RevocationReason::Lost, now)], &a.0, now)
+            .unwrap()
+    );
+    assert!(
+        crate::removals::recorded(owner_copy.core.workspace_doc.as_ref().unwrap())
+            .unwrap()
+            .contains(&key_of(&service_key)),
+        "the service's removal has its cut"
+    );
+    assert!(!owner_copy.governance().lacks_removal_cuts());
+
+    let mut joiner = StatePeer::new(
+        owner_copy.workspace_id(),
+        a.1.clone(),
+        vec![],
+        RevocationList::new(),
+        now,
+    )
+    .unwrap();
+    for message in founding {
+        joiner.receive_from(live(&a.0), message, now).unwrap();
+    }
+    joiner
+        .receive_from(live(&a.0), owner_copy.workspace_message(), now)
+        .unwrap();
+    let taken = joiner
+        .receive_from(retained(&service_key), services, now)
+        .unwrap();
+    assert!(
+        taken.changed && says(&joiner, "service"),
+        "what the service wrote before the removal is history here too"
+    );
+    assert_eq!(heads(&joiner), heads(&owner_copy));
+    assert_eq!(joiner.incomplete_reason(), None);
+
+    let late = write_at(&mut before_removal, &service_key, "late", now);
+    for (who, peer) in [
+        ("the host", &owner_copy),
+        ("a copy that joined after", &joiner),
+    ] {
+        let mut peer = peer.clone();
+        let refused = peer
+            .receive_from(retained(&service_key), late.clone(), now)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("revoked"), "{who}: {refused}");
+        assert!(!says(&peer, "late"), "{who}");
+    }
+}
