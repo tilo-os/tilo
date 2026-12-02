@@ -229,10 +229,16 @@ fn making_the_assistant_is_a_step_of_the_persons_press() {
     let mut session = Session::brokered_as(&route, spec, super::Window::in_harness);
     platform.models(&keyed());
     session.settle();
-    tilo_ui_base::press::note(9);
     session.window.press_named("Set up the assistant");
+    // The serial the harness issued the person's press: the compositor's next, as the window
+    // reads it with the event. The step names it, never a serial a test made up.
+    let issued = tilo_ui_base::press::current();
     session.settle();
     tilo_ui_base::press::forget();
+    assert!(
+        issued.is_some(),
+        "the harness issued the press a serial: the person's own"
+    );
 
     let calls = invokes(&session);
     let Some((pressed, press)) = calls
@@ -242,7 +248,7 @@ fn making_the_assistant_is_a_step_of_the_persons_press() {
         panic!("the press is the Assistant's own action: {calls:?}");
     };
     assert_eq!(pressed.target.address.action, "make_assistant");
-    assert_eq!(*press, Some(9), "the press names the person's click");
+    assert_eq!(*press, issued, "the press names the person's click");
     let Some((made, _)) = calls.iter().find(|(call, _)| {
         application_provider(&call.target.provider).is_some_and(|(_, app)| app == "so.tilo.chat")
     }) else {
