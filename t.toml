@@ -306,7 +306,7 @@ on = ["dispatch"]
 # command in a VM) are KVM and stay in os/containers/tilo-sh/check.sh.
 [[check]]
 name = "flows/{flow}"
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 # `t test flows/<flow> --test <name>` runs one test of the flow instead of all of them: each
 # command reads the names in T_TESTS and runs only those (tools/ci/test_selection.py).
 tests = "env"
@@ -1231,7 +1231,7 @@ image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb9317
 env = { PATH = "/usr/local/rustup/toolchains/1.97.1-x86_64-unknown-linux-gnu/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin", TILO_IMAGE_POLICY_CHECK_BIN = "/target/debug/tilo-image-policy-check", TILO_CRYPTO_BIN = "/target/debug/tilo-crypto", TILO_ESP_WRITE_BIN = "/target/debug/tilo-esp-write", TILO_BOARD_SUCCESSOR_BIN = "/target/debug/tilo-board-successor", TILO_STAGING_HANDOFF_BIN = "/target/debug/tilo-staging-handoff" }
 requires = ["arch=x86_64"]
 isolation = "vm"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 
 [[check]]
@@ -1241,7 +1241,7 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "dnf install -y --setopt=install_weak_deps=False skopeo openssl >/dev/null\npython3 -I tools/signing/release_trust.py check-committed\npython3 os/tests/release_trust_chain_native.py\n"
 requires = ["arch=x86_64"]
 isolation = "vm"
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 heavy = true
 
 [[check]]
@@ -1253,7 +1253,7 @@ run = "dnf install -y --setopt=install_weak_deps=False openssh-server openssh-cl
 requires = ["arch=x86_64"]
 # dnf writes /usr, which only a VM's image lets it.
 isolation = "vm"
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 
 [[check]]
 name = "release-trust-expiry"
@@ -1280,7 +1280,7 @@ name = "default-builds-{arch}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "for package in $(python3 -I tools/ci/package_features.py --default-builds --all); do\n    cargo test --locked --no-run -p \"$package\"\ndone\n"
 requires = ["arch={arch}"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -1329,7 +1329,7 @@ name = "android"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/clippy-android.sh"
 requires = ["arch=x86_64"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 
 # The Android library's std, built from source with native thread-locals, holds
@@ -1344,7 +1344,7 @@ egress = { to = ["code.tilo.so:443", "index.crates.io:443", "static.crates.io:44
 run = "cargo run --locked -p tilo-app-builder --example android_thread_locals"
 env = { CARGO_NET_OFFLINE = "false" }
 requires = ["arch=x86_64"]
-on = ["dispatch", "idle"]
+on = ["dispatch", "idle:120m"]
 
 # The Tilo app's APK, built as a developer builds one: `tilolang setup android` installs the SDK's
 # build tools and platform from Google's repository, and `tilolang build` compiles the phone's
@@ -1371,7 +1371,7 @@ outputs = ["/target/android-apk/**"]
 # this path, and no release key may ever be set as a repo input.
 repo_inputs = ["android-debug-keystore"]
 requires = ["arch=x86_64"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:240m", "stable"]
 heavy = true
 # t's compiler cache keeps none of the Android crates built against a std built from source (it
 # counts them as compiles of two inputs), so each run compiles them all: about an hour.
@@ -1391,14 +1391,14 @@ run = "export JAVA_HOME=\"$(dirname \"$(dirname \"$(ls /usr/lib/jvm/java-25-open
 # The screenshots and the log, for a failure to be read by.
 outputs = ["/target/android-launch/**"]
 requires = ["arch=x86_64", "/dev/kvm"]
-on = ["dispatch", "idle"]
+on = ["dispatch", "idle:120m"]
 
 [[check]]
 name = "wasm"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/check-wasm.sh $(python3 -I tools/ci/package_sets.py browser)"
 env = { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS = "-D warnings" }
-on = ["schedule:0 3 * * *", "dispatch", "idle", "stable"]
+on = ["schedule:0 3 * * *", "dispatch", "idle:120m", "stable"]
 heavy = true
 
 # The web runtime's pairing module and the server's page handshake, run as `node --test`: the
@@ -1558,7 +1558,7 @@ requires = ["arch=x86_64"]
 # from its pinned release asset, as the script-runtimes check does.
 [[check]]
 name = "sdk-native-build"
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 # Fetches bun's release asset, which GitHub sends on to CDN hosts no fixed list names. Pinned: its
 # SHA-256 is in os/external-assets/github-assets.tsv, and the bundle is signed with a throwaway
 # key that signs nothing outside this check.
@@ -1569,7 +1569,7 @@ outputs = ["/target/sdk-native/**"]
 
 [[check]]
 name = "sdk-native"
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/sdk-native.sh test /target/sdk-native"
 needs = ["sdk-native-build", "sdk-gen"]
@@ -1636,7 +1636,7 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "python3 -I tools/sdk/publish_check.py --check-names --verify"
 requires = ["arch=x86_64"]
 timeout_secs = 5400
-on = ["idle", "stable", "dispatch"]
+on = ["idle:240m", "stable", "dispatch"]
 
 [[check]]
 name = "publish-crates"
@@ -1671,7 +1671,7 @@ requires = ["arch=x86_64"]
 # app-surfaces does: a user namespace the job's own sandbox gives only nested.
 isolation = "nested"
 timeout_secs = 7200
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:240m", "stable"]
 
 # The same programs and the same installed `tilolang`, once a release is out, against crates.io
 # itself: nothing is packaged and no registry stands in, so each resolves the guides' version
@@ -1794,7 +1794,7 @@ egress = { to = ["code.tilo.so:443"], pinned = true }
 # nested.
 isolation = "nested"
 run = "cargo test --locked -p tilo-caps\ncargo test --locked -p tilo-app-builder --lib targets::\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=$CARGO_TARGET_DIR/debug\ncargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\n"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 
 [[check]]
@@ -2122,7 +2122,7 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "imager-tests-build-{arch}"
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# nextest keeps its store at the repository's target/nextest unless told otherwise, and the\n# sources are read-only: a tool config moves it into the build directory.\nprintf '[store]\\ndir = \"%s/nextest\"\\n' \"$CARGO_TARGET_DIR\" > \"$CARGO_TARGET_DIR/vm/nextest-store.toml\"\ncargo nextest archive --locked --profile ci --tests -p imager -p workspace-unify \\\n  --tool-config-file \"t:$CARGO_TARGET_DIR/vm/nextest-store.toml\" \\\n  --archive-file \"$CARGO_TARGET_DIR/vm/imager-tests-{arch}.tar.zst\"\n"
 requires = ["arch={arch}"]
@@ -2138,7 +2138,7 @@ arch = ["x86_64", "aarch64"]
 # `t test imager-tests-<arch>` names all of an architecture's shards.
 [[check]]
 name = "imager-tests-{arch}/{shard}"
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "set -eu\n# The guest's /var/tmp is on the step's own scratch disk, an empty ext4 t makes for each step\n# (its README, \"Micro-VM steps\"), not the node's filesystem. The tests assert the filesystem\n# themselves and fail, naming it, on any other. /var/tmp itself is world-writable, which the\n# publication of an installed system refuses among its target's ancestors (as a job's private\n# TMPDIR never is), so a directory on it is mounted at /imager, below / alone.\necho \"imager-tests-{arch}/{shard}: $(nproc) vCPUs; /var/tmp is $(awk '$2 == \"/var/tmp\" { print $3 }' /proc/mounts)\"\nmkdir -p /var/tmp/imager /imager\nmount --bind /var/tmp/imager /imager\nchmod 700 /imager\nexport TMPDIR=/imager/tmp TILO_IMAGER_TEST_CACHE_ROOT=/imager/cache\nmkdir -p \"$TMPDIR\" \"$TILO_IMAGER_TEST_CACHE_ROOT\"\n# The tests run as the guest's root, with its capabilities: the original-image review's refusal\n# of a changed held image is observed only so (as uid 0 without capabilities, the job\n# sandbox's identity, it fails), and the fixtures that need root run instead of skipping.\n# nextest's store, as in imager-tests-build-{arch}: not in the read-only sources.\nprintf '[store]\\ndir = \"/var/tmp/nextest\"\\n' > /var/tmp/nextest-store.toml\nbash tools/test-env.sh cargo nextest run --profile ci --no-fail-fast \\\n  --tool-config-file t:/var/tmp/nextest-store.toml \\\n  --archive-file /target/vm/imager-tests-{arch}.tar.zst --workspace-remap /src \\\n  --partition hash:{shard}/8\n"
 needs = ["font-seed", "imager-tests-build-{arch}"]
@@ -4146,7 +4146,7 @@ run = "set -euo pipefail\n# One release build of the default collection, then th
 outputs = ["/target/app-sizes/{arch}/**"]
 requires = ["arch={arch}"]
 timeout_secs = 5400
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 heavy = true
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -4429,7 +4429,7 @@ name = "layout-check/{scenario}"
 # two, where the whole pass took an hour under load and hit the job's ceiling. On main's newest
 # head with the room main's heads leave (`idle`), keyed on every commit, so a failure is still
 # bisected to the commit that broke it and told to its pusher.
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/layout-check.sh"
 needs = ["layout-check-tool"]
@@ -5717,7 +5717,7 @@ outputs = ["/target/windows/{arch}/build/imager.exe", "/target/windows/{arch}/bu
 # slow for every head, but the only thing that keeps the Windows imager
 # compiling, so main's newest head gets it whenever t has room, bisected when
 # it breaks.
-on = ["idle"]
+on = ["idle:120m"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
@@ -5749,7 +5749,7 @@ outputs = ["/target/windows/{arch}/runtime/tilo-runtime.exe", "/target/windows/{
 # builds and runs it, and t answers a change that reads the same bytes from the
 # cache. Main's newest head also gets it whenever t has room, so a break that
 # nothing else caught is bisected to its commit.
-on = ["idle"]
+on = ["idle:120m"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
@@ -5991,7 +5991,7 @@ requires = ["arch={arch}"]
 outputs = ["/target/linux/{arch}/package/*"]
 isolation = "vm"
 timeout_secs = 7200
-on = ["idle"]
+on = ["idle:120m"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
@@ -6022,7 +6022,7 @@ needs = ["package/linux-{arch}"]
 image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
 requires = ["arch={arch}"]
 isolation = "vm"
-on = ["idle"]
+on = ["idle:120m"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
@@ -6534,7 +6534,7 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "server-installer-medium-x86_64"
-on = ["idle"]
+on = ["idle:240m"]
 # Built on main's newest head whenever its inputs changed (`idle`), with the medium, the Imager
 # and the owner's disk of both server images, so a branch of a recent main finds them in the
 # cache: built by a run that changed only the install proof, the medium and Imager took 85 of
@@ -6564,7 +6564,7 @@ default = false
 # the binary smaller and a test machine's build an hour longer.
 [[check]]
 name = "server-installer-imager-x86_64"
-on = ["idle"]
+on = ["idle:240m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "rm -rf /target/server-installer-imager && mkdir -p /target/server-installer-imager\nbash os/dev/build-internal-cycle-imager.sh /target/publish/server-installer-bundle/x86_64 imager-v0.0.0 /target/server-installer-imager/imager"
 needs = ["server-installer-medium-x86_64"]
@@ -6579,7 +6579,7 @@ default = false
 # image preloaded as the target instead of seal-host's.
 [[check]]
 name = "server-installer-medium-dev-x86_64"
-on = ["idle"]
+on = ["idle:240m"]
 # Pinned, as server-installer-medium-x86_64.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/server-installer-medium.sh /target/publish/host-dev-sealed /target/publish/server-installer-medium-dev/x86_64 /target/publish/server-installer-bundle-dev/x86_64"
@@ -6594,7 +6594,7 @@ default = false
 
 [[check]]
 name = "server-installer-imager-dev-x86_64"
-on = ["idle"]
+on = ["idle:240m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "rm -rf /target/server-installer-imager-dev && mkdir -p /target/server-installer-imager-dev\nbash os/dev/build-internal-cycle-imager.sh /target/publish/server-installer-bundle-dev/x86_64 imager-v0.0.0 /target/server-installer-imager-dev/imager"
 needs = ["server-installer-medium-dev-x86_64"]
@@ -6682,7 +6682,7 @@ pointers = { server-plan-base = "/target/publish/server-plan-base/base.env" }
 # for stops here, named. Kept by what it read, so the same tree and base build nothing again.
 [[check]]
 name = "server-plan-retry-layers"
-egress = { to = ["code.tilo.so:443"] }
+egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/server-plan-retry.sh layers /target/server-plan-retry-layers"
 needs = ["tilo-vm-binary-x86_64"]
 env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
@@ -7041,7 +7041,7 @@ arch = ["x86_64", "aarch64"]
 # moves forward by, and carry this tree's runtimes in their catalog.
 [[check]]
 name = "os-dev-image-lean-{arch}"
-on = ["idle", "stable"]
+on = ["idle:240m", "stable"]
 # Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
 # it) and builds on the Rust toolchain image by digest.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
@@ -7058,7 +7058,7 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-dev-disk-lean-{arch}"
-on = ["idle"]
+on = ["idle:240m"]
 # Pinned: the OS assembler image it runs in carries the install's tools, and the disk step
 # installs from container storage, so it pulls no image.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
@@ -7105,7 +7105,7 @@ isolation = "nested"
 outputs = ["/target/publish/os-acceptance/{arch}/**"]
 git = true
 timeout_secs = 10800
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:240m", "stable"]
 heavy = true
 # The tracks a run boots; the default is all of them, and `--input tracks=desktop` runs one.
 dispatch_inputs = { tracks = "devices desktop splash" }
@@ -7127,7 +7127,7 @@ requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 git = true
 timeout_secs = 10800
-on = ["dispatch", "idle", "stable", "schedule:0 */4 * * *"]
+on = ["dispatch", "idle:240m", "stable", "schedule:0 */4 * * *"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
@@ -7176,7 +7176,7 @@ requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 git = true
 timeout_secs = 3600
-on = ["idle", "dispatch"]
+on = ["idle:240m", "dispatch"]
 id_token = ["registry.tilo.so"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -7192,7 +7192,7 @@ requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 git = true
 timeout_secs = 3600
-on = ["idle", "dispatch"]
+on = ["idle:240m", "dispatch"]
 secrets = ["TILO_PACKAGES_TOKEN"]
 id_token = ["registry.tilo.so"]
 [check.matrix]
@@ -7511,7 +7511,7 @@ run = "bash tools/ci/publish/os-board-publish.sh {board} /target/publish/os-boar
 needs = ["os-board-{board}", "os-board-size-{board}", "os-dev-check-aarch64", "sign-dev-os-board-{board}", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 outputs = ["/target/publish/os-board/{board}/receipt.json"]
-on = ["idle", "dispatch"]
+on = ["idle:240m", "dispatch"]
 secrets = ["TILO_PACKAGES_TOKEN"]
 id_token = ["registry.tilo.so"]
 [check.matrix]
@@ -7744,7 +7744,7 @@ name = "os-compile-x86_64"
 # image or installer check needs it, rather than on every push to main.
 # Pinned: the build image comes by digest, the crates by Cargo.lock, and the font catalog's faces
 # from tilo's package store by the SHA-256 the catalog pins (tools/font-catalog.py).
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:240m", "stable"]
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh /target/os/x86_64/compiled"
 needs = ["test-assets"]
@@ -7915,7 +7915,7 @@ arch = ["x86_64", "aarch64"]
 # font catalog (tools/font-catalog.py, from tilo's package store by the SHA-256 the catalog pins).
 [[check]]
 name = "os-payload-{arch}"
-on = ["schedule:15 */6 * * *", "idle", "stable"]
+on = ["schedule:15 */6 * * *", "idle:240m", "stable"]
 # On main's newest head when t has room, every six hours whether it has room or not, and on every
 # head of stable: keyed by what it and its needs read, so only a commit that changes the payload
 # builds it, and a failure on main is bisected to the commit that caused it. The schedule is what
@@ -8435,7 +8435,7 @@ requires = ["arch={arch}", "disk-100g"]
 git = true
 cache = false
 timeout_secs = 3600
-on = ["idle", "dispatch"]
+on = ["idle:240m", "dispatch"]
 secrets = ["TILO_PACKAGES_TOKEN"]
 dispatch_inputs = { revision = "" }
 [check.matrix]
@@ -8494,7 +8494,7 @@ needs = ["cloud-rystic-build"]
 requires = ["arch=x86_64", "os=linux"]
 isolation = "vm"
 outputs = ["/target/rystic-results/**"]
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 secrets = ["RYSTIC_CI_TOKEN"]
 
 [[check]]
@@ -8599,7 +8599,7 @@ outputs = ["/target/e2e/{proof}/**"]
 # carries only their ends.
 evidence = ["/target/e2e/{proof}/**"]
 timeout_secs = 2400
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 [check.matrix]
 proof = ["tilolang", "two-people", "mail-two-members", "agent-sessions", "session-lock"]
 
@@ -8692,7 +8692,7 @@ isolation = "vm"
 outputs = ["/target/app-walk/{app}/**"]
 evidence = ["/target/app-walk/{app}/**"]
 timeout_secs = 2400
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
 app = ["access-view", "api-tester", "backups", "backups-phone", "capabilities", "capabilities-unused", "capabilities-unused-agent", "capabilities-unused-styles", "capture", "clocks", "code-editor", "devices", "displays-across-devices", "file-explorer", "git-client", "maps", "music", "notes", "osk", "passwords", "remote", "scratchpad", "settings", "settings-model", "shell", "shortcuts", "store", "tl-apps", "totp", "tube", "video-player"]
@@ -8723,7 +8723,7 @@ needs = ["font-seed", "nested-session"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/package-build/{package}/**"]
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 [check.matrix]
 package = ["examples/rust-tally"]
 
@@ -8739,7 +8739,7 @@ isolation = "vm"
 outputs = ["/target/app-walk/rust-tally/**"]
 evidence = ["/target/app-walk/rust-tally/**"]
 timeout_secs = 2400
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 
 # The apps family's walks, one t job each: a slow or failing app costs its own job and no other
 # walk, and a change to one app's walk or package reruns that app alone (t keys each job by what
@@ -8757,7 +8757,7 @@ isolation = "vm"
 outputs = ["/target/app-walk/apps/{walk}/**"]
 evidence = ["/target/app-walk/apps/{walk}/**"]
 timeout_secs = 2400
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
 walk = ["activity", "assistant", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "discord", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
@@ -8817,7 +8817,7 @@ needs = [
 ]
 outputs = ["/target/app-walk/open/**"]
 timeout_secs = 300
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 
 # `cargo headless --check` and `cargo desktop --check` (tools/tilo-local) on the session the
 # nested-session check built: each starts the development session the way a developer does, asks
@@ -8834,7 +8834,7 @@ env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = 
 requires = ["arch=x86_64"]
 isolation = "vm"
 timeout_secs = 1200
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 
 [[check]]
 name = "run-desktop"
@@ -8845,7 +8845,7 @@ env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = 
 requires = ["arch=x86_64"]
 isolation = "vm"
 timeout_secs = 1200
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 
 # `cargo daemon`'s programs: the launcher, this checkout's `tilo` command and the daemon it
 # starts, built where cargo has its registry.
@@ -8872,7 +8872,7 @@ needs = ["daemon-binaries"]
 requires = ["arch=x86_64"]
 isolation = "vm"
 timeout_secs = 1200
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 
 # `cargo web --check` on the bundle and programs the checks beside it built: the local stack brought
 # up on the shipped bundle, its page loaded back module by module down to the runtime's
@@ -8891,7 +8891,7 @@ env = { TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/tar
 requires = ["arch=x86_64"]
 isolation = "nested"
 timeout_secs = 1200
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 
 # ---- Product images, signatures and publication
 #
@@ -9044,7 +9044,7 @@ outputs = ["/target/publish/lounge-check/binaries/**"]
 timeout_secs = 7200
 # A dispatch's development Lounge image carries these programs (image-lounge-context), and main
 # builds them on its newest head, so a dispatch near main and the stack's checks find them built.
-on = ["dispatch", "idle"]
+on = ["dispatch", "idle:120m"]
 
 # The apps a Lounge runs for its workspace's people (tools/ci/publish/lounge-apps.sh): the
 # launcher each app's process starts in, the Tilo and tilolang runtime bundles, the one key they
@@ -9089,7 +9089,7 @@ timeout_secs = 7200
 # (the surface checks read declarations only), so an app that stops compiling is named on the
 # commit that broke it rather than found by the next Lounge publish. A push that changes
 # apps/tl runs it first (tools/ci/pre_push_lint.py).
-on = ["idle"]
+on = ["idle:120m"]
 
 # The programs the apps above are packed with (tools/ci/publish/lounge-app-programs.sh), one
 # check per profile: they need neither the thin tilolang runtime nor the fonts, so they compile
@@ -9209,7 +9209,7 @@ needs = ["lounge-check-cli"]
 requires = ["arch=x86_64"]
 isolation = "vm"
 timeout_secs = 600
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 
 # The web page and the stack it runs on, end to end, on every change that reaches either, in
 # minutes: tilo.sh as production's manifests bring it up (stack.sh: the Lounge's server, the front
@@ -9231,7 +9231,7 @@ on = ["idle", "stable", "dispatch"]
 # programs are built here, from its own checkout, beside the cached build of this commit.
 [[check]]
 name = "stack-upgrade"
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 # The crates the base's build fetches, from the mirror tilo-sh-binaries builds from; the stack
 # meets the fill and the check on loopback.
 egress = { to = ["code.tilo.so:443"], pinned = true }
@@ -9253,7 +9253,7 @@ name = "tilo-sh-e2e/{flow}"
 # Heavy: on main's newest head with the room main's heads leave (`idle`), keyed on every commit, so
 # a failure is still bisected to the commit that broke it and told to its pusher. At every head
 # it and the release-profile builds it needs cost about 2 core-hours of the node's (11-14).
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 # No egress: every flow meets the stack on loopback (the server and API on 127.0.0.1 and localhost,
 # the site at tilo.localhost, which the image's resolver answers itself), and its programs, fonts
 # and Caddy are its needs'. A computer a flow logs in takes its workspaces' work on a runtime that
@@ -9329,7 +9329,7 @@ name = "tilo-sh-admits-a-page"
 # Heavy: on main's newest head with the room main's heads leave (`idle`), keyed on every commit, so
 # a failure is still bisected to the commit that broke it and told to its pusher. At every head
 # it and the release-profile builds it needs cost about 2 core-hours of the node's (11-14).
-on = ["idle", "stable"]
+on = ["idle:120m", "stable"]
 # No egress: as e2e, the page and the stack meet on loopback alone.
 run = "bash os/containers/tilo-lounge/test-e2e.sh /target/publish/web-entry-dev/bundle /target/entry entry"
 needs = ["lounge-check-cli", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
@@ -9476,7 +9476,7 @@ story = ["wait-list-sign-up"]
 # pass is otherwise "passed, not judged", never red for that alone.
 [[check]]
 name = "user-stories-shell/{story}"
-on = ["schedule:0 6 * * *", "dispatch", "idle", "stable"]
+on = ["schedule:0 6 * * *", "dispatch", "idle:240m", "stable"]
 # The pinned assets the test environment fetches, and the judge's model where it has a key. Not
 # pinned beside them: a story meeting its own server pulls that server's image (the conformance
 # Nextcloud and PostgreSQL) as it starts, and a registry's hosts are no fixed list. The walk
@@ -9519,7 +9519,7 @@ setup = { run = "dnf install -y --setopt=install_weak_deps=False podman && dnf c
 env = { DOCKER = "podman" }
 requires = ["arch=x86_64"]
 isolation = "vm"
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 
 # The stack's own programs for the checks above (tools/ci/publish/tilo-sh-check-programs.sh):
 # they need none of the Lounge's programs, fonts or apps, so they compile beside those builds.
@@ -9749,7 +9749,7 @@ default = false
 # stack, the page it drives and the VM's session on loopback alone.
 [[check]]
 name = "docs-examples-browser"
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 run = "bash os/containers/tilo-sh/test-docs-browser.sh /target/docs-examples-browser"
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
 setup = { run = "dnf install -y --setopt=install_weak_deps=False podman util-linux xfsprogs openssl && dnf clean all", egress = { to = ["0.0.0.0/0", "::/0"] } }
@@ -10183,7 +10183,7 @@ isolation = "vm"
 outputs = ["/target/publish/host-dev-sealed/receipt.json"]
 git = true
 timeout_secs = 3600
-on = ["idle", "dispatch"]
+on = ["idle:240m", "dispatch"]
 id_token = ["registry.tilo.so"]
 
 # The server image's release, asked for and never run by a tag or a change: build it (host-base,
@@ -10628,7 +10628,7 @@ needs = ["os-image-x86_64"]
 requires = ["arch=x86_64", "disk-100g"]
 isolation = "vm"
 timeout_secs = 3600
-on = ["dispatch", "idle", "stable"]
+on = ["dispatch", "idle:120m", "stable"]
 
 # Rootful Podman and the offline fixtures that build with it: a group-relative layer audit, the
 # firmware mount's layer-cache reuse, external-asset build contexts, a named public trust context,
@@ -10658,7 +10658,7 @@ python3 os/tests/trust_input_copy_equivalence.py --tools-image "$tools"
 requires = ["arch=x86_64", "disk-100g"]
 isolation = "vm"
 timeout_secs = 3600
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 
 # The internal bundle export on real loop devices, vfat and Btrfs: the installer's export path is
 # only honest when a fresh mount reads back what it wrote, so it runs as root in a micro-VM.
@@ -10673,7 +10673,7 @@ bash os/tests/internal_bundle_export.sh
 requires = ["arch=x86_64", "disk-100g", "/dev/loop-control"]
 isolation = "vm"
 timeout_secs = 3600
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 
 # The signing spool with the real signer: real EFI and PCR signatures from the built tilo-crypto,
 # root-owned where the spool's own trust check requires it, with every key in a private tree.
@@ -10688,7 +10688,7 @@ python3 os/tests/test_signing_spool.py
 '''
 isolation = "vm"
 timeout_secs = 3600
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
 
 # The installed session's first login as an ordinary user, then the host identity minted, verified
 # and re-provisioned through the production provisioning entrypoint.
@@ -10727,4 +10727,4 @@ python3 os/tests/installed_material_audit.py
 '''
 requires = ["arch=x86_64"]
 isolation = "vm"
-on = ["idle", "stable", "dispatch"]
+on = ["idle:120m", "stable", "dispatch"]
