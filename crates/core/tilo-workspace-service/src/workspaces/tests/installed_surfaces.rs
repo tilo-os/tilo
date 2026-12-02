@@ -378,3 +378,70 @@ async fn a_person_installs_a_package_file_through_the_store() {
     .await
     .expect("the person's install through the Store installs it");
 }
+
+/// Who the workspace offers its apps' upload to when the broker asks for the row before it runs
+/// the call (the lookup an undescribed call makes): the person through the Store, as their
+/// device presents them, and not the Store acting alone, nor a caller it knows no device of.
+#[tokio::test]
+async fn the_upload_is_offered_to_the_person_through_the_store_and_not_to_the_store_alone() {
+    let state = tempfile::tempdir().expect("a state directory");
+    let (serving, _device, created, _invitation) =
+        fixtures::shared(state.path(), "Who is offered the upload", 64).await;
+    let workspace = created.workspace.as_str().to_owned();
+    let workspaces = serving.workspaces().clone();
+    let reach = tilo_action_policy::Reach {
+        kind: tilo_actions::ActionKind::Undoable,
+        privileged: false,
+    };
+    let address = tilo_actions::ActionAddress::new(
+        tilo_actions::remote::workspace_governance_child(&workspace, Some("apps")),
+        "upload",
+    );
+    let offered = |caller: tilo_actions::remote::Caller| {
+        let providers = workspaces.providers();
+        let address = address.clone();
+        async move {
+            let query = tilo_actions::remote::CatalogueQuery {
+                provider: Some(tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.into()),
+                target: Some(address.clone()),
+                max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+                ..tilo_actions::remote::CatalogueQuery::default()
+            };
+            providers
+                .get(tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER)
+                .expect("the device registers its workspace's governance")
+                .answers
+                .query(&caller, query)
+                .await
+                .expect("the listing answers")
+                .expect("the listing is read")
+                .rows
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .any(|action| action.address == address)
+        }
+    };
+    let person = fixtures::caller(workspaces.device_cert())
+        .in_workspace(&workspace)
+        .through_app("so.tilo.store")
+        .within(reach);
+    assert!(
+        offered(person).await,
+        "the person's press in the Store is offered the upload"
+    );
+    let unkeyed = tilo_actions::remote::Caller::local_person(tilo_actions::PersonId::from_root(
+        workspaces.device_cert().user_public_key,
+    ))
+    .in_workspace(&workspace)
+    .through_app("so.tilo.store")
+    .within(reach);
+    assert!(
+        !offered(unkeyed).await,
+        "a caller naming no device of the workspace's is offered nothing of its governance"
+    );
+    let store = tilo_actions::remote::Caller::local_app("so.tilo.store").in_workspace(&workspace);
+    assert!(
+        !offered(store).await,
+        "the Store acting alone holds no grant to change what the workspace runs"
+    );
+}

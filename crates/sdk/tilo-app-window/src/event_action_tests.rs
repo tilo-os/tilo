@@ -262,6 +262,40 @@ fn a_call_names_the_press_the_window_handled_and_no_later_one() {
     tilo_ui_base::press::forget();
 }
 
+/// A window that hosts its app's instance sends what the person did as soon as the event is
+/// handled, before the frame that runs what a control queued for it: the call that frame makes
+/// is still the click's, and names its press.
+#[test]
+fn a_click_whose_call_runs_after_the_window_sent_its_input_names_its_press() {
+    let (mut app, mut harness) = shown(&page(vec![button("New note", "new")], &[("new", "New")]));
+    harness.relayout();
+    let node = harness
+        .a11y_node_named("New note")
+        .expect("the window draws the button");
+    let bounds = harness
+        .a11y_node(node)
+        .and_then(|node| node.bounds())
+        .expect("the button stands somewhere");
+    harness.set_coalesce_input_frames(true);
+    tilo_ui_base::press::note(9);
+    harness.press_and_hold_at(
+        f64::midpoint(bounds.x0, bounds.x1),
+        f64::midpoint(bounds.y0, bounds.y1),
+    );
+    harness.release_here();
+    drawn_window(&mut harness).flush();
+    harness.set_coalesce_input_frames(false);
+    harness.poll_frame().expect("the frame lays out");
+    drawn_window(&mut harness).flush();
+    let told = sent(&mut app);
+    assert_eq!(
+        press_named(&told, "new"),
+        [wire::InvokedBy::Pressed(9)],
+        "the click's call names its press: {told:?}"
+    );
+    tilo_ui_base::press::forget();
+}
+
 /// A call the broker delivered to a window whose app runs elsewhere is refused there: the window
 /// cannot tell that app who the call's caller is, so it never sends the call as anyone's.
 #[test]
