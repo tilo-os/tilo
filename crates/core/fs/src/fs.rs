@@ -1469,6 +1469,7 @@ impl QuickFS {
                 .create_file(parent, name, None, 0, now_ms())
                 .ok_or(ENOENT)?;
             drop(created);
+            let _attrs = tracing::trace_span!("folder.create.attrs").entered();
             let record = ns.document_id_for(ino).ok_or(EIO)?;
             let attrs = crate::namespace::PosixAttrs::of_local(mode, false, false);
             if ns
@@ -1483,6 +1484,7 @@ impl QuickFS {
             (ino, attr, ns.path_for(ino))
         };
         let workspace = path.as_deref().and_then(|path| self.scoped_workspace(path));
+        let _stages = tracing::trace_span!("folder.create.stage").entered();
         let stage = self.empty_stage().with_workspace(workspace).shared();
         self.buffers().insert(ino, stage);
         self.buffer_states().insert(
@@ -1614,7 +1616,7 @@ impl QuickFS {
                 released_writable,
             )
         };
-        let live = self.ns().getattr(ino).is_some();
+        let live = self.ns_read().getattr(ino).is_some();
         let result = if live && released_writable {
             self.persist_buffer(ino, PersistIntent::Close, true)
         } else {

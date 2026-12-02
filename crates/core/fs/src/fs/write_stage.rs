@@ -1,9 +1,11 @@
 //! Per-inode staging of FUSE writes.
 //!
 //! A stage holds what writers changed, not a copy of the file. Bytes that
-//! were written (or later filled in) live in a backing: a sparse file in the
-//! mount's stage directory, or memory for documents and for mounts without
-//! one. Every other byte below the stage's length is the committed content
+//! were written (or later filled in) live in a backing: memory, or a sparse
+//! file in the mount's stage directory once the stage grows past
+//! [`MEMORY_STAGE_MAX`] or the mount's memory budget, so a large write never
+//! has to fit in RAM while the small files a copy writes cost no file of their
+//! own. Every other byte below the stage's length is the committed content
 //! the stage was opened over (its base) at the same offset.
 //!
 //! Opening a stage, writing to it and truncating it therefore never read the
@@ -32,6 +34,11 @@ use tilo_lock::MutexRecover as _;
 
 /// File names of stage files, so a restart can remove what a crash left.
 pub(super) const STAGE_FILE_PREFIX: &str = "stage-";
+
+/// How large a stage with a stage directory grows in memory before its bytes move into a file
+/// there: most files a copy writes are smaller, and a stage file's create, link and unlink cost
+/// more than the file's bytes do.
+pub(super) const MEMORY_STAGE_MAX: u64 = 256 * 1024;
 
 /// One inode's stage, shared by every FUSE worker that touches the inode.
 pub(super) type SharedStage = Arc<Stage>;
@@ -68,6 +75,9 @@ pub struct WriteStage {
     valid: RangeSet,
     base: Option<Hash>,
     workspace: Option<collab_types::WorkspaceId>,
+    /// Where a memory stage moves its bytes into a file once it outgrows memory; `None` for a
+    /// file-backed stage and a mount that stages only in memory.
+    spill: Option<std::path::PathBuf>,
     /// The stage's file is now a content entry: a commit moved it into the store. The stage's
     /// open file still reads the committed bytes, so reads answer from it, but a write must open
     /// a stage of its own rather than change bytes a version is named by.
@@ -169,6 +179,7 @@ impl WriteStage {
             valid: RangeSet::new(),
             base: None,
             workspace: None,
+            spill: None,
             retired: false,
         }
     }
@@ -187,7 +198,8 @@ impl WriteStage {
     }
 
     /// A stage over `base_len` bytes of committed content `base`, of which
-    /// nothing is read yet. With `dir` the backing is a sparse file there.
+    /// nothing is read yet. With `dir` the backing is a sparse file there once
+    /// the stage is larger than [`MEMORY_STAGE_MAX`], and memory until then.
     ///
     /// # Errors
     ///
@@ -199,8 +211,8 @@ impl WriteStage {
         budget: Arc<MemoryBudget>,
     ) -> io::Result<Self> {
         let len = if base.is_some() { base_len } else { 0 };
-        let backing = match dir {
-            Some(dir) => {
+        let (backing, spill) = match dir {
+            Some(dir) if len > MEMORY_STAGE_MAX => {
                 let file = tempfile::Builder::new()
                     .prefix(STAGE_FILE_PREFIX)
                     .tempfile_in(dir)?;
@@ -208,13 +220,16 @@ impl WriteStage {
                 if len > 0 {
                     file.as_file().set_len(len)?;
                 }
-                Backing::File(file)
+                (Backing::File(file), None)
             }
-            None => Backing::Memory(MemoryBacking {
-                bytes: Vec::new(),
-                budget,
-                reserved: 0,
-            }),
+            dir => (
+                Backing::Memory(MemoryBacking {
+                    bytes: Vec::new(),
+                    budget,
+                    reserved: 0,
+                }),
+                dir.map(Path::to_path_buf),
+            ),
         };
         Ok(Self {
             backing,
@@ -222,8 +237,45 @@ impl WriteStage {
             valid: RangeSet::new(),
             base,
             workspace: None,
+            spill,
             retired: false,
         })
+    }
+
+    /// Make room for the stage to be `len` bytes long: a memory stage that may spill moves its
+    /// bytes into a file in its stage directory once `len` is past [`MEMORY_STAGE_MAX`] or the
+    /// mount's memory budget cannot hold it. A stage whose file cannot be made stays in memory,
+    /// under the memory stages' limits.
+    fn make_room(&mut self, len: u64) -> io::Result<()> {
+        let Backing::Memory(memory) = &mut self.backing else {
+            return Ok(());
+        };
+        let Some(dir) = self.spill.as_deref() else {
+            return Ok(());
+        };
+        if len <= MEMORY_STAGE_MAX && memory.reserve(len).is_ok() {
+            return Ok(());
+        }
+        let file = match tempfile::Builder::new()
+            .prefix(STAGE_FILE_PREFIX)
+            .tempfile_in(dir)
+        {
+            Ok(file) => file,
+            Err(error) => {
+                eprintln!("could not open a file-backed write stage ({error}); staging in memory");
+                self.spill = None;
+                return Ok(());
+            }
+        };
+        file.as_file().write_all_at(&memory.bytes, 0)?;
+        // Past what memory held, the stage reads zeros or the base's bytes, as a sparse file's
+        // tail does.
+        if self.len > memory.bytes.len() as u64 {
+            file.as_file().set_len(self.len)?;
+        }
+        self.backing = Backing::File(file);
+        self.spill = None;
+        Ok(())
     }
 
     pub(super) fn with_workspace(mut self, workspace: Option<collab_types::WorkspaceId>) -> Self {
@@ -285,6 +337,7 @@ impl WriteStage {
         let end = offset
             .checked_add(data.len() as u64)
             .ok_or_else(|| crate::errno::error(libc::EINVAL))?;
+        self.make_room(self.len.max(end))?;
         let previous_reservation = if let Backing::Memory(memory) = &mut self.backing {
             // Even a small write into a huge base eventually materializes the
             // whole memory stage at commit. Refuse it before allocating.
@@ -324,6 +377,7 @@ impl WriteStage {
 
     /// Truncate or extend to `len` bytes; an extension reads as zeros.
     pub(super) fn set_len(&mut self, len: u64) -> io::Result<()> {
+        self.make_room(len)?;
         if let Backing::Memory(memory) = &mut self.backing {
             memory.reserve(len)?;
         }
@@ -350,6 +404,7 @@ impl WriteStage {
     /// Store `bytes`, read from the base at `offset`, where the stage still
     /// lacks them. Ranges written or truncated away meanwhile are skipped.
     pub(super) fn fill(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.make_room(self.len)?;
         if let Backing::Memory(memory) = &mut self.backing {
             memory.reserve(self.len)?;
         }
@@ -684,7 +739,13 @@ mod tests {
                     Arc::new(MemoryBudget::default()),
                 )
                 .unwrap();
-                assert_eq!(stage.is_file_backed(), file_backed);
+                assert!(!stage.is_file_backed(), "a small stage stays in memory");
+                if file_backed {
+                    // Spilled into its file before anything is written, the stage reads the
+                    // same as one that stayed in memory.
+                    stage.make_room(MEMORY_STAGE_MAX + 1).unwrap();
+                    assert!(stage.is_file_backed());
+                }
                 assert_eq!(stage.gaps(), vec![0..10]);
                 stage.write(4, b"ab").unwrap();
                 assert_eq!(stage.gaps(), vec![0..4, 6..10]);
@@ -707,6 +768,43 @@ mod tests {
                 assert!(stage.is_complete());
                 assert_eq!(bytes_of(&mut stage), b"Waseabse\0\0\0");
             }
+        }
+
+        phase a_stage_with_a_directory_moves_into_a_file_when_it_outgrows_memory;
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let files = || std::fs::read_dir(dir.path()).unwrap().count();
+            let budget = Arc::new(MemoryBudget::default());
+            let mut small = WriteStage::over(None, 0, Some(dir.path()), Arc::clone(&budget)).unwrap();
+            small.write(0, b"head").unwrap();
+            small.write(10, b"tail").unwrap();
+            assert!(!small.is_file_backed());
+            assert_eq!(files(), 0, "a small file's stage makes no file");
+            assert_eq!(budget.reserved.load(Ordering::Acquire), 14);
+
+            let at = MEMORY_STAGE_MAX;
+            small.write(at, b"!").unwrap();
+            assert!(small.is_file_backed(), "a stage past the bound is a file");
+            assert_eq!(files(), 1);
+            assert_eq!(budget.reserved.load(Ordering::Acquire), 0, "its memory is given back");
+            let mut expected = vec![0_u8; usize::try_from(at).unwrap() + 1];
+            expected[..4].copy_from_slice(b"head");
+            expected[10..14].copy_from_slice(b"tail");
+            expected[usize::try_from(at).unwrap()] = b'!';
+            assert_eq!(bytes_of(&mut small), expected);
+            drop(small);
+            assert_eq!(files(), 0, "the stage's file goes with it");
+
+            // A mount whose memory budget is spent stages even a small file in its file rather
+            // than refusing the write.
+            budget
+                .reserved
+                .store(super::super::MAX_STAGED_TOTAL_BYTES, Ordering::Release);
+            let mut crowded =
+                WriteStage::over(None, 0, Some(dir.path()), Arc::clone(&budget)).unwrap();
+            crowded.write(0, b"still written").unwrap();
+            assert!(crowded.is_file_backed());
+            assert_eq!(bytes_of(&mut crowded), b"still written");
         }
     }
 }

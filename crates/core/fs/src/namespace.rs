@@ -958,6 +958,7 @@ impl Namespace {
 
     /// Write `action` into the tree as whoever this thread acts for ([`Self::acting`]).
     fn write_action(&mut self, action: &fs_protocol::FileAction) -> bool {
+        let _writes = tracing::trace_span!("namespace.write_action").entered();
         let ambient = self.acting();
         let process = PROCESS.with(std::cell::Cell::get);
         let written = self.doc.write_action(action, (ambient.as_ref(), process));
@@ -1915,6 +1916,7 @@ impl Namespace {
         if !self.write_action(&created) {
             return None;
         }
+        let _indexes = tracing::trace_span!("namespace.create.index").entered();
         self.tree.place(&id, parent_id, name.to_vec().into());
         self.tree.bind_document(&id, document_id);
         self.index_put_row(&id, document_id, |namespace| {

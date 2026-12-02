@@ -177,7 +177,7 @@ impl ChangeTrackedDoc {
         {
             self.commit_named();
         }
-        action.write(self)?;
+        tracing::trace_span!("namespace.action.write").in_scope(|| action.write(self))?;
         self.name(document, action.described().what, action.node(), ambient);
         if let Some(naming) = self.naming.as_mut() {
             naming.process = process;

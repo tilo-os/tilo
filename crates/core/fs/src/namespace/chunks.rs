@@ -426,6 +426,7 @@ impl Chunks {
         let chunk = self.write_numbered(action, (ambient, process), number)?;
         self.next_action = number.saturating_add(1);
         if let Some(intents) = self.intents.as_mut() {
+            let _intends = tracing::trace_span!("namespace.intent").entered();
             intents.push(super::Intent {
                 chunk,
                 number,
