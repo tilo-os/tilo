@@ -800,7 +800,21 @@ async fn a_firing_goes_to_its_starter_then_a_server_then_any_device() {
     );
     offer_compute(&host, &cert, true).await;
     assert!(
-        takes_turn(workspaces, &workspace, &theirs).await.is_ok(),
+        matches!(
+            takes_turn(workspaces, &workspace, &theirs).await.err(),
+            Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
+        ),
+        "a server runs nothing as someone who is no member of the workspace"
+    );
+    let member = super::fixtures::admit(workspaces, &workspace, &cert, 7).await;
+    let members = Turn::once(
+        "shortcuts.shortcut:members#run",
+        serde_json::json!({ "invocation": "1" }),
+    )
+    .acting_as(Actor::Person(hex::encode(member.user_public_key)))
+    .started(cert.device_public_key, tilo_clock::unix_now_ms_i64());
+    assert!(
+        takes_turn(workspaces, &workspace, &members).await.is_ok(),
         "an always-on server runs a member's automations for them"
     );
     host.shutdown().await;

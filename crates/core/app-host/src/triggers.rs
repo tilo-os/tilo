@@ -860,6 +860,9 @@ impl Runner {
     pub async fn arm(&mut self) {
         let device = self.workspaces.device_cert().device_public_key;
         let described = self.workspaces.described().await;
+        // Whether this device takes other members' work at all is read once for every
+        // workspace: the person's servers say it for the device, not for each workspace.
+        let offers = tilo_workspace_service::work::offers_compute(&self.workspaces).await;
         let mut kept = BTreeMap::new();
         for workspace in &described {
             let id = workspace.id().to_string();
@@ -870,9 +873,7 @@ impl Runner {
                 // This device's person in the workspace is the one it knows the device as, as
                 // every device admitting what it writes reads it.
                 let person = state.person_of_device(&device).map(hex::encode);
-                let members =
-                    tilo_workspace_service::work::takes_members_shortcuts(&self.workspaces, &id)
-                        .await;
+                let members = offers && self.workspaces.takes_members_work_in(&id);
                 kept.insert(id, (revocations, state, person, members));
             }
         }

@@ -1109,7 +1109,8 @@ async fn once_eligible(
 /// their work in the workspace, whoever's device it is; else their own device runs it, and a
 /// device the workspace names as running its work runs a member's shortcuts for them as their
 /// saved proof says, so their automations go on while none of their own devices is up
-/// ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
+/// ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]). Nobody's work runs as someone the
+/// workspace does not name among its members.
 async fn once_as_person(
     workspaces: &Workspaces,
     workspace: &str,
@@ -1129,6 +1130,14 @@ async fn once_as_person(
     let Some((state, serving)) = state.zip(serving) else {
         return Err(cannot_act_as());
     };
+    let member = tilo_failure::ignored!(
+        "a person named by no root is no member: their work runs nowhere",
+        <[u8; 32] as hex::FromHex>::from_hex(person)
+    )
+    .is_ok_and(|root| state.is_member(&root));
+    if !member {
+        return Err(cannot_act_as());
+    }
     // Another member's work runs here only while its person lets this device take it, whatever
     // its address in the workspace still says.
     let chosen = person.eq_ignore_ascii_case(&serving)
