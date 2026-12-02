@@ -111,15 +111,23 @@ case $command in
             rm -f "$state/ready.json"
             setsid "$bin" headless --state "$state" "$@" > "$state/runner.log" 2>&1 < /dev/null &
             echo $! > "$state/runner.pid"
+            # What the build and start say as they go, not only once the session answers: a cold
+            # build takes minutes, and a caller shown nothing cannot tell it from a hang.
+            echo "==> building the session and starting it ($state/runner.log follows)" >&2
+            seen=0
             until [[ -f $state/ready.json ]]; do
                 kill -0 "$(<"$state/runner.pid")" 2>/dev/null \
                     || { tail -40 "$state/runner.log" >&2
                          # A build that failed earlier than its last lines still names itself.
                          grep -E "failed with exit status|^[a-z0-9_-]+: error" "$state/runner.log" | tail -20 >&2
                          echo "the session ended before it answered (all of it: $state/runner.log)" >&2; exit 1; }
+                if [[ -s $state/runner.log ]]; then
+                    tail -c +$((seen + 1)) "$state/runner.log" >&2
+                    seen=$(wc -c < "$state/runner.log")
+                fi
                 sleep 1
             done
-            sed -n "/^==> Tilo is running/,\$p" "$state/runner.log" >&2' _ "$state" "$@"
+            [[ ! -s $state/runner.log ]] || tail -c +$((seen + 1)) "$state/runner.log" >&2' _ "$state" "$@"
         took "the session is up"
         ;;
     swap)
