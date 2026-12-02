@@ -1313,6 +1313,54 @@ fn open_asked(payload: &[u8], resource: &str) -> Result<tilo_service::Open, Stri
     })
 }
 
+/// How long each step of a poll took, said when the whole poll held the session's turn long
+/// enough to be felt: the session names the service that was slow, and this names its step.
+struct Steps {
+    began: std::time::Instant,
+    last: std::time::Instant,
+    took: Vec<(&'static str, std::time::Duration)>,
+}
+
+impl Steps {
+    /// A poll this long is felt as a held frame: what the session warns of for a whole service.
+    const FELT: std::time::Duration = std::time::Duration::from_millis(50);
+
+    fn begin() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            began: now,
+            last: now,
+            took: Vec::with_capacity(8),
+        }
+    }
+
+    /// The step `step` ended now.
+    fn took(&mut self, step: &'static str) {
+        let now = std::time::Instant::now();
+        self.took
+            .push((step, now.saturating_duration_since(self.last)));
+        self.last = now;
+    }
+
+    /// Say each step's time, when the whole poll was felt.
+    fn say(&self) {
+        if self.last.saturating_duration_since(self.began) < Self::FELT {
+            return;
+        }
+        let steps: Vec<String> = self
+            .took
+            .iter()
+            .filter(|(_, took)| took.as_millis() > 0)
+            .map(|(step, took)| format!("{step} {} ms", took.as_millis()))
+            .collect();
+        tracing::warn!(
+            took_ms = self.last.saturating_duration_since(self.began).as_millis(),
+            steps = steps.join(", "),
+            "a poll of the published resources held the session's turn"
+        );
+    }
+}
+
 impl ResourceService {
     /// Run what the packages have due at this device's clock: a trigger runs here whether a
     /// window of its app is open or not, once per instant across the workspace's devices (the
@@ -1681,26 +1729,37 @@ impl Service for ResourceService {
     }
 
     fn poll(&mut self) -> bool {
+        let mut steps = Steps::begin();
         let touched = self.publications.update(&self.host, &self.planner);
+        steps.took("publications");
         let ran = self.trigger();
+        steps.took("triggers");
         // What the person dismissed here is their answer to a notice, as their change, and so is
         // the action they chose on one.
         self.dismissed();
         self.chosen();
+        steps.took("answered notices");
         // What the workspace holds for this device's person, as the store reached it since the
         // last look.
         self.told();
+        steps.took("notices");
         // The origins keep their resources in step with their services, and hand the outside
         // effects the packages queued to them: what they wrote is published.
         let wrote = self.poll_origins();
+        steps.took("origins");
         // The runs that waited on a call the dispatch has answered go on.
         let answered = self.out.as_mut().is_some_and(|out| out.answer(&self.host));
         if answered {
             self.publications.update(&self.host, &self.planner);
         }
+        steps.took("answered calls");
         // The invocations that waited on the store's answer run again.
         let retried = self.run_unanswered();
-        self.watched() || !touched.is_empty() || ran || wrote || answered || retried
+        steps.took("retried invocations");
+        let watched = self.watched();
+        steps.took("moved");
+        steps.say();
+        watched || !touched.is_empty() || ran || wrote || answered || retried
     }
 
     fn wakes_in(&self) -> Option<std::time::Duration> {
