@@ -982,3 +982,261 @@ async fn writers_of(workspaces: &Workspaces, own: &str) -> BTreeSet<automerge::A
     drop(store);
     writers
 }
+
+/// Wait until `reader` refuses `device` everywhere it reads a revocation: its log, a read of the
+/// devices record in `workspace`, and the keys its gates refuse.
+async fn refuses_from_now(reader: &Workspaces, workspace: &str, device: &DeviceCert) {
+    let person = device.user_public_key;
+    tilo_test_env::within("the device is kept in the log", async {
+        while !reader.revocations().refuses(device) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    tilo_test_env::within("a read of the record lists the device revoked", async {
+        loop {
+            if read_on::<Devices>(reader, workspace, DEVICES)
+                .await
+                .is_ok_and(|read| {
+                    read.listed(&person).iter().any(|listed| {
+                        listed.cert.device_public_key == device.device_public_key
+                            && listed.device.revoked(&listed.cert)
+                    })
+                })
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    tilo_test_env::within("the gates refuse the device", async {
+        while !reader.blocked_keys().refuses(device) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// The phone the person took back on their desktop, with the revocation in the rows their own
+/// workspace's governance carries and none of it in the devices record, as after a raw write took
+/// it out before the laptop read the record: the laptop refuses the phone all the same, at its
+/// gates and in every read of the record, and nothing writes the revocation back into the record.
+#[tokio::test]
+async fn a_device_refuses_a_revocation_the_record_lacks_from_the_workspace_s_rows() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, _, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let person = root.verifying_key().to_bytes();
+    let (_, phone) = device_cert(&root, "phone", DeviceCapabilities::member());
+    apply_on(
+        desk.workspaces(),
+        &own,
+        DEVICES,
+        Devices::keeping(&phone).unwrap(),
+    )
+    .await
+    .expect("the desktop keeps the phone");
+    let mut entry = tilo_user_identity::RevocationEntry {
+        user_public_key: person,
+        revoked_device_public_key: phone.device_public_key,
+        revoked_at_ns: phone.issued_at_ns + 1,
+        reason: tilo_user_identity::RevocationReason::Stolen,
+        signature: [0; 64],
+    };
+    tilo_user_identity::sign_revocation_entry(&mut entry, &root).unwrap();
+    // The desktop hosts the workspace: its governance carries the revocation, and the record
+    // never holds it.
+    let hosted = desk.workspaces().workspace(&own).await.unwrap();
+    let mut hosted = hosted.lock().await;
+    desk.workspaces()
+        .carry_revocations(&mut hosted, std::slice::from_ref(&entry))
+        .await
+        .expect("the workspace carries the revocation");
+    drop(hosted);
+
+    let (reader, workspace) = (laptop.workspaces().clone(), own.clone());
+    let id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
+    tilo_test_env::within("the laptop's copy carries the revocation", async {
+        while !reader.member_copy(id).await.is_some_and(|(_, peer)| {
+            peer.governance()
+                .carried_revocations()
+                .iter()
+                .any(|carried| carried.revoked_device_public_key == phone.device_public_key)
+        }) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    refuses_from_now(&reader, &workspace, &phone).await;
+    for (device, workspaces) in [
+        ("desktop", desk.workspaces()),
+        ("laptop", laptop.workspaces()),
+    ] {
+        let raw = workspaces
+            .resource_document(&own, DEVICES.0, DEVICES.1)
+            .await
+            .unwrap()
+            .expect("the record is held");
+        assert!(
+            tilo_resource::Replica::<Devices>::load(&raw)
+                .unwrap()
+                .state()
+                .unwrap()
+                .revocations(&person)
+                .is_empty(),
+            "nothing writes the revocation into the {device}'s record"
+        );
+    }
+}
+
+/// The person's phone, lost since a moment before it last wrote: its write to the devices record
+/// reaches the desktop and the laptop before anyone knows it was taken back. When the rows the
+/// person's workspace carries say so, the laptop refuses the phone and reads it revoked though
+/// the record holds no revocation of it and its own write stands in the record. The other order,
+/// the phone taking a revocation out of the record before the laptop reads it, reaches no one
+/// through the host: the host refuses the phone's key once it reads the revocation, so the phone's
+/// later write never leaves it.
+#[tokio::test]
+async fn a_write_the_device_made_after_its_cut_off_unrevokes_nothing() {
+    let (one, two, three) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let person = root.verifying_key().to_bytes();
+    let phone = device_cert(&root, "phone", DeviceCapabilities::member());
+    let phone_cert = phone.1.clone();
+    let invited = invitation(&desk, &desk_cert, &own, 52, &phone_cert).await;
+    let phone = member_service(three.path(), phone).await;
+    let joined = phone
+        .workspaces()
+        .join_member(&invited)
+        .await
+        .expect("the phone takes the person's workspace in");
+    catching_up(phone.workspaces(), joined).await;
+    // Lost since a moment after it was set up: everything it writes from here on comes after
+    // the cut-off the person's root signs.
+    let mut entry = tilo_user_identity::RevocationEntry {
+        user_public_key: person,
+        revoked_device_public_key: phone_cert.device_public_key,
+        revoked_at_ns: phone_cert.issued_at_ns + 1,
+        reason: tilo_user_identity::RevocationReason::Lost,
+        signature: [0; 64],
+    };
+    tilo_user_identity::sign_revocation_entry(&mut entry, &root).unwrap();
+
+    apply_on(
+        phone.workspaces(),
+        &own,
+        DEVICES,
+        Devices::keeping(&phone_cert).unwrap(),
+    )
+    .await
+    .expect("the phone writes the record");
+    let (reader, workspace) = (laptop.workspaces().clone(), own.clone());
+    let key = phone_cert.device_public_key;
+    tilo_test_env::within("the phone's write reaches the laptop", async {
+        loop {
+            if read_on::<Devices>(&reader, &workspace, DEVICES)
+                .await
+                .is_ok_and(|read| {
+                    read.listed(&person)
+                        .iter()
+                        .any(|listed| listed.cert.device_public_key == key)
+                })
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !laptop.workspaces().revocations().refuses(&phone_cert),
+        "nobody knows yet"
+    );
+
+    // The revocation reaches the desktop, which hosts the workspace: its governance carries it.
+    let hosted = desk.workspaces().workspace(&own).await.unwrap();
+    let mut hosted = hosted.lock().await;
+    desk.workspaces()
+        .carry_revocations(&mut hosted, std::slice::from_ref(&entry))
+        .await
+        .expect("the workspace carries the revocation");
+    drop(hosted);
+
+    refuses_from_now(&reader, &workspace, &phone_cert).await;
+    let raw = laptop
+        .workspaces()
+        .resource_document(&own, DEVICES.0, DEVICES.1)
+        .await
+        .unwrap()
+        .expect("the record is held");
+    let written = tilo_resource::Replica::<Devices>::load(&raw)
+        .unwrap()
+        .state()
+        .unwrap();
+    assert!(
+        written.revocations(&person).is_empty(),
+        "nothing writes the revocation into the record"
+    );
+    assert!(
+        written.devices.contains(&Id::from_raw(hex::encode(key))),
+        "the phone's own write stands in the record"
+    );
+    drop(phone);
+}
+
+/// The person retires the desktop that founded their own workspace and hosts it. The workspace
+/// carries no revocation of its own host, so the laptop learns of it from the devices record: it
+/// keeps the entry in its log and refuses the desktop from then on.
+#[tokio::test]
+async fn the_founding_device_s_revocation_reaches_the_others_through_the_record() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let person = root.verifying_key().to_bytes();
+    let mut entry = tilo_user_identity::RevocationEntry {
+        user_public_key: person,
+        revoked_device_public_key: desk_cert.device_public_key,
+        revoked_at_ns: desk_cert.issued_at_ns + 1,
+        reason: tilo_user_identity::RevocationReason::Retired,
+        signature: [0; 64],
+    };
+    tilo_user_identity::sign_revocation_entry(&mut entry, &root).unwrap();
+    apply_on(
+        desk.workspaces(),
+        &own,
+        DEVICES,
+        Devices::REVOKE_DEVICE.with((
+            hex::encode(desk_cert.device_public_key),
+            hex::encode(postcard::to_allocvec(&entry).unwrap()),
+        )),
+    )
+    .await
+    .expect("the record takes the desktop's retirement");
+
+    let reader = laptop.workspaces().clone();
+    tilo_test_env::within("the laptop refuses the desktop", async {
+        while !reader.revocations().refuses(&desk_cert) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let carried = laptop
+        .workspaces()
+        .member_copy(tilo_server_protocol::WorkspaceId::parse(&own).unwrap())
+        .await
+        .expect("the laptop holds a copy")
+        .1
+        .governance()
+        .carried_revocations();
+    assert!(
+        carried.is_empty(),
+        "the workspace carries no revocation of its own host: the record is how it came"
+    );
+    drop(desk);
+}

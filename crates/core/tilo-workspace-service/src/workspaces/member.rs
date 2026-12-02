@@ -3607,7 +3607,7 @@ impl Workspaces {
     /// key service; content pieces and asks are handled as the workspace's link
     /// handles them.
     /// Keep the member copy `workspace` on disk each time its link moves its governance or the
-    /// revocations it holds, at once: the link takes the serving device's changes into the copy's
+    /// revocations it holds, at once, and tell whoever follows its governance that it moved: the link takes the serving device's changes into the copy's
     /// replica, which only its record keeps. Kept only when a document write next kept the
     /// record, a governance change the copy synced was lost with a stop before then, and the copy
     /// started again read the governance before it: a member it removed, a revocation or a grant
@@ -3645,8 +3645,15 @@ impl Workspaces {
                     Ok(()) => kept = now,
                     Err(error) => {
                         tracing::warn!(%name, %error, "a member copy did not keep the governance its link took in; it keeps it with its next change");
+                        continue;
                     }
                 }
+                // Whoever reads the workspace's governance reads it again, as a host's settle
+                // tells them: the revocations its rows carry among it, which this device's gates
+                // keep from them ([`Workspaces::refresh_blocked`]).
+                let peer = hosted.peer().clone();
+                drop(hosted);
+                workspaces.member_list_moved_as(&name, peer);
             }
         });
     }

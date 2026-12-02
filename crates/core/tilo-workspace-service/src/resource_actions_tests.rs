@@ -428,11 +428,11 @@ async fn a_record_its_app_answers_lists_and_answers_its_read_alone() {
     server.shutdown().await;
 }
 
-/// The person's list of devices, as `tilo device ls` reads it through the record's read, and the
-/// record as a session decodes it, show a device revoked again once this host wrote back the
-/// revocation a raw write took out of the record: the record heals for every reader of it.
+/// The person's list of devices, as `tilo device ls` reads it through the record's read, shows a
+/// device revoked though a raw write took the revocation out of the record since: the read holds
+/// what this host saw revoked, and nothing writes it back into the record.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_record_a_raw_write_took_a_revocation_out_of_heals_for_every_reader() {
+async fn a_list_shows_a_device_revoked_after_a_raw_write_took_it_out_of_the_record() {
     use crate::workspaces::person_workspace::{
         self,
         devices::{DEVICES, Devices},
@@ -464,7 +464,8 @@ async fn a_record_a_raw_write_took_a_revocation_out_of_heals_for_every_reader() 
         signature: [0; 64],
     };
     sign_revocation_entry(&mut entry, &root).unwrap();
-    person_workspace::devices::revoke(workspaces, &person, &entry)
+    workspaces
+        .announce_revocations(vec![entry.clone()])
         .await
         .unwrap();
     workspaces.refresh_blocked().await;
@@ -477,16 +478,6 @@ async fn a_record_a_raw_write_took_a_revocation_out_of_heals_for_every_reader() 
         )
         .await
         .unwrap();
-    let raw = crate::workspaces::fixtures::healed_devices(workspaces, &own, &person).await;
-    let decoded = tilo_resource::Replica::<Devices>::load(&raw)
-        .unwrap()
-        .state()
-        .unwrap();
-    assert_eq!(
-        decoded.revocations(&person),
-        vec![entry.clone()],
-        "the record a session decodes shows the laptop revoked"
-    );
     let caller = Caller::authenticated(person, cert.device_public_key).in_workspace(own);
     let ReceiptStatus::Completed { output } =
         status(workspaces, &caller, read_of(DEVICES.0, "tilo.devices")).await

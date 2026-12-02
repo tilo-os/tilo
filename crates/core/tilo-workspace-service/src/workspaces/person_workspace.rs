@@ -538,17 +538,6 @@ pub async fn read_on<R: Resource>(
     Ok(seen::<R>(state, &workspaces.revocations()))
 }
 
-/// [`read_on`] as the record's own fields hold it, without what this host saw revoked: for the
-/// one reader that compares the two, which writes back into the record what a raw write took out
-/// of it ([`Workspaces::refresh_blocked`]). Every other read is [`read_on`].
-pub(super) async fn read_as_written<R: Resource>(
-    workspaces: &Workspaces,
-    workspace: &str,
-    resource: (&str, &str),
-) -> Result<R::State, String> {
-    read_prepared::<R>(workspaces, workspace, resource, false).await
-}
-
 /// The record as its fields hold it, for a record that `waiting` asks for once it is here, rather
 /// than answering that it is still arriving: [`read_on`] and its kin hold what this host saw
 /// revoked in it ([`seen`]).

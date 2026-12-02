@@ -101,8 +101,9 @@ impl TicketServer {
             .map_err(|error| error.to_string())?;
         // This device refuses the key at once, and the hosts of the workspaces it holds as the
         // revocation it announces reaches them: they refuse what the key signs from then on,
-        // whichever device sends it. Every other host refuses it as the record's change reaches
-        // it; a record that cannot take the entry keeps none of them from refusing the key.
+        // whichever device sends it, and the person's own workspace carries it in its rows, from
+        // which every other device of theirs takes it in. A record that cannot take the entry
+        // keeps none of them from refusing the key.
         if let Err(error) = workspaces.announce_revocations(vec![entry.clone()]).await {
             tracing::warn!(%error, "a revocation did not reach every host of this device's workspaces");
         }
