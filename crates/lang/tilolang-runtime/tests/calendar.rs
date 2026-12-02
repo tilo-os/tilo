@@ -2243,8 +2243,8 @@ mod cases {
         // The server brings an entry and speaks again later (a new version tag, a new address
         // and its times moved); the person then gives it whole days and moves it. History names
         // no field of the server's bookkeeping, says no change of the day twice, leaves no
-        // sentence waiting on a value that is not there, and folds a long change into the names
-        // it wrote and a count, with the rest under it where a person opens it.
+        // sentence waiting on a value that is not there, and gives each of the person's acts a
+        // step of its own that says what it did.
         {
             let s = sheet();
             let e = seed_origin(
@@ -2324,8 +2324,9 @@ mod cases {
                 "no sentence waits on a value that is not there: {lines:?}"
             );
             assert!(
-                lines.iter().any(|line| line.starts_with("You · ")),
-                "the person's two changes stand as one step that counts them: {lines:?}"
+                lines.iter().any(|line| line.starts_with("You made an event all day"))
+                    && lines.iter().any(|line| line.starts_with("You rescheduled it")),
+                "each of the person's two acts is a step that says what it did: {lines:?}"
             );
         }
 
