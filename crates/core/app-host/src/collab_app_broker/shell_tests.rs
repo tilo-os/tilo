@@ -1637,6 +1637,7 @@ async fn a_sessions_presses_end_with_its_shell_link() {
         Endpoint::connect(&host.daemon_socket, &opening)
             .await
             .stream,
+        tilo_action_calls::serve,
     )
     .0;
     assert_eq!(
