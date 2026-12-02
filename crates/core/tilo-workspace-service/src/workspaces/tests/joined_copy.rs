@@ -1511,3 +1511,92 @@ async fn a_joined_copy_answers_a_read_once_it_caught_up_and_at_once_offline() {
     );
     desk.shutdown().await;
 }
+
+/// Ada's desk, joined and caught up, reads her workspace while it is busy: her home device writes
+/// note after note, and the desk replays what it keeps over and over, as frames that wait for
+/// what they build on ask it to. A read waits for what was told by the time it was asked, never
+/// for a quiet moment: what is written after it does not make it wait longer, so the read is
+/// answered within the bound however long the writing goes on, of a note and of none alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joined_copy_answers_a_read_while_its_workspace_keeps_moving() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let (key, cert) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "desk",
+        DeviceCapabilities::member(),
+    );
+    let desk = test_host_holding_as_member(desk_dir.path(), &key, &cert, desk_keys).await;
+    takes_in(&desk, &home, &workspace).await;
+    let reader = hex::encode(desk.workspaces().signing_device().cert.user_public_key);
+    let get = |id: &str| Command::Get {
+        kind: NOTE.to_owned(),
+        id: id.to_owned(),
+    };
+    reads_the_note_at_once(&desk, &key, (&workspace, &reader), &get("home")).await;
+    // The workspace keeps moving from here on, until the reads below are answered.
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let writing = {
+        let (home, workspace, mut stopped) = (
+            home.workspaces().clone(),
+            workspace.clone(),
+            stopped.clone(),
+        );
+        tokio::spawn(async move {
+            for n in 0_u32.. {
+                if *stopped.borrow_and_update() {
+                    return;
+                }
+                write_note(&home, &workspace, &format!("busy-{n}"), "busy").await;
+            }
+        })
+    };
+    let replaying = {
+        let (desk, workspace) = (desk.workspaces().clone(), workspace.clone());
+        tokio::spawn(async move {
+            let mut moved = desk.inner.replays_moved.subscribe();
+            while !*stopped.borrow_and_update() {
+                desk.replay_soon(workspace.clone());
+                tokio::select! {
+                    _ = moved.changed() => {}
+                    _ = stopped.changed() => {}
+                }
+            }
+        })
+    };
+    let itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone());
+    for id in ["home", "nowhere"] {
+        let own = tilo_test_env::within(
+            "the desk's own session answers while the workspace moves",
+            desk.workspaces()
+                .own_resource_command(&itself, &workspace, APP, get(id), Vec::new()),
+        )
+        .await
+        .expect("the desk's own read is answered");
+        let read = answered(
+            desk.workspaces(),
+            (&workspace, &reader),
+            &get(id),
+            "the desk answers while the workspace moves",
+        )
+        .await;
+        let found = id == "home";
+        for (how, answer) in [("its own session", &own), ("an app", &read)] {
+            assert_eq!(
+                matches!(answer, collab_types::store::wire::Reply::Resource(Some(_))),
+                found,
+                "{how} read {answer:?} of note {id} while the workspace moved"
+            );
+        }
+    }
+    stop.send_replace(true);
+    writing.await.expect("the writes end");
+    replaying.await.expect("the replays end");
+    desk.shutdown().await;
+    home.shutdown().await;
+}

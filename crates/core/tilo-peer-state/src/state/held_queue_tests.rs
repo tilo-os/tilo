@@ -79,6 +79,14 @@ tilo_test_env::scenario! {
             );
         }
         assert_eq!(receiver.pending_count(), storm.len());
+        assert!(
+            receiver.holds_waiting_where(|record| record == "tab:1"),
+            "a reader of the record is told its changes wait here"
+        );
+        assert!(
+            !receiver.holds_waiting_where(|record| record == "tab:2"),
+            "nothing of another record waits"
+        );
         // A restart keeps every one of them.
         let mut receiver = StatePeer::restore(
             &receiver.durable().unwrap(),
@@ -95,6 +103,10 @@ tilo_test_env::scenario! {
         assert!(matches!(landed.primary(), InputDisposition::Accepted(_)));
         assert!(landed.summary().dropped.is_empty());
         assert_eq!(receiver.pending_count(), 0, "nothing still waits");
+        assert!(
+            !receiver.holds_waiting_where(|record| record == "tab:1"),
+            "once what they build on landed, nothing of the record waits"
+        );
         assert_eq!(value(&receiver, "first").as_deref(), Some("first"));
         for n in 1..=storm.len() {
             let name = format!("storm {n}");

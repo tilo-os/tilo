@@ -228,6 +228,16 @@ impl StatePeer {
         })
     }
 
+    /// Whether a change of a record whose id `record` says yes to waits here for what it builds
+    /// on, whichever app's it is: a reader that names a record by its kind and id, and not by the
+    /// readers its id starts with, asks this.
+    #[must_use]
+    pub fn holds_waiting_where(&self, record: impl Fn(&str) -> bool) -> bool {
+        self.core.pending.iter().any(|(_, message, _)| {
+            matches!(message, NeighbourMsg::AppDocument { document_id, .. } if record(document_id))
+        })
+    }
+
     pub(super) fn holds_cleartext_of(&self, route: &Route) -> bool {
         self.core.pending.iter().any(|(_, message, _)| {
             matches!(message, NeighbourMsg::AppDocument { app_id, document_id, envelope, .. }

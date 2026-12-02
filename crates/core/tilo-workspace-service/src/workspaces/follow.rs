@@ -622,6 +622,12 @@ impl Workspaces {
                 })
                 .replay(&workspace)
                 .await;
+                inner
+                    .replay_passes
+                    .lock_recover()
+                    .entry(workspace.clone())
+                    .and_modify(|passes| *passes = passes.saturating_add(1))
+                    .or_insert(1);
                 let again = {
                     let mut replaying = inner.replaying.lock_recover();
                     let again = replaying.get(&workspace).copied().unwrap_or(false);
@@ -632,8 +638,10 @@ impl Workspaces {
                     }
                     again
                 };
+                // Every pass that ends is told: a read waiting for the passes its frames asked for
+                // counts them, however many more are asked after it.
+                inner.replays_moved.send_replace(());
                 if !again {
-                    inner.replays_moved.send_replace(());
                     return;
                 }
             }

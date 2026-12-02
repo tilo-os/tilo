@@ -3291,44 +3291,73 @@ impl Workspaces {
         reader: &str,
         command: &collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
-        let answer = self.resource_read_now(workspace, reader, command).await?;
-        if !says_none(&answer) || !self.waited_to_catch_up(workspace).await {
+        let mut answer = self.resource_read_now(workspace, reader, command).await?;
+        if !says_none(&answer) {
             return Ok(answer);
         }
-        self.resource_read_now(workspace, reader, command).await
+        if self.waited_to_catch_up(workspace).await {
+            answer = self.resource_read_now(workspace, reader, command).await?;
+        }
+        Ok(self.on_its_way(workspace, command, answer).await)
     }
 
-    /// Wait until `workspace`'s member copy caught up, while it is catching up: whether it
-    /// waited. A copy that never caught up (one just joined) waits for its first catch-up, link
-    /// or no link, as joining needs the device serving it anyway. A copy that caught up once
-    /// ([`Self::caught_up_once`]) and has no link up to that device (a phone on a plane) is not
-    /// catching up, and answers from what it holds at once; a link that ends while it catches up
-    /// ends the wait as well.
+    /// `answer`, a read of `workspace` that says none, or [`Reply::Pending`] where the record
+    /// `command` asks for has a change held here waiting for what it builds on: the record is the
+    /// workspace's already and lands here once that arrives, which moves the reader to ask again.
+    /// None would have the reader make it a second time, a second first change of it.
+    ///
+    /// [`Reply::Pending`]: collab_types::store::wire::Reply::Pending
+    async fn on_its_way(
+        &self,
+        workspace: &str,
+        command: &collab_types::store::wire::Command,
+        answer: collab_types::store::wire::Reply,
+    ) -> collab_types::store::wire::Reply {
+        let collab_types::store::wire::Command::Get { kind, id } = command else {
+            return answer;
+        };
+        if !says_none(&answer) {
+            return answer;
+        }
+        let Ok(state) = self.workspace(workspace).await else {
+            return answer;
+        };
+        let hosted = state.lock().await;
+        let named = format!("/{kind}/{id}~0");
+        if hosted
+            .peer()
+            .holds_waiting_where(|record| record.ends_with(&named))
+        {
+            collab_types::store::wire::Reply::Pending
+        } else {
+            answer
+        }
+    }
+
+    /// Wait until `workspace`'s member copy took in what the device serving it told it by the
+    /// time of the read ([`Self::took_in_what_was_told`]): whether it waited. A copy that never
+    /// caught up (one just joined) waits for its link first, as joining needs the device serving
+    /// it anyway. A copy that caught up once ([`Self::caught_up_once`]) and has no link up to that
+    /// device (a phone on a plane) answers from what it holds at once, and a link that ends while
+    /// it waits ends the wait as well. Writes told after the read never make it wait longer.
     async fn waited_to_catch_up(&self, workspace: &str) -> bool {
         let Some(workspace) = collab_types::WorkspaceId::parse(workspace) else {
             return false;
         };
-        let Some(mut caught_up) = self.member_caught_up(workspace) else {
-            return false;
-        };
-        if *caught_up.borrow_and_update() {
-            return false;
-        }
-        if !self.caught_up_once(workspace) {
-            drop(caught_up.wait_for(|caught_up| *caught_up).await);
-            return true;
-        }
         let Ok(mut up) = self.member_up(workspace) else {
             return false;
         };
-        if !*up.borrow_and_update() {
-            return false;
+        let mut waited = false;
+        loop {
+            let down = !*up.borrow_and_update();
+            if down && (self.caught_up_once(workspace) || up.wait_for(|up| *up).await.is_err()) {
+                return waited;
+            }
+            waited = true;
+            if self.took_in_what_was_told(workspace).await || *up.borrow() {
+                return true;
+            }
         }
-        tokio::select! {
-            _ = caught_up.wait_for(|caught_up| *caught_up) => {}
-            _ = up.wait_for(|up| !*up) => {}
-        }
-        true
     }
 
     /// [`Self::resource_read`]'s answer from what the copy holds now.
@@ -3979,14 +4008,21 @@ impl Workspaces {
         if !command.writes()
             && let Some(answer) = self.read_index_now(context, &command)
         {
-            if !answer.as_ref().is_ok_and(says_none)
-                || !self.waited_to_catch_up(context.workspace_id()).await
-            {
-                return answer;
-            }
-            if let Some(again) = self.read_index_now(context, &command) {
-                return again;
-            }
+            let workspace = context.workspace_id();
+            let answer = match answer {
+                Ok(answer) if says_none(&answer) => answer,
+                other => return other,
+            };
+            let answer = if self.waited_to_catch_up(workspace).await {
+                match self.read_index_now(context, &command) {
+                    Some(Ok(again)) => again,
+                    Some(Err(error)) => return Err(error),
+                    None => answer,
+                }
+            } else {
+                answer
+            };
+            return Ok(self.on_its_way(workspace, &command, answer).await);
         }
         // What a write moves is told the app's windows as its records are noted, with the
         // connection it came on, which holds it already. A write that may move anything names

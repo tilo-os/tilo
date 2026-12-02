@@ -1502,6 +1502,9 @@ struct WorkspacesInner {
     /// The workspaces a replay runs for, each with whether another was asked for while it runs
     /// ([`Workspaces::replay_soon`]).
     replaying: std::sync::Mutex<HashMap<String, bool>>,
+    /// How many replays each workspace finished ([`Workspaces::replay_soon`]): what a read that
+    /// waits for the replays its copy's frames asked for counts to ([`Workspaces::took_in_what_was_told`]).
+    replay_passes: std::sync::Mutex<HashMap<String, u64>>,
     /// A ping each time a workspace's replays start or end: what a member copy's caught-up watch
     /// reads `replaying` again on ([`Workspaces::member_caught_up`]).
     replays_moved: tokio::sync::watch::Sender<()>,
@@ -2142,6 +2145,7 @@ impl Workspaces {
                 queued_writes: std::sync::Mutex::default(),
                 replays: std::sync::atomic::AtomicU64::default(),
                 replaying: std::sync::Mutex::default(),
+                replay_passes: std::sync::Mutex::default(),
                 replays_moved: tokio::sync::watch::channel(()).0,
                 directory: listing::Directory::default(),
                 host,

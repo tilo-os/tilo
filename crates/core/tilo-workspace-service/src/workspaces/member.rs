@@ -1694,6 +1694,90 @@ impl Workspaces {
         }
     }
 
+    /// Wait until `workspace`'s member copy took in what the device serving it told it by now:
+    /// the link's history in hand, every frame the link brought by the time this was asked taken
+    /// in, and the replays those frames asked for run. What is told after it was asked does not
+    /// make it wait longer. `false` when no link is up, or the link ended while it waited.
+    pub(crate) async fn took_in_what_was_told(&self, workspace: WorkspaceId) -> bool {
+        let Ok(mut up) = self.member_up(workspace) else {
+            return false;
+        };
+        if !*up.borrow_and_update() {
+            return false;
+        }
+        let name = workspace.to_string();
+        let taken_in = async {
+            let Some(link) = self.member_link(workspace) else {
+                return false;
+            };
+            if link.caught_up().wait_for(|in_hand| *in_hand).await.is_err() {
+                return false;
+            }
+            let (ask, answer) = tokio::sync::oneshot::channel();
+            let asked = self
+                .inner
+                .member_followers
+                .lock_recover()
+                .get(&name)
+                .is_some_and(|follower| follower.send(ask).is_ok());
+            if asked && answer.await.is_err() {
+                return false;
+            }
+            // The frames taken in asked for their replay as they landed. The pass running now
+            // may have started before the last of them did, so when another was asked after it,
+            // that one is waited for too; passes asked later still are not.
+            let mut moved = self.inner.replays_moved.subscribe();
+            let target = {
+                let again = self.inner.replaying.lock_recover().get(&name).copied();
+                let Some(again) = again else {
+                    return true;
+                };
+                // A pass that ends in between counts here already: the wait is at most one pass
+                // longer, and a replay that stopped ends it at once.
+                let passes = self
+                    .inner
+                    .replay_passes
+                    .lock_recover()
+                    .get(&name)
+                    .copied()
+                    .unwrap_or(0);
+                passes.saturating_add(if again { 2 } else { 1 })
+            };
+            loop {
+                let done = !self.inner.replaying.lock_recover().contains_key(&name)
+                    || self
+                        .inner
+                        .replay_passes
+                        .lock_recover()
+                        .get(&name)
+                        .is_some_and(|passes| *passes >= target);
+                if done {
+                    return true;
+                }
+                if moved.changed().await.is_err() {
+                    return false;
+                }
+            }
+        };
+        let took_in = tokio::select! {
+            took_in = taken_in => took_in,
+            _ = up.wait_for(|up| !*up) => false,
+        };
+        if took_in && !self.caught_up_once(workspace) {
+            let at = self.inner.dir.join(format!("{name}.workspace"));
+            match tokio::task::spawn_blocking(move || keep_caught_up(&at)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(%workspace, %error, "that a member copy caught up was not kept");
+                }
+                Err(error) => {
+                    tracing::warn!(%workspace, %error, "that a member copy caught up was not kept");
+                }
+            }
+        }
+        took_in
+    }
+
     /// [`Self::member_caught_up`]'s watch, one per member copy while its link lasts: false until
     /// the link caught up, the copy's reader took in every frame the link told it by then, and no
     /// replay of the workspace runs.
