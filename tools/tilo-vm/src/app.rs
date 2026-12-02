@@ -442,10 +442,12 @@ pub struct App {
 
 #[must_use]
 pub fn human_bytes(bytes: u64) -> String {
-    tilo_formats::ByteFormat::binary()
-        .min_unit(tilo_formats::ByteUnit::Mega)
-        .decimal_from(tilo_formats::ByteUnit::Giga)
-        .format(bytes)
+    tilo_formats::sized(
+        bytes,
+        tilo_formats::Units::Binary,
+        tilo_formats::RegionFormats::default(),
+        "en",
+    )
 }
 
 fn insert(value: &mut Value, key: &str, item: Value) {
@@ -7147,7 +7149,7 @@ mod tests {
             }
 
             {
-                assert_eq!(human_bytes(5 << 30), "5.0 GiB");
+                assert_eq!(human_bytes(5 << 30), "5 GiB");
                 assert_eq!(human_bytes(300 << 20), "300 MiB");
             }
         }

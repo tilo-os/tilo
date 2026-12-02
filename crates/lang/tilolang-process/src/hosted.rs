@@ -1066,22 +1066,17 @@ impl Platform for HostPlatform {
     /// A byte count as the window reads a size, in the units chosen: the window's language, so a
     /// size reads in the language its words do, over the person's number style. The toolkit's one
     /// size formatter draws all of them.
-    fn size(&self, bytes: u64, units: u8) -> String {
-        tilo_formats::sized(
-            bytes,
-            tilo_formats::Units::from_code(i64::from(units)),
-            self.formats.get(),
-            &self.phrases.locale(),
-        )
+    fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
+        tilo_formats::sized(bytes, units, self.formats.get(), &self.phrases.locale())
     }
 
     /// Two byte counts of one thing as the window reads them, joined in its words, in the units
     /// chosen.
-    fn size_of(&self, part: u64, whole: u64, units: u8) -> String {
+    fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         tilo_formats::sized_of(
             part,
             whole,
-            tilo_formats::Units::from_code(i64::from(units)),
+            units,
             self.formats.get(),
             &self.phrases.locale(),
             self.phrases.as_ref(),

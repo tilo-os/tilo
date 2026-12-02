@@ -328,11 +328,11 @@ impl crate::runtime::ShownHost for PlatformShown {
         self.0.clock(hour, minute)
     }
 
-    fn size(&self, bytes: u64, units: u8) -> String {
+    fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
         self.0.size(bytes, units)
     }
 
-    fn size_of(&self, part: u64, whole: u64, units: u8) -> String {
+    fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         self.0.size_of(part, whole, units)
     }
 }

@@ -67,20 +67,16 @@ fn shown_for_a_person(kind: &str, value: &str) -> String {
 /// units chosen: routes through the toolkit's one size formatter (`tilo_ui_base::format`), on
 /// the region formats and language this process reads by, as [`shown_for_a_person`] does for
 /// dates.
-fn size_for_a_person(bytes: u64, units: u8) -> String {
-    tilo_ui_base::format::sized(bytes, tilo_formats::Units::from_code(i64::from(units)))
+fn size_for_a_person(bytes: u64, units: tilo_formats::Units) -> String {
+    tilo_ui_base::format::sized(bytes, units)
 }
 
 /// Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, `1.2 GiB von
 /// 16 GiB`): routes through the toolkit's one size formatter and words
 /// (`tilo_ui_base::format::sized_of`), on the region formats and language this process reads by,
 /// as [`size_for_a_person`] does for one size.
-fn size_of_for_a_person(part: u64, whole: u64, units: u8) -> String {
-    tilo_ui_base::format::sized_of(
-        part,
-        whole,
-        tilo_formats::Units::from_code(i64::from(units)),
-    )
+fn size_of_for_a_person(part: u64, whole: u64, units: tilo_formats::Units) -> String {
+    tilo_ui_base::format::sized_of(part, whole, units)
 }
 
 /// How a day or a time of day named in a sentence a person reads (`"{d}"`) reads: routes through

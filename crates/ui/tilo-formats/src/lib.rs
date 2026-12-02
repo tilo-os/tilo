@@ -6,7 +6,6 @@
 //! [`Words`] resolve. The toolkit re-exports it (`ui::format`, `ui::clock`), so an app drawing a
 //! widget and a host writing a sentence say the same thing.
 
-mod bytes;
 pub mod calendar;
 mod clock;
 mod currency;
@@ -21,10 +20,6 @@ mod stored;
 #[cfg(test)]
 mod tests;
 
-pub use bytes::{
-    ByteFormat, ByteRounding, ByteUnit, ByteUnits, binary_bytes, decimal_bytes, format_bytes,
-    human_bytes,
-};
 pub use clock::TimeStyle;
 pub use currency::Currency;
 pub use dates::{
@@ -35,8 +30,8 @@ pub use dates::{
     weekday_name, weekday_short,
 };
 pub use number::{
-    Units, count, decimal, fractional_digits, group_digits, mebibytes, memory, size, sized,
-    sized_of, sized_of_source,
+    Units, count, decimal, fractional_digits, group_digits, mebibytes, memory, memory_value, rate,
+    size, sized, sized_of, sized_of_source,
 };
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
 pub use relative::{Ago, ago, ago_bucket, ago_source};

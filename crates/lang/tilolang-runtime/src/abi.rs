@@ -534,7 +534,7 @@ imports! {
     // The agent a member is: its own id, or empty for anyone who is not one.
     (ActorAgent, "actor_agent", "i", "i"),
     // A byte count as the person reads a size, through the toolkit's one formatter, in the units
-    // chosen (`li`: the count, then 0 decimal, 1 binary or 2 mebibytes): the standard library's
+    // chosen (`ll`: the count, then 0 decimal, 1 binary or 2 mebibytes): the standard library's
     // own, which `std.size`, `std.mib` and `std.size_of` call.
     (SizeText, "size_text", "ll", "i"),
     // Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, joined in their

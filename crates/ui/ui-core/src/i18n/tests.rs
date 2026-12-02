@@ -166,15 +166,15 @@ tilo_test_env::scenario! {
     }
 
     phase a_refused_edit_is_said_in_the_windows_language;
-    // An edit an app declined is said in the person's own language, with the limit it is held
-    // to: the one word set a native and a hosted window both read.
+    // An edit an app declined is said in the person's own language: the one word set a native
+    // and a hosted window both read.
     {
         let _restore = RestoreLookupState::capture();
         I18nManager::register_widget_messages();
         I18nManager::set_locale("en-US");
         assert_eq!(
             declined_text(tilo_actions::Declined::TooLong),
-            "This paste is too long to keep (limit 8 MB). Paste it in smaller parts."
+            "This paste is too long to keep. Paste it in smaller parts."
         );
         assert_eq!(
             declined_text(tilo_actions::Declined::Changed),
@@ -183,7 +183,7 @@ tilo_test_env::scenario! {
         I18nManager::set_locale("de-DE");
         assert_eq!(
             declined_text(tilo_actions::Declined::TooLong),
-            "Der eingefügte Text ist zu lang (höchstens 8 MB). Füge ihn in kleineren Stücken ein."
+            "Der eingefügte Text ist zu lang. Füge ihn in kleineren Stücken ein."
         );
         assert_eq!(
             declined_text(tilo_actions::Declined::Changed),

@@ -265,11 +265,12 @@ pub struct ProgressView {
 
 #[must_use]
 pub fn human_size(bytes: u64) -> String {
-    tilo_formats::ByteFormat::decimal()
-        .min_unit(tilo_formats::ByteUnit::Kilo)
-        .decimal_from(tilo_formats::ByteUnit::Giga)
-        .rounding(tilo_formats::ByteRounding::Truncate)
-        .format(bytes)
+    tilo_formats::sized(
+        bytes,
+        tilo_formats::Units::Decimal,
+        tilo_formats::RegionFormats::default(),
+        "en",
+    )
 }
 
 impl ProgressView {
@@ -740,20 +741,20 @@ mod tests {
     #[test]
     fn human_size_formats_table() {
         let cases = [
-            (0, "0 kB"),
-            (1, "0 kB"),
-            (999, "0 kB"),
+            (0, "0 B"),
+            (1, "1 B"),
+            (999, "999 B"),
             (1_000, "1 kB"),
             (1_023, "1 kB"),
             (1_024, "1 kB"),
-            (1_500, "1 kB"),
-            (999_999, "999 kB"),
+            (1_500, "1.5 kB"),
+            (999_999, "1,000 kB"),
             (1_000_000, "1 MB"),
             (1_048_576, "1 MB"),
-            (1_500_000, "1 MB"),
-            (1_073_741_824, "1.0 GB"),
-            (5_000_000_000, "5.0 GB"),
-            (u64::MAX, "18446744073.7 GB"),
+            (1_500_000, "1.5 MB"),
+            (1_073_741_824, "1.1 GB"),
+            (5_000_000_000, "5 GB"),
+            (u64::MAX, "18.4 EB"),
         ];
         for (input, expected) in cases {
             assert_eq!(human_size(input), expected, "input={input}");

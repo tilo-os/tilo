@@ -80,8 +80,15 @@ impl CodecPackStatus {
             (PackState::Installing, _) => match &self.progress {
                 Some(progress) if !progress.label.is_empty() => match progress.megabytes() {
                     Some((done, total)) => format!(
-                        "{} {done} of {total} MB (step {} of {})\u{2026}",
-                        progress.label, progress.step, progress.steps
+                        "{} {} (step {} of {})\u{2026}",
+                        progress.label,
+                        tilo_formats::sized_of_source(
+                            done.saturating_mul(1_000_000),
+                            total.saturating_mul(1_000_000),
+                            tilo_formats::Units::Decimal
+                        ),
+                        progress.step,
+                        progress.steps
                     ),
                     None => format!(
                         "{} (step {} of {})\u{2026}",
@@ -273,7 +280,7 @@ mod tests {
             );
             assert_eq!(
                 bytes.summary(),
-                "Downloading 12 of 40 MB (step 3 of 5)\u{2026}"
+                "Downloading 12 MB of 40 MB (step 3 of 5)\u{2026}"
             );
         }
 

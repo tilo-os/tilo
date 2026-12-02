@@ -72,7 +72,15 @@ pub fn total_bytes(states: &[WorkspaceState]) -> u64 {
 }
 
 /// `1.4 MB`, for a prompt: the shared format's one spelling of a byte count.
-pub use tilo_formats::human_bytes;
+#[must_use]
+pub fn human_bytes(bytes: u64) -> String {
+    tilo_formats::sized(
+        bytes,
+        tilo_formats::Units::Decimal,
+        tilo_formats::RegionFormats::default(),
+        "en",
+    )
+}
 
 /// The saved data `states` lists, as an uninstall's plan and its question show it.
 #[must_use]

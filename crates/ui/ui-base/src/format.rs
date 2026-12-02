@@ -10,7 +10,7 @@ pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
 /// Text for a machine rather than a person: [`machine!`] names why it is not written in the person's
 /// formats (see its docs).
 /// A byte count as a person reads a size, in the shared format's one spelling.
-pub use tilo_formats::human_bytes;
+pub use tilo_formats::Units;
 pub use tilo_formats::machine;
 
 use crate::i18n::{ArgValue, widget_format};
@@ -167,35 +167,23 @@ impl Formats {
     /// axes whose ticks need a fixed precision (`-1.50 GiB`).
     #[must_use]
     pub fn memory_value(&self, value: f64, digits: usize) -> String {
-        const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-        let mut scaled = value.abs();
-        let mut unit = 0;
-        while scaled >= 1024.0 && unit < UNITS.len().saturating_sub(1) {
-            scaled /= 1024.0;
-            unit = unit.saturating_add(1);
-        }
-        let name = UNITS.get(unit).copied().unwrap_or_default();
-        format!("{} {name}", self.decimal(scaled.copysign(value), digits))
+        tilo_formats::memory_value(
+            value,
+            digits,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+        )
     }
 
     /// A transfer rate from bytes per second, in SI decimal units like every
     /// transferred size (`512 B/s`, `6.7 MB/s`). Negative rates read as zero.
     #[must_use]
     pub fn rate(&self, bytes_per_sec: f64) -> String {
-        const UNITS: [&str; 5] = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s"];
-        let mut value = bytes_per_sec.max(0.0);
-        let mut unit = 0;
-        while value >= 1000.0 && unit < UNITS.len().saturating_sub(1) {
-            value /= 1000.0;
-            unit = unit.saturating_add(1);
-        }
-        let digits = if unit > 0 {
-            tilo_formats::fractional_digits(value)
-        } else {
-            0
-        };
-        let unit = UNITS.get(unit).copied().unwrap_or_default();
-        format!("{} {unit}", self.decimal(value, digits))
+        tilo_formats::rate(
+            bytes_per_sec,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+        )
     }
 
     /// The **duration** style: an elapsed or remaining time in words, its

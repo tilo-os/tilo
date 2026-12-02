@@ -162,7 +162,9 @@ impl Core {
     pub(crate) fn size_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         self.read_person();
         let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
-        let units = units(a.long(1)?);
+        let Some(units) = tilo_formats::Units::from_code(a.long(1)?) else {
+            return crate::core::trap(format!("unknown size units {}", a.long(1)?));
+        };
         self.ret_text(self.size_text(bytes, units))
     }
 
@@ -173,7 +175,9 @@ impl Core {
         self.read_person();
         let part = u64::try_from(a.long(0)?).unwrap_or(0);
         let whole = u64::try_from(a.long(1)?).unwrap_or(0);
-        let units = units(a.long(2)?);
+        let Some(units) = tilo_formats::Units::from_code(a.long(2)?) else {
+            return crate::core::trap(format!("unknown size units {}", a.long(2)?));
+        };
         self.ret_text(self.size_of_text(part, whole, units))
     }
 
@@ -855,10 +859,4 @@ fn compare_keys(a: &Value, b: &Value) -> Result<std::cmp::Ordering, String> {
 /// none before it has ([`Core::coll_counted`]).
 fn option_int(count: Option<usize>) -> Value {
     count.map_or_else(Value::none, |n| Value::some(Value::Int(len_to_i64(n))))
-}
-
-/// A size's units as the import carries them: `0` decimal, `1` binary, `2` mebibytes, anything
-/// else decimal.
-fn units(code: i64) -> u8 {
-    u8::try_from(code).unwrap_or(0)
 }

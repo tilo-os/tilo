@@ -140,14 +140,7 @@ impl Declined {
     pub fn words(self) -> (String, Vec<(String, String)>) {
         match self {
             Self::Changed => ("rich-text-changed-while-typing".to_owned(), Vec::new()),
-            Self::TooLong => (
-                "rich-text-too-long".to_owned(),
-                // A limit of a mebibyte and more reads as its megabytes.
-                vec![(
-                    "limit".to_owned(),
-                    format!("{} MB", MAX_TEXT_BYTES / (1024 * 1024)),
-                )],
-            ),
+            Self::TooLong => ("rich-text-too-long".to_owned(), Vec::new()),
         }
     }
 }

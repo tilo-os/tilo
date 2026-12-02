@@ -190,38 +190,29 @@ pub trait ShownHost {
 
     /// A byte count as the person reads a size, in the `units` the caller chose: `999 B`,
     /// `38.4 MB`, or the IEC `1.2 GiB`. The source formats until the host says.
-    fn size(&self, bytes: u64, units: u8) -> String {
+    fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
         source_size(bytes, units)
     }
 
     /// Two byte counts of one thing as the person reads them: what has been done of what is to
     /// do (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`), joined in the reader's words. The source
     /// words until the host says.
-    fn size_of(&self, part: u64, whole: u64, units: u8) -> String {
+    fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         source_size_of(part, whole, units)
     }
 }
 
 /// A byte count in the source formats (English, a full stop) and the units chosen: what an
 /// import says where the host knows no person's formats.
-pub fn source_size(bytes: u64, units: u8) -> String {
+pub fn source_size(bytes: u64, units: tilo_formats::Units) -> String {
     let formats = tilo_formats::RegionFormats::default();
-    tilo_formats::sized(
-        bytes,
-        tilo_formats::Units::from_code(i64::from(units)),
-        formats,
-        "en",
-    )
+    tilo_formats::sized(bytes, units, formats, "en")
 }
 
 /// Two byte counts of one thing in the source formats and words: what an import says where the
 /// host knows no person's formats or words (`2.2 MB of 3.6 MB`).
-pub fn source_size_of(part: u64, whole: u64, units: u8) -> String {
-    tilo_formats::sized_of_source(
-        part,
-        whole,
-        tilo_formats::Units::from_code(i64::from(units)),
-    )
+pub fn source_size_of(part: u64, whole: u64, units: tilo_formats::Units) -> String {
+    tilo_formats::sized_of_source(part, whole, units)
 }
 
 /// The host's answer for the person's zone name, asked each time a rule is read.
@@ -240,11 +231,11 @@ pub(crate) type ReadContent = (Weak<Vec<u8>>, String, Option<String>);
 
 /// How a byte count reads as a size (`bytes`, and the units chosen), as a plain function
 /// (`Runtime::set_size_by`).
-pub type SizeBy = dyn Fn(u64, u8) -> String;
+pub type SizeBy = dyn Fn(u64, tilo_formats::Units) -> String;
 
 /// How two byte counts of one thing read as sizes (`part`, `whole`, units), as a plain function
 /// (`Runtime::set_size_of_by`).
-pub type SizeOfBy = dyn Fn(u64, u64, u8) -> String;
+pub type SizeOfBy = dyn Fn(u64, u64, tilo_formats::Units) -> String;
 
 pub struct Core {
     me: Weak<Core>,
@@ -886,9 +877,9 @@ impl Core {
 
     /// A byte count as the person reads a size: the host's one size formatting, on the person's
     /// formats and language, or a function the caller set where the host runs no
-    /// [`ShownHost`]. The source formats where neither says. `binary` reads the count in
-    /// mebibytes, the unit a host's limits are set in.
-    pub(crate) fn size_text(&self, bytes: u64, units: u8) -> String {
+    /// [`ShownHost`]. The source formats where neither says. `units` is the caller's choice:
+    /// decimal, binary, or the mebibytes a host's limits are set in.
+    pub(crate) fn size_text(&self, bytes: u64, units: tilo_formats::Units) -> String {
         if let Some(size) = self.size_by.borrow().as_ref() {
             return size(bytes, units);
         }
@@ -901,7 +892,7 @@ impl Core {
     /// Two byte counts of one thing as the person reads them: the host's one size formatting and
     /// words, or a function the caller set where the host runs no [`ShownHost`]. The source words
     /// where neither says.
-    pub(crate) fn size_of_text(&self, part: u64, whole: u64, units: u8) -> String {
+    pub(crate) fn size_of_text(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         if let Some(size_of) = self.size_of_by.borrow().as_ref() {
             return size_of(part, whole, units);
         }

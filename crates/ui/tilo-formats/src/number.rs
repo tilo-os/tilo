@@ -47,14 +47,16 @@ pub enum Units {
 }
 
 impl Units {
-    /// The units an import's flag names: `0` decimal, `1` binary, `2` mebibytes, and decimal for
-    /// anything else.
+    /// The units an import's flag names: `0` decimal, `1` binary, `2` mebibytes. A flag that
+    /// names none of them is no units at all, and the import traps rather than reads a size in a
+    /// unit nobody asked for.
     #[must_use]
-    pub const fn from_code(code: i64) -> Self {
+    pub const fn from_code(code: i64) -> Option<Self> {
         match code {
-            1 => Self::Binary,
-            2 => Self::Mebibytes,
-            _ => Self::Decimal,
+            0 => Some(Self::Decimal),
+            1 => Some(Self::Binary),
+            2 => Some(Self::Mebibytes),
+            _ => None,
         }
     }
 }
@@ -104,15 +106,22 @@ pub fn fractional_digits(value: f64) -> usize {
     usize::from(!format!("{value:.1}").ends_with(".0"))
 }
 
-/// Divide by `base` until below one step; whole bytes print with no decimal, larger units with
-/// one.
-fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language: &str) -> String {
-    let mut value = as_float(n);
+/// Divide `value` by `base` until below one step, or until the last unit: the scaled value and
+/// the unit it is read in. Every scaled style (sizes, memory, rates) picks its unit here, so the
+/// step between units is one rule.
+fn tier(mut value: f64, base: f64, units: usize) -> (f64, usize) {
     let mut unit = 0;
-    while value >= base && unit < units.len().saturating_sub(1) {
+    while value >= base && unit < units.saturating_sub(1) {
         value /= base;
         unit = unit.saturating_add(1);
     }
+    (value, unit)
+}
+
+/// Divide by `base` until below one step; whole bytes print with no decimal, larger units with
+/// one.
+fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language: &str) -> String {
+    let (value, unit) = tier(as_float(n), base, units.len());
     let name = units.get(unit).copied().unwrap_or_default();
     if unit == 0 {
         format!("{} {name}", count(n, formats, language))
@@ -122,6 +131,37 @@ fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language
             decimal(value, fractional_digits(value), formats, language)
         )
     }
+}
+
+/// A transfer rate from bytes per second, in the size style's SI steps (`512 B/s`, `6.7 MB/s`).
+/// Negative rates read as zero.
+#[must_use]
+pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> String {
+    const UNITS: [&str; 5] = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s"];
+    let (value, unit) = tier(bytes_per_sec.max(0.0), 1000.0, UNITS.len());
+    let digits = if unit == 0 {
+        0
+    } else {
+        fractional_digits(value)
+    };
+    format!(
+        "{} {}",
+        decimal(value, digits, formats, language),
+        UNITS.get(unit).copied().unwrap_or_default()
+    )
+}
+
+/// A signed amount of memory with `digits` fractional digits, for chart axes whose ticks need a
+/// fixed precision (`-1.50 GiB`).
+#[must_use]
+pub fn memory_value(value: f64, digits: usize, formats: RegionFormats, language: &str) -> String {
+    const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let (scaled, unit) = tier(value.abs(), 1024.0, UNITS.len());
+    format!(
+        "{} {}",
+        decimal(scaled.copysign(value), digits, formats, language),
+        UNITS.get(unit).copied().unwrap_or_default()
+    )
 }
 
 /// A byte count as a float: display only, where precision beyond f64's mantissa is unobservable
@@ -223,10 +263,33 @@ mod tests {
             sized(1_073_741_824, Units::Mebibytes, english(), "de-DE"),
             "1.024 MiB"
         );
-        assert_eq!(Units::from_code(0), Units::Decimal);
-        assert_eq!(Units::from_code(1), Units::Binary);
-        assert_eq!(Units::from_code(2), Units::Mebibytes);
-        assert_eq!(Units::from_code(7), Units::Decimal);
+        assert_eq!(Units::from_code(0), Some(Units::Decimal));
+        assert_eq!(Units::from_code(1), Some(Units::Binary));
+        assert_eq!(Units::from_code(2), Some(Units::Mebibytes));
+        assert_eq!(Units::from_code(3), None);
+        assert_eq!(Units::from_code(-1), None);
+    }
+
+    #[test]
+    fn a_rate_reads_in_si_steps() {
+        let english = RegionFormats::default();
+        assert_eq!(rate(0.0, english, "en"), "0 B/s");
+        assert_eq!(rate(512.0, english, "en"), "512 B/s");
+        assert_eq!(rate(6_710_886.0, english, "en"), "6.7 MB/s");
+        assert_eq!(rate(-1.0, english, "en"), "0 B/s");
+    }
+
+    #[test]
+    fn a_chart_memory_value_keeps_its_sign_and_its_digits() {
+        let english = RegionFormats::default();
+        assert_eq!(
+            memory_value(1.5 * 1_073_741_824.0, 2, english, "en"),
+            "1.50 GiB"
+        );
+        assert_eq!(
+            memory_value(-1.5 * 1_073_741_824.0, 1, english, "en"),
+            "-1.5 GiB"
+        );
     }
 
     #[test]

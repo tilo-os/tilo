@@ -668,7 +668,7 @@ widget-mention-bot = Bot
 widget-mention-list = People to mention
 rich-text-reference-unreadable = Not shared with you
 rich-text-edit-not-kept = Your last edit wasn't kept
-rich-text-too-long = This paste is too long to keep (limit { $limit }). Paste it in smaller parts.
+rich-text-too-long = This paste is too long to keep. Paste it in smaller parts.
 rich-text-changed-while-typing = This paragraph changed while you were typing. Your edit wasn't kept.
 widget-block-duplicate = Duplicate block and children
 

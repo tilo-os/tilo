@@ -432,14 +432,14 @@ impl TaskSession {
 
     /// How a byte count reads as a size (`std.size`): the person's formats, which a reply the
     /// person reads takes. `read` answers `(bytes, units)`; until it is set, the source formats.
-    pub fn set_size_by(&self, read: impl Fn(u64, u8) -> String + 'static) {
+    pub fn set_size_by(&self, read: impl Fn(u64, tilo_formats::Units) -> String + 'static) {
         self.runtime.set_size_by(read);
     }
 
     /// How two byte counts of one thing read as sizes (`std.size_of`): the person's formats and
-    /// words, which a reply the person reads takes. `read` answers `(part, whole)`; until it is
-    /// set, the source formats and words.
-    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, u8) -> String + 'static) {
+    /// words, which a reply the person reads takes. `read` answers `(part, whole, units)`; until
+    /// it is set, the source formats and words.
+    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, tilo_formats::Units) -> String + 'static) {
         self.runtime.set_size_of_by(read);
     }
 

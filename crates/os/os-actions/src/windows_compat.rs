@@ -69,22 +69,14 @@ impl SizeDisclosure {
         Self::parse(&std::fs::read_to_string(id().catalogue_path()).ok()?)
     }
 
-    /// `bytes` as a person reads a download size, to a tenth of a gigabyte ("3.4"), for every
-    /// place that shows one.
-    #[must_use]
-    pub fn gigabytes(bytes: u64) -> String {
-        let tenths = bytes.div_ceil(100_000_000);
-        format!("{}.{}", tenths / 10, tenths % 10)
-    }
-
     #[must_use]
     pub fn sentence(&self) -> String {
         format!(
-            "Windows support is a separate download of about {} GB that needs about {} GB of \
+            "Windows support is a separate download of about {} that needs about {} of \
              disk space. It is fetched from Tilo, checked against Tilo's signature and added \
              beside the system. It is only installed because you asked for it.",
-            Self::gigabytes(self.download_bytes),
-            Self::gigabytes(self.installed_bytes),
+            size(self.download_bytes),
+            size(self.installed_bytes),
         )
     }
 }
@@ -251,6 +243,17 @@ pub fn watch(
     extension::watch(&id(), on_change)
 }
 
+/// A byte count as the toolkit reads it (`3.4 GB`).
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    tilo_formats::sized(
+        bytes,
+        tilo_formats::Units::Decimal,
+        tilo_formats::RegionFormats::default(),
+        "en",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,7 +276,7 @@ mod tests {
         {
             let shipped = SizeDisclosure::parse(CATALOGUE).expect("size disclosure in the catalogue");
             assert_eq!(shipped, disclosure());
-            assert_eq!(shipped.sentence().matches("about 2.6 GB").count(), 2, "{}", shipped.sentence());
+            assert_eq!(shipped.sentence().matches("about 2.5 GB").count(), 2, "{}", shipped.sentence());
         }
 
         phase a_catalogue_without_sizes_discloses_nothing;
@@ -286,10 +289,10 @@ mod tests {
             assert_eq!(SizeDisclosure::parse("not json"), None);
         }
 
-        phase sizes_round_up_never_down;
+        phase sizes_read_in_the_toolkits_one_spelling;
         {
-            assert_eq!(SizeDisclosure::gigabytes(1_900_000_001), "2.0");
-            assert_eq!(SizeDisclosure::gigabytes(3_100_000_000), "3.1");
+            assert_eq!(size(1_900_000_001), "1.9 GB");
+            assert_eq!(size(3_100_000_000), "3.1 GB");
         }
 
         phase the_payload_is_present_only_when_every_marker_is;
@@ -320,7 +323,7 @@ mod tests {
             assert_eq!(needs, Readiness::NeedsInstall(disclosure()));
             assert!(needs.can_install());
             assert!(needs.message().contains("not installed"));
-            assert!(needs.message().contains("about 2.6 GB"));
+            assert!(needs.message().contains("about 2.5 GB"));
             assert!(matches!(
                 Readiness::from_facts(false, offered, &status(r#"{"state":"installing"}"#)),
                 Readiness::Installing(None)

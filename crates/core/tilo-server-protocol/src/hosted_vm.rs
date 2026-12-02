@@ -78,11 +78,21 @@ impl VmSize {
     #[must_use]
     pub fn describe(self) -> String {
         format!(
-            "{} ({} vCPU, {} GB, {} GB disk)",
+            "{} ({} vCPU, {}, {} disk)",
             self.as_str(),
             self.vcpus(),
-            self.memory_mib() / 1024,
-            self.disk_gib()
+            tilo_formats::sized(
+                self.memory_mib().saturating_mul(1 << 20),
+                tilo_formats::Units::Binary,
+                tilo_formats::RegionFormats::default(),
+                "en",
+            ),
+            tilo_formats::sized(
+                self.disk_bytes(),
+                tilo_formats::Units::Decimal,
+                tilo_formats::RegionFormats::default(),
+                "en",
+            )
         )
     }
 }
@@ -127,7 +137,7 @@ mod tests {
         assert_eq!(VmSize::parse("huge"), None);
         assert_eq!(
             VmSize::Large.describe(),
-            "large (8 vCPU, 16 GB, 110 GB disk)"
+            "large (8 vCPU, 16 GiB, 118.1 GB disk)"
         );
     }
 }

@@ -417,16 +417,6 @@ fn tree_bytes(path: &Path) -> u64 {
         .fold(0_u64, u64::saturating_add)
 }
 
-/// Gigabytes, for the words a person reads.
-fn gigabytes(bytes: u64) -> String {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a size shown to a person to one decimal"
-    )]
-    let gb = bytes as f64 / 1_000_000_000.0;
-    format!("{gb:.1} GB")
-}
-
 impl Workspaces {
     /// Give each person who asks workspaces of their own on this host, with
     /// what `offer` lets them keep. Called once, before the host serves;
@@ -501,8 +491,8 @@ impl Workspaces {
                 return Err(format!(
                     "your workspaces on {} are full: they keep {} of the {} it keeps for you",
                     own.offer().host,
-                    gigabytes(used),
-                    gigabytes(limit)
+                    size(used),
+                    size(limit)
                 ));
             }
         }
@@ -802,8 +792,8 @@ impl Workspaces {
             },
             message: format!(
                 "Your workspaces are full: they keep {} of the {} this host keeps for you, so this change was not kept.",
-                gigabytes(used),
-                gigabytes(limit)
+                size(used),
+                size(limit)
             ),
             next: vec![NextStep {
                 kind: NextStepKind::RaiseLimit,
@@ -857,6 +847,16 @@ impl Workspaces {
             manage_billing: None,
         })
     }
+}
+
+/// A byte count as a person reads it, in the toolkit's one spelling (`2.3 GB`).
+fn size(bytes: u64) -> String {
+    tilo_formats::sized(
+        bytes,
+        tilo_formats::Units::Decimal,
+        tilo_formats::RegionFormats::default(),
+        "en",
+    )
 }
 
 #[cfg(test)]

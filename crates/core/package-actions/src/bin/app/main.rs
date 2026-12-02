@@ -12,7 +12,7 @@ use app_cli::{
 };
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::Shell;
-use tilo_formats::human_bytes;
+use package_store::state::human_bytes;
 
 mod install_cmd;
 mod local_tapp;

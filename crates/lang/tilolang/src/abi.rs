@@ -722,8 +722,8 @@ imports! {
 
     Abort = "abort" ([H] -> []);
 
-    // A byte count as the person reads a size, through the toolkit's one formatter (`999 B`,
-    // `38.4 MB`, or `1,024 MiB` when `binary`): the standard library's own, which `std.size` and
+    // A byte count as the person reads a size, through the toolkit's one formatter, in the units
+    // chosen (`999 B`, `38.4 MB`, `1,024 MiB`): the standard library's own, which `std.size` and
     // `std.mib` call.
     SizeText = "size_text" ([I64, I64] -> [H]);
 

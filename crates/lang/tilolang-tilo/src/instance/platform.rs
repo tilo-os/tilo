@@ -319,29 +319,24 @@ pub trait Platform {
     /// A byte count as the person reads a size, in the units chosen: `999 B`, `38.4 MB`, or the
     /// binary `1.2 GiB`. Written in the person's region formats and language, through the
     /// toolkit's one size formatter. The source formats unless the platform knows the person's.
-    fn size(&self, bytes: u64, units: u8) -> String {
+    fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
         let Some(locale) = self.locale() else {
             return tilolang_runtime::source_size(bytes, units);
         };
-        tilo_formats::sized(
-            bytes,
-            tilo_formats::Units::from_code(i64::from(units)),
-            locale.formats(),
-            &locale.language(),
-        )
+        tilo_formats::sized(bytes, units, locale.formats(), &locale.language())
     }
 
     /// Two byte counts of one thing as the person reads them: what has been done of what is to
     /// do (`2.2 MB of 3.6 MB`, `1,2 GiB von 16 GiB`), joined in their language's words, in the
     /// units chosen. The source formats and words unless the platform knows the person's.
-    fn size_of(&self, part: u64, whole: u64, units: u8) -> String {
+    fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         let Some(locale) = self.locale() else {
             return tilolang_runtime::source_size_of(part, whole, units);
         };
         tilo_formats::sized_of(
             part,
             whole,
-            tilo_formats::Units::from_code(i64::from(units)),
+            units,
             locale.formats(),
             &locale.language(),
             locale.format_words(),

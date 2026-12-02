@@ -1841,7 +1841,7 @@ impl Runtime {
     /// `read` answers `(bytes, units)` in the person's formats. A host that knows the person's
     /// formats but runs no [`crate::core::ShownHost`] says a size by it. Until it is set, the
     /// host's [`crate::core::ShownHost`], then the source formats.
-    pub fn set_size_by(&self, read: impl Fn(u64, u8) -> String + 'static) {
+    pub fn set_size_by(&self, read: impl Fn(u64, tilo_formats::Units) -> String + 'static) {
         *self.core.size_by.borrow_mut() = Some(Box::new(read));
     }
 
@@ -1849,7 +1849,7 @@ impl Runtime {
     /// caller already has: `read` answers `(part, whole, units)` in the person's formats and
     /// words. A host that knows the person's formats but runs no [`crate::core::ShownHost`] says
     /// it by this. Until it is set, the host's [`crate::core::ShownHost`], then the source words.
-    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, u8) -> String + 'static) {
+    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, tilo_formats::Units) -> String + 'static) {
         *self.core.size_of_by.borrow_mut() = Some(Box::new(read));
     }
 

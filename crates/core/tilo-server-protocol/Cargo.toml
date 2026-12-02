@@ -65,6 +65,8 @@ zeroize.workspace = true
 # Browser peers mint ids from JavaScript's entropy source.
 tilo-device-identity = { version = "0.1.0", path = "../tilo-device-identity" }
 
+tilo-formats = { path = "../../ui/tilo-formats" }
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 uuid = { workspace = true, features = ["js"] }
 

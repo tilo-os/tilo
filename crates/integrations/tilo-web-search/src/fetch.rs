@@ -137,7 +137,12 @@ impl fmt::Display for FetchError {
             Self::TooLarge(limit) => write!(
                 f,
                 "the file is larger than {}, the most one fetch keeps",
-                size(*limit)
+                tilo_formats::sized(
+                    *limit as u64,
+                    tilo_formats::Units::Decimal,
+                    tilo_formats::RegionFormats::default(),
+                    "en"
+                )
             ),
             Self::Redirects => f.write_str("too many redirects, or one to an unusable address"),
             Self::Timeout => f.write_str("the page took too long"),
@@ -147,17 +152,6 @@ impl fmt::Display for FetchError {
 }
 
 impl std::error::Error for FetchError {}
-
-fn size(bytes: usize) -> String {
-    const MIB: usize = 1024 * 1024;
-    if bytes >= MIB && bytes.is_multiple_of(MIB) {
-        format!("{} MB", bytes / MIB)
-    } else if bytes >= 1024 && bytes.is_multiple_of(1024) {
-        format!("{} KB", bytes / 1024)
-    } else {
-        format!("{bytes} bytes")
-    }
-}
 
 /// Download `url`: text reduced to readable text, anything else whole.
 ///

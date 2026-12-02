@@ -303,13 +303,27 @@ fn print_status(status: &ServerStatus) {
     );
     println!("  opened:        {}", opened_line(status.unlocked.as_ref()));
     println!(
-        "  hardware:      {} {} ({} processors, {} MB memory, {} of {} GB free)",
+        "  hardware:      {} {} ({} processors, {} memory, {} free)",
         status.hardware.product,
         status.hardware.cpu_model,
         status.hardware.cpus,
-        status.hardware.memory_mb,
-        status.hardware.storage_free_gb,
-        status.hardware.storage_total_gb
+        tilo_formats::sized(
+            status.hardware.memory_mb.saturating_mul(1_000_000),
+            tilo_formats::Units::Decimal,
+            tilo_formats::RegionFormats::default(),
+            "en",
+        ),
+        tilo_formats::sized_of_source(
+            status
+                .hardware
+                .storage_free_gb
+                .saturating_mul(1_000_000_000),
+            status
+                .hardware
+                .storage_total_gb
+                .saturating_mul(1_000_000_000),
+            tilo_formats::Units::Decimal,
+        )
     );
     print_holds(status);
 }

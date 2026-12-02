@@ -31,7 +31,7 @@ pub fn resource(_windows: &WindowsPrograms) -> ResourceSpec {
 /// The layer as `os_actions` reads it now.
 #[must_use]
 pub fn reading() -> WindowsPrograms {
-    use os_actions::windows_compat::{Readiness, SizeDisclosure};
+    use os_actions::windows_compat::Readiness;
     let readiness = Readiness::read();
     let (state, size) = match &readiness {
         Readiness::Ready => (WindowsState::Ready, None),
@@ -41,7 +41,7 @@ pub fn reading() -> WindowsPrograms {
             } else {
                 WindowsState::NeedsInstall
             },
-            Some(SizeDisclosure::gigabytes(disclosure.download_bytes) + " GB"),
+            Some(os_actions::windows_compat::size(disclosure.download_bytes)),
         ),
         Readiness::Installing(_) => (WindowsState::Installing, None),
         Readiness::WaitingForNetwork => (WindowsState::WaitingForNetwork, None),

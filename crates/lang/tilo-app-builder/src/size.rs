@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
+/// A byte count in the machine-facing English report this tool prints: binary units, the ones a
+/// budget is written in, formatted predictably whatever the build machine's locale is.
+fn memory(bytes: u64) -> String {
+    tilo_formats::memory(bytes, tilo_formats::RegionFormats::default(), "en")
+}
+
 /// Size ceilings an app sets for itself in `tilo-app.toml`:
 ///
 /// ```toml
@@ -223,8 +229,8 @@ impl SizeReport {
         {
             overruns.push(format!(
                 "the package is {} over its budget of {}",
-                tilo_ui_base::format::memory(self.archive.saturating_sub(budget)),
-                tilo_ui_base::format::memory(budget)
+                memory(self.archive.saturating_sub(budget)),
+                memory(budget)
             ));
         }
         if let Some(budget) = self.budget.binary {
@@ -236,8 +242,8 @@ impl SizeReport {
                 overruns.push(format!(
                     "{} is {} over the binary budget of {}",
                     file.path.display(),
-                    tilo_ui_base::format::memory(file.bytes.saturating_sub(budget)),
-                    tilo_ui_base::format::memory(budget)
+                    memory(file.bytes.saturating_sub(budget)),
+                    memory(budget)
                 ));
             }
         }
@@ -259,16 +265,16 @@ impl SizeReport {
                 text,
                 "\n  {:<width$}  {:>10}",
                 file.path.display().to_string(),
-                tilo_ui_base::format::memory(file.bytes)
+                memory(file.bytes)
             );
             if let Some(sections) = file.sections {
                 let _ = write!(
                     text,
                     "  code {} · read-only {} · linking {} · other {}",
-                    tilo_ui_base::format::memory(sections.code),
-                    tilo_ui_base::format::memory(sections.read_only),
-                    tilo_ui_base::format::memory(sections.linking),
-                    tilo_ui_base::format::memory(sections.other)
+                    memory(sections.code),
+                    memory(sections.read_only),
+                    memory(sections.linking),
+                    memory(sections.other)
                 );
             }
         }
@@ -277,19 +283,19 @@ impl SizeReport {
             shares.push(format!(
                 "{}% of the {} budget",
                 percent(self.archive, budget),
-                tilo_ui_base::format::memory(budget)
+                memory(budget)
             ));
         }
         shares.push(format!(
             "{}% of the {} limit",
             percent(self.archive, self.limit),
-            tilo_ui_base::format::memory(self.limit)
+            memory(self.limit)
         ));
         let _ = write!(
             text,
             "\n  {:<width$}  {:>10}  {}",
             "package",
-            tilo_ui_base::format::memory(self.archive),
+            memory(self.archive),
             shares.join(", ")
         );
         text

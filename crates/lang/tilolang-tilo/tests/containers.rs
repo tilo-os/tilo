@@ -215,7 +215,7 @@ impl Installed {
         app.host.runtime().set_size_by(|bytes, units| {
             tilo_formats::sized(
                 bytes,
-                tilo_formats::Units::from_code(i64::from(units)),
+                units,
                 tilo_formats::RegionFormats::default(),
                 "de-DE",
             )
@@ -224,7 +224,7 @@ impl Installed {
             tilo_formats::sized_of(
                 part,
                 whole,
-                tilo_formats::Units::from_code(i64::from(units)),
+                units,
                 tilo_formats::RegionFormats::default(),
                 "de-DE",
                 tilo_ui_base::format::words(),
@@ -826,9 +826,9 @@ fn a_pull_runs_in_the_apps_engine_and_its_output_shows() {
 }
 
 /// A German window reads a pull's progress in German: the sentence is the app's own message, its
-/// sizes joined by the standard library's own words, so they read with a comma and with "von".
-/// The sizes themselves changed with the shared formatter; the memory caption below is the test
-/// that pins a string this series changes (`18 MiB von 256 MiB` from `18 MB von 268 MB`).
+/// sizes formatted in German with a comma, so the progress reads with the word "von" between
+/// them. The memory caption above is the test that pins a string the shared formatter changes
+/// (`18 MiB von 256 MiB` from `18 MB von 268 MB`); this one keeps the pull's German coverage.
 #[test]
 fn a_pull_reads_in_german() {
     let app = Installed::in_german(READING).with_engine();
