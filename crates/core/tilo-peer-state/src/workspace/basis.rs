@@ -246,9 +246,19 @@ fn project<'a>(
     for entry in by_bytes.into_values() {
         verified.insert(entry).map_err(|_| BasisError::Revocation)?;
     }
-    let mut revocations = BTreeMap::new();
+    // Each device's earliest entry, then beside it a later one reporting a stronger reason: the
+    // list yields every earliest entry first ([`RevocationList::iter`]).
+    let (mut revocations, mut raised) = (BTreeMap::new(), BTreeMap::new());
     for entry in verified.iter() {
-        revocations.insert(entry.revoked_device_public_key, entry);
+        let device = entry.revoked_device_public_key;
+        match revocations.entry(device) {
+            std::collections::btree_map::Entry::Vacant(earliest) => {
+                earliest.insert(entry);
+            }
+            std::collections::btree_map::Entry::Occupied(_) => {
+                raised.insert(device, entry);
+            }
+        }
     }
     let mut hasher = blake3::Hasher::new();
     // The domain stored policies were already dated under: a workspace's
@@ -261,6 +271,11 @@ fn project<'a>(
         usize::MAX,
     )
     .map_err(|_| BasisError::Malformed)?;
+    // Hashed only where a stronger report stands, so a basis without one keeps its digest.
+    if !raised.is_empty() {
+        crate::postcard_sink::hash_into(&raised, &mut hasher, usize::MAX)
+            .map_err(|_| BasisError::Malformed)?;
+    }
     Ok(*hasher.finalize().as_bytes())
 }
 

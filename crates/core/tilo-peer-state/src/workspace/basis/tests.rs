@@ -72,14 +72,19 @@ tilo_test_env::scenario! {
         let mut tie = revocation(&root, 10);
         tie.reason = RevocationReason::Lost;
         tilo_user_identity::sign_revocation_entry(&mut tie, &root).unwrap();
-        for extra in [
-            vec![],
-            vec![tie.clone(), revocation(&root, 5)],
-            vec![revocation(&root, 5), tie],
-        ] {
+        // With no later, stronger report, the basis is what it always was.
+        for extra in [vec![], vec![revocation(&root, 5)]] {
             let expected = historical_basis(&doc, &extra).unwrap();
             assert_eq!(basis(&doc, &extra), Ok(expected));
         }
+        // A later report of a stronger reason beside the earliest is a basis of its own, the
+        // same whichever order the entries come in.
+        let raised = basis(&doc, &[tie.clone(), revocation(&root, 5)]).unwrap();
+        assert_eq!(basis(&doc, &[revocation(&root, 5), tie]), Ok(raised));
+        assert_ne!(
+            raised,
+            historical_basis(&doc, &[revocation(&root, 5)]).unwrap()
+        );
         let mut invalid = revocation(&root, 1);
         invalid.signature[0] ^= 1;
         assert_eq!(basis(&doc, &[invalid]), Err(BasisError::Revocation));

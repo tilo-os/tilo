@@ -598,7 +598,7 @@ impl StatePeer {
         });
         let mut after = Vec::new();
         let mut revocations = self.core.revocations.iter().collect::<Vec<_>>();
-        revocations.sort_by_key(|entry| entry.revoked_device_public_key);
+        tilo_user_identity::sort_revocations(&mut revocations);
         let certificates = self
             .core
             .certificates
@@ -731,7 +731,7 @@ impl StatePeer {
                 .collect(),
             revocations: {
                 let mut entries = self.core.revocations.iter().cloned().collect::<Vec<_>>();
-                entries.sort_by_key(|entry| entry.revoked_device_public_key);
+                tilo_user_identity::sort_revocations(&mut entries);
                 entries
             },
             pending: self.core.pending.clone(),

@@ -716,7 +716,7 @@ pub fn append_revocation(
     list.insert(entry.clone())
         .map_err(|error| RevocationsError::Entry(name.clone(), error))?;
     let mut entries: Vec<tilo_user_identity::RevocationEntry> = list.iter().cloned().collect();
-    entries.sort_by_key(|entry| (entry.user_public_key, entry.revoked_device_public_key));
+    tilo_user_identity::sort_revocations(&mut entries);
     let bytes = postcard::to_allocvec(&entries)
         .map_err(|error| RevocationsError::Decode(name.clone(), error))?;
     tilo_files::native::atomic::write_with_mode(&path, &bytes, 0o600)

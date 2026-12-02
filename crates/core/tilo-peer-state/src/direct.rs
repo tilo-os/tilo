@@ -4224,16 +4224,25 @@ impl DirectSync {
     /// carries none for it, or carries one for another reason
     /// ([`Self::refusal_to`]).
     fn revocation_of(&self, device: [u8; 32]) -> Option<tilo_user_identity::RevocationEntry> {
-        let replica = self.0.replica.lock();
-        let certificate = replica
-            .certificates()
+        let (certificates, revocations) = {
+            let replica = self.0.replica.lock();
+            (replica.certificates(), replica.revocations())
+        };
+        let certificate = certificates
             .into_iter()
             .find(|certificate| certificate.device_public_key == device)?;
-        replica.revocations().into_iter().find(|entry| {
+        // A device retired and later reported stolen is told nothing: what is reported of it
+        // decides, never the first entry found ([`tilo_user_identity::RevocationList::retired`]).
+        let mut held = tilo_user_identity::RevocationList::new();
+        for entry in revocations.into_iter().filter(|entry| {
             (entry.user_public_key, entry.revoked_device_public_key)
                 == (certificate.user_public_key, device)
-                && entry.reason == tilo_user_identity::RevocationReason::Retired
-        })
+        }) {
+            if let Err(error) = held.insert(entry) {
+                tracing::warn!(%error, "a revocation the replica carries does not verify");
+            }
+        }
+        held.retired(&certificate.user_public_key, &device).cloned()
     }
 
     /// Whether `device` may send `workspace`'s frames to this device: a
@@ -6913,6 +6922,34 @@ mod tests {
                 (_, other) => panic!("{reason:?} is told {other:?}"),
             }
         }
+        // Retired, then reported stolen, both carried: the device is told only that it is not
+        // a member, as a stolen one is.
+        let entry = |reason, at_ns| {
+            let mut entry = revocation(&root, member.device_public_key);
+            entry.reason = reason;
+            entry.revoked_at_ns = at_ns;
+            entry.signature = [0; 64];
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            entry
+        };
+        let sync = link(&roster, RevocationList::new());
+        sync.0
+            .replica
+            .lock()
+            .governance_mut()
+            .publish_member_revocations(
+                &[
+                    entry(RevocationReason::Retired, 1_000),
+                    entry(RevocationReason::Stolen, 2_000),
+                ],
+                &roster[0].0,
+                tilo_clock::wall(),
+            )
+            .unwrap();
+        assert!(matches!(
+            sync.refusal_to(member.device_public_key, "the device is revoked".to_owned()),
+            Refusal::NotAMember(_)
+        ));
     }
 
     /// The record the live write is about: its app, and its name.

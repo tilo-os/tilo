@@ -187,13 +187,9 @@ impl Workspaces {
         let live = self.revocations();
         let fresh = entries
             .iter()
-            .filter(|entry| {
-                !live.is_revoked_at(
-                    &entry.user_public_key,
-                    &entry.revoked_device_public_key,
-                    entry.revoked_at_ns,
-                )
-            })
+            // An earlier time, or a later report of a stronger reason, is news; anything else
+            // the log holds already.
+            .filter(|entry| live.takes(entry))
             .collect::<Vec<_>>();
         if fresh.is_empty() {
             return Ok(());
@@ -613,6 +609,30 @@ mod tests {
             epoch,
             "the member's device is re-checked and its session ends"
         );
+        server.shutdown().await;
+    }
+
+    /// A host whose log holds an entry written by hand, whole but signed by no root, beside a
+    /// signed one, opens as it would without the forged entry: it refuses the signed entry's key,
+    /// and nothing for the forged one.
+    #[tokio::test]
+    async fn a_host_opens_over_a_log_entry_no_root_signed() {
+        let dir = tempfile::tempdir().unwrap();
+        let ada = SigningKey::from_bytes(&[1; 32]);
+        let forged = RevocationEntry {
+            signature: [7; 64],
+            ..revocation(&ada, made_up_key(1))
+        };
+        let signed = revocation(&ada, made_up_key(2));
+        crate::workspace_files::save_revocations(dir.path(), &[forged.clone(), signed.clone()])
+            .unwrap();
+        let (key, cert) = hosting_device();
+        let server = test_host(dir.path(), &key, &cert).await;
+        let revocations = server.workspaces().revocations();
+        assert!(
+            !revocations.is_revoked(&forged.user_public_key, &forged.revoked_device_public_key)
+        );
+        assert!(revocations.is_revoked(&signed.user_public_key, &signed.revoked_device_public_key));
         server.shutdown().await;
     }
 

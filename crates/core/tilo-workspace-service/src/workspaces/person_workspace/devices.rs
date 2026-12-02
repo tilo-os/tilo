@@ -607,6 +607,10 @@ pub struct Device {
     /// every device of the person's refuses it. No root's entry displaces another's, and a reader
     /// counts only the person's own root's ([`Devices::revocations`]).
     revocations: std::collections::BTreeMap<String, String>,
+    /// Under a root's key in hex, the later revocation it signed reporting a stronger reason
+    /// than its earliest ([`tilo_user_identity::standing_revocations`]): the time the device was
+    /// known to be in the wrong hands. The reason only grows, and the earliest stays the cut-off.
+    raised: std::collections::BTreeMap<String, String>,
     /// Each fact under its name, postcard in hex.
     pub facts: std::collections::BTreeMap<String, String>,
     /// How the person's session on it stands, as it said last ([`Devices::say_session`]).
@@ -670,26 +674,52 @@ impl Device {
     /// unhooks nothing, and no other root's entry hides it.
     #[must_use]
     pub fn revocation_by(&self, person: &[u8; 32], key: &str) -> Option<RevocationEntry> {
-        self.verified_revocations()
-            .filter(|entry| {
-                entry.user_public_key == *person
-                    && hex::encode(entry.revoked_device_public_key) == key
-            })
-            .min_by_key(|entry| entry.revoked_at_ns)
+        self.standing_by(person, key).map(|(earliest, _)| earliest)
     }
 
-    /// Hold `entry` beside what the entry holds, unless its root's held one is as early.
-    fn seen(&mut self, entry: &RevocationEntry) {
+    /// The revocations of `person`'s root for `key` that stand: the earliest, and the later one
+    /// reporting a stronger reason when there is one
+    /// ([`tilo_user_identity::standing_revocations`]).
+    fn standing_by(
+        &self,
+        person: &[u8; 32],
+        key: &str,
+    ) -> Option<(RevocationEntry, Option<RevocationEntry>)> {
+        tilo_user_identity::standing_revocations(self.verified_revocations().filter(|entry| {
+            entry.user_public_key == *person && hex::encode(entry.revoked_device_public_key) == key
+        }))
+    }
+
+    /// Hold `entry` beside what the entry holds: it stands when it is its root's earliest, or a
+    /// later report of a stronger reason. Whether it changed what stands.
+    ///
+    /// # Errors
+    /// An entry that stands does not encode.
+    fn hold(&mut self, entry: &RevocationEntry) -> Result<bool, String> {
+        let root = &entry.user_public_key;
         let key = hex::encode(entry.revoked_device_public_key);
-        if self
-            .revocation_by(&entry.user_public_key, &key)
-            .is_some_and(|held| held.revoked_at_ns <= entry.revoked_at_ns)
-        {
-            return;
+        let before = self.standing_by(root, &key);
+        let held = before
+            .iter()
+            .flat_map(|(earliest, raised)| std::iter::once(earliest).chain(raised))
+            .cloned();
+        let after = tilo_user_identity::standing_with(entry.clone(), held);
+        if before.as_ref() == Some(&after) {
+            return Ok(false);
         }
-        let held = postcard::to_allocvec(entry).expect("a revocation entry encodes");
-        self.revocations
-            .insert(hex::encode(entry.user_public_key), hex::encode(held));
+        let (earliest, raised) = after;
+        let encoded = |entry: &RevocationEntry| {
+            postcard::to_allocvec(entry)
+                .map(hex::encode)
+                .map_err(|error| error.to_string())
+        };
+        let root = hex::encode(root);
+        self.revocations.insert(root.clone(), encoded(&earliest)?);
+        match raised {
+            Some(raised) => self.raised.insert(root, encoded(&raised)?),
+            None => self.raised.remove(&root),
+        };
+        Ok(true)
     }
 
     /// The revocations the entry holds that decode and whose root's signature holds, whichever
@@ -698,6 +728,7 @@ impl Device {
         self.revocation
             .iter()
             .chain(self.revocations.values())
+            .chain(self.raised.values())
             .filter_map(|held| {
                 tilo_failure::ignored!(
                     "a revocation that does not decode is no one's word",
@@ -1005,8 +1036,10 @@ impl Devices {
     pub fn seen<'a>(mut self, seen: impl IntoIterator<Item = &'a RevocationEntry>) -> Self {
         for entry in seen {
             let id = Id::from_raw(hex::encode(entry.revoked_device_public_key));
-            if let Some(device) = self.devices.get_mut(&id) {
-                device.seen(entry);
+            if let Some(device) = self.devices.get_mut(&id)
+                && let Err(error) = device.hold(entry)
+            {
+                tracing::warn!(%error, "a revocation this host saw is not held in the record read");
             }
         }
         self
@@ -1041,12 +1074,14 @@ impl Devices {
 
     /// The revocations of `person`'s keys the record holds, each verified against their root and
     /// the key its entry is kept under, whatever certificate the entry holds: one that does not
-    /// verify is left out, never trusted.
+    /// verify is left out, never trusted. Each key's earliest, and beside it the later one
+    /// reporting a stronger reason when there is one.
     #[must_use]
     pub fn revocations(&self, person: &[u8; 32]) -> Vec<RevocationEntry> {
         self.devices
             .iter()
-            .filter_map(|(id, device)| device.revocation_by(person, id.as_str()))
+            .filter_map(|(id, device)| device.standing_by(person, id.as_str()))
+            .flat_map(|(earliest, raised)| std::iter::once(earliest).chain(raised))
             .collect()
     }
 
@@ -1478,17 +1513,11 @@ impl Devices {
         }
         let kept = self
             .devices
-            .get_mut(&Id::from_raw(device.clone()))
+            .get_mut(&Id::from_raw(device))
             .ok_or_else(|| Refusal::new("that key is not one of your devices"))?;
-        // The earliest a root signed stands: a later one would let through what came between.
-        if kept
-            .revocation_by(&entry.user_public_key, &device)
-            .is_some_and(|held| held.revoked_at_ns <= entry.revoked_at_ns)
-        {
-            return Ok(());
-        }
-        kept.revocations
-            .insert(hex::encode(entry.user_public_key), revocation);
+        // The earliest a root signed stays the cut-off, as a later one would let through what
+        // came between; a later one reporting a stronger reason raises the reason only.
+        kept.hold(&entry).map_err(Refusal::new)?;
         Ok(())
     }
 
@@ -2921,15 +2950,31 @@ pub async fn revoke(
     entry: &RevocationEntry,
 ) -> Result<(), String> {
     let key = hex::encode(entry.revoked_device_public_key);
-    let entry = hex::encode(postcard::to_allocvec(entry).map_err(|error| error.to_string())?);
     let workspace = tilo_server_protocol::servers::person_workspace_id(person);
-    super::apply_on(
-        workspaces,
-        &workspace,
-        DEVICES,
-        Devices::REVOKE_DEVICE.with((key, entry)),
-    )
-    .await
+    // What stands of the device once `entry` is held beside what this host saw of it: a later
+    // stronger report written over a record a raw write took the earlier entry out of keeps the
+    // earlier cut-off, which this host still holds.
+    let held = workspaces.revocations();
+    let (earliest, raised) = tilo_user_identity::standing_with(
+        entry.clone(),
+        held.iter()
+            .filter(|held| {
+                (held.user_public_key, held.revoked_device_public_key)
+                    == (entry.user_public_key, entry.revoked_device_public_key)
+            })
+            .cloned(),
+    );
+    for entry in std::iter::once(earliest).chain(raised) {
+        let entry = hex::encode(postcard::to_allocvec(&entry).map_err(|error| error.to_string())?);
+        super::apply_on(
+            workspaces,
+            &workspace,
+            DEVICES,
+            Devices::REVOKE_DEVICE.with((key.clone(), entry)),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// The record of `person`'s devices as `workspaces` holds it: empty where this device holds no

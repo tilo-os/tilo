@@ -598,7 +598,7 @@ impl PeerCore {
     /// The revocations this copy holds, by the device they revoke.
     pub(super) fn revocations_list(&self) -> Vec<tilo_user_identity::RevocationEntry> {
         let mut entries = self.revocations.iter().cloned().collect::<Vec<_>>();
-        entries.sort_by_key(|entry| entry.revoked_device_public_key);
+        tilo_user_identity::sort_revocations(&mut entries);
         entries
     }
 

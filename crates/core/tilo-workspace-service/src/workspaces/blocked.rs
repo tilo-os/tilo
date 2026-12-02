@@ -652,6 +652,149 @@ mod tests {
         drop(followed);
         reopened.shutdown().await;
     }
+
+    /// Read `own`'s devices record raw, write it again with every revocation taken out, and
+    /// read what this host refuses again.
+    async fn delete_revocations_raw(workspaces: &Workspaces, own: &str) {
+        let kind = <Devices as tilo_resource::Resource>::KIND;
+        workspaces
+            .author_record_kept(
+                own,
+                (DEVICES.0, kind, DEVICES.1),
+                crate::workspaces::fixtures::strip_revocations,
+            )
+            .await
+            .expect("the raw write is kept");
+        workspaces.refresh_blocked().await;
+    }
+
+    /// How this host stands on `device`: when it was cut off, and the reason reported last with
+    /// its time, in its own list and in a read of the devices record.
+    async fn standing_on(
+        workspaces: &Workspaces,
+        device: &DeviceCert,
+    ) -> [(Option<u64>, Option<(RevocationReason, u64)>); 2] {
+        let (person, key) = (device.user_public_key, device.device_public_key);
+        let list = workspaces.revocations();
+        let read = person_workspace::read::<Devices>(workspaces, DEVICES)
+            .await
+            .expect("the record reads")
+            .revocations(&person);
+        let from_record = tilo_user_identity::standing_revocations(read);
+        [
+            (
+                list.revoked_at(&person, &key),
+                list.reported(&person, &key)
+                    .map(|entry| (entry.reason, entry.revoked_at_ns)),
+            ),
+            (
+                from_record
+                    .as_ref()
+                    .map(|(earliest, _)| earliest.revoked_at_ns),
+                from_record.map(|(earliest, raised)| {
+                    let reported = raised.unwrap_or(earliest);
+                    (reported.reason, reported.revoked_at_ns)
+                }),
+            ),
+        ]
+    }
+
+    /// A device the person retired and later reported stolen is stolen from the report on and
+    /// cut off from its retirement, though a raw write took the retirement out of the record and
+    /// the host restarted in between, and the report stands though a raw write takes it out too.
+    #[tokio::test]
+    async fn a_stolen_report_raises_a_retirement_across_raw_deletes_and_restarts() {
+        use crate::workspaces::fixtures::{device_cert, hosting_device, test_host};
+        let dir = tempfile::tempdir().unwrap();
+        let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let person = root.verifying_key().to_bytes();
+        let (key, owner) = hosting_device();
+        let (_, laptop) = device_cert(
+            &root,
+            "Laptop",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let revoked = |reason: RevocationReason, at: u64| {
+            let mut entry = RevocationEntry {
+                user_public_key: person,
+                revoked_device_public_key: laptop.device_public_key,
+                revoked_at_ns: laptop.issued_at_ns + at,
+                reason,
+                signature: [0; 64],
+            };
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            entry
+        };
+        let (retired_at, stolen_at) = (laptop.issued_at_ns + 1, laptop.issued_at_ns + 5);
+
+        let server = test_host(dir.path(), &key, &owner).await;
+        let own = person_workspace::found_named_by_the_fixture(server.workspaces())
+            .await
+            .expect("the person's workspace is founded here");
+        person_workspace::devices::keep(server.workspaces(), &laptop)
+            .await
+            .expect("the laptop is kept");
+        person_workspace::devices::revoke(
+            server.workspaces(),
+            &person,
+            &revoked(RevocationReason::Retired, 1),
+        )
+        .await
+        .expect("the person retires the laptop");
+        server.workspaces().refresh_blocked().await;
+        delete_revocations_raw(server.workspaces(), &own).await;
+        server.shutdown().await;
+
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces();
+        workspaces.refresh_blocked().await;
+        assert!(
+            workspaces
+                .revocations()
+                .retired(&person, &laptop.device_public_key)
+                .is_some()
+        );
+        person_workspace::devices::revoke(
+            workspaces,
+            &person,
+            &revoked(RevocationReason::Stolen, 5),
+        )
+        .await
+        .expect("the person reports the laptop stolen");
+        workspaces.refresh_blocked().await;
+        let stolen = [(
+            Some(retired_at),
+            Some((RevocationReason::Stolen, stolen_at)),
+        ); 2];
+        assert_eq!(standing_on(workspaces, &laptop).await, stolen);
+        assert!(
+            workspaces
+                .revocations()
+                .retired(&person, &laptop.device_public_key)
+                .is_none(),
+            "a stolen device is told nothing of a retirement"
+        );
+
+        // A host that knows the laptop only from the record reads the retirement's cut-off there
+        // beside the report: the report was written with what this host had seen of the laptop.
+        server.shutdown().await;
+        std::fs::remove_file(dir.path().join(crate::workspace_files::REVOCATIONS_FILE))
+            .expect("the host's own list is dropped");
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces();
+        workspaces.refresh_blocked().await;
+        assert_eq!(standing_on(workspaces, &laptop).await, stolen);
+
+        // The report itself is taken out of the record raw, and the host restarts again.
+        delete_revocations_raw(workspaces, &own).await;
+        assert_eq!(standing_on(workspaces, &laptop).await, stolen);
+        server.shutdown().await;
+        let server = test_host(dir.path(), &key, &owner).await;
+        server.workspaces().refresh_blocked().await;
+        assert_eq!(standing_on(server.workspaces(), &laptop).await, stolen);
+        server.shutdown().await;
+    }
+
     /// A revocation the person announces is written into their devices record, though this
     /// host keeps it in its own list first: what a read of the record holds of that list says
     /// nothing of what the record itself holds, which every device that was not linked reads.

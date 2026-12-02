@@ -100,10 +100,10 @@ impl CertifiedFleet {
 
     /// Where `device_public_key` stands with this user at `now_ns`.
     pub fn certification(&self, device_public_key: &[u8; 32], now_ns: u64) -> DeviceCertification {
+        // The reason reported of the device, a later stronger report's over its earliest.
         if let Some(entry) = self
             .revocations
-            .iter()
-            .find(|entry| &entry.revoked_device_public_key == device_public_key)
+            .reported(&self.user_public_key, device_public_key)
         {
             return DeviceCertification::Revoked(entry.reason);
         }
@@ -142,6 +142,35 @@ mod tests {
         };
         sign_device_cert(&mut cert, root).unwrap();
         cert
+    }
+
+    /// A device retired and later reported stolen stands revoked for the stronger report.
+    #[test]
+    fn a_later_stronger_report_is_what_a_device_stands_revoked_for() {
+        let (root, user) = UserIdentity::generate("Ada", 1);
+        let host = [2; 32];
+        let mut fleet = CertifiedFleet::new(user.public_key);
+        fleet
+            .certify(cert(&root, host, DeviceCapabilities::member(), None))
+            .unwrap();
+        for (reason, at) in [
+            (RevocationReason::Retired, 900),
+            (RevocationReason::Stolen, 950),
+        ] {
+            let mut entry = RevocationEntry {
+                user_public_key: user.public_key,
+                revoked_device_public_key: host,
+                revoked_at_ns: at,
+                reason,
+                signature: [0; 64],
+            };
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            fleet.revoke(entry).unwrap();
+        }
+        assert_eq!(
+            fleet.certification(&host, 500),
+            DeviceCertification::Revoked(RevocationReason::Stolen)
+        );
     }
 
     /// A key stands for the user only through a valid certificate of theirs

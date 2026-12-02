@@ -235,6 +235,84 @@ pub fn cert_refused(
     device || issuer
 }
 
+/// How far a revocation's reason reaches: a retired device was handed on by its person, while a
+/// lost, stolen or compromised one is in hands they did not choose.
+#[must_use]
+pub const fn reason_rank(reason: &RevocationReason) -> u8 {
+    match reason {
+        RevocationReason::Retired => 0,
+        RevocationReason::Lost => 1,
+        RevocationReason::Stolen => 2,
+        RevocationReason::Compromised => 3,
+    }
+}
+
+/// Of `held`, revocations one root signed of one device, the two that stand: the earliest, whose
+/// time is the cut-off, and the one reporting the strongest reason, when that is a stronger
+/// reason than the earliest's, whose time is when the device was known to be in the wrong
+/// hands. A later revocation never moves the cut-off and never weakens the reason. `None` when
+/// `held` is empty.
+///
+/// The stronger report's own time is when the device was known to be in the wrong hands
+/// ("compromised since"), never moved back to the earliest: nothing the device signed after the
+/// earliest counts either way, as that stays the cut-off, and what the person said happened
+/// later is kept as they said it.
+pub fn standing_revocations(
+    held: impl IntoIterator<Item = RevocationEntry>,
+) -> Option<(RevocationEntry, Option<RevocationEntry>)> {
+    let mut held = held.into_iter();
+    let first = held.next()?;
+    Some(standing_with(first, held))
+}
+
+/// [`standing_revocations`] of `entry` beside `held`, which always has one to stand.
+pub fn standing_with(
+    entry: RevocationEntry,
+    held: impl IntoIterator<Item = RevocationEntry>,
+) -> (RevocationEntry, Option<RevocationEntry>) {
+    let held = held.into_iter().collect::<Vec<_>>();
+    let cut_off = |entry: &RevocationEntry| {
+        (
+            entry.revoked_at_ns,
+            std::cmp::Reverse(reason_rank(&entry.reason)),
+        )
+    };
+    let earliest = held.iter().fold(entry.clone(), |best, entry| {
+        if cut_off(entry) < cut_off(&best) {
+            entry.clone()
+        } else {
+            best
+        }
+    });
+    let raised = held
+        .into_iter()
+        .chain(std::iter::once(entry))
+        .filter(|entry| reason_rank(&entry.reason) > reason_rank(&earliest.reason))
+        .min_by_key(|entry| {
+            (
+                std::cmp::Reverse(reason_rank(&entry.reason)),
+                entry.revoked_at_ns,
+            )
+        });
+    (earliest, raised)
+}
+
+/// Put `entries` in the one order every writer of a list of revocations keeps: by the device
+/// each revokes, then its time, then its root. A device may have two entries of one root (its
+/// earliest and a later stronger report, [`standing_revocations`]), so an order by device alone
+/// would leave theirs to how the list was built, and two copies of one list could write
+/// different bytes.
+pub fn sort_revocations<E: std::borrow::Borrow<RevocationEntry>>(entries: &mut [E]) {
+    entries.sort_by_key(|entry| {
+        let entry = entry.borrow();
+        (
+            entry.revoked_device_public_key,
+            entry.revoked_at_ns,
+            entry.user_public_key,
+        )
+    });
+}
+
 /// In-memory, verified revocation list.
 ///
 /// Populated by merging every [`RevocationEntry`] a person's devices,
@@ -246,10 +324,14 @@ pub fn cert_refused(
 /// signature and (b) keep only the *earliest* `revoked_at_ns` per root
 /// and device — a compromised device could try to publish a later
 /// revocation to "reset" its cut-off, but only the user root can
-/// sign, so this collapses to "the user chose the earliest".
+/// sign, so this collapses to "the user chose the earliest". A later
+/// entry reporting a stronger reason is kept beside it
+/// ([`standing_revocations`]): the reason only ever grows.
 #[derive(Clone, Debug, Default)]
 pub struct RevocationList {
     entries: HashMap<([u8; 32], [u8; 32]), RevocationEntry>,
+    /// The later entry per root and device whose reason is stronger than the earliest's.
+    raised: HashMap<([u8; 32], [u8; 32]), RevocationEntry>,
 }
 
 impl RevocationList {
@@ -267,13 +349,45 @@ impl RevocationList {
     pub fn insert(&mut self, entry: RevocationEntry) -> Result<bool, RevocationError> {
         verify_revocation_entry(&entry)?;
         let key = (entry.user_public_key, entry.revoked_device_public_key);
-        match self.entries.get(&key) {
-            Some(existing) if existing.revoked_at_ns <= entry.revoked_at_ns => Ok(false),
-            _ => {
-                self.entries.insert(key, entry);
-                Ok(true)
-            }
+        let (earliest, raised) = self.with(entry);
+        if self.entries.get(&key) == Some(&earliest) && self.raised.get(&key) == raised.as_ref() {
+            return Ok(false);
         }
+        self.entries.insert(key, earliest);
+        match raised {
+            Some(raised) => self.raised.insert(key, raised),
+            None => self.raised.remove(&key),
+        };
+        Ok(true)
+    }
+
+    /// Whether [`Self::insert`] of `entry` would change the list: it names a device the list
+    /// holds no revocation of, an earlier time, or a stronger reason.
+    #[must_use]
+    pub fn takes(&self, entry: &RevocationEntry) -> bool {
+        let key = (entry.user_public_key, entry.revoked_device_public_key);
+        let (earliest, raised) = self.with(entry.clone());
+        self.entries.get(&key) != Some(&earliest) || self.raised.get(&key) != raised.as_ref()
+    }
+
+    /// What stands of `entry`'s device once `entry` is held beside what the list holds of it.
+    fn with(&self, entry: RevocationEntry) -> (RevocationEntry, Option<RevocationEntry>) {
+        let key = (entry.user_public_key, entry.revoked_device_public_key);
+        let held = self
+            .entries
+            .get(&key)
+            .into_iter()
+            .chain(self.raised.get(&key));
+        standing_with(entry, held.cloned())
+    }
+
+    /// The entry reporting the strongest reason `root` gave for revoking `key`: the earliest
+    /// unless a later one reported a stronger reason, whose time is when the device was known
+    /// to be in the wrong hands.
+    #[must_use]
+    pub fn reported(&self, root: &[u8; 32], key: &[u8; 32]) -> Option<&RevocationEntry> {
+        let key = (*root, *key);
+        self.raised.get(&key).or_else(|| self.entries.get(&key))
     }
 
     /// True if the root `user_public_key` has revoked its device
@@ -325,9 +439,10 @@ impl RevocationList {
             .map(|entry| entry.revoked_at_ns)
     }
 
-    /// Iterate over the revocation entries currently held.
+    /// Iterate over the revocation entries currently held: the earliest of each device, and the
+    /// later one reporting a stronger reason beside it.
     pub fn iter(&self) -> impl Iterator<Item = &RevocationEntry> {
-        self.entries.values()
+        self.entries.values().chain(self.raised.values())
     }
 
     /// The entry that retires `device`, a device of `user`, because their root
@@ -338,8 +453,7 @@ impl RevocationList {
     /// was removed, and the entry's reason is its person's.
     #[must_use]
     pub fn retired(&self, user: &[u8; 32], device: &[u8; 32]) -> Option<&RevocationEntry> {
-        self.entries
-            .get(&(*user, *device))
+        self.reported(user, device)
             .filter(|entry| entry.reason == RevocationReason::Retired)
     }
 
@@ -371,6 +485,132 @@ mod tests {
         };
         sign_revocation_entry(&mut entry, &root_sk).unwrap();
         (root_sk, entry)
+    }
+
+    /// A later revocation of a device keeps its earliest cut-off and raises its reason only: a
+    /// device retired and then reported stolen is stolen from the report on, cut off from its
+    /// retirement, and a weaker report after changes nothing.
+    #[test]
+    fn a_later_report_raises_the_reason_and_keeps_the_cut_off() {
+        let (root, retired) = fresh_entry(RevocationReason::Retired);
+        let at = |reason: RevocationReason, at_ns: u64| {
+            let mut entry = RevocationEntry {
+                revoked_at_ns: at_ns,
+                reason,
+                ..retired.clone()
+            };
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            entry
+        };
+        let (user, device) = (retired.user_public_key, retired.revoked_device_public_key);
+        let stolen = at(RevocationReason::Stolen, 2_000);
+        let standing = |list: &RevocationList| {
+            let reported = list.reported(&user, &device).unwrap();
+            (
+                list.revoked_at(&user, &device),
+                reported.reason,
+                reported.revoked_at_ns,
+            )
+        };
+        for order in [[&retired, &stolen], [&stolen, &retired]] {
+            let mut list = RevocationList::new();
+            for entry in order {
+                assert!(list.insert(entry.clone()).unwrap());
+            }
+            assert_eq!(
+                standing(&list),
+                (Some(1_000), RevocationReason::Stolen, 2_000)
+            );
+            assert!(list.retired(&user, &device).is_none());
+            assert_eq!(
+                list.iter().count(),
+                2,
+                "both signed entries are kept to pass on"
+            );
+            assert!(
+                !list.takes(&at(RevocationReason::Lost, 3_000)),
+                "a weaker report"
+            );
+            assert!(list.takes(&at(RevocationReason::Compromised, 3_000)));
+            list.insert(at(RevocationReason::Compromised, 3_000))
+                .unwrap();
+            assert_eq!(
+                standing(&list),
+                (Some(1_000), RevocationReason::Compromised, 3_000)
+            );
+        }
+        let mut list = RevocationList::new();
+        list.insert(at(RevocationReason::Compromised, 1_000))
+            .unwrap();
+        assert!(!list.insert(at(RevocationReason::Retired, 2_000)).unwrap());
+        assert_eq!(list.iter().count(), 1);
+
+        // Retired, then lost: lost from the report on.
+        let mut list = RevocationList::new();
+        list.insert(retired.clone()).unwrap();
+        let reported_lost = at(RevocationReason::Lost, 4_000);
+        assert!(list.insert(reported_lost.clone()).unwrap());
+        assert_eq!(
+            standing(&list),
+            (Some(1_000), RevocationReason::Lost, 4_000)
+        );
+        // The same raising entry again changes nothing.
+        assert!(!list.takes(&reported_lost));
+        assert!(!list.insert(reported_lost).unwrap());
+        assert_eq!(list.iter().count(), 2);
+        // A raise another root signed is refused, and raises nothing of this root's.
+        let (other, _) = fresh_entry(RevocationReason::Retired);
+        let mut forged = at(RevocationReason::Compromised, 5_000);
+        forged.user_public_key = other.verifying_key().to_bytes();
+        sign_revocation_entry(&mut forged, &other).unwrap();
+        forged.user_public_key = retired.user_public_key;
+        assert!(
+            list.insert(forged).is_err(),
+            "it does not verify as this root's"
+        );
+        assert_eq!(
+            standing(&list),
+            (Some(1_000), RevocationReason::Lost, 4_000)
+        );
+    }
+
+    /// Two copies of one list, built in different orders, write the same bytes once each puts
+    /// them in the one order: a device's earliest entry and its later stronger report included.
+    #[test]
+    fn two_copies_built_apart_write_the_same_bytes() {
+        let (root, first) = fresh_entry(RevocationReason::Retired);
+        let signed = |device: u8, reason: RevocationReason, at_ns: u64| {
+            let mut entry = RevocationEntry {
+                revoked_device_public_key: [device; 32],
+                revoked_at_ns: at_ns,
+                reason,
+                ..first.clone()
+            };
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            entry
+        };
+        let entries = [
+            signed(1, RevocationReason::Retired, 10),
+            signed(1, RevocationReason::Stolen, 20),
+            signed(2, RevocationReason::Retired, 15),
+            signed(2, RevocationReason::Compromised, 30),
+            signed(3, RevocationReason::Lost, 5),
+        ];
+        let written = |order: &mut dyn Iterator<Item = &RevocationEntry>| {
+            let mut list = RevocationList::new();
+            for entry in order {
+                list.insert(entry.clone()).unwrap();
+            }
+            let mut held = list.iter().cloned().collect::<Vec<_>>();
+            sort_revocations(&mut held);
+            postcard::to_allocvec(&held).unwrap()
+        };
+        let forward = written(&mut entries.iter());
+        assert_eq!(forward, written(&mut entries.iter().rev()));
+        assert_eq!(
+            forward,
+            written(&mut [3, 1, 4, 0, 2].iter().map(|at| &entries[*at]))
+        );
     }
 
     /// What a root signs to revoke a device is fixed: hosts and the browser

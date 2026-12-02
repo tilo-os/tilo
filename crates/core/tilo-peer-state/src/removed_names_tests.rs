@@ -99,3 +99,33 @@ fn a_named_person_handed_the_workspace_keeps_their_name() {
         "the new owner's name is somebody's"
     );
 }
+
+/// A device retired and later reported stolen: the basis tells an earlier retirement apart, so a
+/// copy that learns of it reads a basis of its own.
+#[test]
+fn the_basis_tells_an_earlier_cut_off_apart_beside_a_stronger_report() {
+    use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
+    let (mut peer, authority_key, _, _, now) = seeded();
+    let (cert, _) = add_editor(&mut peer, &authority_key, now);
+    let root = crate::fixture::key(5);
+    let entry = |reason, at_ns| {
+        let mut entry = RevocationEntry {
+            user_public_key: cert.user_public_key,
+            revoked_device_public_key: cert.device_public_key,
+            revoked_at_ns: at_ns,
+            reason,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        entry
+    };
+    let doc = peer.admitted_workspace().unwrap();
+    let basis = |entries: &[RevocationEntry]| {
+        crate::workspace::basis::security_basis(doc, entries).unwrap()
+    };
+    let stolen = entry(RevocationReason::Stolen, 50);
+    assert_ne!(
+        basis(&[entry(RevocationReason::Retired, 10), stolen.clone()]),
+        basis(&[entry(RevocationReason::Retired, 30), stolen])
+    );
+}

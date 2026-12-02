@@ -1064,7 +1064,7 @@ impl PeerGovernanceMut<'_> {
                 }
             }
             let mut written = list.iter().cloned().collect::<Vec<_>>();
-            written.sort_by_key(|entry| entry.revoked_device_public_key);
+            tilo_user_identity::sort_revocations(&mut written);
             identity.revocations = written;
         }
         let mut changed =

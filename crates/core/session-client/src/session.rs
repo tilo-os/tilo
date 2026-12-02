@@ -3007,7 +3007,7 @@ fn here(sealing: Result<crate::engine::SealKeys, String>) -> Option<key_group::C
 fn identity_hello(cert: &DeviceCert, revocations: &RevocationList) -> neighbour_wire::NeighbourMsg {
     let mut entries: Vec<tilo_user_identity::RevocationEntry> =
         revocations.iter().cloned().collect();
-    entries.sort_by_key(|entry| entry.revoked_device_public_key);
+    tilo_user_identity::sort_revocations(&mut entries);
     neighbour_wire::NeighbourMsg::IdentityHello {
         protocol: neighbour_wire::PEER_PROTOCOL_VERSION,
         cert: Box::new(cert.clone()),

@@ -133,8 +133,9 @@ pub use projection::{
 };
 pub use revocation::{
     REVOCATION_PREIMAGE_TAG, RevocationEntry, RevocationError, RevocationList, RevocationReason,
-    revocation_of, revocation_signing_digest, revokes, sign_revocation_entry,
-    sign_revocation_entry_async, verify_revocation_entry,
+    reason_rank, revocation_of, revocation_signing_digest, revokes, sign_revocation_entry,
+    sign_revocation_entry_async, sort_revocations, standing_revocations, standing_with,
+    verify_revocation_entry,
 };
 pub use sign::{CallbackSigner, SignError, StatementSigner};
 pub use sign_in::{SIGN_IN_TAG, SignInError, SignInProof, agent_endpoint_audience, sign_in_digest};

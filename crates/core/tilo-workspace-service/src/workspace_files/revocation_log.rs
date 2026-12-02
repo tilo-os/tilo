@@ -10,7 +10,8 @@
 //! entries are taken in: only a root the host serves has its entries kept.
 //!
 //! A frame whose length or digest does not hold was cut short by a crash: a
-//! read stops before it, and the next write cuts it off before appending. A
+//! read stops before it, and the next write cuts it off before appending. An
+//! entry whose root's signature does not hold counts for nothing. A
 //! log holding more than twice the frames it has distinct entries (a root
 //! that revoked a key again, earlier) is written anew, whole. A log of another
 //! version is refused, naming the version it holds.
@@ -71,39 +72,58 @@ fn whole(entries: &[RevocationEntry]) -> Result<Vec<u8>, FilesError> {
     Ok(bytes)
 }
 
-/// The entries a log holds, as each root revoked each of its keys earliest.
+/// What stands of one root's revocations of one key: the earliest, and the later one reporting a
+/// stronger reason when there is one.
+type Standing = (RevocationEntry, Option<RevocationEntry>);
+
+/// The entries a log holds: for each root and key, the earliest revocation, and beside it the
+/// later one reporting a stronger reason ([`tilo_user_identity::standing_revocations`]).
 #[derive(Default)]
 struct Held {
-    entries: Vec<RevocationEntry>,
-    /// Where in `entries` each root's entry for each key is.
-    at: HashMap<([u8; 32], [u8; 32]), usize>,
+    /// What stands of each root's revocations of each key.
+    standing: HashMap<([u8; 32], [u8; 32]), Standing>,
+    /// The roots and keys in the order the log first held them.
+    order: Vec<([u8; 32], [u8; 32])>,
     /// Frames read, distinct or not.
     frames: usize,
 }
 
 impl Held {
-    /// Whether `entry` changes what is held: a key its root had not revoked,
-    /// or revoked later than `entry` says.
-    fn takes(&self, entry: &RevocationEntry) -> bool {
-        self.at
-            .get(&(entry.user_public_key, entry.revoked_device_public_key))
-            .and_then(|at| self.entries.get(*at))
-            .is_none_or(|known| entry.revoked_at_ns < known.revoked_at_ns)
+    /// What would stand of `entry`'s key once it is held.
+    fn with(&self, entry: &RevocationEntry) -> Standing {
+        let key = (entry.user_public_key, entry.revoked_device_public_key);
+        let held = self
+            .standing
+            .get(&key)
+            .into_iter()
+            .flat_map(|(earliest, raised)| std::iter::once(earliest).chain(raised));
+        tilo_user_identity::standing_with(entry.clone(), held.cloned())
     }
 
-    fn add(&mut self, entry: RevocationEntry) {
+    /// Whether `entry` changes what is held: a key its root had not revoked, an earlier time,
+    /// or a later report of a stronger reason.
+    fn takes(&self, entry: &RevocationEntry) -> bool {
+        let key = (entry.user_public_key, entry.revoked_device_public_key);
+        self.standing.get(&key) != Some(&self.with(entry))
+    }
+
+    fn add(&mut self, entry: &RevocationEntry) {
         self.frames = self.frames.saturating_add(1);
         let key = (entry.user_public_key, entry.revoked_device_public_key);
-        if let Some(at) = self.at.get(&key).copied() {
-            if let Some(known) = self.entries.get_mut(at)
-                && entry.revoked_at_ns < known.revoked_at_ns
-            {
-                *known = entry;
-            }
-        } else {
-            self.at.insert(key, self.entries.len());
-            self.entries.push(entry);
+        let standing = self.with(entry);
+        if self.standing.insert(key, standing).is_none() {
+            self.order.push(key);
         }
+    }
+
+    /// The entries that stand, in the order the log first held their keys.
+    fn entries(&self) -> Vec<RevocationEntry> {
+        self.order
+            .iter()
+            .filter_map(|key| self.standing.get(key))
+            .flat_map(|(earliest, raised)| std::iter::once(earliest).chain(raised))
+            .cloned()
+            .collect()
     }
 }
 
@@ -151,7 +171,14 @@ fn read(bytes: &[u8]) -> Result<(Held, usize), FilesError> {
         let Ok(entry) = postcard::from_bytes::<RevocationEntry>(body) else {
             break;
         };
-        held.add(entry);
+        // Whole, but not signed by the root it names: nothing a crash leaves, as the digest
+        // holds, so it was written by hand into the state directory, which could as well have
+        // lost the log. It counts for nothing, and the host opens as it would without it.
+        if let Err(error) = tilo_user_identity::verify_revocation_entry(&entry) {
+            tracing::error!(%error, "the revocation log holds an entry its root did not sign: it counts for nothing");
+        } else {
+            held.add(&entry);
+        }
         valid = valid.saturating_add(len).saturating_add(FRAMING);
         rest = tail;
     }
@@ -174,7 +201,8 @@ fn log_bytes(state_root: &Path) -> Result<Option<Vec<u8>>, FilesError> {
 }
 
 /// Load the root-signed revocation entries the server's log holds: for each
-/// root and key it revoked, the earliest entry.
+/// root and key it revoked, the earliest entry, and the later one reporting a
+/// stronger reason beside it.
 ///
 /// # Errors
 ///
@@ -184,7 +212,7 @@ pub fn load_revocations(state_root: &Path) -> Result<Vec<RevocationEntry>, Files
     let Some(bytes) = log_bytes(state_root)? else {
         return Ok(Vec::new());
     };
-    Ok(read(&bytes)?.0.entries)
+    Ok(read(&bytes)?.0.entries())
 }
 
 /// Atomically replace the server's root-signed revocation entries.
@@ -201,7 +229,8 @@ pub fn save_revocations(state_root: &Path, entries: &[RevocationEntry]) -> Resul
 }
 
 /// Add `entries` to the server's revocation log, each unless the log already
-/// holds its root's revocation of its device as early. How many it added.
+/// holds its root's revocation of its device as early and for as strong a
+/// reason. How many it added.
 /// Each root's entries are its own: another root's entry naming the same key
 /// neither replaces nor is replaced by it.
 ///
@@ -227,15 +256,16 @@ pub fn append_revocations(
     for entry in entries {
         if held.takes(entry) {
             appended.extend(frame(entry)?);
-            held.add(entry.clone());
+            held.add(entry);
             added = added.saturating_add(1);
         }
     }
     if added == 0 {
         return Ok(0);
     }
-    if len == 0 || held.frames > held.entries.len().saturating_mul(2) {
-        atomic_write(&path, &whole(&held.entries)?)?;
+    let standing = held.entries();
+    if len == 0 || held.frames > standing.len().saturating_mul(2) {
+        atomic_write(&path, &whole(&standing)?)?;
         return Ok(added);
     }
     let mut file = fs::OpenOptions::new().append(true).open(&path)?;
@@ -296,7 +326,7 @@ mod tests {
             |bytes| {
                 let (held, valid) = read(bytes).unwrap();
                 assert_eq!(valid, bytes.len(), "every frame of the kept log is whole");
-                assert_eq!(held.entries, entries);
+                assert_eq!(held.entries(), entries);
             },
             || whole(&entries).unwrap(),
         );
@@ -317,6 +347,75 @@ mod tests {
             load_revocations(dir.path()).unwrap(),
             vec![revocation(&ada, 7, 10), revocation(&bob, 7, 30)]
         );
+    }
+
+    /// A later report of a stronger reason is kept beside the earliest entry, across a reread,
+    /// and a weaker one after it is not.
+    #[test]
+    fn an_append_keeps_a_later_stronger_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let ada = SigningKey::from_bytes(&[1; 32]);
+        let reported = |reason: RevocationReason, at: u64| {
+            let mut entry = RevocationEntry {
+                reason,
+                ..revocation(&ada, 7, at)
+            };
+            sign_revocation_entry(&mut entry, &ada).unwrap();
+            entry
+        };
+        let retired = reported(RevocationReason::Retired, 10);
+        let stolen = reported(RevocationReason::Stolen, 50);
+        assert!(append_revocation(dir.path(), &retired).unwrap());
+        assert!(append_revocation(dir.path(), &stolen).unwrap());
+        assert!(!append_revocation(dir.path(), &reported(RevocationReason::Lost, 60)).unwrap());
+        assert!(!append_revocation(dir.path(), &retired).unwrap());
+        assert_eq!(load_revocations(dir.path()).unwrap(), vec![retired, stolen]);
+    }
+
+    /// An entry written into the log by hand, whole but not signed by the root it names, counts
+    /// for nothing: not even an earlier time pushes the signed entry's cut-off aside.
+    #[test]
+    fn an_entry_its_root_did_not_sign_counts_for_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ada = SigningKey::from_bytes(&[1; 32]);
+        let signed = revocation(&ada, 7, 20);
+        let forged = RevocationEntry {
+            revoked_at_ns: 10,
+            ..revocation(&ada, 7, 20)
+        };
+        save_revocations(dir.path(), &[forged, revocation(&ada, 7, 20)]).unwrap();
+        let errors = Errors::default();
+        let loaded = tracing::subscriber::with_default(errors.clone(), || {
+            load_revocations(dir.path()).unwrap()
+        });
+        assert_eq!(loaded, vec![signed]);
+        assert_eq!(
+            errors.0.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the dropped entry is logged as an error"
+        );
+    }
+
+    /// Counts the error events logged while it is the subscriber.
+    #[derive(Clone, Default)]
+    struct Errors(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl tracing::Subscriber for Errors {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
     }
 
     /// A frame a crash cut short is dropped as the log is read, and the next
