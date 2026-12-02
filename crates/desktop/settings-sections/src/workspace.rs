@@ -144,6 +144,12 @@ pub struct WorkspaceSettings {
     /// disk. `None` until something first waits; a write made while no worker can be started is
     /// made on the caller, as before.
     writing: Mutex<Option<mpsc::Sender<Kept>>>,
+    /// The steps of [`Self::kept`] this settings has taken so far, by value: each is taken once,
+    /// however often the file is read, and the file keeps them until a workspace takes them.
+    taken: Mutex<Vec<settings_store::workspace::WaitingStep>>,
+    /// The file's length and time when last read, so a pass that changed nothing reads it not
+    /// again.
+    kept_stamp: Mutex<Option<(u64, Option<std::time::SystemTime>)>>,
 }
 
 /// What the worker that keeps what waits for a workspace is given.
@@ -173,6 +179,8 @@ impl WorkspaceSettings {
             changes: ChangeSignal::default(),
             kept: None,
             writing: Mutex::new(None),
+            taken: Mutex::new(Vec::new()),
+            kept_stamp: Mutex::new(None),
         }
     }
 
@@ -182,25 +190,82 @@ impl WorkspaceSettings {
     /// pass that made a change does not wait on the disk ([`Self::flush_kept`]).
     #[must_use]
     pub fn kept_in(file: PathBuf) -> Self {
-        let waiting = settings_store::workspace::waiting(&file);
         let mut settings = Self::new();
         settings.kept = Some(file);
+        let waiting = settings.take_waiting();
         if !waiting.is_empty() {
             let mut state = settings.state.lock_recover();
             for step in waiting {
-                let undoable = step.actor.is_some();
-                state.pending.push(Pending {
-                    sections: step.sections.into_iter().collect(),
-                    origin: ChangeOrigin {
-                        action: step.action,
-                        actor: step.actor,
-                    },
-                    undoable,
-                });
+                Self::wait_step(&mut state, step);
             }
             state.rebuild();
         }
         settings
+    }
+
+    /// Take what was kept in [`Self::kept`] since the settings last took it: a change made by a
+    /// process outside the session in the moment before it publishes its settings is the
+    /// session's too, carried to the store with the rest. Each step is taken once
+    /// ([`Self::taken`]).
+    ///
+    /// A pass that changed nothing costs a look at the file's length and time.
+    pub fn take_kept(&self) {
+        let waiting = self.take_waiting();
+        if waiting.is_empty() {
+            return;
+        }
+        {
+            let mut state = self.state.lock_recover();
+            for step in waiting {
+                Self::wait_step(&mut state, step);
+            }
+            state.rebuild();
+        }
+        // The steps are still in the file, which keeps them until a workspace takes them; the
+        // take only adds them to what this session carries.
+        self.moved();
+        if let Some(stores) = self.stores() {
+            stores.wake();
+        }
+    }
+
+    /// What waits at [`Self::kept`] that this settings has not taken yet: the one reader of the
+    /// file, for the settings it started with and for what lands before it publishes them.
+    fn take_waiting(&self) -> Vec<settings_store::workspace::WaitingStep> {
+        let Some(file) = &self.kept else {
+            return Vec::new();
+        };
+        let stamp = std::fs::metadata(file)
+            .ok()
+            .map(|meta| (meta.len(), meta.modified().ok()));
+        {
+            let mut seen = self.kept_stamp.lock_recover();
+            if *seen == stamp {
+                return Vec::new();
+            }
+            *seen = stamp;
+        }
+        let mut taken = self.taken.lock_recover();
+        let steps: Vec<_> = settings_store::workspace::waiting(file)
+            .into_iter()
+            .filter(|step| !taken.contains(step))
+            .collect();
+        taken.extend(steps.iter().cloned());
+        steps
+    }
+
+    /// What `step` writes, waiting for the store: one change with what made it, as `kept_in`
+    /// reads it back.
+    fn wait_step(state: &mut State, step: settings_store::workspace::WaitingStep) {
+        let undoable = step.actor.is_some();
+        state.pending.push(Pending {
+            sections: step.sections.into_iter().collect(),
+            origin: ChangeOrigin {
+                action: step.action,
+                actor: step.actor,
+            },
+            undoable,
+        });
     }
 
     /// Keep what waits for the store in [`Self::kept`], or remove the file once nothing does.

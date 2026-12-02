@@ -251,25 +251,21 @@ impl SettingsSource for Outside {
         values: Map<String, Value>,
         _origin: &ChangeOrigin,
     ) -> std::io::Result<()> {
-        let device = self.left().device;
         let refused =
             |words: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, words);
-        // A device's section is addressed by the device its session names in the settings it left.
-        // A session that serves but has left none yet cannot be told which device the change is
-        // for, and a section addressed for no device is one no device reads. It is refused in
-        // plain words rather than misaddressed: what waits for a session is read as it starts, so
-        // keeping the change now would only reach the next one, not this session's first publish.
-        // With no session serving at all the change is kept below, for the session that starts.
-        if placement::holder(name) == placement::Holder::Device
-            && device.is_empty()
-            && control_socket_serves()
-        {
-            return Err(refused(
-                "this device's session has not left its settings yet, so the change names no \
-                 device; make it again in a moment"
-                    .to_owned(),
-            ));
-        }
+        // A device's section is addressed by the device the session names in the settings it left.
+        // Before it has left any, the section names no device yet: the change is kept for the
+        // session instead ([`set_on_this_device`]), which takes what waits as it publishes its
+        // settings, and lands there. Addressing it for no device would put it where no device
+        // reads it.
+        let device = self.left().device;
+        let unknown_device =
+            placement::holder(name) == placement::Holder::Device && device.is_empty();
+        let setter: &Setter = if unknown_device {
+            &set_on_this_device
+        } else {
+            self.set.as_ref()
+        };
         if placement::per_app(name) {
             for (app, preferences) in values {
                 let Value::Object(preferences) = preferences else {
@@ -277,15 +273,14 @@ impl SettingsSource for Outside {
                 };
                 let resource = placement::address(name, Some(&app), &device).id;
                 for (field, value) in preferences {
-                    (self.set)(&resource, &crate::workspace::verb(&field), &value)
-                        .map_err(refused)?;
+                    setter(&resource, &crate::workspace::verb(&field), &value).map_err(refused)?;
                 }
             }
             return Ok(());
         }
         let resource = placement::address(name, None, &device).id;
         for (field, value) in values {
-            (self.set)(&resource, &crate::workspace::verb(&field), &value).map_err(refused)?;
+            setter(&resource, &crate::workspace::verb(&field), &value).map_err(refused)?;
         }
         Ok(())
     }
@@ -533,12 +528,12 @@ mod tests {
         );
     }
 
-    /// A device's section is addressed by the device its session names in the settings it left.
-    /// A session that serves but has left none cannot be told which device a change is for: the
-    /// write is refused in plain words rather than addressed for no device. With no session
-    /// serving at all, the same change is kept for the session that starts.
+    /// A device's section is addressed by the device the session names in the settings it left.
+    /// Before it has left any, the change is kept for the session — even where a socket serves —
+    /// which takes what waits as it publishes its settings; it is never addressed for no device.
+    /// The person's own sections name no device and go through the socket as they always did.
     #[test]
-    fn a_device_sections_write_before_the_session_left_its_settings_is_refused_by_name() {
+    fn a_device_setting_written_before_the_session_left_its_settings_waits_for_it() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("control.sock");
         let mut env = tilo_test_env::ScopedEnv::new();
@@ -550,28 +545,43 @@ mod tests {
             Some(dir.path().join(FILE)),
             Box::new(run_through_control_socket),
         );
-        let power = Map::from_iter([("lock_minutes".to_owned(), Value::from(3))]);
-        let refused = left
-            .update_section("power", power.clone())
-            .expect_err("a session that left no settings names no device");
-        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(refused.to_string().contains("has not left"), "{refused}");
-        assert!(
-            crate::workspace::waiting(&crate::config_path(Path::new(WAITING)).expect("a profile"))
-                .is_empty(),
-            "the refused change is not kept for a later session"
-        );
-        // No session serves here at all: the change waits for the one that starts.
-        std::fs::remove_file(&socket).unwrap();
-        left.update_section("power", power)
-            .expect("kept for the session that starts");
+        left.update_section(
+            "power",
+            Map::from_iter([("lock_minutes".to_owned(), Value::from(3))]),
+        )
+        .expect("a device's setting is kept for the session that is starting");
         let waiting =
             crate::workspace::waiting(&crate::config_path(Path::new(WAITING)).expect("a profile"));
         assert_eq!(waiting.len(), 1, "{waiting:?}");
         assert_eq!(
             waiting[0].sections["power"]["lock_minutes"],
             Value::from(3),
-            "the device's section waits for the session"
+            "the device's section names no device yet and waits for the one that names it"
+        );
+        // A person's setting is addressed and sent through the session as before.
+        let addressed: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let set: Box<Setter> = {
+            let addressed = Arc::clone(&addressed);
+            Box::new(move |resource: &str, _action: &str, _value: &Value| {
+                addressed
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(resource.to_owned());
+                Ok(())
+            })
+        };
+        Outside::at(Some(dir.path().join(FILE)), set)
+            .update_section(
+                "appearance",
+                Map::from_iter([("mode".to_owned(), Value::from("dark"))]),
+            )
+            .expect("the person's setting is sent to the session");
+        assert_eq!(
+            addressed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_slice(),
+            ["settings/appearance"]
         );
     }
 }

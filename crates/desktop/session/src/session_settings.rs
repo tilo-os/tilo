@@ -115,6 +115,9 @@ impl SessionSettings {
         sealing: &dyn Fn(&str) -> bool,
         wake: &tilo_service::Wake,
     ) {
+        // What a process outside this session was told to keep for it before it published its
+        // settings is its own: taken here, each step once, and carried with the rest.
+        self.settings.take_kept();
         self.publish(
             identity
                 .map(|(_, device)| hex::encode(device))
