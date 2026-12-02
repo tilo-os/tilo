@@ -804,15 +804,28 @@ fn a_device_the_persons_record_holds_a_revocation_for_is_refused() {
             revoking(&root, laptop.device_public_key),
         )
         .expect("the root's entry takes the laptop back");
+    // An entry its root did not sign is refused as it is written. One the laptop's root signed
+    // naming the stranger's device is kept apart under that root, and decides nothing for the
+    // stranger, whose root is another.
+    let mut unsigned: RevocationEntry =
+        postcard::from_bytes(&hex::decode(revoking(&root, stranger.device_public_key)).unwrap())
+            .unwrap();
+    unsigned.signature = [0; 64];
     assert!(
         record
             .revoke_device(
                 hex::encode(stranger.device_public_key),
-                revoking(&root, stranger.device_public_key),
+                hex::encode(postcard::to_allocvec(&unsigned).unwrap()),
             )
             .is_err(),
-        "only the root that certified a device revokes it"
+        "a revocation whose signature does not hold is refused"
     );
+    record
+        .revoke_device(
+            hex::encode(stranger.device_public_key),
+            revoking(&root, stranger.device_public_key),
+        )
+        .expect("the record keeps each root's entry apart");
     let on = |cert: &DeviceCert| peer(cert.user_public_key, cert.device_public_key, true, None);
     assert_ne!(
         server.trust().cert(&on(&laptop), NOW),

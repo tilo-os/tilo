@@ -335,9 +335,10 @@ impl Unlock {
         let mut fleet = CertifiedFleet::new(self.person);
         for listed in record.listed(&self.person) {
             let _ = fleet.certify(listed.cert.clone());
-            if let Some(revocation) = listed.device.revocation(&listed.cert) {
-                let _ = fleet.revoke(revocation);
-            }
+        }
+        // Every revocation the person's root signed, whatever certificate its entry holds.
+        for revocation in record.revocations(&self.person) {
+            let _ = fleet.revoke(revocation);
         }
         Some(Ownership {
             fleet,

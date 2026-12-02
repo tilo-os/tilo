@@ -109,10 +109,18 @@ pub fn kept(
     {
         return None;
     }
-    let revocation = device
-        .get("revocation")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|entry| tilo_user_identity::revocation_of(entry, &cert));
+    // The entry keeps each root's revocation apart; the person's own is the one that counts,
+    // the earliest they signed.
+    let held = device
+        .get("revocations")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flat_map(|by_root| by_root.values())
+        .chain(device.get("revocation"))
+        .filter_map(serde_json::Value::as_str);
+    let revocation = held
+        .filter_map(|entry| tilo_user_identity::revocation_of(entry, &cert))
+        .min_by_key(|entry| entry.revoked_at_ns);
     Some((cert, revocation))
 }
 
@@ -221,4 +229,74 @@ pub fn fleet(
 /// Nanoseconds since the epoch as ms, for a time a list shows.
 fn ms(ns: u64) -> i64 {
     i64::try_from(ns / 1_000_000).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use tilo_user_identity::{
+        DeviceCapabilities, DeviceCert, RevocationEntry, RevocationReason, sign_device_cert,
+        sign_revocation_entry,
+    };
+
+    /// A list of the person's devices reads a device revoked by the revocation its entry keeps
+    /// under the person's root, as the record keeps each root's apart, and takes the earliest of
+    /// those and the one a record written before kept.
+    #[test]
+    fn a_device_reads_revoked_by_its_roots_earliest_revocation() {
+        let root = ed25519_dalek::SigningKey::from_bytes(&[0x41; 32]);
+        let person = root.verifying_key().to_bytes();
+        let mut cert = DeviceCert {
+            user_public_key: person,
+            device_public_key: ed25519_dalek::SigningKey::from_bytes(&[0x42; 32])
+                .verifying_key()
+                .to_bytes(),
+            device_label: "Laptop".into(),
+            capabilities: DeviceCapabilities::member(),
+            issued_at_ns: 1,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        sign_device_cert(&mut cert, &root).unwrap();
+        let key = hex::encode(cert.device_public_key);
+        let revoked_at = |at: u64| {
+            let mut entry = RevocationEntry {
+                user_public_key: person,
+                revoked_device_public_key: cert.device_public_key,
+                revoked_at_ns: at,
+                reason: RevocationReason::Compromised,
+                signature: [0; 64],
+            };
+            sign_revocation_entry(&mut entry, &root).unwrap();
+            hex::encode(postcard::to_allocvec(&entry).unwrap())
+        };
+        let record =
+            |device: serde_json::Value| serde_json::json!({ "devices": { key.clone(): device } });
+        let certificate = hex::encode(postcard::to_allocvec(&cert).unwrap());
+        let read = |record: serde_json::Value| {
+            super::kept(&record, &key, &person)
+                .expect("the device is listed")
+                .1
+                .map(|entry| entry.revoked_at_ns)
+        };
+        assert_eq!(
+            read(record(serde_json::json!({ "certificate": certificate }))),
+            None
+        );
+        assert_eq!(
+            read(record(serde_json::json!({
+                "certificate": certificate,
+                "revocations": { hex::encode(person): revoked_at(7) },
+            }))),
+            Some(7)
+        );
+        assert_eq!(
+            read(record(serde_json::json!({
+                "certificate": certificate,
+                "revocation": revoked_at(9),
+                "revocations": { hex::encode(person): revoked_at(4) },
+            }))),
+            Some(4)
+        );
+    }
 }

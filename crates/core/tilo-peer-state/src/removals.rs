@@ -185,9 +185,11 @@ pub fn recorded(doc: &AutoCommit) -> Result<BTreeSet<[u8; 32]>, String> {
 pub(crate) fn removed<'a>(
     rows: impl Iterator<Item = &'a crate::state::DeviceRow> + Clone,
 ) -> BTreeSet<[u8; 32]> {
+    // Only an entry its root's signature holds cuts anything.
     let entries = rows
         .clone()
         .flat_map(|row| &row.revocations)
+        .filter(|entry| tilo_user_identity::verify_revocation_entry(entry).is_ok())
         .collect::<Vec<_>>();
     let revoked_at = |root: &[u8; 32], key: &[u8; 32]| {
         entries

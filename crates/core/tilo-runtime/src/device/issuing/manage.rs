@@ -15,7 +15,8 @@ use tilo_user_identity::{RevocationEntry, RevocationReason};
 use tilo_server_protocol::device_tickets::device_in;
 
 use super::TicketServer;
-use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices, Listed};
+use tilo_resource::Id;
+use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 use tilo_workspace_service::workspaces::{Workspaces, person_workspace};
 
 impl TicketServer {
@@ -71,20 +72,23 @@ impl TicketServer {
         let person = cert.user_public_key;
         let key = hex::encode(device);
         let workspaces = self.record()?;
-        // A key this device's root certified that the record does not hold yet is taken in
-        // first, so the record has the device to mark.
-        if held(&workspaces, &person, &key).await.is_none()
-            && let Some(known) = self
-                .0
-                .issuer
-                .known()
-                .into_iter()
-                .find(|known| known.device_public_key == device)
-        {
-            person_workspace::devices::keep(&workspaces, &known).await?;
-        }
-        let listed = held(&workspaces, &person, &key)
-            .await
+        let record = workspaces.devices_of(&person).await;
+        let known = self
+            .0
+            .issuer
+            .known()
+            .into_iter()
+            .find(|known| known.device_public_key == device);
+        // The record finds the device by its key, whatever certificate its entry holds; a key
+        // this device's root certified that the record does not hold yet is the person's too.
+        let kept = record.devices.get(&Id::from_raw(key.clone()));
+        let label = record
+            .listed(&person)
+            .into_iter()
+            .find(|listed| listed.key == key)
+            .map(|listed| listed.device.called(&listed.cert))
+            .or_else(|| known.as_ref().map(|known| known.device_label.clone()))
+            .or_else(|| kept.map(|_| key.clone()))
             .ok_or_else(|| format!("{key} is no device of yours: `tilo device ls` lists them"))?;
         let mut entry = RevocationEntry {
             user_public_key: person,
@@ -95,21 +99,35 @@ impl TicketServer {
         };
         tilo_user_identity::sign_revocation_entry(&mut entry, &*root)
             .map_err(|error| error.to_string())?;
-        if !listed.device.revoked(&listed.cert) {
-            person_workspace::devices::revoke(&workspaces, &person, &entry).await?;
-        }
-        // This device refuses the key at once; every other host as the record's change reaches it,
-        // and the hosts of the workspaces this device holds as the revocation it announces does:
-        // they refuse what the key signs from then on, whichever device sends it.
-        workspaces.refresh_blocked().await;
+        // This device refuses the key at once, and the hosts of the workspaces it holds as the
+        // revocation it announces reaches them: they refuse what the key signs from then on,
+        // whichever device sends it. Every other host refuses it as the record's change reaches
+        // it; a record that cannot take the entry keeps none of them from refusing the key.
         if let Err(error) = workspaces.announce_revocations(vec![entry.clone()]).await {
             tracing::warn!(%error, "a revocation did not reach every host of this device's workspaces");
         }
+        // Then the record, which needs the device to mark: a key this device certified that the
+        // record does not hold yet is kept first.
+        if kept.is_none()
+            && let Some(known) = &known
+        {
+            person_workspace::devices::keep(&workspaces, known).await?;
+        }
+        if workspaces
+            .devices_of(&person)
+            .await
+            .revocations(&person)
+            .iter()
+            .all(|held| held.revoked_device_public_key != device)
+        {
+            person_workspace::devices::revoke(&workspaces, &person, &entry).await?;
+        }
+        workspaces.refresh_blocked().await;
         Ok(json!({
             "device": key,
             "revoked": true,
             "revocation": serde_json::to_string(&entry).map_err(|error| error.to_string())?,
-            "label": listed.device.called(&listed.cert),
+            "label": label,
         }))
     }
 
@@ -119,16 +137,6 @@ impl TicketServer {
             "This computer does not hold your devices' record yet: ask again in a moment.".into()
         })
     }
-}
-
-/// The device `key` of `person`'s, as the record `workspaces` holds lists it.
-async fn held(workspaces: &Workspaces, person: &[u8; 32], key: &str) -> Option<Listed> {
-    workspaces
-        .devices_of(person)
-        .await
-        .listed(person)
-        .into_iter()
-        .find(|listed| listed.key == key)
 }
 
 /// Why `args` says a device is revoked: retired when it says nothing.

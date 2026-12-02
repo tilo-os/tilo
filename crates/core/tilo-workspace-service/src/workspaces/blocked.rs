@@ -187,14 +187,6 @@ impl BlockedKeys {
         &self.revocations
     }
 
-    /// Whether the root of the person's devices took `device` back.
-    #[must_use]
-    pub fn revokes_key(&self, device: &[u8; 32]) -> bool {
-        self.revocations
-            .iter()
-            .any(|entry| entry.revoked_device_public_key == *device)
-    }
-
     /// Whether the record of the person's devices holds `device`.
     #[must_use]
     pub fn certified(&self, device: &[u8; 32]) -> bool {

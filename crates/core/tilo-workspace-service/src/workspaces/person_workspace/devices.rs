@@ -70,7 +70,7 @@
 use tilo_resource::AppNamed;
 use tilo_resource::{Collection, Id, Model, Refusal, resource};
 use tilo_user_identity::certification::MAX_CERTIFICATION_LABEL_BYTES;
-use tilo_user_identity::{DeviceCert, RevocationEntry, revocation_of};
+use tilo_user_identity::{DeviceCert, RevocationEntry};
 
 use super::speaker::{
     self, PlaybackStage, SpeakerConsent, SpeakerDevice, SpeakerLedGroup, SpeakerPlayback,
@@ -598,10 +598,14 @@ pub struct Device {
     /// The agent the key runs ("Claude Code"), as the sessions it opened said:
     /// a computer set up with `tilo login` is a device an agent works on.
     pub agent: Option<String>,
-    /// The revocation the person's root signed for it, postcard in hex
-    /// ([`Devices::revoke_device`]): it stays listed, marked, and every device of theirs refuses
-    /// it. A reader verifies it against that root ([`Device::revocation`]).
+    /// One revocation, postcard in hex, as an entry held it before each root's was kept apart
+    /// ([`Self::revocations`]): read beside them, never written.
     pub revocation: Option<String>,
+    /// The revocations roots signed for it, postcard in hex, each under its root's key in hex
+    /// ([`Devices::revoke_device`]), the earliest each root signed: it stays listed, marked, and
+    /// every device of the person's refuses it. No root's entry displaces another's, and a reader
+    /// counts only the person's own root's ([`Devices::revocations`]).
+    pub revocations: std::collections::BTreeMap<String, String>,
     /// Each fact under its name, postcard in hex.
     pub facts: std::collections::BTreeMap<String, String>,
     /// How the person's session on it stands, as it said last ([`Devices::say_session`]).
@@ -636,18 +640,15 @@ impl Device {
         )
     }
 
-    /// The revocation the person's root signed for it, when the entry the record holds verifies
-    /// against that root: one anything else signed, or one naming another root or another device,
-    /// is no revocation and reads as none.
+    /// The revocation the root that certified `cert` signed for `cert`'s key, as the entry holds
+    /// it ([`Self::revocation_by`]). Read it of an entry listed under that key
+    /// ([`Devices::listed`]): the root and the key then are the person's and the entry's.
     #[must_use]
     pub fn revocation(&self, cert: &DeviceCert) -> Option<RevocationEntry> {
-        tilo_failure::ignored!(
-            "a revocation in the person's devices record is the root's own signature",
-            revocation_of(self.revocation.as_deref()?, cert)
-        )
+        self.revocation_by(&cert.user_public_key, &hex::encode(cert.device_public_key))
     }
 
-    /// Whether the person's root took it back, as the entry the record holds says.
+    /// Whether the root that certified `cert` took its key back ([`Self::revocation`]).
     #[must_use]
     pub fn revoked(&self, cert: &DeviceCert) -> bool {
         self.revocation(cert).is_some()
@@ -663,26 +664,32 @@ impl Device {
         })
     }
 
-    /// The revocation `person`'s root signed for the key `key` this entry is kept under, read
-    /// without the entry's certificate: a certificate written over a revoked entry later
-    /// unhooks nothing.
-    fn revocation_by(&self, person: &[u8; 32], key: &str) -> Option<RevocationEntry> {
-        self.verified_revocation().filter(|entry| {
-            entry.user_public_key == *person && hex::encode(entry.revoked_device_public_key) == key
-        })
+    /// The earliest revocation `person`'s root signed for the key `key` this entry is kept
+    /// under, read without the entry's certificate: a certificate written over a revoked entry
+    /// unhooks nothing, and no other root's entry hides it.
+    #[must_use]
+    pub fn revocation_by(&self, person: &[u8; 32], key: &str) -> Option<RevocationEntry> {
+        self.verified_revocations()
+            .filter(|entry| {
+                entry.user_public_key == *person
+                    && hex::encode(entry.revoked_device_public_key) == key
+            })
+            .min_by_key(|entry| entry.revoked_at_ns)
     }
 
-    /// The revocation the record holds for it, when it decodes and its root's signature holds,
-    /// whichever root and key it names.
-    fn verified_revocation(&self) -> Option<RevocationEntry> {
-        tilo_failure::ignored!(
-            "a revocation that does not decode or verify is no one's word",
-            postcard::from_bytes::<RevocationEntry>(
-                &hex::decode(self.revocation.as_deref()?).ok()?
-            )
-            .ok()
-        )
-        .filter(|entry| tilo_user_identity::verify_revocation_entry(entry).is_ok())
+    /// The revocations the entry holds that decode and whose root's signature holds, whichever
+    /// root and key each names.
+    fn verified_revocations(&self) -> impl Iterator<Item = RevocationEntry> + '_ {
+        self.revocation
+            .iter()
+            .chain(self.revocations.values())
+            .filter_map(|held| {
+                tilo_failure::ignored!(
+                    "a revocation that does not decode is no one's word",
+                    postcard::from_bytes::<RevocationEntry>(&hex::decode(held).ok()?).ok()
+                )
+            })
+            .filter(|entry| tilo_user_identity::verify_revocation_entry(entry).is_ok())
     }
 
     /// What a list calls it: the name the person gave it, else `cert`'s label.
@@ -772,8 +779,12 @@ impl Devices {
             ));
         }
         let kind = KeyKind::of(&cert);
+        // Only the root that signs the new certificate decides: another root's revocation of
+        // the key revokes nothing for this person, so it freezes nothing either.
         if self.devices.get(&device).is_some_and(|kept| {
-            kept.revocation.is_some() && kept.certificate != written.certificate
+            kept.revocation_by(&cert.user_public_key, device.as_str())
+                .is_some()
+                && kept.certificate != written.certificate
         }) {
             return Err(Refusal::new(
                 "a device you took back keeps the certificate it had",
@@ -1106,7 +1117,9 @@ impl Devices {
             .iter()
             .filter_map(|(id, device)| {
                 let cert = device.cert()?;
+                // Each device is kept under its own key, which its certificate names.
                 if cert.user_public_key != *person
+                    || hex::encode(cert.device_public_key) != id.as_str()
                     || tilo_user_identity::verify_device_cert(&cert).is_err()
                 {
                     return None;
@@ -1371,17 +1384,15 @@ impl Devices {
 
     /// Mark `device` taken back with `revocation`, the entry the person's root signed over it
     /// (postcard in hex, [`RevocationEntry`]), and every host that holds this record refuses the
-    /// device from the moment the entry arrives. The entry is checked against the key it is kept
-    /// under and its own signature, never against what the device's certificate says of itself:
-    /// signed by the root that certified the certificate the entry holds, and, where that does
-    /// not verify, by whichever root, as a reader counts only the person's own
-    /// ([`Self::revocations`]). A revocation one root signed is replaced by no other root's.
+    /// device from the moment the entry arrives. The entry must name the key it is kept under,
+    /// verify against the root it names, and come from a root that certified a device the record
+    /// keeps, so the revocations an entry holds are no more than the roots the record holds
+    /// devices of. What the device's entry holds besides never decides, so nothing written over
+    /// it earlier keeps the person's root from taking it back. Each root's entry is kept apart,
+    /// the earliest it signed, and a reader counts only the person's own
+    /// ([`Self::revocations`]).
     #[action]
     pub fn revoke_device(&mut self, device: String, revocation: String) -> Result<(), Refusal> {
-        let kept = self
-            .devices
-            .get_mut(&Id::from_raw(device.clone()))
-            .ok_or_else(|| Refusal::new("that key is not one of your devices"))?;
         validate_hex(&revocation)?;
         let entry: RevocationEntry = hex::decode(&revocation)
             .map_err(|error| {
@@ -1392,20 +1403,34 @@ impl Devices {
                     Refusal::new(format!("a revocation is a signed entry: {error}"))
                 })
             })?;
-        let root = entry.user_public_key;
-        let held_root = kept.verified_cert().map(|cert| cert.user_public_key);
-        let revoked_by = kept.verified_revocation().map(|held| held.user_public_key);
-        let names_this_key = hex::encode(entry.revoked_device_public_key) == device;
-        if !names_this_key
+        let certifies_here = self.devices.iter().any(|(id, kept)| {
+            kept.verified_cert().is_some_and(|cert| {
+                cert.user_public_key == entry.user_public_key
+                    && hex::encode(cert.device_public_key) == id.as_str()
+            })
+        });
+        if hex::encode(entry.revoked_device_public_key) != device
             || tilo_user_identity::verify_revocation_entry(&entry).is_err()
-            || held_root.is_some_and(|held| held != root)
-            || revoked_by.is_some_and(|by| by != root)
+            || !certifies_here
         {
             return Err(Refusal::new(
-                "only the person's root revokes one of their devices",
+                "a revocation names the device it takes back and is signed by the root that \
+                 certified it",
             ));
         }
-        kept.revocation = Some(revocation);
+        let kept = self
+            .devices
+            .get_mut(&Id::from_raw(device.clone()))
+            .ok_or_else(|| Refusal::new("that key is not one of your devices"))?;
+        // The earliest a root signed stands: a later one would let through what came between.
+        if kept
+            .revocation_by(&entry.user_public_key, &device)
+            .is_some_and(|held| held.revoked_at_ns <= entry.revoked_at_ns)
+        {
+            return Ok(());
+        }
+        kept.revocations
+            .insert(hex::encode(entry.user_public_key), revocation);
         Ok(())
     }
 
@@ -3949,6 +3974,74 @@ mod tests {
         assert_eq!(certified(&state), vec![phone.device_public_key]);
     }
 
+    /// Whatever a revoked device's entry holds as its certificate, one that does not read, one
+    /// of another root or one of another key, its revocation is read by the key it is kept under,
+    /// and what it issued stays refused.
+    #[test]
+    fn a_revoked_entrys_certificate_decides_nothing() {
+        use ed25519_dalek::SigningKey;
+        use tilo_user_identity::{RevocationReason, sign_device_cert, sign_revocation_entry};
+
+        let root = SigningKey::from_bytes(&[0x6a; 32]);
+        let person = root.verifying_key().to_bytes();
+        let laptop_key = SigningKey::from_bytes(&[0x6b; 32]);
+        let laptop = crate::workspaces::fixtures::member_cert(&root, &laptop_key, "Laptop");
+        let phone = crate::workspaces::fixtures::member_cert(
+            &root,
+            &SigningKey::from_bytes(&[0x6c; 32]),
+            "Phone",
+        );
+        let foreign = crate::workspaces::fixtures::member_cert(
+            &SigningKey::from_bytes(&[0x69; 32]),
+            &laptop_key,
+            "Laptop",
+        );
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &laptop,
+            SigningKey::from_bytes(&[0x6d; 32])
+                .verifying_key()
+                .to_bytes(),
+            "Laptop's workspaces",
+            laptop.issued_at_ns,
+        );
+        sign_device_cert(&mut service, &laptop_key).unwrap();
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: laptop.issued_at_ns + 1,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        let encoded = |cert: &DeviceCert| hex::encode(postcard::to_allocvec(cert).unwrap());
+        let laptop_entry = hex::encode(laptop.device_public_key);
+        let mut state = Devices::default();
+        for cert in [&laptop, &phone, &service] {
+            state
+                .keep_device(hex::encode(cert.device_public_key), encoded(cert))
+                .unwrap();
+        }
+        state
+            .revoke_device(
+                laptop_entry.clone(),
+                hex::encode(postcard::to_allocvec(&entry).unwrap()),
+            )
+            .unwrap();
+        for written in ["00".to_owned(), encoded(&foreign), encoded(&phone)] {
+            state
+                .devices
+                .get_mut(&Id::from_raw(laptop_entry.clone()))
+                .unwrap()
+                .certificate = written;
+            assert_eq!(state.revocations(&person), vec![entry.clone()]);
+            assert!(
+                crate::workspaces::blocked::BlockedKeys::revoking(&state, &person)
+                    .refuses(&service),
+                "what the laptop issued stays refused"
+            );
+        }
+    }
+
     /// A device cannot make itself unrevokable ahead of its revocation: a certificate of its key
     /// another root signed, or one that does not read, is not kept over its entry, so it stays in
     /// every list of the person's devices and their root's revocation of it is kept.
@@ -3995,14 +4088,38 @@ mod tests {
                 vec![entry.clone()]
             );
         }
+    }
 
-        // Another root's revocation of the laptop is none: it is refused, and it replaces
-        // nothing the person's root signed.
-        let mut devices = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
-        devices.apply(Devices::keeping(&laptop).unwrap()).unwrap();
-        devices
-            .apply(Devices::REVOKE_DEVICE.with((laptop_entry.clone(), revocation)))
-            .unwrap();
+    /// Another root's revocation of a device, kept apart, neither revokes it for the person nor
+    /// keeps their root's out, nor freezes its certificate; a made-up root's or a forged one is
+    /// refused on write.
+    #[test]
+    fn another_roots_revocation_decides_nothing_of_the_persons() {
+        use ed25519_dalek::SigningKey;
+        use tilo_user_identity::{RevocationReason, sign_revocation_entry};
+        let root = SigningKey::from_bytes(&[0x75; 32]);
+        let person = root.verifying_key().to_bytes();
+        let laptop_key = SigningKey::from_bytes(&[0x76; 32]);
+        let laptop = crate::workspaces::fixtures::member_cert(&root, &laptop_key, "Laptop");
+        let laptop_entry = hex::encode(laptop.device_public_key);
+        let mut entry = RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: 1,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut entry, &root).unwrap();
+        let revocation = hex::encode(postcard::to_allocvec(&entry).unwrap());
+        // Another root's revocation of the laptop, written by the laptop ahead of the person's
+        // or after it, is kept apart and counts for no one of theirs: it neither stands in for
+        // the person's root's nor keeps it out. The other root certified a device the record
+        // holds, as a revocation's root must have.
+        let elsewhere = crate::workspaces::fixtures::member_cert(
+            &SigningKey::from_bytes(&[0x77; 32]),
+            &SigningKey::from_bytes(&[0x7c; 32]),
+            "Elsewhere",
+        );
         let mut other = RevocationEntry {
             user_public_key: SigningKey::from_bytes(&[0x77; 32])
                 .verifying_key()
@@ -4010,15 +4127,173 @@ mod tests {
             ..entry.clone()
         };
         sign_revocation_entry(&mut other, &SigningKey::from_bytes(&[0x77; 32])).unwrap();
-        assert!(
-            devices
-                .apply(Devices::REVOKE_DEVICE.with((
-                    laptop_entry,
-                    hex::encode(postcard::to_allocvec(&other).unwrap()),
-                )))
-                .is_err()
+        let other = hex::encode(postcard::to_allocvec(&other).unwrap());
+        for order in [[&other, &revocation], [&revocation, &other]] {
+            let mut devices =
+                tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+            for cert in [&laptop, &elsewhere] {
+                devices.apply(Devices::keeping(cert).unwrap()).unwrap();
+            }
+            for written in order {
+                devices
+                    .apply(Devices::REVOKE_DEVICE.with((laptop_entry.clone(), written.clone())))
+                    .expect("each root's revocation is kept apart");
+            }
+            assert_eq!(
+                devices.state().unwrap().revocations(&person),
+                vec![entry.clone()]
+            );
+        }
+        let mut devices = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
+        for cert in [&laptop, &elsewhere] {
+            devices.apply(Devices::keeping(cert).unwrap()).unwrap();
+        }
+        devices
+            .apply(Devices::REVOKE_DEVICE.with((laptop_entry.clone(), other)))
+            .unwrap();
+        assert_eq!(
+            devices.state().unwrap().revocations(&person),
+            Vec::new(),
+            "another root's revocation revokes nothing of the person's"
         );
-        assert_eq!(devices.state().unwrap().revocations(&person), vec![entry]);
+        // Nor does it freeze the laptop: the person's root renews its certificate all the same.
+        let mut renewed = laptop;
+        renewed.issued_at_ns += 1;
+        tilo_user_identity::sign_device_cert(&mut renewed, &root).unwrap();
+        devices
+            .apply(Devices::keeping(&renewed).unwrap())
+            .expect("the person's root renews a device only another root revoked");
+
+        // A revocation is refused on write when its signature does not hold, or when its root
+        // certified no device the record keeps: no one fills an entry with made-up roots.
+        let made_up = SigningKey::from_bytes(&[0x7d; 32]);
+        let mut invented = RevocationEntry {
+            user_public_key: made_up.verifying_key().to_bytes(),
+            ..entry.clone()
+        };
+        sign_revocation_entry(&mut invented, &made_up).unwrap();
+        let mut forged = entry.clone();
+        forged.signature = [0; 64];
+        for refused in [invented, forged] {
+            assert!(
+                devices
+                    .apply(Devices::REVOKE_DEVICE.with((
+                        laptop_entry.clone(),
+                        hex::encode(postcard::to_allocvec(&refused).unwrap()),
+                    )))
+                    .is_err()
+            );
+        }
+        let state = devices.state().unwrap();
+        assert_eq!(
+            state
+                .devices
+                .get(&Id::from_raw(laptop_entry))
+                .unwrap()
+                .revocations
+                .len(),
+            1,
+            "only the root that certified a device here has a revocation kept"
+        );
+    }
+
+    /// A record written before certificates and revocations were checked can hold, for one of
+    /// the person's devices, another root's certificate, or one that does not read beside another
+    /// root's revocation. Neither keeps the person's root from revoking the device.
+    #[test]
+    fn a_record_written_before_keeps_no_root_from_revoking() {
+        use ed25519_dalek::SigningKey;
+        use tilo_user_identity::{RevocationReason, sign_revocation_entry};
+        let root = SigningKey::from_bytes(&[0x78; 32]);
+        let person = root.verifying_key().to_bytes();
+        let stranger = SigningKey::from_bytes(&[0x79; 32]);
+        let laptop_key = SigningKey::from_bytes(&[0x7a; 32]);
+        let laptop = crate::workspaces::fixtures::member_cert(&root, &laptop_key, "Laptop");
+        let foreign = crate::workspaces::fixtures::member_cert(&stranger, &laptop_key, "Laptop");
+        let laptop_entry = hex::encode(laptop.device_public_key);
+        let revocation_by = |signer: &SigningKey, at: u64| {
+            let mut entry = RevocationEntry {
+                user_public_key: signer.verifying_key().to_bytes(),
+                revoked_device_public_key: laptop.device_public_key,
+                revoked_at_ns: at,
+                reason: RevocationReason::Compromised,
+                signature: [0; 64],
+            };
+            sign_revocation_entry(&mut entry, signer).unwrap();
+            entry
+        };
+        let hex_of = |entry: &RevocationEntry| hex::encode(postcard::to_allocvec(entry).unwrap());
+        // The person's phone is kept beside the laptop, as the device revoking it is.
+        let phone = crate::workspaces::fixtures::member_cert(
+            &root,
+            &SigningKey::from_bytes(&[0x7b; 32]),
+            "Phone",
+        );
+        let held = |certificate: String, revocation: Option<String>| {
+            let mut devices = Devices::default();
+            devices
+                .keep_device(
+                    hex::encode(phone.device_public_key),
+                    hex::encode(postcard::to_allocvec(&phone).unwrap()),
+                )
+                .unwrap();
+            devices.devices.push(
+                Id::from_raw(laptop_entry.clone()),
+                Device {
+                    certificate,
+                    revocation,
+                    ..Device::default()
+                },
+            );
+            devices
+        };
+        let entry = revocation_by(&root, 5);
+        for mut devices in [
+            held(hex::encode(postcard::to_allocvec(&foreign).unwrap()), None),
+            held("00".to_owned(), Some(hex_of(&revocation_by(&stranger, 3)))),
+        ] {
+            assert_eq!(devices.revocations(&person), Vec::new());
+            devices
+                .revoke_device(laptop_entry.clone(), hex_of(&entry))
+                .expect("the person's root revokes the laptop");
+            assert_eq!(devices.revocations(&person), vec![entry.clone()]);
+        }
+
+        // The earliest a root signed stands, whichever arrives first.
+        for order in [[3, 9], [9, 3]] {
+            let mut devices = held(hex::encode(postcard::to_allocvec(&laptop).unwrap()), None);
+            for at in order {
+                devices
+                    .revoke_device(laptop_entry.clone(), hex_of(&revocation_by(&root, at)))
+                    .unwrap();
+            }
+            assert_eq!(
+                devices
+                    .revocations(&person)
+                    .iter()
+                    .map(|entry| entry.revoked_at_ns)
+                    .collect::<Vec<_>>(),
+                vec![3]
+            );
+        }
+        // Also when one of them is the single revocation a record written before kept.
+        for (legacy, written) in [(9, 3), (3, 9)] {
+            let mut devices = held(
+                hex::encode(postcard::to_allocvec(&laptop).unwrap()),
+                Some(hex_of(&revocation_by(&root, legacy))),
+            );
+            devices
+                .revoke_device(laptop_entry.clone(), hex_of(&revocation_by(&root, written)))
+                .unwrap();
+            assert_eq!(
+                devices
+                    .revocations(&person)
+                    .iter()
+                    .map(|entry| entry.revoked_at_ns)
+                    .collect::<Vec<_>>(),
+                vec![3]
+            );
+        }
     }
 
     /// A device added from a nearby one is an ask the record keeps beside the person's devices,
