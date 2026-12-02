@@ -35,6 +35,10 @@ pub struct WrittenPushes {
 
 struct Shared {
     files: Mutex<Files>,
+    /// The versions written since the files last took them in, in the order they were written.
+    /// A save adds to these and nothing else, so it never waits while the pushes look at every
+    /// file going under the files' lock.
+    written: Mutex<Vec<(u64, Hash)>>,
     wrote: Notify,
     workspaces: Workspaces,
     workspace: String,
@@ -44,16 +48,34 @@ struct Shared {
 }
 
 impl Shared {
-    /// Change the files, counting again what is not pushed yet under their lock, so two changes
+    /// Change the files, the versions written since taken in first, counting again what is not
+    /// pushed yet under their lock and the written versions' lock, so two changes and a save
     /// count in the order they were made. Whether the count started or stopped being none, to
     /// tell with no lock held ([`Self::tell`]).
     fn change<T>(&self, change: impl FnOnce(&mut Files) -> T) -> (T, bool) {
         let mut files = self.files.lock_recover();
+        let written = std::mem::take(&mut *self.written.lock_recover());
+        for (file, version) in written {
+            files.wrote(file, version);
+        }
         let changed = change(&mut files);
-        let unpushed = files.unpushed();
+        let written = self.written.lock_recover();
+        let unpushed = files.unpushed().saturating_add(written.len());
         let before = self.unpushed.swap(unpushed, Ordering::AcqRel);
+        drop(written);
         drop(files);
         (changed, (before == 0) != (unpushed == 0))
+    }
+
+    /// `file` now holds `version`: noted for the pushes to take in, and counted as not pushed
+    /// at once. Whether the count stopped being none, to tell with no lock held.
+    fn wrote(&self, file: u64, version: Hash) -> bool {
+        let mut written = self.written.lock_recover();
+        written.push((file, version));
+        // Counted under the written versions' lock, which a change counts them under too.
+        let before = self.unpushed.fetch_add(1, Ordering::AcqRel);
+        drop(written);
+        before == 0
     }
 
     /// Tell whoever waits for what goes to look again, when `moved`.
@@ -142,6 +164,7 @@ impl WrittenPushes {
     pub fn start(workspaces: Workspaces, workspace: WorkspaceId, kept: Kept) -> Self {
         let shared = Arc::new(Shared {
             files: Mutex::default(),
+            written: Mutex::default(),
             wrote: Notify::new(),
             workspaces: workspaces.clone(),
             workspace: workspace.to_string(),
@@ -159,7 +182,7 @@ impl WrittenPushes {
 
     /// `file` (its inode) now holds `version`.
     pub fn wrote(&self, file: u64, version: Hash) {
-        let ((), moved) = self.shared.change(|files| files.wrote(file, version));
+        let moved = self.shared.wrote(file, version);
         self.shared.tell(moved);
         self.shared.wrote.notify_one();
     }
