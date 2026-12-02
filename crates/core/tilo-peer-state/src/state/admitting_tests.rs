@@ -243,15 +243,17 @@ tilo_test_env::scenario! {
     }
 }
 
+/// How a test changes an admission's log: the document, the receipt's key, the receipt as
+/// written, and another redemption.
+type Tamper = fn(&mut AutoCommit, &str, crate::state::StoredReceipt, &VerifiedRedemption);
+
 /// What a receiver says to an administrator's admission of a guest, its
-/// log changed by `tamper` before it is sent: the log's map, the
-/// receipt's key, the receipt as written, and the document. The guest is
+/// log changed by `tamper` before it is sent, in a change of the administrator's own: one that
+/// keeps no operation, or, `signed`, one its operation naming the member list signs. The guest is
 /// admitted only by the admission as written.
-fn refusal_of_tampered_admission(
-    tamper: impl FnOnce(&mut AutoCommit, &str, crate::state::StoredReceipt, &VerifiedRedemption),
-) -> String {
+fn refusal_of_tampered_admission(signed: bool, tamper: Tamper) -> String {
     let (mut peer, owner_key, _, _, now) = crate::admission_tests::seeded();
-    let (_, user) = crate::admission_tests::add_editor(&mut peer, &owner_key, now);
+    let (editor, user) = crate::admission_tests::add_editor(&mut peer, &owner_key, now);
     let editor_key = SigningKey::from_bytes(&[6; 32]);
     peer.governance_mut()
         .declare_member(user, crate::join::Role::Editor, true, None, &owner_key, now)
@@ -281,6 +283,19 @@ fn refusal_of_tampered_admission(
         editor_key.verifying_key().to_bytes().to_vec(),
     ));
     tamper(&mut doc, &key, receipt, &other);
+    if signed {
+        let op = crate::members::SignedMembershipOp::signed(
+            &editor,
+            &editor_key,
+            crate::members::heads_of(&doc, peer.workspace_id()),
+            crate::fixture::ns(now),
+            crate::members::MembershipOpCommand::Governance {
+                rows: vec![crate::workspace::GovernanceRow::Identities],
+            },
+        )
+        .unwrap();
+        crate::members::op::tests_support::put_signed(&mut doc, &op, &editor_key);
+    }
     doc.commit();
     let changes = doc
         .get_changes(&before)
@@ -317,67 +332,75 @@ fn put_part(doc: &mut AutoCommit, key: &str, bytes: Vec<u8>) {
 }
 
 /// A receiver refuses a member's admission whose log another device changed in the batch that
-/// carries it: the change that writes the log keeps no operation of its writer's, whatever it
-/// changed.
+/// carries it: written apart from any operation, as no operation of its writer's signed it, and
+/// signed by that device's own operation, for what it changed. One case per change.
 #[test]
 fn a_receiver_refuses_a_members_admission_whose_log_was_changed() {
-    let refuses = |case: &str, reason: &str, refused: String| {
-        assert!(refused.contains(reason), "{case}: {refused}");
-    };
-    refuses(
-        "a receipt filed under one invitation that spells another",
-        "no operation of its writer signed",
-        refusal_of_tampered_admission(|doc, key, mut receipt, other| {
-            receipt.invitation = vec![invitation_receipts::Piece::Own(
-                other.join().signed_invitation().to_vec(),
-            )];
-            put_receipt(doc, key, &receipt);
-        }),
-    );
-    refuses(
-        "a receipt whose own bytes were changed",
-        "no operation of its writer signed",
-        refusal_of_tampered_admission(|doc, key, mut receipt, _| {
-            let own = receipt
-                .invitation
-                .iter_mut()
-                .rev()
-                .find_map(|piece| match piece {
-                    invitation_receipts::Piece::Own(bytes) => Some(bytes),
-                    invitation_receipts::Piece::Shared(_) => None,
-                })
-                .unwrap();
-            // The invitation's signature, at its end.
-            let last = own.len() - 1;
-            own[last] ^= 1;
-            put_receipt(doc, key, &receipt);
-        }),
-    );
-    refuses(
-        "a part changed under its digest",
-        "no operation of its writer signed",
-        refusal_of_tampered_admission(|doc, _, receipt, _| {
-            let digest = *receipt.shared().next().expect("the issuer is named once");
-            let parts = invitation_receipts::parts(doc).unwrap();
-            let mut forged = invitation_receipts::part_in(&parts, &digest)
-                .unwrap()
-                .to_vec();
-            forged[0] ^= 1;
-            put_part(doc, &invitation_receipts::part_key(&digest), forged);
-        }),
-    );
-    refuses(
-        "a part no receipt names",
-        "no operation of its writer signed",
-        refusal_of_tampered_admission(|doc, _, _, other| {
-            let stray = other.join().signed_invitation().to_vec();
-            put_part(
-                doc,
-                &invitation_receipts::part_key(blake3::hash(&stray).as_bytes()),
-                stray,
-            );
-        }),
-    );
+    let cases: [(&str, &str, Tamper); 4] = [
+        (
+            "a receipt filed under one invitation that spells another",
+            "names no invitation",
+            |doc, key, mut receipt, other| {
+                receipt.invitation = vec![invitation_receipts::Piece::Own(
+                    other.join().signed_invitation().to_vec(),
+                )];
+                put_receipt(doc, key, &receipt);
+            },
+        ),
+        (
+            "a receipt whose own bytes were changed",
+            "names no invitation",
+            |doc, key, mut receipt, _| {
+                let own = receipt
+                    .invitation
+                    .iter_mut()
+                    .rev()
+                    .find_map(|piece| match piece {
+                        invitation_receipts::Piece::Own(bytes) => Some(bytes),
+                        invitation_receipts::Piece::Shared(_) => None,
+                    })
+                    .unwrap();
+                // The invitation's signature, at its end.
+                let last = own.len() - 1;
+                own[last] ^= 1;
+                put_receipt(doc, key, &receipt);
+            },
+        ),
+        (
+            "a part changed under its digest",
+            "part under another key",
+            |doc, _, receipt, _| {
+                let digest = *receipt.shared().next().expect("the issuer is named once");
+                let parts = invitation_receipts::parts(doc).unwrap();
+                let mut forged = invitation_receipts::part_in(&parts, &digest)
+                    .unwrap()
+                    .to_vec();
+                forged[0] ^= 1;
+                put_part(doc, &invitation_receipts::part_key(&digest), forged);
+            },
+        ),
+        (
+            "a part no receipt names",
+            "no receipt of the batch names",
+            |doc, _, _, other| {
+                let stray = other.join().signed_invitation().to_vec();
+                put_part(
+                    doc,
+                    &invitation_receipts::part_key(blake3::hash(&stray).as_bytes()),
+                    stray,
+                );
+            },
+        ),
+    ];
+    for (case, reason, tamper) in cases {
+        let refused = refusal_of_tampered_admission(false, tamper);
+        assert!(
+            refused.contains("no operation of its writer signed"),
+            "{case}, unsigned: {refused}"
+        );
+        let refused = refusal_of_tampered_admission(true, tamper);
+        assert!(refused.contains(reason), "{case}, signed: {refused}");
+    }
 }
 
 /// A device of the owner's that redeems an invitation comes in on its certificate: every copy
@@ -765,18 +788,39 @@ fn a_genuine_operation_carried_beside_a_row_it_did_not_sign_is_refused() {
 }
 
 /// A member's device answers a copy that fell behind with every change since that copy's heads,
-/// as a link does: a device's admission and the owner's role change come with the operations that
-/// signed them, and the copy holds the members and roles the workspace does.
+/// as a link does: two devices' admissions, each finding its own redemption, and the owner's role
+/// change come with the operations that signed them, and the copy holds the members and roles the
+/// workspace does.
 #[test]
 fn an_honest_whole_copy_brings_a_copy_that_is_behind_up_to_date() {
     let (mut peer, owner_key, _, _, now) = crate::admission_tests::seeded();
     let (editor, _) = crate::admission_tests::add_editor(&mut peer, &owner_key, now);
     let mut behind = peer.clone();
     let heads = behind.workspace_heads().unwrap();
-    let (_, second, _) = crate::fixture::add_member_with(&mut peer, &owner_key, now, 7, 8);
-    peer.governance_mut()
-        .set_member_role(editor.user_public_key, Role::Moderator, &owner_key, now)
-        .unwrap();
+    // Each membership write is one change on the workspace, its rows and its operations together.
+    let one_change = |peer: &mut StatePeer, write: &dyn Fn(&mut StatePeer)| {
+        let at = peer.workspace_heads().unwrap();
+        write(peer);
+        assert_eq!(peer.workspace_changes_since(&at).len(), 1);
+    };
+    let (second, third) = (crate::fixture::device(7, 8), crate::fixture::device(9, 10));
+    for (seed, (key, cert)) in [(8, &second), (10, &third)] {
+        one_change(&mut peer, &|peer| {
+            assert!(crate::fixture::join(
+                peer,
+                &owner_key,
+                (key, cert),
+                seed,
+                now
+            ));
+        });
+    }
+    let (second, third) = (second.1, third.1);
+    one_change(&mut peer, &|peer| {
+        peer.governance_mut()
+            .set_member_role(editor.user_public_key, Role::Moderator, &owner_key, now)
+            .unwrap();
+    });
     behind
         .receive_from(
             TransportOrigin::ServerDelta(editor.device_public_key),
@@ -797,7 +841,7 @@ fn an_honest_whole_copy_brings_a_copy_that_is_behind_up_to_date() {
         behind.role(&editor.device_public_key, now).unwrap(),
         Role::Moderator
     );
-    for device in [owner, second.device_public_key] {
+    for device in [owner, second.device_public_key, third.device_public_key] {
         assert_eq!(
             behind.role(&device, now).unwrap(),
             peer.role(&device, now).unwrap()

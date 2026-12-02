@@ -244,6 +244,8 @@ fn operations_name_rows(
     let writers = own_row_writers(&ops, after, written);
     // The member list rows each operation was judged on, as its own author wrote them.
     let mut judged_rows: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    // The invitation receipts and parts each operation was judged on, as its own change wrote them.
+    let mut judged_invitations = std::collections::BTreeSet::new();
     for op in ops {
         let rows: &[GovernanceRow] = match &op.command {
             MembershipOpCommand::Governance { rows } => rows,
@@ -263,6 +265,7 @@ fn operations_name_rows(
                     let identities = [GovernanceRow::Identities];
                     let judged = own_rows(&governance, (at, after), written, &op);
                     judged_rows.extend(changed_identities(&judged));
+                    judged_invitations.extend(changed_invitations(&judged));
                     rows_permitted(
                         workspace,
                         (at, after),
@@ -290,6 +293,7 @@ fn operations_name_rows(
         let judged = own_rows(&governance, (at, after), written, &op);
         if rows.contains(&GovernanceRow::Identities) {
             judged_rows.extend(changed_identities(&judged));
+            judged_invitations.extend(changed_invitations(&judged));
         }
         rows_permitted(
             workspace,
@@ -313,6 +317,9 @@ fn operations_name_rows(
         return Err(MembershipRefusal::Refused(format!(
             "device {device} writes its own row: no other device writes it in"
         )));
+    }
+    if written.is_some() {
+        invitations_judged(&governance, &judged_invitations)?;
     }
     if !readmitted.is_empty() && !declared.contains(&GovernanceRow::Identities) {
         declared.push(GovernanceRow::Identities);
@@ -382,6 +389,46 @@ fn own_row_writers(
         .collect()
 }
 
+/// Whether each invitation receipt and part a batch changed is one an operation was judged on,
+/// written in its own change. A base's are judged whole, by the operations it adds.
+///
+/// # Errors
+/// One of them no operation was judged on.
+fn invitations_judged(
+    governance: &(WorkspaceGovernance, WorkspaceGovernance),
+    judged: &std::collections::BTreeSet<String>,
+) -> Result<(), MembershipRefusal> {
+    match changed_invitations(governance)
+        .into_iter()
+        .find(|entry| !judged.contains(entry))
+    {
+        Some(entry) => Err(MembershipRefusal::Refused(format!(
+            "invitation entry {entry} is written by no admission of its own"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// The invitation receipts and parts `governance`'s two sides hold differently, each keyed by
+/// which it is.
+fn changed_invitations(governance: &(WorkspaceGovernance, WorkspaceGovernance)) -> Vec<String> {
+    let (was, is) = governance;
+    let changed = |kind: &str,
+                   was: &std::collections::BTreeMap<String, Vec<Vec<u8>>>,
+                   is: &std::collections::BTreeMap<String, Vec<Vec<u8>>>| {
+        was.keys()
+            .chain(is.keys())
+            .filter(|key| was.get(*key) != is.get(*key))
+            .map(|key| format!("{kind}/{key}"))
+            .collect::<Vec<_>>()
+    };
+    let mut entries = changed("receipt", &was.invitation_receipts, &is.invitation_receipts);
+    entries.extend(changed("part", &was.invitation_parts, &is.invitation_parts));
+    entries.sort_unstable();
+    entries.dedup();
+    entries
+}
+
 /// The devices whose member list row `governance`'s two sides hold differently.
 fn changed_identities(governance: &(WorkspaceGovernance, WorkspaceGovernance)) -> Vec<String> {
     let (was, is) = (&governance.0.identities, &governance.1.identities);
@@ -394,8 +441,8 @@ fn changed_identities(governance: &(WorkspaceGovernance, WorkspaceGovernance)) -
         .collect()
 }
 
-/// `governance`, the rows a batch wrote, with its member list narrowed to the rows written in the
-/// change that keeps `op`, which `op` signed ([`writes_signed`]). A batch carries the changes of
+/// `governance`, the rows a batch wrote, with its member list and invitation log narrowed to the
+/// rows written in the change that keeps `op`, which `op` signed ([`writes_signed`]). A batch carries the changes of
 /// every device since the receiver's heads, and each operation is judged on the member list rows
 /// its author's own write carries, not on another device's row written beside it. Who wrote a
 /// change is never read from its actor, which whoever writes it sets. Where the batch's changes
@@ -414,9 +461,14 @@ fn own_rows(
             .collect()
     });
     let (mut was, mut is) = governance.clone();
+    // The member list rows, and the invitation receipts and their parts, its own change wrote:
+    // each admission of a batch finds its own redemption, never another's.
     if let Some((own_was, own_is)) = own.and_then(|own| written_rows((at, after), &own)) {
-        was.identities = own_was.identities;
-        is.identities = own_is.identities;
+        (was.identities, is.identities) = (own_was.identities, own_is.identities);
+        (was.invitation_receipts, is.invitation_receipts) =
+            (own_was.invitation_receipts, own_is.invitation_receipts);
+        (was.invitation_parts, is.invitation_parts) =
+            (own_was.invitation_parts, own_is.invitation_parts);
     }
     // Its author's own row is its to answer for, wherever the batch carried it, when the write
     // that carries the operation wrote the row as it stands.
