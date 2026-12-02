@@ -109,6 +109,7 @@ client_side = [
     "tilo-files",
     "tilo-formats",            # dates and clocks as the person set them
     "tilo-identity-client",
+    "tilo-label",              # what a kind is called, and the lookup that names it
     "tilo-lock",
     "tilo-member-types",       # who acts: a person, a member, an actor and the app one acts in
     "tilo-mime",               # what a MIME type is, by its parts
