@@ -401,6 +401,9 @@ impl Session {
         tilo_startup_metrics::launch_present_phase("wait");
         self.compositor.dispatch(timeout)?;
         tilo_startup_metrics::launch_present_phase("dispatch");
+        // From here to the end of the pass the loop works rather than waits: a pass that does not
+        // end is named by the stall watch, with every thread's stack.
+        let _working = tilo_rt::stall::doing("a pass of the session's loop");
         self.take_input()?;
         // What stands over the desktop and takes the keys of its own: while setup is drawn, the
         // shell's own controls stay behind it. Every other sheet is the shell's own view, drawn
