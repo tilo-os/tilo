@@ -19,7 +19,7 @@ use collab_types::SignedOp;
 use parking_lot::Mutex;
 use web_time::SystemTime;
 
-use super::document_capture::OpenSealed;
+use super::document_capture::{DraftedWrite, OpenSealed, OpenedTo};
 use super::{KeptDocument, Route, StatePeer};
 
 /// Most bytes kept opened across every record, the least recently used let go first: one that is
@@ -104,7 +104,8 @@ impl Records {
 impl StatePeer {
     /// `decide`, given `record` of `app` as this device (`device`) opens its history with `open`:
     /// the record a write of it is decided over. `None` where the record is kept in the clear, or
-    /// its history does not open here now, and the write is decided where it is read.
+    /// its history does not open here now, and the write is decided where it is read. Answers
+    /// where in the history the record it was given stands, for [`Self::keep_own_draft`].
     #[allow(
         clippy::significant_drop_tightening,
         reason = "what is kept is read under its lock, which no other use of it may take meanwhile"
@@ -116,14 +117,38 @@ impl StatePeer {
         now: SystemTime,
         open: OpenSealed<'_>,
         decide: impl FnOnce(Option<&AutoCommit>) -> R,
-    ) -> R {
+    ) -> (R, Option<OpenedTo>) {
         let route = Route {
             app: app.into(),
             record: record.into(),
         };
         let mut records = self.decided.0.lock();
         let opened = records.opened(self, device, &route, now, open);
-        decide(opened.and_then(|decided| decided.kept.record()))
+        let at = opened.as_ref().and_then(|decided| decided.kept.opened_to());
+        (decide(opened.and_then(|decided| decided.kept.record())), at)
+    }
+
+    /// Keep `write`, this device's own write of `record` of `app` drafted as `plaintext` and
+    /// decided over the record as it stood at `at` ([`Self::over_decided_record`]), for the next
+    /// read of the record: once the history holds it just there, it is taken as drafted, never
+    /// opened and decided again. A write that does not land there, or lands refused, is opened
+    /// and decided as every other write is.
+    pub(crate) fn keep_own_draft(
+        &self,
+        (app, record): (&str, &str),
+        at: OpenedTo,
+        write: &SignedOp,
+        plaintext: Vec<u8>,
+    ) {
+        let route = Route {
+            app: app.into(),
+            record: record.into(),
+        };
+        if let Some(decided) = self.decided.0.lock().records.get_mut(&route) {
+            decided
+                .kept
+                .keep_drafted(at, DraftedWrite::of(write, plaintext));
+        }
     }
 
     /// The writes of `record` of `app` the workspace's rules refuse, as this device (`device`)

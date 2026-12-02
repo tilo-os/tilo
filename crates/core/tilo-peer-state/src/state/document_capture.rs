@@ -266,6 +266,29 @@ impl KeptDocument {
         self.0 = None;
     }
 
+    /// Where the kept record stands in its history: how many writes were opened, and the
+    /// signature of the last. `None` when nothing is kept.
+    pub(crate) fn opened_to(&self) -> Option<OpenedTo> {
+        self.0.as_ref().map(|opened| OpenedTo {
+            count: opened.count,
+            last: opened.last,
+        })
+    }
+
+    /// Keep `drafted`, this device's own write drafted and decided over the record as it stands
+    /// at `at`, for the read that finds it next in the history: that read takes its plaintext
+    /// as it was drafted, rather than opening and deciding the write again. Kept only while the
+    /// record still stands at `at`; a write that lands anywhere else, or never lands, is opened
+    /// and decided as any other.
+    pub(crate) fn keep_drafted(&mut self, at: OpenedTo, drafted: DraftedWrite) {
+        if let Some(opened) = self.0.as_mut()
+            && opened.count == at.count
+            && opened.last == at.last
+        {
+            opened.drafted = Some((at.count, drafted));
+        }
+    }
+
     /// The record as the writes opened so far build it, without those the workspace's rules
     /// refuse: what the next write of its history is decided over.
     pub(crate) fn record(&self) -> Option<&AutoCommit> {
@@ -333,6 +356,41 @@ impl KeptDocument {
     }
 }
 
+/// Where a kept record stands in its history ([`KeptDocument::opened_to`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct OpenedTo {
+    count: usize,
+    last: Option<collab_types::Signature>,
+}
+
+/// A sealed write this device drafted and decided over the record it keeps opened: the write
+/// whose author and sealed bytes it names is the one whose plaintext it holds.
+pub(crate) struct DraftedWrite {
+    author: [u8; 32],
+    sealed: blake3::Hash,
+    plaintext: Vec<u8>,
+}
+
+impl DraftedWrite {
+    /// `write`, drafted by this device as `plaintext` and decided over the kept record.
+    pub(crate) fn of(write: &SignedOp, plaintext: Vec<u8>) -> Self {
+        Self {
+            author: *write.author.as_bytes(),
+            sealed: blake3::hash(&write.payload),
+            plaintext,
+        }
+    }
+
+    /// Whether `op`, as the history holds it, is this write: the same author's same sealed
+    /// bytes. Only the author's device signs as it, and the sealed bytes carry a nonce each seal
+    /// draws, so no other write matches.
+    fn is(&self, op: &SignedOp) -> bool {
+        op.kind == OpKind::Change
+            && *op.author.as_bytes() == self.author
+            && blake3::hash(&op.payload) == self.sealed
+    }
+}
+
 struct Opened {
     /// The heads of the cleartext document the writes were merged onto.
     base: Vec<ChangeHash>,
@@ -365,6 +423,9 @@ struct Opened {
     /// The writes the workspace's rules refuse, by their place in the history, with the refusal:
     /// what this device files as its verdict on each.
     verdicts: Vec<(usize, Box<crate::ChangeRefused>)>,
+    /// This device's own write drafted over the record as it stands, with the place in the
+    /// history it was drafted for ([`KeptDocument::keep_drafted`]).
+    drafted: Option<(usize, DraftedWrite)>,
 }
 
 impl Opened {
@@ -899,6 +960,7 @@ fn opened_history(
                 refusing: super::sealed_compaction::RefusedChanges::of(document),
                 refused: Vec::new(),
                 verdicts: Vec::new(),
+                drafted: None,
                 // The document's cleartext part as it stands, which is what a sealed history opens
                 // onto ([`super::sealed_compaction::open_sealed_after`]): a compaction folds the
                 // writes it opened into it and leaves the checkpoint it was covered by behind, so
@@ -984,7 +1046,29 @@ fn open_history<'a>(
     // it is read once all of them are held.
     while let Some((index, op)) = ops.next() {
         let op: &SignedOp = &op;
-        let plaintext = match open(op) {
+        // This device's own write, drafted and decided over the record as it stood just here, is
+        // taken as it was drafted: opening and deciding it again would repeat the same decision.
+        let drafted = match opened.drafted.take() {
+            Some((at, drafted)) if at == index && drafted.is(op) => Some(drafted.plaintext),
+            Some(later) if later.0 > index => {
+                opened.drafted = Some(later);
+                None
+            }
+            _ => None,
+        };
+        let own = drafted.is_some();
+        // Timed apart, so a write's report says how many writes each read opened again.
+        let _write = if own {
+            tracing::trace_span!("open.own_write")
+        } else {
+            tracing::trace_span!("open.write")
+        }
+        .entered();
+        let opening = match drafted {
+            Some(plaintext) => Ok(plaintext),
+            None => open(op),
+        };
+        let plaintext = match opening {
             Ok(plaintext) => plaintext,
             // A write whose key has not reached this reader yet is read without, with every write
             // after it, until the key is here: what opened before it still reads, as the reader
@@ -1038,7 +1122,12 @@ fn open_history<'a>(
             } else {
                 // Decided over the record the writes before it that were taken in build, which
                 // each write taken in is merged into before the next is decided.
-                match peer.check_write_in_log((app, record), op, &mutation, &opened.document) {
+                let decided = if own {
+                    Ok(())
+                } else {
+                    peer.check_write_in_log((app, record), op, &mutation, &opened.document)
+                };
+                match decided {
                     Ok(()) => opened.take((index, mutation), &mut writes, &signers)?,
                     Err(OpenedRefusal::Refused(refused)) => {
                         opened.refusing.refuse(&mutation);

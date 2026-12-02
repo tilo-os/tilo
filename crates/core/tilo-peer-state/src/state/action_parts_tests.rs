@@ -127,7 +127,7 @@ fn sealed_write(
             earlier,
             now,
         )
-        .unwrap_or_else(|_| panic!("{record} drafts"));
+        .map_or_else(|_| panic!("{record} drafts"), |(op, _)| op);
     let signature = ed25519_dalek::Signer::sign(key, &envelope.signing_bytes().unwrap());
     envelope.signature = collab_types::Signature::from_bytes(signature.to_bytes());
     NeighbourMsg::AppDocument {

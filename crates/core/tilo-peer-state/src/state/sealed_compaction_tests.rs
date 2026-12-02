@@ -2414,6 +2414,8 @@ fn noise(len: usize, seed: u64) -> Vec<u8> {
 mod founding;
 #[path = "kept_open_tests.rs"]
 mod kept_open;
+#[path = "own_draft_tests.rs"]
+mod own_draft;
 
 #[path = "sealed_compaction_tests/segments.rs"]
 mod segments;

@@ -136,23 +136,8 @@ pub fn draft_local_write(
             crate::admission::MissingPrerequisite::CausalDependencies,
         ));
     }
-    // Every change names who made it: a change that names no one is refused by every holder, so
-    // it is never signed. The device cannot name it here: the name is part of the change's hash,
-    // and the writer builds its next change on the hash it made.
     if !snapshot {
-        let changes = collab_admission::parse_changes(changes)
-            .map_err(|error| WriteRefusal::Refused(error.to_string()))?;
-        if let Some(nameless) = changes
-            .iter()
-            .find(|change| collab_admission::maker_of(change) == collab_admission::Maker::Nobody)
-        {
-            return Err(WriteRefusal::Refused(format!(
-                "a change to {document} of {app} names no one who made it: commit it with its \
-                 history entry, or as an edit of the record naming who made it \
-                 (ActionContext::whole_edit_by) ({})",
-                nameless.hash()
-            )));
-        }
+        check_named((app, document), changes)?;
     }
     let author = peer.write_access(device, (app, document), now)?;
     let artifact = document_artifact_id(app, workspace, document);
@@ -174,6 +159,9 @@ pub fn draft_local_write(
                 .map_err(|error| error.to_string())
         }
     });
+    // A write that goes as one frame and is decided over the record its history opens to is kept
+    // with its plaintext, so the next read of the record takes it as drafted.
+    let whole = frames.len() == 1 && !snapshot;
     let draft = |base: Option<&automerge::AutoCommit>| {
         frames
             .into_iter()
@@ -197,6 +185,7 @@ pub fn draft_local_write(
                     drafted,
                     now,
                 )
+                .map(|(op, decided)| (op, (decided && whole).then_some(frame)))
                 .map_err(|refusal| match refusal {
                     crate::state::DraftRefusal::Change(change) => {
                         WriteRefusal::ChangeRefused(change)
@@ -206,11 +195,11 @@ pub fn draft_local_write(
             })
             .collect::<Result<Vec<_>, _>>()
     };
-    let envelopes = over_decided_record(peer, *device, (app, document), (sealed, now), draft)?;
+    let (drafted, at) = over_decided_record(peer, *device, (app, document), (sealed, now), draft);
+    let (mut envelopes, mut decided): (Vec<_>, Vec<_>) = drafted?.into_iter().unzip();
     // A sealed write split into frames is decided once whole, as the segment that completes it:
     // that one claims the whole write's changes, so a reader that holds the record sealed, and
     // decides it by what its claims name, can decide it.
-    let mut envelopes = envelopes;
     if sealed.is_some()
         && envelopes.len() > 1
         && let Some(last) = envelopes.last_mut()
@@ -222,24 +211,47 @@ pub fn draft_local_write(
     // into frames is decided where it is admitted, once it is whole.
     if let [envelope] = envelopes.as_slice() {
         peer.check_drafted_write((app, document), envelope, &mutation)?;
+        if let (Some(at), Some(Some(plaintext))) = (at, decided.pop()) {
+            peer.keep_own_draft((app, document), at, envelope, plaintext);
+        }
     }
     Ok((envelopes, author))
+}
+
+/// Every change names who made it: a change that names no one is refused by every holder, so
+/// it is never signed. The device cannot name it here: the name is part of the change's hash,
+/// and the writer builds its next change on the hash it made.
+fn check_named((app, document): (&str, &str), changes: &[u8]) -> Result<(), WriteRefusal> {
+    let changes = collab_admission::parse_changes(changes)
+        .map_err(|error| WriteRefusal::Refused(error.to_string()))?;
+    if let Some(nameless) = changes
+        .iter()
+        .find(|change| collab_admission::maker_of(change) == collab_admission::Maker::Nobody)
+    {
+        return Err(WriteRefusal::Refused(format!(
+            "a change to {document} of {app} names no one who made it: commit it with its \
+             history entry, or as an edit of the record naming who made it \
+             (ActionContext::whole_edit_by) ({})",
+            nameless.hash()
+        )));
+    }
+    Ok(())
 }
 
 /// `draft`, given the record a write of `record` of `app` by `device` is decided over: for a record
 /// sealed under `sealed`, the record its history opens to, as every reader that opens it decides
 /// it, kept opened by this device, which opens only what its history took in since its last
-/// write.
+/// write. Answers where in the history that record stands, when there is one.
 fn over_decided_record<R>(
     peer: &StatePeer,
     device: [u8; 32],
     (app, record): (&str, &str),
     (sealed, now): (Option<&key_group::ContentKeys>, SystemTime),
     draft: impl FnOnce(Option<&automerge::AutoCommit>) -> R,
-) -> R {
+) -> (R, Option<crate::state::OpenedTo>) {
     let _deciding = tracing::trace_span!("draft.decided").entered();
     let Some(keys) = sealed else {
-        return draft(None);
+        return (draft(None), None);
     };
     let mut open = |op: &collab_types::SignedOp| {
         let metadata = op.encryption.ok_or("the write is not sealed")?;

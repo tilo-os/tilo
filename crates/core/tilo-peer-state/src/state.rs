@@ -77,6 +77,7 @@ mod schedules_tests;
 pub(crate) mod test_desktops;
 pub use delegates::{ActingAs, DelegateInactive, DelegateRow, DelegatedAgent};
 mod local_admission;
+pub(crate) use document_capture::OpenedTo;
 pub(crate) use local_admission::DraftRefusal;
 pub use local_admission::NotAdmitted;
 mod membership_error;

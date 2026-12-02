@@ -209,6 +209,7 @@ impl StatePeer {
         now: SystemTime,
     ) -> Result<SignedOp, String> {
         self.draft_checked_write(route, readers, frame, (seal, None), author, drafted, now)
+            .map(|(op, _)| op)
             .map_err(|refusal| refusal.to_string())
     }
 
@@ -218,7 +219,9 @@ impl StatePeer {
     /// A sealed write is decided here as every device that opens it decides it
     /// ([`Self::check_opened_write`]): a device without the key cannot, and a
     /// write every reader would leave out is better never sent. It is decided over `base`, the
-    /// record its history opens to; without it, where the record is read.
+    /// record its history opens to; without it, where the record is read. Answers the write, and
+    /// whether it was decided here: a sealed write written whole that the workspace's rules let
+    /// through over `base`.
     ///
     /// # Errors
     ///
@@ -236,7 +239,7 @@ impl StatePeer {
         author: [u8; 32],
         drafted: u64,
         now: SystemTime,
-    ) -> Result<SignedOp, DraftRefusal> {
+    ) -> Result<(SignedOp, bool), DraftRefusal> {
         // A record is written only under an application id, sealed or not.
         tilo_member_types::AppId::parse(app)
             .map_err(|_| DraftRefusal::Refused(format!("{app:?} is not an application id")))?;
@@ -286,17 +289,20 @@ impl StatePeer {
                     "the workspace does not let this device create the record".into(),
                 ));
             }
-            return Ok(SignedOp::new_unsigned(
-                frame.to_vec(),
-                artifact,
-                author,
-                attestation,
-                collab_types::OpKind::Change,
-                now,
-                seq,
-            )
-            .with_surface(surface)
-            .with_governance(&self.governance_heads().map_err(DraftRefusal::Refused)?));
+            return Ok((
+                SignedOp::new_unsigned(
+                    frame.to_vec(),
+                    artifact,
+                    author,
+                    attestation,
+                    collab_types::OpKind::Change,
+                    now,
+                    seq,
+                )
+                .with_surface(surface)
+                .with_governance(&self.governance_heads().map_err(DraftRefusal::Refused)?),
+                false,
+            ));
         };
         // A change needs the record it changes, held or drafted before it; a checkpoint is the
         // whole record, so it is all a route it founds needs.
@@ -338,15 +344,32 @@ impl StatePeer {
         .with_surface(surface)
         .with_governance(&self.governance_heads().map_err(DraftRefusal::Refused)?);
         // A write whose segments are still to come is decided by its readers once it is whole;
-        // one written whole is decided now. A write the workspace has not decided the rules for
-        // yet (they are still arriving here) goes, and its readers decide it.
-        if let Some(mutation) = &mutation
-            && let Err(super::document_capture::OpenedRefusal::Refused(refused)) =
-                self.check_opened_write((app, record), &op, mutation, base)
-        {
-            return Err(DraftRefusal::Change(refused));
+        // one written whole is decided now.
+        let decided = match &mutation {
+            Some(mutation) => self.decide_drafted((app, record), &op, mutation, base)?,
+            None => false,
+        };
+        Ok((op, decided))
+    }
+
+    /// Decide `op`, a sealed write of `record` of `app` drafted whole as `mutation`, over `base`:
+    /// whether it was decided here, refused when the workspace's rules refuse it. One the
+    /// workspace has not decided the rules for yet (they are still arriving here) goes, and its
+    /// readers decide it.
+    fn decide_drafted(
+        &self,
+        (app, record): (&str, &str),
+        op: &SignedOp,
+        mutation: &collab_types::DocumentMutation,
+        base: Option<&automerge::AutoCommit>,
+    ) -> Result<bool, DraftRefusal> {
+        match self.check_opened_write((app, record), op, mutation, base) {
+            Ok(()) => Ok(base.is_some()),
+            Err(super::document_capture::OpenedRefusal::Refused(refused)) => {
+                Err(DraftRefusal::Change(refused))
+            }
+            Err(super::document_capture::OpenedRefusal::CannotDecide(_)) => Ok(false),
         }
-        Ok(op)
     }
 
     /// What a sealed write of `mutation` to `record` of `app` claims: readers without the key
