@@ -48,6 +48,8 @@ const RENDER_WAIT: Duration = Duration::from_secs(2);
 /// writes the wake, so an answer that lands as a wait runs out is found by the next look with its
 /// wake still on the way, by as long as the delivering thread is put aside between the two: a
 /// connection that writes its wake costs nothing here, and one that never does costs this once.
+/// The wake is asked for as the count of what the connection wrote, not as what a wait left in
+/// it: a wait that ran out may have taken the very wake the answer was delivered with.
 const LATE_WAKE: Duration = Duration::from_secs(2);
 
 /// What a command the store has not answered by its patience draws or says.
@@ -359,15 +361,30 @@ impl CallPort {
         woken
     }
 
-    /// An answer was found after a wait that ran out: whether the wake its delivery writes comes
-    /// ([`LATE_WAKE`]). Only a connection that never writes it fails its port's commands.
-    fn woken_late(&self) -> bool {
-        let Some(arrived) = &self.arrived else {
+    /// An answer was found after a wait that ran out: whether the connection wrote a wake since
+    /// the command went out, waiting [`LATE_WAKE`] for one. A wake is a level the waits take out,
+    /// so a wait that ran out as the answer's wake landed left nothing behind to find; the
+    /// count of what the connection wrote is what says the port was woken. Only a connection that
+    /// never writes its wake fails its port's commands.
+    fn woken_late(&self, writes_before: Option<u64>) -> bool {
+        let (Some(arrived), Some(writes_before)) = (&self.arrived, writes_before) else {
             return true;
         };
-        let woken = arrived.wait_for(LATE_WAKE);
-        let _ = arrived.consume();
-        woken
+        let until = Instant::now()
+            .checked_add(LATE_WAKE)
+            .unwrap_or_else(Instant::now);
+        loop {
+            if arrived.writes() > writes_before {
+                let _ = arrived.consume();
+                return true;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            let _ = arrived.wait_for(left);
+            let _ = arrived.consume();
+        }
     }
 
     /// Keep what a poll of the connection delivered besides the answer this command waits for: an
@@ -489,6 +506,9 @@ impl Port for CallPort {
             request_id,
             command: command.clone(),
         };
+        // What the connection had written before this command went out: its answer is woken by
+        // a wake written after, and the wait that finds it may have taken that wake out already.
+        let writes_before = self.arrived.as_ref().map(|arrived| arrived.writes());
         // A connection still joining its route to the store, or with earlier changes still
         // going out, takes the command once it can: the command waits for that as it waits for
         // its answer, the connection read meanwhile so the join goes on. Handing it over is the
@@ -537,7 +557,7 @@ impl Port for CallPort {
             if let Some(answer) = answer {
                 // A wait that ran out as the answer landed finds it before its wake: the wake
                 // still comes, and only one that never does says the connection writes none.
-                if !woken && !self.woken_late() {
+                if !woken && !self.woken_late(writes_before) {
                     self.unwoken.set(true);
                     tracing::warn!(
                         request_id,
@@ -724,6 +744,107 @@ mod cost_tests {
             began.elapsed() < Duration::from_secs(2),
             "the command after a late wake took {:?}",
             began.elapsed()
+        );
+    }
+
+    /// A store whose answer is delivered with the wake the connection writes for it, and found
+    /// only after a wait of the port's ran out: the wake is a level, so the wait that ran out took
+    /// it out of the wake, and the look that finds the answer finds nothing left in it.
+    struct WokenEarlierStore {
+        route: RouteSpec,
+        /// The port's wake, as the connection's delivery of the answer writes it.
+        wake: tilolang_tilo::background::Waker,
+        /// Whether the hello was taken and its route not yet answered.
+        hello: bool,
+        /// The request the command went out under, once it did.
+        asked: Option<u64>,
+        /// How many times the owner looked for events since the command went out.
+        looks: u32,
+    }
+
+    impl PeerTransport for WokenEarlierStore {
+        fn is_connected(&self) -> bool {
+            true
+        }
+
+        fn send(&mut self, request: CollabRequest) -> Result<(), String> {
+            match request {
+                CollabRequest::Hello { .. } => self.hello = true,
+                CollabRequest::ResourceCommand { request_id, .. } => self.asked = Some(request_id),
+                _ => {}
+            }
+            Ok(())
+        }
+
+        fn poll(&mut self) -> Vec<CollabEvent> {
+            let Some(request_id) = self.asked else {
+                return Vec::new();
+            };
+            let look = self.looks;
+            self.looks = look.saturating_add(1);
+            match look {
+                // The delivery wrote the answer's wake. The wait that follows takes it out of the
+                // wake, and this look does not find the answer yet.
+                0 => {
+                    (self.wake)();
+                    Vec::new()
+                }
+                // A wait has run out since: the answer is found with nothing left in the wake.
+                2 => {
+                    let result =
+                        serde_json::to_vec(&Reply::Count(0)).map_err(|error| error.to_string());
+                    vec![CollabEvent::ResourceCommandResult { request_id, result }]
+                }
+                _ => Vec::new(),
+            }
+        }
+
+        fn take_primary_route_result(&mut self) -> Option<Result<RouteSpec, String>> {
+            self.hello.then(|| {
+                self.hello = false;
+                Ok(self.route.clone())
+            })
+        }
+    }
+
+    #[test]
+    fn an_answer_found_after_a_wait_took_its_wake_is_read() {
+        let route = RouteSpec::app("so.tilo.woken", uuid::Uuid::new_v4());
+        let arrived = Rc::new(Wake::new().expect("the port's wake opened"));
+        let mut manager = CollaborationManager::with_peer_transport(WokenEarlierStore {
+            route: route.clone(),
+            wake: arrived.waker(),
+            hello: false,
+            asked: None,
+            looks: 0,
+        });
+        assert!(
+            manager.send(CollabRequest::Hello {
+                app_id: route.app_id.clone(),
+                cluster_id: route.cluster_id,
+                record: None,
+                resource_type: None,
+                handle: None,
+            }),
+            "the workspace took the connection's hello"
+        );
+        manager.poll();
+        let connection = Connection::new(manager)
+            .expect("the connection joined the route its workspace acknowledged");
+        let port = connection
+            .port(Some(Rc::clone(&arrived)))
+            .with_answer_wait(Duration::from_millis(200));
+        let reply = port
+            .command(Command::Count {
+                kind: "so.tilo.tasks".to_owned(),
+                filters: Vec::new(),
+            })
+            .expect(
+                "the answer is read: the wake its delivery wrote was taken by a wait before it",
+            );
+        assert!(
+            matches!(reply, Reply::Count(0)),
+            "the store answered {reply:?}"
         );
     }
 

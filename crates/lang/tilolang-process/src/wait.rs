@@ -19,6 +19,7 @@ use std::os::fd::{AsFd as _, AsRawFd as _, BorrowedFd};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use runtime_portal::packet::Descriptor;
@@ -37,6 +38,19 @@ pub struct Wake {
     write: Arc<UnixStream>,
     #[cfg(windows)]
     event: Arc<std::os::windows::io::OwnedHandle>,
+    /// How many times a waker wrote this wake. A wake is a level a wait takes out, so what is left
+    /// in it says nothing about the wakes a wait took out: a port waiting for a store's answer
+    /// asks this count, never the level, to know its connection wrote the wake for it.
+    writes: Arc<AtomicU64>,
+}
+
+impl Wake {
+    /// How many times a waker wrote this wake: whether the connection wrote one, whatever a
+    /// wait took out of it since.
+    #[must_use]
+    pub fn writes(&self) -> u64 {
+        self.writes.load(Ordering::Acquire)
+    }
 }
 
 #[cfg(unix)]
@@ -49,6 +63,7 @@ impl Wake {
         Ok(Self {
             read,
             write: Arc::new(write),
+            writes: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -56,7 +71,10 @@ impl Wake {
     #[must_use]
     pub fn waker(&self) -> Waker {
         let write = Arc::clone(&self.write);
+        let writes = Arc::clone(&self.writes);
         Arc::new(move || {
+            // Counted before the byte: a wait that ends on the byte then finds the write counted.
+            writes.fetch_add(1, Ordering::Release);
             // A full socket already wakes the loop; nothing else can fail while the wake
             // lives, as it holds the reading end.
             let _ = (&*write).write(&[1]);
@@ -124,6 +142,7 @@ impl Wake {
         Ok(Self {
             // SAFETY: an event CreateEventW just returned, owned from here.
             event: Arc::new(unsafe { std::os::windows::io::OwnedHandle::from_raw_handle(event) }),
+            writes: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -132,7 +151,10 @@ impl Wake {
     pub fn waker(&self) -> Waker {
         use std::os::windows::io::AsRawHandle as _;
         let event = Arc::clone(&self.event);
+        let writes = Arc::clone(&self.writes);
         Arc::new(move || {
+            // Counted before the event is set: a wait that ends on it then finds the write counted.
+            writes.fetch_add(1, Ordering::Release);
             // SAFETY: the event the wake holds open for as long as this waker lives.
             unsafe { windows_sys::Win32::System::Threading::SetEvent(event.as_raw_handle()) };
         })
