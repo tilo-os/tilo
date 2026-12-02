@@ -611,6 +611,22 @@ impl tilo_resource_store::Port for Down {
     }
 }
 
+/// Install the names a replica's views read, as a window's instance does: the workspace's members
+/// as its host last read them, and otherwise what the session's catalogue names (a sample person
+/// or agent a scenario declared, an app, a bot, an automation). A person's root key no record
+/// names stays unnamed. The names hold the host weakly, as a window's do, so they never keep it
+/// after the replica ends; `names` is kept by the replica for that.
+fn install_names(host: &Host) -> Rc<std::cell::RefCell<Option<Host>>> {
+    let names: Rc<std::cell::RefCell<Option<Host>>> = Rc::default();
+    host.runtime()
+        .set_name_host(tilolang_tilo::names::HostNames::new(
+            Rc::new(tilolang_tilo::names::Installed),
+            &names,
+        ));
+    *names.borrow_mut() = Some(host.clone());
+    names
+}
+
 /// One member's machine: a copy of the workspace and a host over it.
 pub struct Replica {
     pub name: String,
@@ -621,6 +637,8 @@ pub struct Replica {
     pub host: Host,
     /// What moved in the store since [`Self::commit`] last looked.
     watch: Watch,
+    /// The host [`install_names`] named the replica's views by, held so the names reach it.
+    _names: Rc<std::cell::RefCell<Option<Host>>>,
 }
 
 impl Replica {
@@ -658,6 +676,7 @@ impl Replica {
         )
         .unwrap();
         host.runtime().set_foreign_invoker(Dispatch::default());
+        let names = install_names(&host);
         let loaded = load_packages(&host, packages);
         let _ = watch.take();
         (
@@ -667,6 +686,7 @@ impl Replica {
                 doc,
                 host,
                 watch,
+                _names: names,
             },
             loaded,
         )
@@ -694,6 +714,7 @@ impl Replica {
             stage_people(&host, &policy);
         }
         host.runtime().set_foreign_invoker(Dispatch::default());
+        let names = install_names(&host);
         let loaded = load_packages(&host, packages);
         let _ = watch.take();
         (
@@ -703,6 +724,7 @@ impl Replica {
                 doc,
                 host,
                 watch,
+                _names: names,
             },
             loaded,
         )
@@ -842,12 +864,14 @@ impl Replica {
     pub fn with_host(name: &str, doc: Workspace, host: Host) -> Self {
         let watch = host.store().watch();
         let _ = watch.take();
+        let names = install_names(&host);
         Self {
             name: name.to_owned(),
             role: std::cell::Cell::new(None),
             doc,
             host,
             watch,
+            _names: names,
         }
     }
 
