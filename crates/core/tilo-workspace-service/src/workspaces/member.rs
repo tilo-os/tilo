@@ -632,13 +632,12 @@ impl MemberFile {
     }
 }
 
-/// The file beside `path`'s copy: none for a workspace this device serves itself. A file that
-/// does not decode as a [`MemberFile`] names no device this one can sync with, so the copy is
-/// held as this device's own: the file is removed, said once, rather than read and refused at
-/// every start.
+/// The file beside `path`'s copy: none for a workspace this device serves itself.
 ///
 /// # Errors
-/// The file could not be read or removed.
+/// The file could not be read, or does not decode: it names the device the copy syncs with,
+/// and a copy whose file does not say which is neither held as a member copy nor taken for this
+/// device's own.
 fn member_file(path: &Path) -> Result<Option<MemberFile>, String> {
     let file = path.with_extension(MEMBER);
     let bytes = match std::fs::read(&file) {
@@ -648,38 +647,35 @@ fn member_file(path: &Path) -> Result<Option<MemberFile>, String> {
             return Err(format!("{} was not read: {error}", file.display()));
         }
     };
-    match MemberFile::decode(&bytes) {
-        Ok(kept) => Ok(Some(kept)),
-        Err(error) => {
-            tracing::warn!(file = %file.display(), %error,
-                "a member copy's file does not decode, so it names no device to sync with: this device holds the copy as its own and the file goes");
-            forget_member(path)?;
-            Ok(None)
-        }
-    }
+    MemberFile::decode(&bytes).map(Some).map_err(|error| {
+        format!(
+            "{} does not decode as a member copy's file: {error}",
+            file.display()
+        )
+    })
 }
 
-/// The member copy kept at `path`, by the file beside it: none for a
-/// hosted workspace, a held copy, or one whose file does not hold up.
-pub(super) fn member_of(path: &Path) -> Option<Member> {
-    let kept = match member_file(path) {
-        Ok(kept) => kept?,
-        Err(error) => {
-            tracing::warn!(%error, "a member copy's device was not read");
-            return None;
-        }
+/// The member copy kept at `path`, by the file beside it: none for a workspace this device
+/// serves itself.
+///
+/// # Errors
+/// The file could not be read, does not decode, or names no device's address: the copy does not
+/// open, rather than open as this device's own.
+pub(super) fn member_of(path: &Path) -> Result<Option<Member>, String> {
+    let Some(kept) = member_file(path)? else {
+        return Ok(None);
     };
-    match WorkspaceDeviceHintV1::from_transport_hint(&kept.hint) {
-        Ok(address) => Some(Member {
-            addr: address.endpoint_addr,
-            hint: kept.hint,
-            continuity: 0,
-        }),
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "a member copy's device is not an address");
-            None
-        }
-    }
+    let address = WorkspaceDeviceHintV1::from_transport_hint(&kept.hint).map_err(|error| {
+        format!(
+            "{} names no device's address: {error}",
+            path.with_extension(MEMBER).display()
+        )
+    })?;
+    Ok(Some(Member {
+        addr: address.endpoint_addr,
+        hint: kept.hint,
+        continuity: 0,
+    }))
 }
 
 /// Forget that `path`'s copy is a member copy: this device holds it itself now.

@@ -635,6 +635,34 @@ fn a_created_workspace_restores_with_its_governance_and_publication() {
     assert!(restored.peer().has_governance());
 }
 
+/// A workspace whose member copy's file does not decode does not open: the file says which
+/// device the copy syncs with, and a copy opened without it would be taken for this device's own.
+/// The failure names the file and why.
+#[test]
+fn a_workspace_whose_member_file_does_not_decode_does_not_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let created = HostedWorkspace::create(
+        dir.path(),
+        "Team",
+        &cert,
+        &key,
+        Some(&crate::workspaces::fixtures::founding_device()),
+        (&[], &[]),
+        SystemTime::now(),
+    )
+    .unwrap();
+    let file = created.path.with_extension(member::MEMBER);
+    std::fs::write(&file, [0xff_u8; 3]).unwrap();
+    let Err(error) = HostedWorkspace::open(created.path, None) else {
+        panic!("a workspace whose member file does not decode opened");
+    };
+    assert!(
+        error.contains(&file.display().to_string()) && error.contains("does not decode"),
+        "{error}"
+    );
+}
+
 /// The peer state the workspace file at `path` names, read back from its parts.
 fn kept_peer_state(path: &std::path::Path) -> (document_format::StoredResource, Vec<u8>) {
     let bytes = std::fs::read(path).unwrap();

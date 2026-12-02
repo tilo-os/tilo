@@ -699,7 +699,7 @@ impl HostedWorkspace {
             parts,
             // Read before the path moves into the workspace.
             handed_by: holding::handed_by(&path),
-            member: member::member_of(&path),
+            member: member::member_of(&path)?,
             recalled: Vec::new(),
             unopened: None,
             keys_wanted: Arc::new(tokio::sync::Notify::new()),
