@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use key_group::{ContentKeys, KeysNow, OwnGroupRule};
+use tracing::Instrument as _;
 
 use super::sealed_documents::DocumentKeys;
 use super::{DeviceKeys, HostedWorkspace};
@@ -256,8 +257,14 @@ where
 {
     let mut waits = KeyWaits::default();
     loop {
-        let hosted = Arc::clone(state).lock_owned().await;
-        match write(hosted).await {
+        let hosted = Arc::clone(state)
+            .lock_owned()
+            .instrument(tracing::trace_span!("records.lock_wait"))
+            .await;
+        match write(hosted)
+            .instrument(tracing::trace_span!("records.locked_write"))
+            .await
+        {
             Ok(written) => return Ok(written),
             Err(unkept) => waits.wait(unkept).await?,
         }

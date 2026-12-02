@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use tilo_action_policy::ActingPolicy as _;
 #[cfg(feature = "apps")]
 use tilo_lock::MutexRecover as _;
+use tracing::Instrument as _;
 
 use automerge::{Automerge, Change as AmChange, ChangeHash, ROOT, ReadDoc as _};
 use collab_types::is_store_document;
@@ -2962,6 +2963,7 @@ impl Workspaces {
         hosted.may_start(author, (app, document), now)?;
         let mut envelopes = hosted
             .draft_resource_document(candidate, device, app, writes, action)
+            .instrument(tracing::trace_span!("records.seal"))
             .await?;
         let line = (hosted.workspace_id(), app, document.as_str(), author);
         self.number_envelopes(candidate, line, &*device.signer, &mut envelopes)?;
@@ -3032,6 +3034,7 @@ impl Workspaces {
         let frames =
             Self::resource_write_messages(hosted.workspace_id(), author, app, write, &envelopes)?;
         let mut taken = None;
+        let receiving = tracing::trace_span!("records.receive").entered();
         for message in &frames {
             let report = candidate
                 .receive_from_report(
@@ -3049,6 +3052,7 @@ impl Workspaces {
                 ),
             ));
         }
+        drop(receiving);
         let (taken, decided, accepted) =
             taken.ok_or("a resource change was drafted as no write")?;
         // One write of an action across several documents reads only once the action is whole:
@@ -3197,6 +3201,7 @@ impl Workspaces {
             // this device holds in hand. One of segments, or one part of an action whose other
             // parts are still to come, is taken as any holder takes it.
             let taken = if whole && count == 1 {
+                let _taking = tracing::trace_span!("records.take").entered();
                 hosted.take_drafted(author, (app, document), envelope, writes)?
             } else {
                 hosted
@@ -4738,6 +4743,7 @@ impl Workspaces {
                 (&apps, &batches),
                 action.as_ref(),
             )
+            .instrument(tracing::trace_span!("records.admit"))
             .await?;
 
         // A member copy keeps the write here whether or not the device serving it is reached: it

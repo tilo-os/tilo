@@ -516,6 +516,7 @@ impl Workspaces {
         (parsed, action): (Vec<AmChange>, Option<&collab_types::WorkspaceCommit>),
         (founding_refusal, pressed): (Option<&str>, Option<PressedWrite<'_>>),
     ) -> Result<(), Unkept> {
+        let drafting = tracing::trace_span!("records.store_draft").entered();
         let held = kind_of(
             &self.inner.host.surfaces,
             &self.store_of(&mut hosted),
@@ -523,6 +524,7 @@ impl Workspaces {
             kind,
             record,
         );
+        drop(drafting);
         let (kind, founding) = match (held, kind) {
             (Some(held), _) => (held, false),
             (None, None) => return Err(format!("{app} named no kind for a new record").into()),
@@ -541,6 +543,7 @@ impl Workspaces {
         // founds a record with names, whichever person its certificate carries now.
         let known_as = hosted.peer().person_of_device(&device.device());
         let held = hosted.held_action_documents();
+        let drafting = tracing::trace_span!("records.store_draft").entered();
         let (writes, action) = {
             let mut store = self.store_of(&mut hosted);
             // A new record is founded by the writes that hold its first changes: in an action,
@@ -595,6 +598,7 @@ impl Workspaces {
             drop(store);
             (writes, action)
         };
+        drop(drafting);
         // The changes are the caller's, so drafting them again writes them the same: a record this
         // device held already that they found a second time is refused, never drafted forever.
         match self
@@ -1083,7 +1087,11 @@ impl Workspaces {
         // hold go before the changes are kept: the record's turn lasts through it, so a second
         // write never reads the record from before a first one founded it.
         let turn = record_turn(&device.cert.device_public_key, workspace, kind, record).await;
-        let mut hosted = std::sync::Arc::clone(&state).lock_owned().await;
+        let mut hosted = tracing::Instrument::instrument(
+            std::sync::Arc::clone(&state).lock_owned(),
+            tracing::trace_span!("records.lock_wait"),
+        )
+        .await;
         let (mut doc, heads) = self.record_copy(&mut hosted, &device, kind, record)?;
         // A device placed for a record writes it once the person's device founded it, and founds
         // none: one that is not here yet comes with the workspace's next sync.

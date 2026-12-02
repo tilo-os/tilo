@@ -237,6 +237,7 @@ fn over_decided_record<R>(
     (sealed, now): (Option<&key_group::ContentKeys>, SystemTime),
     draft: impl FnOnce(Option<&automerge::AutoCommit>) -> R,
 ) -> R {
+    let _deciding = tracing::trace_span!("draft.decided").entered();
     let Some(keys) = sealed else {
         return draft(None);
     };
