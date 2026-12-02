@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 mod attest;
+mod build;
 
 use ed25519_dalek::SigningKey;
 
@@ -80,6 +81,8 @@ impl From<RegistryAction> for registry_types::EntryAction {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Build a Tilo app for any platform and chipset (e.g. Android arm64-v8a / armeabi-v7a / universal, or Desktop).
+    Build(build::BuildArgs),
     /// Pack a payload directory + manifest into a .tapp, signing with a fresh identity unless --identity is passed.
     Pack {
         /// Path to the manifest (TOML).
@@ -403,6 +406,7 @@ struct PendingArgs {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
+        Command::Build(args) => build::run(&args),
         Command::Pack {
             manifest,
             payload,
