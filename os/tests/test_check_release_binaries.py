@@ -17,7 +17,7 @@ SCRIPT = REPO / 'os/scripts/check-release-binaries.sh'
 
 class ReleaseBinariesTests(unittest.TestCase):
     def exercise(self, runtime='dev-overrides=false', session=None, missing=None,
-                 runtime_dir=True):
+                 runtime_dir=True, dev_seat='daemon-dev-seat=false'):
         if session is None:
             session = runtime
         with tempfile.TemporaryDirectory() as directory:
@@ -26,11 +26,14 @@ class ReleaseBinariesTests(unittest.TestCase):
             for name, token in (('tilo-runtime', runtime), ('tilo-session', session)):
                 if name == missing:
                     continue
-                # The token is data in the binary, as the compiler embeds the string
-                # `version_line` prints.
+                # The tokens are data in the binary, as the compiler embeds the strings
+                # `version_line` and the daemon's `--version` print.
+                text = f' 0.1.0 {token}'
+                if name == 'tilo-runtime' and dev_seat is not None:
+                    text += f' {dev_seat}'
                 binary = compiled / name
                 binary.write_bytes(b'\x7fELF\x02\x01\x01\x00' + b'\x00' * 32
-                                   + f' 0.1.0 {token}\n'.encode())
+                                   + (text + '\n').encode())
             command = ['bash', str(SCRIPT), str(compiled) if runtime_dir else 'compiled']
             return subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True)
@@ -51,6 +54,17 @@ class ReleaseBinariesTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('honours developer environment overrides', result.stderr)
         self.assertIn('tilo-session', result.stderr)
+
+    def test_a_daemon_with_the_dev_mode_fails(self):
+        result = self.exercise(dev_seat='daemon-dev-seat=true')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('has the daemon dev mode', result.stderr)
+        self.assertIn('tilo-runtime', result.stderr)
+
+    def test_a_daemon_that_does_not_report_its_dev_mode_fails(self):
+        result = self.exercise(dev_seat=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('does not report its daemon dev mode state', result.stderr)
 
     def test_a_binary_that_does_not_report_its_state_fails(self):
         result = self.exercise(runtime='built-somehow')

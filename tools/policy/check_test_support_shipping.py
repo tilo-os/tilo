@@ -20,6 +20,7 @@ So, for both crates:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -84,36 +85,66 @@ def manifests(root: Path) -> list[Path]:
     )
 
 
-def manifest_violations(path: Path, root: Path) -> list[Violation]:
-    text = path.read_text(encoding="utf-8")
-    try:
-        manifest = tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
-        return []
-    shown = path.relative_to(root).as_posix()
-    found: list[Violation] = []
-    name = manifest.get("package", {}).get("name")
-    features = manifest.get("features", {})
-    for enabled in features.get("default", []):
-        if (name in GUARDED and enabled == FEATURE) or enabled in {
-            f"{crate}/{FEATURE}" for crate in GUARDED
-        }:
-            found.append(Violation(shown, line_of(text, "default"), f"`{enabled}` is a default feature"))
-    tables = [("", kind, manifest.get(kind, {})) for kind in ("dependencies", "build-dependencies")]
-    for cfg, target in manifest.get("target", {}).items():
-        tables += [(cfg, kind, target.get(kind, {})) for kind in ("dependencies", "build-dependencies")]
-    for cfg, kind, dependencies in tables:
-        if not windows_can_apply(cfg):
+def feature_violations(
+    root: Path,
+    guarded: tuple[str, ...],
+    feature: str,
+    applies: Callable[[str], bool] | None = None,
+    forwarding: bool = False,
+) -> list[tuple[str, int, str]]:
+    """Every manifest whose default or normal/build dependency enables `feature` of `guarded`.
+
+    A `[target.<cfg>]` table counts when `applies(cfg)` says it can, a dev-dependency never.
+    With `forwarding`, a non-default feature forwarding a guarded one counts too, except the
+    guarded crate's own definition."""
+    found: list[tuple[str, int, str]] = []
+    wanted = {f"{crate}/{feature}" for crate in guarded}
+    for path in manifests(root):
+        text = path.read_text(encoding="utf-8")
+        try:
+            manifest = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
             continue
-        for key, spec in dependencies.items():
-            if not isinstance(spec, dict):
+        shown = path.relative_to(root).as_posix()
+        name = manifest.get("package", {}).get("name")
+        features = manifest.get("features", {})
+        for enabled in features.get("default", []):
+            if (name in guarded and enabled == feature) or enabled in wanted:
+                found.append((shown, line_of(text, "default"), f"`{enabled}` is a default feature"))
+        if forwarding:
+            for feature_name, values in features.items():
+                if feature_name == "default" or (name in guarded and feature_name == feature):
+                    continue
+                forwarded = next((value for value in values if value in wanted), None)
+                if forwarded:
+                    needle = (
+                        f'"{feature_name}" = [' if f'"{feature_name}" = [' in text
+                        else f"{feature_name} = ["
+                    )
+                    what = f"feature `{feature_name}` forwards {forwarded}"
+                    found.append((shown, line_of(text, needle), what))
+        tables = [
+            ("", kind, manifest.get(kind, {}))
+            for kind in ("dependencies", "build-dependencies")
+        ]
+        for cfg, target in manifest.get("target", {}).items():
+            tables += [
+                (cfg, kind, target.get(kind, {}))
+                for kind in ("dependencies", "build-dependencies")
+            ]
+        for cfg, kind, dependencies in tables:
+            if applies is not None and not applies(cfg):
                 continue
-            crate = spec.get("package", key)
-            if crate in GUARDED and FEATURE in spec.get("features", []):
-                where = f"[target.'{cfg}'.{kind}]" if cfg else f"[{kind}]"
-                found.append(
-                    Violation(shown, line_of(text, f"{key} ="), f"{where} enables {crate}'s {FEATURE}")
-                )
+            for key, spec in dependencies.items():
+                if not isinstance(spec, dict):
+                    continue
+                crate = spec.get("package", key)
+                if crate in guarded and feature in spec.get("features", []):
+                    where = f"[target.'{cfg}'.{kind}]" if cfg else f"[{kind}]"
+                    needle = f'"{key}" =' if f'"{key}" =' in text else f"{key} ="
+                    found.append(
+                        (shown, line_of(text, needle), f"{where} enables {crate}'s {feature}")
+                    )
     return found
 
 
@@ -132,9 +163,10 @@ def script_violations(path: Path, root: Path) -> list[Violation]:
 
 
 def audit(root: Path = ROOT) -> list[Violation]:
-    found: list[Violation] = []
-    for path in manifests(root):
-        found.extend(manifest_violations(path, root))
+    found = [
+        Violation(path, line, what)
+        for path, line, what in feature_violations(root, GUARDED, FEATURE, windows_can_apply)
+    ]
     for script in RELEASE_SCRIPTS:
         path = root / script
         if path.is_file():

@@ -388,14 +388,14 @@ fn running(profile: &Path) -> io::Result<Status> {
 ///
 /// # Errors
 /// The daemon could not start, or it could not serve.
-pub fn serve(profile: &Path, dev: bool) -> io::Result<()> {
+pub fn serve(profile: &Path) -> io::Result<()> {
     // Heard from the daemon's first moment: before there is a person, waiting for one is all it
     // does, and a signal the caller had ignored is inherited across exec.
     let stop = crate::device::serve::Stop::default();
     let native = native_socket(profile)?;
     crate::device::serve::hear_stops(stop.clone(), crate::device::serve::STOPPED_WITHIN, native)
         .map_err(|error| io::Error::other(format!("{error:#}")))?;
-    Running::start_serving(profile, dev, stop)?.wait()
+    Running::start_serving(profile, stop)?.wait()
 }
 
 /// This computer's daemon running in this process: the native endpoint the apps and `--connect`
@@ -534,23 +534,17 @@ impl Running {
     /// The profile is not a private absolute directory, another daemon has this device, the owner
     /// root a deployment hands it cannot be kept, or the native endpoint cannot be bound.
     pub fn start(profile: &Path) -> io::Result<Self> {
-        Self::start_serving(profile, false, crate::device::serve::Stop::default())
+        Self::start_serving(profile, crate::device::serve::Stop::default())
     }
 
-    /// [`Self::start`], serving builds under development too when `dev`, and told to stop by
-    /// `stop`.
-    fn start_serving(
-        profile: &Path,
-        dev: bool,
-        stop: crate::device::serve::Stop,
-    ) -> io::Result<Self> {
-        Self::start_serving_tenant(profile, dev, stop, tenant_of_environment()?.as_ref())
+    /// [`Self::start`], told to stop by `stop`.
+    fn start_serving(profile: &Path, stop: crate::device::serve::Stop) -> io::Result<Self> {
+        Self::start_serving_tenant(profile, stop, tenant_of_environment()?.as_ref())
     }
 
     /// [`Self::start_serving`] with the tenant socket its VM's keeper named, if it named one.
     fn start_serving_tenant(
         profile: &Path,
-        dev: bool,
         stop: crate::device::serve::Stop,
         tenant: Option<&Tenant>,
     ) -> io::Result<Self> {
@@ -648,7 +642,7 @@ impl Running {
             std::thread::Builder::new()
                 .name("tilo-daemon".into())
                 .spawn(move || {
-                    let served = serve_device(&profile, dev, &device, &native, &stop, &person);
+                    let served = serve_device(&profile, &device, &native, &stop, &person);
                     // A daemon that ended this way serves no person: whoever waits for their
                     // services is told why at once.
                     if let Err(error) = &served {
@@ -1033,7 +1027,6 @@ fn not_started(
 )]
 fn serve_device(
     profile: &Path,
-    dev: bool,
     device: &crate::device::unclaimed::ThisDevice,
     native: &Native,
     stop: &crate::device::serve::Stop,
@@ -1100,7 +1093,6 @@ fn serve_device(
         let session = match Daemon::start_locked(
             profile,
             &mut stage,
-            dev,
             (device_key, entered.take()),
             &founding,
             endpoint.0.take(),

@@ -24,9 +24,9 @@ fn configure_profile(profile: &Path) -> io::Result<()> {
 /// run loop the daemon does not have.
 pub const CHOOSER_HELPER_ARG: &str = "--file-chooser";
 
-/// Prints which build this is, and whether it honours developer environment overrides, and exits:
-/// an image's composition reads it back from the release daemon it lays in
-/// (`os/scripts/check-release-binaries.sh`).
+/// Prints which build this is, whether it honours developer environment overrides and whether it
+/// has the daemon's dev mode, and exits: an image's composition reads it back from the release
+/// daemon it lays in (`os/scripts/check-release-binaries.sh`).
 pub const VERSION_ARG: &str = "--version";
 
 /// Prints this computer's device as JSON (its key, label and the people whose certificate names
@@ -70,9 +70,12 @@ fn run() -> io::Result<()> {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     // Which build this is, before anything reads a store or starts a thread.
     if first_argument_is(&arguments, VERSION_ARG) {
+        // The dev mode is the same gate as the developer overrides: an image reads both from the
+        // bytes it lays in (`os/scripts/check-release-binaries.sh`).
         println!(
-            "{}",
-            package_store::dev_env::version_line("tilo-runtime", env!("CARGO_PKG_VERSION"))
+            "{} daemon-dev-seat={}",
+            package_store::dev_env::version_line("tilo-runtime", env!("CARGO_PKG_VERSION")),
+            package_store::dev_env::DEV_ENV_OVERRIDES
         );
         return Ok(());
     }
@@ -148,7 +151,7 @@ fn run() -> io::Result<()> {
         .with_writer(std::io::stderr)
         .try_init();
     match args.mode {
-        daemon::Mode::Daemon => daemon::serve(&args.profile, args.dev),
+        daemon::Mode::Daemon => daemon::serve(&args.profile),
         daemon::Mode::Connect => daemon::connect(
             &args.profile,
             args.standalone,

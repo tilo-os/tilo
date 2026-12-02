@@ -24,8 +24,6 @@ pub enum Mode {
 pub struct Args {
     pub profile: PathBuf,
     pub mode: Mode,
-    /// `--dev`, for the daemon only: serve builds under development, which are not installed.
-    pub dev: bool,
     /// The client chose a standalone profile itself (`--standalone`,
     /// `--profile` or `TILO_RUNTIME_PROFILE`), so `--connect` attaches to
     /// that profile even inside a Tilo login, where it otherwise relays to
@@ -122,13 +120,11 @@ pub fn parse_args(arguments: impl IntoIterator<Item = OsString>) -> io::Result<A
     let mut arguments = arguments.into_iter();
     let mut profile = None;
     let mut mode = None;
-    let mut dev = false;
     let mut standalone = false;
     let mut device = None;
     let mut workspace = None;
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
-            Some("--dev") if !dev => dev = true,
             Some("--device") if device.is_none() => device = Some(device_named(arguments.next())?),
             Some("--workspace") if workspace.is_none() => {
                 workspace = Some(workspace_named(arguments.next())?);
@@ -163,11 +159,6 @@ pub fn parse_args(arguments: impl IntoIterator<Item = OsString>) -> io::Result<A
         return Err(invalid("runtime profile must be absolute"));
     }
     let mode = mode.unwrap_or(Mode::Daemon);
-    if dev && mode != Mode::Daemon {
-        return Err(invalid(
-            "--dev starts the daemon: use it without --connect or --run-app",
-        ));
-    }
     if standalone && mode != Mode::Connect {
         return Err(invalid(
             "--standalone chooses where --connect goes: use it with --connect",
@@ -184,7 +175,6 @@ pub fn parse_args(arguments: impl IntoIterator<Item = OsString>) -> io::Result<A
     Ok(Args {
         profile,
         mode,
-        dev,
         standalone: standalone || explicit_profile,
         forward,
         workspace,

@@ -17,8 +17,10 @@ pub(super) type DeclaredKinds = Box<dyn Fn(&str) -> Option<Vec<String>> + Send +
 /// In which kinds an app may write a resource this device's own workspace does not hold yet.
 pub(super) struct RecordCreation {
     pub(super) declared_kinds: DeclaredKinds,
-    /// Started with `--dev`: an app that is not installed is a build under
-    /// development, and may create records in the kinds it names.
+    /// Served in the runtime's dev mode: an app that is not installed is a build under
+    /// development, and may create records in the kinds it names. A build
+    /// without the developer override gate has no such mode.
+    #[cfg(any(debug_assertions, feature = "dev-overrides"))]
     pub(super) dev: bool,
 }
 
@@ -26,7 +28,10 @@ impl RecordCreation {
     pub(super) fn allows(&self, app: &str, kind: &str) -> bool {
         match (self.declared_kinds)(app) {
             Some(declared) => declared.iter().any(|declared| declared == kind),
+            #[cfg(any(debug_assertions, feature = "dev-overrides"))]
             None => self.dev,
+            #[cfg(not(any(debug_assertions, feature = "dev-overrides")))]
+            None => false,
         }
     }
 }

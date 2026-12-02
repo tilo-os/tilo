@@ -405,12 +405,9 @@ tilo_test_env::scenario! {
     phase the_daemon_is_plain_tilo_runtime;
     {
         let args = |list: &[&str]| parse_args(list.iter().map(OsString::from));
-        let dev = args(&["--profile", "/tmp/profile", "--dev"]).unwrap();
-        assert_eq!((dev.mode, dev.dev), (Mode::Daemon, true));
-        assert!(!args(&["--profile", "/tmp/profile"]).unwrap().dev);
         assert_eq!(args(&[]).unwrap().mode, Mode::Daemon, "plain tilo-runtime");
-        assert!(args(&["--profile", "/tmp/profile", "--connect", "--dev"]).is_err());
-        assert!(args(&["--profile", "/tmp/profile", "--dev", "--dev"]).is_err());
+        // The daemon takes no dev flag: a development daemon is started in process by a test.
+        assert!(args(&["--profile", "/tmp/profile", "--dev"]).is_err());
     }
 
     phase connect_asks_for_a_workspace_by_its_id;
@@ -2300,6 +2297,7 @@ const NESTED_SHELL_TEST: &str = "daemon::tests::a_session_started_with_a_link_st
 /// of the call. The daemon starts that shell with the connection and a link of its own, which
 /// reaches the daemon's workspaces: the link passes from the daemon to the shell it started.
 #[cfg(target_os = "linux")]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 #[expect(
     clippy::too_many_lines,

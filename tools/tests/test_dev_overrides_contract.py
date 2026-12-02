@@ -2,7 +2,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.policy.check_dev_overrides_contract import audit, unread_flags
+from tools.policy.check_dev_overrides_contract import (
+    audit,
+    manifest_violations,
+    release_recipe_violations,
+    unread_flags,
+)
 
 
 class DevOverridesContractTests(unittest.TestCase):
@@ -43,6 +48,70 @@ class DevOverridesContractTests(unittest.TestCase):
             self.assertIn("os/Containerfile:3:", message)
             self.assertIn("Why:", message)
             self.assertIn("Fix:", message)
+
+
+class ReleaseRecipeTests(unittest.TestCase):
+    def check(self, files, violations=release_recipe_violations):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, text in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return violations(root)
+
+    def test_a_release_recipe_outside_os_may_not_enable_dev_overrides(self):
+        found = self.check({
+            "dist/macos/build.sh": "cargo build --features dev-overrides\n"
+                                   "# dev-overrides in a comment is fine\n",
+            "dist/apps/package.sh": "cargo build --features apps/dev-overrides-x\n",
+            "dist/rpm/tilo.spec": "cargo build --features dev-overrides\n",
+            "dist/build-binaries.sh": "cargo build --features dev-overrides\n",
+            "tools/ci/windows/build.sh": "cargo build -p x --features package-store/dev-overrides\n",
+            "tools/ci/publish/new.sh": "cargo build --features dev-overrides\n",
+            "tools/ci/publish/tilo-sh-check-programs.sh": "cargo build --features dev-overrides\n",
+            "dist/dev/session.sh": "cargo build --features dev-overrides\n",
+        })
+        self.assertEqual([(v.path, v.line) for v in found], [
+            ("dist/build-binaries.sh", 1), ("dist/macos/build.sh", 1),
+            ("dist/rpm/tilo.spec", 1), ("tools/ci/publish/new.sh", 1),
+            ("tools/ci/windows/build.sh", 1)])
+
+    def test_a_shipped_crate_may_not_enable_the_daemons_dev_overrides(self):
+        found = self.check({
+            "crates/desktop/session/Cargo.toml":
+                '[package]\nname = "session"\n\n[dependencies]\n'
+                'tilo-runtime = { path = "../runtime", features = ["dev-overrides"] }\n'
+                '\n[features]\ndev = ["tilo-runtime/dev-overrides"]\n',
+            "crates/os/daemon/Cargo.toml":
+                '[package]\nname = "tilo-daemon"\n\n[dev-dependencies]\n'
+                'tilo-runtime = { path = "../runtime", features = ["dev-overrides"] }\n',
+            "tools/workspace-unify/Cargo.toml":
+                '[package]\nname = "workspace-unify"\n\n[dependencies]\n'
+                '"tilo-runtime" = { path = "../runtime", features = ["dev-overrides"] }\n',
+        }, manifest_violations)
+        self.assertEqual([(v.path, v.line) for v in found],
+                         [("crates/desktop/session/Cargo.toml", 8),
+                          ("crates/desktop/session/Cargo.toml", 5)])
+
+    def test_a_nix_or_arch_recipe_may_not_enable_dev_overrides(self):
+        found = self.check({
+            "dist/nix/package.nix": 'features = [ "dev-overrides" ];\n',
+            "dist/arch/PKGBUILD": "build() {\n  cargo build --release --features dev-overrides\n}\n",
+        })
+        self.assertEqual([(v.path, v.line) for v in found],
+                         [("dist/arch/PKGBUILD", 2), ("dist/nix/package.nix", 1)])
+
+    def test_only_the_lounge_checks_arm_may_enable_dev_overrides(self):
+        found = self.check({
+            "tools/ci/publish/lounge-app-programs.sh":
+                "case $launcher in\n"
+                "  check) launcher_features=(--features dev-overrides) ;;\n"
+                "  release) launcher_features=(--features dev-overrides) ;;\n"
+                "esac\n",
+        })
+        self.assertEqual([(v.path, v.line) for v in found],
+                         [("tools/ci/publish/lounge-app-programs.sh", 3)])
 
 
 def documented(files: dict[str, str]) -> list[str]:

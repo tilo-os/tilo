@@ -731,6 +731,7 @@ pub(crate) fn helper_hang_bound() -> String {
         .to_string()
 }
 
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 #[allow(
     clippy::significant_drop_tightening,
@@ -1322,6 +1323,7 @@ async fn shell_reads(
 }
 
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 #[allow(
     clippy::significant_drop_tightening,
@@ -1566,6 +1568,7 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
 /// The secret that admits a shell's link is used once: the connection that names it is answered
 /// as the person's shell, and a second connection naming the same secret is refused.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn a_shell_links_secret_admits_one_connection() {
     use runtime_collab::wire::shell::{SHELL_MAGIC, ShellCall, ShellReply};
@@ -1616,6 +1619,7 @@ fn a_shell_links_secret_admits_one_connection() {
 /// by the desktop that follows, on a link of its own. Neither desktop serves the seat: a desktop
 /// reads what it kept before it serves anything.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn the_desktop_keeps_what_its_next_session_opens_on_as_the_devices_records() {
     use runtime_collab::wire::shell::SHELL_MAGIC;
@@ -1728,6 +1732,7 @@ fn the_desktop_keeps_what_its_next_session_opens_on_as_the_devices_records() {
 /// disk under load) the daemon goes on answering every other call: the write waits beside the
 /// broker, never on the thread that answers every shell and app.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn a_settings_slow_sync_holds_no_other_call_and_its_answer_waits_for_it() {
     use runtime_collab::wire::shell::SHELL_MAGIC;
@@ -1824,6 +1829,7 @@ fn a_settings_slow_sync_holds_no_other_call_and_its_answer_waits_for_it() {
 /// action on the shell link the daemon handed it, and reads the fact back from the record, where
 /// the person's other devices see it.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn the_desktop_keeps_what_its_device_says_of_itself_in_the_devices_record() {
     use runtime_collab::wire::shell::SHELL_MAGIC;
@@ -3075,7 +3081,7 @@ fn first_login(
             .block_on(waiting.issue(person, &asked, |_| {}))
     });
     let began = Instant::now();
-    let daemon = Daemon::start_locked(&root, &mut |_| {}, false, (device, None), &founding, None)
+    let daemon = Daemon::start_locked(&root, &mut |_| {}, (device, None), &founding, None)
         .expect("the person's services start on the computer that made their root");
     let answer = call.join().expect("the founding call's wait ends");
     let took = began.elapsed();
@@ -3112,7 +3118,7 @@ fn a_first_start_answers_its_person_before_its_apps_install() {
             .block_on(waiting.issue(person, &[], |_| {}))
     });
     let began = Instant::now();
-    let daemon = Daemon::start_locked(&root, &mut |_| {}, false, (device, None), &founding, None)
+    let daemon = Daemon::start_locked(&root, &mut |_| {}, (device, None), &founding, None)
         .expect("the person's services start on the computer that made their root");
     let answer = call.join().expect("the founding call's wait ends");
     assert!(answer.is_ok(), "answered served: {answer:?}");
@@ -4321,6 +4327,7 @@ fn a_secret_argument_is_kept_out_of_every_invocation_record() {
 /// A seat has one shell: its link is made once, and while it stands no other link for the seat is
 /// made; the seat takes a new one only after its link ends.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn a_seat_takes_one_shell_link_at_a_time() {
     const TEST: &str = "device::services::tests::a_seat_takes_one_shell_link_at_a_time";
@@ -4763,6 +4770,7 @@ fn an_agent_the_shell_names_lists_in_a_run_of_its_own() {
 /// An agent the person admitted on their shell, on the shell's own link: the workspace lists it,
 /// this device made and certified its key, and the link names it as each call's caller.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 struct ShellAgent {
     daemon: Arc<Daemon>,
     workspace: String,
@@ -4778,6 +4786,7 @@ struct ShellAgent {
 }
 
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 impl ShellAgent {
     /// The person's daemon, its shell link, and the agent the workspace lists and this device
     /// made and certified a key for (`AgentKeyCall::Grant`).
@@ -4954,6 +4963,7 @@ const SHELL_AGENT_INVITE_TEST: &str =
 /// first, so nothing is issued on the person's own authority, and the invitation waits for their
 /// yes.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn an_agent_the_shell_names_invites_only_as_its_person_says_yes() {
     use tilo_actions::remote::ReceiptStatus;
@@ -4983,6 +4993,7 @@ const SHELL_AGENT_INVITE_DENIED_TEST: &str =
 /// someone into the workspace over that shell's link: the daemon refuses the call as not
 /// permitted, decided by the agent's grant, never by the person's own authority.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn an_agent_the_shell_names_invites_no_further_than_its_grant() {
     use tilo_actions::remote::ActionCallError;
@@ -5011,6 +5022,7 @@ const SHELL_AGENT_HOST_TEST: &str =
 /// refused as not permitted, never answered as the person. The person's own call on the same link
 /// stays theirs.
 #[cfg(unix)]
+#[cfg(any(debug_assertions, feature = "dev-overrides"))]
 #[test]
 fn an_agent_the_shell_names_asks_no_host_operation() {
     use tilo_actions::remote::{ActionCallError, ReceiptStatus};

@@ -4,6 +4,12 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 profile=${TILO_BUILD_PROFILE:-release}
+# A package ships these, so a profile other than release (debug assertions, the daemon's
+# development overrides) is refused: os/scripts/check-release-binaries.sh.
+if [[ $profile != release ]]; then
+    printf 'refusing to package the %s profile: TILO_BUILD_PROFILE must be release\n' "$profile" >&2
+    exit 2
+fi
 
 cargo_args=(--profile "$profile" --locked)
 if [[ -n ${TILO_CARGO_TARGET:-} ]]; then

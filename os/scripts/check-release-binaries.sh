@@ -5,6 +5,10 @@
 # system's app publishers, and the system Settings' grant in a development state rests on a
 # release image never shipping one.
 #
+# The daemon also reports `daemon-dev-seat`, its `--dev` mode: a build with it serves app builds
+# under development, which found records and attach surfaces an installed package never declared.
+# That mode is compiled out without the same gate, and no image may ship a daemon reporting it.
+#
 # Each binary prints the state it was built with in `--version` and carries the same token as
 # data, so this reads it from the bytes the image lays in rather than running them beside the
 # image, where the desktop's libraries are not. The compiled tree is what
@@ -33,6 +37,16 @@ for bin in tilo-runtime tilo-session; do
         printf '%s does not report its developer environment override state\n' "$path" >&2
         exit 1
     }
+    if [ "$bin" = tilo-runtime ]; then
+        if grep -a -q 'daemon-dev-seat=true' "$path"; then
+            printf '%s has the daemon dev mode, which no image may ship\n' "$path" >&2
+            exit 1
+        fi
+        grep -a -q 'daemon-dev-seat=false' "$path" || {
+            printf '%s does not report its daemon dev mode state\n' "$path" >&2
+            exit 1
+        }
+    fi
 done
 
 printf '[check-release-binaries] %s and %s honour no developer environment overrides\n' \

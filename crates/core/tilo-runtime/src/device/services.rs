@@ -484,6 +484,8 @@ const TELLING_ANSWERED_WITHIN: std::time::Duration = std::time::Duration::from_m
 #[derive(Clone, Copy)]
 enum Serving {
     Profile,
+    /// Serve builds under development too. Only a build with the developer override gate has it.
+    #[cfg(any(debug_assertions, feature = "dev-overrides"))]
     Dev,
 }
 
@@ -2864,6 +2866,7 @@ impl Daemon {
         // The native endpoint every account reaches, and the services' own sockets apart from it:
         // a broker's socket refuses a directory another account can read.
         let sockets = crate::daemon::sockets_served(root)?;
+        #[cfg(any(debug_assertions, feature = "dev-overrides"))]
         let dev = matches!(serving, Serving::Dev);
         let actor = identity.person();
         let joined = identity.joined();
@@ -2899,6 +2902,7 @@ impl Daemon {
                 let apps = Arc::clone(&apps);
                 move |app: &str| apps.declared_resource_kinds(app)
             }),
+            #[cfg(any(debug_assertions, feature = "dev-overrides"))]
             dev,
         });
         // The device's workspace service, holding the member copies of the
@@ -3606,7 +3610,7 @@ impl Daemon {
             Arc::clone(&workspaces) as Arc<dyn WorkspaceMembership>,
             Arc::new(workspaces.keys()),
             (&apps, &first),
-            dev,
+            serving,
         )?;
         stage("opening the content store");
         let media = profile::MediaHost::start(&root.join("content"), &sockets.blobs)?;
@@ -5443,7 +5447,7 @@ fn execution_policy_clock() -> io::Result<(
 
 impl Daemon {
     /// Start the person's services under the device lock this daemon took at its start
-    /// ([`super::unclaimed::ThisDevice`]), in dev mode when `dev`.
+    /// ([`super::unclaimed::ThisDevice`]).
     ///
     /// # Errors
     /// As [`RuntimeServices::start_reporting`], and when the locked key is not the person's
@@ -5451,16 +5455,14 @@ impl Daemon {
     pub(crate) fn start_locked(
         root: &Path,
         stage: &mut dyn FnMut(&str),
-        dev: bool,
         (device, entered): ([u8; 32], Option<Device>),
         founding: &Arc<super::unclaimed::Founding>,
         bound: Option<iroh::Endpoint>,
     ) -> io::Result<Self> {
-        let serving = if dev { Serving::Dev } else { Serving::Profile };
         Self::start(
             root,
             stage,
-            serving,
+            Serving::Profile,
             (Some(device), entered),
             Some(founding),
             bound,
@@ -5475,6 +5477,7 @@ impl RuntimeServices for Daemon {
         Self::start(root, stage, Serving::Profile, (None, None), None, None)
     }
 
+    #[cfg(any(debug_assertions, feature = "dev-overrides"))]
     fn start_in_dev_mode(root: &Path, stage: &mut dyn FnMut(&str)) -> io::Result<Self> {
         Self::start(root, stage, Serving::Dev, (None, None), None, None)
     }
@@ -10657,14 +10660,17 @@ fn identity_service(
         &Arc<apps::Apps>,
         &Arc<super::first_workspace::FirstWorkspace>,
     ),
-    dev: bool,
+    serving: Serving,
 ) -> io::Result<tilo_identity::broker::IdentityBrokerHandle> {
     let person = AttachedSurfaces {
         apps: Arc::clone(apps),
         #[cfg(unix)]
         first: Arc::clone(first),
-        dev,
+        #[cfg(any(debug_assertions, feature = "dev-overrides"))]
+        dev: matches!(serving, Serving::Dev),
     };
+    #[cfg(not(any(debug_assertions, feature = "dev-overrides")))]
+    let _ = serving;
     // The person's workspace is founded behind an app's connection, which only a Unix socket
     // carries.
     #[cfg(not(unix))]
@@ -10672,8 +10678,8 @@ fn identity_service(
     tilo_identity::broker::spawn(socket, workspaces, keys, Arc::new(person))
 }
 
-/// The person-record kinds of the surfaces this runtime holds. Started with
-/// `--dev`, an app that is not installed is a build under development (as
+/// The person-record kinds of the surfaces this runtime holds. Served in the runtime's dev
+/// mode, an app that is not installed is a build under development (as
 /// [`RecordCreation`] treats it): the surface it attaches naming, which
 /// `tilolang dev` sets, is taken as its own, so its person records reach
 /// the person's workspace. An installed app runs only with its package's signed
@@ -10683,6 +10689,9 @@ pub(super) struct AttachedSurfaces {
     /// The person's workspace here, which the first app this daemon launched in it settles.
     #[cfg(unix)]
     pub(super) first: Arc<super::first_workspace::FirstWorkspace>,
+    /// Whether this runtime serves its dev mode, which a build without the developer override
+    /// gate does not have.
+    #[cfg(any(debug_assertions, feature = "dev-overrides"))]
     pub(super) dev: bool,
 }
 
@@ -10719,6 +10728,7 @@ impl tilo_identity::broker::PersonResourceTypes for AttachedSurfaces {
         }
     }
 
+    #[cfg(any(debug_assertions, feature = "dev-overrides"))]
     fn attached(&self, app_id: &str, surface: &[u8]) {
         if self.dev
             && self.apps.declared_resource_kinds(app_id).is_none()

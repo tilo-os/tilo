@@ -182,7 +182,7 @@ run = "python3 tools/policy/check_kernel_dev_build.py"
 
 [[step]]
 name = "dev-overrides-contract"
-label = "Dev overrides stay out of production images, and every documented control is read"
+label = "Dev overrides and the daemon's dev mode stay out of release builds, and every documented control is read"
 run = "python3 tools/policy/check_dev_overrides_contract.py"
 
 [[step]]

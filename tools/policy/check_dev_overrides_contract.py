@@ -12,7 +12,15 @@ sampling heap allocator, for test builds alone. `--all-features` would turn
 them on too.
 
 Every `os/Containerfile*` is a production build except the dev image
-(`os/Containerfile.dev`), which is the one place these features belong.
+(`os/Containerfile.dev`), which is the one place these features belong. No
+release recipe outside `os/` — the macOS app, the app packages, the Windows
+and distribution builds, the publishing scripts — may enable `dev-overrides`
+either, and no shipped crate may name it for the daemon. A crate no image packs
+may, and the one that unifies the workspace's features is exempt by name.
+
+The daemon's dev mode is a test entry point, not a flag: `--dev` does not
+exist, the mode is compiled out without the same gate, and `--version` reports
+`daemon-dev-seat`, which no image may ship on.
 
 The same overrides are documented for people: `docs/performance-flags.md` is
 the reference for the runtime's own environment controls, and a control it
@@ -31,6 +39,9 @@ from pathlib import Path
 import re
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_test_support_shipping import feature_violations  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[2]
 OS_DIR = ROOT / "os"
@@ -38,6 +49,32 @@ DEV_IMAGE_FILES = frozenset({"Containerfile.dev"})
 FORBIDDEN = re.compile(
     r"(?<![\w-])(dev-overrides|dev-session|agent-control|hosted-test-control|--all-features)(?![\w-])"
 )
+# Trees outside os/, and the one script beside them, whose recipes build what ships.
+RELEASE_PATHS = (
+    "dist/macos", "dist/apps", "tools/ci/windows", "dist/rpm", "dist/debian", "dist/arch",
+    "dist/nix", "dist/build-binaries.sh", "tools/ci/publish",
+)
+DEV_OVERRIDE = re.compile(r"(?<![\w-])dev-overrides(?![\w-])")
+# A program only a check runs, never an artifact an image packs.
+RELEASE_EXEMPT = frozenset({"tools/ci/publish/tilo-sh-check-programs.sh"})
+# The Lounge's launcher carries the override only on its check arm; its release arm packs what a
+# tag publishes, so every other line of the file is scanned as usual.
+RELEASE_EXEMPT_LINES = {
+    "tools/ci/publish/lounge-app-programs.sh":
+        frozenset({"check) launcher_features=(--features dev-overrides) ;;"}),
+}
+RECIPE_SUFFIXES = frozenset({
+    ".sh", ".bash", ".py", ".rs", ".toml", ".plist", ".entitlements", ".c", ".h", ".cc",
+    ".cpp", ".m", ".mm", ".in", ".conf", ".chman", ".txt", ".json", ".yml", ".yaml", ".mk",
+    ".service", ".spec", ".nix",
+})
+# Crates whose dev-overrides feature changes what a shipped daemon does, and the tool that
+# unifies every workspace feature without being a crate any image packs.
+MANIFEST_GUARDED = ("tilo-runtime", "tilo-daemon")
+MANIFEST_EXEMPT = {
+    "tools/workspace-unify/Cargo.toml":
+        "it unifies every feature of the workspace for linting and is no packaged crate",
+}
 
 DOCUMENTED_FLAGS = ROOT / "docs" / "performance-flags.md"
 FLAG = re.compile(r"`(TILO_[A-Z0-9_]+)`")
@@ -58,7 +95,7 @@ class Violation:
 
     def headline(self) -> str:
         """The finding, one line: what main prints on stdout."""
-        return f"{self.path}:{self.line}: production image build enables `{self.token}`."
+        return f"{self.path}:{self.line}: release build enables `{self.token}`."
 
     def detail(self) -> str:
         """Why and the fix: what main prints on stderr after the headline."""
@@ -67,9 +104,9 @@ class Violation:
             "  socket that drives the session as the user; `dev-session` marks a binary as\n"
             "  loggable by the developer session entry; `agent-control` lets a local socket drive\n"
             "  the session; `hosted-test-control` carries test hooks and a sampling heap\n"
-            "  allocator. None may ship in a production image.\n"
-            "  Fix: remove the feature from this build. Dev-only binaries belong in\n"
-            "  os/Containerfile.dev (the dev image), never in a production Containerfile."
+            "  allocator. None may ship in a release build.\n"
+            "  Fix: remove the feature from this build. Dev-only binaries belong in a dev build,\n"
+            "  such as os/Containerfile.dev or dist/dev, never in a release recipe."
         )
 
     def __str__(self) -> str:
@@ -109,6 +146,77 @@ def audit(os_dir: Path = OS_DIR, root: Path = ROOT) -> list[Violation]:
     for path in production_containerfiles(os_dir):
         violations.extend(violations_in(path, root))
     return violations
+
+
+def is_recipe(path: Path) -> bool:
+    if not path.is_file():
+        return False
+    if path.name.startswith("Containerfile") or path.name == "PKGBUILD":
+        return True
+    if path.suffix in RECIPE_SUFFIXES:
+        return True
+    if path.suffix == "":
+        try:
+            with path.open("rb") as handle:
+                return handle.read(2) == b"#!"
+        except OSError:
+            return False
+    return False
+
+
+def release_paths(root: Path) -> list[Path]:
+    found: list[Path] = []
+    for name in RELEASE_PATHS:
+        base = root / name
+        if base.is_dir():
+            found.extend(sorted(path for path in base.rglob("*") if is_recipe(path)))
+        elif is_recipe(base):
+            found.append(base)
+    return found
+
+
+def release_recipe_violations(root: Path = ROOT) -> list[Violation]:
+    found: list[Violation] = []
+    for path in release_paths(root):
+        shown = path.relative_to(root).as_posix()
+        if shown in RELEASE_EXEMPT:
+            continue
+        exempt_lines = RELEASE_EXEMPT_LINES.get(shown, frozenset())
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("#") or line.strip() in exempt_lines:
+                continue
+            if match := DEV_OVERRIDE.search(line):
+                found.append(Violation(shown, number, match.group(0)))
+    return sorted(found, key=lambda violation: (violation.path, violation.line))
+
+
+@dataclass(frozen=True)
+class ManifestDev:
+    path: str
+    line: int
+    what: str
+
+    def headline(self) -> str:
+        return f"{self.path}:{self.line}: {self.what}."
+
+    def detail(self) -> str:
+        return (
+            "  Why: `dev-overrides` makes the daemon honour developer credentials and serve app\n"
+            "  builds under development; no crate any image packs may turn it on. Fix: keep it in\n"
+            "  a dev-dependency or a dev build's features."
+        )
+
+
+def manifest_violations(root: Path = ROOT) -> list[ManifestDev]:
+    """Every manifest that enables the guarded crates' dev overrides for a shipped build."""
+    return [
+        ManifestDev(path, line, what)
+        for path, line, what in feature_violations(
+            root, MANIFEST_GUARDED, "dev-overrides", forwarding=True
+        )
+        if path not in MANIFEST_EXEMPT
+    ]
 
 
 @dataclass(frozen=True)
@@ -203,13 +311,18 @@ def unread_flags(root: Path = ROOT, doc: Path = DOCUMENTED_FLAGS) -> list[Unread
 
 
 def main() -> int:
-    violations = audit()
+    violations = audit() + release_recipe_violations()
+    manifests = manifest_violations()
     unread = unread_flags()
-    if violations or unread:
+    if violations or manifests or unread:
         for violation in violations:
             sys.stderr.flush()
             print(violation.headline(), flush=True)
             print(violation.detail(), file=sys.stderr)
+        for manifest in manifests:
+            sys.stderr.flush()
+            print(manifest.headline(), flush=True)
+            print(manifest.detail(), file=sys.stderr)
         for flag in unread:
             sys.stderr.flush()
             print(flag.headline(), flush=True)
@@ -219,6 +332,7 @@ def main() -> int:
     controls = len({flag for _, flag in documented_flags()})
     print(
         f"Dev-override contract OK ({count} production Containerfiles, "
+        f"{len(RELEASE_PATHS)} release paths, "
         f"{controls} documented controls read by the tree)",
         file=sys.stderr,
     )
