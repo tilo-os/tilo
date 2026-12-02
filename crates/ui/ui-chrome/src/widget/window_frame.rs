@@ -63,7 +63,9 @@ pub struct WindowFrameProps {
     #[component(data)]
     pub name: Option<String>,
     /// The glyph the frame's own bar shows before the window's name, by its icon name (the app's
-    /// own, `w.icon`): a window whose content has no header row still says what it shows.
+    /// own, `w.icon`): a window whose content has no header row still says what it shows. The
+    /// name is the same in every language, so it is data, never words of a catalogue.
+    #[component(data)]
     pub glyph: Option<String>,
     /// Whether it is the window in front, the one the keyboard goes to.
     pub focused: bool,

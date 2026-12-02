@@ -1228,7 +1228,6 @@ d-xo5mha7p = Katalog
     .w-flatpak-repositories = Flatpak-Repositories
     .w-trust-and-moderation = Vertrauen und Moderation
     .w-back-to-apps = Zurück zu den Apps
-    .w-package = Paket
     .w-categories = Kategorien
     .w-reading-the-sources = Quellen werden gelesen
     .w-could-not-read-the-sources = Quellen konnten nicht gelesen werden

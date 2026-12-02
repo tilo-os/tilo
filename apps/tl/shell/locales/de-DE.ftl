@@ -2242,9 +2242,6 @@ d-6p4qx5lf = Steuerungsbezeichnung
 d-mqcgotiw = Stiltitel
     .w-strips = Streifen
 
-d-inhjxrxz = Fenstersymbol
-    .w-app-window = app-window
-
 d-24skrsf6 = Abfrageüberschrift
     .w-looking-for-in = Suche nach { $text } in { $in_app }
 

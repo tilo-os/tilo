@@ -413,6 +413,32 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase an_icon_a_template_is_given_is_no_message;
+    // `icon: "package"` names a glyph, the same in every language: the words beside it are the
+    // caller's message, the icon's name is not.
+    {
+        let c = compile(
+            "type Talk {\n    topic: Text\n}\nroot Talk\ndefault view talk for Talk\nview talk(t: Talk) {\n    state chosen: Text\n    std.places(chosen, [], \"Every topic\", icon: \"package\")\n}",
+        );
+        crate::common::validate(&c.wasm);
+        let source = tilolang::messages::source_catalogue(&c.meta);
+        assert!(source.contains(".w-every-topic = Every topic"), "{source}");
+        assert!(!source.contains("= package"), "an icon's name is no message: {source}");
+    }
+
+    phase an_icon_a_view_is_given_is_no_message;
+    // The same for a view of the app's own that hands its `icon` on: the glyph's name is no message,
+    // the label beside it is.
+    {
+        let c = compile(
+            "type Talk {\n    topic: Text\n}\nroot Talk\ndefault view talk for Talk\nview talk(t: Talk) {\n    mark(\"Pinned talk\", icon: \"pin\")\n}\nview mark(label: Text, icon: Option<Text>) {\n    state chosen: Text\n    std.places(chosen, [], label, icon: icon)\n}",
+        );
+        crate::common::validate(&c.wasm);
+        let source = tilolang::messages::source_catalogue(&c.meta);
+        assert!(source.contains(".w-pinned-talk = Pinned talk"), "{source}");
+        assert!(!source.contains("= pin\n"), "an icon's name is no message: {source}");
+    }
+
     phase a_plain_buttons_label_is_a_message;
     // A button with words of its own (`button("Take one off", on: ...)`) shows them as the button's
     // label, so they are the view's message like any other words it shows, positional or named.

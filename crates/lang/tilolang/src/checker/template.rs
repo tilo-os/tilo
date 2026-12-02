@@ -611,10 +611,11 @@ impl Checker<'_> {
                     // The parameter's type is the template's, read where its call stands.
                     let want = self.type_in_at(t.ns.as_deref(), te, &types);
                     // A text parameter is words the view shows: the literal given to it is this view's
-                    // message (i18n.md §2).
+                    // message (i18n.md §2). One named `icon` names a glyph, never words.
                     if self.st.ctx == Ctx::View
                         && !want.is_error()
                         && super::component::shows_text(&want)
+                        && !super::component::names_icon(&p.name.name)
                     {
                         self.mark_shown(&a.value);
                     }

@@ -2001,6 +2001,12 @@ pub(super) fn shows_text(ty: &Ty) -> bool {
     }
 }
 
+/// Whether a view's text parameter named `name` names an icon (`icon: "package"`) rather than
+/// holding words it shows: the glyph's name is the same in every language, so no catalogue has it.
+pub(super) fn names_icon(name: &str) -> bool {
+    name == "icon"
+}
+
 pub(super) fn shows_words(ty: &Type) -> bool {
     match ty {
         Type::Text => true,

@@ -1624,7 +1624,7 @@ impl Checker<'_> {
             args.iter().partition(|a| is_node_arg(self, a));
         let param_args: Vec<ast::Arg> = param_args.into_iter().cloned().collect();
         // The literals a view's text parameters show are the caller's messages (i18n.md §2), as a
-        // component's are.
+        // component's are; a parameter named `icon` names a glyph instead.
         let mut positional = 0usize;
         for a in &param_args {
             let param = match &a.name {
@@ -1638,6 +1638,7 @@ impl Checker<'_> {
             if let Some(p) = param
                 && self.st.ctx == Ctx::View
                 && super::component::shows_text(&p.ty)
+                && !super::component::names_icon(&p.name)
             {
                 self.mark_shown(&a.value);
             }

@@ -6365,10 +6365,11 @@
         },
         {
           "name": "glyph",
-          "doc": "The glyph the frame's own bar shows before the window's name, by its icon name (the app's own, `w.icon`): a window whose content has no header row still says what it shows.",
+          "doc": "The glyph the frame's own bar shows before the window's name, by its icon name (the app's own, `w.icon`): a window whose content has no header row still says what it shows. The name is the same in every language, so it is data, never words of a catalogue.",
           "type": {
             "option": "text"
-          }
+          },
+          "data": true
         },
         {
           "name": "focused",

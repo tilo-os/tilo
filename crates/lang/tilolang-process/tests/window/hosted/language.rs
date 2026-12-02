@@ -83,6 +83,42 @@ fn a_hosted_windows_own_words_read_in_its_language() {
     );
 }
 
+/// The Store's sidebar reads in German and keeps its glyphs. The icon its "All apps" place is
+/// given is a glyph's name, the same in every language: a catalogue that translated it named no
+/// glyph, and the place stood without one for anyone whose desktop speaks German.
+#[test]
+fn the_stores_places_keep_their_glyph_in_german() {
+    fn nav_item<'a>(
+        node: &'a tilo_app_window::UiNode,
+        label: &str,
+    ) -> Option<&'a tilo_app_window::UiNode> {
+        if node.kind == "ui.NavItem"
+            && node.props.get("label") == Some(&tilo_app_window::Value::text(label))
+        {
+            return Some(node);
+        }
+        node.children
+            .iter()
+            .find_map(|child| nav_item(child, label))
+    }
+    let mut store = Session::in_language("so.tilo.store", "ada", "de-DE");
+    let shell = store
+        .hosted()
+        .view()
+        .and_then(tilo_app_window::AppWindow::composed)
+        .cloned()
+        .expect("the Store's window composed its shell");
+    let all = nav_item(&shell, "Alle Apps").expect("the Store's sidebar reads in German");
+    assert_eq!(
+        all.props
+            .get("icon")
+            .map(tilo_app_window::reconcile::display)
+            .as_deref(),
+        Some("package"),
+        "the place keeps its glyph's own name: {all:?}"
+    );
+}
+
 /// A language the person chooses in Settings while hosted windows are open relabels them where
 /// they stand, all of them: the session says their language on every host's api, as it says their
 /// formats, and every word each window paints reads in it on the next frame, without a window

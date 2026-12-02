@@ -124,6 +124,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.calculator" => "../../../apps/tl/calculator",
         "so.tilo.slides" => "../../../apps/tl/slides",
         "so.tilo.passwords" => "../../../apps/tl/passwords",
+        "so.tilo.store" => "../../../apps/tl/store",
         other => panic!("no test package is {other}"),
     }
 }
