@@ -758,7 +758,7 @@ where
 
     #[must_use]
     pub fn max_offset(&self) -> f64 {
-        (self.content_extent() - self.viewport).max(0.0)
+        scroll_range(self.content_extent(), self.viewport)
     }
 
     #[must_use]
@@ -1257,7 +1257,7 @@ where
 
     #[must_use]
     pub fn max_offset(&self) -> f64 {
-        (self.content_extent() - self.viewport).max(0.0)
+        scroll_range(self.content_extent(), self.viewport)
     }
 
     /// Capture the first visible stable key before a model mutation.
@@ -1639,6 +1639,20 @@ fn valid_height(value: f64) -> f64 {
         value.max(1.0)
     } else {
         1.0
+    }
+}
+
+/// How far rows that come to `extent` scroll in a view `viewport` tall. Rows that end within
+/// [`FIT_EPS`](crate::widget::FIT_EPS) of the view fit it, as a scroll view's content does: a box
+/// rounded onto the pixel grid ends half a pixel short of rows that stand at their own
+/// fractional heights, and a range of that half pixel would take a wheel the view around the
+/// list should have, to move nothing a person sees.
+fn scroll_range(extent: f64, viewport: f64) -> f64 {
+    let over = extent - viewport;
+    if over <= crate::widget::FIT_EPS {
+        0.0
+    } else {
+        over
     }
 }
 
@@ -2237,6 +2251,19 @@ mod tests {
                 assert_eq!(view.item_height(3), Some(73.0));
                 assert_eq!(view.resident_measurements(), 1);
                 assert!(!view.remap_key(&"missing", "unused"));
+            }
+
+            {
+                // Rows that end half a pixel past the box they are laid in fit it: there is
+                // nothing to scroll to.
+                let mut view = SparseVirtualViewport::<u64>::new(20.5);
+                view.reconcile(3, |_| None, None);
+                view.set_viewport(61.0);
+                assert_eq!(view.max_offset(), 0.0, "half a pixel over fits");
+                view.set_offset(0.5);
+                assert_eq!(view.offset(), 0.0, "and the view stays at its start");
+                view.set_viewport(60.75);
+                assert_eq!(view.max_offset(), 0.75, "more than half a pixel over scrolls it all");
             }
 
             {

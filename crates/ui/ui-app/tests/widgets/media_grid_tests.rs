@@ -879,6 +879,25 @@ fn a_wallpaper_grid_scrolls_with_the_page_it_stands_on() {
     );
 }
 
+/// The first turn of a wheel over the picker moves the page it stands on: the grid shows every
+/// card it holds, so it has nothing of its own to scroll and leaves the wheel to the page.
+#[test]
+fn the_first_wheel_over_the_wallpaper_grid_scrolls_the_page() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(30)));
+    let mut window = appearance_page(rows, (604, 784));
+    assert!(settle_within(&mut window, 60), "the page loads");
+    window.hover_at(302.0, 600.0);
+    let top = widgets(&window, "MediaGrid")[0].y0;
+    window.scroll(0.0, -6.0);
+    assert!(settle_within(&mut window, 600), "the scroll settles");
+    let moved = widgets(&window, "MediaGrid")[0].y0;
+    assert!(
+        moved < top - 1.0,
+        "the page scrolled the grid up: {top} then {moved}"
+    );
+}
+
 /// A window widened from a narrow column to a wider one lays the library out at the columns the
 /// new width holds, and settles there.
 #[test]
