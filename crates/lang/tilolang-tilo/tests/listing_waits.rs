@@ -46,11 +46,23 @@ default view board for Board
 struct Held {
     inner: Rc<tilo_resource_store::LocalPort>,
     holding: Cell<bool>,
+    /// Holds only the listings a filter of the view's own narrows, beyond what holds them: the
+    /// store answers the collection whole and is slower with the narrowed listing.
+    narrowed_only: bool,
+    /// Whether a narrowed listing was asked of it.
+    asked_narrowed: Cell<bool>,
 }
 
 impl tilo_resource_store::Port for Held {
     fn command(&self, command: Command) -> Result<Reply, String> {
-        if self.holding.get() && matches!(command, Command::Query(_)) {
+        let filters = match &command {
+            Command::Query(query) => Some(query.filters.len()),
+            Command::Count { filters, .. } => Some(filters.len()),
+            _ => None,
+        };
+        if self.holding.get() && filters.is_some_and(|filters| !self.narrowed_only || filters > 1) {
+            self.asked_narrowed
+                .set(self.asked_narrowed.get() || filters.is_some_and(|filters| filters > 1));
             return Ok(Reply::Pending);
         }
         self.inner.command(command)
@@ -98,6 +110,8 @@ fn a_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
     let held = Rc::new(Held {
         inner: Rc::new(tilo_resource_store::LocalPort::in_memory()),
         holding: Cell::new(false),
+        narrowed_only: false,
+        asked_narrowed: Cell::new(false),
     });
     let store = ResourceStore::new(Rc::clone(&held) as Rc<dyn tilo_resource_store::Port>);
     let host = Host::open(store, Actor::from(MemberId::person("ada")), None, || None)
@@ -173,5 +187,135 @@ fn a_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
     assert!(
         answered.iter().any(|text| text == "Milk"),
         "the board lists its item once the store answers: {answered:?}"
+    );
+}
+
+/// The shell's app in small: a layout whose strips and places stand in collections, and a view
+/// that offers its start cards only when no strip of the workspace shows a place, as the shell's
+/// own does.
+const SHELL_LIKE: &str = r#"app test.strips "Strips"
+
+type Layout {
+    strips: Collection<Strip>
+    places: Collection<Place>
+}
+
+type Strip {
+    key: Text
+    workspace: Text
+}
+
+type Place {
+    strip: Text
+}
+
+root layout: Layout
+
+fn holds_nothing(a: Layout, workspace: Text) -> Bool {
+    for s in a.strips.filter(s -> s.workspace == workspace) {
+        if not a.places.filter(p -> p.strip == s.key).is_empty() {
+            return false
+        }
+    }
+    return true
+}
+
+view layout(a: Layout) {
+    if holds_nothing(a, "w1") {
+        text("Start something")
+    } else {
+        text("A window stands")
+    }
+}
+
+default view layout for Layout
+"#;
+
+/// The workspace's strip holds a place, and the store has not answered the filtered listings the
+/// view reads when it first runs: the view waits rather than offering the start cards of an empty
+/// workspace, and shows the window once the store answers.
+#[test]
+fn a_filtered_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
+    let held = Rc::new(Held {
+        inner: Rc::new(tilo_resource_store::LocalPort::in_memory()),
+        holding: Cell::new(false),
+        narrowed_only: true,
+        asked_narrowed: Cell::new(false),
+    });
+    let store = ResourceStore::new(Rc::clone(&held) as Rc<dyn tilo_resource_store::Port>);
+    let host = Host::open(store, Actor::from(MemberId::person("ada")), None, || None)
+        .expect("a host over the held store");
+    host.load_builtin(SHELL_LIKE, "")
+        .expect("the app loads over the held store");
+    let package = host.package("test.strips").expect("the app is loaded");
+    let ty = |name: &str| {
+        package
+            .meta
+            .types
+            .iter()
+            .find(|ty| ty.name == name)
+            .unwrap_or_else(|| panic!("the app declares {name}"))
+            .clone()
+    };
+    let (layout, strip, place) = (ty("Layout"), ty("Strip"), ty("Place"));
+    let field = |owner: &str, name: &str| {
+        ty(owner)
+            .fields
+            .iter()
+            .find(|field| field.name == name)
+            .unwrap_or_else(|| panic!("{owner} holds {name}"))
+            .id
+            .clone()
+    };
+    let root = host
+        .root_resource("test.strips", &layout.id)
+        .expect("the layout is made");
+    let text = |value: &str| Value::Text(value.to_owned());
+    host.runtime()
+        .apply_origin(
+            "test",
+            vec![
+                OriginWrite::Insert {
+                    owner: root.clone(),
+                    field: field("Layout", "strips"),
+                    ty: strip.id,
+                    fields: vec![
+                        (field("Strip", "key"), text("s1")),
+                        (field("Strip", "workspace"), text("w1")),
+                    ],
+                },
+                OriginWrite::Insert {
+                    owner: root,
+                    field: field("Layout", "places"),
+                    ty: place.id,
+                    fields: vec![(field("Place", "strip"), text("s1"))],
+                },
+            ],
+            Some("2026-01-01T00:00:00Z".to_owned()),
+        )
+        .expect("the strip and its place are written");
+
+    held.holding.set(true);
+    let mut view = host
+        .open_main("test.strips")
+        .expect("the layout's view opens");
+    let waiting = shown(view.tree());
+    assert!(
+        held.asked_narrowed.get(),
+        "the view read a narrowed listing"
+    );
+    assert!(
+        !waiting.iter().any(|text| text == "Start something"),
+        "listings on their way are not an empty workspace: {waiting:?}"
+    );
+
+    // The store answered: the view that waited for it runs again and shows the window.
+    held.holding.set(false);
+    host.runtime().store_answered();
+    view.poll_patches().expect("the view runs again");
+    let answered = shown(view.tree());
+    assert!(
+        answered.iter().any(|text| text == "A window stands"),
+        "the workspace's window shows once the store answers: {answered:?}"
     );
 }

@@ -514,11 +514,16 @@ impl Told {
         held.outdated.extend(coming);
     }
 
-    /// The workspace's resources moved on: what the store kept of its reads is read again.
+    /// The workspace's resources moved on: what the store kept of its reads is read again. A read
+    /// still on its way answers what stood before the move: its answer wakes the pass waiting for
+    /// it, which asks again, and is not kept. Forgotten with the rest, that answer would wake
+    /// nothing, and a view that drew its waiting state for it (the shell's layout right after
+    /// its own write moved the record) would wait for good.
     fn forget(&self) {
         let mut held = self.lock();
         held.answers.clear();
-        held.waited.clear();
+        let coming: Vec<String> = held.waited.iter().cloned().collect();
+        held.outdated.extend(coming);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, GaveUp> {
@@ -1052,6 +1057,47 @@ mod tests {
             "the woken pass reads what the write left"
         );
         drop(waits);
+    }
+
+    /// A read the pass gave up on, whose answer comes after the workspace moved on, still wakes
+    /// the pass, which asks again and reads the record as it moved. A view that drew its waiting
+    /// state for the read waits for that wake: the shell's layout, right after its own write came
+    /// back from the device as a move of its record.
+    #[test]
+    fn a_read_on_its_way_when_the_workspace_moves_wakes_the_pass_and_is_asked_again() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, _) = commands();
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        let first = asked_of(&told, &asked, runtime.handle(), "app", &read, async move {
+            let _ = answering.await;
+            Ok(b"0".to_vec())
+        });
+        assert!(
+            first.is_ok_and(|reply| reply == super::pending().unwrap()),
+            "the read is on its way"
+        );
+        record.fetch_add(1, Ordering::SeqCst);
+        told.forget();
+        answer.send(()).unwrap();
+        wakes
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the answer wakes the pass that waited for it");
+        let _waits = WaitsForAnswers::now();
+        assert_eq!(
+            asked_of(
+                &told,
+                &asked,
+                runtime.handle(),
+                "app",
+                &read,
+                read_of(&record)
+            )
+            .unwrap(),
+            b"1",
+            "the woken pass reads the record as it moved"
+        );
     }
 
     /// A move of the apps' records waits for the device's answer however slow: one refused on an
