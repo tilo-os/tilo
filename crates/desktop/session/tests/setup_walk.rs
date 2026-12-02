@@ -6,13 +6,13 @@
 
 use std::time::Duration;
 
-use tilo_compositor::OutputConfig;
+use tilo_compositor::{InputEvent, OutputConfig};
 use tilo_onboarding_session::ceremony::Ceremony;
 use tilo_onboarding_session::identity::MintedIdentity;
 use tilo_session::{BeforeShell, Options, Session};
 use ui::window_targets::TargetAction;
 
-use crate::common::{KEY_ESCAPE, click, headless, key, type_text, until};
+use crate::common::{BTN_LEFT, KEY_ESCAPE, click, headless, key, type_text, until};
 
 const INTRO: &str = "Set up your Tilo identity";
 const EXISTING: &str = "Use your existing identity";
@@ -359,7 +359,30 @@ fn the_page_a_press_moves_setup_to_is_offered_at_once() {
     let mut session = session_with(ceremony);
     to_backup(&mut session);
     let (x, y, width, height) = rect_of(&mut session, LATER);
-    click(&mut session, (x + width / 2.0, y + height / 2.0));
+    let at = (x + width / 2.0, y + height / 2.0);
+    // The person's click on the control, then the one frame that takes it: no pass serves what
+    // the press asked between that frame and the listing.
+    session
+        .compositor()
+        .input(InputEvent::PointerMotion { x: at.0, y: at.1 })
+        .expect("the pointer over the control");
+    session
+        .compositor()
+        .input(InputEvent::PointerButton {
+            button: BTN_LEFT,
+            pressed: true,
+        })
+        .expect("the press");
+    session
+        .compositor()
+        .input(InputEvent::PointerButton {
+            button: BTN_LEFT,
+            pressed: false,
+        })
+        .expect("the release");
+    session
+        .step(Duration::from_millis(1))
+        .expect("the frame the press takes");
     assert!(
         offers(&session, FINISH),
         "the hand-off the press moved to is offered by the listing that took the press"
