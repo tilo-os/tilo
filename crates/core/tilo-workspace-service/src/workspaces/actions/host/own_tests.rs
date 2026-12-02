@@ -1404,11 +1404,19 @@ async fn a_make_is_placed_only_where_the_question_named() {
     let asked = kept_at_root(workspaces, &waits).await;
     let mut forged = taken_in(workspaces, &asked.at).await;
     // The same question, as the agent asked it once more, its place kept for another device
-    // than the one it names.
+    // than the one it names: an address that device signed for the workspace the make makes.
     forged.request.invocation = tilo_actions::InvocationId::new();
     forged.request = signed_by_its_agent(forged.request, &narrow);
     forged.at.record = forged.request.invocation.0.to_string();
-    forged.context["place"]["device"] = json!(hex::encode([9; 32]));
+    let elsewhere = Site::new().await;
+    let other_place = elsewhere
+        .parts()
+        .0
+        .make_place(&crate::workspaces::at_root::made_id(
+            forged.request.invocation,
+        ))
+        .unwrap();
+    forged.context["place"] = serde_json::to_value(other_place).unwrap();
     let store = workspaces.asked_store().unwrap();
     store.take_in(vec![forged.clone()]);
     let before = workspaces.own_workspaces_of(&here).len();
@@ -1429,6 +1437,7 @@ async fn a_make_is_placed_only_where_the_question_named() {
         before,
         "nothing is made"
     );
+    elsewhere.server.shutdown().await;
     site.server.shutdown().await;
 }
 
