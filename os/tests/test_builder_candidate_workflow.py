@@ -26,6 +26,11 @@ def canary_arm(mode):
     return textwrap.dedent(match.group(1))
 
 
+def idle(on):
+    """Whether `on` runs when idle, at whatever cadence paces it."""
+    return any(word == 'idle' or word.startswith('idle:') for word in on)
+
+
 def nextest_invocations(script):
     """The (package, test target, filterset) of each cargo nextest run in `script`."""
     calls = re.findall(r'-p (\S+) --test (\S+)\s*\\\n\s*-E \'([^\']*)\'', script)
@@ -170,7 +175,8 @@ class BuilderCandidates(unittest.TestCase):
         # t has no aarch64 node, so only x86_64's runs anywhere by itself.
         self.assertNotIn('on', tests)
         [x86_64] = [s for s in tests['matrix']['set'] if s['when'] == {'arch': 'x86_64'}]
-        self.assertEqual(x86_64['on'], ['dispatch', 'idle'])
+        self.assertIn('dispatch', x86_64['on'])
+        self.assertTrue(idle(x86_64['on']), x86_64['on'])
         # Every signature and publication waits for the candidate's Chromium; a release
         # (a release tag's push) also for its browser regressions, a dev one where they ran.
         for name in ('sign-ci-builder', 'sign-dev-ci-builder', 'publish-ci-builder'):
