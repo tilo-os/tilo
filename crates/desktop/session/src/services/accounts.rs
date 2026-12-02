@@ -117,8 +117,8 @@ pub(crate) fn serve(wake: tilo_service::Wake) -> Result<Served, String> {
         wake,
     });
     let accepting = Arc::clone(&pages);
-    let acceptor = SocketAcceptor::spawn("tilo-accounts", path.clone(), move |stopped| {
-        accept(&listener, &accepting, &stopped);
+    let acceptor = SocketAcceptor::spawn("tilo-accounts", listener, move |listener, stopped| {
+        accept(listener, &accepting, stopped);
     })
     .map_err(|error| format!("start the accounts service: {error}"))?;
     tracing::info!(path = %path.display(), "connecting to accounts' servers for Settings");

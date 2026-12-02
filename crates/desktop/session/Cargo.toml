@@ -476,7 +476,7 @@ tilo-session-logging = { path = "../session-logging" }
 # The watchdog that ends a session whose main loop stopped for good.
 tilo-liveness = { path = "../../platform/liveness" }
 # The room left on the person's filesystems, for the storage notice.
-rustix = { workspace = true, features = ["fs", "process"] }
+rustix = { workspace = true, features = ["fs", "net", "process"] }
 # Planning and starting the apps the person opens.
 tilo-app-launch = { path = "../app-launch" }
 # The Windows compatibility service the Windows Apps manager reaches.

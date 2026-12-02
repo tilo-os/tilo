@@ -102,8 +102,8 @@ fn serve_at(path: &Path, wake: tilo_service::Wake) -> Result<Served, String> {
     let sides = Arc::new(Mutex::new(Vec::new()));
     let copies = Copies::default();
     let accepting = (Arc::clone(&sides), Arc::clone(&copies));
-    let acceptor = SocketAcceptor::spawn("tilo-clipboard", path.to_path_buf(), move |stopped| {
-        accept(&listener, &accepting, &wake, &stopped);
+    let acceptor = SocketAcceptor::spawn("tilo-clipboard", listener, move |listener, stopped| {
+        accept(listener, &accepting, &wake, stopped);
     })
     .map_err(|error| format!("start the clipboard service: {error}"))?;
     tracing::info!(path = %path.display(), "serving the clipboard to the apps");

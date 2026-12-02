@@ -219,11 +219,14 @@ impl Tools {
         let listener = tilo_files::native::socket::bind(&path)
             .map_err(|error| format!("bind the tools socket {}: {error}", path.display()))?;
         let accepting = handle.clone();
-        let acceptor =
-            crate::services::SocketAcceptor::spawn("tilo-tools", path.clone(), move |stopped| {
-                accept(&listener, &accepting, &stopped);
-            })
-            .map_err(|error| format!("start the tools service: {error}"))?;
+        let acceptor = crate::services::SocketAcceptor::spawn(
+            "tilo-tools",
+            listener,
+            move |listener, stopped| {
+                accept(listener, &accepting, stopped);
+            },
+        )
+        .map_err(|error| format!("start the tools service: {error}"))?;
         tracing::info!(path = %path.display(), "serving an app's typed opens");
         Ok(Self {
             handle,

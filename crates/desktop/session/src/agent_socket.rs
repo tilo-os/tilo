@@ -339,8 +339,8 @@ pub(crate) fn serve(path: &std::path::Path, taking: Taking) -> io::Result<AgentS
         .spawn(move || hand(entered, &handing, agent_key))?;
     let acceptor = crate::services::SocketAcceptor::spawn(
         "tilo-agent-socket",
-        path.to_path_buf(),
-        move |stopped| {
+        listener,
+        move |listener, stopped| {
             for stream in listener.incoming() {
                 if stopped.load(std::sync::atomic::Ordering::Acquire) {
                     return;

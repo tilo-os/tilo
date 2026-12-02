@@ -45,10 +45,15 @@ pub(crate) mod clipboard;
 pub(crate) mod notify;
 
 /// Keeps a socket-accepting thread alive while its service is held and stops it on drop: sets the
-/// stop flag, wakes the blocking `accept` call with a throwaway connection to `path`, and joins
+/// stop flag, shuts the listener down, which ends the blocking `accept` with an error, and joins
 /// the thread so sessions do not leak background threads across tests.
+///
+/// The listener is reached through its own socket, never through its path: another session of
+/// the same login (two devices in one test process) binds the same path after this one, and a
+/// connection made to the path would go to that session's listener, leaving this one's `accept`
+/// waiting for good.
 pub(crate) struct SocketAcceptor {
-    path: std::path::PathBuf,
+    listener: std::os::fd::OwnedFd,
     stopped: Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -60,16 +65,19 @@ impl SocketAcceptor {
     )]
     pub(crate) fn spawn(
         name: &str,
-        path: std::path::PathBuf,
-        f: impl FnOnce(Arc<std::sync::atomic::AtomicBool>) + Send + 'static,
+        listener: std::os::unix::net::UnixListener,
+        f: impl FnOnce(&std::os::unix::net::UnixListener, &std::sync::atomic::AtomicBool)
+        + Send
+        + 'static,
     ) -> std::io::Result<Self> {
         let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::clone(&stopped);
+        let shut = std::os::fd::OwnedFd::from(listener.try_clone()?);
         let thread = std::thread::Builder::new()
             .name(name.into())
-            .spawn(move || f(stop))?;
+            .spawn(move || f(&listener, &stop))?;
         Ok(Self {
-            path,
+            listener: shut,
             stopped,
             thread: Some(thread),
         })
@@ -80,9 +88,16 @@ impl Drop for SocketAcceptor {
     fn drop(&mut self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::Release);
-        if tilo_files::native::socket::connect(&self.path).is_ok()
-            && let Some(thread) = self.thread.take()
-        {
+        // A listening socket shut down for reading answers every `accept`, the one waiting now
+        // and any after it, with an error: the thread sees the flag on its next turn and returns.
+        // Linux refuses the shutdown only for a descriptor that is no socket, which this one is
+        // from `spawn` on; were it refused, the thread would never return, so it is left to end
+        // with the process rather than waited for.
+        if let Err(error) = rustix::net::shutdown(&self.listener, rustix::net::Shutdown::Read) {
+            tracing::error!(%error, "a service's listener did not shut down; its thread is left");
+            return;
+        }
+        if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
@@ -973,7 +988,68 @@ mod data_usage {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Owner, Reach, Service, TABLE};
+    use super::{Owner, Reach, Service, SocketAcceptor, TABLE};
+
+    /// Accept on `listener` as the services do, handing each connection to `taken`.
+    fn acceptor(
+        name: &str,
+        listener: std::os::unix::net::UnixListener,
+        taken: std::sync::mpsc::Sender<&'static str>,
+        who: &'static str,
+    ) -> SocketAcceptor {
+        SocketAcceptor::spawn(name, listener, move |listener, stopped| {
+            for stream in listener.incoming() {
+                if stopped.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
+                }
+                if stream.is_ok() {
+                    taken.send(who).expect("the test hears what was taken");
+                }
+            }
+        })
+        .expect("the acceptor's thread starts")
+    }
+
+    /// Two sessions of one login in one process (two devices in a test) serve a service at the
+    /// same path: the second removes the first's socket file and binds its own. The first one
+    /// ends while the second still serves, and its accepting thread stops with it.
+    ///
+    /// Before, a service stopped its thread by connecting to its path, which reached the second
+    /// session's listener: the first one's `accept` never returned, and ending the session waited
+    /// for it for good.
+    #[test]
+    fn a_service_whose_path_another_session_took_over_still_stops() {
+        let dir = tempfile::tempdir().expect("a directory for the socket");
+        let path = dir.path().join("service.sock");
+        let (taken, heard) = std::sync::mpsc::channel();
+        let first = acceptor(
+            "first-acceptor",
+            tilo_files::native::socket::bind(&path).expect("the first session binds"),
+            taken.clone(),
+            "first",
+        );
+        std::fs::remove_file(&path).expect("the second session removes the first one's socket");
+        let second = acceptor(
+            "second-acceptor",
+            tilo_files::native::socket::bind(&path).expect("the second session binds"),
+            taken,
+            "second",
+        );
+
+        drop(first);
+
+        drop(tilo_files::native::socket::connect(&path).expect("the second session still serves"));
+        assert_eq!(
+            heard.recv().expect("a connection is taken"),
+            "second",
+            "the path leads to the second session's listener"
+        );
+        drop(second);
+        assert!(
+            heard.try_recv().is_err(),
+            "stopping took no connection of anybody's"
+        );
+    }
 
     /// The names a client in this tree dials: what the launcher hands an app at its launch
     /// ([`launcher::services::HANDED_SERVICES`]), what every app's manifest declares, and what a

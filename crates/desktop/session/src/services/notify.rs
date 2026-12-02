@@ -120,8 +120,8 @@ fn serve_at(path: &Path, notifications: Notifications) -> Result<Served, String>
     });
     let accepting = Arc::clone(&shown);
     let acceptor =
-        SocketAcceptor::spawn("tilo-notify-session", path.to_path_buf(), move |stopped| {
-            accept(&listener, &accepting, &notifications, &stopped);
+        SocketAcceptor::spawn("tilo-notify-session", listener, move |listener, stopped| {
+            accept(listener, &accepting, &notifications, stopped);
         })
         .map_err(|error| format!("start the notification service: {error}"))?;
     tracing::info!(path = %path.display(), "serving notifications to the apps");
