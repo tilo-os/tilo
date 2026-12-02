@@ -42,7 +42,19 @@
           "wait_for": "actions"
         },
         {
-          "wait_for": "Appearance"
+          "scroll": {
+            "dy": 400,
+            "at": "Keyboard shortcuts",
+            "to": "Appearance"
+          }
+        },
+        {
+          "press": "Appearance"
+        },
+        {
+          "wait_for": {
+            "shown": "Appearance"
+          }
         },
         {
           "targets": true

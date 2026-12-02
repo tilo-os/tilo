@@ -4525,6 +4525,11 @@ class Walk:
         turn brings into view is the step's failure."""
         dy = float(value["dy"])
         at = value.get("at")
+        to = value.get("to")
+        # A control already where a person points at it is not scrolled to: the list it stands in
+        # may show it at either end, and the row the wheel turns over may then be off screen.
+        if to is not None and (found := control(self.session, to)) is not None:
+            return {"scrolled_to": to, "turns": 0, "at": at, "rect": found["rect"]}
         if at:
             target = until_shown(f"the control {at!r}", lambda: control(self.session, at))
             x, y, w, h = target["rect"]
@@ -4535,7 +4540,6 @@ class Walk:
                 raise Failed(f"no window of {self.v['id']} to scroll in")
             left, top, wide, high = window["rect"]
             x, y = left + wide / 2, top + high / 2
-        to = value.get("to")
         if to is None:
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
             return {"scrolled": dy, "at": at}
