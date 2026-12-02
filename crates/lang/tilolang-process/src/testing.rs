@@ -163,33 +163,74 @@ impl Workspace {
                 &invoker,
                 &kinds,
             )),
-            mut command if command.writes() => {
-                if let Some(app) = self.process_of.borrow().as_deref() {
-                    made_by_process_of(&mut command, app);
-                }
-                let stamps = stamps_of(&command);
-                let mut store = self.store.borrow_mut();
-                // Every write is judged as the workspace's store judges one: the types and verbs
-                // the apps named, and the readers their types give.
-                let draft = tilo_resource_store::wire::draft(&mut store, command.clone())
-                    .map_err(|refused| refused.to_string())?;
-                store
-                    .check_batch(&draft, AUTHOR)
-                    .map_err(|refusal| format!("{refusal:?}"))?;
-                match wire::write(&mut store, command) {
-                    Ok(_) => {
-                        self.written.borrow_mut().extend(stamps);
-                        Ok(Reply::Written)
-                    }
-                    Err(refused) => Err(refused.to_string()),
-                }
-            }
+            command if command.writes() => self.take_write(command),
             command => {
                 let reader = reader.to_ascii_lowercase();
                 wire::read(&self.store.borrow(), &command, &wire::reads_as(&reader))
                     .ok_or_else(|| "the store answered no read".to_owned())
             }
         }
+    }
+
+    /// Carries a write out as the workspace's store carries one: drafted once, then judged and
+    /// kept as the store takes it in, so each change is judged and applied once.
+    fn take_write(&self, mut command: Command) -> Result<Reply, String> {
+        if let Some(app) = self.process_of.borrow().as_deref() {
+            made_by_process_of(&mut command, app);
+        }
+        let stamps = stamps_of(&command);
+        let mut store = self.store.borrow_mut();
+        // Every write is judged as the workspace's store judges one: the types and verbs the apps
+        // named, and the readers their types give.
+        let draft = tilo_resource_store::wire::draft(&mut store, command.clone())
+            .map_err(|refused| refused.to_string())?;
+        let outcome = if draft
+            .iter()
+            .any(|write| collab_types::stays_on_device(&write.doc))
+        {
+            // A document that stays on this device is kept here alone, judged as it is kept: the
+            // store takes a received change only for a document that travels.
+            store
+                .check_batch(&draft, AUTHOR)
+                .map_err(|refusal| format!("{refusal:?}"))?;
+            wire::write(&mut store, command)
+                .map(|_| ())
+                .map_err(|refused| refused.to_string())
+        } else {
+            // This device's own drafted changes to each document, judged and kept once, as the
+            // workspace service keeps them
+            // ([`tilo_resource_store::Store::receive_whole`]): each change is judged against the
+            // document as the ones before it leave it, and a refusal takes the document back to
+            // where it stood.
+            by_document(draft).into_iter().try_for_each(
+                |(doc, readers, writes)| -> Result<(), String> {
+                    let received = writes
+                        .into_iter()
+                        .map(|write| tilo_resource_store::Received {
+                            change: write.change,
+                            author: AUTHOR,
+                            claimed: None,
+                        })
+                        .collect();
+                    match store
+                        .receive_whole(
+                            &doc,
+                            &readers,
+                            received,
+                            &|_: &tilo_resource_store::Proposal<'_>| true,
+                        )
+                        .map_err(|error| error.to_string())?
+                    {
+                        None => Ok(()),
+                        Some((_, refusal)) => Err(format!("{refusal:?}")),
+                    }
+                },
+            )
+        };
+        outcome.map(|()| {
+            self.written.borrow_mut().extend(stamps);
+            Reply::Written
+        })
     }
 
     /// Declares, in the workspace's store, every app surface this process names, as a device's
@@ -349,6 +390,28 @@ fn stamps_of(command: &Command) -> Vec<tilo_resource_store::Stamp> {
         Command::Batch(commands) => commands.iter().flat_map(stamps_of).collect(),
         _ => Vec::new(),
     }
+}
+
+/// One document's writes, with the readers the document is kept under.
+type DocumentWrites = (String, String, Vec<tilo_resource_store::Written>);
+
+/// `writes` grouped by the document each reaches and the readers it is kept under, in the order
+/// each document first appears: one call of the store's own judging and keeping for each.
+fn by_document(writes: Vec<tilo_resource_store::Written>) -> Vec<DocumentWrites> {
+    let mut groups: Vec<DocumentWrites> = Vec::new();
+    let mut at: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for write in writes {
+        let key = (write.doc.clone(), write.readers.clone());
+        if let Some(&index) = at.get(&key) {
+            if let Some((_, _, held)) = groups.get_mut(index) {
+                held.push(write);
+            }
+        } else {
+            at.insert(key, groups.len());
+            groups.push((write.doc.clone(), write.readers.clone(), vec![write]));
+        }
+    }
+    groups
 }
 
 /// The instance's action directory as the broker holds it: the apps it was offered under, and
