@@ -1359,7 +1359,10 @@ def catalogue_range(root: Path, push: Push) -> int:
         # Building the compiler in the hook took the first attempt of a push 17 minutes
         # (2026-12-02, t's `cargo build -p tilolang-cli --no-default-features` through the
         # builder's cargo), before any lint had started.
-        leave_packages = lints_through_t()
+        # A tree that predates the whole-tree check has none to ask: it is judged here, as
+        # before, rather than passed over.
+        leave_packages = (lints_through_t()
+                          and policy_step_declared(root, TILOLANG_CATALOGUE_CHECK))
         patch = patch_identity(root, base, head)
         # Whether the packages were left to the whole-tree check is part of what a pass stands
         # for: a patch remembered from a machine that judged them is not one to skip them on.
