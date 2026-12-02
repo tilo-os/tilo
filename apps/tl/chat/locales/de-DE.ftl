@@ -289,6 +289,7 @@ d-jbezqvlc = Direkt
     .w-replay = { $name } erneut abspielen
     .w-about = Über { $name }
     .w-message = Nachricht an { $name }
+    .w-message-2 = Nachricht an { $name }
     .w-attach = Anhängen
     .w-send = Senden
     .w-wrote-this-in = { $name } schrieb dies in { $service }

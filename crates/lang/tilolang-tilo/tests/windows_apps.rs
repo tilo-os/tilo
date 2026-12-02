@@ -705,8 +705,8 @@ impl tilolang_tilo::instance::Platform for Session {
 struct Named;
 
 impl tilolang_tilo::runtime::NameHost for Named {
-    fn name(&self, who: &Actor) -> String {
-        who.id().to_owned()
+    fn name(&self, who: &Actor) -> Option<String> {
+        Some(who.id().to_owned())
     }
 }
 

@@ -422,9 +422,9 @@ struct Me {
 }
 
 impl tilolang_tilo::runtime::NameHost for Me {
-    fn name(&self, who: &Actor) -> String {
+    fn name(&self, who: &Actor) -> Option<String> {
         if who.person_id() == Some(self.id.as_str()) {
-            return self.name.clone();
+            return Some(self.name.clone());
         }
         tilolang_tilo::names::installed(who)
     }

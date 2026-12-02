@@ -303,7 +303,7 @@ pub struct Config {
 struct SharedNames(Rc<dyn NameHost>);
 
 impl NameHost for SharedNames {
-    fn name(&self, who: &Actor) -> String {
+    fn name(&self, who: &Actor) -> Option<String> {
         self.0.name(who)
     }
 

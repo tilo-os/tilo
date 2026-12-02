@@ -221,7 +221,8 @@ impl Convert<'_> {
             Value::Ref(reference) => wire::Value::Ref(resource(&reference.target)),
             Value::Actor(who) => wire::Value::Actor(wire::Actor {
                 id: who.clone(),
-                name: self.names.name(who),
+                // Unnamed reads as no name, which the control that shows it words itself.
+                name: self.names.name(who).unwrap_or_default(),
                 hue: self.names.hue(who),
                 picture: self.names.picture(who),
             }),
@@ -474,8 +475,8 @@ mod tests {
     struct Names;
 
     impl crate::runtime::NameHost for Names {
-        fn name(&self, _: &crate::runtime::Actor) -> String {
-            String::new()
+        fn name(&self, _: &crate::runtime::Actor) -> Option<String> {
+            Some(String::new())
         }
     }
 

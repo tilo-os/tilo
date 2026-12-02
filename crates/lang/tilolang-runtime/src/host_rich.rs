@@ -390,7 +390,8 @@ impl Core {
                     .names
                     .borrow()
                     .as_ref()
-                    .map_or_else(|| p.id().to_owned(), |host| host.name(&p));
+                    .and_then(|host| host.name(&p))
+                    .unwrap_or_else(|| p.id().to_owned());
                 // A mention links a person; anyone else is named in the text.
                 match p.member_id().filter(|member| member.is_person()) {
                     Some(person) => {

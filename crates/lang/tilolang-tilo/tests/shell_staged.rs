@@ -206,7 +206,26 @@ impl StagedWindow {
     /// The shell staged as its scenario `scenario`, its desktop in a window of `viewport` in
     /// `theme`.
     pub(crate) fn staged(scenario: &str, viewport: (u32, u32), theme: tilo_ui_base::Theme) -> Self {
-        Self::staged_over(scenario, viewport, theme, None)
+        Self::staged_over(
+            scenario,
+            viewport,
+            theme,
+            None,
+            "ada",
+            Rc::new(tilolang_tilo::names::Installed),
+        )
+    }
+
+    /// The shell staged as `scenario` for the person `me`, naming people as `names` does: a test
+    /// of what the bar says of a person nobody named yet, and of a reading that names them.
+    pub(crate) fn staged_with(
+        scenario: &str,
+        viewport: (u32, u32),
+        theme: tilo_ui_base::Theme,
+        me: &str,
+        names: Rc<dyn tilolang_runtime::NameHost>,
+    ) -> Self {
+        Self::staged_over(scenario, viewport, theme, None, me, names)
     }
 
     /// The shell staged as its scenario `scenario` with the window whose find address starts
@@ -227,6 +246,8 @@ impl StagedWindow {
                 only: only.to_owned(),
                 state,
             }),
+            "ada",
+            Rc::new(tilolang_tilo::names::Installed),
         )
     }
 
@@ -235,18 +256,18 @@ impl StagedWindow {
         viewport: (u32, u32),
         theme: tilo_ui_base::Theme,
         found: Option<StagedFind>,
+        me: &str,
+        names: Rc<dyn tilolang_runtime::NameHost>,
     ) -> Self {
         use tilolang_tilo::host::RootView;
         use tilolang_tilo::instance::{Config, Instance, Mode};
-        use tilolang_tilo::names::Installed;
 
         let (app_end, window_end) = tilo_render_protocol::patch::local::pair();
-        let names = Rc::new(Installed);
         let called = Called::default();
         let mut instance = Instance::new(
             Config {
                 app: SHELL.to_owned(),
-                me: "ada".into(),
+                me: me.into(),
                 mode: Mode::Live,
                 device: None,
                 store: tilolang_tilo::resources::ResourceStore::in_memory(),
@@ -408,4 +429,59 @@ impl StagedWindow {
             matches!(invocation, tilolang_runtime::delegate::Invocation::Action { name: asked, .. } if asked == name)
         })
     }
+}
+
+/// The bar's face says "You: open your card" while nobody has named the person, and the name the
+/// person's reading gives them once it does — the lookup says unnamed in its type, so the view
+/// words that case instead of reading the display stand-in as a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_bar_says_you_until_the_workspace_names_the_person() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use tilolang_runtime::{Actor, NameHost};
+
+    /// A reading of the person's name: none until the workspace names them, then the name.
+    struct Reading(Rc<RefCell<Option<String>>>);
+
+    impl NameHost for Reading {
+        fn name(&self, who: &Actor) -> Option<String> {
+            who.member_id().and_then(|_| self.0.borrow().clone())
+        }
+    }
+
+    let named: Rc<RefCell<Option<String>>> = Rc::default();
+    let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let mut theme = tilo_ui_base::Theme::dark();
+    theme.reduce_motion = true;
+    let mut shell = StagedWindow::staged_with(
+        "the default shell",
+        (1280, 800),
+        theme,
+        key,
+        Rc::new(Reading(Rc::clone(&named))),
+    );
+    let labels_of = |shell: &StagedWindow| -> Vec<String> {
+        shell
+            .accessible()
+            .into_iter()
+            .filter_map(|node| node.name)
+            .collect()
+    };
+    let labels = labels_of(&shell);
+    assert!(
+        labels.iter().any(|said| said == "You: open your card"),
+        "the bar words the person nobody named yet: {labels:?}"
+    );
+
+    // The workspace names them: the bar says their name without another open.
+    *named.borrow_mut() = Some("Bo".to_owned());
+    shell.instance.person_changed();
+    shell.exchange();
+    let labels = labels_of(&shell);
+    assert!(
+        labels.iter().any(|said| said == "Bo: open your card"),
+        "the bar says the name the reading gives: {labels:?}"
+    );
 }

@@ -3358,7 +3358,7 @@ fn device_words(device: invocations.ExecutingDevice, me: Actor) -> Text {
         if owner == me {
             "On {called}"
         } else {
-            let person = owner.name()
+            let person = owner.name() ?? phrase("tilolang-unnamed-member")
             "On {called}, a device of {person}"
         }
     } else { "On a device you can't identify, {key}" }

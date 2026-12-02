@@ -183,6 +183,7 @@ imports! {
     (MadeFrom, "made_from", "", "i"),
     (ActorEq, "actor_eq", "ii", "i"),
     (ActorName, "actor_name", "i", "i"),
+    (ActorShown, "actor_shown", "i", "i"),
     (ActorId, "actor_id", "i", "i"),
     (ActorPerson, "actor_person", "i", "i"),
     (Now, "now", "", "i"),

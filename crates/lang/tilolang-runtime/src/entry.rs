@@ -271,7 +271,8 @@ impl Look for Workspace<'_> {
                 let who = member.who();
                 let name = names
                     .as_ref()
-                    .map_or_else(|| who.id().to_owned(), |names| names.name(&who));
+                    .and_then(|names| names.name(&who))
+                    .unwrap_or_else(|| who.id().to_owned());
                 (name, who)
             })
             .collect()

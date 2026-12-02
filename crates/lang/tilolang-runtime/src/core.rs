@@ -147,8 +147,10 @@ pub trait OutsideSink {
 
 /// How an actor is called where a view shows it (`actor.name()`).
 pub trait NameHost {
-    /// The name to show for `who`.
-    fn name(&self, who: &crate::ids::Actor) -> String;
+    /// The name `who` goes by, or `None` when this host has none: nobody has named them yet, or
+    /// they are a person key no member list knows. A view words the unnamed case itself, so a
+    /// caller asking whether someone is named never hears a display stand-in as a name.
+    fn name(&self, who: &crate::ids::Actor) -> Option<String>;
 
     /// Whether it can name the workspace's members at all: a host that has not read the
     /// members' resource cannot, and a view says "a workspace owner" rather than an id.

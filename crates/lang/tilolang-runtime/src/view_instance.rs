@@ -2514,7 +2514,8 @@ impl ViewInstance {
             .names
             .borrow()
             .as_ref()
-            .map_or_else(String::new, |names| names.name(viewer));
+            .and_then(|names| names.name(viewer))
+            .unwrap_or_default();
         let count = self.core.change_count.get().saturating_add(1);
         self.core.change_count.set(count);
         let date = self.core.clock_now();

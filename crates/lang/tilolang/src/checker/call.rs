@@ -5603,7 +5603,11 @@ impl Checker<'_> {
             (Ty::Date | Ty::Time, "iso") if args.is_empty() => r.typed(Ty::Text),
             // A length of time as the seconds it is, which is how a record keeps one.
             (Ty::Duration, "seconds") if args.is_empty() => r.typed(Ty::Int),
-            (Ty::Actor, "name") if args.is_empty() => Ex::host(Imp::ActorName, vec![r], Ty::Text),
+            // The name they go by, or `none` while nobody has named them: a view that shows
+            // it words the unnamed case itself rather than reading a stand-in as a name.
+            (Ty::Actor, "name") if args.is_empty() => {
+                Ex::host(Imp::ActorName, vec![r], Ty::Option(Box::new(Ty::Text)))
+            }
             // What names them whatever they are called: a key every device makes the same.
             (Ty::Actor, "id") if args.is_empty() => Ex::host(Imp::ActorId, vec![r], Ty::Text),
             // The person a member is, by their root key: empty for software, and the one fact

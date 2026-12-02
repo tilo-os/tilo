@@ -565,6 +565,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::actor_person" = "i -> i"
 "IMPORTS::actor_principal" = "i -> i"
 "IMPORTS::actor_role" = "i -> i"
+"IMPORTS::actor_shown" = "i -> i"
 "IMPORTS::agent_named" = "i -> i"
 "IMPORTS::arg_at" = "iii -> i"
 "IMPORTS::base64_decode" = "i -> i"

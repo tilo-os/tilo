@@ -3215,8 +3215,8 @@ fn a_hosted_window_names_another_app_as_the_names_it_was_sent() {
             let (mut host, mut window, _sent, inbox, _route) = running("ada");
             settle(&mut host, &mut window);
             assert_eq!(
-                Installed.name(&today),
-                "Today",
+                Installed.name(&today).as_deref(),
+                Some("Today"),
                 "the words its id makes, before the session named it"
             );
             collab_types::history::authors::set_names_language("de-DE");
@@ -3232,13 +3232,15 @@ fn a_hosted_window_names_another_app_as_the_names_it_was_sent() {
             });
             settle(&mut host, &mut window);
             assert_eq!(
-                Installed.name(&today),
-                "Heute",
+                Installed.name(&today).as_deref(),
+                Some("Heute"),
                 "the app's own name in the window's language"
             );
             assert_eq!(
-                Installed.name(&Actor::App("org.example.Editor".into())),
-                "Editor",
+                Installed
+                    .name(&Actor::App("org.example.Editor".into()))
+                    .as_deref(),
+                Some("Editor"),
                 "an app installed nowhere near this device reads as the words its id makes"
             );
         },

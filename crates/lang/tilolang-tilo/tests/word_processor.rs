@@ -51,12 +51,12 @@ view member_row(p: Member) {
     struct Names;
 
     impl tilolang_runtime::NameHost for Names {
-        fn name(&self, who: &tilolang_runtime::Actor) -> String {
-            match who.id() {
+        fn name(&self, who: &tilolang_runtime::Actor) -> Option<String> {
+            Some(match who.id() {
                 "me" => "Ada".to_owned(),
                 "ben" => "Ben".to_owned(),
                 other => other.to_owned(),
-            }
+            })
         }
     }
 

@@ -389,11 +389,11 @@ fn a_person_mentioned_in_rich_text_is_held_by_the_text() {
 struct Names;
 
 impl tilolang_tilo::runtime::NameHost for Names {
-    fn name(&self, who: &tilolang_tilo::runtime::Actor) -> String {
-        match who.id() {
+    fn name(&self, who: &tilolang_tilo::runtime::Actor) -> Option<String> {
+        Some(match who.id() {
             "grace" => "Grace Hopper".to_owned(),
             other => other.to_owned(),
-        }
+        })
     }
 }
 

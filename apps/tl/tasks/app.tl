@@ -1895,7 +1895,9 @@ fn commented(listing: List<Task>) -> List<discussion.Comment> {
 view thread_item(c: discussion.Comment) {
     let about = created(c)?.from
     let said = meta(c).title
-    let words = if let who = created(c)?.who { "{who.name()}: {said}" } else { said }
+    let words = if let who = created(c)?.who {
+        "{who.name() ?? phrase("tilolang-unnamed-member")}: {said}"
+    } else { said }
     ui.ListRow(
         if let a = about { meta(a).title } else { said },
         item: about,

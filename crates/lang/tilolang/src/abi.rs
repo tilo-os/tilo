@@ -216,6 +216,9 @@ imports! {
     MadeFrom = "made_from" ([] -> [H]);
     ActorEq = "actor_eq" ([H, H] -> [I32]);
     ActorName = "actor_name" ([H] -> [H]);
+    // The name worded where a sentence or a label shows it: the host's word for a member
+    // nobody named, where `actor_name` says there is none.
+    ActorShown = "actor_shown" ([H] -> [H]);
     ActorId = "actor_id" ([H] -> [H]);
     // The person a member acts for: their root key in hex, or empty for software that acts for
     // no person. What tells two members apart by who they are, never by what they are called.

@@ -17,41 +17,50 @@ use collab_types::history::authors::{MemberNames, UNKNOWN_AUTHOR_NAME, name_word
 use crate::runtime::ids::MemberId;
 use crate::runtime::{Actor, NameHost};
 
-/// The name of `who` to a reader who calls people, apps and agents as `names` does: a sample
+/// What `who` is called to a reader who names people, apps and agents as `names` does: a sample
 /// person or agent a scenario named by that name, an app acting by itself (one of its triggers,
-/// or an update to a later build) as the app, and anyone else as `names` calls them.
+/// or an update to a later build) as the app, and anyone else as `names` calls them. `None` when
+/// neither knows them — a person key no member list names is unnamed, never a stand-in name — and
+/// the view that would show it words the unnamed case itself.
+#[must_use]
+pub fn called(who: &Actor, names: &dyn MemberNames) -> Option<String> {
+    match who {
+        Actor::Member(MemberId::Person(id)) => names.person(id).or_else(|| {
+            // A sample person a scenario named is its name; a key is nobody until someone names
+            // them, in this reader's words or in the members' own.
+            (!id.is_empty() && id.root().is_none()).then(|| id.as_str().to_owned())
+        }),
+        Actor::Member(MemberId::Agent { id, .. }) => id.strip_prefix(SCENARIO).map_or_else(
+            || (!id.trim().is_empty()).then(|| names.agent(id)),
+            |named| Some(named.to_owned()),
+        ),
+        Actor::Member(MemberId::Bot(id)) => names
+            .person(id)
+            .or_else(|| (!id.trim().is_empty()).then(|| name_words(id))),
+        Actor::Automation(id) => Some(name_words(id.as_str())),
+        Actor::App(app) => Some(names.app(app.as_str())),
+        // Someone with no identity in the workspace has no name in it.
+        Actor::Visitor(_) => Some("Visitor".to_owned()),
+    }
+}
+
+/// [`called`], worded where a sentence or a label must carry a name: the display stand-in where
+/// the reader knows none, as a history row and a presence mark say it.
 #[must_use]
 pub fn named(who: &Actor, names: &dyn MemberNames) -> String {
-    match who {
-        Actor::Member(MemberId::Person(id)) => names.person(id).unwrap_or_else(|| {
-            if id.is_empty() || id.root().is_some() {
-                UNKNOWN_AUTHOR_NAME.to_owned()
-            } else {
-                id.as_str().to_owned()
-            }
-        }),
-        Actor::Member(MemberId::Agent { id, .. }) => id
-            .strip_prefix(SCENARIO)
-            .map_or_else(|| names.agent(id), str::to_owned),
-        Actor::Member(MemberId::Bot(id)) => names.person(id).unwrap_or_else(|| name_words(id)),
-        Actor::Automation(id) => name_words(id.as_str()),
-        Actor::App(app) => names.app(app.as_str()),
-        // Someone with no identity in the workspace has no name in it.
-        Actor::Visitor(_) => "Visitor".to_owned(),
-    }
+    called(who, names).unwrap_or_else(|| UNKNOWN_AUTHOR_NAME.to_owned())
 }
 
 /// What the id of a sample agent a scenario named starts with.
 const SCENARIO: &str = "scenario:";
 
-/// The name of `who` as the session's catalogue says it, by what they are: an app by its
+/// What `who` is named as the session's catalogue says it, by what they are: an app by its
 /// installed name, an agent by its name, a sample person a scenario named (`person("Mia")`, whose
-/// id is that name rather than a root key) by that name, and a person nobody named as
-/// [`UNKNOWN_AUTHOR_NAME`](collab_types::history::authors::UNKNOWN_AUTHOR_NAME), never
-/// their key.
+/// id is that name rather than a root key) by that name, and a person nobody named as nothing at
+/// all — never their key, and never a display stand-in as if it were a name.
 #[must_use]
-pub fn installed(who: &Actor) -> String {
-    named(who, &Installed)
+pub fn installed(who: &Actor) -> Option<String> {
+    called(who, &Installed)
 }
 
 /// The names the session's catalogue gives, and no roster of its own: what a member reads as
@@ -61,7 +70,7 @@ pub struct Installed;
 impl MemberNames for Installed {}
 
 impl NameHost for Installed {
-    fn name(&self, who: &Actor) -> String {
+    fn name(&self, who: &Actor) -> Option<String> {
         installed(who)
     }
 
@@ -123,17 +132,17 @@ impl NameHost for HostNames {
             .is_some_and(|host| !host.member_rows().is_empty())
     }
 
-    fn name(&self, who: &Actor) -> String {
+    fn name(&self, who: &Actor) -> Option<String> {
         let Some(member) = who.member_id() else {
             return self.otherwise.name(who);
         };
         if let Some(persona) = self.personas.borrow().get(member) {
-            return persona.clone();
+            return Some(persona.clone());
         }
         if let Some(row) = self.row(member)
             && !row.name.trim().is_empty()
         {
-            return row.name;
+            return Some(row.name);
         }
         self.otherwise.name(who)
     }
@@ -177,60 +186,77 @@ mod tests {
     #[test]
     fn a_member_nobody_named_is_named_by_what_they_are_never_by_part_of_their_id() {
         let names = Installed;
-        let rows: &[(Actor, &str, &str)] = &[
-            (agent("planner"), "Planner", "an agent by its name"),
+        let rows: &[(Actor, Option<&str>, &str)] = &[
+            (agent("planner"), Some("Planner"), "an agent by its name"),
             (
                 person("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
-                "Unknown member",
-                "a key nobody named is never shown, in full or cut short",
+                None,
+                "a key nobody named is unnamed, never shown in full or cut short, and never a \
+                 stand-in read as a name",
             ),
-            (person(""), "Unknown member", "nobody"),
+            (person(""), None, "nobody"),
             (
                 person("Mia"),
-                "Mia",
+                Some("Mia"),
                 "a scenario's sample person, by the name it gave",
             ),
             (
                 agent("scenario:Scout"),
-                "Scout",
+                Some("Scout"),
                 "a scenario's sample agent",
             ),
-            (app("so.tilo.lang.today"), "Today", "an app by its own name"),
-            (app("so.tilo.notes"), "Notes", "an app by its own name"),
+            (
+                app("so.tilo.lang.today"),
+                Some("Today"),
+                "an app by its own name",
+            ),
+            (
+                app("so.tilo.notes"),
+                Some("Notes"),
+                "an app by its own name",
+            ),
             (
                 app("org.example.Editor"),
-                "Editor",
+                Some("Editor"),
                 "an app installed nowhere here reads as the words its id makes",
             ),
             (
                 agent(""),
-                "Unknown member",
-                "an agent that gave no name is unknown, as a person is",
+                None,
+                "an agent that gave no name is unnamed, as a person is",
             ),
             (
                 app("org.gnome.TextEditor"),
-                "Text Editor",
+                Some("Text Editor"),
                 "a camel-case hump is a space",
             ),
             (
                 app("so.tilo.lang.read-later"),
-                "Read Later",
+                Some("Read Later"),
                 "a dash is a space, and each word is capitalised",
             ),
             (
                 MemberId::bot("helper").into(),
-                "Helper",
+                Some("Helper"),
                 "a bot nobody named, by its own name",
             ),
             (
                 Actor::automation("morning"),
-                "Morning",
+                Some("Morning"),
                 "an automation by its name",
             ),
         ];
         for (who, expected, why) in rows {
-            assert_eq!(names.name(who), *expected, "{who:?}: {why}");
+            assert_eq!(names.name(who).as_deref(), *expected, "{who:?}: {why}");
         }
+        assert_eq!(
+            named(
+                &person("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+                &Installed
+            ),
+            UNKNOWN_AUTHOR_NAME,
+            "a sentence that must carry a name words the unnamed case with the stand-in"
+        );
     }
 }
 
@@ -258,13 +284,15 @@ mod host_names_tests {
             names.name(&person(
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
             )),
-            "Unknown member",
+            None,
             "before the members are read, nobody is named by their key"
         );
-        assert_eq!(names.name(&agent("planner")), "Planner");
+        assert_eq!(names.name(&agent("planner")).as_deref(), Some("Planner"));
         assert_eq!(
-            names.name(&Actor::App(AppId::from("so.tilo.lang.today"))),
-            "Today",
+            names
+                .name(&Actor::App(AppId::from("so.tilo.lang.today")))
+                .as_deref(),
+            Some("Today"),
             "an app is its own name"
         );
         // Nothing a host read is what a test stages: the rows are the replacement for the

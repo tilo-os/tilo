@@ -90,10 +90,10 @@ view workspaces_here() {
 /// stops: "Shared with Ada and 4 others" is a fact where five names are a wall of text.
 fn access_words() -> Text {
     let me = device.people.me.name
-    let others = workspace.members.people.filter(m -> m.name() != me)
+    let others = workspace.members.people.filter(m -> (m.name() ?? "") != me)
     let first = others.first()
-    let name = if let f = first { f.name() } else { "" }
-    let second = if let s = others.at(1) { s.name() } else { "" }
+    let name = if let f = first { f.name() ?? "" } else { "" }
+    let second = if let s = others.at(1) { s.name() ?? "" } else { "" }
     let more = others.len() - 1
     if others.is_empty() {
         std.say("Only you")

@@ -128,8 +128,8 @@ fn offered(editor: &tilo_app_window::UiNode) -> Vec<(String, String)> {
 struct Names;
 
 impl NameHost for Names {
-    fn name(&self, who: &Actor) -> String {
-        who.id().to_owned()
+    fn name(&self, who: &Actor) -> Option<String> {
+        Some(who.id().to_owned())
     }
 }
 

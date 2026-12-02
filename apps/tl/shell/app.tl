@@ -428,7 +428,9 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
             // devices, pairing a new one and Settings. A question put to them shows as its dot
             // here, and their card is where it is asked properly; a person the session has not
             // named yet still has a face, since that is where the name is set.
-            let person = if invoker.name().trim() != "" { invoker.name() } else { layout.person }
+            // The name the workspace calls whoever holds the face, or none while nobody has
+            // named them: the card is where that name is set, so it says "You" meanwhile.
+            let person = invoker.name() ?? ""
             ui.Button(
                 if device.overlays.ask != "" {
                     std.say("{device.overlays.ask}: open your card")

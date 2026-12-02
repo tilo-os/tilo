@@ -1163,7 +1163,11 @@ view seat_view(t: Table, place: Int) {
             row(gap: .related, align: .center) {
                 ui.Avatar(who: .some(p.person))
                 ui.TextStack(
-                    if p.person == invoker { "You" } else { p.person.name() },
+                    if p.person == invoker {
+                        "You"
+                    } else {
+                        p.person.name() ?? phrase("tilolang-unnamed-member")
+                    },
                     secondary: "{chips(t, p.person)} chips",
                     tertiary: seat_state(t, p.person, invoker),
                 )
@@ -1349,11 +1353,14 @@ view status_lines(t: Table) {
             for a in t.hand.awards {
                 if let c = a.category {
                     ui.Text(
-                        "{a.player.name()} wins {a.amount} with {category_words(c)}",
+                        "{a.player.name() ?? phrase("tilolang-unnamed-member")} wins {a.amount} with {category_words(c)}",
                         live: .polite,
                     )
                 } else {
-                    ui.Text("{a.player.name()} wins {a.amount}", live: .polite)
+                    ui.Text(
+                        "{a.player.name() ?? phrase("tilolang-unnamed-member")} wins {a.amount}",
+                        live: .polite,
+                    )
                 }
             }
         } else if in_play(t.hand.street) {
@@ -1366,7 +1373,10 @@ view status_lines(t: Table) {
                         live: .polite,
                     )
                 } else {
-                    ui.Text("Waiting for {a.player.name()}", live: .polite)
+                    ui.Text(
+                        "Waiting for {a.player.name() ?? phrase("tilolang-unnamed-member")}",
+                        live: .polite,
+                    )
                 }
             }
         }
@@ -1385,7 +1395,7 @@ fn waiting_words(t: Table, who: Actor) -> Text {
     if dealer(t) == .some(who) {
         std.say("Deal the next hand when everyone is ready")
     } else if let d = dealer(t) {
-        std.say("Waiting for {d.name()} to deal")
+        std.say("Waiting for {d.name() ?? phrase("tilolang-unnamed-member")} to deal")
     } else {
         std.say("Waiting for a second player to sit down")
     }
@@ -1464,7 +1474,7 @@ view controls(t: Table, raise_to: State<Float>) {
             } else if let a = actor(t) {
                 if a.player != invoker {
                     ui.Button(
-                        "Fold for {a.player.name()}",
+                        "Fold for {a.player.name() ?? phrase("tilolang-unnamed-member")}",
                         icon: .timer,
                         opens: if let since = t.hand.since {
                             .some(since + turn_time())

@@ -764,7 +764,7 @@ action back(m: Messages) (icon: .arrow_left, label: "Back to people") {
 /// Whom the window can write to: the workspace's members first, then the address book's people.
 action list_people(m: Messages) -> List<Text> (icon: .users, label: "List people") {
     let d = contacts.directory
-    members_of(invoker).map(p -> "{p.id()}\t{p.name()}")
+    members_of(invoker).map(p -> "{p.id()}\t{p.name() ?? phrase("tilolang-unnamed-member")}")
         + contacts_of(d).map(p -> "{p.id()}\t{p.label}")
 }
 
@@ -1752,7 +1752,7 @@ view messages_window(m: Messages) {
                 for who in members {
                     ui.NavItem(
                         "member:{who.id()}",
-                        who.name(),
+                        who.name() ?? phrase("tilolang-unnamed-member"),
                         person: who,
                         secondary: draft_line(
                             m,
@@ -1853,16 +1853,23 @@ view tilo_conversation(m: Messages, s: Session, who: Actor) {
     stack(fill, gap: .none) {
         ui.Docked {
             foot: {
-                composer_of(m, s, route, who.id(), "Message {who.name()}", true)
+                composer_of(
+                    m,
+                    s,
+                    route,
+                    who.id(),
+                    "Message {who.name() ?? phrase("tilolang-unnamed-member")}",
+                    true,
+                )
             }
-            ui.ConversationList(name: "Conversation with {who.name()}") {
+            ui.ConversationList(
+                name: "Conversation with {who.name() ?? phrase("tilolang-unnamed-member")}",
+            ) {
                 for x in said {
                     ui.ConversationEntry(
                         x,
                         x.body.text,
-                        author: if created(x)?.who == .some(invoker) {
-                            .none
-                        } else { .some(who.name()) },
+                        author: if created(x)?.who == .some(invoker) { .none } else { who.name() },
                         time: created(x)?.at,
                         outgoing: created(x)?.who == .some(invoker),
                     )

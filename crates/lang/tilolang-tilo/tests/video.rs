@@ -284,8 +284,8 @@ mod cases {
     struct Alone;
 
     impl tilolang_tilo::runtime::NameHost for Alone {
-        fn name(&self, who: &Actor) -> String {
-            who.id().to_owned()
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(who.id().to_owned())
         }
     }
 

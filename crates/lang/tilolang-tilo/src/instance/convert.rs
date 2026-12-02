@@ -173,7 +173,9 @@ pub fn inline_view(
     if let Some(member) = reference.as_member() {
         return InlineView::Person {
             identity: member.clone(),
-            name: names.name(&Actor::Member(member.clone())),
+            name: names
+                .name(&Actor::Member(member.clone()))
+                .unwrap_or_else(|| collab_types::history::authors::UNKNOWN_AUTHOR_NAME.to_owned()),
         };
     }
     let Some(mut target) = referenced_resource(host, reference) else {

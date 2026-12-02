@@ -967,8 +967,8 @@ impl Platform for TubeWindow {
 struct Alone;
 
 impl NameHost for Alone {
-    fn name(&self, who: &Actor) -> String {
-        who.id().to_owned()
+    fn name(&self, who: &Actor) -> Option<String> {
+        Some(who.id().to_owned())
     }
 }
 

@@ -3780,7 +3780,9 @@ impl Core {
         }
         // The steps before this one stand: the run that ends on this refusal keeps them.
         self.scenario_stopped.set(true);
-        let name = self.named(who);
+        let name = self
+            .named(who)
+            .unwrap_or_else(|| crate::platform::UNKNOWN_NAME.to_owned());
         if self.member(who).is_none() {
             trap(format!(
                 "can't {action} as {name}: {name} is not in this workspace"
@@ -4195,7 +4197,16 @@ impl Core {
             }
             Imp::ActorName => {
                 let p = self.actor_arg(a.h(0)?)?;
-                self.ret_h(Value::Text(self.named(&p)))
+                self.ret_h(Value::Opt(
+                    self.named(&p).map(|named| Box::new(Value::Text(named))),
+                ))
+            }
+            Imp::ActorShown => {
+                let p = self.actor_arg(a.h(0)?)?;
+                self.ret_h(Value::Text(
+                    self.named(&p)
+                        .unwrap_or_else(|| crate::platform::UNKNOWN_NAME.to_owned()),
+                ))
             }
             Imp::QueueBlock => self.queue_block(a.h(0)?, a.h(1)?, a.h(2)?),
             Imp::Now => self.now(),

@@ -674,7 +674,8 @@ impl Core {
                 .names
                 .borrow()
                 .as_ref()
-                .map_or_else(|| p.id().to_owned(), |host| host.name(p)),
+                .and_then(|host| host.name(p))
+                .unwrap_or_else(|| p.id().to_owned()),
             Value::Error(reason) => format!("error: {reason}"),
             Value::Action(a) => format!("action {}", a.action),
             // Rich text as the one running the program reads it, a line per paragraph.

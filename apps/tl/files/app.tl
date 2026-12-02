@@ -965,9 +965,9 @@ action share_with(f: Files, being: Actor, role: Text) uses files {
         role: if role == "" { .none } else { .some(role) },
     )
     if role == "" {
-        s.notice = "“{name_of(s.sharing)}” is no longer shared with {being.name()}"
+        s.notice = "“{name_of(s.sharing)}” is no longer shared with {being.name() ?? phrase("tilolang-unnamed-member")}"
     } else {
-        s.notice = "Shared “{name_of(s.sharing)}” with {being.name()}"
+        s.notice = "Shared “{name_of(s.sharing)}” with {being.name() ?? phrase("tilolang-unnamed-member")}"
     }
 }
 
@@ -3673,8 +3673,8 @@ view share_row(f: Files, s: Session) {
         )
         for person in people {
             row(gap: .related, align: .center, wrap: true) {
-                ui.Avatar(name: person.name())
-                text(person.name(), role: .label, fill: 1.0)
+                ui.Avatar(name: person.name() ?? phrase("tilolang-unnamed-member"))
+                text(person.name() ?? phrase("tilolang-unnamed-member"), role: .label, fill: 1.0)
                 ui.Button("Can view", size: .small) {
                     on press: share_with(f, person, "viewer")
                 }

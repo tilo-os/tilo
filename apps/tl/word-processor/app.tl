@@ -668,7 +668,9 @@ fn threads(d: Document) -> List<ThreadStamp> {
 
 /// Who said `c`.
 fn said_by(c: host.Resource) -> Text {
-    if let made = created(c) { made.who.name() } else { "" }
+    if let made = created(c) {
+        made.who.name() ?? phrase("tilolang-unnamed-member")
+    } else { "" }
 }
 
 /// The address of the file whose parts a save in `format` keeps: the file the page was opened

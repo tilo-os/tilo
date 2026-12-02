@@ -515,7 +515,11 @@ impl Pending {
                     members.insert(0, viewer);
                 }
                 out.extend(members.into_iter().map(|who| {
-                    let label = names.name(&who);
+                    // A person the members have not named yet reads as the words a person without a
+                    // name reads as everywhere, never their key.
+                    let label = names.name(&who).unwrap_or_else(|| {
+                        collab_types::history::authors::UNKNOWN_AUTHOR_NAME.to_owned()
+                    });
                     (crate::runtime::ids::actor_text(&who), label)
                 }));
             }

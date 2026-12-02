@@ -333,11 +333,11 @@ fn start_sub_agent(open: &mut ViewInstance, job: &str) {
 struct AgentNames;
 
 impl tilolang_runtime::NameHost for AgentNames {
-    fn name(&self, who: &tilolang_runtime::Actor) -> String {
-        match who.agent_id() {
+    fn name(&self, who: &tilolang_runtime::Actor) -> Option<String> {
+        Some(match who.agent_id() {
             Some(_) => "Assistant".to_owned(),
             None => who.id().to_owned(),
-        }
+        })
     }
 }
 

@@ -239,7 +239,7 @@ view comment_row(
         stack(gap: .tight, fill: 1.0) {
             row(gap: .tight) {
                 if let who = made?.who {
-                    text(who.name(), role: .label)
+                    text(who.name() ?? phrase("tilolang-unnamed-member"), role: .label)
                 }
                 if let at = made?.at {
                     ui.Time(at, role: .caption, secondary: true)

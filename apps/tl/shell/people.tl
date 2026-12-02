@@ -150,7 +150,7 @@ fn face_named(name: Text) -> Option<Actor> {
     if name == "" {
         return .none
     }
-    return workspace.members.people.find(m -> m.name() == name)
+    return workspace.members.people.find(m -> (m.name() ?? "") == name)
 }
 
 /// An agent here, as its presence: a chip that opens its menu. The menu says what it is doing and

@@ -81,12 +81,14 @@ view when(m: Meeting) {
     struct Window(Said);
 
     impl NameHost for Window {
-        fn name(&self, who: &Actor) -> String {
-            self.0
-                .borrow()
-                .get(who.id())
-                .cloned()
-                .unwrap_or_else(|| who.id().to_owned())
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(
+                self.0
+                    .borrow()
+                    .get(who.id())
+                    .cloned()
+                    .unwrap_or_else(|| who.id().to_owned()),
+            )
         }
     }
 

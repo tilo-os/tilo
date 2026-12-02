@@ -542,7 +542,11 @@ template view comment_card(w: Workbook, c: Comment, area: State<Text>) {
             }
             spacer
             if let who = created(c)?.who {
-                text(who.name(), role: .caption, secondary: true)
+                text(
+                    who.name() ?? phrase("tilolang-unnamed-member"),
+                    role: .caption,
+                    secondary: true,
+                )
             }
             if c.resolved {
                 ui.Badge("Resolved", tone: .success)
@@ -597,7 +601,11 @@ view reply_row(c: Comment, r: Reply) {
     stack(gap: .tight) {
         row(gap: .tight, align: .center) {
             if let who = created(r)?.who {
-                text(who.name(), role: .caption, secondary: true)
+                text(
+                    who.name() ?? phrase("tilolang-unnamed-member"),
+                    role: .caption,
+                    secondary: true,
+                )
             }
             spacer()
             if created(r)?.who == invoker {

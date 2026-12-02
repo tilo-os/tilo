@@ -651,7 +651,7 @@ impl Checker<'_> {
                 Ex::error()
             }
             Ty::Record(_) | Ty::Union(_) => Ex::host(Imp::RefId, vec![v], Ty::Text),
-            Ty::Actor => Ex::host(Imp::ActorName, vec![v], Ty::Text),
+            Ty::Actor => Ex::host(Imp::ActorShown, vec![v], Ty::Text),
             // Its value as that shows, or `none`: what `print` shows of an Option.
             Ty::Option(inner) => {
                 let (opt, inner) = (v.ty.clone(), (**inner).clone());

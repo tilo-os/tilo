@@ -1231,7 +1231,12 @@ view call_member(m: host.CallMember, hearing: (host.CallMember) -> View) {
             )
         } else {
             avatar(m.who)
-            ui.Text(m.who.name(), role: .label, fill: 1.0, truncate)
+            ui.Text(
+                m.who.name() ?? phrase("tilolang-unnamed-member"),
+                role: .label,
+                fill: 1.0,
+                truncate,
+            )
         }
         if m.speaking {
             ui.Text(phrase("tilolang-call-speaking"), role: .caption, secondary: true)
@@ -1277,7 +1282,11 @@ view person_card(who: Actor, actions: View) {
         row(gap: .related, align: .center) {
             avatar(who)
             stack(gap: .tight, fill: 1.0) {
-                ui.Text(who.name(), role: .subheading, truncate)
+                ui.Text(
+                    who.name() ?? phrase("tilolang-unnamed-member"),
+                    role: .subheading,
+                    truncate,
+                )
                 ui.Text(person_standing(who), role: .caption, secondary: true)
             }
         }

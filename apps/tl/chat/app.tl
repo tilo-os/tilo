@@ -908,17 +908,20 @@ action message_person(all: Conversations, who: Actor) -> Direct (
     icon: .message_circle,
     label: "Message",
 ) {
-    require in_workspace(who, invoker.principal()) "{who.name()} is not in this workspace"
+    require in_workspace(who, invoker.principal()) "{who.name() ?? phrase("tilolang-unnamed-member")} is not in this workspace"
     let people = people_of(invoker.principal(), who)
     if let d = direct_of(all, people) {
         return d
     }
     // Named by its people, so two devices opening it apart, offline, open the same one.
     let key = people.map(p -> p.id()).sort_by(x -> x).join(",")
-    let d = all.channels.insert(Direct(name: who.name()), key: "direct:{key}")
+    let d = all.channels.insert(
+        Direct(name: who.name() ?? phrase("tilolang-unnamed-member")),
+        key: "direct:{key}",
+    )
     // Its fields written, so the resource holds the conversation from its first press: an item
     // stored by its id alone is found only once it says something.
-    d.name = who.name()
+    d.name = who.name() ?? phrase("tilolang-unnamed-member")
     for p in people {
         d.people.add(p)
     }
@@ -1131,7 +1134,12 @@ action send(
             let sent = d.messages.insert(m)
             let from = invoker.principal()
             for p in d.people.filter(p -> p != from and p.kind() == .person) {
-                notify(to: p, title: from.name(), body: words.text, opens: d)
+                notify(
+                    to: p,
+                    title: from.name() ?? phrase("tilolang-unnamed-member"),
+                    body: words.text,
+                    opens: d,
+                )
             }
             sent
         }
@@ -1714,7 +1722,7 @@ fn shown_name(m: Message) -> Text {
         return m.by
     }
     if let made = created(m) {
-        return made.who.name()
+        return made.who.name() ?? phrase("tilolang-unnamed-member")
     }
     ""
 }
@@ -2386,7 +2394,8 @@ view sidebar(all: Conversations) {
                                                 for m in call_members(v) {
                                                     ui.NavItem(
                                                         "{key}/{m.who.id()}",
-                                                        m.who.name(),
+                                                        m.who.name()
+                                                            ?? phrase("tilolang-unnamed-member"),
                                                         person: m.who,
                                                         speaking: m.speaking,
                                                         secondary: call_state(m),
@@ -2442,7 +2451,7 @@ view sidebar(all: Conversations) {
                             for m in call_members(v) {
                                 ui.NavItem(
                                     "{key}/{m.who.id()}",
-                                    m.who.name(),
+                                    m.who.name() ?? phrase("tilolang-unnamed-member"),
                                     person: m.who,
                                     speaking: m.speaking,
                                     secondary: call_state(m),
@@ -2460,7 +2469,7 @@ view sidebar(all: Conversations) {
                                 if let other = other_in(d, invoker) {
                                     ui.NavItem(
                                         d.id(),
-                                        other.name(),
+                                        other.name() ?? phrase("tilolang-unnamed-member"),
                                         person: other,
                                         item: d,
                                         secondary: draft_line(writing, d),
@@ -2528,11 +2537,7 @@ view sidebar(all: Conversations) {
                 // Who is looking, at the foot of the places: a person without a name reads
                 // as you, never as the key the workspace knows them by. Choosing it opens
                 // the conversation with yourself.
-                ui.NavItem(
-                    "/me",
-                    if invoker.name().trim() == "" { "You" } else { invoker.name() },
-                    person: invoker,
-                ) {
+                ui.NavItem("/me", invoker.name() ?? "You", person: invoker) {
                     on select: set(shown, "/me").then(message_person(all, invoker))
                 }
             }
@@ -2668,7 +2673,7 @@ view direct(d: Direct) {
                     writing,
                     replying,
                     if let other = other_in(d, invoker) {
-                        "Message {other.name()}"
+                        "Message {other.name() ?? phrase("tilolang-unnamed-member")}"
                     } else { "Message {d.name}" },
                     agent: d.people.any(p -> p.kind() == .agent),
                 )
@@ -2726,7 +2731,7 @@ view channel_members(c: TextChannel) {
                     row(gap: .related, align: .center) {
                         avatar(p)
                         stack(fill: 1.0, gap: .none) {
-                            text(p.name(), role: .label)
+                            text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
                             if p.kind() == .agent {
                                 text("Agent", role: .caption, secondary: true)
                             }
@@ -2748,7 +2753,11 @@ view channel_members(c: TextChannel) {
                     for p in others.filter(p -> p.kind() == .person) {
                         row(gap: .related, align: .center) {
                             avatar(p)
-                            text(p.name(), role: .label, fill: 1.0)
+                            text(
+                                p.name() ?? phrase("tilolang-unnamed-member"),
+                                role: .label,
+                                fill: 1.0,
+                            )
                             ui.Button("Add", icon: .user_plus, size: .small) {
                                 on press: workspace.grant_read(
                                     workspace.members,
@@ -2768,7 +2777,11 @@ view channel_members(c: TextChannel) {
 /// the system's card of them, with what Chat does with someone: writing to them, reporting them,
 /// and, for a moderator, banning them. A card of the person at the window offers none of these.
 view about_person(who: Actor) {
-    ui.PopoverButton("About {who.name()}", icon: .user, icon_only: true) {
+    ui.PopoverButton(
+        "About {who.name() ?? phrase("tilolang-unnamed-member")}",
+        icon: .user,
+        icon_only: true,
+    ) {
         person_card_of(who)
     }
 }
@@ -2802,7 +2815,7 @@ view people(all: Conversations) {
                         row(gap: .related, align: .center) {
                             avatar(p)
                             stack(fill: 1.0, gap: .none) {
-                                text(p.name(), role: .label)
+                                text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
                                 if p.kind() == .agent {
                                     text("Agent", role: .caption, secondary: true)
                                 }
@@ -2887,7 +2900,14 @@ view report_row(r: Report, place: Text) {
         }
         stack(fill: 1.0, gap: .tight) {
             if let p = r.person {
-                text(if place == "" { p.name() } else { "{p.name()} in {place}" }, role: .label)
+                text(
+                    if place == "" {
+                        p.name() ?? phrase("tilolang-unnamed-member")
+                    } else {
+                        "{p.name() ?? phrase("tilolang-unnamed-member")} in {place}"
+                    },
+                    role: .label,
+                )
             }
             if r.said != "" {
                 text(r.said, secondary: true)
@@ -3021,7 +3041,9 @@ view direct_summary(d: Direct) {
     let last = d.messages.last()
     let unread = unread_of(d)
     row(
-        if let other = other_in(d, invoker) { other.name() } else { "Notes to self" },
+        if let other = other_in(d, invoker) {
+            other.name() ?? phrase("tilolang-unnamed-member")
+        } else { "Notes to self" },
         secondary: if let m = last { m.body.excerpt } else { "" },
         badge: if unread > 0 { "{unread}" } else { "" },
         icon: .message_circle,
@@ -3311,7 +3333,7 @@ view line_run(l: host.LineRun) {
 view typing_here(of: TextChannel) {
     let typists = lenses(of).filter(l -> l.composing and not l.mine)
     if let first = typists.first() {
-        let who = first.who.name()
+        let who = first.who.name() ?? phrase("tilolang-unnamed-member")
         ui.Text(
             if typists.len() == 1 {
                 "{who} is typing…"
@@ -3326,7 +3348,7 @@ view typing_here(of: TextChannel) {
 view direct_typing_here(of: Direct) {
     let typists = lenses(of).filter(l -> l.composing and not l.mine)
     if let first = typists.first() {
-        let who = first.who.name()
+        let who = first.who.name() ?? phrase("tilolang-unnamed-member")
         ui.Text(
             if typists.len() == 1 {
                 "{who} is typing…"
@@ -3341,7 +3363,7 @@ view direct_typing_here(of: Direct) {
 view thread_typing_here(of: Thread) {
     let typists = lenses(of).filter(l -> l.composing and not l.mine)
     if let first = typists.first() {
-        let who = first.who.name()
+        let who = first.who.name() ?? phrase("tilolang-unnamed-member")
         ui.Text(
             if typists.len() == 1 {
                 "{who} is typing…"
@@ -3515,7 +3537,10 @@ view message(
         // Choosing a face among the reactions opens that person's card beside them, the card
         // their author's button opens.
         if let who = card {
-            ui.Popover(label: "About {who.name()}", open: true) {
+            ui.Popover(
+                label: "About {who.name() ?? phrase("tilolang-unnamed-member")}",
+                open: true,
+            ) {
                 on dismiss: set(card, .none)
                 person_card_of(who)
             }

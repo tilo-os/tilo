@@ -23,6 +23,11 @@ use crate::view_state::StateKey;
 use tilo_resource::history::{StepFacts, same_step};
 use tilolang::types::Ty;
 
+/// What a member nobody named reads as where a sentence or a label must carry a name — the
+/// history layer's stand-in, the same text on every device. A view words the unnamed case itself;
+/// this is the wording a sentence uses, never a name.
+pub(crate) const UNKNOWN_NAME: &str = "Unknown member";
+
 /// What the system's Copy link reads, by its phrase and in the words a catalogue without the
 /// language falls back to.
 const COPY_LINK_WORDS: (&str, &str) = ("tilolang-copy-link", "Copy link");
@@ -902,10 +907,9 @@ impl Core {
         let mine = v.run.is_none() && looking.as_ref() == Some(&who);
         let actor = self.actor(&who, mine);
         // Who proposed the action the person accepted, by the name the workspace calls them.
-        let suggested = v
-            .suggested_by
-            .as_ref()
-            .map_or_else(String::new, |who| self.unnamed(who));
+        let suggested = v.suggested_by.as_ref().map_or_else(String::new, |who| {
+            self.unnamed(who).unwrap_or_else(|| UNKNOWN_NAME.to_owned())
+        });
         let changes = match &info {
             Some(info) => self.changes_value((&v, since), of, info, looking.as_ref())?,
             None => Vec::new(),
@@ -1713,7 +1717,7 @@ impl Core {
         if mine {
             return self.word("tilolang-you", "You");
         }
-        self.named(who)
+        self.named(who).unwrap_or_else(|| UNKNOWN_NAME.to_owned())
     }
 
     /// What several people are called, as a sentence names them: "Bo", "Bo and Scout", "Bo, Scout
@@ -1791,21 +1795,16 @@ impl Core {
     }
 
     /// What the host calls `who`, and that a view showing it read it: the window calling someone
-    /// something else runs again the boundaries that show a name, and no others.
-    pub(crate) fn named(&self, who: &Actor) -> String {
+    /// something else runs again the boundaries that show a name, and no others. `None` when the
+    /// host has no name for them.
+    pub(crate) fn named(&self, who: &Actor) -> Option<String> {
         self.read_person();
-        self.names
-            .borrow()
-            .as_ref()
-            .map_or_else(|| who.id().to_owned(), |host| host.name(who))
+        self.names.borrow().as_ref().and_then(|host| host.name(who))
     }
 
     /// What the host calls `who`, without noting that the running view read it.
-    fn unnamed(&self, who: &Actor) -> String {
-        self.names
-            .borrow()
-            .as_ref()
-            .map_or_else(|| who.id().to_owned(), |host| host.name(who))
+    fn unnamed(&self, who: &Actor) -> Option<String> {
+        self.names.borrow().as_ref().and_then(|host| host.name(who))
     }
 
     /// Note that the code running shows something only the window knows, when it draws a view: a
@@ -1845,7 +1844,7 @@ impl Core {
                 let name = if viewer == Some(who) {
                     self.word("tilolang-you-lower", "you")
                 } else {
-                    self.unnamed(who)
+                    self.unnamed(who).unwrap_or_else(|| UNKNOWN_NAME.to_owned())
                 };
                 one("actor", Value::Actor(who.clone()), Some(name))
             }
@@ -3830,7 +3829,7 @@ impl Core {
         let mut names = Vec::new();
         for member in members {
             let who = Actor::from(member.clone());
-            let name = host.name(&who);
+            let name = host.name(&who)?;
             // A window that cannot read the members has no name for them, and must not show
             // their id: it says that a workspace owner can allow it instead.
             if name.is_empty() || name == who.id() {

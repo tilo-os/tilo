@@ -890,12 +890,12 @@ mod cases {
     /// The names people go by, as the workspace's host gives them.
     struct Names;
     impl tilolang_runtime::NameHost for Names {
-        fn name(&self, who: &Actor) -> String {
-            match who.id() {
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(match who.id() {
                 "bo" => "Bo".to_owned(),
                 "me" => "Me".to_owned(),
                 other => other.to_owned(),
-            }
+            })
         }
     }
 

@@ -74,11 +74,11 @@ view door(d: Door) {
     struct Ana;
 
     impl NameHost for Ana {
-        fn name(&self, who: &Actor) -> String {
-            match who {
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(match who {
                 Actor::Member(MemberId::Person(_)) => "Ana".to_owned(),
                 _ => who.id().to_owned(),
-            }
+            })
         }
     }
 
