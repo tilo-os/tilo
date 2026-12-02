@@ -4,7 +4,17 @@
 #[cfg(test)]
 mod cases {
     use crate::common::*;
-    use tilolang_runtime::{InvokeOutcome, ResourceRef, Runtime, Value};
+    use tilolang_runtime::{Actor, InvokeOutcome, NameHost, ResourceRef, Runtime, Value};
+
+    /// The names a window reads from the workspace's members: this one names everyone by the id
+    /// that stands for them, so a seat's label names its player.
+    struct Named;
+
+    impl NameHost for Named {
+        fn name(&self, who: &Actor) -> Option<String> {
+            Some(who.id().to_owned())
+        }
+    }
 
     struct Poker {
         rt: Runtime,
@@ -18,6 +28,7 @@ mod cases {
             let app = app("poker");
             let auth = TestAuthority::new();
             let rt = Runtime::new(ResourceStore::in_memory(), auth.clone()).unwrap();
+            rt.set_name_host(Named);
             app.load(&rt);
             let root = rt.create_root("Table").expect("the table's root");
             Self {
