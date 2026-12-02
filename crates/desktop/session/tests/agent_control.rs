@@ -204,6 +204,9 @@ fn an_agent_key_lets_its_agent_in_unasked_until_the_person_takes_it_back() {
                 services: seeded_apps_of(device),
                 state: Some(root.path().join("state")),
                 asks: Some(person_asked()),
+                // The socket the launcher hands a session's apps: a real session is started
+                // with one, and the seeded apps' records reach the workspace through it.
+                app_socket: tilo_session::AppSocket::At(root.path().join("app_wire.sock")),
                 agent_socket: Some(socket.clone()),
                 agent_key: Some(key_file.clone()),
                 ..tilo_session::Options::default()
