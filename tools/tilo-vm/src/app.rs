@@ -440,8 +440,6 @@ pub struct App {
     pub machine: Option<Machine>,
 }
 
-#[must_use]
-
 fn insert(value: &mut Value, key: &str, item: Value) {
     if let Value::Object(map) = value {
         map.insert(key.into(), item);

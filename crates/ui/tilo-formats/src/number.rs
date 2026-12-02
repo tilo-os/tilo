@@ -120,6 +120,10 @@ fn tier(mut value: f64, base: f64, units: usize) -> (f64, usize) {
 
 /// A scaled value at the precision it will be shown with: what rounding does to it before the
 /// unit is chosen.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "display rounding of a scaled float: the value is finite and within a person's sizes"
+)]
 fn rounded(value: f64, digits: usize) -> f64 {
     if digits == 0 {
         value.round()
@@ -130,6 +134,10 @@ fn rounded(value: f64, digits: usize) -> f64 {
 
 /// Step up a unit while showing `value` at `digits` would round it to `base` (`999,999 B` reads
 /// `1 MB`, never `1,000 kB`).
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "display scaling of a finite float by its unit's base"
+)]
 fn settled(
     mut value: f64,
     mut unit: usize,

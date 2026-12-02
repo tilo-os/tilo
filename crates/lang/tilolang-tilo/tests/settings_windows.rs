@@ -81,8 +81,8 @@ fn the_updates_pane_shows_the_windows_layer_and_offers_what_it_allows() {
                 "label": "Fetching Windows support",
                 "number": 2,
                 "count": 3,
-                "bytes-done": 120000000,
-                "bytes-total": 800000000
+                "bytes-done": 120_000_000,
+                "bytes-total": 800_000_000
             },
             "offered": []
         }),

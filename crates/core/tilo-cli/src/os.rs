@@ -344,6 +344,10 @@ impl ProgressView {
         }
     }
 
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a transfer rate shown to a person keeps a fraction of a byte per second"
+    )]
     fn download_line(&self, now: Instant) -> String {
         use std::fmt::Write as _;
         let Some((bytes, total, steps, steps_total, cached)) = self.download else {
