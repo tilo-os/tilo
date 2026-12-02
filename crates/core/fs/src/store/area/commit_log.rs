@@ -12,10 +12,14 @@
 //! - a commit that does not wait (a store syncing on a window) can be lost to a power loss until
 //!   the next barrier, which a window runs every [`crate::fs::SYNC_WINDOW`].
 //!
-//! A checkpoint renames the log to `area.old.log`, so commits go on into a new `area.log`
-//! meanwhile, writes what the old one held into the database in one transaction that waits for
-//! the disk, and removes it. Opening the area applies `area.old.log` and then `area.log`, and
-//! checkpoints them.
+//! A commit may name bytes not on the disk yet (a window's pack appends and entry files). A
+//! barrier syncs those bytes before the log, and first seals the file commits are appended to as
+//! a segment, `area.log.<n>`: a commit made while it syncs goes into a new `area.log`, which no
+//! sync of the sealed one covers, so a record never reaches the disk before the bytes it names.
+//!
+//! A checkpoint seals the log too, and once the bytes its segments name are synced writes what
+//! they held into the database in one transaction that waits for the disk, and removes them.
+//! Opening the area applies the segments in order and then `area.log`, and checkpoints them.
 //!
 //! A frame is the length of its writes, a checksum of them and the writes: a frame cut off by a
 //! kill in the middle of its `write`, or not whole on disk, ends the log there. An append that
@@ -287,25 +291,61 @@ fn checksum(writes: &[u8]) -> [u8; 4] {
 
 /// The log a commit is appended to.
 const LOG: &str = "area.log";
-/// The log a checkpoint is writing into the database.
-const OLD: &str = "area.old.log";
 
-/// The log of an area kept under one directory.
+/// The name of the log's segment `n`: a file the log appended to until a barrier or a
+/// checkpoint sealed it, numbered in the order they were sealed.
+fn segment_name(n: u64) -> String {
+    format!("{LOG}.{n:016x}")
+}
+
+/// The log's sealed segments under `dir`, oldest first.
+fn segments(dir: &Path) -> io::Result<Vec<(u64, PathBuf)>> {
+    let mut segments = Vec::new();
+    for file in std::fs::read_dir(dir)? {
+        let file = file?;
+        let number = file
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix(LOG)?.strip_prefix('.'))
+            .and_then(|n| u64::from_str_radix(n, 16).ok());
+        if let Some(n) = number {
+            segments.push((n, file.path()));
+        }
+    }
+    segments.sort_unstable_by_key(|(n, _)| *n);
+    Ok(segments)
+}
+
+/// The log of an area kept under one directory: the file commits are appended to, and the
+/// segments sealed before it that no checkpoint wrote into the database yet.
 pub(super) struct CommitLog {
     dir: PathBuf,
     file: Arc<File>,
-    /// Bytes the log holds.
+    /// Bytes the file appended to holds.
     len: u64,
-    /// Frames the log holds.
-    frames: u64,
     /// Bytes of it known to be on the disk.
     synced: u64,
-    /// How many times the log was set aside for a checkpoint: a sync of an earlier one says
-    /// nothing of this one.
+    /// Bytes and frames committed, and segments sealed, since a checkpoint last set the log
+    /// aside.
+    held: u64,
+    frames: u64,
+    sealed: u64,
+    /// Changes whenever the file appended to does: a sync of an earlier one says nothing of it.
     generation: u64,
+    /// Syncs of the file appended to under way.
+    syncing: u32,
+    /// The number the next segment sealed takes.
+    next_segment: u64,
+    /// Sealed segments not known to be on the disk, oldest first.
+    unsynced_segments: Vec<(u64, Arc<File>)>,
+    /// Whether a segment was sealed since the directory was last synced: until it is, a power
+    /// loss could bring back a sealed segment under the new file's name.
+    names_unsynced: bool,
+    /// The segments a checkpoint is writing into the database: every one numbered below this.
+    checkpointing_below: Option<u64>,
 }
 
-/// What a sync of the log flushes: its file as it stood, and how far it reached then.
+/// What a sync of the file appended to flushes: the file as it stood, and how far it reached.
 pub(super) struct ToSync {
     file: Arc<File>,
     len: u64,
@@ -316,7 +356,7 @@ impl ToSync {
     /// Flush the log up to where it reached. No lock is held meanwhile: commits go on, and a
     /// sync that began after them covers them.
     pub(super) fn sync(&self) -> io::Result<()> {
-        self.file.sync_data()
+        super::sync_data(&self.file)
     }
 }
 
@@ -334,65 +374,146 @@ impl CommitLog {
         // The log's name is on the disk before a sync of the log answers for what it holds.
         tilo_files::native::atomic::sync_directory(dir)?;
         let len = file.metadata()?.len();
+        let next_segment = segments(dir)?
+            .last()
+            .map_or(0, |(n, _)| n.saturating_add(1));
         Ok(Self {
             dir: dir.to_path_buf(),
             file: Arc::new(file),
             len,
-            frames: 0,
             synced: 0,
+            held: len,
+            frames: 0,
+            sealed: 0,
             generation: 0,
+            syncing: 0,
+            next_segment,
+            unsynced_segments: Vec::new(),
+            names_unsynced: false,
+            checkpointing_below: None,
         })
     }
 
-    /// The writes the logs hold, the one a checkpoint was writing first, in the order they were
-    /// committed, each up to its first frame that is not whole.
+    /// The writes the log holds, its segments' first, in the order they were committed, each
+    /// file's up to its first frame that is not whole.
     pub(super) fn read(&self) -> io::Result<Vec<Write<'static>>> {
-        let mut writes = read_frames(&self.dir.join(OLD))?;
+        let mut writes = Vec::new();
+        for (_, path) in segments(&self.dir)? {
+            writes.extend(read_frames(&path)?);
+        }
         writes.extend(read_frames(&self.dir.join(LOG))?);
         Ok(writes)
     }
 
-    /// What a sync flushes now; `None` when the disk holds all of it already.
-    pub(super) fn to_sync(&self) -> Option<ToSync> {
-        (self.synced < self.len).then(|| ToSync {
-            file: Arc::clone(&self.file),
-            len: self.len,
-            generation: self.generation,
+    /// What a sync of the file appended to flushes now; `None` when the disk holds all of it
+    /// already. Until [`Self::sync_ended`], a commit naming bytes not on the disk seals the
+    /// file before it is appended ([`Self::syncing`]).
+    pub(super) fn begin_sync(&mut self) -> Option<ToSync> {
+        (self.synced < self.len).then(|| {
+            self.syncing = self.syncing.saturating_add(1);
+            ToSync {
+                file: Arc::clone(&self.file),
+                len: self.len,
+                generation: self.generation,
+            }
         })
     }
 
-    /// `synced` reached the disk.
-    pub(super) fn synced(&mut self, synced: &ToSync) {
+    /// A sync [`Self::begin_sync`] began ended, and reached the disk when `done`.
+    pub(super) fn sync_ended(&mut self, synced: &ToSync, done: bool) {
         if synced.generation == self.generation {
-            self.synced = self.synced.max(synced.len);
+            self.syncing = self.syncing.saturating_sub(1);
+            if done {
+                self.synced = self.synced.max(synced.len);
+            }
         }
+    }
+
+    /// Whether a sync of the file appended to is under way.
+    pub(super) const fn syncing(&self) -> bool {
+        self.syncing > 0
     }
 
     /// Whether frames wait for a sync.
-    pub(super) const fn has_unsynced(&self) -> bool {
-        self.synced < self.len
+    pub(super) fn has_unsynced(&self) -> bool {
+        self.synced < self.len || !self.unsynced_segments.is_empty()
     }
 
-    /// Set the log aside for a checkpoint, and go on in a new one.
-    pub(super) fn set_aside(&mut self) -> io::Result<()> {
-        std::fs::rename(self.dir.join(LOG), self.dir.join(OLD))?;
-        self.file = Arc::new(open_log(&self.dir.join(LOG))?);
-        self.frames = 0;
-        // Both names are on the disk before a sync of the new log answers for what it holds: a
-        // power loss never brings back the old log under the new one's name.
-        tilo_files::native::atomic::sync_directory(&self.dir)?;
+    /// Seal the file appended to as the next segment, and go on in a new one.
+    pub(super) fn seal(&mut self) -> io::Result<()> {
+        if self.len == 0 {
+            return Ok(());
+        }
+        let segment = self.dir.join(segment_name(self.next_segment));
+        std::fs::rename(self.dir.join(LOG), &segment)?;
+        let file = match open_log(&self.dir.join(LOG)) {
+            Ok(file) => Arc::new(file),
+            Err(error) => {
+                let _ = std::fs::rename(&segment, self.dir.join(LOG));
+                return Err(error);
+            }
+        };
+        let sealed = std::mem::replace(&mut self.file, file);
+        // A sync under way may have begun before the last frames were appended.
+        if self.synced < self.len || self.syncing > 0 {
+            self.unsynced_segments.push((self.next_segment, sealed));
+        }
+        self.next_segment = self.next_segment.saturating_add(1);
+        self.sealed = self.sealed.saturating_add(1);
         self.len = 0;
         self.synced = 0;
+        self.syncing = 0;
         self.generation = self.generation.wrapping_add(1);
+        self.names_unsynced = true;
         Ok(())
     }
 
-    /// The database holds what the log set aside held: it goes.
-    pub(super) fn checkpointed(&self) -> io::Result<()> {
-        match std::fs::remove_file(self.dir.join(OLD)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+    /// The sealed segments not known to be on the disk, and whether the directory needs a sync
+    /// for their names, for a barrier to sync; it hands back what it could not
+    /// ([`Self::unsynced_again`]).
+    pub(super) fn take_unsynced_segments(&mut self) -> (Vec<(u64, Arc<File>)>, bool) {
+        (
+            std::mem::take(&mut self.unsynced_segments),
+            std::mem::take(&mut self.names_unsynced),
+        )
+    }
+
+    /// Segments [`Self::take_unsynced_segments`] took that did not reach the disk.
+    pub(super) fn unsynced_again(&mut self, segments: Vec<(u64, Arc<File>)>, names: bool) {
+        let later = std::mem::replace(&mut self.unsynced_segments, segments);
+        self.unsynced_segments.extend(later);
+        self.names_unsynced |= names;
+    }
+
+    /// Set the log aside for a checkpoint: everything committed so far is in segments the
+    /// checkpoint writes into the database, and commits go on in a new file.
+    pub(super) fn set_aside(&mut self) -> io::Result<()> {
+        self.seal()?;
+        self.checkpointing_below = Some(self.next_segment);
+        self.held = 0;
+        self.frames = 0;
+        self.sealed = 0;
+        Ok(())
+    }
+
+    /// The database holds what the log set aside held: its segments go, oldest first, so one
+    /// a failure leaves is never applied after a later one.
+    pub(super) fn checkpointed(&mut self) -> io::Result<()> {
+        let Some(below) = self.checkpointing_below else {
+            return Ok(());
+        };
+        self.unsynced_segments.retain(|(n, _)| *n >= below);
+        for (n, path) in segments(&self.dir)? {
+            if n >= below {
+                break;
+            }
+            match std::fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
+        self.checkpointing_below = None;
+        Ok(())
     }
 }
 
@@ -454,6 +575,7 @@ impl CommitLog {
         }
         let base = self.len.saturating_add(HEADER as u64);
         self.len = self.len.saturating_add(frame.len() as u64);
+        self.held = self.held.saturating_add(frame.len() as u64);
         self.frames = self.frames.saturating_add(1);
         Ok(inline_at
             .into_iter()
@@ -461,31 +583,48 @@ impl CommitLog {
             .collect())
     }
 
+    /// The directory the log's files are in.
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The file the log appends to now.
     pub(super) fn file(&self) -> Arc<File> {
         Arc::clone(&self.file)
     }
 
-    /// Bytes the log holds.
+    /// Bytes the file appended to holds.
+    #[cfg(test)]
     pub(super) const fn len(&self) -> u64 {
         self.len
     }
 
-    /// Whether the log holds `times` as many bytes or frames as a checkpoint takes.
+    /// Whether anything was committed since a checkpoint last set the log aside.
+    pub(super) const fn holds_any(&self) -> bool {
+        self.held > 0 || self.sealed > 0
+    }
+
+    /// Whether the log holds `times` as many bytes, frames or segments as a checkpoint takes.
     pub(super) const fn due(&self, times: u64) -> bool {
-        self.len >= super::CHECKPOINT_AT.saturating_mul(times)
+        self.held >= super::CHECKPOINT_AT.saturating_mul(times)
             || self.frames >= super::CHECKPOINT_FRAMES.saturating_mul(times)
+            || self.sealed >= super::CHECKPOINT_SEGMENTS.saturating_mul(times)
     }
 
     /// Empties the log: the database holds all of it on disk now.
     pub(super) fn clear(&mut self) -> io::Result<()> {
         if self.len > 0 {
             self.file.set_len(0)?;
-            self.len = 0;
-            self.frames = 0;
-            self.synced = 0;
         }
-        self.checkpointed()
+        self.checkpointing_below = Some(self.next_segment);
+        self.checkpointed()?;
+        self.len = 0;
+        self.synced = 0;
+        self.held = 0;
+        self.frames = 0;
+        self.sealed = 0;
+        self.unsynced_segments.clear();
+        Ok(())
     }
 }
 

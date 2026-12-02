@@ -98,6 +98,9 @@ const CHECKPOINT_AT: u64 = 4 * 1024 * 1024;
 /// How many commits the log may hold before a barrier writes them into the database: what the
 /// overlay holds in memory, a few hundred bytes a commit, however small the commits are.
 const CHECKPOINT_FRAMES: u64 = 4096;
+/// How many segments the log may hold before a barrier writes them into the database: a barrier
+/// that syncs bytes the log names seals one ([`commit_log`]), each a file kept open until then.
+const CHECKPOINT_SEGMENTS: u64 = 64;
 
 pub type AreaKey = [u8; 32];
 
@@ -288,6 +291,21 @@ impl Entry {
     }
 }
 
+/// Bytes commits named before they were on the disk, which a barrier syncs before the log: the
+/// packs appended to, whether a pack was created, and the entry files written.
+#[derive(Default)]
+struct Unsynced {
+    packs: Vec<u64>,
+    packs_dir: bool,
+    written: Vec<AreaKey>,
+}
+
+impl Unsynced {
+    const fn is_empty(&self) -> bool {
+        self.packs.is_empty() && !self.packs_dir && self.written.is_empty()
+    }
+}
+
 #[derive(Default)]
 struct State {
     entries: HashMap<AreaKey, Entry>,
@@ -390,6 +408,9 @@ pub struct FileArea {
     overlay: std::sync::RwLock<Layers>,
     /// Held across a checkpoint, so one runs at a time.
     checkpoints: Mutex<()>,
+    /// Held while the bytes the log names are synced before it ([`Self::make_durable`]), so
+    /// nothing makes a record durable while another still syncs its bytes.
+    durability: Mutex<()>,
     /// Held across a compaction of the packs, so one runs at a time.
     compacting: Mutex<()>,
     /// How many checkpoints ended: a read of the database and then the overlay that one ended
@@ -399,6 +420,9 @@ pub struct FileArea {
     /// written: the data half of that barrier. Only a store syncing on a window adds to it;
     /// [`Self::sync_written`] fsyncs them before the index that names them.
     written: Mutex<Vec<AreaKey>>,
+    /// Run once by the next barrier between syncing the data and syncing the log.
+    #[cfg(test)]
+    before_log_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn db_error(error: impl std::fmt::Display) -> io::Error {
@@ -413,10 +437,98 @@ fn range_set(ranges: &[(u64, u64)]) -> RangeSet {
     set
 }
 
+/// Flush `file`'s bytes to the disk: every sync of the area's data and logs is this.
+fn sync_data(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    let len = file.metadata()?.len();
+    file.sync_data()?;
+    #[cfg(test)]
+    power::flushed(file, len);
+    Ok(())
+}
+
+/// Sync the packs and entry files `writes` name, which a process killed before its barrier
+/// left unsynced, and the directories that hold them.
+fn sync_named(data: &Path, packs: &Path, writes: &[Write<'_>]) -> io::Result<()> {
+    fn named(write: &Write<'_>, packs: &mut HashSet<u64>, entries: &mut HashSet<AreaKey>) {
+        match write {
+            Write::Packed(_, Some((pack, _))) => drop(packs.insert(*pack)),
+            Write::Entries(list) => entries.extend(list.iter().map(|(key, _)| *key)),
+            Write::Batch(writes) => {
+                for write in writes {
+                    named(write, packs, entries);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (mut named_packs, mut entries) = (HashSet::new(), HashSet::new());
+    for write in writes {
+        named(write, &mut named_packs, &mut entries);
+    }
+    let files = named_packs
+        .iter()
+        .map(|pack| packs.join(format!("{pack:016x}")))
+        .chain(entries.iter().map(|key| data.join(hex::encode(key))));
+    for path in files {
+        match File::open(&path) {
+            Ok(file) => sync_data(&file)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if !named_packs.is_empty() {
+        tilo_files::native::atomic::sync_directory(packs)?;
+    }
+    if !entries.is_empty() {
+        tilo_files::native::atomic::sync_directory(data)?;
+    }
+    Ok(())
+}
+
+/// A power cut, simulated: how long each file was when it was last flushed to the disk.
+#[cfg(test)]
+mod power {
+    use std::collections::HashMap;
+    use std::fs::File;
+    use std::os::unix::fs::MetadataExt as _;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    static FLUSHED: Mutex<Option<HashMap<(u64, u64), u64>>> = Mutex::new(None);
+
+    /// `file` was flushed with `len` bytes.
+    pub(super) fn flushed(file: &File, len: u64) {
+        let Ok(meta) = file.metadata() else { return };
+        let at = (meta.dev(), meta.ino());
+        let mut flushed = FLUSHED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let held = flushed
+            .get_or_insert_with(HashMap::new)
+            .entry(at)
+            .or_default();
+        *held = (*held).max(len);
+        drop(flushed);
+    }
+
+    /// What a power cut leaves of the file at `path`: as many bytes as it had when last flushed.
+    pub(super) fn left_of(path: &Path) -> u64 {
+        let meta = std::fs::metadata(path).unwrap();
+        FLUSHED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(|flushed| flushed.get(&(meta.dev(), meta.ino())).copied())
+            .unwrap_or(0)
+            .min(meta.len())
+    }
+}
+
 impl FileArea {
     fn sync(&self, file: &File) -> io::Result<()> {
         if self.durable {
-            file.sync_data()
+            sync_data(file)
         } else {
             Ok(())
         }
@@ -478,8 +590,12 @@ impl FileArea {
             // What the log kept since the last checkpoint goes in, as it was committed, before
             // anything reads the index.
             if let Some(log) = &log {
+                let writes = log.read()?;
+                // A process killed before its barrier left the bytes the log names unsynced: they
+                // are on the disk before the database names them.
+                sync_named(&data, &packs, &writes)?;
                 let mut kept = Overlay::default();
-                for write in log.read()? {
+                for write in writes {
                     kept.record(&write, &mut std::iter::empty());
                 }
                 kept.checkpoint(&txn)?;
@@ -510,9 +626,12 @@ impl FileArea {
                 checkpointing: None,
             }),
             checkpoints: Mutex::new(()),
+            durability: Mutex::new(()),
             compacting: Mutex::new(()),
             checkpointed: AtomicU64::new(0),
             written: Mutex::new(Vec::new()),
+            #[cfg(test)]
+            before_log_sync: Mutex::new(None),
         };
         area.load()?;
         Ok(area)
@@ -652,16 +771,24 @@ impl FileArea {
     /// each commit waits for the disk; in one, the window's barrier ([`Self::sync_db`]) syncs
     /// them all at once.
     fn commit_write(&self, write: &Write<'_>) -> io::Result<bool> {
-        self.commit_at(write, self.sync_writes.load(Ordering::Relaxed))
+        self.commit_at(write, self.sync_writes.load(Ordering::Relaxed), false)
+    }
+
+    /// [`Self::commit_write`] for a write naming bytes not on the disk yet, which the next
+    /// barrier syncs ([`Unsynced`]): they were noted for it before this commits.
+    fn commit_naming_unsynced(&self, write: &Write<'_>) -> io::Result<bool> {
+        self.commit_at(write, self.sync_writes.load(Ordering::Relaxed), true)
     }
 
     /// Adds `write` to the log and the overlay, and waits for the disk to hold the log when
-    /// `sync`. An ephemeral area, which has no log, writes it into its database at once.
+    /// `sync`. An ephemeral area, which has no log, writes it into its database at once. A write
+    /// that `names_unsynced` bytes never goes into a file of the log a sync is flushing: that
+    /// file is sealed first ([`CommitLog::seal`]).
     #[allow(
         clippy::significant_drop_tightening,
         reason = "the log's lock is held across the commit, so the log's order is the overlay's"
     )]
-    fn commit_at(&self, write: &Write<'_>, sync: bool) -> io::Result<bool> {
+    fn commit_at(&self, write: &Write<'_>, sync: bool, names_unsynced: bool) -> io::Result<bool> {
         let _commits = tracing::trace_span!("area.commit", sync).entered();
         let mut log = self.log.lock_recover();
         let removed = write
@@ -678,6 +805,9 @@ impl FileArea {
             txn.commit().map_err(db_error)?;
             return Ok(removed);
         };
+        if names_unsynced && kept.syncing() {
+            self.seal(kept)?;
+        }
         let logged = kept.append(write)?;
         self.overlay
             .write_recover()
@@ -689,7 +819,7 @@ impl FileArea {
         let behind = kept.due(4);
         drop(log);
         if sync {
-            self.sync_log()?;
+            self.make_durable()?;
         }
         // A checkpoint already under way takes this log's commits soon after; waiting for it
         // would hold a close for the database's whole write.
@@ -700,28 +830,83 @@ impl FileArea {
                 Err(std::sync::TryLockError::WouldBlock) => None,
             }
         {
-            self.checkpoint_holding(one, None)?;
+            self.checkpoint_holding(one)?;
         }
         Ok(removed)
     }
 
-    /// Wait for the disk to hold every commit made so far: the log is flushed with no lock held,
-    /// so commits go on meanwhile and concurrent syncs share the disk's flush.
-    fn sync_log(&self) -> io::Result<()> {
-        let Some(to_sync) = self
-            .log
-            .lock_recover()
-            .as_ref()
-            .and_then(CommitLog::to_sync)
-        else {
-            return Ok(());
+    /// Seal the file the log appends to (`kept`, under its lock), so commits go on in a new
+    /// one, which the overlay's inline blobs are read from from now on.
+    fn seal(&self, kept: &mut CommitLog) -> io::Result<()> {
+        kept.seal()?;
+        self.overlay.write_recover().current.log = Some(kept.file());
+        Ok(())
+    }
+
+    /// Make every commit so far durable: the bytes the log names, then the log. Commits go on
+    /// meanwhile; one that names bytes not yet on the disk is left to the next call.
+    ///
+    /// When there are such bytes, the file the log appends to is sealed as they are taken, so no
+    /// commit after that lands in what is synced here. Otherwise that file is synced in place,
+    /// and concurrent calls share the disk's flush. One runs at a time, so a call never syncs a
+    /// record whose bytes another is still syncing.
+    ///
+    /// # Errors
+    /// The bytes or the log could not be synced: what was taken goes back for the next call.
+    fn make_durable(&self) -> io::Result<()> {
+        let _one = self.durability.lock_recover();
+        let (unsynced, current, (segments, names)) = {
+            let mut log = self.log.lock_recover();
+            let Some(kept) = log.as_mut() else {
+                return Ok(());
+            };
+            let unsynced = self.take_unsynced();
+            let current = if unsynced.is_empty() {
+                kept.begin_sync()
+            } else {
+                if let Err(error) = self.seal(kept) {
+                    drop(log);
+                    self.unsynced_again(unsynced);
+                    return Err(error);
+                }
+                None
+            };
+            let (segments, names) = kept.take_unsynced_segments();
+            (
+                unsynced,
+                current,
+                (segments, names.then(|| kept.dir().to_path_buf())),
+            )
         };
         let _syncs = tracing::trace_span!("area.sync_log").entered();
-        to_sync.sync()?;
-        if let Some(log) = self.log.lock_recover().as_mut() {
-            log.synced(&to_sync);
+        let synced = self.sync_unsynced(&unsynced).and_then(|()| {
+            #[cfg(test)]
+            {
+                let hook = self.before_log_sync.lock_recover().take();
+                if let Some(hook) = hook {
+                    hook();
+                }
+            }
+            for (_, segment) in &segments {
+                sync_data(segment)?;
+            }
+            if let Some(dir) = &names {
+                tilo_files::native::atomic::sync_directory(dir)?;
+            }
+            current.as_ref().map_or(Ok(()), commit_log::ToSync::sync)
+        });
+        if let Some(kept) = self.log.lock_recover().as_mut() {
+            if let Some(current) = &current {
+                kept.sync_ended(current, synced.is_ok());
+            }
+            if synced.is_err() {
+                kept.unsynced_again(segments, names.is_some());
+            }
         }
-        Ok(())
+        if synced.is_err() {
+            self.unsynced_again(unsynced);
+        }
+        synced
     }
 
     /// Write what the log holds into the database, in one transaction that waits for the disk,
@@ -732,39 +917,46 @@ impl FileArea {
     /// The database could not be written. The layer stays, and the log that holds it: the next
     /// checkpoint writes it again.
     fn checkpoint(&self) -> io::Result<()> {
-        self.checkpoint_holding(self.checkpoints.lock_recover(), None)
+        self.checkpoint_holding(self.checkpoints.lock_recover())
     }
 
-    /// [`Self::checkpoint`] with its lock (`_one`) taken. A barrier hands over the commit lock
-    /// it holds as `commit`: it is let go once the log is set aside, so the database's write,
-    /// which takes only what the log already holds, never holds up a commit.
-    fn checkpoint_holding(
-        &self,
-        _one: MutexGuard<'_, ()>,
-        commit: Option<MutexGuard<'_, ()>>,
-    ) -> io::Result<()> {
+    /// [`Self::checkpoint`] with its lock (`_one`) taken. The bytes the layer names are synced
+    /// before the database's write, which holds up no commit.
+    fn checkpoint_holding(&self, _one: MutexGuard<'_, ()>) -> io::Result<()> {
         let _checkpoints = tracing::trace_span!("area.checkpoint").entered();
+        let durability = self.durability.lock_recover();
         let left = self.overlay.read_recover().checkpointing.clone();
-        let layer = if let Some(layer) = left {
-            layer
+        let (layer, unsynced) = if let Some(layer) = left {
+            (layer, self.take_unsynced())
         } else {
             let mut log = self.log.lock_recover();
             let Some(kept) = log.as_mut() else {
                 return Ok(());
             };
-            if kept.len() == 0 {
+            if !kept.holds_any() {
                 return Ok(());
             }
-            kept.set_aside()?;
+            let unsynced = self.take_unsynced();
+            if let Err(error) = kept.set_aside() {
+                drop(log);
+                self.unsynced_again(unsynced);
+                return Err(error);
+            }
             let mut layers = self.overlay.write_recover();
             let next = Overlay::logged_to(Some(kept.file()));
             let layer = Arc::new(std::mem::replace(&mut layers.current, next));
             layers.checkpointing = Some(Arc::clone(&layer));
             drop(layers);
             drop(log);
-            layer
+            (layer, unsynced)
         };
-        drop(commit);
+        // Each byte the layer names was noted before its record was committed, so it is in what
+        // was just taken, or a barrier this waited for synced it.
+        if let Err(error) = self.sync_unsynced(&unsynced) {
+            self.unsynced_again(unsynced);
+            return Err(error);
+        }
+        drop(durability);
         if !layer.is_empty() {
             let mut txn = self.database()?.begin_write().map_err(db_error)?;
             txn.set_durability(redb::Durability::Immediate)
@@ -776,22 +968,22 @@ impl FileArea {
         layers.checkpointing = None;
         self.checkpointed.fetch_add(1, Ordering::Release);
         drop(layers);
-        if let Some(log) = self.log.lock_recover().as_ref() {
+        if let Some(log) = self.log.lock_recover().as_mut() {
             log.checkpointed()?;
         }
         Ok(())
     }
 
-    /// Makes every commit so far durable: the log is synced, and written into the database once
-    /// it grew past [`CHECKPOINT_AT`] or [`CHECKPOINT_FRAMES`]. A checkpoint under way is waited for, since the commits it
-    /// took are durable only once the database holds them; one that failed is made again.
+    /// Makes every commit so far durable ([`Self::make_durable`]), and writes the log into the
+    /// database once it grew past [`CHECKPOINT_AT`], [`CHECKPOINT_FRAMES`] or
+    /// [`CHECKPOINT_SEGMENTS`]; a checkpoint that failed is made again.
     ///
     /// A pack no entry was in before it began goes once it made that durable, and a pack at
     /// least half dead is compacted after ([`Self::compact_packs`]).
     pub fn sync_db(&self) -> io::Result<()> {
         let _syncs = tracing::trace_span!("area.sync_db").entered();
         let dead = self.take_dead_packs();
-        if let Err(error) = self.sync_index(None) {
+        if let Err(error) = self.sync_index() {
             self.lock().dead_packs.extend(dead);
             return Err(error);
         }
@@ -799,24 +991,110 @@ impl FileArea {
         self.compact_packs().map(drop)
     }
 
-    /// Makes every commit so far durable: [`Self::sync_db`] without what it does to packs. A
-    /// barrier holding the commit lock hands it over as `commit`, let go once nothing more can
-    /// join what this makes durable ([`Self::checkpoint_holding`]).
-    fn sync_index(&self, commit: Option<MutexGuard<'_, ()>>) -> io::Result<()> {
-        self.sync_log()?;
+    /// Makes every commit so far durable: [`Self::sync_db`] without what it does to packs.
+    fn sync_index(&self) -> io::Result<()> {
+        self.make_durable()?;
         let due = self
             .log
             .lock_recover()
             .as_ref()
             .is_some_and(|log| log.due(1));
-        // A checkpoint under way is waited for: the commits it took are durable once the
-        // database holds them.
         let one = self.checkpoints.lock_recover();
         if due || self.overlay.read_recover().checkpointing.is_some() {
-            return self.checkpoint_holding(one, commit);
+            return self.checkpoint_holding(one);
         }
         drop(one);
         Ok(())
+    }
+
+    /// Take the bytes commits named that are not on the disk yet, for a barrier to sync before
+    /// the log; it hands back what it could not ([`Self::unsynced_again`]).
+    fn take_unsynced(&self) -> Unsynced {
+        let written = std::mem::take(&mut *self.written.lock_recover());
+        let mut state = self.lock();
+        Unsynced {
+            packs: std::mem::take(&mut state.unsynced_packs),
+            packs_dir: std::mem::take(&mut state.packs_dir_unsynced),
+            written,
+        }
+    }
+
+    fn unsynced_again(&self, unsynced: Unsynced) {
+        self.written.lock_recover().extend(unsynced.written);
+        let mut state = self.lock();
+        for id in unsynced.packs {
+            state.note_unsynced(id);
+        }
+        state.packs_dir_unsynced |= unsynced.packs_dir;
+    }
+
+    /// Sync the bytes [`Self::take_unsynced`] took: each pack once however many versions it
+    /// took, the name of a pack created since, and the entry files written, a few at a time,
+    /// and their names.
+    fn sync_unsynced(&self, unsynced: &Unsynced) -> io::Result<()> {
+        let packs: Vec<(u64, Arc<File>)> = {
+            let state = self.lock();
+            unsynced
+                .packs
+                .iter()
+                .filter_map(|id| Some((*id, Arc::clone(&state.packs.get(id)?.file))))
+                .collect()
+        };
+        for (id, file) in &packs {
+            sync_data(file).map_err(|error| {
+                io::Error::new(error.kind(), format!("pack {id:016x}: {error}"))
+            })?;
+        }
+        if unsynced.packs_dir {
+            tilo_files::native::atomic::sync_directory(&self.packs)?;
+        }
+        if unsynced.written.is_empty() {
+            return Ok(());
+        }
+        self.sync_entry_files(&unsynced.written)?;
+        // An entry file is renamed into place once written: its name is on the disk before a
+        // record of it is.
+        tilo_files::native::atomic::sync_directory(&self.data)
+    }
+
+    /// Sync the files of the entries `keys`. A window of a copy closes one small entry per file,
+    /// and syncing them one after another makes the window cost their count. The filesystem
+    /// batches the fsyncs of a group into one commit anyway, so a few syncers take the same
+    /// window in a fraction of the time.
+    fn sync_entry_files(&self, keys: &[AreaKey]) -> io::Result<()> {
+        let syncers = std::thread::available_parallelism()
+            .map_or(4, |cores| cores.get().clamp(2, 8))
+            .min(keys.len().max(1));
+        let per = keys.len().div_ceil(syncers).max(1);
+        std::thread::scope(|scope| {
+            // Every worker starts before any is waited for.
+            let mut workers = Vec::with_capacity(syncers);
+            for chunk in keys.chunks(per) {
+                workers.push(scope.spawn(move || {
+                    chunk.iter().try_for_each(|key| {
+                        // An entry removed or replaced since it was written has nothing left
+                        // to sync; one replaced before this barrier queued its bytes again
+                        // under the same key.
+                        if self.entry(key).is_none() {
+                            return Ok(());
+                        }
+                        self.backing(key)
+                            .and_then(|(file, _)| self.sync(&file))
+                            .map_err(|error| {
+                                io::Error::new(
+                                    error.kind(),
+                                    format!("{}: {error}", self.path_of(key).display()),
+                                )
+                            })
+                    })
+                }));
+            }
+            workers.into_iter().try_for_each(|worker| {
+                worker.join().unwrap_or_else(|_| {
+                    Err(io::Error::other("a barrier's sync worker did not finish"))
+                })
+            })
+        })
     }
 
     /// The packs queued to go, for a barrier to remove once it made what emptied them durable.
@@ -902,9 +1180,9 @@ impl FileArea {
         state.maybe_dead(id);
     }
 
-    /// Appends `bytes` to the current pack: where they start. The pack is left to the window's
-    /// barrier, or synced now when commits wait for the disk.
-    fn append_packed(&self, bytes: &[u8]) -> io::Result<Packed> {
+    /// Appends `bytes` to the current pack: where they start, and whether they are left to the
+    /// window's barrier rather than synced now, as they are when commits wait for the disk.
+    fn append_packed(&self, bytes: &[u8]) -> io::Result<(Packed, bool)> {
         let len = bytes.len() as u64;
         let (pack, file, base) = self.reserve(len)?;
         let windowed = !self.sync_writes.load(Ordering::Relaxed);
@@ -919,11 +1197,12 @@ impl FileArea {
         // Noted after the bytes are written, under the lock a barrier takes the list under: a
         // barrier that took it before this syncs the pack after these bytes, or the next one
         // does.
-        if self.durable && windowed {
+        let unsynced = self.durable && windowed;
+        if unsynced {
             state.note_unsynced(pack);
         }
         drop(state);
-        Ok(Packed { pack, base })
+        Ok((Packed { pack, base }, unsynced))
     }
 
     /// Copies the live entries of every pack at least half dead into the current pack, syncs
@@ -1879,7 +2158,7 @@ impl FileArea {
         if len == 0 || len > PACKED_MAX {
             return self.adopt_entry_bytes(key, bytes, retention, chunks, manifest);
         }
-        let at = self.append_packed(bytes)?;
+        let (at, unsynced) = self.append_packed(bytes)?;
         let _create = self.create.lock_recover();
         if self.entry(key).is_some()
             && let Err(error) = self.remove(key)
@@ -1922,7 +2201,12 @@ impl FileArea {
         }
         writes.push(Write::Packed(*key, Some((at.pack, at.base))));
         writes.push(Write::Entries(vec![(*key, Cow::Owned(state))]));
-        self.commit_write(&Write::Batch(writes)).map(drop)
+        let batch = Write::Batch(writes);
+        if unsynced {
+            self.commit_naming_unsynced(&batch).map(drop)
+        } else {
+            self.commit_write(&batch).map(drop)
+        }
     }
 
     /// [`Self::adopt_version_bytes`] into a file of the entry's own.
@@ -1975,21 +2259,19 @@ impl FileArea {
         )
     }
 
-    /// Make the entry files and packs written since the last sync durable: the data half of a window
-    /// barrier, run before the index that names them is made durable and before the mount
-    /// syncs the journals that name the tree, so a name a barrier makes durable never points
-    /// at bytes that are not. Costs the writes since the last barrier, not the store's size.
+    /// Make the entry files and packs written since the last barrier durable, and then the
+    /// log that names them ([`Self::sync_db`]): a window's barrier, run before the mount syncs
+    /// the journals that name the tree, so a name a barrier makes durable never points at bytes
+    /// that are not. Costs the writes since the last barrier, not the store's size.
     ///
     /// A process killed before this still holds the bytes (the page cache outlives it), and
     /// the commits that record them are in the log; only a power loss can lose the window.
     ///
-    /// Answers whether it also made the index durable: it commits the index durably under the
-    /// lock persist takes, so no record committed after this drain can slip into that commit
-    /// without its bytes, and the caller need not sync the database again.
+    /// Answers whether there was anything to sync, and so whether it made the index durable.
     ///
     /// # Errors
-    /// An entry's file could not be synced; its key stays queued for the next barrier, and no
-    /// record is made durable.
+    /// An entry's file, a pack or the log could not be synced; what was not stays queued for
+    /// the next barrier, and no record naming it is made durable.
     pub fn sync_written(&self) -> io::Result<bool> {
         let _syncs = tracing::trace_span!("area.sync_written").entered();
         if !self.durable {
@@ -1999,130 +2281,8 @@ impl FileArea {
         if !self.has_unsynced_data() {
             return Ok(false);
         }
-        // Persists take this lock, so a record committed after the drain below is one the next
-        // barrier covers, never one this barrier makes durable without its bytes. A fetch that
-        // fills an entry writes its bytes before it persists, so a range it lands while this
-        // fsyncs is either in the bytes below or in a record that waits for the next barrier.
-        let commit = self.commit.lock_recover();
-        let pending = std::mem::take(&mut *self.written.lock_recover());
-        if let Err(error) = self.sync_packs() {
-            self.written.lock_recover().extend(pending);
-            return Err(error);
-        }
-        // A window of a copy closes one small entry per file, and syncing them one after another
-        // makes the window cost their count. The filesystem batches the fsyncs of a group into one
-        // commit anyway, so a few syncers take the same window in a fraction of the time.
-        let syncers = std::thread::available_parallelism()
-            .map_or(4, |cores| cores.get().clamp(2, 8))
-            .min(pending.len().max(1));
-        let per = pending.len().div_ceil(syncers).max(1);
-        let (unsynced, first) = std::thread::scope(|scope| {
-            let workers: Vec<_> = pending
-                .chunks(per)
-                .map(|chunk| {
-                    scope.spawn(move || {
-                        let mut unsynced = Vec::new();
-                        let mut first = None;
-                        for key in chunk {
-                            // An entry removed or replaced since it was written has nothing left
-                            // to sync; one replaced before this barrier queued its bytes again
-                            // under the same key.
-                            if self.entry(key).is_none() {
-                                continue;
-                            }
-                            match self
-                                .backing(key)
-                                .and_then(|(file, _)| self.sync(&file))
-                                .map_err(|error| {
-                                    io::Error::new(
-                                        error.kind(),
-                                        format!("{}: {error}", self.path_of(key).display()),
-                                    )
-                                }) {
-                                Ok(()) => {}
-                                Err(error) => {
-                                    unsynced.push(*key);
-                                    first.get_or_insert(error);
-                                }
-                            }
-                        }
-                        (unsynced, first)
-                    })
-                })
-                .collect();
-            let mut unsynced = Vec::new();
-            let mut first = None;
-            for worker in workers {
-                match worker.join() {
-                    Ok((failed, error)) => {
-                        unsynced.extend(failed);
-                        if first.is_none() {
-                            first = error;
-                        }
-                    }
-                    Err(_) => {
-                        first.get_or_insert_with(|| {
-                            io::Error::other("a barrier's sync worker did not finish")
-                        });
-                    }
-                }
-            }
-            (unsynced, first)
-        });
-        if let Some(error) = first {
-            self.written.lock_recover().extend(unsynced);
-            return Err(error);
-        }
-        // The bytes are on the disk before any record naming them is made durable. The commit
-        // lock goes once the log that names them is synced and set aside: writing that into the
-        // database adds nothing a later commit could slip into.
-        let dead = self.take_dead_packs();
-        if let Err(error) = self.sync_index(Some(commit)) {
-            self.lock().dead_packs.extend(dead);
-            return Err(error);
-        }
-        self.remove_dead_packs(dead);
-        self.compact_packs()?;
+        self.sync_db()?;
         Ok(true)
-    }
-
-    /// Sync the packs appended to since the last barrier, one sync each however many versions
-    /// they took, and the name of a pack created since. What could not be synced waits for the
-    /// next barrier.
-    fn sync_packs(&self) -> io::Result<()> {
-        let (packs, new_pack) = {
-            let mut state = self.lock();
-            let ids = std::mem::take(&mut state.unsynced_packs);
-            let packs: Vec<(u64, Arc<File>)> = ids
-                .into_iter()
-                .filter_map(|id| Some((id, Arc::clone(&state.packs.get(&id)?.file))))
-                .collect();
-            let new_pack = std::mem::take(&mut state.packs_dir_unsynced);
-            drop(state);
-            (packs, new_pack)
-        };
-        let synced = packs
-            .iter()
-            .try_for_each(|(id, file)| {
-                file.sync_data().map_err(|error| {
-                    io::Error::new(error.kind(), format!("pack {id:016x}: {error}"))
-                })
-            })
-            .and_then(|()| {
-                if new_pack {
-                    tilo_files::native::atomic::sync_directory(&self.packs)
-                } else {
-                    Ok(())
-                }
-            });
-        if synced.is_err() {
-            let mut state = self.lock();
-            for (id, _) in packs {
-                state.note_unsynced(id);
-            }
-            state.packs_dir_unsynced |= new_pack;
-        }
-        synced
     }
 
     /// Whether a written entry file waits for the next barrier ([`Self::sync_written`]).
@@ -2283,9 +2443,9 @@ impl FileArea {
         }
         std::fs::rename(staging, self.path_of(key))?;
         if !synced {
-            // Queued before the record is written: a barrier that makes the record durable
-            // has the bytes it names synced, and one that runs between this and the record's
-            // commit leaves the record to the next barrier.
+            // Queued before the record is committed: a barrier that took it syncs the bytes, and
+            // the record is either in what that barrier makes durable after them, or in a later
+            // part of the log ([`Self::make_durable`]).
             self.written.lock_recover().push(*key);
         }
         {
@@ -2331,7 +2491,12 @@ impl FileArea {
             writes.push(Write::Inline(vec![(*key, Cow::Borrowed(manifest))]));
         }
         writes.push(Write::Entries(vec![(*key, Cow::Owned(bytes))]));
-        self.commit_write(&Write::Batch(writes)).map(drop)
+        let batch = Write::Batch(writes);
+        if synced {
+            self.commit_write(&batch).map(drop)
+        } else {
+            self.commit_naming_unsynced(&batch).map(drop)
+        }
     }
 
     fn share_extents(&self, digest: &[u8; 32], target: &File, len: u64) {
@@ -2636,7 +2801,7 @@ impl FileArea {
             states.push((key, Cow::Owned(bytes)));
         }
         let flushed = self
-            .commit_at(&Write::Entries(states), true)
+            .commit_at(&Write::Entries(states), true, false)
             .and_then(|_| self.checkpoint_all());
         if flushed.is_err() {
             self.lock().dead_packs.extend(dead);
@@ -2836,19 +3001,196 @@ mod tests {
 
     /// What a process killed now leaves on disk: the area's files as they are while it is open.
     fn left_by_a_kill(from: &Path, to: &Path) {
-        std::fs::create_dir_all(data_dir(to)).unwrap();
-        for name in ["area.redb", "area.log", "area.old.log"] {
-            if from.join(name).exists() {
-                std::fs::copy(from.join(name), to.join(name)).unwrap();
+        copy_area(from, to, |_| None);
+    }
+
+    /// What a power cut now leaves on disk: each log, pack and entry file as long as it was when
+    /// last flushed, and the index database as its last commit, which waits for the disk, left it.
+    fn left_by_a_power_cut(from: &Path, to: &Path) {
+        copy_area(from, to, |path| {
+            (path.file_name() != Some(INDEX_FILE.as_ref())).then(|| power::left_of(path))
+        });
+    }
+
+    /// Copy the area at `from` to `to`, each file cut to the length `keep` answers, if any.
+    fn copy_area(from: &Path, to: &Path, keep: impl Fn(&Path) -> Option<u64> + Copy) {
+        std::fs::create_dir_all(to).unwrap();
+        for file in std::fs::read_dir(from).unwrap() {
+            let file = file.unwrap();
+            let path = file.path();
+            if file.file_type().unwrap().is_dir() {
+                copy_area(&path, &to.join(file.file_name()), keep);
+                continue;
+            }
+            let mut bytes = std::fs::read(&path).unwrap();
+            if let Some(len) = keep(&path) {
+                bytes.truncate(usize::try_from(len).unwrap());
+            }
+            std::fs::write(to.join(file.file_name()), bytes).unwrap();
+        }
+    }
+
+    /// Every pack location the index and the log of the area at `image` name lies within what
+    /// that pack holds there.
+    fn every_record_names_bytes_on_disk(image: &Path) {
+        fn apply(
+            write: &Write<'_>,
+            packed: &mut HashMap<AreaKey, (u64, u64)>,
+            sizes: &mut HashMap<AreaKey, u64>,
+        ) {
+            match write {
+                Write::Packed(key, Some(at)) => drop(packed.insert(*key, *at)),
+                Write::Packed(key, None) => drop(packed.remove(key)),
+                Write::Unpersist(key) => {
+                    packed.remove(key);
+                    sizes.remove(key);
+                }
+                Write::Entries(list) => {
+                    for (key, state) in list {
+                        let stored = postcard::from_bytes::<Stored>(state).unwrap();
+                        sizes.insert(*key, stored.size);
+                    }
+                }
+                Write::Batch(writes) => {
+                    for write in writes {
+                        apply(write, packed, sizes);
+                    }
+                }
+                _ => {}
             }
         }
-        for dir in ["data", "packs"] {
-            std::fs::create_dir_all(to.join(dir)).unwrap();
-            for file in std::fs::read_dir(from.join(dir)).unwrap() {
-                let file = file.unwrap();
-                std::fs::copy(file.path(), to.join(dir).join(file.file_name())).unwrap();
+        let mut packed = HashMap::new();
+        let mut sizes = HashMap::new();
+        {
+            let db = Database::open(image.join(INDEX_FILE)).unwrap();
+            let txn = db.begin_read().unwrap();
+            for row in txn.open_table(PACKED).unwrap().iter().unwrap() {
+                let (key, at) = row.unwrap();
+                packed.insert(key.value(), at.value());
+            }
+            for row in txn.open_table(ENTRIES).unwrap().iter().unwrap() {
+                let (key, state) = row.unwrap();
+                let stored = postcard::from_bytes::<Stored>(state.value()).unwrap();
+                sizes.insert(key.value(), stored.size);
             }
         }
+        for write in CommitLog::open(image).unwrap().read().unwrap() {
+            apply(&write, &mut packed, &mut sizes);
+        }
+        let mut missing = 0_usize;
+        for (key, (pack, base)) in &packed {
+            let held = std::fs::metadata(image.join("packs").join(format!("{pack:016x}")))
+                .map_or(0, |meta| meta.len());
+            if base.saturating_add(sizes[key]) > held {
+                missing = missing.saturating_add(1);
+            }
+        }
+        assert_eq!(
+            missing,
+            0,
+            "of {} packed records on disk, {missing} name bytes the disk does not hold",
+            packed.len()
+        );
+    }
+
+    /// A version closed while a barrier syncs is left to the next one: a power cut once the
+    /// barrier returned keeps every version closed before it, and no record of one whose bytes
+    /// it did not sync.
+    #[test]
+    fn a_power_cut_after_a_barrier_keeps_its_versions_and_no_record_without_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = Arc::new(FileArea::open(&live, u64::MAX).unwrap());
+        area.set_sync_writes(false);
+        let versions = versions(200);
+        let (before, during) = versions.split_at(100);
+        for version in before {
+            adopt_version(&area, version);
+        }
+        let closing = Arc::clone(&area);
+        let during = during.to_vec();
+        *area.before_log_sync.lock_recover() = Some(Box::new(move || {
+            for version in &during {
+                adopt_version(&closing, version);
+            }
+        }));
+        assert!(area.sync_written().unwrap());
+        let cut = dir.path().join("cut");
+        left_by_a_power_cut(&live, &cut);
+        every_record_names_bytes_on_disk(&cut);
+        reads_back(&FileArea::open(&cut, u64::MAX).unwrap(), before);
+    }
+
+    /// A barrier with no entry file to sync ([`FileArea::sync_db`]) syncs the packs a window
+    /// appended to before the log naming them.
+    #[test]
+    fn a_power_cut_after_sync_db_keeps_its_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        let versions = versions(100);
+        for version in &versions {
+            adopt_version(&area, version);
+        }
+        area.sync_db().unwrap();
+        let cut = dir.path().join("cut");
+        left_by_a_power_cut(&live, &cut);
+        every_record_names_bytes_on_disk(&cut);
+        reads_back(&FileArea::open(&cut, u64::MAX).unwrap(), &versions);
+    }
+
+    /// An area opened after a kill writes its log into the database: the bytes the log names,
+    /// which the killed process left unsynced, are synced first.
+    #[test]
+    fn opening_after_a_kill_syncs_the_bytes_before_the_database_names_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        let versions = versions(100);
+        for version in &versions {
+            adopt_version(&area, version);
+        }
+        let killed = dir.path().join("killed");
+        left_by_a_kill(&live, &killed);
+        let reopened = FileArea::open(&killed, u64::MAX).unwrap();
+        let cut = dir.path().join("cut");
+        left_by_a_power_cut(&killed, &cut);
+        drop(reopened);
+        every_record_names_bytes_on_disk(&cut);
+        reads_back(&FileArea::open(&cut, u64::MAX).unwrap(), &versions);
+    }
+
+    /// A writer far ahead of the barrier checkpoints the log itself: the database it writes
+    /// names only bytes on the disk.
+    #[test]
+    fn a_checkpoint_a_writer_makes_names_only_synced_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        // Versions with large manifests, so a few hundred fill the log.
+        let manifest = vec![7_u8; 64 * 1024];
+        let mut n = 0_u64;
+        while area.checkpointed.load(Ordering::Acquire) == 0 {
+            n = n.saturating_add(1);
+            assert!(n < CHECKPOINT_FRAMES, "no writer checkpointed the log");
+            let bytes = [n.to_le_bytes(); 4].concat();
+            let key = *blake3::hash(&bytes).as_bytes();
+            let chunk = (*blake3::hash(&bytes).as_bytes(), 0, 32);
+            area.adopt_version_bytes(
+                &key,
+                &bytes,
+                Retention::LocalOnly,
+                &[chunk],
+                Some(&manifest),
+            )
+            .unwrap();
+        }
+        let cut = dir.path().join("cut");
+        left_by_a_power_cut(&live, &cut);
+        every_record_names_bytes_on_disk(&cut);
     }
 
     /// Versions as a copy of small files closes them: 1 KiB to about 60 KiB, each unlike the
