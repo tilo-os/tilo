@@ -495,8 +495,69 @@ fn the_delete_key_asks_first_and_the_yes_deletes_the_chosen_rule() {
     );
 }
 
+/// A device that already enforces the workspace's configuration is left alone: the page asks
+/// for no apply, and never on a clock — handing a configuration to firewalld changes this
+/// computer as an administrator, which is the person's decision alone.
 #[test]
-fn a_stored_change_reaches_this_devices_firewall_without_a_press() {
+fn the_page_of_a_device_that_holds_the_configuration_asks_for_no_apply() {
+    let app = installed(READING);
+    let window = app.window();
+    assert!(
+        !has(&window, "not the workspace's configuration"),
+        "the device holds what the workspace asks: {:?}",
+        shown(&window)
+    );
+    let mut timers = Vec::new();
+    with_kind(window.tree(), "ui.Timer", &mut timers);
+    assert!(timers.is_empty(), "nothing is applied on a clock");
+    for _ in 0..5 {
+        let _ = app.window();
+    }
+    assert_eq!(
+        applies(&app),
+        0,
+        "a device holding the configuration is never handed it again"
+    );
+}
+
+/// A zone firewalld has that the workspace's configuration does not name is not part of it —
+/// the apply never touches it — so it must not keep a device that holds what the configuration
+/// names from reading as holding it.
+#[test]
+fn a_zone_the_configuration_does_not_name_does_not_unsettle_the_device() {
+    let app = installed(READING);
+    let mut device: serde_json::Value = serde_json::from_str(READING).expect("the reading");
+    device["zones"]
+        .as_array_mut()
+        .expect("zones are a list")
+        .push(serde_json::json!({
+            "kind": "drop",
+            "target": "drop",
+            "interfaces": [],
+            "services": [],
+            "rules": [],
+            "masquerade": false,
+        }));
+    app.device_says(&reading(), &device.to_string());
+    let window = app.window();
+    assert!(
+        !has(&window, "not the workspace's configuration"),
+        "the device holds what the configuration names: {:?}",
+        shown(&window)
+    );
+    let mut timers = Vec::new();
+    with_kind(window.tree(), "ui.Timer", &mut timers);
+    assert!(timers.is_empty(), "nothing is applied on a clock");
+    for _ in 0..5 {
+        let _ = app.window();
+    }
+    assert_eq!(applies(&app), 0, "no apply is asked for");
+}
+
+/// A change made elsewhere, or an undo here, leaves the workspace's configuration different
+/// from what the device holds: the page says so, and applying it is the person's press.
+#[test]
+fn a_stored_change_is_offered_and_applied_only_by_the_persons_press() {
     let app = installed(READING);
     let rule = {
         let zones = app
@@ -551,18 +612,44 @@ fn a_stored_change_reaches_this_devices_firewall_without_a_press() {
     )
     .expect("the rule is enabled");
     let window = app.window();
+    assert!(
+        has(
+            &window,
+            "This device's firewall is not the workspace's configuration"
+        ),
+        "the page says the device does not hold it: {:?}",
+        shown(&window)
+    );
     let mut timers = Vec::new();
     with_kind(window.tree(), "ui.Timer", &mut timers);
-    assert_eq!(
-        timers.len(),
-        1,
-        "the device does not hold the stored change"
+    assert!(
+        timers.is_empty(),
+        "an administrator action never runs on a clock"
     );
     let before = applies(&app);
-    window.fire(&timers[0], "tick").expect("the clock strikes");
+    for _ in 0..5 {
+        let _ = app.window();
+    }
+    assert_eq!(
+        applies(&app),
+        before,
+        "nothing is handed to firewalld without the person"
+    );
+    let banner = {
+        let mut banners = Vec::new();
+        of_kind(window.tree(), "ui.Banner", &mut banners);
+        let banner = banners.first().expect("the banner offers the apply");
+        assert_eq!(
+            banner.props.get("action"),
+            Some(&Value::text("Apply to this device")),
+            "the banner names the person's action"
+        );
+        banner.key.clone()
+    };
+    window.fire(&banner, "act").expect("the person applies it");
     assert!(
         applies(&app) > before,
-        "the stored change is applied to this device"
+        "the person's press hands the change to firewalld"
     );
 }
 

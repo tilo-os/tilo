@@ -479,13 +479,17 @@ fn stored_config(f: Firewall) -> ApplyConfig {
     )
 }
 
-/// What this device's firewalld holds, in the shape the workspace's configuration takes.
-fn device_config(now: device.Firewall) -> ApplyConfig {
+/// What this device's firewalld holds, in the shape the workspace's configuration takes, of the
+/// zones `named` and only those: a zone firewalld has that the configuration does not name is
+/// not part of it, and the apply never touches it, so it must not keep this device from holding
+/// the rest.
+fn device_config(now: device.Firewall, named: List<Text>) -> ApplyConfig {
     ApplyConfig(
         enabled: now.enabled,
         panic_mode: now.panic_mode,
         default_zone: now.default_zone,
         zones: now.zones
+            .filter(zone -> named.contains(zone.kind))
             .map(
                 zone -> ApplyZone(
                     kind: zone.kind,
@@ -511,9 +515,10 @@ fn device_config(now: device.Firewall) -> ApplyConfig {
     )
 }
 
-/// Whether this device's firewalld enforces exactly the workspace's configuration.
+/// Whether this device's firewalld enforces the workspace's configuration: every zone it names,
+/// with its target, interfaces, services and rules, and the switches around them.
 fn device_holds(f: Firewall, now: device.Firewall) -> Bool {
-    json.encode(stored_config(f)) == json.encode(device_config(now))
+    json.encode(stored_config(f)) == json.encode(device_config(now, f.zones.map(zone -> zone.kind)))
 }
 
 fn sorted(items: List<Text>) -> List<Text> {
@@ -940,14 +945,21 @@ view window(f: Firewall) {
         ui.Scroll(shows: shown_kind, keep: section, fill_height: true) {
             stack {
                 // The workspace's configuration is this device's: when it changed somewhere else,
-                // or an undo took it back, the window at this device hands it to firewalld. The
-                // device's own answer arrives first, so a change this window made is not applied
-                // twice.
+                // or an undo took it back, this device does not hold it — and handing it to
+                // firewalld changes this computer as an administrator. That is the person's
+                // decision, never a clock's: the page says so, and applying is their press.
                 if now.serving
                     and not f.zones.is_empty()
                     and now.pending.is_empty()
                     and not device_holds(f, now) {
-                    every 2s: apply_stored(f)
+                    ui.Banner(
+                        "This device's firewall is not the workspace's configuration",
+                        message: "This computer still enforces another set of rules.",
+                        kind: .warning,
+                        action: "Apply to this device",
+                    ) {
+                        on act: apply_stored(f)
+                    }
                 }
                 if f.panic_mode {
                     ui.Banner(

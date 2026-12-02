@@ -428,6 +428,9 @@ d-okktoj56 = Fenster
     .w-drop-all-traffic = Den gesamten Datenverkehr verwerfen
     .w-no-rules-will-be-enforced-until = Bis du sie wieder einschaltest, werden keine Regeln durchgesetzt. Wenn dieser Rechner aus einem Netz erreichbar ist, das du nicht kontrollierst, kann diese Verbindung ihn ohne deine Regeln erreichen.
     .w-all-incoming-and-outgoing-traffic-is = Der gesamte ein- und ausgehende Datenverkehr wird verworfen, auch die Fernsitzung, mit der du diesen Rechner vielleicht gerade reparierst. Bereits verbundene Sitzungen werden gekappt.
+    .w-this-device-s-firewall-is-not = Die Firewall dieses Geräts ist nicht die Konfiguration des Arbeitsbereichs
+    .w-this-computer-still-enforces-another-set = Dieser Rechner setzt noch einen anderen Satz Regeln durch.
+    .w-apply-to-this-device = Auf dieses Gerät anwenden
 
 d-vc4u4tnw = Nicht verfügbar
     .w-firewalld-isn-t-available = firewalld ist nicht verfügbar
