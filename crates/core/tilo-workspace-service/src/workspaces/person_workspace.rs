@@ -521,7 +521,8 @@ pub async fn read_waiting_on<R: Resource>(
     workspace: &str,
     (app, name): (&str, &str),
 ) -> Result<R::State, String> {
-    read_prepared::<R>(workspaces, workspace, (app, name), true).await
+    let state = read_prepared::<R>(workspaces, workspace, (app, name), true).await?;
+    Ok(seen::<R>(state, &workspaces.revocations()))
 }
 
 /// [`read`] of `workspace`.
@@ -533,11 +534,24 @@ pub async fn read_on<R: Resource>(
     workspace: &str,
     (app, name): (&str, &str),
 ) -> Result<R::State, String> {
-    read_prepared::<R>(workspaces, workspace, (app, name), false).await
+    let state = read_prepared::<R>(workspaces, workspace, (app, name), false).await?;
+    Ok(seen::<R>(state, &workspaces.revocations()))
 }
 
-/// [`read_on`] for a record that `waiting` asks for once it is here, rather than answering that
-/// it is still arriving.
+/// [`read_on`] as the record's own fields hold it, without what this host saw revoked: for the
+/// one reader that compares the two, which writes back into the record what a raw write took out
+/// of it ([`Workspaces::refresh_blocked`]). Every other read is [`read_on`].
+pub(super) async fn read_as_written<R: Resource>(
+    workspaces: &Workspaces,
+    workspace: &str,
+    resource: (&str, &str),
+) -> Result<R::State, String> {
+    read_prepared::<R>(workspaces, workspace, resource, false).await
+}
+
+/// The record as its fields hold it, for a record that `waiting` asks for once it is here, rather
+/// than answering that it is still arriving: [`read_on`] and its kin hold what this host saw
+/// revoked in it ([`seen`]).
 async fn read_prepared<R: Resource>(
     workspaces: &Workspaces,
     workspace: &str,
@@ -555,8 +569,7 @@ async fn read_prepared<R: Resource>(
         Some(bytes) => Replica::<R>::load(&bytes).map_err(|error| error.to_string())?,
         None => Replica::<R>::from_doc(genesis::<R>(workspace)?),
     };
-    let state = replica.state().map_err(|error| error.to_string())?;
-    Ok(seen::<R>(state, &workspaces.revocations()))
+    replica.state().map_err(|error| error.to_string())
 }
 
 /// `state` as this host reads a resource `R`: the person's devices record with every revocation

@@ -312,6 +312,13 @@ impl Workspaces {
     /// again, and keep what they say. A record this host holds no copy of
     /// leaves the keys it had: nothing says they were lifted.
     pub async fn refresh_blocked(&self) {
+        self.refresh_and_find_lacking().await;
+    }
+
+    /// [`Self::refresh_blocked`], answering what the log holds of the person's devices that the
+    /// devices record's own fields lack: what a raw write took out of the record, which the
+    /// follower writes back ([`Self::follow_blocked`]).
+    async fn refresh_and_find_lacking(&self) -> Vec<RevocationEntry> {
         // The reads and the keep are one step. Two refreshes run at once: this device's own
         // write waits for this ([`Self::read_wrote`]), and the follower wakes on every write's
         // broadcast ([`Self::follow_blocked`]). Without the hold, a refresh that read the
@@ -319,9 +326,13 @@ impl Workspaces {
         // the one that read the newer, and the device the write listed would no longer be
         // certified. The hold is taken here and nowhere else, and the write that asks for this
         // read has already kept and released the workspace, so waiting here closes no cycle.
-        let _one_at_a_time = self.inner.blocked_refreshes.lock().await;
+        let one_at_a_time = self.inner.blocked_refreshes.lock().await;
         let blocked = person_workspace::read::<Blocked>(self, BLOCKED).await;
-        let devices = person_workspace::read::<Devices>(self, DEVICES).await;
+        let own = person_workspace::workspace_id(self);
+        let written = person_workspace::read_as_written::<Devices>(self, &own, DEVICES).await;
+        let devices = written
+            .clone()
+            .map(|record| record.seen(self.revocations().iter()));
         let mut next = self.blocked_keys();
         if let Ok(state) = blocked {
             let of = BlockedKeys::of(&state);
@@ -340,6 +351,39 @@ impl Workspaces {
                 (of.certified, of.revocations, of.confined);
         }
         self.keep_blocked(next);
+        let lacking = written
+            .map(|written| self.lacking_in(&written))
+            .unwrap_or_default();
+        drop(one_at_a_time);
+        lacking
+    }
+
+    /// Write `lacking` back into the person's devices record, each as the change the person's
+    /// revoke is: the record heals for every reader of it, those outside this daemon too. Only
+    /// the follower does, never a refresh a write waits for ([`Self::read_wrote`]), as the write
+    /// back waits for a refresh of its own.
+    async fn write_back(&self, lacking: Vec<RevocationEntry>) {
+        let person = self.device_cert().user_public_key;
+        for entry in lacking {
+            if let Err(error) = person_workspace::devices::revoke(self, &person, &entry).await {
+                tracing::warn!(%error, "a revocation a raw write took out of the record was not written back");
+            }
+        }
+    }
+
+    /// The revocations of the person's root this host logged that `written`, the devices record
+    /// as its fields hold it, lacks for a key it keeps.
+    fn lacking_in(&self, written: &Devices) -> Vec<RevocationEntry> {
+        let person = self.device_cert().user_public_key;
+        let held = written.revocations(&person);
+        let healed = written
+            .clone()
+            .seen(self.revocations().iter())
+            .revocations(&person);
+        healed
+            .into_iter()
+            .filter(|entry| !held.contains(entry))
+            .collect()
     }
 
     /// Keep `next` as the keys this host refuses, announcing the narrowing that
@@ -388,7 +432,8 @@ impl Workspaces {
                 let Some(workspaces) = following.upgrade() else {
                     return;
                 };
-                workspaces.refresh_blocked().await;
+                let lacking = workspaces.refresh_and_find_lacking().await;
+                workspaces.write_back(lacking).await;
                 drop(workspaces);
                 tokio::select! {
                     write = writes.recv() => match write {
@@ -611,21 +656,19 @@ mod tests {
             )
             .await
             .expect("the raw write is kept");
-        let raw = workspaces
-            .resource_document(&own, DEVICES.0, DEVICES.1)
-            .await
-            .expect("the record reads")
-            .expect("the record is held");
+        // The daemon writes it back into the record, for every reader of it.
+        let raw = crate::workspaces::fixtures::healed_devices(workspaces, &own, &person).await;
         let held = tilo_resource::Replica::<Devices>::load(&raw)
             .unwrap()
             .state()
             .unwrap();
-        assert!(
-            held.revocations(&person).is_empty(),
-            "the record holds none"
+        assert_eq!(
+            held.revocations(&person),
+            vec![entry.clone()],
+            "the record heals"
         );
         let mut changes = followed.changes();
-        tilo_test_env::within("the follower reads the raw write", async {
+        tilo_test_env::within("the follower reads the healed record", async {
             while changes.borrow_and_update().as_deref() != Some(&raw[..]) {
                 changes.changed().await.expect("the follower runs");
             }
@@ -635,7 +678,7 @@ mod tests {
         refuses_everywhere(workspaces, (&laptop, &service), &followed).await;
         drop(followed);
 
-        // The next part reads the same store, the revocation still out of the record.
+        // The next part reads the same store, the record healed.
         server.shutdown().await;
         let reopened = test_host(dir.path(), &key, &owner).await;
         let workspaces = reopened.workspaces();

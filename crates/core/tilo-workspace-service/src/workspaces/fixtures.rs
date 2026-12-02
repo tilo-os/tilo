@@ -3728,3 +3728,37 @@ pub fn strip_revocations(doc: &mut automerge::AutoCommit) -> Result<(), String> 
     }
     Ok(())
 }
+
+/// The person's devices record in `workspace` as its fields hold it, read until this host wrote
+/// back into it what a raw write took out of the person's revocations ([`strip_revocations`]):
+/// the record's bytes, then holding `person`'s revocations again.
+///
+/// # Panics
+/// The record does not heal in time.
+pub async fn healed_devices(
+    workspaces: &Workspaces,
+    workspace: &str,
+    person: &[u8; 32],
+) -> Vec<u8> {
+    use crate::workspaces::person_workspace::devices::{DEVICES, Devices};
+    tilo_test_env::within("the record heals", async {
+        loop {
+            workspaces.refresh_blocked().await;
+            let raw = workspaces
+                .resource_document(workspace, DEVICES.0, DEVICES.1)
+                .await
+                .ok()
+                .flatten();
+            if let Some(raw) = raw
+                && tilo_resource::Replica::<Devices>::load(&raw)
+                    .ok()
+                    .and_then(|replica| replica.state().ok())
+                    .is_some_and(|record| !record.revocations(person).is_empty())
+            {
+                return raw;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+}
