@@ -66,6 +66,9 @@ pub struct UndoLog {
     revision: u64,
     /// The step the changes made until the next boundary join.
     open: ActionId,
+    /// Every step this history opened: a change committed under one that no step closed over was
+    /// written here, and is nobody's step.
+    opened: HashSet<ActionId>,
     /// This session's changes: where the caret was when their step closed,
     /// who the host said made them, and which instance.
     presented: HashMap<ChangeHash, StepPresentation>,
@@ -125,6 +128,7 @@ impl Default for UndoLog {
             last_heads: Vec::new(),
             revision: 0,
             open: ActionId::new(),
+            opened: HashSet::new(),
             presented: HashMap::new(),
             steps: 0,
             index: std::cell::RefCell::default(),
@@ -279,6 +283,7 @@ impl UndoLog {
             last_heads: heads,
             revision: 0,
             open: ActionId::new(),
+            opened: HashSet::new(),
             presented: HashMap::new(),
             steps: 0,
             index: std::cell::RefCell::default(),
@@ -305,6 +310,7 @@ impl UndoLog {
     /// Open the next step: the changes made from now on join it.
     fn open_next(&mut self) {
         self.open = ActionId::new();
+        self.opened.insert(self.open);
         tilo_actions::open_step(Some(self.open));
     }
 
@@ -387,8 +393,11 @@ impl UndoLog {
         instance: Option<InstanceId>,
         reach: &Reach,
     ) -> bool {
-        // The open step is no step yet: it ends at the next boundary.
-        if reach.open.contains(&version.hash) {
+        // The open step is no step yet: it ends at the next boundary. Where the history follows
+        // the person across their devices, a change that reached the document since it began is
+        // a step of whoever its stamp names, as one from before it is; only what was written
+        // here under a step this history opened and never closed is left out.
+        if reach.open.contains(&version.hash) && (!self.any_device || self.written_here(version)) {
             return false;
         }
         let presented = self.presented.get(&step_key(version));
@@ -418,6 +427,15 @@ impl UndoLog {
             && theirs
     }
 
+    /// Whether `version` was committed under a step this history opened.
+    fn written_here(&self, version: &Version) -> bool {
+        version
+            .context
+            .as_ref()
+            .and_then(|context| context.gesture)
+            .is_some_and(|gesture| self.opened.contains(&gesture))
+    }
+
     /// Whether `next` is a change of the step `last` is in: the step this
     /// session closed both in, else the step their entries record (one
     /// gesture, or one action's invocation).
@@ -437,7 +455,10 @@ impl UndoLog {
     /// what this device wrote, which a window's history keeps to.
     fn open_changes(&self, doc: &AutoCommit) -> Reach {
         // Changes made since this history began that it never closed a step
-        // over (the open step, an unrecorded raw write) are nobody's step.
+        // over (the open step, an unrecorded raw write) are nobody's step in
+        // a window's history; one that follows the person across their
+        // devices takes those that reached it from elsewhere by their stamps
+        // ([`Self::claims`]).
         let mut index = self.index.borrow_mut();
         index.refresh(doc);
         let mut unclosed = self.unclosed.borrow_mut();

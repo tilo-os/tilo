@@ -200,3 +200,53 @@ fn a_change_forged_under_the_persons_actor_is_not_theirs_to_take_back() {
         .unwrap();
     assert!(holds(&on_device, "hers") && forged_stay(&on_device));
 }
+
+/// A history that follows the person across their devices begins once and is kept: a step of
+/// theirs from another device that reaches the document after it began is theirs, and the newest,
+/// so their undo takes it back before their older step here. A change of the step still open here
+/// is no step yet.
+#[test]
+fn a_step_from_another_device_after_the_history_began_is_theirs() {
+    let ada = MemberId::person("ada");
+    let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(vec![7_u8; 16]));
+    let mut history = UndoLog::new(&mut doc).on_any_device();
+    let before = doc.get_heads();
+    doc.put(ROOT, "here", true).unwrap();
+    commit_as(&mut doc, &tilo_actions::Acting::person("ada"));
+    let here = doc.get_heads();
+    history.record_committed_span(
+        &doc,
+        before,
+        here.clone(),
+        None,
+        None,
+        Some(ada.clone()),
+        None,
+    );
+
+    let mut elsewhere = doc.fork().with_actor(automerge::ActorId::random());
+    elsewhere.put(ROOT, "elsewhere", true).unwrap();
+    commit_as(&mut elsewhere, &tilo_actions::Acting::person("ada"));
+    let there = elsewhere.get_heads();
+    doc.merge_incoming(&mut elsewhere).unwrap();
+
+    // Written here under the step still open, and not closed yet.
+    doc.put(ROOT, "open", true).unwrap();
+    let open = tilo_actions::ActionContext {
+        invoker: Some(tilo_actions::ActionInvoker::person("ada")),
+        gesture: tilo_actions::current_step(),
+        ..tilo_actions::ActionContext::default()
+    }
+    .entry_in(&doc)
+    .unwrap();
+    doc.commit_with(automerge::transaction::CommitOptions::default().with_message(open));
+
+    let undone = history.undo_as(&mut doc, Some(&ada), None, None).unwrap();
+    assert_eq!(
+        undone.after, there,
+        "her newest step is the one from her other device"
+    );
+    assert!(!holds(&doc, "elsewhere") && holds(&doc, "here") && holds(&doc, "open"));
+    let next = history.next_undo_as(&doc, Some(&ada)).unwrap();
+    assert_eq!(next.after, here, "then her step here");
+}

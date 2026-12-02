@@ -239,6 +239,61 @@ fn an_undo_never_takes_another_persons_window_from_the_strip() {
     );
 }
 
+/// The session's history of a layout begins when it first reads it and is kept for every step
+/// after: a step Ada takes on her other device that reaches this one later is her newest, so her
+/// undo here takes that back before her older step made here.
+#[test]
+fn a_step_from_the_persons_other_device_is_the_next_one_taken_back() {
+    let as_person = |person: &str, device: u8| {
+        automerge::ActorId::from(ui::history_source::authors::device_actor(
+            person.as_bytes(),
+            &automerge::ActorId::from(vec![device; 32]),
+        ))
+    };
+    let step = |doc: &automerge::AutoCommit| {
+        shared_resource::step_message(&shared_resource::step_context("ada"), "ada", doc)
+    };
+    let mut ids = tilo_desktop_model::IdMinter::new(7);
+    let main = tilo_desktop_model::Strip::new(tilo_desktop_model::StripId(ids.mint()), "Main");
+    let mut doc = automerge::AutoCommit::new().with_actor(as_person("ada", 1));
+    laid_out_as(&mut doc, vec![main.clone()], |doc| {
+        shared_resource::housekeeping_message("ada", doc)
+    });
+    // The session reads the layout: its history begins.
+    let mut log = history(&mut doc);
+
+    // Her step here, closed as the session closes the steps of its own write.
+    let before = doc.get_heads();
+    let (strip_here, here) = strip_of(&mut ids, "Here");
+    laid_out_as(&mut doc, vec![main.clone(), strip_here.clone()], step);
+    let after = doc.get_heads();
+    log.record_committed_span(&doc, before, after, None, None, Some(user("ada")), None);
+
+    // Her other device opens a strip of its own, and its change reaches this one.
+    let mut other = doc.fork().with_actor(as_person("ada", 2));
+    let (strip_elsewhere, _) = strip_of(&mut tilo_desktop_model::IdMinter::new(9), "There");
+    laid_out_as(&mut other, vec![main, strip_here, strip_elsewhere], step);
+    let there = other.get_heads();
+    tilo_desktop_model::merge::merge_into(&mut doc, &other).expect("her change merges");
+
+    let (next, _) = next_step(&log, &doc, "ada", false).expect("Ada has a step to take back");
+    assert_eq!(
+        next.after, there,
+        "her newest step is the one from her other device"
+    );
+    log.undo_as(&mut doc, Some(&user("ada")), None, None)
+        .expect("she takes it back");
+    doc.commit();
+    assert_eq!(
+        strips_in(&doc),
+        vec![
+            ("Main".to_owned(), BTreeSet::new()),
+            ("Here".to_owned(), BTreeSet::from([here])),
+        ],
+        "the strip her other device opened goes, the one she opened here stays"
+    );
+}
+
 /// A window this device opened before it read the workspace's layout stays on its layout when the
 /// layout is laid out, and when another member's change arrives before this device wrote it.
 #[test]
@@ -1662,7 +1717,7 @@ fn the_empty_strip_a_shell_started_on_is_no_second_row_once_the_layout_arrives()
 /// A window closed here, on this device, is the layout's to write: the look after the close is not
 /// settled, so the close reaches the workspace rather than waiting for another device's change.
 #[test]
-fn a_close_made_here_is_the_layout_s_to_write() {
+fn a_close_strip_here_is_the_layout_s_to_write() {
     let desktops = Layouts::default();
     let mut ids = tilo_desktop_model::IdMinter::new(7);
     let (main, tab) = strip_of(&mut ids, "Main");
