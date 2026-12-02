@@ -72,8 +72,41 @@ d-6n7bahst = Übernommen
 d-wa4uxojt = Wartend
     .doc = Die Zeilen, über die die Person vor einem Import entscheidet.
 
-d-3xf6uda7 = Hinweis
-    .doc = Was der letzte Import, Export oder die letzte Sicherung tat, als Zeile für die Übertragungsseite.
+d-6ir6774t = Quellen
+    .doc = Die Datei, aus der diese Zeilen stammen, nur für die Person auf diesem Gerät.
+
+d-n6ilewtz = Gesagt
+    .doc = Was das Fenster der Person, die es benutzt, zuletzt sagte, nur für sie auf diesem Gerät.
+
+d-ppqqbjtv = Hinzufügen
+    .doc = Wo die neue Anmeldung steht, um die eine Person bat, nur für sie auf diesem Gerät.
+
+d-2lidwwzo = Import
+    .doc = Die Datei, aus der die wartenden Importzeilen einer Person stammen, nach ihrer Adresse.
+    .noun = { $count ->
+        [one] Import
+       *[other] Importe
+    }
+
+d-pv34hunv = Datei
+
+d-feskmzth = Meldung
+    .doc = Was das Fenster der Person sagt, die es benutzt: was ihr letzter Import, Export oder ihre letzte Sicherung bewirkt hat, oder warum der Tresor nicht tat, worum sie bat. Nur für sie, im Speicher dieses Geräts gehalten und nie gesendet.
+    .noun = { $count ->
+        [one] Meldung
+       *[other] Meldungen
+    }
+
+d-2yx2yw4b = Text
+
+d-x5mtgx2o = Neue Anmeldung
+    .doc = Wo eine neue Anmeldung für die Person steht, die um sie bat: wird gespeichert, wartet auf ihr Ja, oder fehlgeschlagen. Nur für sie, im Speicher dieses Geräts gehalten und nie gesendet.
+    .noun = { $count ->
+        [one] Neue Anmeldung
+       *[other] Neue Anmeldungen
+    }
+
+d-wsmwzto6 = Stand
 
 d-iivmujua-filter-converted = Übernommen
 
@@ -233,22 +266,37 @@ d-t2brqcpb = Webadressen kopieren
 d-qoybllz7 = Löschen
     .doc = Löscht einen Eintrag aus dem Tresor.
     .did = löschte einen Eintrag
+    .w-passwords-couldn-t-delete-this-item = Der Eintrag konnte nicht gelöscht werden
 
 d-qoybllz7-item = Eintrag
 
 d-zzxcwuwh = Aus CSV importieren
     .doc = Liest die gewählte CSV des Browsers in die wartenden Zeilen des Tresors, jede markiert, wenn der Tresor die Anmeldung schon hält.
+    .w-no-logins-with-passwords-were-found = Es wurden keine Anmeldungen mit Passwörtern gefunden
 
 d-zzxcwuwh-file = Datei
 
 d-ke7xdrrc = Anmeldungen importieren
     .doc = Bringt die zugestimmten Zeilen in den Tresor und überspringt die, die er schon hält.
+    .w-imported-1-login = 1 Anmeldung importiert
+    .w-imported-logins = { $kept } Anmeldungen importiert
+    .w-imported-logins-and-skipped = { $kept } Anmeldungen importiert und { $len } übersprungen
 
 d-l3duo5gz = Import abbrechen
     .doc = Legt die wartenden Zeilen weg.
 
 d-swlh6e2h = Wartende Zeilen leeren
     .doc = Leert die wartenden Zeilen des Tresors.
+
+d-5fojh6uj = Eine Nachricht zeigen
+    .doc = Zeigt der Person, die das Fenster benutzt, `line` anstelle dessen, was es zuvor zeigte; nichts, wenn `line` leer ist.
+
+d-5fojh6uj-line = Nachricht
+
+d-ur2v6olb = Die zu importierende Datei wählen
+    .doc = Merkt sich `file` als die Datei, aus der die wartenden Zeilen der Person stammen; keine, wenn sie leer ist.
+
+d-ur2v6olb-file = Datei
 
 d-hnneai2d = Als CSV exportieren
     .doc = Der Tresor als CSV eines Browsers: die Person wählt, wohin er geht.
@@ -261,11 +309,15 @@ d-t2p5z5f6 = Tresor sichern
 d-wzx4ymwg = Aus einer Sicherung wiederherstellen
     .doc = Bringt die Einträge einer Sicherung mit dem Passwort, das die Person auf der Karte des Systems tippt, in den Tresor und antwortet, wie viele kamen.
     .take-1 = Backup-Passwort
+    .w-restored-1-item = 1 Eintrag wiederhergestellt
+    .w-restored-items = { $restored } Einträge wiederhergestellt
 
 d-wzx4ymwg-file = Datei
 
 d-flkitlvk = Den Tresor dieses Geräts importieren
     .doc = Nimmt in den Tresor, was der Geheimdienst dieses Geräts hält und ein Arbeitsbereich teilen darf.
+    .w-imported-1-login-from-this-device = 1 Anmeldung von diesem Gerät importiert
+    .w-imported-logins-from-this-device = { $len } Anmeldungen von diesem Gerät importiert
 
 d-df7bfu5b = Artbezeichnung
     .w-login = Anmeldung
@@ -310,6 +362,11 @@ d-bmtl4ylm = Tresorfenster
     .w-all-items = Alle Einträge
     .w-passwords = Passwörter
     .w-tools = Werkzeuge
+    .w-passwords-couldn-t-save-this-login = Die Anmeldung konnte nicht gespeichert werden
+    .w-try-again = Versuchen Sie es noch einmal.
+    .w-waiting-for-you-to-allow-it = Wartet auf Ihre Erlaubnis
+    .w-open-notifications-to-answer = Öffnen Sie die Benachrichtigungen, um zu antworten.
+    .w-saving-the-login = Anmeldung wird gespeichert…
     .w-add-an-item = Eintrag hinzufügen…
     .w-the-tool-you-chose-is-in = Das gewählte Werkzeug steht im Inhalt neben der Liste.
     .w-import-passwords = Passwörter importieren
@@ -420,9 +477,6 @@ d-vskscvt7 = Importvorschau
 
 d-vvthph26 = Tresoreintrag
     .doc = Der Eintrag im Tresor des Arbeitsbereichs, für den dieser Datensatz steht: seine ID dort, die der Verweis `vault.item:<id>` nennt.
-
-d-fatb5kmf = Wird importiert
-    .doc = Die Datei, aus der diese Zeilen stammen, nach ihrer Adresse.
 
 d-3pnsqmdw = Benutzernamen ändern
     .doc = Schreibt, wer sich mit dem Eintrag anmeldet.
@@ -703,9 +757,11 @@ d-txmrppo5 = Eintrag im Tresor behalten
 d-txmrppo5-ask = Anfrage
 
 d-lnty3pkb = Zum Tresor hinzufügen
-    .doc = Fügt dem Tresor aus `ask` (sein Hinzufügen, als JSON) einen neuen Eintrag hinzu und führt ihn auf: den Eintrag, oder nichts, wo der Tresor ihn nicht behalten hat, mit dem Grund in der Mitteilung des Tresors.
+    .doc = Fügt dem Tresor aus `ask` (sein Hinzufügen, als JSON) einen neuen Eintrag hinzu und führt ihn auf: den Eintrag, oder nichts, wo der Tresor ihn nicht behalten hat. Wo `says` gilt, liest die Person, die gefragt hat, was daraus wurde.
 
 d-lnty3pkb-ask = Anfrage
+
+d-lnty3pkb-says = Rückmeldung zeigen
 
 d-d7xawlj7 = Eintrag in den Tresor schreiben
     .doc = Schreibt den Eintrag, wie er ist, mit `title`, `kind` und `places` anstelle seiner eigenen und `more` daneben.
@@ -743,6 +799,7 @@ d-rdc7xz5l-leave = Freigabe
 
 d-gpumozic = Geheimnis in den Tresor verschieben
     .doc = Verschiebt, was der Datensatz eines Eintrags enthält, einmal in den Tresor und leert den Datensatz.
+    .w-an-older-item-couldn-t-move = Ein älterer Eintrag konnte nicht in den Tresor umziehen
 
 d-gpumozic-item = Eintrag
 

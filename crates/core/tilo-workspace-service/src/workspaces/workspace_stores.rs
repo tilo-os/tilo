@@ -354,7 +354,7 @@ impl Workspaces {
             None if acting.is_agent() && acting.app().is_some() => {
                 return Err(ActionCallError::refused(through_app_refusal(caller)));
             }
-            None => return Err(ActionCallError::UnknownAction),
+            None => return Err(reaches_nothing(caller, certificate, request, action)),
         };
         let certificate = &certificate;
         let now = tilo_clock::wall();
@@ -395,7 +395,7 @@ impl Workspaces {
         // press, is theirs through the app: on the app's own store it reaches what they reach,
         // with no grant of the app's and nobody asked. On anything else the app's grants bound it
         // as they bound any call it makes.
-        let pressed = self.pressed_on(&workspace.to_string(), caller, store, request)?;
+        let pressed = self.pressed_on(workspace, (caller, certificate), store, request)?;
         // A person working through an app reaches only what the app's grants reach too: what
         // installing it gave it, or what its person answers when asked.
         let answer = match acting.app() {
@@ -514,6 +514,9 @@ impl Workspaces {
         (caller, transport): (&Caller, Option<&DeviceCert>),
         request: Option<&InvokeRequest>,
     ) -> Option<DeviceCert> {
+        if caller.device_public_key().is_none() {
+            return request.and_then(|request| self.pressed_here(workspace, caller, request));
+        }
         let (user, key) = (caller.user_public_key()?, caller.device_public_key()?);
         if let Some(transport) = transport {
             if transport.user_public_key != *user {
@@ -582,6 +585,26 @@ impl Workspaces {
     }
 }
 
+/// What a call under no key its person certified here is answered: no such action, as for any
+/// action the caller cannot reach, with its cause in the log for whoever reads why it failed.
+fn reaches_nothing(
+    caller: &Caller,
+    transport: Option<&DeviceCert>,
+    request: Option<&InvokeRequest>,
+    action: &str,
+) -> ActionCallError {
+    tracing::warn!(
+        caller = ?caller.acting(),
+        key = ?caller.device_public_key().map(hex::encode),
+        transport = ?transport.map(|cert| hex::encode(cert.device_public_key)),
+        signed = request.and_then(|request| request.signed.as_deref()).is_some(),
+        action,
+        "a call reaches nothing here: its person certified no key it is made under, and it \
+         carries no press of theirs this device signed"
+    );
+    ActionCallError::UnknownAction
+}
+
 /// Whether `request`, which `caller` makes through an app, continues a press of the person's in
 /// that app's window: it carries the call their device signed for the press as its proof
 /// ([`tilo_actions::remote::Caller::pressed_with`]). An agent's call never does.
@@ -596,6 +619,37 @@ fn continues_a_press(caller: &Caller, request: &InvokeRequest) -> bool {
 }
 
 impl Workspaces {
+    /// This device's certificate, for `request` that `caller`, this device's own person with no
+    /// key of their own on the call, makes through an app while it carries out their press in that
+    /// app's window: the act this device signed for the press, which the call carries as its proof
+    /// ([`continues_a_press`]), checked as every press is ([`tilo_server_protocol::invocation::verify_press`]).
+    /// A press here is signed the way a press on a page is, and decided the same way: without that
+    /// act, or with one another key signed, the call reaches nothing.
+    fn pressed_here(
+        &self,
+        workspace: WorkspaceId,
+        caller: &Caller,
+        request: &InvokeRequest,
+    ) -> Option<DeviceCert> {
+        let acting = caller.acting();
+        let app = acting.app()?;
+        if !continues_a_press(caller, request) {
+            return None;
+        }
+        let own = self.device_cert();
+        if acting.person_id() != Some(hex::encode(own.user_public_key).as_str()) {
+            return None;
+        }
+        tilo_server_protocol::invocation::verify_press(
+            &workspace.to_string(),
+            request,
+            (app.as_str(), &own.user_public_key, &own.device_public_key),
+            &self.revocations(),
+            tilo_clock::unix_now_ns(),
+        )
+        .ok()
+    }
+
     /// Whether `request` is a call the person's own press in an app's window made on that app's
     /// own `store`, its press checked and spent ([`Self::press_admitted`]). A press in one app
     /// admits nothing on another's store.
@@ -604,21 +658,21 @@ impl Workspaces {
     /// As [`Self::press_admitted`].
     fn pressed_on(
         &self,
-        workspace: &str,
-        caller: &Caller,
+        workspace: WorkspaceId,
+        (caller, certificate): (&Caller, &DeviceCert),
         store: Store,
         request: Option<&InvokeRequest>,
     ) -> Result<bool, ActionCallError> {
         match (caller.acting().app(), request) {
             (Some(app), Some(request)) if continues_a_press(caller, request) => Ok(self
-                .press_admitted(workspace, app.as_str(), caller, request)?
+                .press_admitted(&workspace.to_string(), app.as_str(), certificate, request)?
                 && app.as_str() == store.app),
             _ => Ok(false),
         }
     }
 
-    /// Check the press `request` continues, which `caller` makes through `app` in `workspace`
-    /// ([`tilo_server_protocol::invocation::verify_press`]), and spend it on this call's action: a
+    /// Check the press `request` continues, made through `app` in `workspace` under the key
+    /// `certificate` certifies ([`tilo_server_protocol::invocation::verify_press`]), and spend it on this call's action: a
     /// second call taking the same action on it is refused ([`PressesSpent`]). A press too old or
     /// dated too far ahead to admit anything is no press: `false`, and the call is decided as the
     /// app's own, so it asks the person rather than failing.
@@ -630,17 +684,14 @@ impl Workspaces {
         &self,
         workspace: &str,
         app: &str,
-        caller: &Caller,
+        certificate: &DeviceCert,
         request: &InvokeRequest,
     ) -> Result<bool, ActionCallError> {
         use tilo_server_protocol::invocation::InvocationError;
         let refused = |error: InvocationError| ActionCallError::Refused {
             reason: format!("{}: {error}", error.code()),
         };
-        let (Some(person), Some(device)) = (caller.user_public_key(), caller.device_public_key())
-        else {
-            return Err(refused(InvocationError::NotInvoker));
-        };
+        let (person, device) = (&certificate.user_public_key, &certificate.device_public_key);
         let now = tilo_clock::unix_now_ns();
         match tilo_server_protocol::invocation::verify_press(
             workspace,

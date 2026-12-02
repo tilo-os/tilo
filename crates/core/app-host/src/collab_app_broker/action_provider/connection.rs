@@ -91,6 +91,7 @@ impl AppBrokerState {
     pub(super) fn with_served_proof(
         &self,
         caller: &Caller,
+        stepping: bool,
         mut request: InvokeRequest,
     ) -> InvokeRequest {
         let Some(app) = caller.acting().app() else {
@@ -101,13 +102,17 @@ impl AppBrokerState {
             return request;
         }
         // A call the person's press in the app's window made carries the call their device
-        // signed for that press, which the broker attested ([`Caller::pressed_with`]).
+        // signed for that press, which the broker attested ([`Caller::pressed_with`]): only for a
+        // call that is a step of the press's action while it still runs (`stepping`), as its
+        // admission decided it. Any other call the app makes is its own.
         if let Some(press) = caller
             .signed_press()
             .map(|press| &press.signed)
             .filter(|press| press.serves(&request) && press.pressed_in().is_some())
         {
-            request.signed = Some(Box::new(press.clone()));
+            // A call that is no step of the press, or made once it ended, carries nothing: the
+            // record of invocations other devices asked for never hands the press's act on.
+            request.signed = stepping.then(|| Box::new(press.clone()));
             return request;
         }
         let Some(served) = request.on_behalf_of else {

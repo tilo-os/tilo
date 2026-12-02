@@ -909,3 +909,266 @@ async fn an_apps_own_change_of_another_app_waits_for_the_person_until_a_grant_na
         })
         .await;
 }
+
+/// A provider of this device that says, of each call it ran, whether that call carried the act the
+/// person's device signed for their press.
+#[derive(Default)]
+struct CarriedActs {
+    seen: Mutex<Vec<(&'static str, bool)>>,
+}
+
+/// A provider of the pressed app's own, which the device registered as its code: a call of it
+/// is a step of the app's action.
+const OWN_STEP: &str = "tilo.own-step";
+/// A provider registered under the pressed app's id, as a shell link or a device service is,
+/// which is not the app's own: whose grants decide it is no word on who owns it.
+const UNDER_ITS_ID: &str = "tilo.under-its-id";
+/// A provider of another app's, which the pressed action declares no step of.
+const OTHER_STEP: &str = "tilo.other-step";
+
+/// The rows a probe provider `provider` publishes: one run of a check.
+fn step_rows(provider: &str) -> Vec<tilo_actions::api::PlacedAction> {
+    let mut descriptor = published("checks", "run", tilo_actions::ActionKind::Undoable, &[]);
+    provider.clone_into(&mut descriptor.resource_kind);
+    tilo_actions::remote::admitted::top_level(vec![descriptor])
+}
+
+/// A probe provider `$name` answering as `$provider` under `$app`'s grants, noting of each call
+/// whether it carried the act.
+macro_rules! step_probe {
+    ($name:ident, $provider:expr, $app:expr) => {
+        struct $name(Arc<CarriedActs>);
+        impl tilo_actions::remote::Admits for $name {
+            const PROVIDER: &'static str = $provider;
+            const APP: &'static str = $app;
+            fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
+                step_rows($provider)
+            }
+            fn start(
+                &self,
+                _: &tilo_actions::remote::Caller,
+                request: &tilo_actions::remote::InvokeRequest,
+                _: &tilo_actions::remote::Admitted,
+            ) -> Result<tilo_actions::remote::Pending<tilo_actions::remote::Outcome>, String> {
+                let carried = request.signed.is_some();
+                self.0.seen.lock().unwrap().push(($provider, carried));
+                Ok(tilo_actions::remote::Pending::ready(Ok(
+                    tilo_actions::ActionOutput::default(),
+                )))
+            }
+        }
+    };
+}
+step_probe!(OwnStep, OWN_STEP, tilo_app_id::apps::WORD_PROCESSOR);
+step_probe!(UnderItsId, UNDER_ITS_ID, tilo_app_id::apps::WORD_PROCESSOR);
+step_probe!(OtherStep, OTHER_STEP, NOTES);
+
+/// The call of `provider`'s run, continuing `press`, that code in the language makes by address
+/// through the action registry (`actions.call(address: …)`).
+fn step_by_address(
+    provider: &str,
+    press: tilo_actions::InvocationId,
+) -> tilo_actions::remote::InvokeRequest {
+    let mut step = call(0, "tl:tilo.actions", "call", Some(press));
+    tilo_actions::remote::ACTIONS_PROVIDER.clone_into(&mut step.target.provider);
+    step.argument = tilo_actions::remote::InvokeArgument::Json(
+        serde_json::json!({ "address": format!("{provider}/checks#run"), "arguments": {} })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    step
+}
+
+/// Whether `answer` refuses the call as one the app may not make.
+fn refused_as_not_permitted(answer: &tilo_actions::remote::RemoteActionMessage) -> bool {
+    matches!(
+        answer,
+        tilo_actions::remote::RemoteActionMessage::Receipt(
+            tilo_actions::remote::InvocationReceipt {
+                status: tilo_actions::remote::ReceiptStatus::Rejected {
+                    error: tilo_actions::remote::ActionCallError::NotPermitted
+                },
+                ..
+            }
+        )
+    )
+}
+
+/// A call of `provider`'s run, continuing `press`.
+fn step_of(
+    provider: &str,
+    press: tilo_actions::InvocationId,
+) -> tilo_actions::remote::InvokeRequest {
+    let mut step = call(0, "checks", "run", Some(press));
+    provider.clone_into(&mut step.target.provider);
+    step
+}
+
+/// The person presses in the app's window on this device, and the device signs the act for the
+/// press as it signs a press on a page: the app's window hands the act with the press's call, the
+/// frame's own proof having been dropped where it entered, and the broker keeps it. A call the
+/// press's action makes of its app's own provider carries the act. None of these does: a call of
+/// a provider merely registered under the app's id (as a shell link or a device service is), a
+/// call of another app's provider; and a call a step makes in turn, or any call once the press's
+/// action ended, is refused before it reaches a provider at all. A step made by address through the action registry, as the language makes it,
+/// is the same step: it carries the act and is not asked of the app again.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_here_carries_its_act_only_to_the_steps_its_action_takes() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            use tilo_actions::remote::press_arguments::PressArguments;
+            use tilo_actions::remote::signed_invocation::{PRESS_TEMPLATE, PRESS_TEXTS};
+            use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+            let env = Environment::new(true).await;
+            let carried = Arc::new(CarriedActs::default());
+            let providers = tilo_workspace_service::workspaces::providers::Providers::default();
+            let here = tilo_workspace_service::workspaces::providers::Reach::ThisDevice;
+            providers.provide_own(
+                OWN_STEP,
+                tilo_app_id::apps::WORD_PROCESSOR,
+                here,
+                Arc::new(OwnStep(Arc::clone(&carried))),
+            );
+            providers.provide(
+                UNDER_ITS_ID,
+                tilo_app_id::apps::WORD_PROCESSOR,
+                here,
+                Arc::new(UnderItsId(Arc::clone(&carried))),
+            );
+            providers.provide(
+                OTHER_STEP,
+                NOTES,
+                here,
+                Arc::new(OtherStep(Arc::clone(&carried))),
+            );
+            let rig = Rig::with_services(
+                &env,
+                ProcessServices {
+                    launcher: Some(Arc::new(PressedOpens {
+                        opened: Mutex::new(Vec::new()),
+                    })),
+                    providers: Some(providers),
+                    ..env.membership.services()
+                },
+            )
+            .await;
+            rig.state.bind_window_instance_for_test(APP_PEER, WINDOW);
+            // The app may call another app's actions on its own, so what decides each call below
+            // is only whether it carries her press.
+            rig.state
+                .set_app_action_access(Arc::new(|_| crate::app_actions::AppActionAccess {
+                    query: false,
+                    invoke: true,
+                }));
+            let app = rig.worker.handle.clone();
+            // The surface the app's connection publishes: what it is pressed on, and what it
+            // says that resource is, which a step of the press is held to.
+            let mut open = published(
+                "workspace:atlas",
+                "open",
+                tilo_actions::ActionKind::Undoable,
+                &[],
+            );
+            open.semantic_identity = Some(tilo_actions::ResourceSemanticIdentity {
+                kind: "workspace".into(),
+                key: "atlas".into(),
+            });
+            rig.state.publish_surface_for_test(PublishedSurface {
+                peer_id: 903,
+                app_id: env.route.app_id.clone(),
+                route: env.route.clone(),
+                actions: vec![open],
+                live: true,
+            });
+
+            // Her press, and the act this device signed for the call it makes.
+            rig.state
+                .note_press(crate::collab_app_broker::TEST_LINK, (WINDOW, 7), None);
+            let mut pressed = durable_request(id(0xc4d1));
+            let template = PressArguments::given(pressed.target.address.clone(), &pressed.argument)
+                .expect("the press makes a call");
+            let act = tilo_server_protocol::invocation::sign_act_now(
+                (&env.route.cluster_id, &env.route.app_id),
+                serde_json::Map::from_iter([
+                    (
+                        PRESS_TEMPLATE.to_owned(),
+                        serde_json::to_value(template).unwrap(),
+                    ),
+                    (PRESS_TEXTS.to_owned(), serde_json::json!({})),
+                ]),
+                &env.cert,
+                &env.key,
+                tilo_clock::unix_now_ns(),
+            )
+            .expect("the device signs its person's press");
+            let press = act.signed.statement().invocation;
+            pressed.invocation = press;
+            pressed.context = Some(tilo_actions::ActionContext {
+                signed: Some(Box::new(act.clone())),
+                ..tilo_actions::ActionContext::default()
+            });
+            pressed.signed = Some(Box::new(act.signed.clone()));
+            let frame = RemoteActionFrame::new(RemoteActionMessage::Invoke(pressed))
+                .pressed(Some(7))
+                .encode()
+                .unwrap();
+            app.remote_action(&frame).await.unwrap();
+            let delivered = rig.stream.as_ref().unwrap().read().await.unwrap();
+            assert_eq!(delivered.invocation_uuid, *press.0.as_bytes());
+
+            let step = step_of(OWN_STEP, press);
+            let child = step.invocation;
+            let own = app_asks(&app, step).await;
+            assert!(admitted(&own), "{own:?}");
+            for provider in [UNDER_ITS_ID, OTHER_STEP] {
+                let answer = app_asks(&app, step_of(provider, press)).await;
+                assert!(admitted(&answer), "{provider}: {answer:?}");
+            }
+            assert_eq!(
+                *carried.seen.lock().unwrap(),
+                [(OWN_STEP, true), (UNDER_ITS_ID, false), (OTHER_STEP, false)],
+                "her act goes with the step of the app's own, never with a call of another's"
+            );
+
+            // A call the step makes in turn is no step of her press: it continues nothing
+            // delivered to the app, and is refused before it reaches anyone.
+            let grandchild = app_asks(&app, step_of(OWN_STEP, child)).await;
+            assert!(refused_as_not_permitted(&grandchild), "{grandchild:?}");
+            // The step by address, as the language calls it, with the app allowed nothing of its
+            // own: the yes her press was given covers it, so it runs and carries her act.
+            rig.state
+                .set_app_action_access(Arc::new(|_| crate::app_actions::AppActionAccess {
+                    query: false,
+                    invoke: false,
+                }));
+            let by_address = app_asks(&app, step_by_address(OWN_STEP, press)).await;
+            assert!(admitted(&by_address), "{by_address:?}");
+            rig.state
+                .set_app_action_access(Arc::new(|_| crate::app_actions::AppActionAccess {
+                    query: false,
+                    invoke: true,
+                }));
+            // Once the press's action ended, no call made for it carries her act.
+            app.update_invocation(
+                delivered.id,
+                &serde_json::to_string(&tilo_actions::InvocationUpdate::Succeeded {
+                    invocation: press,
+                    output: tilo_actions::ActionOutput::default(),
+                })
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            let after = app_asks(&app, step_of(OWN_STEP, press)).await;
+            assert!(refused_as_not_permitted(&after), "{after:?}");
+            assert_eq!(
+                carried.seen.lock().unwrap()[3..],
+                [(OWN_STEP, true)],
+                "the step by address carried her act; neither a step's own call nor a call once \
+                 her press ended reached the provider"
+            );
+            rig.stop().await;
+        })
+        .await;
+}

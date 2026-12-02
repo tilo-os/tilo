@@ -265,7 +265,12 @@ impl TestActionDirectory {
         let descriptor = runtime_collab::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
-            semantic_identity: None,
+            // What the resource is, as every app's publication says it: a step of its action
+            // is held to it.
+            semantic_identity: Some(tilo_actions::ResourceSemanticIdentity {
+                kind: "workspace".into(),
+                key: "atlas".into(),
+            }),
             address: tilo_actions::ActionAddress::new("workspace:atlas", "open"),
             resource_kind: "workspace".into(),
             resource_label: "Atlas".into(),

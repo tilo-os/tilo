@@ -194,6 +194,19 @@ impl AppBrokerState {
         Ok(answer)
     }
 
+    /// The action a call of `tilo.actions#call` names by address, where a provider this device
+    /// registered under its app publishes it: the call the registry makes in its place
+    /// ([`Self::actions_call`]), so the call is judged as that one. `None` for any other call.
+    pub(super) fn relayed_target(&self, request: &InvokeRequest) -> Option<RemoteActionTarget> {
+        if request.target.provider != PROVIDER || request.target.address.action != "call" {
+            return None;
+        }
+        let arguments = arguments(request);
+        let parsed = Address::parse(arguments.get("address")?.as_str()?).ok()?;
+        let (app, resource, verb) = address_parts(&parsed)?;
+        self.registered_target(&app, &resource, &verb)
+    }
+
     /// The action at `app/resource#verb` where a provider this device registered under `app`
     /// publishes it.
     fn registered_target(

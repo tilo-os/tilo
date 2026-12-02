@@ -468,6 +468,7 @@ fn ended(status: ReceiptStatus) -> Option<Outcome> {
 }
 
 fn refusal(error: &ActionCallError) -> tilo_actions::ActionFailure {
+    tracing::warn!(why = %error, "a provider refused a call it had taken");
     failure("host_step_refused", &error.to_string())
 }
 
@@ -999,6 +1000,12 @@ impl AppBrokerState {
             // the dispatch's own admission and a live action's refusal are: the caller is told
             // so, and the record of the call ends failed. Only a call already taken fails.
             PendingPoll::Ready(Err(refused)) => {
+                tracing::warn!(
+                    provider = %request.target.provider,
+                    action = %request.target.address.action,
+                    why = %refused,
+                    "a provider refused a call before running it"
+                );
                 self.complete_host_action(
                     &admitted,
                     host_step_failure(
@@ -2051,7 +2058,7 @@ mod identity_admin_tests {
                                 published: Vec::new(),
                                 placed_for: None,
                                 in_workspace: None,
-                                package: None,
+                                own_of: None,
                                 replaceable: false,
                             };
                             state
@@ -2876,7 +2883,7 @@ mod this_device_verdict_tests {
             published: Vec::new(),
             placed_for: None,
             in_workspace: None,
-            package: None,
+            own_of: None,
             replaceable: false,
         }
     }
@@ -3111,6 +3118,10 @@ mod own_provider_tests {
         OwnOf(&'static str),
         /// As a provider of the device's, the own provider of no app.
         Device,
+        /// As a program serves one over its connection under the app's id, as the person's shell
+        /// serves Settings' models and accounts: decided by the app's grants, its own provider
+        /// all the same never.
+        Served,
     }
 
     /// A broker whose workspace `MEMBER` belongs to, `rule` answering for them at the provider's
@@ -3141,6 +3152,9 @@ mod own_provider_tests {
                 providers.provide_own(PROVIDER, package, Reach::Devices, mover);
             }
             Registration::Device => providers.provide(PROVIDER, APP, Reach::Devices, mover),
+            Registration::Served => providers
+                .serve(PROVIDER, APP, Reach::Devices, mover)
+                .expect("the program serves the provider"),
         }
         let (state, _bridge_rx) = AppBrokerState::test_state(
             Some(tree.shared().authority()),
@@ -3238,6 +3252,14 @@ mod own_provider_tests {
         assert!(asks(&answer), "{answer:?}");
         // The app's own provider, reached by a call that is no step of the app's invocation.
         let answer = admitted(&Registration::OwnOf(APP), Answer::Allow, None);
+        assert!(asks(&answer), "{answer:?}");
+    }
+
+    #[test]
+    fn a_provider_a_program_serves_under_the_apps_id_is_capped_as_any_call() {
+        // The step of an invocation admitted to change a record reaches no further than that
+        // without the member's yes, though the provider is decided under the app's grants.
+        let answer = admitted(&Registration::Served, Answer::Allow, Some(APP));
         assert!(asks(&answer), "{answer:?}");
     }
 

@@ -86,14 +86,17 @@ impl PersonServices {
     fn register(&self) {
         let providers = self.providers();
         for (provider, app) in PROVIDED {
-            providers.answer_in_workspaces(
+            let answers = Arc::new(Provided {
+                services: self.downgrade(),
                 provider,
-                app,
-                Arc::new(Provided {
-                    services: self.downgrade(),
-                    provider,
-                }),
-            );
+            });
+            // The vault keeps Passwords' own records: a press in Passwords reaches it as the
+            // person who pressed. Every other provider here is no app's own.
+            if provider == tilo_workspace_records::vault::PROVIDER {
+                providers.answer_own_in_workspaces(provider, app, answers);
+            } else {
+                providers.answer_in_workspaces(provider, app, answers);
+            }
         }
         let services = self.downgrade();
         self.wrap_asked_records(Arc::new(move |records| {

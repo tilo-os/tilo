@@ -3424,3 +3424,154 @@ async fn a_press_in_passwords_keeps_a_login_as_its_person_and_nothing_else_does(
     assert_eq!(still["items"].as_array().map(Vec::len), Some(1), "{still}");
     server.shutdown().await;
 }
+
+/// What Passwords' window asks the vault for as the broker sends it on her own computer: as her,
+/// the person this device signs in, through Passwords, with no key of hers on the call and no
+/// device's certificate under it: the act this device signed for her press is all it carries.
+async fn sent_here(
+    service: &ServiceWorkspaceActions,
+    workspace_id: WorkspaceId,
+    caller: &Caller,
+    request: &InvokeRequest,
+) -> Result<Value, ActionCallError> {
+    let receipt = settled(
+        service
+            .in_workspace(workspace_id)
+            .invoke(caller, request.clone()),
+    )
+    .await?;
+    crate::waiting::at_once(
+        &crate::fixtures::workspaces_served(service),
+        request,
+        receipt,
+    )
+}
+
+/// Her New item in Passwords on her own computer keeps the login as hers, nobody asked: the call
+/// the press's code makes carries the act this device signed for the press, as a press on a page
+/// carries the one her browser signed, and the vault decides it on that act. The same call with
+/// no press reaches what it did before; with an act another key signed, or none, it reaches
+/// nothing.
+#[tokio::test]
+async fn her_new_item_in_passwords_here_keeps_the_login_on_the_act_this_device_signed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = &crate::PersonServices::of(server.workspaces());
+    let (_, workspace_id, service) = hosted(workspaces).await;
+    let ada = owner.clone();
+    let her = hex::encode(ada.user_public_key);
+    let passwords = Caller::local_person(her.clone()).through_app(tilo_app_id::apps::PASSWORDS);
+    // The vault is Passwords' own, as this device registers it; the accounts beside it are no
+    // app's own.
+    let registered = |provider| server.workspaces().providers().get(provider).unwrap();
+    assert!(
+        registered(tilo_workspace_records::vault::PROVIDER)
+            .is_own_provider_of(tilo_app_id::apps::PASSWORDS)
+    );
+    let accounts = registered(tilo_workspace_records::accounts::PROVIDER);
+    assert!(!accounts.is_own_provider_of(&accounts.app));
+    let add = workspace_vault::target(workspace_vault::ADD);
+    let now = tilo_clock::unix_now_ns();
+
+    // Her press of New item, signed by this device, and the vault's add its code makes.
+    let press = press_in(
+        (workspace_id, tilo_app_id::apps::PASSWORDS),
+        (&ada, &key),
+        "new_item",
+        now,
+    );
+    let pressed = pressed_request(&press, add.clone(), a_login("https://here.example"));
+    let kept = sent_here(&service, workspace_id, &passwords, &pressed)
+        .await
+        .expect("her press here keeps the login, nobody asked");
+    assert!(kept["reference"].is_string(), "{kept}");
+    let acted = vault_actors(workspaces, workspace_id).await;
+    assert!(
+        acted
+            .iter()
+            .any(|acting| acting.person_id() == Some(her.as_str())
+                && acting
+                    .app()
+                    .is_some_and(|app| app.as_str() == tilo_app_id::apps::PASSWORDS)),
+        "the vault's history names Passwords acting for her: {acted:?}"
+    );
+
+    // The same call with no press of hers: as it was before, it reaches nothing.
+    let unpressed = request_of(add.clone(), a_login("https://unpressed.example"));
+    let alone = sent_here(&service, workspace_id, &passwords, &unpressed).await;
+    assert!(
+        matches!(alone, Err(ActionCallError::UnknownAction)),
+        "a call with no press: {alone:?}"
+    );
+    // Naming her press without the act this device signed for it.
+    let mut unproved = pressed_request(&press, add.clone(), a_login("https://unproved.example"));
+    unproved.signed = None;
+    let unproved = sent_here(&service, workspace_id, &passwords, &unproved).await;
+    assert!(
+        matches!(unproved, Err(ActionCallError::UnknownAction)),
+        "a press with no act: {unproved:?}"
+    );
+    // An act her other computer signed proves no press made here.
+    let (other_key, other) = hosting_device();
+    assert_eq!(other.user_public_key, ada.user_public_key);
+    let elsewhere = press_in(
+        (workspace_id, tilo_app_id::apps::PASSWORDS),
+        (&other, &other_key),
+        "new_item",
+        now,
+    );
+    let elsewhere = sent_here(
+        &service,
+        workspace_id,
+        &passwords,
+        &pressed_request(&elsewhere, add, a_login("https://elsewhere.example")),
+    )
+    .await;
+    assert!(
+        matches!(elsewhere, Err(ActionCallError::UnknownAction)),
+        "an act another key signed: {elsewhere:?}"
+    );
+
+    let listed = ask(
+        &service,
+        workspace_id,
+        (&ada, &caller(&ada)),
+        workspace_vault::LIST,
+        json!({}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        listed["items"].as_array().map(Vec::len),
+        Some(1),
+        "{listed}"
+    );
+    server.shutdown().await;
+}
+
+/// Who each change of `workspace_id`'s vault names as acting, in order.
+async fn vault_actors(
+    workspaces: &crate::PersonServices,
+    workspace_id: WorkspaceId,
+) -> Vec<tilo_member_types::Acting> {
+    let bytes = workspaces
+        .resource_document(
+            &workspace_id.to_string(),
+            tilo_app_id::apps::PASSWORDS,
+            tilo_app_id::passwords::VAULT_RECORD,
+        )
+        .await
+        .unwrap()
+        .expect("the workspace keeps its vault");
+    let doc = automerge::Automerge::load(&bytes).unwrap();
+    doc.get_changes(&[])
+        .into_iter()
+        .filter_map(|change| {
+            let context = change
+                .message()
+                .and_then(tilo_actions::ActionContext::from_change_message)?;
+            Some(context.invoker?.acting)
+        })
+        .collect()
+}

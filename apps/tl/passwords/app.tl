@@ -87,8 +87,9 @@ type Item (untitled: "Untitled item") {
 }
 
 /// A row a browser's CSV held, waiting for the person to say whether it comes into the vault. Its
-/// password stays in the file until it does.
-type ImportRow {
+/// password stays in the file until it does. It is the importing person's alone, held in this
+/// device's memory and never sent.
+type ImportRow (readers: author here) {
     title: Text
     username: Text
     origin: Text
@@ -102,15 +103,58 @@ type Vault {
     items: Collection<Item>
     /// The ids of device-vault items an older Passwords took in.
     converted: Set<Text>
-    /// The rows the person is deciding about, before an import.
+    /// The rows the person is deciding about, before an import, theirs alone on this device.
     pending: Collection<ImportRow>
-    /// The file those rows come from, by its address.
-    importing: Text = ""
-    /// What the last import, export or backup did, as a line the transfer page reads.
-    notice: Text
+    /// The file those rows come from, theirs alone on this device.
+    sources: Collection<Importing>
+    /// What the window last said to the person using it, theirs alone on this device.
+    said: Collection<Said>
+    /// Where the new login a person asked for stands, theirs alone on this device.
+    adding: Collection<Adding>
+}
+
+/// The file a person's waiting import rows come from, by its address.
+type Importing (readers: author here) {
+    file: Text = ""
+}
+
+/// What the window says to the person using it: what their last import, export or backup did,
+/// or why the vault did not do what they asked. It is theirs alone, held in this device's memory
+/// and never sent, so nobody else reads it, and a device that stops forgets it.
+type Said (readers: author here) {
+    line: Text = ""
+}
+
+/// Where a new login stands for the person who asked for it: `saving`, `waiting` for their yes,
+/// or `failed`. It is theirs alone, held in this device's memory and never sent, so nobody else
+/// sees their window say it, and a device that stops forgets it.
+type Adding (readers: author here) {
+    state: Text = ""
 }
 
 root vault_items: Vault
+
+/// Says `line` to the person using the window, in place of what it said before; nothing where
+/// `line` is empty.
+action tell(v: Vault, line: Text) (icon: .info, label: "Show a message") {
+    for shown in v.said.map(s -> s) {
+        v.said.remove(shown)
+    }
+    if line != "" { v.said.insert(Said(line: line)) }
+}
+
+/// The file the person's waiting rows come from, or nothing.
+fn import_file(v: Vault) -> Text {
+    v.sources.map(i -> i.file).first() ?? ""
+}
+
+/// Notes `file` as where the person's waiting rows come from; none where it is empty.
+action import_from(v: Vault, file: Text) (icon: .file_plus, label: "Choose the file to import") {
+    for held in v.sources.map(i -> i) {
+        v.sources.remove(held)
+    }
+    if file != "" { v.sources.insert(Importing(file: file)) }
+}
 
 default view vault_window for Vault
 
@@ -378,10 +422,18 @@ action keep(item: Item, ask: Text) -> Text (icon: .key, label: "Keep the item in
 }
 
 /// Adds a new item to the vault from `ask` (its add, as JSON) and lists it: the item, or nothing
-/// where the vault did not keep it, with what became of it in the vault's notice.
-action add_new(v: Vault, ask: Text) -> Option<Item> (icon: .plus, label: "Add to the vault") {
+/// where the vault did not keep it. Where `says`, the person who asked reads what became of it.
+action add_new(v: Vault, ask: Text, says: Bool = false) -> Option<Item> (
+    icon: .plus,
+    label: "Add to the vault",
+) {
     if let arguments = parsed(ask) {
-        v.notice = "Keeping the item in the vault…"
+        for shown in v.adding {
+            v.adding.remove(shown)
+        }
+        let adding: Option<Adding> = if says {
+            .some(v.adding.insert(Adding(state: "saving")))
+        } else { .none }
         let answer = actions.call(address: vault_at("add"), arguments: arguments)
         if answer.status == .ended {
             if let out = answer.output {
@@ -389,16 +441,17 @@ action add_new(v: Vault, ask: Text) -> Option<Item> (icon: .plus, label: "Add to
                 if id != "" {
                     let made = v.items.insert(Item(entry: id, title: at_text(out, "title")))
                     learn(made, out)
-                    v.notice = ""
+                    if let shown = adding { v.adding.remove(shown) }
                     return .some(made)
                 }
             }
         }
-        // What the call came to, in words a person acts on: one still waiting for them is told
-        // where the question is, never left as an empty window.
-        v.notice = if answer.status == .waiting {
-            "Waiting for you to allow it: open Notifications"
-        } else { "The vault did not keep the item" }
+        // What the call came to, for the person who asked: one still waiting for them is told
+        // where the question is, and a refusal is said in words they act on. The vault's own
+        // reason is in this device's log.
+        if let shown = adding {
+            shown.state = if answer.status == .waiting { "waiting" } else { "failed" }
+        }
     }
     .none
 }
@@ -415,6 +468,7 @@ primary action new_item(v: Vault, title: Text = "") -> Option<Item> (
         object(
             ["\"kind\":\"login\"", "\"title\":" + js(title.trim()), "\"generate\":" + object([])],
         ),
+        says: true,
     )
 }
 
@@ -441,6 +495,7 @@ action save_login(v: Vault, name: Text, origin: Text, username: Text) -> Option<
                     "\"secret\":" + typed(0),
                 ],
             ),
+            says: true,
         ) {
         made.username = username.trim()
         return .some(made)
@@ -779,9 +834,9 @@ destructive action delete(v: Vault, item: Item) (
         if let arguments = parsed(object(["\"item\":" + js(reference(item))])) {
             let answer = actions.call(address: vault_at("remove"), arguments: arguments)
             if answer.status != .ended {
-                v.notice = if let why = answer.failure {
-                    why
-                } else { "The vault did not forget it" }
+                // The vault keeps it, so the list does too.
+                tell(v, std.say("Passwords couldn't delete this item"))
+                return
             }
         }
     }
@@ -874,9 +929,6 @@ action take_back(item: Item, leave: Leave) -> Access (icon: .x, label: "Take bac
 /// list, and what an older Passwords kept in its own records moves into the vault and leaves the
 /// record. Runs while Passwords is open, and changes nothing when all is settled.
 action settle(v: Vault) (icon: .refresh, label: "Settle the vault") {
-    if not v.pending.is_empty() and v.pending.any(r -> r.title != "" and v.importing == "") {
-        clear_pending(v)
-    }
     for item in v.items.map(i -> i) {
         if holds_old_secrets(item) { carry(v, item) }
     }
@@ -956,11 +1008,7 @@ action carry(v: Vault, item: Item) (icon: .key, label: "Move the secret into the
                     learn(item, out)
                 }
             } else {
-                v.notice = if let found = answer.failure {
-                    found
-                } else {
-                    "An older item could not move into the vault"
-                }
+                tell(v, std.say("An older item couldn't move into the vault"))
                 return
             }
         }
@@ -1212,8 +1260,25 @@ view vault_window(v: Vault) {
         overview: {
             // What the vault said of the item last asked for: keeping it, or why it did not.
             stack(gap: .tight) {
-                if v.notice != "" {
-                    ui.Banner(v.notice, kind: .info)
+                for shown in v.adding {
+                    if shown.state == "failed" {
+                        ui.Banner(
+                            "Passwords couldn't save this login",
+                            message: "Try again.",
+                            kind: .error,
+                        )
+                    } else if shown.state == "waiting" {
+                        ui.Banner(
+                            "Waiting for you to allow it",
+                            message: "Open Notifications to answer.",
+                            kind: .info,
+                        )
+                    } else if shown.state == "saving" {
+                        ui.Banner("Saving the login…", kind: .info)
+                    }
+                }
+                for shown in v.said {
+                    ui.Banner(shown.line, kind: .info)
                 }
                 ui.Docked(fill: 1.0) {
                     foot: {
@@ -1662,8 +1727,8 @@ view transfer_page(v: Vault) {
     ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
-                if v.notice != "" {
-                    ui.Banner(v.notice, kind: .info)
+                for shown in v.said {
+                    ui.Banner(shown.line, kind: .info)
                 }
                 ui.Section("Encrypted backup") {
                     text(
@@ -1755,8 +1820,7 @@ view import_preview(v: Vault) {
 /// vault already holds that login. The passwords stay in the file.
 action preview_csv(v: Vault, file: File) (icon: .file_plus, label: "Import from CSV") {
     clear_pending(v)
-    v.notice = ""
-    v.importing = ""
+    tell(v, "")
     match engine.call("vault-preview-csv", json.encode(AskedFile(url: file.url))) {
         .ok(text) => match json.decode<RowsAnswer>(text) {
             .ok(answer) => {
@@ -1770,18 +1834,14 @@ action preview_csv(v: Vault, file: File) (icon: .file_plus, label: "Import from 
                         ),
                     )
                 }
-                v.importing = file.url
+                import_from(v, file.url)
                 if v.pending.is_empty() {
-                    v.notice = "No logins with passwords were found"
+                    tell(v, std.say("No logins with passwords were found"))
                 }
             }
-            .err(why) => {
-                v.notice = why
-            }
+            .err(why) => { tell(v, why) }
         },
-        .err(why) => {
-            v.notice = why
-        }
+        .err(why) => { tell(v, why) }
     }
 }
 
@@ -1836,23 +1896,24 @@ action apply_import(v: Vault) (icon: .check, label: "Import the logins") {
     let skip = rows
         .filter(r -> r.skip or holds_login(v, r.title, r.origin))
         .map(r -> rows.index_of(r) ?? 0)
-    match engine.call("vault-read-csv", json.encode(ImportAsk(url: v.importing, skip: skip))) {
+    match engine.call("vault-read-csv", json.encode(ImportAsk(url: import_file(v), skip: skip))) {
         .ok(text) => match json.decode<HeldItems>(text) {
             .ok(answer) => {
                 let kept = answer.items.filter(item -> add_read(v, item)).len()
-                v.notice = if skip.is_empty() {
-                    if kept == 1 { "Imported 1 login" } else { "Imported {kept} logins" }
-                } else {
-                    "Imported {kept} logins and skipped {skip.len()}"
-                }
+                tell(
+                    v,
+                    if skip.is_empty() {
+                        if kept == 1 {
+                            std.say("Imported 1 login")
+                        } else { std.say("Imported {kept} logins") }
+                    } else {
+                        std.say("Imported {kept} logins and skipped {skip.len()}")
+                    },
+                )
             }
-            .err(why) => {
-                v.notice = why
-            }
+            .err(why) => { tell(v, why) }
         },
-        .err(why) => {
-            v.notice = why
-        }
+        .err(why) => { tell(v, why) }
     }
     clear_pending(v)
 }
@@ -1868,7 +1929,7 @@ action clear_pending(v: Vault) -> Bool (icon: .x, label: "Clear the waiting rows
     for row in rows {
         v.pending.remove(row)
     }
-    v.importing = ""
+    import_from(v, "")
     true
 }
 
@@ -1954,18 +2015,21 @@ action restore_backup(v: Vault, file: File) -> Int (
                             and add_read(v, item),
                     )
                     .len()
-                v.notice = if restored == 1 {
-                    "Restored 1 item"
-                } else { "Restored {restored} items" }
+                tell(
+                    v,
+                    if restored == 1 {
+                        std.say("Restored 1 item")
+                    } else { std.say("Restored {restored} items") },
+                )
                 restored
             }
             .err(why) => {
-                v.notice = why
+                tell(v, why)
                 0
             }
         },
         .err(why) => {
-            v.notice = why
+            tell(v, why)
             0
         }
     }
@@ -1980,7 +2044,7 @@ action absorb_device(v: Vault) (icon: .key, label: "Import this device's vault")
         .ok(text) => match json.decode<DeviceItems>(text) {
             .ok(answer) => {
                 if answer.error != "" {
-                    v.notice = answer.error
+                    tell(v, answer.error)
                 } else {
                     let carried = answer.items
                         .filter(item -> add_read(v, item))
@@ -1991,25 +2055,19 @@ action absorb_device(v: Vault) (icon: .key, label: "Import this device's vault")
                             json.encode(DeviceRemove(ids: carried)),
                         ) {
                             .ok(_) => {}
-                            .err(why) => {
-                                v.notice = why
-                            }
+                            .err(why) => { tell(v, why) }
                         }
                     }
                     if carried.len() == 1 {
-                        v.notice = "Imported 1 login from this device"
+                        tell(v, std.say("Imported 1 login from this device"))
                     } else if carried.len() > 1 {
-                        v.notice = "Imported {carried.len()} logins from this device"
+                        tell(v, std.say("Imported {carried.len()} logins from this device"))
                     }
                 }
             }
-            .err(why) => {
-                v.notice = why
-            }
+            .err(why) => { tell(v, why) }
         },
-        .err(why) => {
-            v.notice = why
-        }
+        .err(why) => { tell(v, why) }
     }
 }
 
@@ -2135,4 +2193,24 @@ scenario "a vault of logins" {
         Item(entry: "2e8b55", title: "Flat Wi-Fi", kind: .wifi, changed: 1754680000),
     )
     flat.labels.add("Password")
+}
+
+/// A new login the vault did not keep, as the window of the person who asked says so.
+scenario "a login the vault did not keep" {
+    let v = root Vault
+    let mail = v.items.insert(
+        Item(entry: "f7d2a1", title: "Fastmail", kind: .login, changed: 1763370000),
+    )
+    mail.places.add("https://app.fastmail.com")
+    v.adding.insert(Adding(state: "failed"))
+}
+
+/// A new login waiting for the person's yes, as their window points them to where they give it.
+scenario "a login waiting for a yes" {
+    let v = root Vault
+    let mail = v.items.insert(
+        Item(entry: "f7d2a1", title: "Fastmail", kind: .login, changed: 1763370000),
+    )
+    mail.places.add("https://app.fastmail.com")
+    v.adding.insert(Adding(state: "waiting"))
 }

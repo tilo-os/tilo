@@ -208,16 +208,37 @@ fn text(host: &Host, at: &ResourceRef, name: &str) -> String {
 
 fn items(host: &Host) -> Vec<ResourceRef> {
     let root = host.root_of(APP).expect("the root");
-    match field(host, &root, "items") {
-        Value::List(items) => items
+    held(host, &root, "items")
+}
+
+/// The records the collection `name` of `at` holds.
+fn held(host: &Host, at: &ResourceRef, name: &str) -> Vec<ResourceRef> {
+    match field(host, at, name) {
+        Value::List(held) => held
             .into_iter()
             .filter_map(|item| match item {
                 Value::Ref(reference) => Some((*reference.target).clone()),
                 _ => None,
             })
             .collect(),
-        other => panic!("items is a collection: {other:?}"),
+        other => panic!("{name} is a collection: {other:?}"),
     }
+}
+
+/// What the window says to the person using it, on this device.
+fn said(host: &Host, root: &ResourceRef) -> Vec<String> {
+    held(host, root, "said")
+        .iter()
+        .map(|said| text(host, said, "line"))
+        .collect()
+}
+
+/// Where the new logins the person asked for stand, on this device.
+fn adding(host: &Host, root: &ResourceRef) -> Vec<String> {
+    held(host, root, "adding")
+        .iter()
+        .map(|adding| text(host, adding, "state"))
+        .collect()
 }
 
 /// Every field of the item a record keeps, as text: where a secret would show.
@@ -288,7 +309,7 @@ fn an_older_passwords_plaintext_moves_into_the_vault_once_and_leaves_the_record(
         text(&today.host, bank, "entry"),
         BANK,
         "the record names the vault's item: {:?}",
-        field(&today.host, &root, "notice")
+        said(&today.host, &root)
     );
     let left = record_words(&today.host, bank);
     assert!(
@@ -407,8 +428,8 @@ fn an_item_the_vault_did_not_keep_says_what_became_of_it() {
     );
     assert_eq!(vault.of("add").len(), 1, "the item was asked of the vault");
     assert_eq!(
-        text(&passwords.host, &root, "notice"),
-        "Waiting for you to allow it: open Notifications",
+        adding(&passwords.host, &root),
+        ["waiting"],
         "the window says the item waits for the person's yes"
     );
     assert!(
@@ -423,9 +444,9 @@ fn an_item_the_vault_did_not_keep_says_what_became_of_it() {
         vec![Value::resource(&root), Value::text("Branch mail")],
     );
     assert_eq!(
-        text(&passwords.host, &root, "notice"),
-        "The vault did not keep the item",
-        "a call that failed says so in words, not in a code"
+        adding(&passwords.host, &root),
+        ["failed"],
+        "a call that failed says so, in place of the wait"
     );
     assert!(
         items(&passwords.host).is_empty(),
@@ -507,8 +528,8 @@ fn importing_this_devices_vault_takes_the_imported_items_out_of_it() {
         "the item the vault took in leaves this device, named as the device named it"
     );
     assert_eq!(
-        text(&today.host, &root, "notice"),
-        "Imported 1 login from this device"
+        said(&today.host, &root),
+        ["Imported 1 login from this device"]
     );
     assert_eq!(vault.of("add").len(), 1, "the workspace's vault keeps it");
 }

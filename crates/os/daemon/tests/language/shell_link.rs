@@ -320,6 +320,14 @@ fn the_shell_and_the_daemon_call_each_other_through_the_one_dispatch() {
             .provide(PROBE, &CataloguePage::default(), Arc::clone(&asks) as _)
             .await;
         assert!(foreign.is_err(), "the shell serves its own providers alone");
+        // Nor does it serve one as an app's own: which providers are Passwords' own (its vault),
+        // and so reached by a press in its window, is the device's code to say, never a link's.
+        for app_own in [tilo_app_id::apps::PASSWORDS, "tilo.vault"] {
+            let posed = shell
+                .provide(app_own, &CataloguePage::default(), Arc::clone(&asks) as _)
+                .await;
+            assert!(posed.is_err(), "the shell serves no provider as {app_own}");
+        }
     });
 }
 

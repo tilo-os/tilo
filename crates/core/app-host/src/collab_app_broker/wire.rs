@@ -934,19 +934,16 @@ impl JoinedChannel {
             // press is attested here, and carried by the calls that continue it.
             let caller = match &request.message {
                 tilo_actions::remote::RemoteActionMessage::Invoke(invoke) if their_press => {
-                    // The act comes whole, its argument with it, as the call's context: kept
-                    // where it is the one the press's signature names.
-                    let act = invoke
-                        .context
-                        .as_ref()
-                        .and_then(|context| context.signed.as_deref())
-                        .filter(|act| {
-                            invoke
-                                .signed
-                                .as_deref()
-                                .is_some_and(|signed| signed.signature() == act.signed.signature())
-                        });
-                    if pressed && let Some(act) = act {
+                    // The act comes whole, its argument with it, as the call's context. The
+                    // frame's own proof was dropped where it entered, as every app's is: the act
+                    // is kept only where it is the one this device signed for this very press,
+                    // making this very call ([`super::presses::Presses::keep_signed`]).
+                    if pressed
+                        && let Some(act) = invoke
+                            .context
+                            .as_ref()
+                            .and_then(|context| context.signed.as_deref())
+                    {
                         state.presses.keep_signed(invoke, act.clone());
                     }
                     match invoke
@@ -1040,14 +1037,14 @@ impl JoinedChannel {
             super::published_invocation::OriginalInvocation::served(self, parent)
         )
         .ok()?;
-        let app = tilo_actions::remote::Serving::app(&*served);
-        let step = tilo_actions::remote::Serving::contract(&*served)
-            .declares(&invoke.target.provider, &invoke.target.address)
-            || self
-                .state
-                .provider_of(&invoke.target)
-                .is_some_and(|registered| registered.is_own_provider_of(app));
-        step.then_some(served as Arc<dyn tilo_actions::remote::Serving>)
+        // A call by address through the registry is the call it makes of the action it names.
+        let target = self
+            .state
+            .relayed_target(invoke)
+            .unwrap_or_else(|| invoke.target.clone());
+        served
+            .steps_to(&self.state, &target)
+            .then_some(served as Arc<dyn tilo_actions::remote::Serving>)
     }
 
     /// Start handing this app the invocations of its published actions,

@@ -80,6 +80,22 @@ pub(super) struct OriginalInvocationData {
     execution: Option<tilo_actions::remote::ExecutionLease>,
 }
 impl OriginalInvocationData {
+    /// Whether a call of `target` is a step of this invocation's action: one its contract
+    /// declares ([`tilo_actions::ActionContract::declares`]), or one a provider of its app's own
+    /// answers ([`Registered::is_own_provider_of`]). A provider of another app's is never one.
+    ///
+    /// [`Registered::is_own_provider_of`]: tilo_workspace_service::workspaces::providers::Registered::is_own_provider_of
+    pub(super) fn steps_to(
+        &self,
+        state: &super::AppBrokerState,
+        target: &tilo_actions::remote::RemoteActionTarget,
+    ) -> bool {
+        self.contract.declares(&target.provider, &target.address)
+            || state
+                .provider_of(target)
+                .is_some_and(|registered| registered.is_own_provider_of(&self.route.app_id))
+    }
+
     /// The app the invocation was delivered to, and the resource its action acts on.
     pub(super) fn acts_on(&self) -> (&str, &str) {
         (&self.route.app_id, &self.request.address.resource)
@@ -321,6 +337,16 @@ pub struct OriginalInvocation {
     data: Arc<OriginalInvocationData>,
 }
 impl OriginalInvocation {
+    /// Whether a call of `target` is a step of this invocation's action
+    /// ([`OriginalInvocationData::steps_to`]).
+    pub(super) fn steps_to(
+        &self,
+        state: &super::AppBrokerState,
+        target: &tilo_actions::remote::RemoteActionTarget,
+    ) -> bool {
+        self.data.steps_to(state, target)
+    }
+
     pub(super) fn resource_identity(
         &self,
     ) -> Result<&tilo_actions::ResourceSemanticIdentity, String> {

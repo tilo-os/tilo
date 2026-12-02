@@ -97,25 +97,31 @@ pub struct Registered {
     /// ([`Providers::answer_in_workspaces`]). `None` for a provider every call reaches through
     /// [`Self::answers`] alone.
     pub in_workspace: Option<Arc<dyn WorkspaceAnswers>>,
-    /// The installed app whose own provider this is, as the device's code that registered it
-    /// states it ([`Providers::provide_own`]): never read off the provider's name or anything a
-    /// call carries. A call that app's verified connection makes of it is the app calling its own
-    /// code, admitted on the yes its invocation was given. `None` for every other registration.
-    pub package: Option<Arc<str>>,
+    /// The app whose own provider this is, as the device's code that registered it states it:
+    /// the code its installed package ships ([`Providers::provide_own`]), or what the device
+    /// keeps for that app's own records ([`Providers::answer_own_in_workspaces`], Passwords'
+    /// vault). Never read off the provider's name, the app whose grants decide it ([`Self::app`])
+    /// or anything a call carries. A call that app's verified connection makes of it is the app
+    /// calling its own code, admitted on the yes its invocation was given. `None` for every other
+    /// registration: a shell link's, an app's own process's, a device service's.
+    pub own_of: Option<Arc<str>>,
     /// Whether the person's own shell may serve its provider in this one's place
     /// ([`Providers::provide_replaceable`]): a device's answer for work only the person's session
     /// can do, which its session does instead once one is signed in. Never an app's own provider.
     pub replaceable: bool,
 }
 
+/// The application a provider answering in the workspaces is decided as, and whether it is that
+/// app's own ([`Providers::answer_own_in_workspaces`]).
+type AnsweringAs = (Arc<str>, bool);
+
 impl Registered {
-    /// Whether this is the provider of `app`, the installed app a connection was verified as:
-    /// one the device registered as that app's own ([`Providers::provide_own`]).
+    /// Whether this is a provider of `app`'s own ([`Self::own_of`]), which only the device's code
+    /// states. The app whose grants decide a provider is not its owner: a shell link serves
+    /// Settings' models and accounts under Settings' grants, and none is Settings' own.
     #[must_use]
     pub fn is_own_provider_of(&self, app: &str) -> bool {
-        self.package
-            .as_deref()
-            .is_some_and(|package| package == app)
+        self.own_of.as_deref() == Some(app)
     }
 
     /// Whether this applies a built-in record's typed actions: its kind, for the record's app.
@@ -272,10 +278,10 @@ struct Inner {
     /// The device's own answer a person's shell serves in place of, kept until its link ends:
     /// what answers again once no session is signed in ([`Providers::provide_replaceable`]).
     replaced: std::sync::RwLock<BTreeMap<Arc<str>, Registered>>,
-    /// The application each provider answering in the workspaces is decided as
-    /// ([`Providers::answer_in_workspaces`]), kept for when this device's own calls of it go back
-    /// to the workspaces' governance ([`Providers::withdraw`]).
-    answering_as: std::sync::RwLock<BTreeMap<Arc<str>, Arc<str>>>,
+    /// The application each provider answering in the workspaces is decided as, and whether it is
+    /// that app's own ([`Providers::answer_own_in_workspaces`]), kept for when this device's own
+    /// calls of it go back to the workspaces' governance ([`Providers::withdraw`]).
+    answering_as: std::sync::RwLock<BTreeMap<Arc<str>, AnsweringAs>>,
     /// Which provider took each invocation another device asked for, or that was sent to a
     /// workspace's host, so its observations and its cancellation reach that provider.
     taken: std::sync::Mutex<HashMap<InvocationId, Taker>>,
@@ -385,7 +391,7 @@ impl Providers {
 
     /// [`Self::provide`] for a provider that is the installed app `package`'s own code, run by
     /// this device for it and decided by that app's grants: what the app's own calls of it ask
-    /// is covered by the yes the app's invocation was given ([`Registered::package`]). Only the
+    /// is covered by the yes the app's invocation was given ([`Registered::own_of`]). Only the
     /// device's own code registers one, for an app it knows the provider belongs to.
     pub fn provide_own(
         &self,
@@ -416,7 +422,7 @@ impl Providers {
                 published,
                 placed_for: None,
                 in_workspace: None,
-                package: package.map(Arc::from),
+                own_of: package.map(Arc::from),
                 replaceable: false,
             },
         );
@@ -444,7 +450,7 @@ impl Providers {
                 published,
                 placed_for: None,
                 in_workspace: None,
-                package: Some(Arc::from(package)),
+                own_of: Some(Arc::from(package)),
                 replaceable: true,
             },
         );
@@ -461,13 +467,37 @@ impl Providers {
         app: &str,
         answers: Arc<dyn WorkspaceAnswers>,
     ) {
+        self.answer_in_workspaces_as(provider, app, false, answers);
+    }
+
+    /// [`Self::answer_in_workspaces`] for what the device keeps for the app `app`'s own records
+    /// (Passwords' vault): the provider is that app's own ([`Registered::own_of`]), so the calls
+    /// a press in the app makes of it carry the press. Only the device's own code registers one,
+    /// for an app whose records it is.
+    pub fn answer_own_in_workspaces(
+        &self,
+        provider: &str,
+        app: &str,
+        answers: Arc<dyn WorkspaceAnswers>,
+    ) {
+        self.answer_in_workspaces_as(provider, app, true, answers);
+    }
+
+    fn answer_in_workspaces_as(
+        &self,
+        provider: &str,
+        app: &str,
+        own: bool,
+        answers: Arc<dyn WorkspaceAnswers>,
+    ) {
         self.0
             .answering_as
             .write_recover()
-            .insert(Arc::from(provider), Arc::from(app));
+            .insert(Arc::from(provider), (Arc::from(app), own));
         let mut registry = self.0.provided.write_recover();
         // A provider the person's seat serves under the same id keeps this device's own calls of
-        // it ([`Self::serve`]); the workspaces' calls reach `answers` beside it.
+        // it ([`Self::serve`]), and is no app's own; the workspaces' calls reach `answers` beside
+        // it.
         if let Some(registered) = registry.get_mut(provider)
             && registered.in_workspace.is_none()
         {
@@ -481,16 +511,17 @@ impl Providers {
         }
         registry.insert(
             Arc::from(provider),
-            self.reached_in_workspaces(provider, app, answers),
+            self.reached_in_workspaces(provider, (app, own), answers),
         );
     }
 
     /// The registration of `provider` whose calls on this device reach the workspaces' governance,
-    /// and whose calls in a workspace reach `answers`, decided as the application `app`.
+    /// and whose calls in a workspace reach `answers`, decided as the application `app`, and
+    /// that app's own when `own` says so.
     fn reached_in_workspaces(
         &self,
         provider: &str,
-        app: &str,
+        (app, own): (&str, bool),
         answers: Arc<dyn WorkspaceAnswers>,
     ) -> Registered {
         Registered {
@@ -503,7 +534,7 @@ impl Providers {
             published: answers.published(),
             placed_for: None,
             in_workspace: Some(answers),
-            package: None,
+            own_of: own.then(|| Arc::from(app)),
             replaceable: false,
         }
     }
@@ -813,7 +844,7 @@ impl Providers {
                 answers,
                 placed_for,
                 in_workspace,
-                package: None,
+                own_of: None,
                 replaceable: false,
             },
         );
@@ -835,8 +866,8 @@ impl Providers {
         }
         // What answers in the workspaces under that id stays, reached through their governance.
         let kept = registered.in_workspace.clone().and_then(|in_workspace| {
-            let app = self.0.answering_as.read_recover().get(provider).cloned()?;
-            Some(self.reached_in_workspaces(provider, &app, in_workspace))
+            let (app, own) = self.0.answering_as.read_recover().get(provider).cloned()?;
+            Some(self.reached_in_workspaces(provider, (&app, own), in_workspace))
         });
         // What the device answered before the person's shell served this in its place
         // ([`Self::provide_replaceable`]) answers again: no session is signed in now.
@@ -1554,7 +1585,7 @@ fn moves(
     let registered = served.get(RECORD_MOVES)?;
     Some(Registered {
         app: Arc::from(target.provider.as_str()),
-        package: None,
+        own_of: None,
         ..registered.clone()
     })
 }
@@ -2059,6 +2090,48 @@ mod tests {
         fn published(&self) -> Vec<tilo_actions::ResourceSpec> {
             tilo_workspace_records::vault::resources()
         }
+    }
+
+    /// A provider is an app's own only where the device's code says so, by registering it as that
+    /// app's code or as what it keeps for the app's records: a provider registered, served by a
+    /// program or answering in the workspaces under the app's id is decided by the app's grants
+    /// and is not its own.
+    #[test]
+    fn only_the_devices_word_makes_a_provider_an_apps_own() {
+        const APP: &str = tilo_app_id::apps::SETTINGS;
+        let providers = Providers::default();
+        providers.provide_own("own.code", APP, Reach::ThisDevice, Arc::new(Seat));
+        providers.answer_own_in_workspaces("own.records", APP, Arc::new(Named));
+        providers.provide("device.service", APP, Reach::ThisDevice, Arc::new(Seat));
+        providers
+            .serve("shell.served", APP, Reach::ThisDevice, Arc::new(Seat))
+            .unwrap();
+        providers.answer_in_workspaces("in.workspaces", APP, Arc::new(Named));
+        let own = |provider: &str| providers.get(provider).unwrap().is_own_provider_of(APP);
+        assert!(own("own.code") && own("own.records"));
+        for provider in ["device.service", "shell.served", "in.workspaces"] {
+            assert!(!own(provider), "{provider} is not the app's own");
+        }
+        assert!(
+            !providers
+                .get("own.records")
+                .unwrap()
+                .is_own_provider_of(tilo_app_id::apps::PASSWORDS),
+            "nor is one app's own another's"
+        );
+        // What a program served under the id first is its own, and no app's; once it goes, what
+        // the device keeps for the app answers again, as the app's own.
+        let seat: Arc<dyn ActionProvider + Send + Sync> = Arc::new(Seat);
+        providers
+            .serve("kept.own", APP, Reach::ThisDevice, Arc::clone(&seat))
+            .unwrap();
+        providers.answer_own_in_workspaces("kept.own", APP, Arc::new(Named));
+        assert!(!own("kept.own"), "a program's answer is not the app's own");
+        providers.withdraw("kept.own", &seat);
+        assert!(
+            own("kept.own"),
+            "the device's own answer is the app's again"
+        );
     }
 
     /// What a workspace's host answers for a person is a package code compiles against, beside
