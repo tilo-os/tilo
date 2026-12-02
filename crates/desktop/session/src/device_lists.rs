@@ -598,9 +598,9 @@ pub(crate) struct DeviceLists {
     /// The passing notice last published, so one appearing, changing or going is a reading that
     /// moved.
     pub(crate) notice_seen: Option<ui::window_toolbar::ToolbarNotice>,
-    /// The files the person chose for apps outside any workspace: what a choice's node is read
-    /// against where the workspaces stand.
-    pub(crate) chosen: Option<std::sync::Arc<tilo_dialogs::chosen::ChosenTable>>,
+    /// Where the folders each workspace's tree is projected at go, for the chosen files' table:
+    /// a worker of its own reads the mount roots beside them and hands both to the table.
+    pub(crate) chosen_mounts: Option<std::sync::mpsc::Sender<Vec<(String, std::path::PathBuf)>>>,
 }
 
 /// The pieces a session's shell is made of, once: the same agent sessions, surfaces and records
@@ -641,6 +641,7 @@ pub(crate) struct Shared {
 /// shell, each a view of the same agent sessions, surfaces, records and styles.
 pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
     let failed_styles = Rc::new(std::cell::RefCell::new(crate::styles::Failed::default()));
+    let chosen_mounts = shared.chosen.clone().and_then(chosen_mounts);
     move || DeviceLists {
         agent_sessions: std::sync::Arc::clone(&shared.agent_sessions),
         handle: shared.handle.clone(),
@@ -660,9 +661,41 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         lists_source: shared.lists.clone(),
         wallpapers: std::sync::Arc::clone(&shared.wallpapers),
         content: std::sync::Arc::clone(&shared.content),
-        chosen: shared.chosen.clone(),
+        chosen_mounts: chosen_mounts.clone(),
         lists: None,
         notice_seen: None,
+    }
+}
+
+/// The worker that tells `chosen` where the person's workspaces stand: the folders each tree is
+/// projected at, as the loop sends them, with the roots the mount's `.workspaces/<id>` layout
+/// stands under, which it reads itself. Looking for a mount root is a path walk, which waits on
+/// the disk and never runs on the session's loop. Each reading goes in the order it was sent,
+/// and one that came behind a newer one is skipped. `None` when no worker could start: no choice
+/// then names its node, which the error says.
+fn chosen_mounts(
+    chosen: std::sync::Arc<tilo_dialogs::chosen::ChosenTable>,
+) -> Option<std::sync::mpsc::Sender<Vec<(String, std::path::PathBuf)>>> {
+    let (sends, projected) = std::sync::mpsc::channel::<Vec<(String, std::path::PathBuf)>>();
+    let started = std::thread::Builder::new()
+        .name("chosen-mounts".into())
+        .spawn(move || {
+            while let Ok(mut latest) = projected.recv() {
+                while let Ok(newer) = projected.try_recv() {
+                    latest = newer;
+                }
+                chosen.set_mounts(tilo_dialogs::chosen::Mounts {
+                    projected: latest,
+                    layout: tilo_app_launch::downloaded::workspace_roots(),
+                });
+            }
+        });
+    match started {
+        Ok(_) => Some(sends),
+        Err(error) => {
+            tracing::error!(%error, "the files people chose name no node of a workspace: the worker that reads where the workspaces stand did not start");
+            None
+        }
     }
 }
 
@@ -799,9 +832,10 @@ impl DeviceLists {
                 // mount's `.workspaces/<id>` layout stands under. A choice names a node only when
                 // its path lies under one of these, never because a folder is called
                 // `.workspaces`.
-                if let Some(chosen) = &self.chosen {
-                    chosen.set_mounts(tilo_dialogs::chosen::Mounts {
-                        projected: folders
+                if let Some(chosen_mounts) = &self.chosen_mounts {
+                    // The worker is gone only with the session: nothing is left to tell.
+                    let _ = chosen_mounts.send(
+                        folders
                             .iter()
                             .filter(|folder| !folder.path.is_empty())
                             .map(|folder| {
@@ -811,8 +845,7 @@ impl DeviceLists {
                                 )
                             })
                             .collect(),
-                        layout: tilo_app_launch::downloaded::workspace_roots(),
-                    });
+                    );
                 }
                 Some(reading(&Folders {
                     folders,
