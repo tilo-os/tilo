@@ -3973,10 +3973,20 @@ impl Workspaces {
         let context = &context;
         // Any other read of what the store's index holds is answered from the copy its last write
         // published, at once and without the store's lock, whichever transport asked.
+        // A joined copy still catching up answers a read of what it holds none of once it caught
+        // up, as every read of the store does ([`Self::resource_read`]): the session's own store
+        // reads here, and a root it was told is not there yet it makes a second time.
         if !command.writes()
             && let Some(answer) = self.read_index_now(context, &command)
         {
-            return answer;
+            if !answer.as_ref().is_ok_and(says_none)
+                || !self.waited_to_catch_up(context.workspace_id()).await
+            {
+                return answer;
+            }
+            if let Some(again) = self.read_index_now(context, &command) {
+                return again;
+            }
         }
         // What a write moves is told the app's windows as its records are noted, with the
         // connection it came on, which holds it already. A write that may move anything names
@@ -6171,11 +6181,16 @@ pub(super) fn may_read_in(
     }
 }
 
-/// Whether `answer` says the store holds no such resource, or knows of none by that id: the
-/// answers an app takes for the workspace holding none, and makes one on.
+/// Whether `answer` says the store holds no such resource, knows of none by that id, or lists
+/// none of a kind: the answers an app takes for the workspace holding none, and makes one on (a
+/// root, or the seed of a development session).
 fn says_none(answer: &collab_types::store::wire::Reply) -> bool {
     use collab_types::store::wire::Reply;
-    matches!(answer, Reply::Resource(None) | Reply::Kind(None))
+    match answer {
+        Reply::Resource(None) | Reply::Kind(None) | Reply::Count(0) => true,
+        Reply::Page(page) => page.resources.is_empty() && page.next.is_none(),
+        _ => false,
+    }
 }
 
 #[cfg(any(feature = "apps", feature = "agents"))]

@@ -1367,6 +1367,56 @@ fn watches_from_a_plain_thread(workspaces: &Workspaces, workspace: WorkspaceId) 
     );
 }
 
+/// `desk`, as its own session (through the shell, as `key`'s device) and as an app's window
+/// (through its reads), the moment it holds its copy: both read the note `get` names, and the
+/// session lists it, never that none is there.
+async fn reads_the_note_at_once(
+    desk: &TestHost,
+    key: &ed25519_dalek::SigningKey,
+    (workspace, reader): (&str, &str),
+    get: &Command,
+) {
+    let itself = tilo_broker_core::services::DeviceSelf::of_the_device_key(key.clone());
+    let listed = Command::Query(collab_types::store::Query::of(NOTE, 10));
+    let (own, listing, read) = tokio::join!(
+        tilo_test_env::within(
+            "the desk's own session answers the read",
+            desk.workspaces().own_resource_command(
+                &itself,
+                workspace,
+                APP,
+                get.clone(),
+                Vec::new(),
+            ),
+        ),
+        tilo_test_env::within(
+            "the desk's own session lists the notes",
+            desk.workspaces()
+                .own_resource_command(&itself, workspace, APP, listed, Vec::new(),),
+        ),
+        answered(
+            desk.workspaces(),
+            (workspace, reader),
+            get,
+            "the desk answers the read",
+        ),
+    );
+    let own = own.expect("the desk's own read is answered");
+    let listing = listing.expect("the desk's own listing is answered");
+    assert!(
+        matches!(&listing, collab_types::store::wire::Reply::Page(page) if page.ids().any(|id| id == "home")),
+        "the desk's own session listed {listing:?} of the notes the workspace holds"
+    );
+    assert!(
+        matches!(own, collab_types::store::wire::Reply::Resource(Some(_))),
+        "the desk's own session read {own:?} of a note the workspace holds"
+    );
+    assert!(
+        matches!(read, collab_types::store::wire::Reply::Resource(Some(_))),
+        "the desk read {read:?} of a note the workspace holds"
+    );
+}
+
 /// Ada's desk asks for her note the moment it takes her workspace in, before its copy caught up
 /// with her home device: the answer waits for the copy and is the note, never a none an app would
 /// make a second note on. (Tasks opening on a phone that just joined makes its root on a none,
@@ -1400,17 +1450,7 @@ async fn a_joined_copy_answers_a_read_once_it_caught_up_and_at_once_offline() {
         kind: NOTE.to_owned(),
         id: "home".to_owned(),
     };
-    let read = answered(
-        desk.workspaces(),
-        (&workspace, &reader),
-        &get,
-        "the desk answers the read",
-    )
-    .await;
-    assert!(
-        matches!(read, collab_types::store::wire::Reply::Resource(Some(_))),
-        "the desk read {read:?} of a note the workspace holds"
-    );
+    reads_the_note_at_once(&desk, &key, (&workspace, &reader), &get).await;
     assert!(
         desk.workspaces().caught_up_once(workspace_id),
         "the copy keeps that it caught up"
