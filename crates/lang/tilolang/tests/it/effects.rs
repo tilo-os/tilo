@@ -704,10 +704,10 @@ tilo_test_env::scenario! {
         use tilolang::meta::Confirms;
         use tilolang::types::EffectClass;
         assert_eq!(meta("load").class, EffectClass::Undoable, "the answer is kept in the record");
-        assert_eq!(meta("forget").confirms(), Confirms::Never, "undo takes it back");
+        assert_eq!(meta("forget").confirms(), Confirms::UnlessShift, "undo takes it back, and Shift skips it");
         assert_eq!(meta("delete").class, EffectClass::Outside, "undo cannot take the device back");
-        assert_eq!(meta("delete").confirms(), Confirms::UnlessShift, "so Shift skips it");
-        assert_eq!(meta("wipe").confirms(), Confirms::UnlessShift, "nor where an action calls it");
+        assert_eq!(meta("delete").confirms(), Confirms::Always, "so it asks, Shift held or not");
+        assert_eq!(meta("wipe").confirms(), Confirms::Always, "nor where an action calls it");
         assert_eq!(meta("post").class, EffectClass::Outside, "it reaches a service outside Tilo");
         assert_eq!(meta("post").confirms(), Confirms::Never, "a person's own press acts on it");
         assert!(!meta("post").leaves);
