@@ -4290,6 +4290,9 @@ view library(b: Browser) {
         on search(typed: Text): set_library_filter(b, typed)
         sidebar: {
             ui.NavList(selected: section) {
+                ui.NavItem("page", "Page", icon: .globe) {
+                    on select: open(b, view: page_window)
+                }
                 ui.NavItem("history", "History", icon: .clock) {
                     on select: open_library(b, "history")
                 }
@@ -4495,6 +4498,11 @@ view browser_settings(b: Browser) {
                             }
                         }
                     }
+                }
+            }
+            ui.Section("History") {
+                ui.Button("Clear browsing history", icon: .trash) {
+                    on press: clear_history(b)
                 }
             }
             ui.Section("Remembered forms") {

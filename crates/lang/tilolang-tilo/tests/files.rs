@@ -326,7 +326,7 @@ impl FilesHost for Disk {
         for name in body.lines().filter(|line| !line.is_empty()) {
             let source = folder.parent().expect("a folder").join(name);
             std::fs::copy(&source, folder.join(name)).map_err(|error| error.to_string())?;
-            came += 1;
+            came = came.saturating_add(1);
         }
         Ok(came)
     }

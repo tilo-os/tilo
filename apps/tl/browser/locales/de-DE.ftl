@@ -548,6 +548,8 @@ d-ok2yuain = Browsereinstellungen
     .w-add-an-address = Adresse hinzufügen
     .w-sites-without-tracker-protection = Seiten ohne Trackingschutz
     .w-every-site-is-protected = Jede Seite ist geschützt.
+    .w-history = Verlauf
+    .w-clear-browsing-history = Verlauf löschen
     .w-remembered-forms = Gemerkte Formulare
     .w-no-site-s-forms-were-read = Noch keine Formulare einer Seite gelesen.
     .w-forget-all-remembered-forms = Alle gemerkten Formulare vergessen
@@ -2178,6 +2180,7 @@ d-jlg4rve3 = Bibliothek
     .w-extensions = Erweiterungen
     .w-history = Verlauf
     .w-library = Bibliothek
+    .w-page = Seite
 
 d-dq5vxrtz = Download-Liste
     .w-nothing-has-been-downloaded-yet = Es wurde noch nichts heruntergeladen
