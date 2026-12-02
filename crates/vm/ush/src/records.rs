@@ -358,7 +358,6 @@ impl Records {
         let mut replica = Replica::<Environment>::from_doc(self.founded(key)?)
             .as_author(self.person()?)
             .in_app(tilo_environment::OWNER_APP_ID, "Terminal");
-        replica.set_now_ms(tilo_clock::unix_now_ms_i64());
         let mut made = vec![Environment::MAKE.with((
             env.name.clone(),
             env.runtime.clone(),
@@ -562,7 +561,6 @@ impl Records {
         let mut replica = Replica::<Environment>::from_doc(held.doc)
             .as_author(self.person()?)
             .in_app(tilo_environment::OWNER_APP_ID, "Terminal");
-        replica.set_now_ms(tilo_clock::unix_now_ms_i64());
         let before = replica
             .state()
             .map_err(|e| RecordError::Model(e.to_string()))?;
@@ -640,7 +638,6 @@ impl Records {
             Some(run) => replica.within_group(&run.id, &run.label, crate::broker::COMMAND_GROUP),
             None => replica,
         };
-        replica.set_now_ms(tilo_clock::unix_now_ms_i64());
         let before = replica
             .state()
             .map_err(|e| RecordError::Model(e.to_string()))?;

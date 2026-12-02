@@ -61,6 +61,12 @@ pub fn schema_genesis_actor_hex() -> String {
     automerge::ActorId::from(SCHEMA_GENESIS_ACTOR).to_hex_string()
 }
 
+/// When the change `meta` was committed, in milliseconds since the epoch: the second its
+/// commit records.
+pub(crate) fn committed_ms(meta: &automerge::ChangeMetadata<'_>) -> i64 {
+    meta.timestamp.saturating_mul(1000)
+}
+
 /// One change of `doc` as a version on the timeline; a continuation of a
 /// gesture reads as its gesture's entry ([`tilo_actions::entry_of`]).
 pub fn version_of(doc: &automerge::Automerge, meta: &automerge::ChangeMetadata<'_>) -> Version {
@@ -69,7 +75,7 @@ pub fn version_of(doc: &automerge::Automerge, meta: &automerge::ChangeMetadata<'
     Version {
         hash: meta.hash,
         actor: meta.actor.to_hex_string(),
-        time_ms: meta.timestamp.saturating_mul(1000),
+        time_ms: committed_ms(meta),
         context,
         message,
     }
@@ -117,7 +123,7 @@ pub fn committed_versions(doc: &Doc) -> Vec<Version> {
             Version {
                 hash: meta.hash,
                 actor: meta.actor.to_hex_string(),
-                time_ms: meta.timestamp.saturating_mul(1000),
+                time_ms: committed_ms(meta),
                 context: entries.read(&meta.actor, message.as_deref()),
                 message,
             }

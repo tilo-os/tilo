@@ -95,6 +95,67 @@ impl Channel {
     }
 }
 
+/// A device whose clock is set back stamps its next write in no earlier second than the one
+/// before it, and a record a service writes through a fresh replica each time is no exception:
+/// a write is committed in its stamp's second, and a replica reads the document's latest.
+#[test]
+fn a_clock_set_back_never_stamps_a_write_before_the_one_it_follows() {
+    const HOUR_MS: u64 = 3_600_000;
+    let mut record = Replica::<Board>::new().save();
+    let wall = tilo_clock::unix_now_ms();
+    let mut stamped = Vec::new();
+    for (write, at) in [wall, wall - HOUR_MS, wall - 2 * HOUR_MS]
+        .into_iter()
+        .enumerate()
+    {
+        // The machine's clock as a whole, the origin's and the one changes are committed by.
+        let mut board = Replica::<Board>::load(&record)
+            .unwrap()
+            .in_app("so.tilo.model", "Model");
+        tilo_clock::with_wall_ms(at, || board.apply(Board::ADD_CARD.with(format!("{write}"))))
+            .unwrap();
+        record = board.save();
+        let state = board.state().unwrap();
+        stamped = state.cards.values().map(|card| card.created_ms).collect();
+    }
+    let wall = i64::try_from(wall).unwrap();
+    let [first, second, third] = stamped[..] else {
+        panic!("three cards: {stamped:?}");
+    };
+    // A millisecond later at most: where the clock reads the very second the record was made.
+    assert!(
+        (wall..=wall + 1).contains(&first),
+        "the first write is stamped by the device's clock, {wall}: {stamped:?}"
+    );
+    assert!(
+        second / 1000 >= first / 1000 && third / 1000 >= second / 1000,
+        "each write is stamped no earlier than the second of the one before it: {stamped:?}"
+    );
+}
+
+/// A replica that took in a write of another, stamped by a clock ahead of its own, stamps its
+/// next write in no earlier second than that one.
+#[test]
+fn a_write_follows_one_merged_in_from_a_clock_ahead() {
+    const HOUR_MS: u64 = 3_600_000;
+    let mut here = Replica::<Board>::new().in_app("so.tilo.model", "Model");
+    let mut there = here.fork();
+    let wall = tilo_clock::unix_now_ms();
+    tilo_clock::with_wall_ms(wall + HOUR_MS, || {
+        there.apply(Board::ADD_CARD.with("Ahead"))
+    })
+    .unwrap();
+    here.sync_with(&mut there).unwrap();
+    tilo_clock::with_wall_ms(wall, || here.apply(Board::ADD_CARD.with("Here"))).unwrap();
+    let state = here.state().unwrap();
+    let stamped: Vec<i64> = state.cards.values().map(|card| card.created_ms).collect();
+    let ahead = i64::try_from(wall + HOUR_MS).unwrap();
+    assert!(
+        stamped.iter().all(|stamp| stamp / 1000 >= ahead / 1000),
+        "the write here follows the one merged in, at {ahead}: {stamped:?}"
+    );
+}
+
 #[test]
 fn a_housekeeping_action_says_so_in_its_change() {
     let housekeeping = |replica: &mut Replica<Channel, AppNamed>| {

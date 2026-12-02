@@ -27,6 +27,7 @@ use tilo_automerge::ApplyIncoming;
 use tilo_member_types::MemberId;
 
 use crate::action::Invoke;
+use crate::clock::HybridClock;
 use crate::history::{self, Version};
 use crate::model::{Doc, ModelError};
 use crate::reader::{Demand, Reader};
@@ -69,7 +70,16 @@ pub struct Replica<R: Resource, A = NoApp> {
         tilo_actions::InvocationId,
         Box<tilo_actions::remote::SignedCall>,
     )>,
-    now_ms: i64,
+    /// The time later actions are stamped with, where a test fixed one ([`Self::set_now_ms`]):
+    /// else each is stamped as it is applied, with the origin's clock ([`Self::clock`]).
+    now_ms: Option<i64>,
+    /// What a write here is stamped after, whatever the origin's clock says: every stamp
+    /// applied here, and the document's latest writes (its heads, merged and replayed ones
+    /// too) by the second each was committed in, read again before each stamp. A write is
+    /// committed in its stamp's second, so a replica made fresh for each write reads where the
+    /// last one left off: a clock set back never stamps a write in an earlier second than the
+    /// write it follows.
+    clock: HybridClock,
     /// The incrementally maintained state views would see, once asked for.
     reader: Option<Reader<R>>,
     /// The record this replica writes, as its address on the device, when its caller names it:
@@ -135,7 +145,8 @@ impl<R: Resource> Replica<R, NoApp> {
             name: None,
             group: None,
             serving: None,
-            now_ms: 1_700_000_000_000,
+            now_ms: None,
+            clock: HybridClock::new(),
             reader: None,
             marker: std::marker::PhantomData,
             record: None,
@@ -170,6 +181,7 @@ impl<R: Resource> Replica<R, NoApp> {
             group: self.group,
             serving: self.serving,
             now_ms: self.now_ms,
+            clock: self.clock,
             reader: self.reader,
             marker: std::marker::PhantomData,
             record: self.record,
@@ -304,9 +316,10 @@ impl<R: Resource, A> Replica<R, A> {
         self
     }
 
-    /// Set the origin clock later actions are stamped with.
+    /// Stamp later actions with `now_ms` rather than the time each is applied at: what a test
+    /// fixes to read the same stamps on every run.
     pub fn set_now_ms(&mut self, now_ms: i64) {
-        self.now_ms = now_ms;
+        self.now_ms = Some(now_ms);
     }
 
     /// The tree the resource publishes now: what the API resolves against.
@@ -396,25 +409,40 @@ impl<R: Resource, A> Replica<R, A> {
         };
         let mut transport = LocalTransport::new();
         let record = self.record.clone();
+        // A test's fixed stamp leaves the commit to the machine's clock.
+        let (now_ms, committed_at) = if let Some(fixed) = self.now_ms {
+            (fixed, None)
+        } else {
+            see_written(&mut self.clock, &self.doc);
+            let stamp = self.clock.stamp(resource::origin_now_ms());
+            self.clock.see(stamp);
+            (stamp, u64::try_from(stamp).ok())
+        };
         let (doc, registry) = (&mut self.doc, &self.registry);
-        let dispatched = crate::apply_cache::with_record(record.as_ref(), || {
-            resource::with_origin_clock(self.now_ms, || {
-                let resources = std::slice::from_ref(&tree);
-                let provenance = match &ambient {
-                    Some(ambient) => InvocationProvenance::caller(&actor).within(ambient),
-                    None => InvocationProvenance::caller(&actor),
-                };
-                api::invoke_json(
-                    doc,
-                    resources,
-                    &address,
-                    &arguments,
-                    (provenance, confirmed),
-                    registry,
-                    &mut transport,
-                )
+        let mut dispatch = || {
+            crate::apply_cache::with_record(record.as_ref(), || {
+                resource::with_origin_clock(now_ms, || {
+                    let resources = std::slice::from_ref(&tree);
+                    let provenance = match &ambient {
+                        Some(ambient) => InvocationProvenance::caller(&actor).within(ambient),
+                        None => InvocationProvenance::caller(&actor),
+                    };
+                    api::invoke_json(
+                        doc,
+                        resources,
+                        &address,
+                        &arguments,
+                        (provenance, confirmed),
+                        registry,
+                        &mut transport,
+                    )
+                })
             })
-        })?;
+        };
+        let dispatched = match committed_at {
+            Some(stamp) => tilo_clock::with_wall_ms(stamp, dispatch),
+            None => dispatch(),
+        }?;
         self.log.push(dispatched.envelope().clone());
         self.log
             .last()
@@ -480,6 +508,7 @@ impl<R: Resource, A> Replica<R, A> {
             group: None,
             serving: None,
             now_ms: self.now_ms,
+            clock: self.clock,
             reader: None,
             marker: std::marker::PhantomData,
             record: self.record.clone(),
@@ -549,5 +578,15 @@ impl<R: Resource> Replica<R, AppNamed> {
         let invoke =
             Invoke::apply(action).map_err(|error| ApiError::InvalidArguments(error.to_string()))?;
         self.invoke(invoke, true)
+    }
+}
+
+/// Let `clock` see the latest writes `doc` holds, its heads, by the second each was committed in.
+fn see_written(clock: &mut HybridClock, doc: &Doc) {
+    let document = doc.committed_document();
+    for head in doc.committed_heads() {
+        if let Some(meta) = document.get_change_meta_by_hash(&head) {
+            clock.see(history::committed_ms(&meta));
+        }
     }
 }

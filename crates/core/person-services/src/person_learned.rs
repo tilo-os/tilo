@@ -329,7 +329,6 @@ impl crate::PersonServices {
             None => resource.as_author(&acts_for),
         }
         .in_app(CHAT.0, CHAT.1);
-        resource.set_now_ms(tilo_clock::unix_now_ms_i64());
         let answer = change(&mut resource)?;
         let bytes = resource.save();
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_BYTES {

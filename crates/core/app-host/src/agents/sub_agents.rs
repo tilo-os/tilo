@@ -221,8 +221,6 @@ impl ServerAgents {
                     tilo_resource::Replica::<WorkspaceAgents>::from_doc(std::mem::take(doc))
                         .as_acting(chain.clone())
                         .in_app(tilo_workspace_agent::OWNER, "Workspace");
-                // A replica stamps what it writes with a fixed day of its own unless told the time.
-                saying.set_now_ms(tilo_clock::unix_now_ms_i64());
                 let applied = saying
                     .apply(WorkspaceAgents::SUB_AGENT_STANDS.with(
                         tilo_workspace_agent::workspace_agents::SubAgentStands {

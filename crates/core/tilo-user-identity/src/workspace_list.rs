@@ -327,6 +327,27 @@ mod tests {
         assert!(!list.state().unwrap().went(a));
     }
 
+    /// A workspace taken off is remembered with when it went, by the clock of the device that
+    /// took it off as it did: a record's write carries that device's time, never a fixed one.
+    #[test]
+    fn a_workspace_taken_off_is_remembered_with_when_it_went() {
+        let now = || {
+            let since = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap();
+            i64::try_from(since.as_millis()).unwrap()
+        };
+        let mut list = replica();
+        let before = now();
+        list.apply(WorkspaceList::UNLIST_WORKSPACE.with(A.to_owned()))
+            .unwrap();
+        let went = list.state().unwrap().left[A];
+        assert!(
+            (before..=now()).contains(&went),
+            "taken off at {went}, while it was {before} or a little after"
+        );
+    }
+
     /// A second device of the person reads the list the first one keeps: an entry the first
     /// lists appears there, a rename it makes reaches it, and one it takes off is gone.
     #[test]
