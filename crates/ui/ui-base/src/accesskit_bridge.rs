@@ -35,10 +35,9 @@ pub const SUBMIT_TARGET: &str = "tilo.submit";
 /// How an [`accesskit::NodeId`] says what it addresses.
 ///
 /// Every kind owns a disjoint part of the 64-bit space, so a layout node's id can
-/// never be read as another kind's. That matters most for walk ids: they used to
-/// begin at `1 << 48`, inside the range a taffy slot's generation walks through as
-/// the slot is freed and reused, so a view rebuilt often enough made
-/// [`resolve_node_id`] take a live layout node for a walk reference and drop it.
+/// never be read as another kind's. The layout payload is masked to bits 60..=0, so
+/// it cannot set a kind bit however high its slot's generation climbs, and a control
+/// stays reachable across any number of rebuilds.
 ///
 /// - Bit 63 set: a **synthetic** node, whose path hash fills bits 62..=0
 ///   ([`synthetic_node_id`]).
@@ -55,9 +54,10 @@ pub const SUBMIT_TARGET: &str = "tilo.submit";
 ///     of its actions; bits 59..=0 are the 60-bit address hash.
 ///
 /// The slices within a kind are disjoint too: distinct taffy slots have distinct
-/// indices, one slot has one live generation, and every walk index fits the u32 its
-/// tree can hold. A reference kept past the reuse that changed its slot's
-/// generation matches nothing, rather than another widget.
+/// indices, and one slot has one live generation. A reference whose slot was reused
+/// with another generation matches no leaf, rather than another widget; the carried
+/// generation is 29 bits wide, so it names that slot again only after 2^28 further
+/// reuses of it ([`layout_node_id`]).
 const ID_KIND_SHIFT: u32 = 61;
 const ID_KIND_MASK: u64 = 0b111 << ID_KIND_SHIFT;
 /// Bits 60..=0: a layout or walk widget's payload, or a text run's parent payload.
@@ -221,6 +221,11 @@ pub fn ours_action_to_accesskit(
 }
 
 /// The id of the widget laid out at `taffy_id`, as [`widget_node_id`] builds one.
+///
+/// The payload carries the key's slot index and the low 29 bits of its generation,
+/// everything that fits beside the kind bits. A reference kept across more than 2^28
+/// further reuses of its slot can therefore name that slot again; before then it
+/// matches no leaf.
 #[must_use]
 pub fn layout_node_id(taffy_id: TaffyNodeId) -> AkNodeId {
     AkNodeId(u64::from(taffy_id) & WIDGET_PAYLOAD_MASK)
@@ -231,8 +236,8 @@ pub fn layout_node_id(taffy_id: TaffyNodeId) -> AkNodeId {
 pub fn widget_node_id(taffy_id: Option<TaffyNodeId>, walk_index: u64) -> AkNodeId {
     match taffy_id {
         Some(id) => layout_node_id(id),
-        // A tree has at most u32 taffy slots, so the index always fits here and
-        // leaves bit 60 free to mark a walk widget's text run.
+        // A frame walks far fewer than 2^32 widgets. The mask keeps the counter out
+        // of bit 60, which marks a walk widget's text run.
         None => AkNodeId(WALK_ID_BASE | (walk_index & u64::from(u32::MAX))),
     }
 }
@@ -446,14 +451,17 @@ fn resolve_node_id_impl<S: BuildHasher, const BOUND: bool>(
 
 /// The widget whose id is `payload`, over the **current** map: a stale id whose
 /// slot was reused with another generation matches no leaf.
+///
+/// The payload is the taffy key with its kind bits dropped, so the live key is one
+/// of the eight ways to fill them back in; only one may be in the map, and none is
+/// once the slot holds another generation.
 fn layout_target<S: BuildHasher>(
     node_map: &HashMap<TaffyNodeId, *mut dyn Widget, S>,
     payload: u64,
 ) -> Option<A11yTarget> {
-    node_map
-        .keys()
-        .copied()
-        .find(|taffy_id| layout_node_id(*taffy_id).0 == payload)
+    (0..8u64)
+        .map(|kind_bits| TaffyNodeId::from(payload | (kind_bits << ID_KIND_SHIFT)))
+        .find(|taffy_id| node_map.contains_key(taffy_id))
         .map(A11yTarget::Widget)
 }
 
@@ -1456,9 +1464,9 @@ fn apply_state(ak: &mut AkNode, access: &AccessNode) {
 
 #[cfg(test)]
 mod reuse_tests {
-    //! A layout slot reused as often as a view rebuilt every frame leaves its
-    //! generation in the range walk ids once began at. The node must still be
-    //! found and operable: no id kind may read another's number.
+    //! The id-kind rule holds at any slot generation: a control whose layout slot
+    //! a view keeps reusing is still found and operable, and no id kind can read
+    //! another's number.
     use super::*;
     use crate::a11y::{AccessNode, Role};
     use crate::theme::Theme;
@@ -1509,7 +1517,7 @@ mod reuse_tests {
     }
 
     #[test]
-    fn a_reused_slot_past_the_walk_base_still_resolves_and_takes_an_action() {
+    fn a_reused_slot_with_a_high_generation_still_resolves_and_takes_an_action() {
         let mut taffy = TaffyTree::new();
         let style = Style::default();
         let mut slot = taffy.new_leaf(style.clone()).expect("a leaf");
@@ -1520,8 +1528,8 @@ mod reuse_tests {
             slot = taffy.new_leaf(style.clone()).expect("the slot is reused");
         }
         assert!(
-            u64::from(slot) >= 1u64 << 48,
-            "the generation reaches the range walk ids used to begin at: {:#x}",
+            u64::from(slot) >> 32 >= 1u64 << 16,
+            "the slot's generation climbed past 16 bits: {:#x}",
             u64::from(slot)
         );
 
@@ -1553,6 +1561,30 @@ mod reuse_tests {
             exported.resolve(&button, id),
             Some(A11yTarget::Widget(slot)),
             "an action on the exported id reaches the widget at the reused slot"
+        );
+    }
+
+    #[test]
+    fn a_key_with_its_top_bits_set_resolves_and_a_stale_generation_does_not() {
+        let mut button = LayoutButton;
+        // The payload keeps only the low 29 generation bits, so a live key whose
+        // generation has its top bits set is met again only if the probe fills
+        // them back in.
+        let live = TaffyNodeId::from(0xE000_0003_0000_0005_u64);
+        let stale = TaffyNodeId::from(0xE000_0007_0000_0005_u64);
+        let mut node_map: HashMap<TaffyNodeId, *mut dyn Widget> = HashMap::new();
+        node_map.insert(live, &mut button);
+        let id = layout_node_id(live);
+        assert_eq!(id.0 & ID_KIND_MASK, LAYOUT_ID_KIND);
+        assert_eq!(
+            layout_target(&node_map, id.0),
+            Some(A11yTarget::Widget(live)),
+            "the live key is one of the eight the payload names"
+        );
+        assert_eq!(
+            layout_target(&node_map, layout_node_id(stale).0),
+            None,
+            "another generation of the slot matches no leaf"
         );
     }
 }
