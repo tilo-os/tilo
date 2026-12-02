@@ -2053,15 +2053,27 @@ fn a_refused_read_of_the_log_pauses_longer_each_time_and_an_answer_ends_the_paus
     );
 }
 
-/// The banner a person reads for a peer protocol version notice: the title names the device on one
-/// line and the body says what happens here in one sentence. The shell's banner, the toolkit's own,
+/// The banner a person reads for a peer notice, another protocol version or member changes it
+/// refused: the title names the device on one line and the body says what happens here. The shell's banner, the toolkit's own,
 /// paints both whole at a banner's width, never cut with an ellipsis.
 #[test]
 fn a_version_notice_reads_whole_on_its_banner() {
     let ours = neighbour_wire::PEER_PROTOCOL_VERSION;
-    for theirs in [ours.wrapping_add(2), ours.wrapping_sub(2)] {
-        for device in [Some("Framework 16"), None] {
-            let (title, body) = tilo_runtime::device::version_notice::text(theirs, device);
+    for notice in [
+        tilo_peer_state::direct::PeerNotice::Protocol(ours.wrapping_add(2)),
+        tilo_peer_state::direct::PeerNotice::Protocol(ours.wrapping_sub(2)),
+        tilo_peer_state::direct::PeerNotice::Unsigned(collab_types::WorkspaceId::new()),
+    ] {
+        let named = tilo_runtime::device::version_notice::Named {
+            device: Some("Framework 16"),
+            workspace: Some("Design Studio"),
+            owner: Some("Ada Lovelace"),
+        };
+        for named in [
+            named,
+            tilo_runtime::device::version_notice::Named::default(),
+        ] {
+            let (title, body) = tilo_runtime::device::version_notice::text(notice, named);
             let content = ui::widget::BannerContent::new(ui::widget::BannerKind::Warning, &title)
                 .with_message(Some(body.clone()))
                 .with_source(Some("Updates"));

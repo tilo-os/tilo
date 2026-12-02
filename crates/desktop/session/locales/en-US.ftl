@@ -150,7 +150,7 @@ refusal-reason-waiting = it waits for earlier changes
 refusal-reason-conflict = another change holds its place
 refusal-reason-full = there is no room left there
 refusal-reason-other = the reason is not known
-refusal-reason-unsigned = it holds changes to the members that an older version of Tilo made, or that were changed on the way
+refusal-reason-unsigned = it changes who is in the workspace, and an older version of Tilo made it or it was changed on the way
 
 # What a person changed on a workspace's shared shell did not arrive there: the
 # change stays on this device.

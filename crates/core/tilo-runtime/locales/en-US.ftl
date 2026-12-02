@@ -183,6 +183,16 @@ version-mismatch-unknown-updating-body = This device updates and restarts onto i
 version-mismatch-unknown-needs-update-title = Another device must update
 version-mismatch-unknown-needs-update-body = Update Tilo there, then both work together again.
 
+# A device sent changes to who is in a workspace that this device does not take in: an older
+# version of Tilo made them, or they were changed on the way. $device is the name the person's
+# record of their devices gives it, $workspace the workspace's name, and $owner the name the
+# workspace's member list gives its owner.
+unsigned-members-title = This device did not take changes from { $device } to who is in { $workspace }
+unsigned-members-unknown-title = This device did not take changes from another device to who is in { $workspace }
+unsigned-members-some-workspace = a workspace
+unsigned-members-body = They were made by an older version of Tilo or changed on the way. This sorts itself out the next time { $owner }'s device starts; until then this device keeps the members it had.
+unsigned-members-unknown-owner-body = They were made by an older version of Tilo or changed on the way. This sorts itself out the next time the workspace owner's device starts; until then this device keeps the members it had.
+
 # A development build the person installed on this computer: $app is the name it is shown by.
 # It is untrusted code until they allow what it may do.
 dev-build-installed-title = { $app } is installed as a development build

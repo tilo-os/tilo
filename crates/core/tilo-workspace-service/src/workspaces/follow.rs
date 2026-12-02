@@ -738,9 +738,9 @@ impl Workspaces {
     pub(super) fn serve_direct(&self, workspace: &HostedWorkspace) -> Result<(), String> {
         let hooks = std::sync::Arc::clone(&self.inner.versions);
         let announcing: std::sync::Arc<tilo_peer_state::direct::Versions> =
-            std::sync::Arc::new(move |device, theirs| {
+            std::sync::Arc::new(move |device, notice| {
                 for hook in hooks.lock_recover().iter() {
-                    hook(device, theirs);
+                    hook(device, notice);
                 }
             });
         let link = tilo_peer_state::direct::DirectSync::over(

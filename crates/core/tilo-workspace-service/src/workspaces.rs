@@ -1287,8 +1287,8 @@ struct WorkspacesInner {
     /// and until when the join service gives that device the member list for it
     /// ([`Workspaces::entry_answer_stands`]).
     entries_answered: std::sync::Mutex<EntriesAnswered>,
-    /// What hears a device's hello this build's peer protocol does not work with
-    /// ([`Workspaces::observing_versions`]): the daemon tells the person which side updates.
+    /// What hears a device whose frames this build does not take in for a reason the person is
+    /// told of ([`Workspaces::observing_versions`]).
     versions:
         std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<tilo_peer_state::direct::Versions>>>>,
     /// The agent sessions this device serves, present on it while each connection lasts.
@@ -3949,8 +3949,9 @@ impl Workspaces {
             .await
     }
 
-    /// Hear every device's hello this build's peer protocol does not work with, by `hook`: the
-    /// daemon tells the person which side updates, once for each device and version.
+    /// Hear every device whose frames this build does not take in for a reason the person is told
+    /// of, by `hook`: another peer protocol, or member changes no operation signed. The daemon
+    /// tells the person, once for each device and reason.
     pub fn observing_versions(&self, hook: std::sync::Arc<tilo_peer_state::direct::Versions>) {
         self.inner.versions.lock_recover().push(hook);
     }

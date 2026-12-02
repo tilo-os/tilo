@@ -183,6 +183,16 @@ version-mismatch-unknown-updating-body = Dieser Rechner aktualisiert und startet
 version-mismatch-unknown-needs-update-title = Ein anderes Gerät muss aktualisieren
 version-mismatch-unknown-needs-update-body = Aktualisiere Tilo dort, dann arbeiten beide wieder zusammen.
 
+# Ein Gerät hat Änderungen daran geschickt, wer zu einem Arbeitsbereich gehört, die dieser Rechner
+# nicht übernimmt: eine ältere Tilo-Version hat sie gemacht, oder sie wurden unterwegs verändert.
+# $device ist der Name, den das Verzeichnis der Person dem Gerät gibt, $workspace der Name des
+# Arbeitsbereichs und $owner der Name, den seine Mitgliederliste der Person gibt, der er gehört.
+unsigned-members-title = Dieser Rechner hat Änderungen von { $device } an den Mitgliedern von { $workspace } nicht übernommen
+unsigned-members-unknown-title = Dieser Rechner hat Änderungen eines anderen Geräts an den Mitgliedern von { $workspace } nicht übernommen
+unsigned-members-some-workspace = einem Arbeitsbereich
+unsigned-members-body = Sie stammen aus einer älteren Tilo-Version oder wurden unterwegs verändert. Das regelt sich von selbst, sobald das Gerät von { $owner } das nächste Mal startet; bis dahin behält dieser Rechner die Mitglieder, die er hatte.
+unsigned-members-unknown-owner-body = Sie stammen aus einer älteren Tilo-Version oder wurden unterwegs verändert. Das regelt sich von selbst, sobald das Gerät der Person, der der Arbeitsbereich gehört, das nächste Mal startet; bis dahin behält dieser Rechner die Mitglieder, die er hatte.
+
 # Ein Entwicklungsbuild, den die Person auf diesem Rechner installiert hat: $app ist der Name,
 # unter dem er angezeigt wird. Er ist nicht vertrauenswürdiger Code, bis sie erlaubt, was er darf.
 dev-build-installed-title = { $app } ist als Entwicklungsbuild installiert

@@ -1429,8 +1429,8 @@ struct Inner {
     /// Asks the link this device dialled to read the other device's retained
     /// history again ([`DirectSync::ask_replay`]).
     replay: Arc<tokio::sync::Notify>,
-    /// What hears a device's hello this build's peer protocol does not work with
-    /// ([`DirectSync::announcing`]).
+    /// What hears a device whose frames this build does not take in, for a reason the person is
+    /// told of ([`DirectSync::announcing`]).
     versions: Option<Arc<Versions>>,
     /// The workspace state [`DirectSync::retire_checked`] last asked its question of: the
     /// workspace's heads and each checkpoint whose writes the store still keeps, with the
@@ -1744,8 +1744,10 @@ impl DirectSync {
             .any(|address| address.host.device_public_key == device)
     }
 
-    /// Hear every device's hello this build's peer protocol does not work with, by `hook`: what
-    /// the daemon tells the person, once for each device and version.
+    /// Hear every device whose frames this build does not take in for a reason the person is told
+    /// of, by `hook`: its hello names a peer protocol this build does not work with, or it sent
+    /// member changes no operation signed. What the daemon tells the person, once for each device
+    /// and reason.
     #[must_use]
     pub fn announcing(self, hook: Arc<Versions>) -> Self {
         Self(Arc::new(Inner {
@@ -5167,7 +5169,7 @@ impl DirectSync {
             // A device at another peer protocol version is refused by the workspace state; the
             // person is told which side updates, through the hook the daemon set.
             if let Some(versions) = &self.0.versions {
-                versions(author, *protocol);
+                versions(author, PeerNotice::Protocol(*protocol));
             }
         }
         let origin = if retained || history {
@@ -5175,13 +5177,23 @@ impl DirectSync {
         } else {
             TransportOrigin::ServerDelta(author)
         };
-        match &self.0.admission {
+        let heard = match &self.0.admission {
             Some(admission) => {
                 self.admit_owned(admission, (author, origin), message, retained)
                     .await
             }
             None => self.admit_local((author, origin), message, retained).await,
+        };
+        // Changes to the workspace's members that no operation of their writer's signed are
+        // refused from whoever sends them, for good: the person is told, through the same hook.
+        if let (Some(notices), NeighbourMsg::SyncResp { .. }, Err(refused)) =
+            (&self.0.versions, &heard.message, &heard.report)
+            && refused.reason() == neighbour_wire::RefusalReason::Unsigned
+            && let Ok(workspace) = self.0.replica.id()
+        {
+            notices(author, PeerNotice::Unsigned(workspace));
         }
+        heard
     }
 
     /// Hand `heard` to this device's engine.
@@ -5599,9 +5611,20 @@ fn refusal_of_deleted(by_its_owner: Option<&DeletedHere>) -> Refusal {
     })
 }
 
-/// What hears a device's hello naming a peer protocol this build does not work with: the device
-/// it came from, and the version it speaks. The daemon posts the person their notice from it.
-pub type Versions = dyn Fn([u8; 32], u32) + Send + Sync;
+/// What hears a device whose frames this build does not take in, for a reason the person is told
+/// of: the device they came from, and why. The daemon posts the person their notice from it.
+pub type Versions = dyn Fn([u8; 32], PeerNotice) + Send + Sync;
+
+/// Why the person is told of a device's frames ([`Versions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PeerNotice {
+    /// Its hello names this peer protocol version, which this build does not work with.
+    Protocol(u32),
+    /// It sent changes to the workspace's members that no operation of their writer's signed:
+    /// an older build wrote them, or they were changed on the way. They are refused for good.
+    /// The workspace they would have changed, whose name and owner the person is told.
+    Unsigned(WorkspaceId),
+}
 
 /// What [`Serving::admitting`] installs: the scope a device at `remote`
 /// reaches in `link`'s workspace, or why it is refused.
@@ -6604,6 +6627,43 @@ mod tests {
             all.len(),
             "heads this device cannot place are answered every change"
         );
+    }
+
+    /// A copy whose changes to the workspace's members no operation signed is refused, and the
+    /// person hears why once, naming the device that sent it, through the hook the daemon sets.
+    #[tokio::test]
+    async fn a_refused_copy_of_unsigned_member_changes_is_told_to_the_person() {
+        use automerge::transaction::Transactable as _;
+        let (peer, owner_key, other_key, other, _) = crate::fixture::seeded();
+        let workspace = peer.workspace_id().to_owned();
+        let sender = other.device_public_key;
+        // A row its own change writes with no operation, and an operation in a change after it.
+        let mut doc = peer.admitted_workspace().unwrap().clone();
+        let before = doc.get_heads();
+        doc.put(automerge::ROOT, "name", "Renamed").unwrap();
+        doc.commit();
+        crate::members::op::tests_support::sign_into(
+            &mut doc,
+            &(other_key, other),
+            1_000,
+            Vec::new(),
+        );
+        doc.commit();
+        let changes = doc
+            .get_changes(&before)
+            .into_iter()
+            .map(|change| change.raw_bytes().to_vec())
+            .collect();
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let hook: Arc<Versions> = Arc::new({
+            let told = Arc::clone(&told);
+            move |device, notice| told.lock().unwrap().push((device, notice))
+        });
+        let id = WorkspaceId::parse(&workspace).unwrap();
+        let link = DirectSync::new(peer, owner_key).announcing(hook);
+        link.admit(sender, NeighbourMsg::SyncResp { changes, workspace }, false)
+            .await;
+        assert_eq!(*told.lock().unwrap(), [(sender, PeerNotice::Unsigned(id))]);
     }
 
     /// An ask for content from `from`, naming `requester` as its asker.

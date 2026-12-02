@@ -512,8 +512,8 @@ impl ServiceWorkspaces {
         self.service.workspaces()
     }
 
-    /// Hear every device's hello this build's peer protocol does not work with, by `hook`: what
-    /// tells the person which side updates ([`super::version_notice`]).
+    /// Hear every device whose frames this build does not take in for a reason the person is told
+    /// of, by `hook` ([`super::version_notice`]).
     pub(crate) fn observing_versions(
         &self,
         hook: std::sync::Arc<tilo_peer_state::direct::Versions>,
