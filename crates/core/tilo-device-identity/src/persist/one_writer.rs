@@ -199,10 +199,10 @@ pub fn take_device_key(paths: &IdentityPaths) -> Result<DeviceKeyLock, PersistEr
 }
 
 /// The per-boot directory this process keeps the record of a device key's lock holder in: the one
-/// `paths` names, else the unit's `$RUNTIME_DIRECTORY` (systemd's `RuntimeDirectory=`), else the
-/// person's `$XDG_RUNTIME_DIR`. Never the key's own directory: that one is the device daemon's
-/// alone, and read-only to every other unit, which must not need a write there to prove it holds
-/// the key.
+/// `paths` names, else the unit's `$RUNTIME_DIRECTORY` (systemd's `RuntimeDirectory=`), else this
+/// login's runtime directory (`$XDG_RUNTIME_DIR`, or the per-user `$TMPDIR` on macOS). Never the
+/// key's own directory: that one is the device daemon's alone, and read-only to every other unit,
+/// which must not need a write there to prove it holds the key.
 ///
 /// A holder's pid only means something for this boot, so a record belongs in a directory this
 /// boot owns and removes. A process started without one (a test's harness, a job) has nowhere to
@@ -220,7 +220,7 @@ fn lock_records_dir(paths: &IdentityPaths) -> Option<PathBuf> {
     #[cfg(windows)]
     let runtime = Some(std::env::temp_dir());
     #[cfg(not(windows))]
-    let runtime = tilo_paths::xdg::runtime_dir();
+    let runtime = tilo_paths::runtime_dir();
     runtime.map(|dir| dir.join("tilo").join("device-key-records"))
 }
 
@@ -274,17 +274,16 @@ fn write_record(record: &Path, pid: &[u8]) -> io::Result<()> {
 
 /// The exclusive lock on the lock file of a key kept in the platform's secret store, with this
 /// process recorded in it so a second process is told which one took the key. The store has no
-/// key file to lock, so its lock is this per-boot file: without one the key cannot be held at all.
+/// key file to lock, so its lock is this record file. Where this process has no per-boot
+/// directory (an Android app has none) the store's place itself keeps it: that tree is the app's
+/// own private data, not the device daemon's key directory, and the store's key is not a file
+/// there to be written beside.
 fn platform_store_lock(
     paths: &IdentityPaths,
     path: &Path,
 ) -> Result<advisory_lock::FileLock, PersistError> {
-    let lock_path = lock_record_path(paths, path).ok_or_else(|| {
-        PersistError::Io(io::Error::new(
-            io::ErrorKind::NotFound,
-            "this process has no runtime directory to keep the device key's lock in",
-        ))
-    })?;
+    let lock_path =
+        lock_record_path(paths, path).unwrap_or_else(|| path.with_file_name("keypair.lock"));
     if let Some(parent) = lock_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -723,6 +722,38 @@ mod tests {
         assert!(
             taken_device_key(&paths).is_err(),
             "the removed key never answers for a key put in its place, which was not taken"
+        );
+    }
+
+    /// A key the platform's secret store keeps has no key file to lock, and an app with no
+    /// runtime directory of its own (Android) still keeps its tree: the lock is one writer's
+    /// there, and a process that took it is named.
+    #[test]
+    fn a_store_key_with_no_runtime_directory_is_locked_at_its_own_place() {
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.remove("XDG_RUNTIME_DIR").remove("RUNTIME_DIRECTORY");
+        let _memory = tilo_secrets::scope_thread(tilo_secrets::memory_backend());
+        let root = tempfile::tempdir().unwrap();
+        let paths = IdentityPaths::under(root.path())
+            .with_device_key_ownership(super::super::DeviceKeyOwnership::PlatformStore);
+        super::super::load_or_create_device_key(&paths).unwrap();
+        assert!(
+            lock_records_dir(&paths).is_none(),
+            "this process has no per-boot directory to record in"
+        );
+        let taken = take_device_key(&paths).expect("the store's key is taken");
+        assert!(
+            matches!(take_device_key(&paths), Err(PersistError::KeyInUse { pid: Some(pid), .. }) if pid == std::process::id()),
+            "this process takes the store's key once"
+        );
+        drop(taken);
+        drop(take_device_key(&paths).expect("a key let go of is taken again"));
+        assert!(
+            paths
+                .device_privkey
+                .with_file_name("keypair.lock")
+                .is_file(),
+            "the store's own tree keeps the lock"
         );
     }
 
