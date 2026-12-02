@@ -4331,16 +4331,18 @@ class Walk:
                     self.session.launch(ident, 60)
 
                 def drawn(ident=ident):
-                    window = next((w for w in self.session.windows() if w.get("app_id") == ident),
-                                  None)
-                    return window if window is not None and (window.get("frames") or 0) > 0 else None
+                    return next((w for w in self.session.windows(ident)
+                                 if w.get("app_id") == ident and (w.get("frames") or 0) > 0), None)
 
                 until_value(f"the first frame of {ident}", drawn, 30, 0.05)
                 opened[ident] = round((time.monotonic() - began) * 1000)
             except Failed as error:
                 failed.append(f"{ident}: {error}")
         time.sleep(settle)
-        shown = {w.get("app_id") for w in self.session.windows()}
+        # A card where an app stopped working is listed as a row of its own, but it is no window
+        # of the app: an app that left one is gone.
+        shown = {w.get("app_id") for w in self.session.windows()
+                 if w.get("kind") not in ("AppPlaceholder", "Stub")}
         gone = [ident for ident in opened if ident not in shown]
         ended = [line for line in self.session.log().splitlines()
                  if any(said in line for said in UNOPENED)]

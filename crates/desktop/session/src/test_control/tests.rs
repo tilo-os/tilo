@@ -313,6 +313,95 @@ tilo_test_env::scenario! {
         assert_eq!(unlaid[0]["rect"], json!([14, 96, 946, 984]));
     }
 
+    phase a_card_where_no_window_is_is_a_row_closed_by_its_tab;
+    {
+        use tilo_desktop_model::{
+            AppKind, Layout, Strip, Tab, TileContent, WindowGroup, Workspace, WorkspaceId,
+            ids::StripId, width::WindowWidth,
+        };
+        // A card where Mail stopped working and the place a saved Notes window stood in: both
+        // stand on the strip, where the person sees and closes them.
+        let group = |id: u64, tile: TileContent| WindowGroup {
+            id,
+            tabs: vec![Tab {
+                id: id * 10,
+                title: "Card".to_owned(),
+                tile,
+                app_title: None,
+                view: String::new(),
+                pinned: false,
+            }],
+            active_tab: id * 10,
+            width: WindowWidth::Normal,
+            maximized: false,
+            focus_history: Vec::new(),
+        };
+        let mut strip = Strip::new(StripId(1), "Windows");
+        strip.window_groups = vec![
+            group(
+                20,
+                TileContent::AppPlaceholder {
+                    kind: AppKind::Other("so.tilo.mail".into()),
+                    label: "Mail".into(),
+                },
+            ),
+            group(
+                21,
+                TileContent::Stub {
+                    kind: AppKind::Other("so.tilo.notes".into()),
+                    label: "Notes".into(),
+                },
+            ),
+        ];
+        let mut home = Workspace::new(WorkspaceId::from_u128(1), "Home");
+        home.strips = vec![strip];
+        let tree = Layout {
+            active: home.id(),
+            workspaces: vec![home],
+            ..Layout::default()
+        };
+        let rows = window_rows(
+            &tree,
+            (|_| None, |_| 0, |_| None, |_| None, |_| None),
+            None,
+        );
+        let cards: Vec<_> = rows
+            .iter()
+            .map(|row| (row["tab"].clone(), row["kind"].clone(), row["rect"].clone()))
+            .collect();
+        assert_eq!(
+            cards,
+            [
+                (json!(200), json!("AppPlaceholder"), Json::Null),
+                (json!(210), json!("Stub"), Json::Null),
+            ],
+            "each card is a row by its tab, its kind saying what it is, aimed at nowhere: {rows:?}"
+        );
+        // Asked for Mail's windows, the card is none: Mail is not running there.
+        assert!(
+            window_rows(
+                &tree,
+                (|_| None, |_| 0, |_| None, |_| None, |_| None),
+                Some("so.tilo.mail"),
+            )
+            .is_empty(),
+            "a card is no window of its app"
+        );
+        // Closed by its tab, as the walk's reset closes every row: nothing is left standing.
+        let mut tree = tree;
+        for row in &rows {
+            let tab = row["tab"].as_u64().expect("a row names its tab");
+            assert!(
+                tree.close_tab(tab).is_some(),
+                "the card at tab {tab} closes"
+            );
+        }
+        assert!(
+            window_rows(&tree, (|_| None, |_| 0, |_| None, |_| None, |_| None), None).is_empty(),
+            "no card outlives its close"
+        );
+    }
+
     phase a_locked_shell_shows_the_owner_api_nothing_the_lock_hides;
     {
         let dump = |locked: bool| {

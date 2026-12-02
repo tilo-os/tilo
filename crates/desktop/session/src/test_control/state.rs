@@ -364,7 +364,10 @@ pub(super) fn presence_stamp(session: &Session<'_>, hash: &mut impl std::hash::H
 /// One row per tab of `tree` — where it is, which app shows it, whether it is the tab in
 /// front of the active workspace's active strip and group, and, for a tab a window fills,
 /// that window and where the frame draws it. A workspace or strip without a name is named by
-/// its id; `kind` is the tile's variant and `app_id` the app it names, if any. `rect` is the
+/// its id; `kind` is the tile's variant and `app_id` the app it names, if any. A card a person
+/// sees where no window is (an app that stopped working, the place a saved window stood in) is a
+/// row as well, its `kind` saying which, so whatever closes a person's windows by their tabs
+/// closes it too; a listing of one app's windows (`app`) leaves it out. `rect` is the
 /// frame the shell drew for the window, `[x, y, width, height]`, or the client's where the shell
 /// has laid the window out nowhere yet, and null while no window of the tab is mapped: it is
 /// what a tool aims at to press something the row names. `frames` is how
@@ -406,20 +409,16 @@ pub(super) fn window_rows(
             for group in &strip.window_groups {
                 let group_active = strip_active && active_group == Some(group.id);
                 for tab in &group.tabs {
-                    // A tab that shows no window is not one a tool aims at: a card where an app
-                    // stopped working, or a place a saved window stood in, belongs to the tab.
-                    if matches!(
-                        tab.tile,
-                        TileContent::AppPlaceholder { .. } | TileContent::Stub { .. }
-                    ) {
-                        continue;
-                    }
                     // One application's windows alone, where the caller named one: whether the
                     // tile is of that app is read off the tile itself, before the row is named
-                    // and the place it shows looked up.
+                    // and the place it shows looked up. A card where the app is not running is
+                    // no window of it: what asks for the app's window waits for the one it opens.
                     if let Some(app) = app
-                        && !tilo_desktop_model::apps::canonical_app_id(&tab.tile)
-                            .is_some_and(|id| tilo_desktop_model::apps::app_ids_match(&id, app))
+                        && (matches!(
+                            tab.tile,
+                            TileContent::AppPlaceholder { .. } | TileContent::Stub { .. }
+                        ) || !tilo_desktop_model::apps::canonical_app_id(&tab.tile)
+                            .is_some_and(|id| tilo_desktop_model::apps::app_ids_match(&id, app)))
                     {
                         continue;
                     }
