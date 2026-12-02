@@ -834,7 +834,9 @@ impl UndoLog {
             let key = format!("{UNDONE_KEY}{}", version.hash);
             let _ = doc.put(automerge::ROOT, key, ScalarValue::Boolean(true));
         }
-        let by = entry.author.clone().or_else(|| author.cloned());
+        // The move is the act of whoever asked for it (the person, where the step was an agent's
+        // for them), so their redo finds it and the history names them.
+        let by = author.cloned().or_else(|| entry.author.clone());
         self.commit_move(
             doc,
             HistoryOp::Undo,
@@ -937,7 +939,9 @@ impl UndoLog {
         let undo = self.next_redo_undo(doc, author, instance)?;
         let entry = self.redo_entry(doc, &undo);
         super::write_revert_patches(doc, &entry.after, &entry.before);
-        let by = entry.author.clone().or_else(|| author.cloned());
+        // The move is the act of whoever asked for it (the person, where the step was an agent's
+        // for them), so their redo finds it and the history names them.
+        let by = author.cloned().or_else(|| entry.author.clone());
         self.commit_move(
             doc,
             HistoryOp::Redo,

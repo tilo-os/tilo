@@ -250,3 +250,39 @@ fn a_step_from_another_device_after_the_history_began_is_theirs() {
     let next = history.next_undo_as(&doc, Some(&ada)).unwrap();
     assert_eq!(next.after, here, "then her step here");
 }
+
+/// Who made a change of `doc`, as its stamp names them.
+fn stamped_by(doc: &AutoCommit, hash: automerge::ChangeHash) -> Option<tilo_actions::Acting> {
+    use automerge::ReadDoc as _;
+    let change = doc.get_change_by_hash(&hash)?;
+    tilo_actions::ActionContext::from_change_message(change.message()?)?
+        .invoker
+        .map(|invoker| invoker.acting)
+}
+
+/// A step an agent took for Ada is hers to take back, and taking it back is her act: the undo
+/// names her, so she can bring the step back again.
+#[test]
+fn the_person_brings_back_the_agents_step_they_took_back() {
+    let ada = MemberId::person("ada");
+    let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(vec![7_u8; 16]));
+    doc.put(ROOT, "agent's", true).unwrap();
+    commit_as(
+        &mut doc,
+        &tilo_actions::Acting::agent("scout", "ada")
+            .acting_for(tilo_actions::Acting::person("ada")),
+    );
+    let mut history = UndoLog::new(&mut doc);
+    history.undo_as(&mut doc, Some(&ada), None, None).unwrap();
+    assert!(!holds(&doc, "agent's"));
+    let undo = doc.get_heads();
+    assert_eq!(
+        stamped_by(&doc, undo[0]).and_then(|acting| acting.member_id().cloned()),
+        Some(ada.clone()),
+        "the undo is hers"
+    );
+    history
+        .redo_as(&mut doc, Some(&ada), None, None)
+        .expect("what she took back she brings back");
+    assert!(holds(&doc, "agent's"));
+}
