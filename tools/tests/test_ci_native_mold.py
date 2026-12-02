@@ -58,7 +58,7 @@ class NativeMoldLinkerTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(
                 result.stdout.splitlines(),
-                arguments + ["-fuse-ld=mold", "-Wl,--threads=2"],
+                arguments + ["-fuse-ld=mold", "-Wl,--threads=2", "-Wl,--no-fork"],
             )
         with self.subTest(phase='preserves x86 shadow stack flag'):
             self.doCleanups()
