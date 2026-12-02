@@ -129,13 +129,18 @@ pub(crate) fn pack_with_source(
             "no maintained assembler for this image component".into(),
         ));
     }
-    let metadata = Command::new(&cargo)
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .output()
+    let target = std::env::var("CARGO_TARGET_DIR")
         .ok()
-        .and_then(|o| serde_json::from_slice(&o.stdout).ok())
-        .unwrap_or(serde_json::Value::Null);
-    let target = build::target_dir(&metadata);
+        .filter(|dir| !dir.trim().is_empty())
+        .unwrap_or_else(|| {
+            let metadata = Command::new(&cargo)
+                .args(["metadata", "--no-deps", "--format-version", "1"])
+                .output()
+                .ok()
+                .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+                .unwrap_or(serde_json::Value::Null);
+            build::target_dir(&metadata)
+        });
     for native in build::native_builds(&component, &target) {
         run_to_stderr(Command::new(&native.program).args(&native.args))?;
     }

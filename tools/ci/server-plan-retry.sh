@@ -144,17 +144,15 @@ if [[ $mode == layers ]]; then
          + ($sel | map(.bins[]) | unique | map("--bin", .)))[]
     ' <<<"$manifest_json")
     note "unified release build for ${#batch_components[@]} components: ${batch_components[*]}"
-    (cd "$repo" && cargo build --locked --profile release \
-      --config 'profile.release.lto="off"' \
-      --config 'profile.release.codegen-units=16' \
-      --config 'profile.release.debug=0' \
-      "${batch_args[@]}")
+    (cd "$repo" && CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}" \
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}" \
+      CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-0}" \
+      cargo build --locked --profile release "${batch_args[@]}")
     if printf '%s\n' "${batch_args[@]}" | grep -qx 'pam-tilo'; then
-      (cd "$repo" && cargo build --locked --profile release \
-        --config 'profile.release.lto="off"' \
-        --config 'profile.release.codegen-units=16' \
-        --config 'profile.release.debug=0' \
-        -p pam-tilo --lib)
+      (cd "$repo" && CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}" \
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}" \
+        CARGO_PROFILE_RELEASE_DEBUG="${CARGO_PROFILE_RELEASE_DEBUG:-0}" \
+        cargo build --locked --profile release -p pam-tilo --lib)
     fi
     # Pack all pre-built release layers in parallel; each writes its own `<component>.{tar,json}`.
     pack_pids=()
