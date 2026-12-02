@@ -679,7 +679,7 @@ impl NeighbourMsg {
     ///
     /// The message carries more than a frame holds.
     pub fn encode(&self) -> Result<Vec<u8>, postcard::Error> {
-        postcard::to_stdvec(self)
+        postcard::to_allocvec(self)
     }
 
     /// The frame of a message this build made itself ([`Self::encode`]): postcard writes every
