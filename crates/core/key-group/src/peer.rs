@@ -45,8 +45,13 @@
 //!   no state for a workspace waits and asks; one that sees no genesis
 //!   ([`GroupPeer::found`]) creates the group, and one that has seen a
 //!   genesis never creates another. Two geneses made at once compete like
-//!   two commits: every device keeps the lower digest, and a member of the
-//!   other group starts over and joins the winner.
+//!   two commits, but the workspace's named founder decides first: every
+//!   device keeps the genesis the workspace carrying the group names as its
+//!   founder signed ([`GroupPeer::name_founder`]), and of two that neither or
+//!   both are, the lower digest. A member of the other group starts over and
+//!   joins the winner. The founder never changes, so a device decides the
+//!   same before and after a restart, and a device handed the workspace that
+//!   founded a group before it heard the founder's always joins the founder's.
 //! - **No branch takes content with it.** A device that leaves a group state
 //!   behind (a genesis or a commit that lost, or a state it can no longer
 //!   follow) keeps that state's content keys, and once it is in the group
@@ -254,6 +259,9 @@ pub struct GroupPeer {
     /// [`Self::stage_reconcile`]); kept in memory only, and dropped by anything that moves the
     /// group before the signature arrives.
     unsigned: Option<Unsigned>,
+    /// The device the workspace carrying this group names as its founder, as the directory last
+    /// read it; kept in memory only ([`Self::name_founder`]).
+    founder: Option<Ed25519PublicKey>,
 }
 
 /// A frame staged for this device's signer: the group's genesis, or the commit that moves it to
@@ -444,6 +452,7 @@ impl GroupPeer {
             states,
             issued: 0,
             unsigned: None,
+            founder: None,
         };
         peer.save(vault)?;
         Ok(peer)
@@ -668,6 +677,7 @@ impl GroupPeer {
             states: None,
             issued: file.issued,
             unsigned: None,
+            founder: None,
         })
     }
 
@@ -752,6 +762,33 @@ impl GroupPeer {
     /// Whether `frame` is a genesis other than the one known here: a group
     /// competing with this device's, which only a device that can name the
     /// workspace's readers can judge ([`Self::receive`]).
+    /// Name the device the workspace carrying this group names as its founder: of two geneses,
+    /// the one it signed is kept by every device, whatever their digests, and of two neither or
+    /// both of which it signed, the lower digest. A device handed the workspace that founded the
+    /// group before it heard the founder's genesis so always joins the founder's.
+    pub fn name_founder(&mut self, founder: Option<Ed25519PublicKey>) {
+        self.founder = founder;
+    }
+
+    /// Of the genesis this device follows, `known`, and `incoming`, whether the known one stays.
+    fn keeps_genesis(
+        &self,
+        known: [u8; 32],
+        incoming: &MlsGovernanceFrame,
+        digest: [u8; 32],
+    ) -> bool {
+        let founded = |signer: &Ed25519PublicKey| self.founder.as_ref() == Some(signer);
+        let known_founded = self
+            .genesis_frame
+            .as_ref()
+            .is_some_and(|frame| founded(&frame.signed_by));
+        match (known_founded, founded(&incoming.signed_by)) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => known < digest,
+        }
+    }
+
     pub fn competes(&self, frame: &MlsGovernanceFrame) -> bool {
         matches!(frame.action, MlsGovernanceAction::Genesis)
             && self
@@ -1516,7 +1553,7 @@ impl GroupPeer {
                 }
                 Ok(PeerEvent::Duplicate)
             }
-            Some(known) if known < incoming => {
+            Some(known) if self.keeps_genesis(known, frame, incoming) => {
                 if let Some(winner) = &self.genesis_frame
                     && !self.outbox.contains(winner)
                 {

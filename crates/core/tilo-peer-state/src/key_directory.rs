@@ -124,6 +124,14 @@ impl<S: KeyStates> KeyDirectory for StateDirectory<S> {
         self.states.founds(workspace)
     }
 
+    /// The founder the workspace's governance names, which never changes.
+    fn founder(&self, workspace: WorkspaceId) -> Option<Ed25519PublicKey> {
+        self.states
+            .with_key_state(workspace, |peer, _, _| peer.governance().founder())
+            .flatten()
+            .map(Ed25519PublicKey::from_bytes)
+    }
+
     fn own_group(&self, workspace: WorkspaceId, person: &[u8; 32]) -> OwnGroupRule {
         self.states.own_group(workspace, *person)
     }

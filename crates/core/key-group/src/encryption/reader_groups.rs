@@ -297,6 +297,12 @@ impl KeyDirectory for Directory {
     /// digest, as any group's do. Left to the workspace's founder, a document whose roles that
     /// founder does not read (a workspace a server made, where only members read the document)
     /// had no device that would found its group, and no member ever held its keys.
+    /// A reader set's or a document's group is carried in its workspace, which names the
+    /// founder of every group of it.
+    fn founder(&self, workspace: WorkspaceId) -> Option<Ed25519PublicKey> {
+        self.workspaces.founder(self.carrier(workspace))
+    }
+
     fn founds(&self, workspace: WorkspaceId) -> bool {
         self.groups.contains_key(&workspace)
             || matches!(

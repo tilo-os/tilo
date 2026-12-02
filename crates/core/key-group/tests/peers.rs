@@ -1166,3 +1166,108 @@ fn a_device_that_went_on_two_commits_from_a_lost_commit_starts_over() {
 fn a_device_that_went_on_three_commits_from_a_lost_commit_starts_over() {
     a_device_that_went_on_from_a_lost_commit_by(3);
 }
+
+/// Of two geneses, the one the workspace's named founder signed is the group every device keeps,
+/// whatever the two digests: a device handed the workspace that founded the group before it heard
+/// the founder's always joins the founder's, and what it sealed meanwhile opens for every member.
+#[test]
+fn the_named_founders_genesis_wins_whatever_its_digest() {
+    let mut founder_lost_by_digest = false;
+    for round in 0..16u8 {
+        let workspace = WorkspaceId::new();
+        let mut founder = Device::waiting(1, workspace);
+        let mut handed = Device::waiting(2, workspace);
+        let named = Some(founder.public());
+        founder.peer.name_founder(named);
+        handed.peer.name_founder(named);
+        assert!(founder.peer.found_now(&vault()).unwrap());
+        assert!(handed.peer.found_now(&vault()).unwrap());
+        let from_founder = founder.take();
+        let from_handed = handed.take();
+        founder_lost_by_digest |=
+            from_handed[0].digest().unwrap() < from_founder[0].digest().unwrap();
+        let sealed = handed.seal("sealed before the founder's genesis came");
+        let both = allowed(&[&founder, &handed]);
+        assert_eq!(
+            founder.receive(&from_handed[0], &both).unwrap(),
+            PeerEvent::Ignored,
+            "round {round}: the founder keeps its own genesis"
+        );
+        assert_eq!(
+            handed.receive(&from_founder[0], &both).unwrap(),
+            PeerEvent::Desynchronised,
+            "round {round}: the handed device leaves its genesis for the founder's"
+        );
+        settle(&mut [&mut founder, &mut handed], &both);
+        assert_eq!(founder.peer.members(), handed.peer.members());
+        assert_eq!(
+            founder.opens(&sealed).as_deref(),
+            Some("sealed before the founder's genesis came"),
+            "round {round}: what the handed device sealed under its genesis opens for the founder"
+        );
+    }
+    assert!(
+        founder_lost_by_digest,
+        "some round's founder genesis had the higher digest, which the founder rule overrides"
+    );
+}
+
+/// Two devices neither of which the workspace names as its founder found the same group: every
+/// device keeps the lower digest, a device that restarted included, and what either sealed opens
+/// for both.
+#[test]
+fn two_geneses_neither_founded_settle_on_the_lower_digest_across_a_restart() {
+    for _ in 0..8 {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = WorkspaceId::new();
+        let founder = Some(Device::waiting(9, workspace).public());
+        let key = SigningKey::from_bytes(&[1; 32]);
+        let mut alice = Device {
+            key: key.clone(),
+            peer: GroupPeer::waiting(
+                Some(states(dir.path())),
+                workspace,
+                Box::new(key.clone()),
+                &vault(),
+            )
+            .unwrap(),
+        };
+        let mut bob = Device::waiting(2, workspace);
+        alice.peer.name_founder(founder);
+        bob.peer.name_founder(founder);
+        assert!(alice.peer.found_now(&vault()).unwrap());
+        assert!(bob.peer.found_now(&vault()).unwrap());
+        let from_alice = alice.take();
+        let from_bob = bob.take();
+        let alice_wins = from_alice[0].digest().unwrap() < from_bob[0].digest().unwrap();
+        let sealed_by_alice = alice.seal("alice's");
+        let sealed_by_bob = bob.seal("bob's");
+        // Alice restarts before she hears of Bob's genesis: what she judges it by is read again.
+        drop(alice);
+        let mut alice = Device {
+            key: key.clone(),
+            peer: reopen(dir.path(), workspace, &key)
+                .unwrap()
+                .expect("alice's group is kept"),
+        };
+        alice.peer.name_founder(founder);
+        let both = allowed(&[&alice, &bob]);
+        let heard = alice.receive(&from_bob[0], &both).unwrap();
+        assert_eq!(
+            heard,
+            if alice_wins {
+                PeerEvent::Ignored
+            } else {
+                PeerEvent::Desynchronised
+            }
+        );
+        bob.receive(&from_alice[0], &both).unwrap();
+        settle(&mut [&mut alice, &mut bob], &both);
+        assert_eq!(alice.peer.members(), bob.peer.members());
+        assert_eq!(alice.peer.members().len(), 2);
+        for reader in [&alice, &bob] {
+            assert_eq!(reader.opens(&sealed_by_alice).as_deref(), Some("alice's"));
+            assert_eq!(reader.opens(&sealed_by_bob).as_deref(), Some("bob's"));
+        }
+    }
+}

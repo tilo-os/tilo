@@ -320,6 +320,13 @@ pub trait KeyDirectory: collab_types::signer::MaybeSendSync {
     /// Whether this device created `workspace` and so founds its group. Every
     /// other device waits for the genesis and joins by Welcome.
     fn founds(&self, workspace: WorkspaceId) -> bool;
+    /// The device the workspace carrying `workspace`'s group names as its founder: of two
+    /// geneses of the group, the one it signed is the group every device keeps
+    /// ([`GroupPeer::name_founder`]). `None` where no workspace names one.
+    fn founder(&self, workspace: WorkspaceId) -> Option<Ed25519PublicKey> {
+        let _ = workspace;
+        None
+    }
     /// What the workspace's own rule says of this device and the group of `person`'s own reader
     /// set in `workspace` (the set naming them alone), when it needs the group's keys and no
     /// genesis reached it ([`OwnGroupRule`]). Every path that would found the group asks this,
@@ -1907,6 +1914,7 @@ impl WorkspaceKeys {
         // A waiting device keeps the frame in case it carries a Welcome its
         // view of the membership does not back yet.
         let kept = (entry.peer.access() == Access::Waiting).then(|| frame.clone());
+        entry.peer.name_founder(self.directory.founder(workspace));
         let received = match &allowed {
             Some(allowed) => entry.peer.receive(frame, allowed, &store.vault),
             None => entry.peer.follow(frame, &store.vault),
