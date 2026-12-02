@@ -238,7 +238,13 @@ impl EmbeddedApp {
         if self.deadline_known.get() {
             return self.deadline.get();
         }
-        let deadline = self.app.root_widget.next_wake_deadline();
+        let deadline = self
+            .app
+            .root_widget
+            .next_wake_deadline()
+            .into_iter()
+            .chain(self.app.held_input_deadline())
+            .min();
         self.deadline.set(deadline);
         self.deadline_known.set(true);
         deadline

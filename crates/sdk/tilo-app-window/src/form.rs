@@ -207,6 +207,13 @@ impl Shown {
             .map(|(_, text)| text.clone())
     }
 
+    /// The text the field `key` shows: what the window sent for it since the app last read it, or
+    /// what the app last said it holds.
+    #[must_use]
+    pub fn shown_text(&self, key: &str) -> Option<String> {
+        self.sent.get(key).cloned().or_else(|| self.field_text(key))
+    }
+
     /// Whether the form draws the field `key`.
     #[must_use]
     pub fn has_field(&self, key: &str) -> bool {

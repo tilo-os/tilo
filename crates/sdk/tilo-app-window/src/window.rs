@@ -230,6 +230,10 @@ fn splice_text(text: &str, (at, end): (usize, usize), insert: &str) -> String {
     out
 }
 
+/// What the person typed into a window's fields that it had not sent its app when its instance
+/// moved to another process ([`AppWindow::hand_on_typing`]).
+pub struct UnsentTyping(std::collections::VecDeque<Typed>);
+
 /// What the person typed after a press the app has not run yet: held, not sent, until it did. It
 /// goes where the keyboard would have been had the press run at once: typed where the keyboard was
 /// when they pressed, or with no field focused, it follows the press into the field of what it
@@ -482,7 +486,18 @@ pub struct AppWindow {
     /// them the app said it ran (`ToUi::Took`).
     fired: u64,
     took: u64,
+    /// When the app last answered every press the window sent: letters the person typed for what
+    /// those presses opened, which no field took, go to the field the keyboard reaches next, for no
+    /// longer than an app may leave a press unanswered.
+    answered_at: Option<tilo_process_services::time::Instant>,
+    /// When the window sent the press it waits for the app to answer: an app that leaves it
+    /// unanswered past [`tilo_ui_base::interaction::APP_UNANSWERED`] is not answering, and what
+    /// the person typed meanwhile goes on as if it had.
+    asked_at: Option<tilo_process_services::time::Instant>,
     typed: std::collections::VecDeque<Typed>,
+    /// The field the window asked the keyboard into and when: what waits for the window's answer
+    /// waits until the keyboard stands there, and no longer than an app may take to draw it.
+    focus_asked: Option<(String, tilo_process_services::time::Instant)>,
     /// How many presses the window had sent when the person last pointed (a click, a touch): what
     /// they type after a press they pointed after goes where they put the keyboard, not where it
     /// was at the press.
@@ -862,7 +877,10 @@ impl AppWindow {
             desktop: ShownDesktop::default(),
             fired: 0,
             took: 0,
+            answered_at: None,
+            asked_at: None,
             typed: std::collections::VecDeque::new(),
+            focus_asked: None,
             pointed_after: None,
             focus_request: None,
             landing: None,
@@ -1150,7 +1168,7 @@ impl AppWindow {
         self.take_events();
         // A press like any other: what the person types while the app runs it goes where it leaves
         // the keyboard, and what it makes opens as their input.
-        self.fired = self.fired.saturating_add(1);
+        self.count_press();
         self.tell_press(press);
         self.tell(ToApp::Invoke {
             address,
@@ -1190,7 +1208,7 @@ impl AppWindow {
             return;
         }
         self.desktop.handed = Some(layout.clone());
-        self.fired = self.fired.saturating_add(1);
+        self.count_press();
         self.tell(ToApp::Desktop { layout });
     }
 
@@ -1513,6 +1531,13 @@ impl AppWindow {
                 ToUi::Outputs(outputs) => self.outputs = Some(outputs),
                 ToUi::Took { fired } => {
                     self.took = self.took.max(fired);
+                    if !self.presses_unanswered() {
+                        self.answered_at = Some(tilo_process_services::time::now());
+                    }
+                    // A press still out after this one is waited for from now.
+                    self.asked_at = self
+                        .presses_unanswered()
+                        .then(tilo_process_services::time::now);
                     // What was typed after the presses it ran goes to what they opened, before what
                     // a later press opened (further on in this batch) takes its place.
                     opened_for_input = false;
@@ -2752,6 +2777,165 @@ impl AppWindow {
         self.fired > self.took
     }
 
+    /// What the person typed into the window's fields that it has not sent its app yet: its
+    /// instance moved to another process, and the window that shows it from there sends it
+    /// ([`Self::take_over_typing`]).
+    pub fn hand_on_typing(&mut self) -> UnsentTyping {
+        UnsentTyping(
+            std::mem::take(&mut self.typed)
+                .into_iter()
+                .filter(|typed| typed.sent.is_none())
+                .collect(),
+        )
+    }
+
+    /// Send what the person typed into the fields of the window that showed this instance before
+    /// it moved, which it never sent: the press it waited on went with the old process, and the
+    /// fields are this window's now.
+    pub fn take_over_typing(&mut self, typing: UnsentTyping) {
+        for mut typed in typing.0 {
+            typed.after = 0;
+            typed.waits_focus = false;
+            self.typed.push_back(typed);
+        }
+        self.send_typed();
+    }
+
+    /// The window sends its app a press: the app answers it ([`ToUi::Took`]), and until it does,
+    /// what the person types meanwhile waits for what the press opens.
+    fn count_press(&mut self) {
+        if !self.presses_unanswered() {
+            self.asked_at = Some(tilo_process_services::time::now());
+        }
+        self.fired = self.fired.saturating_add(1);
+    }
+
+    /// When an app that does not answer the press the window waits on stops being waited for.
+    fn answer_due(&self) -> Option<tilo_process_services::time::Instant> {
+        let asked = self.asked_at.filter(|_| self.presses_unanswered())?;
+        Some(
+            asked
+                .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
+                .unwrap_or(asked),
+        )
+    }
+
+    /// Whether the window waits for its app's answer to a press: no longer than an app may leave
+    /// one unanswered before it counts as not responding.
+    fn answer_awaited(&self) -> bool {
+        self.answer_due()
+            .is_some_and(|due| tilo_process_services::time::now() < due)
+    }
+
+    /// When the window stops waiting for the keyboard to reach the field it asked it into: an app
+    /// gets as long to draw the field as to answer a press.
+    fn focus_due(&self) -> Option<tilo_process_services::time::Instant> {
+        let (_, asked) = self.focus_asked.as_ref()?;
+        Some(
+            asked
+                .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
+                .unwrap_or(*asked),
+        )
+    }
+
+    /// Whether the keyboard is still on its way to the field the window asked it into: the frame
+    /// that lays the field out puts it there, unless the field never comes.
+    fn focus_awaited(&self) -> bool {
+        self.focus_asked
+            .as_ref()
+            .is_some_and(|(field, _)| self.focused_control().as_deref() != Some(field.as_str()))
+            && self
+                .focus_due()
+                .is_some_and(|due| tilo_process_services::time::now() < due)
+    }
+
+    /// Whether letters typed for what the app's last answer opened, which no field took, are still
+    /// kept for the field the keyboard reaches next: the app answered every press, a moment ago.
+    fn unplaced_typing_kept(&self) -> bool {
+        self.fired > 0
+            && !self.presses_unanswered()
+            && self.answered_at.is_some_and(|answered| {
+                tilo_process_services::time::now()
+                    < answered
+                        .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
+                        .unwrap_or(answered)
+            })
+    }
+
+    /// The keyboard stands in the field the window asked it into: nothing waits for it any more,
+    /// wherever the person moves it next.
+    fn note_focus_landed(&mut self) {
+        if self
+            .focus_asked
+            .as_ref()
+            .is_some_and(|(field, _)| self.focused_control().as_deref() == Some(field.as_str()))
+        {
+            self.focus_asked = None;
+        }
+    }
+
+    /// The app left the press the window waits on unanswered for as long as an app may before it
+    /// counts as not responding: the window goes on as if it had answered, and what the person
+    /// typed for what the press opens goes to wherever the keyboard is, rather than waiting on an
+    /// answer that may never come. Whether it gave up waiting.
+    fn stop_waiting_for_silence(&mut self, now: tilo_process_services::time::Instant) -> bool {
+        if self.answer_due().is_none_or(|due| now < due) {
+            return false;
+        }
+        self.took = self.fired;
+        self.answered_at = Some(now);
+        self.asked_at = None;
+        let opened = self.opened.take().is_some();
+        self.send_typed_into(opened);
+        true
+    }
+
+    /// Whether `event`, a key or what an input method gives, waits for the answer the window
+    /// awaits before anything in the window takes it ([`Widget::keeps_input`]): a key that types
+    /// no letter (Enter, Tab, a chord), while the app has not answered a press or the keyboard is
+    /// on its way to a field; a letter, or composed text, while the app has not answered and no
+    /// field takes it, for the field the answer opens. A letter the window can place (in the field
+    /// the keyboard is on its way to, or the one it is in) does not wait, and nothing does in a
+    /// field the person put the keyboard in themselves since the press.
+    fn keeps_for_answer(
+        &mut self,
+        event: &ui::winit::event::WindowEvent,
+        modifiers: ui::winit::event::Modifiers,
+    ) -> bool {
+        use ui::winit::event::{ElementState, Ime, WindowEvent};
+        if self.shape != Shape::Window || self.failed.is_some() {
+            return false;
+        }
+        if self
+            .focused_field()
+            .is_some_and(|field| self.pointed_into(&field))
+        {
+            return false;
+        }
+        let awaited = self.answer_awaited();
+        let key = match event {
+            WindowEvent::KeyboardInput { event: key, .. } => key,
+            WindowEvent::Ime(Ime::Commit(_) | Ime::Preedit(..)) => {
+                return awaited && !takes_typing(self.body.as_ref());
+            }
+            _ => return false,
+        };
+        if key.state != ElementState::Pressed {
+            return false;
+        }
+        // A letter held with Control, Alt or the logo key is a chord, not a letter.
+        let held = modifiers.state();
+        let letters = !(held.control_key() || held.alt_key() || held.super_key())
+            && key
+                .text
+                .as_deref()
+                .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control));
+        if letters {
+            return awaited && self.landing.is_none() && !takes_typing(self.body.as_ref());
+        }
+        awaited || self.landing.is_some() || self.focus_awaited()
+    }
+
     /// A control the window drew again since the pointer's last move has not seen the pointer
     /// stand over it: it learns where the pointer is before the press or release that follows, as
     /// the window a shell draws does, so the person's click is not lost to the rebuild.
@@ -3177,7 +3361,7 @@ impl AppWindow {
             // the same splice the app acks: the action the press runs reads the field as they left
             // it, even while the app has not run an earlier press the typing was held for.
             self.send_typed_before_press();
-            self.fired = self.fired.saturating_add(1);
+            self.count_press();
             // What the person held with the press goes before it, when it changed: the app reads
             // it as the press's `host.Press`.
             if self.held != self.held_sent {
@@ -3659,7 +3843,7 @@ impl AppWindow {
             let before = self
                 .form
                 .as_ref()
-                .and_then(|form| form.field_text(field))
+                .and_then(|form| form.shown_text(field))
                 .unwrap_or_default();
             self.typed.push_back(Typed {
                 after,
@@ -3696,10 +3880,14 @@ impl AppWindow {
         self.pointed_after == Some(self.fired) && self.focused_field().as_deref() == Some(field)
     }
 
-    /// Hold `event` when it types text the window cannot place yet: while the keyboard is on its
-    /// way to the field a press opened, into that field; while a press runs and no field has the
-    /// keyboard (the press took it), into the field it leaves the keyboard in. Whether it was held.
-    fn hold_typing(&mut self, event: &ui::winit::event::WindowEvent) -> bool {
+    /// Hold `event` when it types text for the field the keyboard is on its way to, which a press
+    /// opened: the field shows it at once, and it goes to the app once the keyboard lands. Whether
+    /// it was held.
+    fn hold_typing(
+        &mut self,
+        event: &ui::winit::event::WindowEvent,
+        modifiers: ui::winit::keyboard::ModifiersState,
+    ) -> bool {
         let ui::winit::event::WindowEvent::KeyboardInput { event: key, .. } = event else {
             return false;
         };
@@ -3718,57 +3906,56 @@ impl AppWindow {
         }
         // The keyboard is on its way to the field a press opened: what the person types meanwhile
         // is that field's, never the one the keyboard is leaving.
-        if let Some(field) = self.landing.clone()
+        if let Some(field) = self
+            .landing
+            .clone()
+            .or_else(|| self.focus_asked.as_ref().map(|(field, _)| field.clone()))
             && self.focused_control().as_deref() != Some(field.as_str())
         {
             self.hold_for_landing(&field, text);
             return true;
         }
-        // A field the person put the keyboard in since the press is theirs: what they type is in
-        // front of them, never held for what the unanswered press opens.
-        let pointed = self
-            .focused_field()
-            .is_some_and(|field| self.pointed_into(&field));
-        if self.fired <= self.took || pointed || takes_typing(self.body.as_ref()) {
-            return false;
-        }
-        let fired = self.fired;
-        match self
-            .typed
-            .back_mut()
-            .filter(|typed| typed.after == fired && typed.key.is_none())
+        // Letters typed for the field a press the app has not answered opens wait in the
+        // window's queue for it ([`Self::keeps_for_answer`]). Its answer put the keyboard nowhere
+        // (nothing has it, the person did not point since): what they typed for it goes to the
+        // field the keyboard reaches next, in the order they typed it, unless they point first or
+        // it waits longer than an app may leave a press unanswered. A key the view declares is
+        // its own press.
+        if self.unplaced_typing_kept()
+            && self.pointed_after != Some(self.fired)
+            && self.focused_control().is_none()
+            && !takes_typing(self.body.as_ref())
+            && self.declared_shortcut(event, modifiers).is_none()
         {
-            Some(typed) => match &mut typed.held {
-                Held::Text { now, .. } => now.push_str(text),
-                Held::Rich { now, .. } => {
-                    *now = rich_spliced_at(now, rich_text_of(now).len(), 0, text);
-                }
-            },
-            None => self.typed.push_back(Typed {
-                after: fired,
-                key: None,
-                target: None,
-                follows: true,
-                moved: false,
-                waits_focus: false,
-                held: Held::Text {
-                    base: String::new(),
-                    now: text.to_owned(),
+            let fired = self.fired;
+            match self
+                .typed
+                .back_mut()
+                .filter(|typed| typed.after == fired && typed.key.is_none())
+            {
+                Some(typed) => match &mut typed.held {
+                    Held::Text { now, .. } => now.push_str(text),
+                    Held::Rich { now, .. } => {
+                        *now = rich_spliced_at(now, rich_text_of(now).len(), 0, text);
+                    }
                 },
-                sent: None,
-            }),
+                None => self.typed.push_back(Typed {
+                    after: fired,
+                    key: None,
+                    target: None,
+                    follows: true,
+                    moved: false,
+                    waits_focus: false,
+                    held: Held::Text {
+                        base: String::new(),
+                        now: text.to_owned(),
+                    },
+                    sent: None,
+                }),
+            }
+            return true;
         }
-        true
-    }
-
-    /// Past the text that follows a press the app has not answered, a key (Enter, a correction)
-    /// is for what the press opens, not the field the keyboard is leaving: it waits untaken.
-    fn waits_for_press(&self, event: &ui::winit::event::WindowEvent) -> bool {
-        self.fired > self.took
-            && matches!(event, ui::winit::event::WindowEvent::KeyboardInput { event: key, .. }
-                if key.text.as_deref().is_none_or(|text| text.chars().any(char::is_control)))
-            && (self.typed.back())
-                .is_some_and(|typed| typed.after == self.fired && typed.follows && !typed.moved)
+        false
     }
 
     /// Enter in a field of one line that submits nothing moves the keyboard on to the next field of
@@ -5194,10 +5381,15 @@ impl ui::widget::AwaitsContent for AppWindow {
         self.shape == Shape::Window && self.root.is_none() && self.failed.is_none()
     }
 
+    /// The app has not answered a press (for no longer than an app may leave one unanswered), or
+    /// the keyboard is on its way to the field the window asked it into.
     fn awaits_answer(&self) -> bool {
         self.shape == Shape::Window
             && self.failed.is_none()
-            && (self.presses_unanswered() || self.landing.is_some())
+            && (self.answer_awaited()
+                || self.landing.is_some()
+                || self.focus_request.is_some()
+                || self.focus_awaited())
     }
 }
 
@@ -5630,6 +5822,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         reason = "a decorator is the widget it wraps: that widget draws under the decorator's key"
     )]
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        self.note_focus_landed();
         self.inner_mut().draw(ctx);
         self.save.seen();
         // The page it opened has been drawn: from here its banners come and go as changes do.
@@ -5641,7 +5834,14 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
     /// surface's next stage, as it does at any widget's deadline, and no input is needed for the
     /// bar to say it.
     fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
-        match (
+        // A press is waited on for no longer than an app may leave one unanswered, and the field
+        // the window asked the keyboard into for no longer than an app may take to draw it: then
+        // what waited for either goes on ([`Self::serve_deadline`]).
+        let typing = match (self.answer_due(), self.focus_due()) {
+            (Some(answer), Some(focus)) => Some(answer.min(focus)),
+            (answer, focus) => answer.or(focus),
+        };
+        let due = match (
             self.save_report
                 .is_none()
                 .then(|| self.save.next_wake_deadline())
@@ -5650,6 +5850,10 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         ) {
             (Some(save), Some(inner)) => Some(save.min(inner)),
             (save, inner) => save.or(inner),
+        };
+        match (due, typing) {
+            (Some(due), Some(typing)) => Some(due.min(typing)),
+            (due, typing) => due.or(typing),
         }
     }
 
@@ -5842,6 +6046,29 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // field before this event is judged with that field still holding the keyboard, not with
         // the one this event moves it to.
         self.take_events();
+        self.note_focus_landed();
+        // What the person typed after a press before any field held the keyboard is typed into
+        // the one that holds it now, as they typed it, before what this input types there.
+        let keep = self.unplaced_typing_kept();
+        if !keep || self.focused_field().is_some() {
+            let took = self.took;
+            let (unplaced, kept) = std::mem::take(&mut self.typed)
+                .into_iter()
+                .partition::<std::collections::VecDeque<_>, _>(|typed| {
+                typed.key.is_none() && typed.after <= took
+            });
+            self.typed = kept;
+            // What this input does is judged on its own: the letters typed into the field before
+            // it say nothing of whether the field takes it.
+            let handled = *ctx.handled;
+            for typed in unplaced.into_iter().filter(|_| keep) {
+                for letter in typed.held.texts().1.chars() {
+                    let key = ui::synthetic_input::char_key(&letter.to_string());
+                    self.body.handle_event(&key, ctx);
+                }
+            }
+            *ctx.handled = handled;
+        }
         // What the controls report from here until the flush this turn ends with is this input's:
         // a call it makes names the press the window is handling.
         self.events.handling_input(true);
@@ -5850,6 +6077,10 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         if pointed_press {
             self.landing = None;
             self.focus_request = None;
+            self.focus_asked = None;
+            // Letters kept for the field the keyboard reached next are not the field's the person
+            // points to.
+            self.typed.retain(|typed| typed.key.is_some());
             // A drag this window gave the desktop ended somewhere else: what is dropped here
             // later comes from another app, even the same files.
             ui::widget::drag_bus::forget_offer();
@@ -5890,10 +6121,9 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         if is_key_press(event) {
             self.note_key_control(self.focused_control().as_deref());
         }
-        if self.waits_for_press(event) {
-            return;
-        }
-        if self.hold_typing(event) || self.enter_moves_on(event, ctx.modifiers.state()) {
+        if self.hold_typing(event, ctx.modifiers.state())
+            || self.enter_moves_on(event, ctx.modifiers.state())
+        {
             *ctx.handled = true;
             return;
         }
@@ -5958,6 +6188,30 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         *ctx.handled = true;
     }
 
+    fn keeps_input(
+        &mut self,
+        event: &ui::winit::event::WindowEvent,
+        modifiers: ui::winit::event::Modifiers,
+    ) -> bool {
+        // A press the window's controls reported since the last event counts: the key may follow
+        // it in the same frame.
+        self.take_events();
+        self.note_focus_landed();
+        self.keeps_for_answer(event, modifiers) || self.body.keeps_input(event, modifiers)
+    }
+
+    /// The app left a press unanswered, or the keyboard did not reach the field the window asked
+    /// it into, for as long as either may take: the window stops waiting, and its frame hands on
+    /// what waited for it.
+    fn serve_deadline(&mut self, now: tilo_process_services::time::Instant) -> bool {
+        let silent = self.stop_waiting_for_silence(now);
+        let unfocused = self.focus_due().is_some_and(|due| now >= due);
+        if unfocused {
+            self.focus_asked = None;
+        }
+        self.inner_mut().serve_deadline(now) || silent || unfocused
+    }
+
     fn take_focus_request(&mut self) -> Option<String> {
         // No field: the view ended the keyboard's place in an editor (`blur()`), or the editor
         // now edits another record.
@@ -5971,8 +6225,10 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // The app places the keyboard now: what the person typed while it was on its way is the
         // field's it is arriving in, and goes at once rather than waiting on a frame that no
         // longer owes anything for it.
-        if request.is_some() {
+        if let Some(field) = &request {
             self.landing = None;
+            self.focus_asked =
+                (!field.is_empty()).then(|| (field.clone(), tilo_process_services::time::now()));
             self.send_typed();
         }
         request

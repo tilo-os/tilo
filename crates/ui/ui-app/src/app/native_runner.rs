@@ -838,10 +838,9 @@ thread_local! {
     /// takes them, so the app drawn in its place starts without making them again.
     static HANDED_RENDERER: std::cell::RefCell<Option<PreparedRenderer>> =
         const { std::cell::RefCell::new(None) };
-    /// What was typed in a window that gave its place, until the app drawn in its place takes it.
-    static HANDED_INPUT: std::cell::RefCell<
-        std::collections::VecDeque<(WindowEvent, winit::event::Modifiers)>,
-    > = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    /// What was done in a window that gave its place, until the app drawn in its place takes it.
+    static HANDED_INPUT: std::cell::RefCell<std::collections::VecDeque<super::held_input::Held>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
 }
 
 fn take_early_event_loop() -> Option<EventLoop<UserEvent>> {
@@ -4489,46 +4488,12 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             // spellcheck), not "commit a buffer". Files' 750ms metadata
             // poll found nothing and still presented at ~2 Hz because
             // `needs_sync` forced a full redraw.
-            let updated = app.update_native_model();
-            // A deadline of the host's own (a long press, an input capture,
-            // presence) syncs; one the widgets asked for syncs only when
-            // serving it changed something ([`Widget::serve_deadline`]): a
-            // directory poll that found nothing reads nothing again and
-            // keeps the published tree.
             let now = tilo_process_services::time::now();
-            let host_due = self
+            let long_press_due = self
                 .touch_pointer
                 .long_press_deadline()
-                .into_iter()
-                .chain(app.model_deadline())
-                .chain(app.presence_ctx.interaction_next_wake_deadline(now))
-                .chain(app.accessibility.zoom.deadline())
-                .any(|due| due <= now);
-            app.accessibility.zoom.publish();
-            let widget_due = app
-                .root_widget
-                .next_wake_deadline()
                 .is_some_and(|due| due <= now);
-            // Only when a widget's own deadline is the reason to sync does
-            // serving it say whether anything changed; the other reasons
-            // already present.
-            let served_widget =
-                (!updated && !host_due && widget_due).then(|| app.root_widget.serve_deadline(now));
-            if updated || host_due || !widget_due || served_widget == Some(true) {
-                let _ = app.sync_model(true);
-            }
-            let structure = app.forget_replaced_widgets();
-            // Present when the sync changed the model, the tree or an animation, or when the
-            // widget whose deadline came due served work that reaches its drawing (a call's run
-            // time). `needs_redraw` is no reason: Files stays `needs_redraw` after `mark_drawn`,
-            // so it would recommit every 750ms metadata poll that found nothing.
-            if updated
-                || structure
-                || app.layout.layout_dirty
-                || app.root_widget.needs_animation_frame()
-                || app.window_box.needs_animation_frame()
-                || served_widget == Some(true)
-            {
+            if app.serve_due_deadlines(long_press_due) {
                 request_primary_redraw();
                 // The frame presents the app, and the app's other surfaces
                 // draw the same state: a reading it re-read on this wake (a

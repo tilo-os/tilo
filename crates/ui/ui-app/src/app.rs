@@ -1579,7 +1579,7 @@ impl App {
         let at = self.local_input_capture_deadline();
         #[cfg(not(feature = "model"))]
         let at = None;
-        at
+        at.into_iter().chain(self.held_input_deadline()).min()
     }
 
     pub(crate) fn permissions_moved(&self) -> bool {

@@ -114,7 +114,11 @@ impl super::App {
         // replaces it: with no frame, this wake is the one that takes it.
         self.swap_requested_component();
         self.pump_hosted_model();
-        self.root_widget.next_wake_deadline()
+        self.root_widget
+            .next_wake_deadline()
+            .into_iter()
+            .chain(self.held_input_deadline())
+            .min()
     }
 
     /// Presence and connection changes can change pixels without dirtying a widget.
@@ -566,6 +570,60 @@ impl super::App {
         if self.layout.structure_dirty {
             self.rebuild_structure();
         }
+    }
+
+    /// Serve what came due on a window's clock, as a native window's loop does when a deadline
+    /// wakes it and nothing else did, `long_press_due` when a long press the host times is: whether
+    /// that wake owes a frame. A due deadline means "run sync" (poll a directory, settle
+    /// spellcheck), not "commit a buffer": Files' 750ms metadata poll that found nothing would
+    /// otherwise present at ~2 Hz.
+    #[cfg(feature = "native")]
+    pub(crate) fn serve_due_deadlines(&mut self, long_press_due: bool) -> bool {
+        let updated = self.update_native_model();
+        // A deadline of the host's own (a long press, an input capture, presence) syncs; one the
+        // widgets asked for syncs only when serving it changed something
+        // ([`Widget::serve_deadline`]): a directory poll that found nothing reads nothing again
+        // and keeps the published tree.
+        let now = tilo_process_services::time::now();
+        let host_due = long_press_due
+            || self
+                .model_deadline()
+                .into_iter()
+                .chain(self.presence_ctx.interaction_next_wake_deadline(now))
+                .chain(self.accessibility.zoom.deadline())
+                .any(|due| due <= now);
+        self.accessibility.zoom.publish();
+        let widget_due = self
+            .root_widget
+            .next_wake_deadline()
+            .is_some_and(|due| due <= now);
+        // Only when a widget's own deadline is the reason to sync does serving it say whether
+        // anything changed; the other reasons already present.
+        let served_widget =
+            (!updated && !host_due && widget_due).then(|| self.root_widget.serve_deadline(now));
+        if updated || host_due || !widget_due || served_widget == Some(true) {
+            let _ = self.sync_model(true);
+        }
+        let structure = self.forget_replaced_widgets();
+        // What waits in the window is looked at again in a frame.
+        let held_due = self.held_input_deadline().is_some_and(|due| due <= now);
+        // The frame it owes looks at what waits: the deadline is served, and wakes the loop no
+        // more whether or not that frame comes soon.
+        if held_due {
+            self.input.held.looked_at(now);
+        }
+        // Present when the sync changed the model, the tree or an animation, or when the widget
+        // whose deadline came due served work that reaches its drawing (a call's run time, input
+        // an app that never answered held back). `needs_redraw` is no reason: Files stays
+        // `needs_redraw` after `mark_drawn`, so it would recommit every 750ms metadata poll that
+        // found nothing.
+        updated
+            || structure
+            || self.layout.layout_dirty
+            || self.root_widget.needs_animation_frame()
+            || tilo_ui_base::widget::Widget::needs_animation_frame(&self.window_box)
+            || served_widget == Some(true)
+            || held_due
     }
 
     pub(super) fn service_idle_model(&mut self) -> IdleModelProgress {

@@ -648,6 +648,10 @@ decorator_trait! {
         #[cfg(feature = "model")]
         fn take_app_activation(ready: bool) -> Option<::tilo_ui_base::widget::AppActivation>;
         fn take_focus_request() -> Option<String>;
+        fn keeps_input(
+            event: &winit::event::WindowEvent,
+            modifiers: winit::event::Modifiers,
+        ) -> bool;
         fn restore_dev_route(route: &::tilo_ui_base::widget::router::RouteSnapshot) -> bool;
         fn set_motion_reduced(reduced: bool);
         fn take_structure_dirty() -> bool;

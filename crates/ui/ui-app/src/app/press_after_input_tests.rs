@@ -268,8 +268,8 @@ fn a_press_waits_for_a_page_that_draws_it_later() {
     layout(&mut app);
     press_from_shell(&mut app, "Later", "Button", None);
     assert_eq!(
-        app.floating.held_presses.len(),
-        1,
+        pressed.get(),
+        0,
         "a press of a control the page has not drawn waits"
     );
     // The app's page arrives and the frame that draws it runs.
@@ -281,10 +281,7 @@ fn a_press_waits_for_a_page_that_draws_it_later() {
         1,
         "the press runs on the control the page drew"
     );
-    assert!(
-        app.floating.held_presses.is_empty(),
-        "and nothing is left waiting"
-    );
+    assert!(app.input.held.is_empty(), "and nothing is left waiting");
 }
 
 /// A root holding a call the window queued itself, as a host script does, and no person's

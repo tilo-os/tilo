@@ -3,6 +3,12 @@
 
 use vello::kurbo::Rect;
 
+/// How long an app may leave what it was given unanswered before it counts as not responding:
+/// long enough for a busy app to finish a heavy step (opening a large file, a garbage collection),
+/// short enough that a person who clicked learns why nothing happens. The compositor judges a
+/// client by its ping against it, and a window judges the app behind it by its answer to a press.
+pub const APP_UNANSWERED: crate::time::Duration = crate::time::Duration::from_secs(5);
+
 /// The kind of interaction most recently used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InputModality {

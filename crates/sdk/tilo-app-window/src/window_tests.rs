@@ -716,6 +716,7 @@ fn a_press_tells_the_app_its_serial_before_it_once() {
     sent(&mut app);
     tilo_ui_base::press::note(7);
     press(&mut harness, &["command"], "Enter");
+    answer_presses(&mut app, &mut harness);
     press(&mut harness, &["command"], "Enter");
     let told: Vec<_> = sent(&mut app)
         .into_iter()
@@ -1796,6 +1797,7 @@ fn a_jump_menus_weeks_answer_up_and_down_with_the_menu_shut() {
         }],
         "Up runs the week before"
     );
+    answer_presses(&mut app, &mut harness);
     press(&mut harness, &[], "ArrowDown");
     assert_eq!(
         fired(&mut app),
@@ -1925,6 +1927,7 @@ fn a_control_declares_keys_that_all_press_it() {
             .filter(|message| matches!(message, ToApp::Fire { .. }))
             .collect();
         assert_eq!(fired.len(), 1, "{key} presses the control: {fired:?}");
+        answer_presses(&mut app, &mut harness);
     }
     press(&mut harness, &[], "Left");
     let fired: Vec<ToApp> = sent(&mut app)
@@ -2542,6 +2545,15 @@ fn drawn_window(harness: &mut ui::headless::Driver) -> &mut AppWindow {
         .as_any_mut()
         .and_then(|any| any.downcast_mut::<AppWindow>())
         .expect("the window")
+}
+
+/// The app says it ran every press the window sent it, as an app does once it handled them
+/// ([`ToUi::Took`]), and the window draws a frame on that answer.
+fn answer_presses(app: &mut local::End, harness: &mut ui::headless::Driver) {
+    let fired = drawn_window(harness).fired;
+    send(app, &[ToUi::Took { fired }]);
+    drawn_window(harness).receive();
+    let _ = harness.poll_frame();
 }
 
 fn told(app: &mut local::End) -> Vec<ToApp> {
@@ -3790,6 +3802,7 @@ fn a_ctrl_click_then_shift_down_extends_the_choice() {
         ["root/tasks:t1", "root/tasks:t2"],
         "the modified click adds to the choice"
     );
+    answer_presses(&mut app, &mut harness);
     // Shift and the arrow below: the walk extends the choice the person gathered.
     press(&mut harness, &["shift"], "ArrowDown");
     let named = |key: &str| key.trim_start_matches("rows/").to_owned();
@@ -7582,4 +7595,558 @@ fn a_forms_field_keeps_its_words_when_the_page_opens_elsewhere() {
         Some("urgent"),
         "the form's field keeps its words"
     );
+}
+
+/// A page with Add, which the app answers by putting the keyboard in a field, and the two fields
+/// of a note: its title, empty, and its text after it.
+fn a_note_and_add() -> Vec<ToUi> {
+    let field = |key: &str, of: &str| {
+        let mut input = UiNode::empty("ui.TextInput", key);
+        input.binding = Some(crate::Binding {
+            field: Some(("doc/notes:a".to_owned(), of.to_owned())),
+            kind: Some("notes.Note".to_owned()),
+            name: of.to_owned(),
+        });
+        input
+    };
+    let mut add = UiNode::empty("ui.Button", "add");
+    add.props.insert("label".to_owned(), Value::text("Add"));
+    add.events
+        .insert("press".to_owned(), wire::Event::default());
+    let mut page = UiNode::empty("stack", "page");
+    page.children.push(add);
+    page.children.push(field("title", "title"));
+    page.children.push(field("text", "text"));
+    let bound = |key: &str| ToUi::Bound {
+        level: Level::Root,
+        key: key.to_owned(),
+        value: Value::text(""),
+        acked: 0,
+    };
+    vec![
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: page,
+            front: None,
+            capture_protected: false,
+        },
+        bound("title"),
+        bound("text"),
+    ]
+}
+
+/// What the person typed, as the app heard it: each field's key and the words it took, in the
+/// order they went.
+fn typed_words(heard: &[ToApp]) -> Vec<(String, String)> {
+    heard
+        .iter()
+        .filter_map(|message| match message {
+            ToApp::Splice { key, insert, .. }
+            | ToApp::Edit {
+                key, text: insert, ..
+            } => Some((key.clone(), insert.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Letters and keys typed straight after a press the app has not answered wait together, and
+/// reach what the press opened in the order they were typed: a letter, Tab and a letter put the
+/// first letter in the field the press put the keyboard in and the second in the field after it.
+#[test]
+fn letters_and_keys_typed_after_a_press_reach_what_it_opened_in_their_order() {
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        fired(&mut app).len(),
+        1,
+        "the press goes to the app at once"
+    );
+    harness.type_text("a");
+    harness.key("Tab");
+    harness.type_text("b");
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "nothing typed goes before the press is answered"
+    );
+    send(
+        &mut app,
+        &[
+            ToUi::Focus {
+                key: Some("title".to_owned()),
+            },
+            ToUi::Took { fired: 1 },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [
+            ("title".to_owned(), "a".to_owned()),
+            ("text".to_owned(), "b".to_owned())
+        ],
+        "the letter before Tab is the title's, the one after it the text's"
+    );
+}
+
+/// An app that never answers a press does not keep what the person typed after it: once it has
+/// left the press unanswered as long as an app may before it counts as not responding, the keys
+/// go on, in the order they were typed, to wherever the keyboard is.
+#[test]
+fn keys_typed_after_a_press_an_app_never_answers_go_on_once_it_counts_as_not_responding() {
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("title").expect("the title stands");
+    drawn_window(&mut harness).flush();
+    let _ = sent(&mut app);
+    // A press the person did not make with the pointer (a shortcut, an agent's action) leaves the
+    // keyboard in the title; the person types on there: a letter, Home, a letter.
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.type_text("a");
+    harness.key("Home");
+    harness.type_text("b");
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED / 2);
+    let _ = harness.poll_frame();
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "an app that has not answered yet is still waited for"
+    );
+    // The app says nothing for as long as an app may.
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED);
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    let heard = sent(&mut app);
+    assert_eq!(
+        typed_words(&heard).last(),
+        Some(&("title".to_owned(), "b".to_owned())),
+        "the keys typed after the press reach the title: {heard:?}"
+    );
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("ba")),
+        "in the order they were typed: Home went before the second letter"
+    );
+}
+
+/// A key that waited for an answer and presses the app again when it goes on is a press like any
+/// other: what was typed after it waits for that second answer, and reaches what the second press
+/// opened, never the page the first one left.
+#[test]
+fn keys_after_a_waiting_key_that_presses_again_wait_for_its_answer() {
+    let mut shown = a_note_and_add();
+    let ToUi::Open { tree, .. } = &mut shown[0] else {
+        unreachable!("the fixture opens its page first")
+    };
+    tree.children[0]
+        .props
+        .insert("keys".to_owned(), Value::List(vec![Value::text("F2")]));
+    let (mut app, mut harness) = drawn(&shown);
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the first press goes to the app");
+    press(&mut harness, &[], "F2");
+    harness.key("Tab");
+    harness.type_text("b");
+    drawn_window(&mut harness).flush();
+    assert!(fired(&mut app).is_empty(), "F2 waits for the first answer");
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    let heard = sent(&mut app);
+    assert_eq!(
+        heard
+            .iter()
+            .filter(|message| matches!(message, ToApp::Fire { .. }))
+            .count(),
+        1,
+        "once answered, F2 presses Add again: {heard:?}"
+    );
+    assert_eq!(
+        typed_words(&heard),
+        [],
+        "Tab and the letter after F2 wait for its answer"
+    );
+    send(
+        &mut app,
+        &[
+            ToUi::Focus {
+                key: Some("title".to_owned()),
+            },
+            ToUi::Took { fired: 2 },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [("text".to_owned(), "b".to_owned())],
+        "Tab goes on from the title the second answer opened, and the letter after it is the text's"
+    );
+}
+
+/// A click in the window after keys it holds for an answer waits behind them: Enter typed after
+/// pressing Add, then a click on the text, never presses Add a second time on the page from before
+/// the answer. Once the answer stands, Enter goes on from the title it opened and the click puts
+/// the keyboard in the text, in the order the person made them.
+#[test]
+fn a_click_after_keys_held_for_an_answer_waits_behind_them() {
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.key("Enter");
+    harness.click_named("text").expect("the text stands");
+    drawn_window(&mut harness).flush();
+    assert!(
+        fired(&mut app).is_empty(),
+        "neither Enter nor the click acts before the answer"
+    );
+    send(
+        &mut app,
+        &[
+            ToUi::Focus {
+                key: Some("title".to_owned()),
+            },
+            ToUi::Took { fired: 1 },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert!(
+        fired(&mut app).is_empty(),
+        "Enter went to the title the answer opened, and Add was pressed once"
+    );
+    harness.type_text("c");
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [("text".to_owned(), "c".to_owned())],
+        "the click, after Enter, left the keyboard in the text"
+    );
+}
+
+/// A click in another window while one holds keys for its app's answer acts at once, and the
+/// held keys stay with their window: they reach what its answer opened once it comes.
+#[test]
+fn a_click_in_another_window_acts_at_once_and_the_held_keys_stay() {
+    let (mut held_app, mut held) = drawn(&a_note_and_add());
+    let (mut other_app, mut other) = drawn(&a_note_and_add());
+    held.click_named("add").expect("Add stands");
+    drawn_window(&mut held).flush();
+    assert_eq!(fired(&mut held_app).len(), 1, "the press goes to its app");
+    held.type_text("a");
+    held.key("Tab");
+    held.type_text("b");
+    other.click_named("add").expect("the other Add stands");
+    drawn_window(&mut other).flush();
+    assert_eq!(
+        fired(&mut other_app).len(),
+        1,
+        "the click in the other window presses at once"
+    );
+    drawn_window(&mut held).flush();
+    assert_eq!(
+        typed_words(&sent(&mut held_app)),
+        [],
+        "the first window still holds what was typed in it"
+    );
+    send(
+        &mut held_app,
+        &[
+            ToUi::Focus {
+                key: Some("title".to_owned()),
+            },
+            ToUi::Took { fired: 1 },
+        ],
+    );
+    drawn_window(&mut held).receive();
+    for _ in 0..4 {
+        let _ = held.poll_frame();
+    }
+    drawn_window(&mut held).flush();
+    assert_eq!(
+        typed_words(&sent(&mut held_app)),
+        [
+            ("title".to_owned(), "a".to_owned()),
+            ("text".to_owned(), "b".to_owned())
+        ],
+        "the held keys reach what the answer opened, in order"
+    );
+}
+
+/// Letters typed in a window before its app sent its first view wait for that view, and reach
+/// the field it puts the keyboard in.
+#[test]
+fn letters_typed_before_the_first_view_reach_its_field() {
+    let (mut app, window) = window();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (1280, 800));
+    harness.relayout();
+    harness.type_text("hi");
+    for _ in 0..3 {
+        let _ = harness.poll_frame();
+    }
+    let mut page = a_note_and_add();
+    page.push(ToUi::Focus {
+        key: Some("title".to_owned()),
+    });
+    send(&mut app, &page);
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("hi")),
+        "the letters typed before the view reached the title it put the keyboard in"
+    );
+}
+
+/// A click after the search chord, both made while the app has not answered a press, waits
+/// behind the chord: once the answer stands, the search opens first and takes the click, so Add
+/// under it is not pressed a second time.
+#[test]
+fn a_click_after_the_search_chord_behind_a_press_waits_behind_the_chord() {
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    press(&mut harness, &["command"], "k");
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert!(
+        fired(&mut app).is_empty() && !harness.palette_shown(),
+        "neither the chord nor the click acts before the answer"
+    );
+    answer_presses(&mut app, &mut harness);
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert!(
+        fired(&mut app).is_empty(),
+        "the search the chord opened took the click: Add was pressed once"
+    );
+}
+
+/// Whether the window's search shows `query` in its field, as a person reads it there.
+fn searching_for(harness: &ui::headless::Driver, query: &str) -> bool {
+    harness.palette_shown()
+        && harness.a11y_nodes().into_iter().any(|(_, node)| {
+            matches!(
+                node.role(),
+                ui::accesskit::Role::TextInput | ui::accesskit::Role::SearchInput
+            ) && node.value() == Some(query)
+        })
+}
+
+/// The search chord typed straight after a press the app has not answered waits with the letters
+/// typed after it, and once the answer stands it opens search, and the letters are its query,
+/// never words for the note the press left the keyboard near.
+#[test]
+fn a_search_chord_typed_after_a_press_opens_search_with_the_letters_after_it() {
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        fired(&mut app).len(),
+        1,
+        "the press goes to the app at once"
+    );
+    press(&mut harness, &["command"], "k");
+    harness.type_text("ab");
+    assert!(
+        !harness.palette_shown(),
+        "the chord waits for the press before it"
+    );
+    answer_presses(&mut app, &mut harness);
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert!(
+        searching_for(&harness, "ab"),
+        "the search opened, and the letters typed after its chord are its query"
+    );
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "nothing typed after the chord went to the app"
+    );
+}
+
+/// An app that never answers keeps the window's search behind its press no longer than an app may
+/// leave a press unanswered: then the chord opens search, and the letters after it are its query.
+#[test]
+fn a_search_chord_behind_a_press_an_app_never_answers_opens_once_it_counts_as_not_responding() {
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("add").expect("Add stands");
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    press(&mut harness, &["command"], "k");
+    harness.type_text("ab");
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED / 2);
+    let _ = harness.poll_frame();
+    assert!(
+        !harness.palette_shown(),
+        "an app that has not answered yet is still waited for"
+    );
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED);
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    assert!(
+        searching_for(&harness, "ab"),
+        "the search opened once the app counted as not responding, with the letters after it"
+    );
+}
+
+/// A window whose app never answers a press, with nobody touching it again, hands on what the
+/// person typed after the press once the app counts as not responding. The window asks the host's
+/// clock to wake it then, and the wake a native window's loop serves, with no input and nothing
+/// else due, stops the wait and owes the frame that hands the keys on.
+#[test]
+fn keys_held_for_an_app_that_never_answers_go_on_at_the_wake_the_window_asks_for() {
+    use ui::widget::Widget as _;
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    harness.click_named("title").expect("the title stands");
+    drawn_window(&mut harness).flush();
+    let _ = sent(&mut app);
+    let pressed = tilo_process_services::time::now();
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.type_text("a");
+    harness.key("Home");
+    harness.type_text("b");
+    let _ = harness.poll_frame();
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "the keys wait for the answer"
+    );
+    let due = pressed
+        .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
+        .expect("the clock reaches it");
+    assert!(
+        drawn_window(&mut harness)
+            .next_wake_deadline()
+            .is_some_and(|at| at <= due),
+        "the window asks to be woken by the time the app counts as not responding"
+    );
+    // Wakes before then (the caret's, the typing's) keep the keys.
+    let moment = tilo_process_services::time::Duration::from_millis(1);
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED.saturating_sub(moment));
+    let _ = harness.serve_due_deadlines();
+    let _ = harness.poll_frame();
+    drawn_window(&mut harness).flush();
+    assert_eq!(typed_words(&sent(&mut app)), [], "the app may still answer");
+    clock.advance(moment);
+    assert!(
+        harness.serve_due_deadlines(),
+        "the wake stops the wait, and owes a frame"
+    );
+    let _ = harness.poll_frame();
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("ba")),
+        "the frame after the wake hands the keys on, in the order they were typed"
+    );
+}
+
+/// A letter, Tab and a letter typed after a press, with no field holding the keyboard and an
+/// answer that puts it in none, keep their order: the letter before Tab waits for a field, Tab
+/// puts the keyboard in the first one, and both letters reach it as they were typed.
+#[test]
+fn a_letter_tab_and_a_letter_with_no_field_focused_keep_their_order() {
+    let mut shown = a_note_and_add();
+    let ToUi::Open { tree, .. } = &mut shown[0] else {
+        unreachable!("the fixture opens its page first")
+    };
+    // The note's fields come first, so Tab from nowhere reaches its title.
+    tree.children.rotate_left(1);
+    let (mut app, mut harness) = drawn(&shown);
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.type_text("a");
+    harness.key("Tab");
+    harness.type_text("b");
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "nothing goes before the answer"
+    );
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("ab")),
+        "the letter typed before Tab goes first: {:?}",
+        typed_words(&sent(&mut app))
+    );
+}
+
+/// A key a view declares is its own press, whatever was typed before it: after the app answered a
+/// press and put the keyboard nowhere, a one-letter shortcut presses its control again rather than
+/// being kept for a field.
+#[test]
+fn a_declared_letter_after_an_answered_press_presses_its_control() {
+    let mut shown = a_note_and_add();
+    let ToUi::Open { tree, .. } = &mut shown[0] else {
+        unreachable!("the fixture opens its page first")
+    };
+    tree.children[0]
+        .props
+        .insert("keys".to_owned(), Value::List(vec![Value::text("n")]));
+    let (mut app, mut harness) = drawn(&shown);
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..2 {
+        let _ = harness.poll_frame();
+    }
+    harness.type_text("n");
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "n presses Add again");
 }

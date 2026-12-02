@@ -1773,37 +1773,31 @@ fn a_scrolls_frame_moves_the_listed_rect_and_a_press_follows_it() {
     assert_eq!(pressed.get(), 1, "and it ran");
 }
 
-/// Once a pointer's press waits for a frame, its release, a move and a wheel after it wait too:
-/// the click keeps the order the person gave it, so it lands on what the frame drew.
+/// Once a pointer's press waits for a frame, its release and a wheel after it wait too: the click
+/// keeps the order the person gave it, so it lands on what the frame drew.
 #[test]
 fn a_pointer_press_that_waits_keeps_its_release_after_it() {
-    use winit::event::{DeviceId, ElementState, Modifiers, MouseButton, WindowEvent};
-    let mut held = super::held_input::HeldInput::default();
-    let press = WindowEvent::MouseInput {
-        device_id: DeviceId::dummy(),
-        state: ElementState::Pressed,
-        button: MouseButton::Left,
-    };
-    let release = WindowEvent::MouseInput {
-        device_id: DeviceId::dummy(),
-        state: ElementState::Released,
-        button: MouseButton::Left,
-    };
-    let moved = WindowEvent::CursorMoved {
-        device_id: DeviceId::dummy(),
-        position: winit::dpi::PhysicalPosition::new(1.0, 1.0),
-    };
-    // The window queues the press of its own accord while a change is undrawn; what the rule
-    // must keep is everything after it.
-    held.queue(press, Modifiers::default());
-    assert!(held.behind(&release), "its release waits behind it");
-    assert!(held.behind(&moved), "so do the moves after it");
+    use tilo_ui_base::synthetic_input::{mouse_press, mouse_release};
+    use winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
+    let mut app =
+        super::testing::app_with_root(crate::State::new(), Box::new(crate::widget::Column::new()));
+    // A change no frame has drawn: the press waits for the frame that draws it.
+    app.layout.structure_dirty = true;
+    assert!(app.hold_input(mouse_press()).is_none(), "the press waits");
+    app.layout.structure_dirty = false;
+    assert!(
+        app.hold_input(mouse_release()).is_none(),
+        "its release waits behind it"
+    );
     let wheel = WindowEvent::MouseWheel {
         device_id: DeviceId::dummy(),
-        delta: winit::event::MouseScrollDelta::LineDelta(0.0, 1.0),
-        phase: winit::event::TouchPhase::Moved,
+        delta: MouseScrollDelta::LineDelta(0.0, 1.0),
+        phase: TouchPhase::Moved,
     };
-    assert!(held.behind(&wheel), "and a wheel it would turn after it");
+    assert!(
+        app.hold_input(wheel).is_none(),
+        "and a wheel it would turn after it"
+    );
 }
 
 /// Where the window draws the control `test_id`, as the widget itself knows it.

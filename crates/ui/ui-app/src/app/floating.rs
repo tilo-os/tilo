@@ -157,11 +157,6 @@ pub(super) struct FloatingRuntime {
     /// event came ([`App::record_sideways_wheel`]).
     #[cfg(feature = "native")]
     pub sideways_gesture: Option<SidewaysGesture>,
-    /// The controls the shell pressed before the input that came before them was
-    /// handed to this window, oldest first: each runs once it has been
-    /// ([`HeldPress::after`]).
-    #[cfg(feature = "native")]
-    pub held_presses: std::collections::VecDeque<HeldPress>,
     /// The accessibility-tree revision last told the shell on this connection
     /// ([`crate::floating_surface::FloatingSurfaceClientMessage::AccessibilityTree`]),
     /// so a pass whose tree changed nothing tells it nothing.
@@ -171,17 +166,13 @@ pub(super) struct FloatingRuntime {
     /// frame it was sent with tells it again, though the tree itself is unchanged.
     #[cfg(feature = "native")]
     pub accessibility_name_told: Option<String>,
-    /// The assistive actions the session sent before the input that came before
-    /// them was handed to this window, oldest first: each runs once it has been
-    /// ([`HeldAction::after`]).
-    #[cfg(feature = "native")]
-    pub held_actions: std::collections::VecDeque<HeldAction>,
 }
 
 /// A control of the window's content the shell pressed after input it had sent the
 /// window which the window has not handled yet: the serial of that input, and the
 /// control.
 #[cfg(feature = "native")]
+#[derive(Debug)]
 pub(super) struct HeldPress {
     /// The serial of the newest input the shell had sent this window before the
     /// press, where it named one: the press runs once the window has handled it.
@@ -202,7 +193,7 @@ pub(super) struct HeldPress {
 impl HeldPress {
     /// How long a press waits for the window to draw the control it names: a press made as the
     /// window draws is the person's, and one the window never draws is nobody's.
-    const PATIENCE: tilo_process_services::time::Duration =
+    pub(super) const PATIENCE: tilo_process_services::time::Duration =
         tilo_process_services::time::Duration::from_secs(2);
 }
 
@@ -210,8 +201,9 @@ impl HeldPress {
 /// window before the input that came before it was handed to the window: the
 /// serial of that input, and the action.
 #[cfg(feature = "native")]
+#[derive(Debug)]
 pub(super) struct HeldAction {
-    pub after: u32,
+    pub after: Option<u32>,
     pub request: tilo_ui_base::accesskit::ActionRequest,
 }
 
@@ -315,13 +307,9 @@ impl FloatingRuntime {
             #[cfg(feature = "native")]
             sideways_gesture: None,
             #[cfg(feature = "native")]
-            held_presses: std::collections::VecDeque::new(),
-            #[cfg(feature = "native")]
             accessibility_told: None,
             #[cfg(feature = "native")]
             accessibility_name_told: None,
-            #[cfg(feature = "native")]
-            held_actions: std::collections::VecDeque::new(),
         }
     }
 }
@@ -474,20 +462,19 @@ impl App {
         }
         // The app's answer to a press before this one, and the tree it left, may already be in
         // its connection: take them, so the press is aimed at the control the window shows now,
-        // and run the presses that waited for an answer, in the order they were pressed. One
-        // still unanswered holds this press behind it, as a key typed after an unanswered press
-        // waits, and one the window shows no control for waits for the frame that draws it.
+        // and hand on what waited for that answer, in the order it was done. Anything still
+        // waiting holds this press behind it, and one the window shows no control for waits for
+        // the frame that draws it.
         self.sync_model(true);
-        self.deliver_held_presses();
-        if self.content_awaits_answer()
-            || !self.floating.held_presses.is_empty()
+        self.give_held(None);
+        if !self.input.held.is_empty()
             || !self.press_window_target(name, role, identity, action, press)
         {
             self.hold_press((None, press), name, role, identity, action);
         }
     }
 
-    /// Keep a press of the shell's until the window can take it: behind the presses before it,
+    /// Keep a press of the shell's until the window can take it: behind what waits before it,
     /// under the input serial `after` where it named one, still the person's `press`.
     #[cfg(feature = "native")]
     fn hold_press(
@@ -498,7 +485,7 @@ impl App {
         identity: Option<&str>,
         action: crate::window_targets::TargetAction,
     ) {
-        self.floating.held_presses.push_back(HeldPress {
+        self.input.held.hold(held_input::Held::Press(HeldPress {
             after,
             since: tilo_process_services::time::now(),
             name: name.to_owned(),
@@ -506,80 +493,53 @@ impl App {
             identity: identity.map(str::to_owned),
             action,
             press,
-        });
+        }));
     }
 
-    /// Run the presses the window can take now: each whose input came before it has been
-    /// handled and whose app has taken the press before it, oldest first. Whether any ran.
+    /// Run `press`, the shell's, taken from the front of what waits now the window can take it:
+    /// whether it went, or was given up. A press on a control the window has not drawn goes back
+    /// to wait for the frame that draws it, and one the window never draws is nobody's.
     #[cfg(feature = "native")]
-    pub(super) fn deliver_held_presses(&mut self) -> bool {
-        if self.content_awaits_answer() {
+    pub(super) fn give_held_press(&mut self, press: HeldPress) -> bool {
+        if self.press_window_target(
+            &press.name,
+            &press.role,
+            press.identity.as_deref(),
+            press.action,
+            press.press,
+        ) {
+            self.needs_sync = true;
+            return true;
+        }
+        if tilo_process_services::time::now().saturating_duration_since(press.since)
+            < HeldPress::PATIENCE
+        {
+            self.input.held.push_front(held_input::Held::Press(press));
             return false;
         }
-        let mut ran = false;
-        while let Some(after) = self.floating.held_presses.front().map(|next| next.after) {
-            if after.is_some_and(|serial| !self.floating.window_bar.handled(serial)) {
-                return ran;
-            }
-            let Some(press) = self.floating.held_presses.pop_front() else {
-                return ran;
-            };
-            let pressed = self.press_window_target(
-                &press.name,
-                &press.role,
-                press.identity.as_deref(),
-                press.action,
-                press.press,
-            );
-            if !pressed {
-                // The window has not drawn the control the press names: it waits for the frame
-                // that draws it, and a press the window never draws is nobody's.
-                if tilo_process_services::time::now().saturating_duration_since(press.since)
-                    < HeldPress::PATIENCE
-                {
-                    self.floating.held_presses.push_front(press);
-                    return ran;
-                }
-                tracing::warn!(
-                    name = %press.name,
-                    "a press the window never drew a control for is dropped"
-                );
-                continue;
-            }
-            // A press the app has not taken yet holds the next one, as at its own arrival.
-            if self.content_awaits_answer() {
-                return true;
-            }
-            ran = true;
-        }
-        while let Some(next) = self.floating.held_actions.front() {
-            if !self.floating.window_bar.handled(next.after) {
-                return ran;
-            }
-            let Some(action) = self.floating.held_actions.pop_front() else {
-                return ran;
-            };
-            self.perform_accessibility_request(action.request);
-        }
-        ran
+        tracing::warn!(
+            name = %press.name,
+            "a press the window never drew a control for is dropped"
+        );
+        true
     }
 
     /// Run an accessibility action a client of the session's export asked of this
     /// window ([`FloatingSurfaceHostMessage::AccessibilityAction`]), in its place
     /// among the window's own input: `after_input` names the serial of the input
-    /// the session sent the window before it, and while that input is unhandled
-    /// the action waits for it, as [`Self::receive_press`] does.
+    /// the session sent the window before it, and while that input is unhandled,
+    /// or anything waits before it, the action waits too, as [`Self::receive_press`] does.
     #[cfg(feature = "native")]
     pub(super) fn receive_accessibility_action(
         &mut self,
         request: tilo_ui_base::accesskit::ActionRequest,
         after_input: Option<u32>,
     ) {
-        if let Some(after) = after_input.filter(|serial| !self.floating.window_bar.handled(*serial))
-        {
-            self.floating
-                .held_actions
-                .push_back(HeldAction { after, request });
+        let after = after_input.filter(|serial| !self.floating.window_bar.handled(*serial));
+        if after.is_some() || !self.input.held.is_empty() {
+            self.input
+                .held
+                .hold(held_input::Held::Action(HeldAction { after, request }));
             return;
         }
         self.perform_accessibility_request(request);
@@ -589,7 +549,10 @@ impl App {
     /// assistive technology: the app's action first, else a press where the node
     /// is drawn.
     #[cfg(feature = "native")]
-    fn perform_accessibility_request(&mut self, request: tilo_ui_base::accesskit::ActionRequest) {
+    pub(super) fn perform_accessibility_request(
+        &mut self,
+        request: tilo_ui_base::accesskit::ActionRequest,
+    ) {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
         let Some(action) = tilo_ui_base::accesskit_bridge::accesskit_action_to_ours(
             request.action,

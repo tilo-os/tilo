@@ -54,10 +54,6 @@ pub(crate) struct WindowBarRuntime {
     /// The app declared window-bar parts when last looked at: its History
     /// then stands in the bar, not in a band above it.
     parts_declared: bool,
-    /// What the person did in the bar after input the window has not handled yet, oldest
-    /// first, each with the serial of the input it came after
-    /// ([`crate::floating_surface::FloatingSurfaceHostMessage::ToolbarEvent`]).
-    held: std::collections::VecDeque<(u32, crate::window_toolbar::ToolbarEvent)>,
     /// The serial of the newest input the window handled, once it handled one.
     handled_input: Option<u32>,
 }
@@ -195,21 +191,20 @@ impl App {
 
     #[cfg(any(feature = "native", test))]
     /// What the person did in the window's bar, after the input with the serial `after_input`
-    /// (the shell's): run at once when the window handled that input, else once it has, before
-    /// any input after it.
+    /// (the shell's): run at once when the window handled that input and nothing waits, else
+    /// once it has, in its place behind what waits ([`super::held_input`]).
     pub(crate) fn receive_bar_event(&mut self, event: ToolbarEvent, after_input: Option<u32>) {
-        let bar = &mut self.floating.window_bar;
-        match after_input {
-            Some(serial) if !bar.held.is_empty() || !bar.handled(serial) => {
-                bar.held.push_back((serial, event));
-            }
-            // Behind what is held, in the order the person used the bar.
-            None if !bar.held.is_empty() => {
-                let serial = bar.held.back().map_or(0, |(serial, _)| *serial);
-                bar.held.push_back((serial, event));
-            }
-            _ => self.run_bar_event(&event),
+        // The bar is the window's own chrome: what the person does there waits only for the
+        // input the shell sent before it, and for what they did in the bar before, never for
+        // what waits on the app.
+        let after = after_input.filter(|serial| !self.floating.window_bar.handled(*serial));
+        if after.is_some() || self.input.held.holds_bar_event() {
+            self.input
+                .held
+                .hold(super::held_input::Held::Bar(after, event));
+            return;
         }
+        self.run_bar_event(&event);
     }
 
     /// The window handled the input with the serial `serial`, and everything before it: what
@@ -220,22 +215,13 @@ impl App {
         if bar.handled_input != Some(serial) {
             bar.handled_input = Some(serial);
         }
-        while let Some((after, _)) = self.floating.window_bar.held.front()
-            && self.floating.window_bar.handled(*after)
-        {
-            if let Some((_, event)) = self.floating.window_bar.held.pop_front() {
-                self.run_bar_event(&event);
-            }
-        }
-        // Only a native window holds a press for the input before it.
-        #[cfg(feature = "native")]
-        self.deliver_held_presses();
+        self.give_held(None);
     }
 
     /// Run what the person did in the window's bar: the bar's search and History here, the
     /// app's own parts by the widgets that declared them, now, so that what it does comes
     /// before what the input after it does.
-    fn run_bar_event(&mut self, event: &ToolbarEvent) {
+    pub(super) fn run_bar_event(&mut self, event: &ToolbarEvent) {
         if self.apply_window_bar_event(event).is_some() {
             return;
         }

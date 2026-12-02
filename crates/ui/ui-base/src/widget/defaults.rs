@@ -285,6 +285,16 @@ pub(super) fn take_app_activation(
         .find_map(|child| child.take_app_activation(ready))
 }
 
+pub(super) fn keeps_input(
+    children: ChildrenMut<'_>,
+    event: &winit::event::WindowEvent,
+    modifiers: winit::event::Modifiers,
+) -> bool {
+    children
+        .into_iter()
+        .any(|child| child.keeps_input(event, modifiers))
+}
+
 pub(super) fn take_focus_request(children: ChildrenMut<'_>) -> Option<String> {
     children
         .into_iter()

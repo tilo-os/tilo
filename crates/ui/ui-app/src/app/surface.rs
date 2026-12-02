@@ -191,8 +191,10 @@ impl App {
             // it would in a frame: take it now.
             self.sync_model(false);
         }
-        // A key typed before the window's content arrived waits for it ([`super::held_input`]).
-        let Some(event) = self.queue_behind_held_input(event) else {
+        // What the window cannot take yet waits, in the order it was done, for what it will show
+        // ([`super::held_input`]): Tab, a system chord and a click as much as a letter, so none
+        // overtakes what was done before it.
+        let Some(event) = self.hold_input(event) else {
             return true;
         };
         // Input framework chrome took the last one runs no queued control until the person's
@@ -974,7 +976,7 @@ impl App {
         // Arrows, Enter and Space, search and typed keys, the shell's tab
         // chords (unless the window answers them) and range steps nobody
         // consumed, unless the window holds them for what it waits for.
-        if handled || !app.input.held.holding(app.root_widget.as_ref()) {
+        if handled || !app.input.held.awaits_content(app.root_widget.as_ref()) {
             let navigation = app.keyboard_nav_allowed(modal_rect);
             app.handle_unconsumed_key(&event, navigation, !window.hosts_tab_chords(), &mut handled);
         }
@@ -1286,6 +1288,7 @@ impl App {
         [
             self.root_widget.next_wake_deadline(),
             self.input.tooltips.reveal_at(),
+            self.held_input_deadline(),
         ]
         .into_iter()
         .flatten()

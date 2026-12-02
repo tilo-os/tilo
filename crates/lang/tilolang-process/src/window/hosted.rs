@@ -895,7 +895,16 @@ impl HostedWindow {
         if arriving.view.composed().is_none() && since.elapsed() < Self::MOVE_SHOWS_OLD {
             return false;
         }
+        // What the person typed into the window's fields that the old process never took goes to
+        // the new one; what waits for the window's answer waits in the window, which stays.
+        let typing = self
+            .connected
+            .as_mut()
+            .map(|shown| shown.view.hand_on_typing());
         self.connected = self.arriving.take().map(|(arriving, _)| arriving);
+        if let Some((connected, typing)) = self.connected.as_mut().zip(typing) {
+            connected.view.take_over_typing(typing);
+        }
         true
     }
 
@@ -1987,6 +1996,155 @@ mod frame_tests {
         assert!(
             !ui::widget::Widget::has_pending_visual_work(&window),
             "what the instance sent is drawn now, not work a deadline completes"
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod move_tests {
+
+    use tilo_render_protocol::patch::{
+        self, Binding, Event, Level, Node, ResourceRef, ToApp, ToUi, Transport, Value,
+    };
+
+    use super::HostedWindow;
+
+    /// The window link hands the window of `instance` a patch connection, as the shell does when
+    /// the instance starts in a process: the end that process speaks over.
+    fn hand_patch(instance: u64) -> Box<dyn Transport> {
+        let (app, window) = tilo_render_protocol::channel::Channel::pair().expect("a pair");
+        let handed = window
+            .as_fd()
+            .try_clone_to_owned()
+            .expect("the window's end");
+        drop(window);
+        ui::window_link::patch_arrived(instance, handed, None);
+        crate::patch_transport(app).expect("a transport").0
+    }
+
+    /// A note's title and text, bound to its fields, under an Add that presses the app.
+    fn note_page() -> Vec<ToUi> {
+        let field = |key: &str| {
+            let mut input = Node::empty("ui.TextInput", key);
+            input.binding = Some(Binding {
+                field: Some(("doc/notes:a".to_owned(), key.to_owned())),
+                kind: Some("notes.Note".to_owned()),
+                name: key.to_owned(),
+            });
+            input
+        };
+        let mut add = Node::empty("ui.Button", "add");
+        add.props.insert("label".to_owned(), Value::text("Add"));
+        add.events.insert("press".to_owned(), Event::default());
+        let mut page = Node::empty("stack", "page");
+        page.children = vec![add, field("title"), field("text")];
+        let bound = |key: &str| ToUi::Bound {
+            level: Level::Root,
+            key: key.to_owned(),
+            value: Value::text(""),
+            acked: 0,
+        };
+        vec![
+            ToUi::Open {
+                level: Level::Root,
+                target: ResourceRef {
+                    id: "doc/notes:a".to_owned(),
+                    ty: "notes.Note".to_owned(),
+                },
+                tree: page,
+                front: None,
+                capture_protected: false,
+            },
+            bound("title"),
+            bound("text"),
+        ]
+    }
+
+    fn send(instance: &mut Box<dyn Transport>, batch: &[ToUi]) {
+        instance
+            .send(patch::encode_batch(batch).expect("encodes"))
+            .expect("sends");
+    }
+
+    /// What the process heard from the window since it last looked.
+    fn heard(instance: &mut Box<dyn Transport>) -> Vec<ToApp> {
+        let mut heard = Vec::new();
+        while let Ok(Some(batch)) = instance.recv() {
+            heard.extend(patch::decode_batch::<ToApp>(&batch).expect("a batch"));
+        }
+        heard
+    }
+
+    /// Each field's key and the words it took, in the order they went.
+    fn typed_words(heard: &[ToApp]) -> Vec<(String, String)> {
+        heard
+            .iter()
+            .filter_map(|message| match message {
+                ToApp::Splice { key, insert, .. }
+                | ToApp::Edit {
+                    key, text: insert, ..
+                } => Some((key.clone(), insert.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn frames(window: &mut ui::headless::Driver) {
+        for _ in 0..6 {
+            let _ = window.poll_frame();
+        }
+    }
+
+    /// What the person typed after a press that the process the window's instance ran in never
+    /// answered goes on in the window once the instance shows from the process it moved to: in
+    /// the order it was typed, there only, and once.
+    #[test]
+    fn keys_held_for_an_answer_land_in_the_process_the_instance_moved_to() {
+        let instance = 0x7e57_3001;
+        let mut first = hand_patch(instance);
+        send(&mut first, &note_page());
+        let mut window = ui::headless::Driver::new(
+            ui::State::new(),
+            Box::new(HostedWindow::new(Some(instance))),
+            (1280, 800),
+        );
+        frames(&mut window);
+        window.click_named("add").expect("Add stands");
+        frames(&mut window);
+        let fired = heard(&mut first)
+            .into_iter()
+            .filter(|message| matches!(message, ToApp::Fire { .. }))
+            .count();
+        assert_eq!(fired, 1, "the press goes to the first process");
+        window.type_text("a");
+        window.key("Tab");
+        window.type_text("b");
+        frames(&mut window);
+        assert_eq!(
+            typed_words(&heard(&mut first)),
+            [],
+            "what was typed waits for the answer"
+        );
+        // The instance moves: the process it moved to shows the note, the keyboard in its title.
+        let mut moved = hand_patch(instance);
+        let mut page = note_page();
+        page.push(ToUi::Focus {
+            key: Some("title".to_owned()),
+        });
+        send(&mut moved, &page);
+        frames(&mut window);
+        assert_eq!(
+            typed_words(&heard(&mut moved)),
+            [
+                ("title".to_owned(), "a".to_owned()),
+                ("text".to_owned(), "b".to_owned())
+            ],
+            "the letter before Tab is the title's, the one after it the text's, each once"
+        );
+        assert_eq!(
+            typed_words(&heard(&mut first)),
+            [],
+            "the process the instance left heard none of it"
         );
     }
 }

@@ -25,6 +25,11 @@ impl PointerReplay {
         self.last.is_some() && !self.unsettled
     }
 
+    /// Where the pointer last moved over the surface, if it is over it.
+    pub fn position(&self) -> Option<PhysicalPosition<f64>> {
+        self.last
+    }
+
     /// The widgets were rebuilt or moved: a control under the still pointer may not know it is there.
     pub fn mark_unsettled(&mut self) {
         self.unsettled = true;

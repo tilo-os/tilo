@@ -21,10 +21,9 @@ use smithay::utils::SERIAL_COUNTER;
 use smithay::wayland::shell::PingError;
 use smithay::wayland::shell::xdg::ShellClient;
 
-/// How long a ping may stay unanswered before the app counts as not responding. Long enough for a
-/// busy app to finish a heavy step (opening a large file, a garbage collection), short enough that
-/// a person who clicked learns why nothing happens.
-pub const UNANSWERED: Duration = Duration::from_secs(5);
+/// How long a ping may stay unanswered before the app counts as not responding: the system's one
+/// bound for an app that does not answer ([`tilo_ui_base::interaction::APP_UNANSWERED`]).
+pub const UNANSWERED: Duration = tilo_ui_base::interaction::APP_UNANSWERED;
 
 /// The least time between two pings to an app that answered: input comes in bursts, and one answer
 /// per burst says all there is to know.

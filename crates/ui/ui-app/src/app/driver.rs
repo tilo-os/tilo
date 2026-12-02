@@ -734,6 +734,17 @@ impl Driver {
         again
     }
 
+    /// Serve what came due on the window's clock as a native window's loop does when a deadline
+    /// wakes it and nothing else did: whether the loop draws a frame for it.
+    #[cfg(feature = "native")]
+    pub fn serve_due_deadlines(&mut self) -> bool {
+        let owed = self.app.serve_due_deadlines(false);
+        if owed {
+            self.app.needs_sync = true;
+        }
+        owed
+    }
+
     /// Run a frame now, whatever asked for it, as a caller asks for one after changing anything:
     /// the model is refreshed whole ([`Self::refresh_model`]) and every component pass runs
     /// whatever its observation says ([`tilo_ui_base::component_inputs::forcing`]), so what was written

@@ -378,7 +378,7 @@ pub(super) struct InputRuntime {
     /// Where the pointer last moved, replayed before a press or release
     /// that follows a rebuild under a still pointer.
     pub(super) pointer_replay: crate::pointer_replay::PointerReplay,
-    /// Keys typed before the window's content arrived, waiting for it.
+    /// What the window cannot take yet, waiting in the order it was done ([`super::held_input`]).
     pub(super) held: super::held_input::HeldInput,
     /// Framework chrome took the last input (a press on the window's own History) and the person
     /// has made none since: no frame in between runs a control a widget queued, because the entry

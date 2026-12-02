@@ -119,3 +119,501 @@ tilo_test_env::scenario! {
         assert_eq!(took.borrow().len(), 2, "keys after it go straight to the content");
     }
 }
+
+/// What the window's content heard, in order: each letter it took, `click` for each left press,
+/// and `go` for each press of its Go.
+type Heard = Rc<RefCell<Vec<String>>>;
+
+/// Content that hears letters and left presses wherever they land.
+struct Hears {
+    heard: Heard,
+}
+
+impl Widget for Hears {
+    crate::testing::inert_widget_methods!(leaf_layout);
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        match event {
+            WindowEvent::KeyboardInput { event: key, .. }
+                if key.state == ElementState::Pressed
+                    && let Key::Character(text) = &key.logical_key =>
+            {
+                self.heard.borrow_mut().push(text.to_string());
+                *ctx.handled = true;
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                self.heard.borrow_mut().push("click".to_owned());
+                *ctx.handled = true;
+            }
+            _ => {}
+        }
+    }
+    fn name(&self) -> &'static str {
+        "hears"
+    }
+}
+
+/// A letter as a person types it.
+fn letter(app: &mut App, text: &str) {
+    let key = Key::Character(text.into());
+    for state in [ElementState::Pressed, ElementState::Released] {
+        app.surface_input(
+            &Window,
+            tilo_ui_base::synthetic_input::key_input(&key, state),
+            false,
+        );
+    }
+}
+
+/// A left click at `(x, y)` as a person makes it: the pointer moves there, presses and lets go.
+fn click(app: &mut App, (x, y): (f64, f64)) {
+    for event in [
+        tilo_ui_base::synthetic_input::cursor_moved(x, y),
+        tilo_ui_base::synthetic_input::mouse_press(),
+        tilo_ui_base::synthetic_input::mouse_release(),
+    ] {
+        app.surface_input(&Window, event, false);
+    }
+}
+
+fn frames(app: &mut App) {
+    for _ in 0..3 {
+        frame(app);
+    }
+}
+
+/// A press a Rust app runs in its own process changes what the window shows on the frame after
+/// it: a letter, a click and a letter made before that frame wait for it, and reach the content
+/// in the order they were made.
+#[test]
+fn a_click_between_keys_after_a_rust_apps_press_keeps_its_place() {
+    let heard = Heard::default();
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(Hears {
+            heard: Rc::clone(&heard),
+        }),
+    );
+    frame(&mut app);
+    // The press asked for a frame it has not drawn yet.
+    app.layout.structure_dirty = true;
+    letter(&mut app, "a");
+    click(&mut app, (20.0, 20.0));
+    letter(&mut app, "b");
+    assert!(
+        heard.borrow().is_empty(),
+        "nothing goes before the frame the press asked for"
+    );
+    frames(&mut app);
+    assert_eq!(*heard.borrow(), ["a", "click", "b"]);
+}
+
+/// A window whose content is on its way holds a letter typed in it, and a click and a letter after
+/// that: they reach the content once it stands, in the order they were made.
+#[test]
+fn a_click_between_keys_before_the_content_arrives_keeps_its_place() {
+    let arriving = Arriving::<(), String>::pending(Source::Local);
+    let heard = Heard::default();
+    let shown = Rc::clone(&heard);
+    let view = ArrivingView::new(&arriving, move |()| -> tilo_ui_base::widget::Element {
+        Box::new(Hears {
+            heard: Rc::clone(&shown),
+        })
+    })
+    .holding_input();
+    let mut app = App::new_with_controlled_inputs(crate::State::new(), Box::new(view));
+    frame(&mut app);
+    letter(&mut app, "a");
+    click(&mut app, (20.0, 20.0));
+    letter(&mut app, "b");
+    frames(&mut app);
+    assert!(heard.borrow().is_empty(), "nothing stands to take them yet");
+    arriving.stand(Arrival::Ready(()));
+    frames(&mut app);
+    assert_eq!(*heard.borrow(), ["a", "click", "b"]);
+}
+
+/// The window that stood in for an app on its way hands what was done in it to the app's own
+/// window, which gives it to the app's content in the order it was made: the click with the
+/// letters around it.
+#[cfg(feature = "host")]
+#[test]
+fn a_loading_window_hands_a_click_between_keys_to_the_app_in_its_place() {
+    let mut standing = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(crate::widget::Text::new("Opening")),
+    );
+    standing.stand_in_for_arriving_app();
+    frame(&mut standing);
+    letter(&mut standing, "a");
+    click(&mut standing, (20.0, 20.0));
+    letter(&mut standing, "b");
+    let held = standing.hand_on_held_input();
+    let heard = Heard::default();
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(Hears {
+            heard: Rc::clone(&heard),
+        }),
+    );
+    app.take_over_held_input(held);
+    frames(&mut app);
+    assert_eq!(*heard.borrow(), ["a", "click", "b"]);
+}
+
+/// A press the shell makes in the window behind keys it holds waits behind them: a letter, the
+/// shell's press of Go and a letter reach the window in that order.
+#[test]
+fn a_press_the_shell_makes_behind_held_keys_keeps_its_place() {
+    let heard = Heard::default();
+    let pressed = Rc::clone(&heard);
+    let column = crate::widget::Column::new()
+        .push(Box::new(
+            crate::widget::Button::new("go", "Go")
+                .on_click(move || pressed.borrow_mut().push("go".to_owned())),
+        ))
+        .push(Box::new(Hears {
+            heard: Rc::clone(&heard),
+        }));
+    let mut app = App::new_with_controlled_inputs(crate::State::new(), Box::new(column));
+    frame(&mut app);
+    app.layout.structure_dirty = true;
+    letter(&mut app, "a");
+    app.test_deliver_host_message(
+        crate::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+            name: "Go".to_owned(),
+            role: "Button".to_owned(),
+            identity: None,
+            action: crate::window_targets::TargetAction::Activate,
+            after_input: None,
+            press: None,
+        },
+    );
+    letter(&mut app, "b");
+    assert!(heard.borrow().is_empty(), "everything waits for the frame");
+    frames(&mut app);
+    assert_eq!(*heard.borrow(), ["a", "go", "b"]);
+}
+
+/// Content that hears each letter, and each left press and release as `down` and `up`.
+struct HearsUpAndDown {
+    heard: Heard,
+}
+
+impl Widget for HearsUpAndDown {
+    crate::testing::inert_widget_methods!(leaf_layout);
+    fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        let heard = match event {
+            WindowEvent::KeyboardInput { event: key, .. }
+                if key.state == ElementState::Pressed
+                    && let Key::Character(text) = &key.logical_key =>
+            {
+                text.to_string()
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => match state {
+                ElementState::Pressed => "down".to_owned(),
+                ElementState::Released => "up".to_owned(),
+            },
+            _ => return,
+        };
+        self.heard.borrow_mut().push(heard);
+        *ctx.handled = true;
+    }
+    fn name(&self) -> &'static str {
+        "hears up and down"
+    }
+}
+
+/// A press and its release go on together: a release follows a press that went on at once, though
+/// something waits by then, and waits with a press that waited, so no drag is left half made.
+#[test]
+fn a_press_and_its_release_go_on_together() {
+    let heard = Heard::default();
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(HearsUpAndDown {
+            heard: Rc::clone(&heard),
+        }),
+    );
+    frame(&mut app);
+    let press = |app: &mut App| {
+        for event in [
+            tilo_ui_base::synthetic_input::cursor_moved(20.0, 20.0),
+            tilo_ui_base::synthetic_input::mouse_press(),
+        ] {
+            app.surface_input(&Window, event, false);
+        }
+    };
+    let release = |app: &mut App| {
+        app.surface_input(
+            &Window,
+            tilo_ui_base::synthetic_input::mouse_release(),
+            false,
+        );
+    };
+
+    press(&mut app);
+    assert_eq!(*heard.borrow(), ["down"], "nothing waits: the press goes");
+    app.layout.structure_dirty = true;
+    letter(&mut app, "a");
+    release(&mut app);
+    assert_eq!(
+        *heard.borrow(),
+        ["down", "up"],
+        "the release follows its press, ahead of the letter that waits"
+    );
+    frames(&mut app);
+    assert_eq!(*heard.borrow(), ["down", "up", "a"]);
+
+    app.layout.structure_dirty = true;
+    letter(&mut app, "b");
+    press(&mut app);
+    release(&mut app);
+    assert_eq!(
+        heard.borrow().len(),
+        3,
+        "a press behind a letter that waits waits, and its release with it"
+    );
+    frames(&mut app);
+    assert_eq!(*heard.borrow(), ["down", "up", "a", "b", "down", "up"]);
+}
+
+/// The window's own chrome takes what the person does in it at once, while keys wait for the
+/// app: its search, its History and the dialog that closes it each take a key and a press
+/// straight away, and the key that waits still reaches the content.
+#[cfg(all(feature = "model", not(target_os = "android")))]
+#[test]
+fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
+    use crate::close_admission::Choice;
+    use crate::host_chrome::model::CommandGroup;
+    // The content is on its way, so the letter waits through every frame until it stands.
+    let arriving = Arriving::<(), String>::pending(Source::Local);
+    let heard = Heard::default();
+    let shown = Rc::clone(&heard);
+    let view = ArrivingView::new(&arriving, move |()| -> tilo_ui_base::widget::Element {
+        Box::new(Hears {
+            heard: Rc::clone(&shown),
+        })
+    })
+    .holding_input();
+    let mut app = super::testing::app_with_root(crate::State::new(), Box::new(view));
+    frame(&mut app);
+    letter(&mut app, "a");
+    assert!(
+        heard.borrow().is_empty(),
+        "the letter waits for the content"
+    );
+    let goes_at_once = |app: &mut App, chrome: &str| {
+        let key = tilo_ui_base::synthetic_input::key_input(
+            &Key::Character("x".into()),
+            ElementState::Pressed,
+        );
+        assert!(
+            app.hold_input(key).is_some(),
+            "{chrome} takes a key at once"
+        );
+        assert!(
+            app.hold_input(tilo_ui_base::synthetic_input::mouse_press())
+                .is_some(),
+            "{chrome} takes a press at once"
+        );
+        assert!(
+            app.hold_input(tilo_ui_base::synthetic_input::mouse_release())
+                .is_some(),
+            "{chrome} takes the release with it"
+        );
+    };
+
+    app.open_action_palette();
+    assert!(app.palette_open());
+    goes_at_once(&mut app, "search");
+    app.close_action_palette();
+
+    let history = |app: &mut App| {
+        let toggle = app
+            .host_commands(false)
+            .into_iter()
+            .find(|command| command.group == CommandGroup::History)
+            .expect("the window has a History");
+        assert!(app.invoke_host_command(&toggle.invocation().expect("it can be run")));
+        frame(app);
+    };
+    history(&mut app);
+    assert!(app.history_open());
+    goes_at_once(&mut app, "History");
+    history(&mut app);
+    assert!(!app.history_open());
+
+    let platform = app.input.platform;
+    app.close_admission.show(
+        "close-title",
+        "close-unsaved",
+        &[Choice::Save, Choice::Discard, Choice::KeepEditing],
+        platform,
+    );
+    goes_at_once(&mut app, "the dialog that closes the window");
+    app.close_admission.dismiss();
+
+    arriving.stand(Arrival::Ready(()));
+    frames(&mut app);
+    assert_eq!(
+        *heard.borrow(),
+        ["a"],
+        "the key that waited reaches the content"
+    );
+}
+
+/// The view a window shows in place of another, as a phone's window shows the app the person
+/// opened in place of the shell.
+struct Switches {
+    first: Hears,
+    second: Hears,
+    switched: Rc<std::cell::Cell<bool>>,
+}
+
+impl tilo_ui_base::widget::Decorator for Switches {
+    type Inner = dyn Widget;
+    fn inner(&self) -> &(dyn Widget + 'static) {
+        if self.switched.get() {
+            &self.second
+        } else {
+            &self.first
+        }
+    }
+    fn inner_mut(&mut self) -> &mut (dyn Widget + 'static) {
+        if self.switched.get() {
+            &mut self.second
+        } else {
+            &mut self.first
+        }
+    }
+    fn name(&self) -> &'static str {
+        "switches"
+    }
+}
+
+/// What waits in a window waits in the window, not in the view it shows: a window that shows
+/// another view before what waited goes on gives it to the view it shows then, in its order.
+#[test]
+fn a_window_that_shows_another_view_keeps_what_waits() {
+    let (first, second) = (Heard::default(), Heard::default());
+    let switched = Rc::new(std::cell::Cell::new(false));
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(Switches {
+            first: Hears {
+                heard: Rc::clone(&first),
+            },
+            second: Hears {
+                heard: Rc::clone(&second),
+            },
+            switched: Rc::clone(&switched),
+        }),
+    );
+    frame(&mut app);
+    app.layout.structure_dirty = true;
+    letter(&mut app, "a");
+    click(&mut app, (20.0, 20.0));
+    letter(&mut app, "b");
+    switched.set(true);
+    frames(&mut app);
+    assert!(
+        first.borrow().is_empty(),
+        "the view it no longer shows hears nothing"
+    );
+    assert_eq!(*second.borrow(), ["a", "click", "b"]);
+}
+
+/// What waits on the window's own work waits no longer than an app may leave a press
+/// unanswered: a press whose frame never comes (a call that runs on) keeps a letter typed after
+/// it until then, the window asks to be woken then, and the letter goes on with nothing else
+/// done.
+#[test]
+fn what_waits_on_the_windows_own_work_goes_on_when_it_has_waited_long_enough() {
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let started = tilo_process_services::time::now();
+    let heard = Heard::default();
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(Hears {
+            heard: Rc::clone(&heard),
+        }),
+    );
+    frame(&mut app);
+    app.layout.structure_dirty = true;
+    letter(&mut app, "a");
+    let bound = started
+        .checked_add(tilo_ui_base::interaction::APP_UNANSWERED)
+        .expect("the clock reaches it");
+    assert_eq!(
+        app.held_input_deadline(),
+        Some(bound),
+        "the window asks to be woken when the letter has waited long enough"
+    );
+    // The work never ends: each look before the bound keeps the letter.
+    assert!(!app.give_held(Some(&Window)));
+    assert!(heard.borrow().is_empty());
+    clock.advance(tilo_ui_base::interaction::APP_UNANSWERED);
+    assert!(
+        app.give_held(Some(&Window)),
+        "the letter goes on at the bound"
+    );
+    assert_eq!(*heard.borrow(), ["a"]);
+    assert_eq!(
+        app.held_input_deadline(),
+        None,
+        "nothing is left to wake for"
+    );
+}
+
+/// A press the shell makes on a control the window has not drawn waits for the frame that draws
+/// it, with what was done after it behind it, and the window asks to be woken when it stops
+/// waiting: then the press is given up and what waited behind it goes on.
+#[test]
+fn a_press_on_a_control_never_drawn_lets_what_waits_behind_it_go_on() {
+    let mut clock = tilo_process_services::time::testing::MonotonicHold::hold(
+        tilo_process_services::time::now(),
+    );
+    let pressed = tilo_process_services::time::now();
+    let heard = Heard::default();
+    let mut app = App::new_with_controlled_inputs(
+        crate::State::new(),
+        Box::new(Hears {
+            heard: Rc::clone(&heard),
+        }),
+    );
+    frames(&mut app);
+    app.test_deliver_host_message(
+        crate::floating_surface::FloatingSurfaceHostMessage::PressTarget {
+            name: "Never drawn".to_owned(),
+            role: "Button".to_owned(),
+            identity: None,
+            action: crate::window_targets::TargetAction::Activate,
+            after_input: None,
+            press: None,
+        },
+    );
+    letter(&mut app, "a");
+    frames(&mut app);
+    assert!(
+        heard.borrow().is_empty(),
+        "the letter waits behind the press"
+    );
+    assert_eq!(
+        app.held_input_deadline(),
+        pressed.checked_add(HeldPress::PATIENCE),
+        "the window asks to be woken when the press stops waiting"
+    );
+    clock.advance(HeldPress::PATIENCE);
+    frame(&mut app);
+    assert_eq!(*heard.borrow(), ["a"]);
+}

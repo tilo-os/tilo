@@ -1023,6 +1023,19 @@ pub trait Widget {
         defaults::take_focus_request(self.children_mut())
     }
 
+    /// Whether `event`, a key or what an input method gives, typed with `modifiers`, waits for the
+    /// answer this subtree awaits (a press its app has not answered) before anything in the
+    /// window takes it: a key the answer's view is for (the
+    /// field it opens, Enter, Tab, a system chord), unlike a letter the view places at once. The
+    /// window holds what waits, in order, and hands it on once the answer is drawn.
+    fn keeps_input(
+        &mut self,
+        event: &winit::event::WindowEvent,
+        modifiers: winit::event::Modifiers,
+    ) -> bool {
+        defaults::keeps_input(self.children_mut(), event, modifiers)
+    }
+
     /// Role, name/description/value, and [`AccessState`](crate::a11y::AccessState).
     fn accessibility(&self) -> Option<crate::a11y::AccessNode> {
         None
