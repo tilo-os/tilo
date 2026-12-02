@@ -146,6 +146,8 @@ pub mod published;
 mod reading;
 #[cfg(test)]
 mod record_actions_tests;
+#[cfg(test)]
+mod record_content_tests;
 pub(crate) mod records;
 #[cfg(test)]
 mod root_holder_login_tests;
@@ -181,6 +183,8 @@ pub(crate) mod terminal;
 pub(crate) mod ticket;
 #[cfg(test)]
 mod ticket_tests;
+#[cfg(test)]
+mod two_devices_tests;
 pub(crate) mod unclaimed;
 #[cfg(test)]
 mod unclaimed_tests;

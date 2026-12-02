@@ -952,10 +952,15 @@ impl Workspaces {
         may_read_content(
             address,
             |address| {
-                self.naming_content_in(&asking.reading, &asking.person, address)
-                    .into_iter()
-                    .map(|named| (named.app, named.kind, named.id))
-                    .collect()
+                self.naming_content_in(
+                    &asking.reading,
+                    &asking.person,
+                    address,
+                    super::Asked::FromAnotherDevice,
+                )
+                .into_iter()
+                .map(|named| (named.app, named.kind, named.id))
+                .collect()
             },
             |app, kind, id| {
                 // The record the resource is in is one the asker reaches; the read of the

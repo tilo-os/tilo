@@ -3142,18 +3142,29 @@ impl Workspaces {
         let Ok(reading) = self.reading_now(workspace).await else {
             return Vec::new();
         };
-        self.naming_content_in(&reading, reader, address)
+        self.naming_content_in(&reading, reader, address, Asked::Here)
     }
 
     /// [`Self::store_naming_content`] from `reading`, the copy a link's answer holds already: read
-    /// without the workspace's lock, on a thread of its own.
+    /// without the workspace's lock, on a thread of its own. Asked from another device, a resource
+    /// whose readers stay on this device ([`collab_types::Readers::Device`]) names nothing: its
+    /// person reads it here alone, never on another device of theirs.
     fn naming_content_in(
         &self,
         reading: &readings::Reading,
         reader: &str,
         address: &str,
+        asked: Asked,
     ) -> Vec<NamingResource> {
-        let may_read = resources::may_read_in(reading, reader);
+        let reads = resources::may_read_in(reading, reader);
+        let may_read = |readers: &str| {
+            reads(readers)
+                && (asked == Asked::Here
+                    || !matches!(
+                        collab_types::Readers::parse(readers),
+                        Some(collab_types::Readers::Device(_))
+                    ))
+        };
         let named = reading.store().naming_content(address, &may_read);
         let kinds = self.inner.host.surfaces.kinds();
         // A resource whose kind no app here declares is decided by no app's rules: it names
@@ -4386,4 +4397,12 @@ impl Workspaces {
     pub fn revocations(&self) -> RevocationList {
         self.inner.host.revocations.read_recover().clone()
     }
+}
+
+/// Where content asked for by its address is asked from: this device, or another one, which
+/// reads no resource that stays on this device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Here,
+    FromAnotherDevice,
 }

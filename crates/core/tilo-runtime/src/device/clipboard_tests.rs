@@ -14,137 +14,18 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, InvokeArgument, InvokeRequest, ReceiptStatus,
     RemoteActionTarget,
 };
 use tilo_actions::{ActionAddress, InvocationId};
-use tilo_device_identity::login::{ISSUE, LOG_IN, Place};
-use tilo_peer_state::actions::{ACTIONS_ALPN, ActionService, NoActions};
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 
 use super::*;
-use crate::device::ticket::Tickets;
-use crate::device::ticket_tests::{self, Issuing};
-
-/// Two of one person's devices on this machine, holding one workspace both are members of: the
-/// second logged in with a ticket the first issued.
-pub(in crate::device) struct TwoDevices {
-    pub(in crate::device) person: [u8; 32],
-    /// The workspace both are members of: where the copies are shared.
-    pub(in crate::device) workspace: String,
-    pub(in crate::device) first: Arc<ServiceWorkspaces>,
-    pub(in crate::device) first_cert: DeviceCert,
-    /// The first device's own actions, its root-only ones among them.
-    pub(in crate::device) first_tickets: Tickets,
-    pub(in crate::device) second: Arc<ServiceWorkspaces>,
-    pub(in crate::device) second_cert: DeviceCert,
-    /// The first device's action service, served by the daemon that issued the ticket.
-    pub(in crate::device) first_router: iroh::protocol::Router,
-    /// The second device's action service.
-    pub(in crate::device) _second_router: iroh::protocol::Router,
-    /// The key the second device's daemon holds, as it does until the device ends.
-    pub(in crate::device) _second_daemon: tilo_device_identity::persist::DeviceKeyLock,
-    pub(in crate::device) state: tempfile::TempDir,
-}
-
-pub(in crate::device) async fn two_devices() -> TwoDevices {
-    let Issuing {
-        workspace,
-        issuer,
-        state,
-        issuer_cert: _,
-        tickets,
-        router,
-    } = ticket_tests::issuing().await;
-    let first_cert = issuer.device_cert();
-    let person = first_cert.user_public_key;
-    let printed = ticket_tests::ask_device(&tickets, ISSUE, json!({}))
-        .await
-        .expect("the first device issues a ticket");
-    let text = printed["ticket"].as_str().expect("a ticket").to_owned();
-
-    // A second computer with no certificate of the person's logs in with it.
-    let second_key = SigningKey::from_bytes(&[0x73; 32]);
-    let (_, placeholder) = ticket_tests::enrol(
-        &SigningKey::from_bytes(&[0x74; 32]),
-        "the desk",
-        tilo_user_identity::DeviceCapabilities::member(),
-    );
-    let second_endpoint = ticket_tests::endpoint(&second_key).await;
-    let place = Place::at(
-        state.path().join("desk"),
-        tilo_device_identity::IdentityPaths::under(state.path().join("desk-keys")),
-    );
-    let second_daemon = ticket_tests::the_daemons_key(place.keys(), &second_key);
-    let desk = Tickets::new(
-        (second_key.clone(), placeholder),
-        second_endpoint.clone(),
-        None,
-        ticket_tests::no_root(),
-        None,
-        None,
-        place,
-        ActionService::new(second_key.clone(), Arc::new(NoActions)),
-    );
-    ticket_tests::ask_device(
-        &desk,
-        LOG_IN,
-        json!({"ticket": text, "agent": "Codex", "label": "Desk"}),
-    )
-    .await
-    .expect("the first device certifies the second");
-    let login = desk
-        .logged_in()
-        .borrow()
-        .clone()
-        .expect("the second device starts again as the device it became");
-    second_endpoint.close().await;
-
-    // Its daemon starts again as that device, and holds the workspace the login entered.
-    let second = ServiceWorkspaces::open_for_test(
-        &state.path().join("desk-service"),
-        &second_key,
-        &login.cert,
-        &tilo_api::daemon::enter::server_of(&login)
-            .await
-            .expect("the second device's server"),
-    )
-    .await
-    .expect("the second device's service opens");
-    let entered = tilo_test_env::within(
-        "the second device enters",
-        tilo_api::daemon::enter::connect(&second_key, &login, Some(second.lent())),
-    )
-    .await
-    .expect("the second device enters");
-    tilo_test_env::within(
-        "the second device holds the workspace",
-        second.hold(&entered),
-    )
-    .await;
-    let second_cert = second.device_cert();
-    let second_router = iroh::protocol::Router::builder(second.endpoint())
-        .accept(ACTIONS_ALPN, second.copies().action_service())
-        .spawn();
-    TwoDevices {
-        person,
-        workspace: workspace.to_string(),
-        first: issuer,
-        first_cert,
-        first_tickets: tickets,
-        second,
-        second_cert,
-        first_router: router,
-        _second_router: second_router,
-        _second_daemon: second_daemon,
-        state,
-    }
-}
+use crate::device::two_devices_tests::{TwoDevices, two_devices};
 
 /// Where `workspaces`' endpoint is bound on this machine, as one of the person's devices says
 /// it.

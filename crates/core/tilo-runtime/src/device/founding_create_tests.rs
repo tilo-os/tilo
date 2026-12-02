@@ -27,12 +27,12 @@ use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::workspaces::at_root::Decided;
-use tilo_workspace_service::workspaces::person_workspace;
-use tilo_workspace_service::workspaces::person_workspace::devices::{DEVICES, Devices};
 
 use super::*;
-use crate::device::clipboard::tests::{TwoDevices, two_devices};
 use crate::device::ticket_tests;
+use crate::device::two_devices_tests::{
+    TwoDevices, founding_and_desk, holds_person_workspace, keep,
+};
 
 /// The second device's key, as the fixture made it: what its programs' API is served as.
 const DESK_KEY: [u8; 32] = [0x73; 32];
@@ -64,56 +64,6 @@ impl tilo_api::session::Here for Desk {
     ) -> tilo_api::session::FoundingAnswer<'_> {
         Box::pin(ask(&self.workspaces, creating))
     }
-}
-
-/// Keep `cert` in the person's devices record `workspaces` holds.
-async fn keep(workspaces: &ServiceWorkspaces, cert: &DeviceCert) {
-    let own = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
-    person_workspace::apply_on(
-        workspaces.copies(),
-        &own,
-        DEVICES,
-        Devices::keeping(cert).expect("a device certificate encodes"),
-    )
-    .await
-    .expect("the person's record takes a device");
-}
-
-/// The two devices: the first keeps the person's root, founded their own workspace and makes
-/// their workspaces here, and its record lists the second, which holds the person's own workspace
-/// as every other device of theirs does, as a member copy of the first's.
-async fn founding_and_desk() -> TwoDevices {
-    let devices = two_devices().await;
-    person_workspace::found_named_by_the_fixture(devices.first.copies())
-        .await
-        .expect("the person's own workspace");
-    devices.first.offer_workspaces_here("Laptop");
-    keep(&devices.first, &devices.second_cert).await;
-    holds_person_workspace(&devices, &devices.second).await;
-    devices
-}
-
-/// `device`, one of the person's that the founding device's record lists, holds the person's own
-/// workspace as a member copy of the founding device's, as every other device of theirs does.
-async fn holds_person_workspace(devices: &TwoDevices, device: &ServiceWorkspaces) {
-    let own = person_workspace_id(&devices.person);
-    let hint = devices
-        .first
-        .copies()
-        .hosts(&own)
-        .await
-        .expect("the founding device hosts the person's own workspace")
-        .into_iter()
-        .find(|hint| hint.host.device_public_key == devices.first_cert.device_public_key)
-        .expect("it says where it serves it");
-    tilo_test_env::within(
-        "the device holds the person's own workspace",
-        device
-            .copies()
-            .hold_as_member(WorkspaceId::parse(&own).unwrap(), &hint),
-    )
-    .await
-    .expect("the device holds the person's own workspace");
 }
 
 /// A third device of the person's, certified by their root and listed in their devices record,

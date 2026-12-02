@@ -35,50 +35,70 @@ pub fn named_reference(value: &str) -> Option<&str> {
 
 /// The content address (lowercase BLAKE3 hex) a record's value names: a `tilo.content:<reference>`
 /// address, a `tilo-blob://<reference>` link, or a kept value's stored form
-/// (`blake3:<hex>:<len>[:<reference>]`), its reference with or without the key that opens it.
-/// What a record names this way is what its readers read by the address; `None` for a value that
-/// names no content.
+/// (`blake3:<hex>:<len>[:<reference>]`, [`stored_reference`]), its reference with or without the
+/// key that opens it. What a record names this way is what its readers read by the address; `None`
+/// for a value that names no content.
 pub fn named_content(value: &str) -> Option<String> {
     let value = value.trim();
     let reference = value
         .strip_prefix(tilo_content::BLOB_SCHEME)
         .or_else(|| content_hash(value))
-        .map(str::to_owned)
         .or_else(|| stored_reference(value))?;
-    tilo_content::content_address(&reference)
+    tilo_content::content_address(reference)
 }
 
-/// The reference a kept value's stored form names (`blake3:<hex>:<len>[:<reference>]`), when
-/// `value` is one: what a field holding binary data says, and a rich text's picture paragraph.
-fn stored_reference(value: &str) -> Option<String> {
-    let (hash, rest) = value.strip_prefix("blake3:")?.split_once(':')?;
-    let (length, reference) = match rest.split_once(':') {
-        Some((length, reference)) => (length, reference),
-        None => (rest, hash),
-    };
+/// What a kept value's stored form starts with.
+const STORED: &str = "blake3:";
+
+/// The reference a kept value's stored form names, when `value` is exactly one: `blake3:`, the
+/// 64 hex digits of the bytes' hash, their length, and the reference they are kept under when it
+/// is not the hash itself. What a field holding binary data says, and a rich text's picture
+/// paragraph. Anything less names nothing: a short or non-hex hash, a length that is no number, a
+/// reference that is none.
+fn stored_reference(value: &str) -> Option<&str> {
+    let mut parts = value.strip_prefix(STORED)?.splitn(3, ':');
+    let (hash, length) = (parts.next()?, parts.next()?);
+    let reference = parts.next().unwrap_or(hash);
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
     length.parse::<u64>().ok()?;
-    tilo_content::valid_reference(reference).then(|| reference.to_owned())
+    tilo_content::valid_reference(reference).then_some(reference)
 }
 
-/// Every content address `text` names anywhere in it ([`named_content`]): a `tilo-blob://` link
-/// or a `tilo.content:` address standing alone, or inside a page's words, as a picture placed in
-/// a document is (`![plan](tilo-blob://<hash>)`).
+/// Every content address `text` names anywhere in it ([`named_content`]): a `tilo-blob://` link,
+/// a `tilo.content:` address or a kept value's stored form standing alone, or inside a page's
+/// words, as a picture placed in a document is (`![plan](tilo-blob://<hash>)`). The stored form is
+/// read by the one parser [`named_content`] reads it with ([`stored_reference`]).
 pub fn contents_named_in(text: &str) -> impl Iterator<Item = String> + '_ {
     const CONTENT_ADDRESS: &str = "tilo.content:";
-    [tilo_content::BLOB_SCHEME, CONTENT_ADDRESS]
+    // How far a name runs: a reference is its hash and, for sealed content, the key after a `.`;
+    // a stored form's parts are joined by `:`.
+    let name_at = |rest: &str, separators: &[char]| {
+        let end = rest
+            .find(|c: char| {
+                !(c.is_ascii_alphanumeric()
+                    || matches!(c, '.' | '-' | '_')
+                    || separators.contains(&c))
+            })
+            .unwrap_or(rest.len());
+        rest.get(..end)
+            .map(|name| name.trim_end_matches('.').to_owned())
+    };
+    let linked = [tilo_content::BLOB_SCHEME, CONTENT_ADDRESS]
         .into_iter()
         .flat_map(move |prefix| {
             text.match_indices(prefix).filter_map(move |(at, _)| {
-                let rest = text.get(at.saturating_add(prefix.len())..)?;
-                // A reference is its hash and, for sealed content, the key after a `.`.
-                let end = rest
-                    .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
-                    .unwrap_or(rest.len());
-                let reference = rest.get(..end)?.trim_end_matches('.');
-                tilo_content::content_address(reference)
+                let reference = name_at(text.get(at.saturating_add(prefix.len())..)?, &[])?;
+                tilo_content::content_address(&reference)
                     .or_else(|| tilo_content::content_address(reference.get(..64)?))
             })
-        })
+        });
+    let stored = text.match_indices(STORED).filter_map(move |(at, _)| {
+        let named = name_at(text.get(at..)?, &[':'])?;
+        tilo_content::content_address(stored_reference(&named)?)
+    });
+    linked.chain(stored)
 }
 
 pub use tilo_action_types::InvocationId;
@@ -341,16 +361,35 @@ mod tests {
             (format!("blake3:{hash}:40"), hash.clone()),
             (format!("blake3:{hash}:40:{sealed}"), "b2".repeat(32)),
         ] {
-            assert_eq!(named_content(&value), Some(address), "{value}");
+            assert_eq!(named_content(&value), Some(address.clone()), "{value}");
+            // The index reads a value, and a page's words, by the same parser.
+            for text in [value.clone(), format!("see ({value}). Then more.")] {
+                assert_eq!(
+                    contents_named_in(&text).collect::<Vec<_>>(),
+                    vec![address.clone()],
+                    "{text}"
+                );
+            }
         }
         for value in [
             hash.clone(),
             format!("blake3:{hash}"),
             format!("blake3:{hash}:not-a-length"),
+            format!("blake3:{hash}:-1"),
+            format!("blake3:{hash}:40:"),
+            format!("blake3:{hash}:40:not-a-reference"),
+            format!("blake3:{}:40", &hash[..63]),
+            format!("blake3:{}:40", "g".repeat(64)),
+            format!("blake3:{hash}0:40"),
             "blake3:short:1".to_owned(),
             "a note that mentions blake3:".to_owned(),
         ] {
             assert_eq!(named_content(&value), None, "{value} names no content");
+            assert_eq!(
+                contents_named_in(&value).next(),
+                None,
+                "{value} names no content in the index"
+            );
         }
     }
 
