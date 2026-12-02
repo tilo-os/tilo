@@ -261,6 +261,16 @@ impl Workspaces {
     /// device the workspace was founded on: whoever hands it the workspace
     /// names it, in the role they chose for it.
     pub(super) async fn name_own_host(&self, hosted: &mut HostedWorkspace) -> Result<(), String> {
+        let addr = self.endpoint_addr();
+        self.name_own_host_at(hosted, &addr).await
+    }
+
+    /// [`Self::name_own_host`], answering at `addr`.
+    pub(super) async fn name_own_host_at(
+        &self,
+        hosted: &mut HostedWorkspace,
+        addr: &EndpointAddr,
+    ) -> Result<(), String> {
         let host = &self.inner.host;
         let own = host.cert.device_public_key;
         let (others, unnamed) = {
@@ -291,7 +301,7 @@ impl Workspaces {
                 .transport_hint(&host.key)
                 .map_err(|error| error.to_string())?
         } else {
-            self.transport_hint(hosted)
+            self.signed_hint(hosted.workspace_id(), self.own_role(hosted), addr)
                 .map_err(|error| error.to_string())?
         };
         // A start that answers where it answered before changes nothing: the copy is cloned for
@@ -665,15 +675,14 @@ impl Workspaces {
             return;
         };
         let mut hosted = state.lock().await;
+        // A session there already is left as it is: the hand-over names the holder in the
+        // governance, and the next `dial_holders` moves the session to that address.
         if hosted.holders.sessions.contains_key(&device) {
             return;
         }
-        let workspace_id = hosted.workspace_id();
-        let Some(link) = self.inner.direct.link(workspace_id) else {
+        let Some(link) = self.inner.direct.link(hosted.workspace_id()) else {
             return;
         };
-        let links = hosted.holders.links.clone();
-        let name = hosted.workspace().to_owned();
         let Ok(signed) =
             tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint(
                 answered,
@@ -681,22 +690,8 @@ impl Workspaces {
         else {
             return;
         };
-        let dialing = tokio::spawn(super::holding::dial_holder(
-            link,
-            self.inner.host.endpoint.clone(),
-            signed.endpoint_addr.clone(),
-            device,
-            links,
-            name,
-            Arc::downgrade(&self.inner),
-        ));
-        hosted.holders.sessions.insert(
-            device,
-            super::holding::Session {
-                addr: signed.endpoint_addr,
-                _dialling: super::holding::AbortOnDrop::new(dialing),
-            },
-        );
+        self.hold_session(&mut hosted, &link, device, signed.endpoint_addr);
+        drop(hosted);
     }
 
     /// The address `reached` signs for `workspace` in `role`, checked to be its

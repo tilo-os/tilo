@@ -10,7 +10,7 @@ use tilo_resource::Id;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
 use crate::workspaces::Workspaces;
-use crate::workspaces::fixtures::{device_cert, test_host_keyed};
+use crate::workspaces::fixtures::{TestHost, device_cert, test_host_keyed};
 use crate::workspaces::person_workspace::devices::{DEVICES, Devices};
 use crate::workspaces::person_workspace::{apply_on, found_named_by_the_fixture, read_on};
 
@@ -218,7 +218,7 @@ async fn dialled_at(
     addr: &iroh_base::EndpointAddr,
 ) {
     bounded(
-        "the first server dialling the computer at its new address",
+        "a holder dialling the other where the other is named now",
         LET_IN_WITHIN,
         async {
             loop {
@@ -228,7 +228,7 @@ async fn dialled_at(
                     held.holders
                         .sessions
                         .get(&other)
-                        .map(|session| session.addr.clone())
+                        .map(|session| session.addr.borrow().clone())
                 };
                 if dialled.as_ref() == Some(addr) {
                     return;
@@ -350,4 +350,129 @@ async fn a_holder_that_comes_back_elsewhere_is_dialled_where_it_now_is() {
     ] {
         bounded(what, STARTS_WITHIN, host.shutdown()).await;
     }
+}
+
+/// Have `host` name itself in `workspace` at its address and a relay besides, as a holder does
+/// when its relay changes: the address the workspace names it at now.
+async fn name_elsewhere(host: &TestHost, workspace: &str) -> iroh_base::EndpointAddr {
+    let mut elsewhere = host.node_addr();
+    elsewhere.addrs.insert(iroh_base::TransportAddr::Relay(
+        "https://moved.relay.invalid".parse().unwrap(),
+    ));
+    let held = host.workspaces().workspace(workspace).await.unwrap();
+    host.workspaces()
+        .name_own_host_at(&mut *held.lock().await, &elsewhere)
+        .await
+        .expect("the holder names its new address");
+    tilo_delivery_protocol::workspace_join::reachable(&elsewhere)
+}
+
+/// The person's computer and their server hold the person's own workspace, linked. The holder
+/// with the greater key names itself at another address, as it does when its relay changes, and
+/// the other's link to it stays up: no dial is made again, and the link carries the next write.
+/// Once that link ends, the next dial goes to the address it was named at last.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_holder_that_moves_keeps_its_live_link() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let (desk_key, desk_cert) = device_cert(&root, "computer", DeviceCapabilities::member());
+    let (server_key, server_cert) = device_cert(&root, "server", DeviceCapabilities::member());
+    let (_, phone_cert) = device_cert(&root, "phone", DeviceCapabilities::member());
+
+    let (desk, _desk_keys) = bounded(
+        "the computer starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[0].path(), &desk_key, &desk_cert),
+    )
+    .await;
+    let own = found_named_by_the_fixture(desk.workspaces())
+        .await
+        .expect("the computer founds the person's own workspace");
+    let (server, _server_keys) = bounded(
+        "the server starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[1].path(), &server_key, &server_cert),
+    )
+    .await;
+    bounded(
+        "the computer handing the workspace to the server",
+        HANDED_WITHIN,
+        desk.workspaces().attach_server(
+            &own,
+            server_cert.device_public_key,
+            server.node_addr(),
+            CopyRole::KeyHolder,
+        ),
+    )
+    .await
+    .expect("the server takes the person's workspace");
+
+    // The lesser key's dial carries the pair, so that holder's link is the one a move must
+    // leave up.
+    let (stays, travels, mover) = if desk_cert.device_public_key < server_cert.device_public_key {
+        (desk, server, server_cert.device_public_key)
+    } else {
+        (server, desk, desk_cert.device_public_key)
+    };
+    current_with(
+        stays.workspaces(),
+        &own,
+        mover,
+        "the holders linking",
+        LET_IN_WITHIN,
+    )
+    .await;
+    let held = stays.workspaces().workspace(&own).await.unwrap();
+    let links = held.lock().await.holders.links.clone();
+    let dialled = links.dials(&mover).len();
+
+    let named = name_elsewhere(&travels, &own).await;
+    dialled_at(stays.workspaces(), &own, mover, &named).await;
+
+    bounded(
+        "the moved holder's write reaching the other over the same link",
+        LET_IN_WITHIN,
+        keep_until_made(
+            travels.workspaces().clone(),
+            own.clone(),
+            phone_cert.clone(),
+        ),
+    )
+    .await;
+    holds_devices(
+        stays.workspaces(),
+        &own,
+        "the other holder taking in the moved holder's write",
+        &[&phone_cert],
+    )
+    .await;
+    assert_eq!(
+        links.dials(&mover).len(),
+        dialled,
+        "a move left the link that is up as it was, dialling nothing again"
+    );
+    assert_eq!(
+        links.now().get(&mover),
+        Some(&crate::workspaces::links::Link::Current)
+    );
+
+    // The link ends: the next dial goes where the holder was named last.
+    bounded(
+        "the moved holder stopping",
+        STARTS_WITHIN,
+        travels.shutdown(),
+    )
+    .await;
+    bounded("the other holder dialling again", LET_IN_WITHIN, async {
+        while links.dials(&mover).len() == dialled {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert_eq!(
+        links.dials(&mover).last(),
+        Some(&named),
+        "the dial after the link ended went to the address the holder was named at last"
+    );
+    bounded("the other holder stopping", STARTS_WITHIN, stays.shutdown()).await;
 }

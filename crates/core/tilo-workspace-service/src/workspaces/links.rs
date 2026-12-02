@@ -37,6 +37,9 @@ struct LinksInner {
     /// lacks.
     content_missing: std::sync::atomic::AtomicU32,
     changed: tokio::sync::Notify,
+    /// The address of each dial to each device, in turn.
+    #[cfg(feature = "test-support")]
+    dials: std::sync::Mutex<BTreeMap<[u8; 32], Vec<iroh_base::EndpointAddr>>>,
 }
 
 impl Links {
@@ -91,5 +94,27 @@ impl Links {
     /// Have the next [`Self::changed`] return at once.
     pub(super) fn touch(&self) {
         self.0.changed.notify_one();
+    }
+
+    /// This device dials `device` at `addr`.
+    #[cfg(feature = "test-support")]
+    pub(super) fn dialling(&self, device: [u8; 32], addr: &iroh_base::EndpointAddr) {
+        self.0
+            .dials
+            .lock_recover()
+            .entry(device)
+            .or_default()
+            .push(addr.clone());
+    }
+
+    /// Where this device dialled `device`, each dial in turn.
+    #[cfg(all(test, feature = "test-support"))]
+    pub(super) fn dials(&self, device: &[u8; 32]) -> Vec<iroh_base::EndpointAddr> {
+        self.0
+            .dials
+            .lock_recover()
+            .get(device)
+            .cloned()
+            .unwrap_or_default()
     }
 }

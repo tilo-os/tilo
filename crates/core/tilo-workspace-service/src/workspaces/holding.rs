@@ -133,13 +133,6 @@ pub(super) fn handed_by(path: &std::path::Path) -> Option<WorkspaceDeviceHintV1>
 /// Aborts its task when dropped.
 pub(super) struct AbortOnDrop(tokio::task::JoinHandle<()>);
 
-impl AbortOnDrop {
-    /// Keep `task` running until this guard is dropped.
-    pub(super) fn new(task: tokio::task::JoinHandle<()>) -> Self {
-        Self(task)
-    }
-}
-
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
@@ -711,51 +704,65 @@ impl Workspaces {
         let Some(link) = self.inner.direct.link(hosted.workspace_id()) else {
             return;
         };
-        for holder in &named {
+        // A holder is dialled where the governance names it: each holder names its own address
+        // again as it starts, so a naming is the newest address it signed. The hand-over's
+        // address stands only for a device the governance does not name.
+        for holder in named {
             let dialled = holder.device_certificate.device_public_key;
-            // A holder is dialled where the governance names it: each holder names its own
-            // address again as it starts, so a naming is the newest address it signed. The
-            // hand-over's address stands only for a device the governance does not name. A
-            // holder named somewhere new since its session started is dialled there from now
-            // on, at once: one that came back on another address is reached without waiting
-            // for it to dial.
-            let addr = &holder.endpoint_addr;
-            if dialled == own
-                || hosted
-                    .holders
-                    .sessions
-                    .get(&dialled)
-                    .is_some_and(|session| session.addr == *addr)
-            {
-                continue;
+            if dialled != own {
+                self.hold_session(hosted, &link, dialled, holder.endpoint_addr);
             }
-            let dialling = tokio::spawn(dial_holder(
-                link.clone(),
-                host.endpoint.clone(),
-                addr.clone(),
-                dialled,
-                links.clone(),
-                hosted.workspace().to_owned(),
-                Arc::downgrade(&self.inner),
-            ));
-            hosted.holders.sessions.insert(
-                dialled,
-                Session {
-                    addr: addr.clone(),
-                    _dialling: AbortOnDrop(dialling),
-                },
-            );
         }
+    }
+
+    /// Keep a session to `device` over `link`, dialling it at `addr`. A device with a session
+    /// already is dialled at `addr` from then on: a link it carries now stays up, and a dial
+    /// still trying an address it left is given up for the new one, so a holder that came back
+    /// elsewhere is reached without waiting for it to dial.
+    pub(super) fn hold_session(
+        &self,
+        hosted: &mut HostedWorkspace,
+        link: &tilo_peer_state::direct::DirectSync,
+        device: [u8; 32],
+        addr: iroh_base::EndpointAddr,
+    ) {
+        if let Some(session) = hosted.holders.sessions.get(&device) {
+            session.addr.send_if_modified(|dialled| {
+                let moved = *dialled != addr;
+                *dialled = addr;
+                moved
+            });
+            return;
+        }
+        let (moves, addr) = tokio::sync::watch::channel(addr);
+        let dialling = tokio::spawn(dial_holder(
+            link.clone(),
+            self.inner.host.endpoint.clone(),
+            addr,
+            device,
+            hosted.holders.links.clone(),
+            hosted.workspace().to_owned(),
+            Arc::downgrade(&self.inner),
+        ));
+        hosted.holders.sessions.insert(
+            device,
+            Session {
+                addr: moves,
+                _dialling: AbortOnDrop(dialling),
+            },
+        );
     }
 }
 
-/// Dial `device` at `addr` over the workspace's link until the workspace is
-/// let go here, taking in what it holds and answering it: what this holder's
-/// copy lacks of the other, and what it publishes, go over that one link.
-pub(super) async fn dial_holder(
+/// Dial `device` over the workspace's link until the workspace is let go here,
+/// taking in what it holds and answering it: what this holder's copy lacks of
+/// the other, and what it publishes, go over that one link. Each dial goes to
+/// the latest of `addr`; a move ends a dial or a wait between dials, never a
+/// link that is up.
+async fn dial_holder(
     link: tilo_peer_state::direct::DirectSync,
     endpoint: iroh::Endpoint,
-    addr: iroh_base::EndpointAddr,
+    mut addr: tokio::sync::watch::Receiver<iroh_base::EndpointAddr>,
     device: [u8; 32],
     links: Links,
     name: String,
@@ -778,7 +785,17 @@ pub(super) async fn dial_holder(
             continue;
         }
         links.set(device, Link::Reaching);
-        match link.dial(&endpoint, addr.clone(), device).await {
+        let at = addr.borrow_and_update().clone();
+        #[cfg(feature = "test-support")]
+        links.dialling(device, &at);
+        let reached = tokio::select! {
+            reached = link.dial(&endpoint, at, device) => reached,
+            Ok(()) = addr.changed() => {
+                backoff = FIRST;
+                continue;
+            }
+        };
+        match reached {
             Ok(dialed) => {
                 backoff = FIRST;
                 links.set(device, Link::CatchingUp);
@@ -840,8 +857,10 @@ pub(super) async fn dial_holder(
                 }
             }
         }
-        tokio::time::sleep(backoff).await;
-        backoff = backoff.saturating_mul(2).min(MOST);
+        tokio::select! {
+            () = tokio::time::sleep(backoff) => backoff = backoff.saturating_mul(2).min(MOST),
+            Ok(()) = addr.changed() => backoff = FIRST,
+        }
     }
 }
 
@@ -955,8 +974,8 @@ impl Workspaces {
 
 /// One session to another holder: the address it dials, and its dialling.
 pub(super) struct Session {
-    /// Where it dials the holder.
-    pub(super) addr: iroh_base::EndpointAddr,
+    /// Where it dials the holder, moved by [`Workspaces::hold_session`].
+    pub(super) addr: tokio::sync::watch::Sender<iroh_base::EndpointAddr>,
     /// Its dialling, ended with the session.
     pub(super) _dialling: AbortOnDrop,
 }
