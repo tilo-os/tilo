@@ -277,9 +277,23 @@ impl ShellDispatch {
         let providers = Self::page(shell, workspace, publishers).await?.providers;
         let mut rows = Vec::new();
         for provider in providers {
-            if tilo_actions::remote::application_provider(&provider.provider).is_none() {
+            // An app's rows are listed by the address its actions are called at, whether it
+            // is closed (its installed surface, offered under that provider) or open (the
+            // surface its window published, offered under the window's peer): a caller finds
+            // it by its app, and a call reaches the window running it.
+            let (listed_in, app) =
+                match tilo_actions::remote::application_provider(&provider.provider) {
+                    Some((listed_in, app)) => (listed_in.to_owned(), app.to_owned()),
+                    None if !provider.document_id.is_empty() => {
+                        (provider.workspace.clone(), provider.app_id.clone())
+                    }
+                    // What a provider of the device's own publishes: no app's surface.
+                    None => continue,
+                };
+            if listed_in.is_empty() || app.is_empty() {
                 continue;
             }
+            let listed_at = tilo_actions::remote::application_provider_token(&listed_in, &app);
             let mut query = CatalogueQuery {
                 provider: Some(provider.provider.clone()),
                 max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
@@ -290,7 +304,11 @@ impl ShellDispatch {
                 rows.extend(
                     tilo_actions::remote::expand(page.rows)
                         .into_iter()
-                        .filter(|row| row.action.is_some()),
+                        .filter(|row| row.action.is_some())
+                        .map(|mut row| {
+                            row.provider.clone_from(&listed_at);
+                            row
+                        }),
                 );
                 if page.exhausted || page.next_cursor.is_empty() {
                     break;
