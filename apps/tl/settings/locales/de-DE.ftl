@@ -153,14 +153,14 @@ d-qpnnpj3z-a = Agent
 d-ooddk4fg = Einen Agenten zeigen
 
 d-lws47jli = Keep processors free
-    .doc = Die Prozessoren, die dieses Gerät für die Personen daran freihält: der Anteil des Schiebereglers, ganz gemacht.
+    .doc = Die Prozessoren, die dieses Gerät für die Personen daran freihält: der Anteil des Schiebereglers, als ganzes Prozent gehalten.
 
-d-lws47jli-percent = Prozent
+d-lws47jli-share = Anteil
 
 d-qp5i5mvo = Keep memory free
-    .doc = Der Arbeitsspeicher, den dieses Gerät für die Personen daran freihält.
+    .doc = Der Arbeitsspeicher, den dieses Gerät für die Personen daran freihält: der Anteil des Schiebereglers, als ganzes Prozent gehalten.
 
-d-qp5i5mvo-percent = Prozent
+d-qp5i5mvo-share = Anteil
 
 d-wcj2cd57 = Export a theme
     .doc = Das Thema als Datei: was das Exportieren speichert und das Importieren in einem anderen Arbeitsbereich liest.
@@ -1759,7 +1759,9 @@ d-bjlqmfvd = Device server pane
     .w-taking-work-only-while-charging = Arbeit nur beim Laden annehmen
     .w-taking-work-while-on-the-battery = Arbeit auch im Akkubetrieb annehmen
     .w-kept-free-for-the-people-at = Für die Personen an diesem Gerät freigehalten
+    .w-processors = Prozessoren
     .w-processors-kept-free = Freie Prozessoren
+    .w-memory = Arbeitsspeicher
     .w-memory-kept-free = Freier Arbeitsspeicher
     .w-keep-a-process-ready-to-open = Einen Prozess bereithalten, damit Apps schneller öffnen
     .w-an-app-starts-without-waiting-for = Eine App startet, ohne auf ihren Prozess und dessen Sandbox zu warten

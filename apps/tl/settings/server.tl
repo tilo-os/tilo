@@ -47,30 +47,32 @@ view device_server_pane() {
         }
     }
     ui.Section("Kept free for the people at this device") {
-        row(gap: .related, align: .center) {
-            ui.Icon(.cpu)
-            ui.Slider(
-                value: s.work.when.free_cpu_percent.to_float(),
-                label: "Processors kept free",
-                min: 0.0,
-                max: 100.0,
-                step: 5.0,
-                shows_value: true,
-            ) {
-                on change(v): set_processors_room(v)
+        ui.ListRow("Processors") {
+            trailing: {
+                ui.Slider(
+                    value: s.work.when.free_cpu_percent.to_float() / 100.0,
+                    label: "Processors kept free",
+                    min: 0.0,
+                    max: 1.0,
+                    step: 0.05,
+                    shows_value: true,
+                ) {
+                    on change(v): set_processors_room(v)
+                }
             }
         }
-        row(gap: .related, align: .center) {
-            ui.Icon(.database)
-            ui.Slider(
-                value: s.work.when.free_memory_percent.to_float(),
-                label: "Memory kept free",
-                min: 0.0,
-                max: 100.0,
-                step: 5.0,
-                shows_value: true,
-            ) {
-                on change(v): set_memory_room(v)
+        ui.ListRow("Memory") {
+            trailing: {
+                ui.Slider(
+                    value: s.work.when.free_memory_percent.to_float() / 100.0,
+                    label: "Memory kept free",
+                    min: 0.0,
+                    max: 1.0,
+                    step: 0.05,
+                    shows_value: true,
+                ) {
+                    on change(v): set_memory_room(v)
+                }
             }
         }
         setting(
@@ -128,12 +130,14 @@ fn work_index(from: device.WorkFrom) -> Int {
     if from == .own-devices { 1 } else if from == .anyone { 2 } else { 0 }
 }
 
-/// The processors this device keeps free for the people at it: the slider's share, made whole.
-action set_processors_room(percent: Float) (label: "Keep processors free") {
-    device.set_work_room(device.server, "processors", percent.round())
+/// The processors this device keeps free for the people at it: the slider's share of them,
+/// kept as a whole per cent.
+action set_processors_room(share: Float) (label: "Keep processors free") {
+    device.set_work_room(device.server, "processors", (share * 100.0).round())
 }
 
-/// The memory this device keeps free for the people at it.
-action set_memory_room(percent: Float) (label: "Keep memory free") {
-    device.set_work_room(device.server, "memory", percent.round())
+/// The memory this device keeps free for the people at it: the slider's share of it, kept as a
+/// whole per cent.
+action set_memory_room(share: Float) (label: "Keep memory free") {
+    device.set_work_room(device.server, "memory", (share * 100.0).round())
 }
