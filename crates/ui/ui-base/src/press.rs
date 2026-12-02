@@ -24,7 +24,33 @@ pub fn note_event(event: &winit::event::WindowEvent, serial: u32) {
     };
     if press {
         pressing(Some(serial));
+        TOUCH.set(match event {
+            WindowEvent::Touch(touch) => Some((touch.id, serial)),
+            _ => None,
+        });
     }
+}
+
+/// The window handles `event`, which came with no serial: a finger that lands with none names
+/// no press.
+pub fn note_unnumbered(event: &winit::event::WindowEvent) {
+    if let winit::event::WindowEvent::Touch(touch) = event
+        && touch.phase == winit::event::TouchPhase::Started
+    {
+        TOUCH.set(None);
+    }
+}
+
+thread_local! {
+    static TOUCH: std::cell::Cell<Option<(u64, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The serial [`note_event`] noted as finger `id` landed, once, while no other press followed
+/// it. `None` for a touch the window noted no serial for.
+#[must_use]
+pub fn of_touch(id: u64) -> Option<u32> {
+    let (finger, serial) = TOUCH.take()?;
+    (finger == id).then_some(serial)
 }
 
 /// The window is handling the press of `serial`: what the host that delivers the person's input
@@ -197,7 +223,43 @@ mod tests {
         assert_eq!(current(), Some(7), "a release is no press");
         note_event(&WindowEvent::RedrawRequested, 11);
         assert_eq!(current(), Some(7), "a redraw is no press");
+        assert_eq!(of_touch(0), None, "a touch noted no serial for");
         forget();
         assert_eq!(current(), None);
+    }
+
+    #[test]
+    fn a_touch_names_its_own_serial_once_and_only_until_another_press() {
+        use winit::event::TouchPhase::Started;
+        let started = winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase: Started,
+            location: winit::dpi::PhysicalPosition::new(0.0, 0.0),
+            force: None,
+            id: 0,
+        };
+        let touch = |id, serial| {
+            note_event(
+                &WindowEvent::Touch(winit::event::Touch { id, ..started }),
+                serial,
+            );
+        };
+        touch(2, 5);
+        assert_eq!(of_touch(3), None, "another finger");
+        touch(2, 6);
+        assert_eq!(of_touch(2), Some(6));
+        assert_eq!(of_touch(2), None, "once");
+        touch(2, 7);
+        note_event(
+            &crate::synthetic_input::named_key(winit::keyboard::NamedKey::Enter),
+            8,
+        );
+        assert_eq!(of_touch(2), None, "a key between");
+        touch(2, 9);
+        note_unnumbered(&WindowEvent::Touch(winit::event::Touch {
+            id: 2,
+            ..started
+        }));
+        assert_eq!(of_touch(2), None, "a finger that landed with no serial");
     }
 }

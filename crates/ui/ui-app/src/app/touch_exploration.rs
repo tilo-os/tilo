@@ -53,8 +53,16 @@ impl App {
             tilo_process_services::time::now(),
         );
         for gesture in gestures {
-            self.apply_explore_gesture(gesture);
+            // A double tap ending now activates with the serial its finger landed with, and
+            // with none where the window noted no serial for that finger.
+            let activates = tilo_ui_base::screen_reader_touch::ExploreGesture::Activate;
+            let press = (gesture == activates)
+                .then(|| tilo_ui_base::press::of_touch(touch.id))
+                .flatten();
+            self.apply_explore_gesture(gesture, press);
         }
+        // The reader took the touch: no control was pressed, and nothing later names it.
+        tilo_ui_base::press::unhandled();
         true
     }
 
@@ -67,7 +75,7 @@ impl App {
         let gestures = self.accessibility.touch_explorer.poll(now);
         let any = !gestures.is_empty();
         for gesture in gestures {
-            self.apply_explore_gesture(gesture);
+            self.apply_explore_gesture(gesture, None);
         }
         any
     }
@@ -75,6 +83,7 @@ impl App {
     fn apply_explore_gesture(
         &mut self,
         gesture: tilo_ui_base::screen_reader_touch::ExploreGesture,
+        press: Option<u32>,
     ) {
         use tilo_ui_base::screen_reader_touch::ExploreGesture;
         match gesture {
@@ -93,7 +102,7 @@ impl App {
                     reader.read_prev_in(order);
                 });
             }
-            ExploreGesture::Activate => self.activate_screen_reader_cursor(),
+            ExploreGesture::Activate => self.activate_screen_reader_cursor(press),
         }
     }
 
@@ -101,16 +110,26 @@ impl App {
     /// accessible action, the path an assistive technology's request takes
     /// ([`Self::invoke_semantic_action`]), so a key is pressed as a tap on
     /// it presses it. An item that cannot be activated but can take focus
-    /// is focused, as a double tap on a text field does.
-    fn activate_screen_reader_cursor(&mut self) {
-        let Some(id) = self
+    /// is focused, as a double tap on a text field does. The activation names
+    /// `press`, the touch of the double tap, for that item only.
+    fn activate_screen_reader_cursor(&mut self, press: Option<u32>) {
+        let Some((id, explored)) = self
             .with_screen_reader_order(|reader, order| {
-                reader.cursor_item(order).and_then(|item| item.id.clone())
+                let explored = reader.on_explored_item(order);
+                reader
+                    .cursor_item(order)
+                    .and_then(|item| item.id.clone().zip(Some(explored)))
             })
             .flatten()
         else {
             return;
         };
+        // An item that took the place of the one the person explored to is not theirs to press,
+        // and an activation with no touch of theirs names no press the window handled before.
+        let press = press.filter(|_| explored);
+        if press.is_none() {
+            tilo_ui_base::press::unhandled();
+        }
         let Some(action) = self.semantic_tree().node(&id).and_then(|node| {
             ["activate", "focus"]
                 .into_iter()
@@ -118,7 +137,7 @@ impl App {
         }) else {
             return;
         };
-        if let Err(error) = self.invoke_semantic_action(&id, action, None) {
+        if let Err(error) = self.invoke_semantic_action_pressed(&id, action, None, press) {
             tracing::debug!(%error, id = id.as_str(), "the screen reader could not activate");
         }
     }

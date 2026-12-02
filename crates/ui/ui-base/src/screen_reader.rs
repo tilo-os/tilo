@@ -339,6 +339,12 @@ pub struct ReadingItem {
 struct Cursor {
     index: usize,
     id: Option<SemanticId>,
+    /// The role and name the person heard the item read out with, while the cursor is on it.
+    heard: Option<(Role, Option<String>)>,
+}
+
+fn heard(node: &AccessNode) -> Option<(Role, Option<String>)> {
+    Some((node.role, node.name.clone()))
 }
 
 pub struct ScreenReader {
@@ -489,6 +495,7 @@ impl ScreenReader {
         self.cursor = Some(Cursor {
             index,
             id: item.id.clone(),
+            heard: heard(&item.node),
         });
         self.speak_item(&item.node);
         Some(item.node.clone())
@@ -496,6 +503,11 @@ impl ScreenReader {
 
     fn anchor(&mut self, order: &[ReadingItem]) -> Option<usize> {
         let cursor = self.cursor.as_ref()?;
+        // An item found by another id was never read out where the cursor is.
+        let kept = cursor.id.as_ref().and_then(|id| {
+            let index = order.iter().position(|item| item.id.as_ref() == Some(id))?;
+            Some((index, cursor.heard.clone()))
+        });
         let found = match &cursor.id {
             Some(id) if order.get(cursor.index).and_then(|item| item.id.as_ref()) == Some(id) => {
                 Some(cursor.index)
@@ -509,11 +521,36 @@ impl ScreenReader {
         match found {
             Some(index) => {
                 let id = order.get(index).and_then(|item| item.id.clone());
-                self.cursor = Some(Cursor { index, id });
+                let heard = kept
+                    .filter(|(at, _)| *at == index)
+                    .and_then(|(_, heard)| heard);
+                self.cursor = Some(Cursor { index, id, heard });
             }
             None => self.cursor = None,
         }
         found
+    }
+
+    /// Whether `order` still holds the item the cursor landed on: its id, with the role and name
+    /// the person heard it read out with.
+    #[must_use]
+    pub fn on_explored_item(&self, order: &[ReadingItem]) -> bool {
+        let Some(Cursor {
+            id: Some(id),
+            heard: Some(said),
+            ..
+        }) = &self.cursor
+        else {
+            return false;
+        };
+        // An item known only by its place cannot be told from its namesakes.
+        let by_place =
+            id.0.rsplit_once('~')
+                .is_some_and(|(_, at)| at.parse::<usize>().is_ok());
+        let heard_as = |item: &&ReadingItem| heard(&item.node).as_ref() == Some(said);
+        let mut namesakes = order.iter().filter(heard_as);
+        let mine = namesakes.clone().any(|item| item.id.as_ref() == Some(id));
+        mine && !(by_place && namesakes.nth(1).is_some())
     }
 
     /// The item the cursor is on in `order`, which a double tap activates.
@@ -533,6 +570,7 @@ impl ScreenReader {
         self.cursor = order.first().map(|item| Cursor {
             index: 0,
             id: item.id.clone(),
+            heard: heard(&item.node),
         });
         let mut first = true;
         for p in order
@@ -1016,6 +1054,43 @@ mod tests {
                 node.pos_in_set = Some(2);
                 assert_eq!(describe(&node), "Item, list item");
             }
+        }
+    }
+
+    #[test]
+    fn a_row_deleted_above_the_explored_one_leaves_no_explored_item() {
+        let row = |index: usize, name: &str| ReadingItem {
+            id: Some(SemanticId(format!("list~{index}"))),
+            node: AccessNode::new(Role::Button).with_name(name),
+        };
+        let mut reader = null_reader();
+        let order = [row(0, "Cancel"), row(1, "Send")];
+        reader.read_next_in(&order);
+        assert!(reader.on_explored_item(&order));
+        // Cancel is deleted: Send now has the id Cancel was read out with.
+        let rebuilt = [row(0, "Send"), row(1, "Draft")];
+        assert!(
+            !reader.on_explored_item(&rebuilt),
+            "Send took Cancel's place"
+        );
+        reader.cursor_item(&rebuilt);
+        assert!(
+            !reader.on_explored_item(&rebuilt),
+            "and the cursor moving onto it"
+        );
+    }
+
+    #[test]
+    fn a_row_known_by_its_place_among_namesakes_is_no_explored_item() {
+        let row = |index: usize| ReadingItem {
+            id: Some(SemanticId(format!("list~{index}"))),
+            node: AccessNode::new(Role::Button).with_name("Untitled"),
+        };
+        let mut reader = null_reader();
+        let order = [row(0), row(1), row(2)];
+        for _ in 0..3 {
+            reader.read_next_in(&order);
+            assert!(!reader.on_explored_item(&order));
         }
     }
 

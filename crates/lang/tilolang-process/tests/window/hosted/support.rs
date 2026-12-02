@@ -196,6 +196,29 @@ impl Window {
         }
     }
 
+    /// Finger `id`'s `phase` at `(x, y)` on the live window at `at`, with the next serial.
+    fn touch(
+        &mut self,
+        (id, phase): (u64, ui::winit::event::TouchPhase),
+        (x, y): (f64, f64),
+        at: tilo_process_services::time::Instant,
+    ) {
+        let app = self.app();
+        let touch = ui::winit::event::Touch {
+            device_id: ui::winit::event::DeviceId::dummy(),
+            phase,
+            location: ui::winit::dpi::PhysicalPosition::new(x, y),
+            force: None,
+            id,
+        };
+        let serial = INPUT.with(|input| input.replace(input.get().wrapping_add(1)));
+        tilo_ui_base::press::note_event(&ui::winit::event::WindowEvent::Touch(touch), serial);
+        let mut emulator = tilo_ui_base::interaction::TouchPointerEmulator::default();
+        let explore = || app.surface_touch(&Region, touch, &mut emulator);
+        tilo_process_services::time::testing::with_monotonic_time(at, explore);
+        app.input_handled(serial);
+    }
+
     /// A second-button press at `(x, y)`: the move, the press and the release, as a person opens
     /// a menu on what stands there.
     fn right_click_at(&mut self, x: f64, y: f64) {

@@ -3070,7 +3070,9 @@ impl Driver {
     ) -> Result<bool, String> {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
         let running = self.running();
-        let handled = self.app.perform_semantic_verb(id, action.clone(), true);
+        let handled = self
+            .app
+            .perform_semantic_verb(id, action.clone(), true, None);
         drop(running);
         self.run_frame();
         handled
@@ -3101,7 +3103,9 @@ impl Driver {
     ) -> Result<(), String> {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
         let id = self.semantic_id_named(name, semantic_target)?;
-        let handled = self.app.perform_semantic_verb(&id, action.clone(), true)?;
+        let handled = self
+            .app
+            .perform_semantic_verb(&id, action.clone(), true, None)?;
         self.run_frame();
         if handled || matches!(action, tilo_ui_base::a11y::Action::Focus) {
             Ok(())

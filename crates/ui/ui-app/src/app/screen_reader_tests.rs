@@ -543,7 +543,10 @@ impl Widget for Keypad {
         else {
             return false;
         };
-        self.pressed.borrow_mut().push((*name).to_owned());
+        // A press the window handled shows beside the key: a call made now would name it.
+        let press = tilo_ui_base::press::current().map(|press| format!("@{press}"));
+        let pressed = format!("{name}{}", press.unwrap_or_default());
+        self.pressed.borrow_mut().push(pressed);
         true
     }
 }
@@ -706,6 +709,9 @@ fn touch_explores_keys_without_pressing_them_and_a_double_tap_presses_the_one_re
     finger(&mut app, zero, (2, Started), (10.0, 10.0), 1_000);
     finger(&mut app, zero, (2, Ended), (10.0, 10.0), 1_060);
     finger(&mut app, zero, (3, Started), (12.0, 10.0), 1_200);
+    // A press the window handled between the taps (a key's), and no serial noted for this
+    // finger: the activation names neither.
+    tilo_ui_base::press::note(77);
     finger(&mut app, zero, (3, Ended), (12.0, 10.0), 1_260);
     assert_eq!(*pressed.borrow(), ["3"]);
     assert!(!tick(&mut app, 3_000), "the double tap's taps read nothing");

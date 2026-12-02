@@ -1365,6 +1365,7 @@ impl EmbeddedApp {
                 id,
                 action.clone(),
                 matches!(action, Action::Activate | Action::ToggleCheck),
+                None,
             ),
         }
         .unwrap_or(false);

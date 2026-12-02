@@ -1678,12 +1678,26 @@ impl App {
         action: &tilo_ui_base::a11y::Action,
         press: Option<u32>,
     ) -> Result<Option<(f64, f64)>, String> {
+        let result = self.pressing(press, |app| app.dispatch_local_a11y_action(target, action));
+        // A widget the action focused — a field a session pressed by name — takes the keyboard
+        // now, so the input that follows the press reaches it, never a layout pass later.
+        self.apply_focus_request();
+        result
+    }
+
+    /// Run the assistive activation `act` as the window handling `press`.
+    fn pressing<R>(&mut self, press: Option<u32>, act: impl FnOnce(&mut Self) -> R) -> R {
         // An assistive activation carries no input of the window's own: the press this window
         // last handled names another one. It names the press the compositor issued for it as
         // the person's, where there is one, and otherwise none, so a call it makes is the app's.
-        match press {
-            Some(serial) => tilo_ui_base::press::note(serial),
-            None => tilo_ui_base::press::unhandled(),
+        // The person's press is the window's only while the action runs.
+        let before = press.map(|serial| {
+            let before = tilo_ui_base::press::current();
+            tilo_ui_base::press::note(serial);
+            before
+        });
+        if press.is_none() {
+            tilo_ui_base::press::unhandled();
         }
         // The press is the one the window acts on while the action runs, as the shell's own
         // surfaces name theirs: a control that reports what it did meanwhile reports that press,
@@ -1696,7 +1710,7 @@ impl App {
             tilo_ui_base::press::routing(press, || {
                 #[cfg(feature = "model")]
                 let capture = self.begin_local_input_capture();
-                let result = self.dispatch_local_a11y_action(target, action);
+                let result = act(self);
                 #[cfg(feature = "model")]
                 {
                     drop(capture);
@@ -1705,9 +1719,11 @@ impl App {
                 result
             })
         });
-        // A widget the action focused — a field a session pressed by name — takes the keyboard
-        // now, so the input that follows the press reaches it, never a layout pass later.
-        self.apply_focus_request();
+        match before {
+            Some(Some(before)) => tilo_ui_base::press::note(before),
+            Some(None) => tilo_ui_base::press::unhandled(),
+            None => {}
+        }
         result
     }
 
@@ -2298,6 +2314,18 @@ impl App {
         name: &str,
         arg: Option<&str>,
     ) -> Result<bool, String> {
+        self.invoke_semantic_action_pressed(id, name, arg, None)
+    }
+
+    /// [`Self::invoke_semantic_action`] for the person's press the compositor issued `press`
+    /// for: a verb on the node names it, as [`Self::dispatch_a11y_action_pressed`] says.
+    pub(super) fn invoke_semantic_action_pressed(
+        &mut self,
+        id: &tilo_ui_base::a11y::SemanticId,
+        name: &str,
+        arg: Option<&str>,
+        press: Option<u32>,
+    ) -> Result<bool, String> {
         use crate::a11y_tree::SemanticActionKind;
 
         let _entry = self.enter_wake_scope();
@@ -2363,7 +2391,7 @@ impl App {
                     }
                     other => other,
                 };
-                self.perform_semantic_verb(id, verb, true)
+                self.perform_semantic_verb(id, verb, true, press)
             }
         }
     }
@@ -2372,7 +2400,8 @@ impl App {
     /// offers it as one of its actions: the verb goes to the widget that owns
     /// the node, as an assistive technology's request does. A verb the
     /// widget does not take on a node it paints itself is pressed where the
-    /// node stands only with `press_unhandled`.
+    /// node stands only with `press_unhandled`. The verb names `press` as
+    /// [`Self::dispatch_a11y_action_pressed`] says.
     ///
     /// # Errors
     ///
@@ -2382,6 +2411,7 @@ impl App {
         id: &tilo_ui_base::a11y::SemanticId,
         verb: tilo_ui_base::a11y::Action,
         press_unhandled: bool,
+        press: Option<u32>,
     ) -> Result<bool, String> {
         if self.window_box.is_open()
             && let Some(target) = self
@@ -2448,7 +2478,18 @@ impl App {
                     crate::app_core::names_the_widget(widget, &semantic_target)
                 })
                 .unwrap_or(false);
-            let handled = self.perform_semantic_target(taffy_id, &semantic_target, &verb)?;
+            let handled = if press.is_some() {
+                self.pressing(press, |app| {
+                    // The child's own control, as a pointer at its place reaches it.
+                    let at = bounds.map(|bounds| bounds.center());
+                    tilo_ui_base::press::reached(
+                        at.and_then(|at| app.actions_at(at)).unwrap_or_default(),
+                    );
+                    app.perform_semantic_target(taffy_id, &semantic_target, &verb)
+                })?
+            } else {
+                self.perform_semantic_target(taffy_id, &semantic_target, &verb)?
+            };
             if handled {
                 if matches!(verb, tilo_ui_base::a11y::Action::Focus) {
                     self.set_focused_node(Some(taffy_id));
@@ -2485,7 +2526,11 @@ impl App {
         }
         let widget = NodeId::from(taffy_raw);
         let ak = tilo_ui_base::accesskit_bridge::layout_node_id(widget);
-        if let Some((x, y)) = self.dispatch_a11y_action(ak, &verb) {
+        if let Some((x, y)) = self
+            .dispatch_a11y_action_pressed(ak, &verb, press)
+            .ok()
+            .flatten()
+        {
             return Ok(self.dispatch_semantic_click(x, y));
         }
         // The action may have run without the widget's own verb; the keyboard still goes where

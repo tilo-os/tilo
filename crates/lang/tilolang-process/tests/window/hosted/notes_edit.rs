@@ -104,3 +104,76 @@ fn a_sub_note_clicked_in_the_file_menu_is_made_without_asking() {
         session.titles()
     );
 }
+
+/// A screen reader's double tap on New sub-note is the person's own touch, for that activation
+/// only: the app activating the item itself afterwards asks, and so does a second time.
+#[test]
+fn a_screen_reader_double_tap_makes_a_sub_note_and_names_no_later_activation() {
+    use ui::winit::event::TouchPhase::{Ended, Moved, Started};
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(NOTES, "ada", Window::live);
+    let new_note = session.control(&session.doing("Notebook", "new_note"));
+    session.window.click_at(new_note.0, new_note.1);
+    session.settle();
+    session.window.press_named("File");
+    session.settle();
+    let rect = session.window.menu_item("New sub-note").unwrap().1;
+    let rect = rect.bounds().unwrap();
+    let x = f64::midpoint(rect.x0, rect.x1);
+    let y = f64::midpoint(rect.y0, rect.y1);
+    let reader = tilo_ui_base::screen_reader::ScreenReader::new();
+    session.window.app().set_screen_reader(Some(reader));
+    // A finger explores onto the item, then two quick taps activate it; with `key`, the person
+    // presses a key before the second tap lifts.
+    let zero = tilo_process_services::time::now();
+    let double_tap = |session: &mut Session, from: u64, key: bool| {
+        let at = |ms| zero + std::time::Duration::from_millis(from + ms);
+        let explore = [(1, Started, 0), (1, Moved, 400), (1, Ended, 450)];
+        let taps = [(2, Started, 900), (2, Ended, 950), (3, Started, 1_050)];
+        for (finger, phase, ms) in explore.into_iter().chain(taps) {
+            let dx = if phase == Moved { 20.0 } else { 0.0 };
+            session.window.touch((finger, phase), (x + dx, y), at(ms));
+        }
+        if key {
+            session
+                .window
+                .press_key(ui::winit::keyboard::NamedKey::Shift);
+        }
+        session.window.touch((3, Ended), (x, y), at(1_100));
+        session.settle();
+    };
+    double_tap(&mut session, 0, false);
+    assert_eq!(
+        tilo_ui_base::press::current(),
+        None,
+        "the touch names nothing later"
+    );
+    assert!(session.asked().is_empty(), "asked: {:?}", session.asked());
+    assert_eq!(session.titles().len(), 2, "made: {:?}", session.titles());
+    for asks in 1..=2 {
+        let file = session.window.node_named("File").expect("the File menu").0;
+        session
+            .window
+            .a11y_action(file, &ui::a11y::Action::Activate);
+        session.settle();
+        let app = session.window.app();
+        app.refresh_semantic_tree();
+        let id = app
+            .semantic_tree()
+            .find_by_name("New sub-note")
+            .map(|node| node.id.clone());
+        let id = id.expect("File shows New sub-note");
+        app.invoke_semantic_action(&id, "activate", None)
+            .expect("the activation runs");
+        session.settle();
+        assert_eq!(session.asked().len(), asks, "the app's activation asks");
+    }
+    // A key between the taps: the double tap names neither press, and asks.
+    let file = session.window.node_named("File").expect("the File menu").0;
+    session
+        .window
+        .a11y_action(file, &ui::a11y::Action::Activate);
+    session.settle();
+    double_tap(&mut session, 10_000, true);
+    assert_eq!(session.asked().len(), 3, "the double tap after a key asks");
+}

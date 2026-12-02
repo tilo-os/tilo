@@ -276,8 +276,9 @@ impl AppHandler {
     /// The window is about to handle `event`, which it received with `serial`: a press among
     /// them is what an invocation it makes now follows.
     fn note_press_serial(&self, event: &WindowEvent, serial: Option<u32>) {
-        if let Some(serial) = serial {
-            tilo_ui_base::press::note_event(event, serial);
+        match serial {
+            Some(serial) => tilo_ui_base::press::note_event(event, serial),
+            None => tilo_ui_base::press::note_unnumbered(event),
         }
     }
 
