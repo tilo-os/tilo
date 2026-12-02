@@ -306,7 +306,11 @@ impl FilesHost for Disk {
     fn compress(&self, paths: &[String], to: &str) -> Result<i64, String> {
         let names = paths
             .iter()
-            .filter_map(|path| self.resolve(path).file_name().map(|name| name.to_owned()))
+            .filter_map(|path| {
+                self.resolve(path)
+                    .file_name()
+                    .map(std::ffi::OsStr::to_owned)
+            })
             .collect::<Vec<_>>();
         let mut body = String::new();
         for name in &names {
