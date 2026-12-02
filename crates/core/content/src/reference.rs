@@ -94,3 +94,42 @@ pub fn content_address(reference: &str) -> Option<String> {
 pub fn is_sealed(reference: &str) -> bool {
     ContentRef::parse(reference).is_some_and(|parsed| parsed.is_sealed())
 }
+
+/// What a kept value's stored form starts with.
+pub const STORED_PREFIX: &str = "blake3:";
+
+/// A kept value's stored form, `blake3:<hash>:<len>[:<sealed reference>]`: what a field holding
+/// binary data says it keeps, read the one way the record's store and the index of what records
+/// name read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredForm<'a> {
+    /// The bytes' hash, 64 hex digits.
+    pub hash: &'a str,
+    /// How many bytes there are.
+    pub len: u64,
+    /// The sealed reference the bytes are kept under, for sealed content.
+    pub sealed: Option<&'a str>,
+}
+
+impl<'a> StoredForm<'a> {
+    /// `text` read as exactly one stored form. Anything less is none: a short or non-hex hash, a
+    /// length that is no number, a third part that is no sealed reference.
+    #[must_use]
+    pub fn parse(text: &'a str) -> Option<Self> {
+        let mut parts = text.strip_prefix(STORED_PREFIX)?.splitn(3, ':');
+        let hash = parts.next().filter(|hash| crate::valid_hash(hash))?;
+        let len = parts.next()?.parse().ok()?;
+        let sealed = match parts.next() {
+            Some(reference) if is_sealed(reference) => Some(reference),
+            Some(_) => return None,
+            None => None,
+        };
+        Some(Self { hash, len, sealed })
+    }
+
+    /// The reference the content store keeps the bytes under: the sealed reference, or the hash.
+    #[must_use]
+    pub fn reference(&self) -> &'a str {
+        self.sealed.unwrap_or(self.hash)
+    }
+}

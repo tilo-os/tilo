@@ -29,7 +29,9 @@ pub use dir::DirBackend;
 pub use files::FilesBackend;
 pub use list::PART_BYTES;
 pub use memory::MemoryBackend;
-pub use reference::{ContentRef, content_address, is_sealed, valid_reference};
+pub use reference::{
+    ContentRef, STORED_PREFIX, StoredForm, content_address, is_sealed, valid_reference,
+};
 pub use tilo_content_types::{
     BLOB_SCHEME, ContentMeta, DocumentFormat, FACTS_SCAN_BYTES, ImageFormat, MediaFacts, RECORDING,
     RECORDING_MAGIC, document_format, facts, has_facts, image_format, image_size, opened_as,

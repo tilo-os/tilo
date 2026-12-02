@@ -789,24 +789,12 @@ impl Bytes {
 
     fn parse_text(text: &str) -> Result<Self, ModelError> {
         let invalid = || ModelError::invalid(format!("not a content reference: {text}"));
-        let rest = text.strip_prefix("blake3:").ok_or_else(invalid)?;
-        let mut parts = rest.splitn(3, ':');
-        let hash =
-            blake3::Hash::from_hex(parts.next().ok_or_else(invalid)?).map_err(|_| invalid())?;
-        let len = parts
-            .next()
-            .ok_or_else(invalid)?
-            .parse()
-            .map_err(|_| invalid())?;
-        let sealed = match parts.next() {
-            Some(reference) if tilo_content::is_sealed(reference) => Some(reference.to_owned()),
-            Some(_) => return Err(invalid()),
-            None => None,
-        };
+        let stored = tilo_content::StoredForm::parse(text).ok_or_else(invalid)?;
+        let hash = blake3::Hash::from_hex(stored.hash).map_err(|_| invalid())?;
         Ok(Self::Blob {
             hash: *hash.as_bytes(),
-            len,
-            sealed,
+            len: stored.len,
+            sealed: stored.sealed.map(str::to_owned),
         })
     }
 

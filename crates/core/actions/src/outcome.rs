@@ -47,23 +47,11 @@ pub fn named_content(value: &str) -> Option<String> {
     tilo_content::content_address(reference)
 }
 
-/// What a kept value's stored form starts with.
-const STORED: &str = "blake3:";
-
-/// The reference a kept value's stored form names, when `value` is exactly one: `blake3:`, the
-/// 64 hex digits of the bytes' hash, their length, and the reference they are kept under when it
-/// is not the hash itself. What a field holding binary data says, and a rich text's picture
-/// paragraph. Anything less names nothing: a short or non-hex hash, a length that is no number, a
-/// reference that is none.
+/// The reference a kept value's stored form names, when `value` is exactly one
+/// ([`tilo_content::StoredForm`]): what a field holding binary data says, and a rich text's picture
+/// paragraph. The record's store reads the form by the same parser.
 fn stored_reference(value: &str) -> Option<&str> {
-    let mut parts = value.strip_prefix(STORED)?.splitn(3, ':');
-    let (hash, length) = (parts.next()?, parts.next()?);
-    let reference = parts.next().unwrap_or(hash);
-    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    length.parse::<u64>().ok()?;
-    tilo_content::valid_reference(reference).then_some(reference)
+    tilo_content::StoredForm::parse(value).map(|stored| stored.reference())
 }
 
 /// Every content address `text` names anywhere in it ([`named_content`]): a `tilo-blob://` link,
@@ -94,10 +82,12 @@ pub fn contents_named_in(text: &str) -> impl Iterator<Item = String> + '_ {
                     .or_else(|| tilo_content::content_address(reference.get(..64)?))
             })
         });
-    let stored = text.match_indices(STORED).filter_map(move |(at, _)| {
-        let named = name_at(text.get(at..)?, &[':'])?;
-        tilo_content::content_address(stored_reference(&named)?)
-    });
+    let stored = text
+        .match_indices(tilo_content::STORED_PREFIX)
+        .filter_map(move |(at, _)| {
+            let named = name_at(text.get(at..)?, &[':'])?;
+            tilo_content::content_address(stored_reference(&named)?)
+        });
     linked.chain(stored)
 }
 
@@ -378,9 +368,15 @@ mod tests {
             format!("blake3:{hash}:-1"),
             format!("blake3:{hash}:40:"),
             format!("blake3:{hash}:40:not-a-reference"),
+            // A third part is the sealed reference the bytes are kept under, or none.
+            format!("blake3:{hash}:40:{}", "b2".repeat(32)),
+            // A hash that is none names nothing, whatever reference follows it.
             format!("blake3:{}:40", &hash[..63]),
+            format!("blake3:{}:40:{sealed}", &hash[..63]),
             format!("blake3:{}:40", "g".repeat(64)),
+            format!("blake3:{}:40:{sealed}", "g".repeat(64)),
             format!("blake3:{hash}0:40"),
+            format!("blake3:{hash}0:40:{sealed}"),
             "blake3:short:1".to_owned(),
             "a note that mentions blake3:".to_owned(),
         ] {
