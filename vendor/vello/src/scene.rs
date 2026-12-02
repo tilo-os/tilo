@@ -46,6 +46,19 @@ pub struct Scene {
     encoding: Encoding,
     #[cfg(feature = "bump_estimate")]
     estimator: vello_encoding::BumpEstimator,
+    /// The layers pushed and not yet popped, outermost first ([`Self::open_layers`]).
+    open: Vec<OpenLayer>,
+}
+
+/// A layer pushed onto a [`Scene`] and not yet popped: what everything drawn now is cut to and
+/// faded by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenLayer {
+    /// The bounding box of its clip shape, in the scene's coordinates: nothing drawn now shows
+    /// outside it.
+    pub clip: Rect,
+    /// Its group alpha: what is drawn now is faded by it.
+    pub alpha: f32,
 }
 static_assertions::assert_impl_all!(Scene: Send, Sync);
 
@@ -58,6 +71,7 @@ impl Scene {
     /// Removes all content from the scene.
     pub fn reset(&mut self) {
         self.encoding.reset();
+        self.open.clear();
         #[cfg(feature = "bump_estimate")]
         self.estimator.reset();
     }
@@ -68,6 +82,12 @@ impl Scene {
     pub fn bump_estimate(&self, transform: Option<Affine>) -> BumpAllocatorMemory {
         self.estimator
             .tally(transform.as_ref().map(Transform::from_kurbo).as_ref())
+    }
+
+    /// The layers pushed and not yet popped, outermost first: what everything drawn into the scene
+    /// now is cut to and faded by.
+    pub fn open_layers(&self) -> &[OpenLayer] {
+        &self.open
     }
 
     /// Returns the underlying raw encoding.
@@ -308,11 +328,26 @@ impl Scene {
                     .count_path(path.into_iter(), &Transform::IDENTITY, None);
             }
         }
+        // What the layer lets through: the clip shape's box, a stroke's reaching half its width
+        // past the outline, and nothing where no valid path was encoded.
+        let clip = match clip_style {
+            _ if !encoded_result => Rect::ZERO,
+            StyleRef::Fill(_) => transform.transform_rect_bbox(clip.bounding_box()),
+            StyleRef::Stroke(stroke) => {
+                let reach = stroke.width / 2.0;
+                transform.transform_rect_bbox(clip.bounding_box().inflate(reach, reach))
+            }
+        };
+        self.open.push(OpenLayer {
+            clip,
+            alpha: parameters.alpha,
+        });
         self.encoding.encode_begin_clip(parameters);
     }
 
     /// Pops the current layer.
     pub fn pop_layer(&mut self) {
+        self.open.pop();
         self.encoding.encode_end_clip();
     }
 
@@ -639,6 +674,7 @@ impl From<Encoding> for Scene {
             encoding,
             #[cfg(feature = "bump_estimate")]
             estimator: vello_encoding::BumpEstimator::default(),
+            open: Vec::new(),
         }
     }
 }
@@ -1525,6 +1561,43 @@ mod tests {
         let mut changed = scene.clone();
         mutate(&mut changed);
         assert!(!scene.encoding_eq(&changed));
+    }
+
+    /// A scene says which layers stand open around what is drawn now: each clip's box where the
+    /// scene puts it, and its group alpha, until the layer is popped or the scene reset.
+    #[test]
+    fn a_scene_says_the_layers_open_around_what_it_draws_now() {
+        let mut scene = Scene::new();
+        assert!(scene.open_layers().is_empty());
+        scene.push_layer(
+            Fill::NonZero,
+            BlendMode::default(),
+            0.5,
+            Affine::translate((10.0, 20.0)),
+            &Rect::new(0.0, 0.0, 100.0, 50.0),
+        );
+        scene.push_clip_layer(
+            &Stroke::new(4.0),
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 30.0, 30.0),
+        );
+        assert_eq!(
+            scene.open_layers(),
+            &[
+                OpenLayer {
+                    clip: Rect::new(10.0, 20.0, 110.0, 70.0),
+                    alpha: 0.5,
+                },
+                OpenLayer {
+                    clip: Rect::new(-2.0, -2.0, 32.0, 32.0),
+                    alpha: 1.0,
+                },
+            ]
+        );
+        scene.pop_layer();
+        assert_eq!(scene.open_layers().len(), 1, "the inner layer is closed");
+        scene.reset();
+        assert!(scene.open_layers().is_empty(), "a reset scene has none open");
     }
 
     #[test]

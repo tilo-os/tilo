@@ -313,6 +313,7 @@ impl Widget for PeerPointers {
                 tilo_ui_base::scene_parts::PartKey::new("peer-pointers", &self.place),
                 bounds,
             ),
+            tilo_ui::lift::Pose::REST,
             |scene, transform| {
                 tilo_ui_base::presence::draw_peer_cursors(
                     scene, transform, area, text, theme, &cursors,
@@ -394,5 +395,143 @@ mod tests {
             pointers: vec![pointer("Ada", 40.0, "hello")],
         });
         assert!(pointers.needs_redraw(), "what they say is drawn beside it");
+    }
+
+    /// Someone's pointers inside a window the shell draws stay in that window: in its picture,
+    /// which its thumbnails and shares show, and under the windows stacked over it, never lifted
+    /// over every window.
+    #[test]
+    fn pointers_inside_a_drawn_window_stay_in_its_picture() {
+        use crate::drawn_window::{self, DrawnWindow, DrawnWindows};
+        use tilo_ui::lift::Recording;
+        use vello::kurbo::Affine;
+
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::dark();
+        let mut text = tilo_ui_base::text_render::TextRenderer::new();
+        let env = tilo_ui_base::draw::DrawEnv::default();
+        let mut pointers = PeerPointers::from_props(
+            "",
+            PeerPointersProps {
+                place: "7".to_owned(),
+                pointers: vec![pointer("Ada", 20.0, "")],
+            },
+        );
+        pointers.rect = Rect::new(0.0, 0.0, 200.0, 300.0);
+        let windows = DrawnWindows::new();
+        let _installed = drawn_window::install(windows.clone());
+        let mut window = DrawnWindow::new("7", Box::new(pointers));
+        let mut frame = vello::Scene::new();
+        let recording = Recording::begin(&frame);
+        tilo_ui_base::widget::draw_child(
+            &mut window,
+            &mut frame,
+            Affine::IDENTITY,
+            &mut text,
+            &theme,
+            &env,
+        );
+        assert!(
+            recording.finish().is_empty(),
+            "nothing of the window leaves the frame over the other windows"
+        );
+        let drawing = windows.drawing("7").expect("the window drew its picture");
+        assert!(
+            !drawing.scene.encoding().draw_tags.is_empty(),
+            "the pointers are in the window's picture"
+        );
+        assert!(
+            !frame.encoding().draw_tags.is_empty(),
+            "and in the frame, where the window stands"
+        );
+    }
+
+    /// Someone's pointers over a window in a column scrolled part-way out of its viewport stand
+    /// over the windows cut to the column, as the column draws them: the column clips its content
+    /// to the viewport, scrolls it, and keeps it in a scene of its own it appends afterwards. What
+    /// leaves the frame reaches no further than the viewport, and fades with a column fading out.
+    #[test]
+    fn pointers_in_a_clipped_scrolled_column_stay_inside_it() {
+        use tilo_ui::lift::{Pose, Recording};
+        use tilo_ui_base::part_paint::backdrop;
+        use vello::kurbo::Affine;
+        use vello::peniko::{BlendMode, Fill};
+
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::dark();
+        let mut text = tilo_ui_base::text_render::TextRenderer::new();
+        let env = tilo_ui_base::draw::DrawEnv::default();
+        // The column's viewport, and the window it holds, 600 tall, scrolled 250 down.
+        let viewport = Rect::new(0.0, 0.0, 200.0, 300.0);
+        let scrolled = Affine::translate((0.0, -250.0));
+        for (fade, look) in [(1.0_f32, "shown"), (0.4, "fading out")] {
+            let mut pointers = PeerPointers::from_props(
+                "",
+                PeerPointersProps {
+                    place: "7".to_owned(),
+                    // One near the window's top, scrolled out of view, one where the viewport
+                    // shows it.
+                    pointers: vec![
+                        pointer("Ada", 20.0, ""),
+                        PeerPointerProps {
+                            y: 400.0,
+                            ..pointer("Bo", 120.0, "")
+                        },
+                    ],
+                },
+            );
+            pointers.rect = Rect::new(0.0, 0.0, 200.0, 600.0);
+            let mut frame = vello::Scene::new();
+            let recording = Recording::begin(&frame);
+            frame.push_layer(
+                Fill::NonZero,
+                BlendMode::default(),
+                fade,
+                Affine::IDENTITY,
+                &viewport,
+            );
+            let mut content = vello::Scene::new();
+            backdrop::nest_scene(&content);
+            tilo_ui_base::widget::draw_child(
+                &mut pointers,
+                &mut content,
+                scrolled,
+                &mut text,
+                &theme,
+                &env,
+            );
+            backdrop::append_nested(&mut frame, &content, Affine::IDENTITY);
+            frame.pop_layer();
+            let lifted = recording.finish();
+            let [part] = lifted.as_slice() else {
+                panic!(
+                    "{look}: the pointers leave the frame as one part: {}",
+                    lifted.len()
+                );
+            };
+            assert!(part.over_windows, "{look}: they stand over the windows");
+            assert!(
+                part.bounds.x0 >= viewport.x0
+                    && part.bounds.y0 >= viewport.y0
+                    && part.bounds.x1 <= viewport.x1
+                    && part.bounds.y1 <= viewport.y1,
+                "{look}: cut to the column's viewport {viewport:?}, not {:?}",
+                part.bounds
+            );
+            assert!(
+                part.bounds.height() > 0.0,
+                "{look}: what the viewport shows of them is there"
+            );
+            assert!(
+                (part.pose.opacity - fade).abs() < 1e-6,
+                "{look}: faded as the column around them, to {fade}, not {}",
+                part.pose.opacity
+            );
+            assert_eq!(
+                (part.pose.scale, part.pose.offset),
+                (Pose::REST.scale, Pose::REST.offset),
+                "{look}: standing where the column draws them"
+            );
+        }
     }
 }

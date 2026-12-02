@@ -46,6 +46,50 @@ pub(crate) struct ReadoutLayer {
     /// The view on each display, prepared when the lock comes up, in the order the displays are
     /// placed.
     stands: Vec<Stand>,
+    /// Where what the layer publishes stands ([`Published::revision`]).
+    revision: Revision,
+}
+
+/// The layer's revision: one count that moves whenever what the layer publishes may have, a stand
+/// coming or going, one starting or stopping to stand, or a view's own revision moving. It never
+/// comes back to a value it had, as a sum of the views' revisions can once a display goes.
+#[derive(Default)]
+struct Revision {
+    /// Bumped by the layer itself, read by [`Published::revision`]: the views' revisions it last
+    /// saw, and the count.
+    seen: std::cell::RefCell<(Vec<Option<u64>>, u64)>,
+}
+
+impl Revision {
+    /// What the layer publishes changed shape: a stand came or went, or started or stopped
+    /// standing.
+    fn bump(&self) {
+        let mut seen = self.seen.borrow_mut();
+        seen.1 = seen.1.wrapping_add(1);
+    }
+
+    /// The count, moved first if a view's revision moved since it was last read. A view that is
+    /// not open publishes nothing, and has none; an open view that keeps no revision is read
+    /// again every time, and so is the layer.
+    fn of(&self, stands: &[Stand]) -> Option<u64> {
+        let now: Vec<Option<u64>> = stands
+            .iter()
+            .map(|stand| Published::revision(&stand.part))
+            .collect();
+        if stands
+            .iter()
+            .zip(&now)
+            .any(|(stand, revision)| stand.part.is_open() && revision.is_none())
+        {
+            return None;
+        }
+        let mut seen = self.seen.borrow_mut();
+        if seen.0 != now {
+            seen.0 = now;
+            seen.1 = seen.1.wrapping_add(1);
+        }
+        Some(seen.1)
+    }
 }
 
 /// The readout's view on one display.
@@ -106,6 +150,7 @@ impl ReadoutLayer {
             theme,
             waker,
             stands: Vec::new(),
+            revision: Revision::default(),
         }
     }
 
@@ -124,6 +169,9 @@ impl ReadoutLayer {
     /// answering or the lock lifts.
     pub(crate) fn follow(&mut self, locked: bool, readout: &Readout, placed: &[Placed]) {
         if !locked {
+            if !self.stands.is_empty() {
+                self.revision.bump();
+            }
             for mut stand in self.stands.drain(..) {
                 stand.part.close();
             }
@@ -142,6 +190,7 @@ impl ReadoutLayer {
             {
                 before.swap_remove(at)
             } else {
+                self.revision.bump();
                 let mut part = PartView::new(PART, self.scale, std::rc::Rc::new(|| false));
                 part.set_theme(self.theme.clone());
                 Stand {
@@ -153,7 +202,11 @@ impl ReadoutLayer {
                 }
             };
             let here = readout.displays.is_empty() || readout.displays.contains(&display.connector);
-            stand.standing = readout.visible && here;
+            let standing = readout.visible && here;
+            if stand.standing != standing {
+                self.revision.bump();
+            }
+            stand.standing = standing;
             stand.follow(display, readout, &reading);
             if !stand.part.is_open()
                 && let Ok(spec) = &self.spec
@@ -167,6 +220,9 @@ impl ReadoutLayer {
                 }
             }
             self.stands.push(stand);
+        }
+        if !before.is_empty() {
+            self.revision.bump();
         }
         for mut gone in before {
             gone.part.close();
@@ -246,10 +302,7 @@ impl Published for ReadoutLayer {
     }
 
     fn revision(&self) -> Option<u64> {
-        self.stands
-            .iter()
-            .filter_map(|stand| Published::revision(&stand.part))
-            .reduce(u64::wrapping_add)
+        self.revision.of(&self.stands)
     }
 
     fn accessible_labels(&mut self) -> Vec<String> {
@@ -421,5 +474,68 @@ mod tests {
             1,
             "the view says whose level it changed, and what it now reads: {labels:?}"
         );
+    }
+
+    /// While locked, a display unplugged during a readout moves the layer's revision to a value
+    /// it never had, and so does every change after it: an API that keeps what it last read of
+    /// the lock's readout reads it again, never taking a new state for one it saw.
+    #[test]
+    fn a_display_unplugged_during_a_readout_at_the_lock_moves_its_revision_on() {
+        let mut layer = ReadoutLayer::new(
+            1.0,
+            std::task::Waker::noop().clone(),
+            "ada",
+            tilo_ui_base::Theme::dark(),
+        );
+        let display = |connector: &str, x: i32| Placed {
+            connector: connector.to_owned(),
+            rect: (x, 0, 1280, 800),
+            scale: 1.0,
+        };
+        let both = [display("eDP-1", 0), display("HDMI-1", 1280)];
+        let readout = crate::shell::osd::readout_of(
+            &osd::Osd::from(osd::Level {
+                kind: osd::OsdKind::Volume,
+                level: 0.5,
+                on: true,
+                device: Some(osd::Device::new("Speakers", osd::DeviceGlyph::Speaker)),
+            }),
+            vec!["eDP-1".to_owned(), "HDMI-1".to_owned()],
+        );
+        let mut seen = Vec::new();
+        let mut read = |layer: &ReadoutLayer, when: &str| {
+            let revision = Published::revision(layer)
+                .unwrap_or_else(|| panic!("{when}: the layer tells where it stands"));
+            assert!(
+                !seen.contains(&revision),
+                "{when}: {revision} is a revision the layer had before: {seen:?}"
+            );
+            seen.push(revision);
+        };
+        layer.follow(true, &readout, &both);
+        assert_eq!(layer.standing().count(), 2, "it answers on both displays");
+        read(&layer, "on both displays");
+
+        layer.follow(true, &readout, &both[..1]);
+        assert_eq!(
+            layer.standing().count(),
+            1,
+            "the unplugged display took its view"
+        );
+        read(&layer, "the second display unplugged");
+
+        layer.follow(true, &readout, &both);
+        read(&layer, "plugged back in");
+
+        let gone = Readout {
+            visible: false,
+            ..readout.clone()
+        };
+        layer.follow(true, &gone, &both);
+        assert_eq!(layer.standing().count(), 0, "the readout went");
+        read(&layer, "the readout gone");
+
+        layer.follow(false, &readout, &both);
+        read(&layer, "the lock lifted");
     }
 }

@@ -380,6 +380,17 @@ pub fn track(scene: &Scene) {
     });
 }
 
+/// Stop splitting `scene` for the active recording. A tracked scene dropped before the recording
+/// finishes is named by an address a scene made later can take: it leaves the recording first, or
+/// that scene would take its log for its own.
+pub fn untrack(scene: &Scene) {
+    RECORDING.with(|slot| {
+        if let Some(logs) = slot.borrow_mut().as_mut() {
+            logs.retain(|log| !std::ptr::eq(log.scene, scene));
+        }
+    });
+}
+
 fn boundary(scene: &mut Scene, boundary: Boundary) {
     let tracked = RECORDING.with(|slot| {
         let mut slot = slot.borrow_mut();

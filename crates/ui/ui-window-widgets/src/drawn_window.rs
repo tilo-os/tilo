@@ -348,9 +348,10 @@ impl Widget for DrawnWindow {
         };
         // The body is drawn into a scene of its own and appended: the same encoding is the
         // frame's and the picture's, so nothing is drawn twice. Material drawn inside it takes
-        // what lies below it once appended, as a cached subtree's does.
+        // what lies below it once appended, as a cached subtree's does; a part over the windows
+        // drawn inside it stays in the window, under the windows stacked over it.
         let mut drawn = Scene::new();
-        tilo_ui_base::part_paint::backdrop::nest_scene(&drawn);
+        tilo_ui_base::part_paint::backdrop::nest_picture(&drawn);
         self.child
             .draw_child(&mut drawn, transform, text, theme, &env);
         tilo_ui_base::part_paint::backdrop::append_nested(

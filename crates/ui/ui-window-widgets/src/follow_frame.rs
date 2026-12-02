@@ -186,6 +186,7 @@ impl Widget for FollowFrame {
                 tilo_ui_base::scene_parts::PartKey::new("follow-frame", ""),
                 area.inflate(rule, rule),
             ),
+            tilo_ui::lift::Pose::REST,
             |scene, transform| {
                 tilo_ui_base::presence::paint_follow_frame(
                     scene, transform, area, colour, openness, theme,

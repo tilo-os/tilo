@@ -176,6 +176,18 @@ pub fn lifted(
         });
         return;
     }
+    drawn_in_pose(scene, transform, bounds, pose, draw);
+}
+
+/// Draw a part in `scene` in `pose`, as a frame that keeps it draws it: faded by its opacity,
+/// inside `bounds` (in the coordinates `transform` maps from).
+fn drawn_in_pose(
+    scene: &mut Scene,
+    transform: Affine,
+    bounds: Rect,
+    pose: Pose,
+    draw: impl FnOnce(&mut Scene, Affine),
+) {
     if pose.opacity <= 0.0 {
         return;
     }
@@ -195,18 +207,44 @@ pub fn lifted(
     scene.pop_layer();
 }
 
+/// What the layers open in `scene` now do to what is drawn into it: the box they let through, in
+/// the scene's coordinates (`None` while none clips), and the opacity they fade it to.
+fn enclosing(scene: &Scene) -> (Option<Rect>, f32) {
+    scene
+        .open_layers()
+        .iter()
+        .fold((None, 1.0), |(clip, alpha), layer| {
+            let clip = Some(clip.map_or(layer.clip, |clip: Rect| clip.intersect(layer.clip)));
+            (clip, alpha * layer.alpha)
+        })
+}
+
+/// `part`, drawn where `scene` stands now, cut to the layers open in it and faded by them: a part
+/// that leaves the scene is shown as the scene would have shown it.
+fn enclosed_by(scene: &Scene, mut part: Lifted) -> Lifted {
+    let (clip, alpha) = enclosing(scene);
+    if let Some(clip) = clip {
+        part.bounds = part.bounds.intersect(clip);
+    }
+    part.pose.opacity *= alpha;
+    part
+}
+
 /// Draw a part that stands over the windows wherever the frame stands (other people's pointers
-/// over the window each is on, the readout a key raises): `draw` paints it with the transform it
-/// is handed, inside `bounds` (in the coordinates `transform` maps from). A host whose frame is
-/// drawn under the windows (a shell's) composites the part above them, whatever scene of the
-/// frame it was drawn into; everywhere else it is drawn into the frame where it stands, over what
-/// was drawn before it.
+/// over the window each is on, the readout a key raises): `draw` paints it at rest with the
+/// transform it is handed, inside `bounds` (in the coordinates `transform` maps from), and `pose`
+/// says how it is drawn this frame. A host whose frame is drawn under the windows (a shell's)
+/// composites the part above them, whatever scene of the frame it was drawn into, cut to the clips
+/// and faded by the layers open around it there, as the frame would have drawn it; everywhere else
+/// it is drawn into the frame where it stands, over what was drawn before it. Returns whether the
+/// part left the frame: the frame then holds none of it, and its moving damages nothing there.
 pub fn over_windows(
     scene: &mut Scene,
     transform: Affine,
     (key, bounds): (PartKey, Rect),
+    pose: Pose,
     draw: impl FnOnce(&mut Scene, Affine),
-) {
+) -> bool {
     let address = std::ptr::from_ref(scene) as usize;
     let taken = RECORDING.with(|slot| {
         slot.borrow().as_ref().and_then(|active| {
@@ -220,22 +258,25 @@ pub fn over_windows(
         })
     });
     let Some(nested) = taken else {
-        draw(scene, transform);
-        return;
+        drawn_in_pose(scene, transform, bounds, pose, draw);
+        return false;
     };
     let mut layer = Box::new(Scene::new());
     if crate::scene_parts::is_tracked(scene) {
         crate::scene_parts::track(&layer);
     }
     draw(&mut layer, transform);
-    let lifted = Lifted {
-        key,
-        bounds: transform.transform_rect_bbox(bounds),
-        pose: Pose::REST,
-        scene: layer,
-        parts: None,
-        over_windows: true,
-    };
+    let lifted = enclosed_by(
+        scene,
+        Lifted {
+            key,
+            bounds: transform.transform_rect_bbox(bounds),
+            pose: pose.mapped(transform),
+            scene: layer,
+            parts: None,
+            over_windows: true,
+        },
+    );
     RECORDING.with(|slot| {
         if let Some(active) = slot.borrow_mut().as_mut() {
             match nested {
@@ -244,6 +285,7 @@ pub fn over_windows(
             }
         }
     });
+    true
 }
 
 /// `child` is a scene drawn now and composed into the frame afterwards with [`append_nested`] (a
@@ -262,21 +304,32 @@ pub fn nest_scene(child: &Scene) {
 }
 
 /// Forget the parts over the windows drawn into `child` since [`nest_scene`]: it is about to be
-/// drawn again.
+/// drawn again. A tracked part scene leaves tracking before it is dropped, so a scene made later
+/// at its address does not take its log.
 pub fn forget_nested(child: &Scene) {
     let address = std::ptr::from_ref(child) as usize;
-    RECORDING.with(|slot| {
-        if let Some(active) = slot.borrow_mut().as_mut() {
-            active.pending.retain(|(known, _)| *known != address);
-        }
+    let forgotten = RECORDING.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(active) = slot.as_mut() else {
+            return Vec::new();
+        };
+        let (forgotten, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut active.pending)
+            .into_iter()
+            .partition(|(known, _)| *known == address);
+        active.pending = kept;
+        forgotten
     });
+    for (_, part) in forgotten {
+        crate::scene_parts::untrack(&part.scene);
+    }
 }
 
 /// `child` was appended to `scene` with `transform`: the parts over the windows drawn into it
-/// since [`nest_scene`] stand where it landed, lifted out of the frame when `scene` is the frame
-/// or waiting in `scene` when that is nested in turn, and drawn over `scene` otherwise. Returns
-/// how many parts `child` carried. A cache that carried any must be drawn again on every recorded
-/// frame: reused, it lifts none of them.
+/// since [`nest_scene`] stand where it landed, cut to the clips and faded by the layers open in
+/// `scene` there, lifted out of the frame when `scene` is the frame or waiting in `scene` when that
+/// is nested in turn, and drawn over `scene` otherwise. Returns how many parts `child` carried. A
+/// cache that carried any must be drawn again on every recorded frame: reused, it lifts none of
+/// them.
 pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usize {
     let child_address = std::ptr::from_ref(child) as usize;
     let parent = std::ptr::from_ref(&*scene) as usize;
@@ -297,16 +350,30 @@ pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usi
         )
     });
     let count = carried.len();
-    for (_, mut part) in carried {
+    for (_, part) in carried {
         let mut moved = Box::new(Scene::new());
-        if crate::scene_parts::is_tracked(&part.scene) {
+        // The recording names a tracked scene by its address, and the part's scene is dropped
+        // here while it records: it leaves the recording first, so a scene made later at that
+        // address does not take its log for its own. The scene it moves into is tracked only
+        // when it is kept, lifted or waiting in a nested scene, never when it is drawn and
+        // dropped here.
+        let tracked = crate::scene_parts::is_tracked(&part.scene);
+        if tracked {
+            crate::scene_parts::untrack(&part.scene);
+        }
+        let kept = root || parent_nested;
+        if tracked && kept {
             crate::scene_parts::track(&moved);
         }
         moved.append(&part.scene, Some(transform));
-        part.scene = moved;
-        part.bounds = transform.transform_rect_bbox(part.bounds);
-        part.pose = part.pose.mapped(transform);
-        if root || parent_nested {
+        let part = Lifted {
+            bounds: transform.transform_rect_bbox(part.bounds),
+            pose: part.pose.mapped(transform),
+            scene: moved,
+            ..part
+        };
+        if kept {
+            let part = enclosed_by(scene, part);
             RECORDING.with(|slot| {
                 if let Some(active) = slot.borrow_mut().as_mut() {
                     if root {
@@ -316,8 +383,18 @@ pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usi
                     }
                 }
             });
-        } else {
-            scene.append(&part.scene, None);
+        } else if part.pose.opacity > 0.0 {
+            // No recording composes `scene`: the part is drawn over it in its pose, cut to the
+            // clips it was drawn inside, the layers open in `scene` doing the rest.
+            scene.push_layer(
+                Fill::NonZero,
+                BlendMode::default(),
+                part.pose.opacity,
+                Affine::IDENTITY,
+                &part.bounds,
+            );
+            scene.append(&part.scene, Some(part.pose.transform()));
+            scene.pop_layer();
         }
     }
     count
@@ -436,6 +513,7 @@ mod tests {
             &mut scene,
             Affine::translate((20.0, 0.0)),
             (PartKey::new(KEY, 1), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
             square,
         );
         let lifted = recording.finish();
@@ -449,13 +527,18 @@ mod tests {
         };
         assert!(part.over_windows);
         assert_eq!(part.bounds, Rect::new(20.0, 0.0, 30.0, 10.0));
-        assert_eq!(part.pose, Pose::REST);
+        assert_eq!(
+            (part.pose.opacity, part.pose.scale, part.pose.offset),
+            (1.0, 1.0, Vec2::ZERO),
+            "at rest"
+        );
 
         let mut plain = Scene::new();
         over_windows(
             &mut plain,
             Affine::IDENTITY,
             (PartKey::new(KEY, 1), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
             square,
         );
         assert!(!plain.encoding().draw_tags.is_empty(), "drawn in the frame");
@@ -476,6 +559,7 @@ mod tests {
             &mut inner,
             Affine::translate((1.0, 1.0)),
             (PartKey::new(KEY, 2), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
             square,
         );
         assert!(
@@ -488,6 +572,7 @@ mod tests {
             &mut inner,
             Affine::translate((1.0, 1.0)),
             (PartKey::new(KEY, 2), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
             square,
         );
         assert_eq!(
@@ -522,9 +607,109 @@ mod tests {
             &mut cache,
             Affine::IDENTITY,
             (PartKey::new(KEY, 3), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
             square,
         );
         assert!(!cache.encoding().draw_tags.is_empty(), "drawn in place");
         assert_eq!(append_nested(&mut plain, &cache, Affine::IDENTITY), 0);
+    }
+
+    /// A part over the windows leaves the frame as the frame would have shown it: cut to the
+    /// clips open around it and faded by the layers fading it, where it was drawn and where the
+    /// scene it was drawn into lands.
+    #[test]
+    fn a_part_over_the_windows_keeps_the_clips_and_fades_around_it() {
+        let mut frame = Scene::new();
+        let recording = Recording::begin(&frame);
+        frame.push_layer(
+            Fill::NonZero,
+            BlendMode::default(),
+            0.5,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 15.0, 15.0),
+        );
+        over_windows(
+            &mut frame,
+            Affine::translate((10.0, 0.0)),
+            (PartKey::new(KEY, 4), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::faded(0.8),
+            square,
+        );
+        let mut cache = Scene::new();
+        nest_scene(&cache);
+        cache.push_clip_layer(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 4.0, 10.0),
+        );
+        over_windows(
+            &mut cache,
+            Affine::IDENTITY,
+            (PartKey::new(KEY, 5), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
+            square,
+        );
+        cache.pop_layer();
+        append_nested(&mut frame, &cache, Affine::translate((2.0, 2.0)));
+        frame.pop_layer();
+        let lifted = recording.finish();
+        let [drawn, cached] = lifted.as_slice() else {
+            panic!("two parts leave the frame: {}", lifted.len());
+        };
+        assert_eq!(
+            drawn.bounds,
+            Rect::new(10.0, 0.0, 15.0, 10.0),
+            "cut to the layer around it"
+        );
+        assert!(
+            (drawn.pose.opacity - 0.4).abs() < 1e-6,
+            "its own fade and the layer's: {}",
+            drawn.pose.opacity
+        );
+        assert_eq!(
+            cached.bounds,
+            Rect::new(2.0, 2.0, 6.0, 12.0),
+            "cut to the clip in its cache, where the cache landed, and to the frame's layer"
+        );
+        assert!(
+            (cached.pose.opacity - 0.5).abs() < 1e-6,
+            "faded by the layer the cache landed in: {}",
+            cached.pose.opacity
+        );
+    }
+
+    /// A part over the windows drawn inside a window the shell draws stays in that window: in its
+    /// picture, and under the windows stacked over it, whether drawn into the window's own scene
+    /// or a cache inside it.
+    #[test]
+    fn a_part_over_the_windows_inside_a_drawn_window_stays_in_its_picture() {
+        let frame = Scene::new();
+        let recording = Recording::begin(&frame);
+        let mut picture = Scene::new();
+        crate::part_paint::backdrop::nest_picture(&picture);
+        over_windows(
+            &mut picture,
+            Affine::IDENTITY,
+            (PartKey::new(KEY, 6), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
+            square,
+        );
+        let drawn = picture.encoding().draw_tags.len();
+        assert!(drawn > 0, "drawn into the window's picture");
+        let mut cache = Scene::new();
+        nest_scene(&cache);
+        over_windows(
+            &mut cache,
+            Affine::IDENTITY,
+            (PartKey::new(KEY, 7), Rect::new(0.0, 0.0, 10.0, 10.0)),
+            Pose::REST,
+            square,
+        );
+        append_nested(&mut picture, &cache, Affine::IDENTITY);
+        assert!(
+            picture.encoding().draw_tags.len() > drawn,
+            "a cache inside the window lands its part in the picture too"
+        );
+        assert!(recording.finish().is_empty(), "nothing leaves the frame");
     }
 }

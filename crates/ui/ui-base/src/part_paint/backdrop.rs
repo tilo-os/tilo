@@ -1022,8 +1022,22 @@ pub fn layer_scene(scene: &Scene, layer: u32) {
 /// appended, as parts over the windows drawn into it wait to leave the frame
 /// where it lands ([`crate::lift::nest_scene`]). `child` must not move until
 /// then. A no-op outside a recording.
+///
+/// The recording knows `child` by its address, as it knows a layer's scene
+/// ([`layer_scene`]) and as [`crate::scene_parts`] knows a tracked section: a
+/// nested scene dropped without [`append_nested`] stays named, and a scene
+/// made later at that address is taken for it. Append or forget it first.
 pub fn nest_scene(child: &Scene) {
     crate::lift::nest_scene(child);
+    nest_picture(child);
+}
+
+/// [`nest_scene`] for a picture of its own, a window the shell draws: floating
+/// surfaces drawn into it take what lies below them as in any nested scene,
+/// but a part over the windows drawn into it stays in it. It stands in that
+/// window's stacking, under the windows over it, and in the picture the
+/// window's thumbnails and shares show.
+pub fn nest_picture(child: &Scene) {
     let address = std::ptr::from_ref(child) as usize;
     RECORDING.with(|slot| {
         if let Some(recording) = slot.borrow_mut().as_mut()

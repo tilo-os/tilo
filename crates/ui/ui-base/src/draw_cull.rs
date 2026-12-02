@@ -251,7 +251,10 @@ impl Drop for Frame {
     }
 }
 
-/// The frame being culled draws its widgets into `scene` from now on.
+/// The frame being culled draws its widgets into `scene` from now on. The frame knows `scene` by its
+/// address, as the backdrop and lift recordings know their nested scenes and
+/// [`crate::scene_parts`] its tracked sections: [`unbind`] before it is dropped, or a scene made
+/// later at that address is taken for it.
 pub fn bind(scene: &Scene) {
     FRAME.with_borrow_mut(|frame| {
         if let Some(state) = frame.as_mut() {

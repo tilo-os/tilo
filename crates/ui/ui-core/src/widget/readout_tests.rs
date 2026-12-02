@@ -387,3 +387,74 @@ fn the_glyph_says_how_it_stands_and_a_reader_hears_the_line_once() {
         Some("Keyboard backlight, Off".to_owned())
     );
 }
+
+/// While a host composites the pill over the windows, its rise and fade are the pose the host
+/// draws one picture in: the pill is drawn at rest, faded and slid only by its pose, and the
+/// frame it left holds nothing of it, so its moving damages nothing there. Where no host takes
+/// it, it damages where it moves, as any widget does.
+#[test]
+fn a_composited_pill_rises_and_fades_by_its_pose_and_damages_nothing_left_behind() {
+    let t0 = Instant::now();
+    let theme = theme();
+    let mut readout = Readout::take(volume(0.65, true, false));
+    lay_out(&mut readout);
+    {
+        let _at = pin_frame_at(t0);
+        draw(&mut readout, &theme);
+    }
+    let asked = ms(t0, 1);
+    {
+        let _at = pin_frame_at(asked);
+        assert!(readout.set_props(volume(0.65, true, true)));
+        // The frame that draws the reading starts its rise.
+        draw(&mut readout, &theme);
+    }
+    let rising = ms(t0, 40);
+    let _at = pin_frame_at(rising);
+    let mut frame = Scene::new();
+    let recording = crate::lift::Recording::begin(&frame);
+    let mut text = renderer();
+    readout.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+        &mut frame,
+        Affine::IDENTITY,
+        &mut text,
+        &theme,
+        tilo_ui_base::presence::PresenceCtx::default().draw_env(),
+    ));
+    let lifted = recording.finish();
+    let [pill] = lifted.as_slice() else {
+        panic!("the pill leaves the frame as one part: {}", lifted.len());
+    };
+    let openness = readout.openness_at(rising);
+    assert!(openness > 0.02 && openness < 0.98, "mid-rise: {openness}");
+    assert!(
+        (pill.pose.opacity - tilo_ui_base::motion::unit_opacity(openness)).abs() < 1e-6,
+        "faded by its pose: {} at openness {openness}",
+        pill.pose.opacity
+    );
+    assert!(
+        (pill.pose.offset.y - readout.slide_at(rising)).abs() < 1e-6 && pill.pose.offset.y > 0.0,
+        "slid by its pose: {:?}",
+        pill.pose.offset
+    );
+    assert!(
+        frame.encoding().draw_tags.is_empty(),
+        "the frame holds nothing of it"
+    );
+    assert!(readout.needs_animation_frame(), "it is still rising");
+    let mut damage = Vec::new();
+    readout.collect_damage(&mut damage);
+    assert!(
+        damage.is_empty(),
+        "its rise damages nothing in the frame: {damage:?}"
+    );
+
+    // Drawn by a host that composites nothing, the same frame damages where it moves.
+    draw(&mut readout, &theme);
+    let mut damage = Vec::new();
+    readout.collect_damage(&mut damage);
+    assert!(
+        !damage.is_empty(),
+        "drawn into the frame, its rise is damage there"
+    );
+}

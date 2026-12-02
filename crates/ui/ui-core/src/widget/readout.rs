@@ -18,7 +18,6 @@ use tilo_ui_base::tokens::{EffectiveMotion, MotionSource, TextRole};
 use tilo_ui_base::widget::{TaffyTreeExt as _, Tone, Widget, layout_rect};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
-use vello::peniko::{BlendMode, Fill};
 
 use crate::widget::InputHint;
 use crate::widget::icon::{IconProps, IconSize, IconWidget};
@@ -79,6 +78,9 @@ pub struct Readout {
     revision: u64,
     /// What the last frame drew: the reading's revision, and how open it was.
     drawn: Option<(u64, bool)>,
+    /// The last frame's host composited the pill itself ([`crate::lift::over_windows`]): the
+    /// frame holds none of it, so its rise and fade damage nothing there.
+    left_the_frame: bool,
 }
 
 impl Default for Readout {
@@ -101,6 +103,7 @@ impl Readout {
             laid_out: false,
             revision: 0,
             drawn: None,
+            left_the_frame: false,
         }
     }
 
@@ -277,40 +280,20 @@ impl Readout {
                 .is_some_and(|child| child.needs_animation_frame())
     }
 
-    /// Paint the panel and draw its pieces.
+    /// Paint the panel and draw its pieces, at rest: its rise and fade are the pose it is drawn
+    /// in.
     fn paint(
         &mut self,
         scene: &mut Scene,
         transform: Affine,
         text: &mut TextRenderer,
         theme: &Theme,
-        now: tilo_ui_base::time::Instant,
         env: &tilo_ui_base::draw::DrawEnv<'_>,
     ) {
-        let openness = self.presence.progress(now);
-        let alpha = tilo_ui_base::motion::unit_opacity(openness);
-        if alpha <= 0.0 || !self.presence.is_visible(now) {
-            return;
-        }
-        let slide = self.slide_at(now);
-        let transform = transform.then_translate((0.0, slide).into());
-        let faded = alpha < 0.999;
-        if faded {
-            scene.push_layer(
-                Fill::NonZero,
-                BlendMode::default(),
-                alpha,
-                transform,
-                &self.bounds,
-            );
-        }
         let painted =
             tilo_ui_base::chrome::shell::paint_panel(scene, transform, self.rect, theme, 1.0);
         if let Some(child) = self.child.as_mut() {
             tilo_ui_base::widget::draw_child(child, scene, transform, text, &painted.theme, env);
-        }
-        if faded {
-            scene.pop_layer();
         }
     }
 
@@ -477,7 +460,7 @@ impl Widget for Readout {
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
-        if self.needs_redraw() || self.needs_animation_frame() {
+        if !self.left_the_frame && (self.needs_redraw() || self.needs_animation_frame()) {
             regions.push(self.bounds);
         }
     }
@@ -494,10 +477,13 @@ impl Widget for Readout {
         let now = tilo_ui_base::motion::frame_now();
         self.follow(now);
         self.refresh();
+        self.left_the_frame = false;
         if self.presence.is_visible(now) && !self.props.name.is_empty() {
             // A readout answers a key whatever the person looks at, a window filling the screen
             // included: it stands over the windows, as a shell drawn under them composites it.
-            // Its part reaches as far below its rest as it slides in from.
+            // It is drawn at rest and its rise and fade are its pose, so a host that composites it
+            // moves and fades the same picture rather than drawing it again each frame. Its part
+            // reaches as far below its rest as it slides in from.
             let rise = f64::from(tilo_ui_base::tokens::Spacing::BASE.s2);
             let reach = Rect::new(
                 self.bounds.x0,
@@ -505,10 +491,20 @@ impl Widget for Readout {
                 self.bounds.x1,
                 self.bounds.y1 + rise,
             );
+            let pose = crate::lift::Pose {
+                offset: (0.0, self.slide_at(now)).into(),
+                ..crate::lift::Pose::faded(tilo_ui_base::motion::unit_opacity(
+                    self.presence.progress(now),
+                ))
+            };
             let key = tilo_ui_base::scene_parts::PartKey::new("ui.readout", ());
-            crate::lift::over_windows(scene, transform, (key, reach), |scene, transform| {
-                self.paint(scene, transform, text, theme, now, &env);
-            });
+            self.left_the_frame = crate::lift::over_windows(
+                scene,
+                transform,
+                (key, reach),
+                pose,
+                |scene, transform| self.paint(scene, transform, text, theme, &env),
+            );
         }
         self.drawn = Some(self.drawn_key());
     }
