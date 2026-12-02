@@ -1195,7 +1195,9 @@ view connection_form(
 ) {
     let kinds = [ConnectionKind.ssh, ConnectionKind.vnc, ConnectionKind.rdp, ConnectionKind.tilo]
     let methods = methods_of(kind)
-    scroll {
+    // The form fills the content column and scrolls in it: a phone's window is shorter than
+    // the fields one person's connection takes.
+    scroll(fill) {
         page {
             ui.Section("Machine") {
                 form {
