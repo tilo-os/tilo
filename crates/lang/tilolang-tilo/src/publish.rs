@@ -1018,6 +1018,8 @@ fn contributed_spec(
             payload: serde_json::to_vec(&payload).unwrap_or_default(),
         }
     };
+    // A person reaches these through the system's find bar, which submits them, never as rows of
+    // their own in the palette or a menu; agents and scripts call them by address.
     let spec = ActionSpec::typed_on(
         action.name.clone(),
         label,
@@ -1025,7 +1027,8 @@ fn contributed_spec(
         ExecutionLocus::ClientLocal,
         params,
         build,
-    );
+    )
+    .for_audience(tilo_actions::Audience::Agents);
     if action.doc.is_empty() {
         spec
     } else {
