@@ -373,26 +373,36 @@ impl SessionActions {
         });
         let (stopped_at, stop_where_it_runs) = (request.invocation, step.invocation);
         let (stopping, stopped) = (Arc::clone(&dispatch), caller.clone());
-        let running = dispatch.invoke(caller, step).map(|receipt| match receipt {
-            Ok(receipt) => match receipt.status {
-                ReceiptStatus::Completed { output } => Ok(output),
-                ReceiptStatus::Failed { error } => Err(Box::new(error)),
-                // The daemon hosts every program to its end: a receipt that is not one is the
-                // step it could not take.
-                other => Err(Box::new(ActionFailure {
-                    code: "task_program_unavailable".to_owned(),
-                    message: format!("the program's step answered {other:?}"),
+        let (ended, running) = tilo_actions::remote::pending();
+        let (following, asker) = (Arc::clone(&dispatch), caller.clone());
+        dispatch
+            .invoke(caller, step)
+            .then(move |receipt| match receipt {
+                Some(Ok(receipt)) => match receipt.status {
+                    ReceiptStatus::Completed { output } => ended.complete(Ok(output)),
+                    ReceiptStatus::Failed { error } => ended.complete(Err(Box::new(error))),
+                    // The daemon took the step up and runs it on: the line follows it there to
+                    // its end, however long the program takes.
+                    ReceiptStatus::Accepted => {
+                        followed(following, asker, receipt.invocation, None, ended);
+                    }
+                    // The daemon hosts every program to its end: any other receipt is the step it
+                    // could not take.
+                    other => ended.complete(Err(Box::new(ActionFailure {
+                        code: "task_program_unavailable".to_owned(),
+                        message: format!("the program's step answered {other:?}"),
+                        details: None,
+                        retryable: true,
+                    }))),
+                },
+                Some(Err(error)) => ended.complete(Err(Box::new(ActionFailure {
+                    code: error.code().to_owned(),
+                    message: error.to_string(),
                     details: None,
                     retryable: true,
-                })),
-            },
-            Err(error) => Err(Box::new(ActionFailure {
-                code: error.code().to_owned(),
-                message: error.to_string(),
-                details: None,
-                retryable: true,
-            })),
-        });
+                }))),
+                None => drop(ended),
+            });
         Ok(self.running.following(
             stopped_at,
             Arc::new(move || {
@@ -402,6 +412,51 @@ impl SessionActions {
             running,
         ))
     }
+}
+
+/// Follow the program's step `invocation`, which the daemon took up, to how it ended, answering
+/// `ended` then: each look waits on the daemon for the step to move past `seen`.
+fn followed(
+    dispatch: Arc<Dispatch>,
+    caller: Caller,
+    invocation: tilo_actions::InvocationId,
+    seen: Option<tilo_actions::remote::UpdateMark>,
+    ended: tilo_actions::remote::Completer<tilo_actions::remote::Outcome>,
+) {
+    let until = tilo_actions::remote::wait_deadline(tilo_actions::remote::MAX_REMOTE_WAIT_MS);
+    tilo_action_calls::settle_with(&*dispatch, &caller, invocation, seen, until).then(
+        move |state| {
+            let Some(state) = state.flatten() else {
+                ended.complete(Err(Box::new(ActionFailure {
+                    code: "task_program_unavailable".to_owned(),
+                    message: "the daemon no longer knows the program's step".to_owned(),
+                    details: None,
+                    retryable: true,
+                })));
+                return;
+            };
+            match state.update {
+                tilo_actions::InvocationUpdate::Succeeded { output, .. } => {
+                    ended.complete(Ok(output));
+                }
+                tilo_actions::InvocationUpdate::Failed { error, .. } => {
+                    ended.complete(Err(Box::new(error)));
+                }
+                tilo_actions::InvocationUpdate::Cancelled { message, .. } => {
+                    ended.complete(Err(Box::new(ActionFailure {
+                        code: "cancelled".to_owned(),
+                        message: message.unwrap_or_else(|| "the program was stopped".to_owned()),
+                        details: None,
+                        retryable: false,
+                    })));
+                }
+                moving => {
+                    let seen = Some(tilo_actions::remote::UpdateMark::of(&moving));
+                    followed(dispatch, caller, invocation, seen, ended);
+                }
+            }
+        },
+    );
 }
 
 #[cfg(test)]
