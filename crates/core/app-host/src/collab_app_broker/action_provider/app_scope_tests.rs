@@ -796,3 +796,34 @@ async fn a_shortcuts_run_reads_this_devices_steps_and_other_runs_do_not() {
         "a run of another kind reads the workspace's catalogue alone"
     );
 }
+
+/// An app this device launched, with no person behind it, is told its own application when it
+/// reads the catalogue: naming itself is how it reaches its own records. The row offers no
+/// open, which is the workspace's grant to give a caller, so the app is told of no app it may
+/// not open, its own or another's; the owner of the workspace, who may open them, sees both.
+#[test]
+fn a_launched_app_is_told_its_own_app_and_no_app_it_may_not_open() {
+    let fixture = fixture(Vec::new());
+    let app = Caller::launched("so.tilo.notes").in_workspace(fixture.workspace.clone());
+    let told = |caller: &Caller| {
+        page(&fixture, caller, &workspace_query(&fixture.workspace))
+            .rows
+            .into_iter()
+            .filter(|row| row.resource.id.starts_with("app.so.tilo."))
+            .map(|row| (row.resource.id, row.action.is_some()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        told(&app),
+        [("app.so.tilo.notes".to_owned(), false)],
+        "the app is told itself, and the app it may not open not at all"
+    );
+    assert_eq!(
+        told(&fixture.caller),
+        [
+            ("app.so.tilo.shortcuts".to_owned(), true),
+            ("app.so.tilo.notes".to_owned(), true),
+        ],
+        "the workspace's owner may open both"
+    );
+}

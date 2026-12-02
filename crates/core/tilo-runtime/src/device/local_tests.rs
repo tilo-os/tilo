@@ -1841,6 +1841,11 @@ fn a_launched_apps_line_watches_the_workspace_as_the_persons_session_does() {
     let Some(root) = isolated_root(OWN_WATCH_TEST) else {
         return;
     };
+    // The app the line is for, and the runtime it runs on, are installed on this device as a
+    // person's are before their device's daemon starts: a daemon lists the apps its store
+    // holds once it starts. A process recorded as started is no installed app.
+    let store = tilo_paths::device_data_dir().expect("this device's app store");
+    test_server::dev_apps::furnish_store(&store, &[APP]);
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let workspace = daemon.workspace().expect("the workspace");
     let socket = native_endpoint(&daemon, &root);

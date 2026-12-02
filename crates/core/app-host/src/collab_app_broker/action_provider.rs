@@ -1635,8 +1635,10 @@ impl AppBrokerState {
                 // it may not open by name alone: an empty list would tell it
                 // there are none, and it could only guess why. Its own
                 // process reads the same list from disk; a remote caller is
-                // told only what it may open. A scope asking for one
-                // application is told only that one's.
+                // told only what it may open. So is a launched app told its
+                // own application, which is how it names its own records;
+                // the row offers no open the workspace did not grant. A
+                // scope asking for one application is told only that one's.
                 let names_unopened =
                     caller.acting().is_agent() && caller.device_public_key().is_none();
                 // A caller on another device (a page in a person's browser, a member's device)
@@ -1662,7 +1664,11 @@ impl AppBrokerState {
                             &app.package_id,
                             app_open_descriptor(app),
                         ));
-                    } else if names_unopened {
+                    } else if names_unopened
+                        || caller
+                            .launched_app()
+                            .is_some_and(|launched| launched.as_str() == app.package_id.as_str())
+                    {
                         rows.push(app_named_row(&provider, app));
                     }
                 }

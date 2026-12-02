@@ -577,8 +577,17 @@ pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
 /// # Panics
 /// The run built no app of a name, the store refuses one, or a file cannot be written.
 pub fn install_into_device_store(home: &tilo_test_env::TestHome, apps: &[&str]) {
-    let store = home.data().join("tilo-apps");
-    let installed = install_named(&store, apps);
+    furnish_store(&home.data().join("tilo-apps"), apps);
+}
+
+/// [`install_into_device_store`] at a store a test names itself, such as the one its device's
+/// process reads ([`tilo_paths::device_data_dir`]): the apps `apps` names and the runtimes they
+/// run on, installed before the daemon that reads them starts.
+///
+/// # Panics
+/// The run built no app of a name, the store refuses one, or a file cannot be written.
+pub fn furnish_store(store: &Path, apps: &[&str]) {
+    let installed = install_named(store, apps);
     let ids: Vec<&str> = installed.iter().map(String::as_str).collect();
     assert_eq!(ids, apps, "the device's store holds the apps it starts");
     install_runtimes(&store.join("runtimes"));
