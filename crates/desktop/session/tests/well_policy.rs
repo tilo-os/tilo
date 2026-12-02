@@ -526,13 +526,13 @@ fn keys_wait_for_the_window_in_front_until_it_shows() {
     let mut policy = desktop(tilo_desktop_model::WorkspaceId::new(), 7).well_policy();
     let outputs = output();
     assert!(
-        !policy.keyboard_awaits_window(),
+        policy.keyboard_awaits_window().is_none(),
         "with no window coming, no key waits"
     );
     let (window, _key) = mapped(&mut policy, 46, "org.example.App");
     assert_eq!(policy.focused(), Some(46), "the new window is in front");
     assert!(
-        policy.keyboard_awaits_window(),
+        policy.keyboard_awaits_window().is_some(),
         "the keys wait for the window in front, which has not shown yet"
     );
     let size = policy.initial_size(&window, &outputs).expect("a size");
@@ -541,15 +541,15 @@ fn keys_wait_for_the_window_in_front_until_it_shows() {
         .arrange(&[(window, LayoutRect::new(at, size.into()))], &outputs)
         .expect("a placement");
     assert!(
-        !policy.keyboard_awaits_window(),
+        policy.keyboard_awaits_window().is_none(),
         "a window that has shown takes the keys at once"
     );
     // A second window opens, and goes before it shows: nothing is left to wait for.
     let (second, _key) = mapped(&mut policy, 47, "org.example.Other");
-    assert!(policy.keyboard_awaits_window());
+    assert!(policy.keyboard_awaits_window().is_some());
     policy.withdrawn(&second);
     assert!(
-        !policy.keyboard_awaits_window(),
+        policy.keyboard_awaits_window().is_none(),
         "a window gone before it showed holds no key"
     );
 }
@@ -761,7 +761,7 @@ fn keys_never_wait_for_an_audience_window() {
         "the audience window is in front"
     );
     assert!(
-        !policy.keyboard_awaits_window(),
+        policy.keyboard_awaits_window().is_none(),
         "no key waits for a window the shell never places"
     );
 }

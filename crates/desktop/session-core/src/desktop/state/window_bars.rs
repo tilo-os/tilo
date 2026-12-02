@@ -457,14 +457,18 @@ impl DesktopHandle {
     /// ([`Self::bar_connection_closed`]).
     #[must_use]
     pub fn keys_await_press(&self) -> bool {
-        let Some(front) = self.window_in_front() else {
-            return false;
-        };
+        self.awaited_press().is_some()
+    }
+
+    /// The connection whose app has a press to read that the keys wait for
+    /// ([`Self::keys_await_press`]).
+    #[must_use]
+    pub fn awaited_press(&self) -> Option<u64> {
+        let front = self.window_in_front()?;
         let shared = self.shared.borrow();
-        speaking(&shared.bars, front).is_some_and(|(connection, _)| {
-            shared.bars.presses_written.get(&connection)
-                != shared.bars.presses_read.get(&connection)
-        })
+        let (connection, _) = speaking(&shared.bars, front)?;
+        (shared.bars.presses_written.get(&connection) != shared.bars.presses_read.get(&connection))
+            .then_some(connection)
     }
 
     /// The window in front whose app describes its own content (`bars.targets`), if any: a press

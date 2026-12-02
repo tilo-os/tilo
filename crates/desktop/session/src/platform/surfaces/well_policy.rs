@@ -22,7 +22,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use tilo_compositor::policy::{LayoutPoint, LayoutRect};
-use tilo_compositor::{GestureEvent, WindowInfo, WindowPlacement, WindowPolicy, WindowRequest};
+use tilo_compositor::{
+    GestureEvent, KeyboardWait, WindowInfo, WindowPlacement, WindowPolicy, WindowRequest,
+};
 
 use ui::widget::Wells;
 use ui::widget::arrange::rem_of;
@@ -407,14 +409,23 @@ impl WindowPolicy for WellPolicy {
     /// press leads, in order), a window the shell placed that has not shown a buffer, or, with no
     /// window in front, the one a launch is bringing there. A press already read and a window
     /// already shown hold nothing, so a key costs no wait.
-    fn keyboard_awaits_window(&mut self) -> bool {
+    ///
+    /// Each is named apart, so keys that gave up on one wait for the next. A press is named by the
+    /// app it waits on, not the press: keys that gave up on an app that reads no presses don't
+    /// wait for its next one, and wait again once it reads them.
+    fn keyboard_awaits_window(&mut self) -> Option<KeyboardWait> {
         let (pending, audience) = (&self.pending, &self.audience);
         self.desktop.with_policy(|policy| {
-            policy.handle().keys_await_press()
-                || match policy.focused() {
-                    Some(window) => pending.contains(&window) && !audience.contains(&window),
-                    None => policy.awaits_launched_window(),
-                }
+            if let Some(press) = policy.handle().awaited_press() {
+                return Some(awaited(("press", press)));
+            }
+            match policy.focused() {
+                Some(window) => (pending.contains(&window) && !audience.contains(&window))
+                    .then(|| awaited(("window", window))),
+                None => policy
+                    .awaited_launch()
+                    .map(|launch| awaited(("launch", launch))),
+            }
         })
     }
 
@@ -742,4 +753,12 @@ impl WindowFollowers {
             observer.closed(id);
         }
     }
+}
+
+/// The name of what the keyboard waits for, from what tells it apart.
+fn awaited(what: impl std::hash::Hash) -> KeyboardWait {
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    what.hash(&mut hasher);
+    KeyboardWait(hasher.finish())
 }

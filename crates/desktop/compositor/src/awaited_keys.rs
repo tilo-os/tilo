@@ -13,13 +13,16 @@
 //!
 //! A window that never shows doesn't keep the keys: after [`LONGEST_WAIT`] the keys that waited
 //! go where keys go (the window that has the keyboard, the shell's shortcuts), and the keys after
-//! them go there at once until the policy's wait ends.
+//! them go there at once for as long as the policy waits for that same window. The lock or a
+//! launcher coming and going between doesn't start the wait for it again; the next window waited
+//! for, even one straight after, has its keys wait for it.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use smithay::utils::SERIAL_COUNTER;
 
+use crate::policy::KeyboardWait;
 use crate::state::State;
 
 /// The longest a key waits for a window: longer than an app takes to show, short enough that a
@@ -33,9 +36,8 @@ pub(crate) struct AwaitedKeys {
     queue: VecDeque<(u32, bool, Instant)>,
     /// When the oldest key in the queue started waiting.
     since: Option<Instant>,
-    /// The window waited for kept the keys past [`LONGEST_WAIT`]: keys no longer wait for it, until
-    /// the policy's wait ends.
-    gave_up: bool,
+    /// The window the keys waited for past [`LONGEST_WAIT`]: keys no longer wait for it.
+    gave_up: Option<KeyboardWait>,
 }
 
 impl AwaitedKeys {
@@ -48,23 +50,22 @@ impl AwaitedKeys {
 }
 
 impl State {
-    /// Whether the keyboard waits for a window that has not shown: the policy says so, and nothing
-    /// else takes keys now.
+    /// Whether the keyboard waits for a window that has not shown: the policy says so, the keys
+    /// haven't given up on that window, and nothing else takes keys now.
     fn keyboard_waits(&mut self) -> bool {
-        self.policy_waits() && !self.awaited_keys.gave_up
+        if self.locked() || self.seat_keys_only || self.surface_holds_keys() {
+            return false;
+        }
+        let awaited = self.policy.keyboard_awaits_window();
+        self.forget_give_up_unless(awaited);
+        awaited.is_some_and(|awaited| self.awaited_keys.gave_up != Some(awaited))
     }
 
-    /// Whether the policy holds the keyboard for a window, the give-up aside. A wait that ended
-    /// ends the give-up with it, so the next window waited for gets its keys.
-    fn policy_waits(&mut self) -> bool {
-        let waits = !self.locked()
-            && !self.seat_keys_only
-            && !self.surface_holds_keys()
-            && self.policy.keyboard_awaits_window();
-        if !waits {
-            self.awaited_keys.gave_up = false;
+    /// Forget the window the keys gave up on once the policy waits for it no more.
+    fn forget_give_up_unless(&mut self, awaited: Option<KeyboardWait>) {
+        if self.awaited_keys.gave_up != awaited {
+            self.awaited_keys.gave_up = None;
         }
-        waits
     }
 
     /// Queue the key `keycode` going down or up at `at` when it is typed for a window on its way, or
@@ -95,8 +96,9 @@ impl State {
     pub(crate) fn route_awaited_keys(&mut self) {
         if self.awaited_keys.queue.is_empty() {
             // Asked every turn, so a give-up ends with the wait it gave up on, keys typed or not.
-            if self.awaited_keys.gave_up {
-                self.policy_waits();
+            if self.awaited_keys.gave_up.is_some() {
+                let awaited = self.policy.keyboard_awaits_window();
+                self.forget_give_up_unless(awaited);
             }
             return;
         }
@@ -109,7 +111,7 @@ impl State {
                 keys = self.awaited_keys.queue.len(),
                 "the window the keys waited for never showed; they go where keys go"
             );
-            self.awaited_keys.gave_up = true;
+            self.awaited_keys.gave_up = self.policy.keyboard_awaits_window();
         }
         if self.keyboard_waits() {
             return;

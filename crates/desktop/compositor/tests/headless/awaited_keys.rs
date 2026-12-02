@@ -6,15 +6,17 @@ use super::*;
 
 use std::cell::Cell;
 
+use tilo_compositor::KeyboardWait;
+
 const KEY_LEFTCTRL: u32 = 29;
 const KEY_N: u32 = 49;
 /// Control's bit in the modifiers the default keymap sends.
 const CONTROL_MASK: u32 = 1 << 2;
 
 /// A stack whose next window is on its way to the person until it is placed, as the desktop's
-/// strips hold the place of a launched app: the keyboard waits for it while `waits` holds.
+/// strips hold the place of a launched app: the keyboard waits for the launch `waits` names.
 struct Launching {
-    waits: Rc<Cell<bool>>,
+    waits: Rc<Cell<Option<u64>>>,
 }
 
 impl WindowPolicy for Launching {
@@ -32,12 +34,12 @@ impl WindowPolicy for Launching {
         size: (i32, i32),
         outputs: &[Rectangle<i32, Logical>],
     ) -> Point<i32, Logical> {
-        self.waits.set(false);
+        self.waits.set(None);
         StackPolicy.place(window, size, outputs)
     }
 
-    fn keyboard_awaits_window(&mut self) -> bool {
-        self.waits.get()
+    fn keyboard_awaits_window(&mut self) -> Option<KeyboardWait> {
+        self.waits.get().map(KeyboardWait)
     }
 }
 
@@ -56,7 +58,7 @@ fn ctrl_n(compositor: &mut Compositor) {
 
 #[test]
 fn a_chord_typed_before_the_window_shows_reaches_it_once_it_does() {
-    let waits = Rc::new(Cell::new(true));
+    let waits = Rc::new(Cell::new(Some(1)));
     let mut compositor = headless(Box::new(Launching {
         waits: Rc::clone(&waits),
     }));
@@ -113,7 +115,7 @@ fn a_chord_typed_before_the_window_shows_reaches_it_once_it_does() {
 /// queues nothing, so a person's typing costs no wait.
 #[test]
 fn a_key_costs_no_wait_when_no_press_is_in_flight() {
-    let waits = Rc::new(Cell::new(false));
+    let waits = Rc::new(Cell::new(None));
     let mut compositor = headless(Box::new(Launching {
         waits: Rc::clone(&waits),
     }));
@@ -135,7 +137,7 @@ fn a_key_costs_no_wait_when_no_press_is_in_flight() {
 
 #[test]
 fn keys_that_waited_for_a_launch_that_gave_up_go_where_keys_go() {
-    let waits = Rc::new(Cell::new(false));
+    let waits = Rc::new(Cell::new(None));
     let mut compositor = headless(Box::new(Launching {
         waits: Rc::clone(&waits),
     }));
@@ -145,7 +147,7 @@ fn keys_that_waited_for_a_launch_that_gave_up_go_where_keys_go() {
     });
 
     // A launch in front of the person: their key waits for its window.
-    waits.set(true);
+    waits.set(Some(1));
     key(&mut compositor, KEY_N, true);
     key(&mut compositor, KEY_N, false);
     pump(&mut compositor, &mut [&mut client], |_, _| true);
@@ -155,7 +157,7 @@ fn keys_that_waited_for_a_launch_that_gave_up_go_where_keys_go() {
     );
 
     // The launch gave up: the key goes on to what has the keyboard.
-    waits.set(false);
+    waits.set(None);
     pump(&mut compositor, &mut [&mut client], |_, clients| {
         clients[0].seen.keys.len() == 2
     });
@@ -166,7 +168,7 @@ fn keys_that_waited_for_a_launch_that_gave_up_go_where_keys_go() {
 /// what has the keyboard, and the keys after them go there at once.
 #[test]
 fn keys_stop_waiting_for_a_window_that_never_shows() {
-    let waits = Rc::new(Cell::new(false));
+    let waits = Rc::new(Cell::new(None));
     let mut compositor = headless(Box::new(Launching {
         waits: Rc::clone(&waits),
     }));
@@ -176,7 +178,7 @@ fn keys_stop_waiting_for_a_window_that_never_shows() {
     });
 
     // A launch whose window never comes: the wait never ends on its own.
-    waits.set(true);
+    waits.set(Some(1));
     let typed = std::time::Instant::now();
     key(&mut compositor, KEY_N, true);
     key(&mut compositor, KEY_N, false);
@@ -186,27 +188,14 @@ fn keys_stop_waiting_for_a_window_that_never_shows() {
         "the key waits for the window on its way"
     );
 
-    let deadline = typed
-        .checked_add(Duration::from_secs(10))
-        .expect("ten seconds on is a time");
-    while client.seen.keys.len() < 2 {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the keys still wait for a window that never showed, 10 s on"
-        );
-        client.exchange();
-        compositor
-            .dispatch(Duration::from_millis(50))
-            .expect("dispatch");
-        client.exchange();
-    }
+    wait_out(&mut compositor, &mut client, 2, typed);
     let waited = typed.elapsed();
     assert!(
         waited >= Duration::from_millis(1500),
         "the keys waited a while for the window first, not {waited:?}"
     );
     assert_eq!(client.seen.keys, [(KEY_N, true), (KEY_N, false)]);
-    assert!(waits.get(), "the launch still says it waits");
+    assert!(waits.get().is_some(), "the launch still says it waits");
 
     // The wait gave up: the next key goes at once, not behind another wait.
     key(&mut compositor, KEY_N, true);
@@ -217,14 +206,193 @@ fn keys_stop_waiting_for_a_window_that_never_shows() {
 
     // That launch is over, with no key typed as it ended. The next launch's window gets the keys
     // typed for it: they wait again.
-    waits.set(false);
+    waits.set(None);
     pump(&mut compositor, &mut [&mut client], |_, _| true);
-    waits.set(true);
+    waits.set(Some(2));
     key(&mut compositor, KEY_N, true);
     pump(&mut compositor, &mut [&mut client], |_, _| true);
     assert_eq!(
         client.seen.keys.len(),
         4,
         "a key typed for the next launch waits for its window"
+    );
+}
+
+/// Let the compositor run until `client` has heard `keys` keys, which the cap lets go 2 s after
+/// `typed`: a key still waiting 10 s on fails.
+fn wait_out(compositor: &mut Compositor, client: &mut TestClient, keys: usize, typed: Instant) {
+    let deadline = typed
+        .checked_add(Duration::from_secs(10))
+        .expect("ten seconds on is a time");
+    while client.seen.keys.len() < keys {
+        assert!(
+            Instant::now() < deadline,
+            "the keys still wait for a window that never showed, 10 s on"
+        );
+        client.exchange();
+        compositor
+            .dispatch(Duration::from_millis(50))
+            .expect("dispatch");
+        client.exchange();
+    }
+}
+
+/// Whether `client` hears `keys` keys within `within`, the compositor running all along.
+fn heard_within(
+    compositor: &mut Compositor,
+    client: &mut TestClient,
+    keys: usize,
+    within: Duration,
+) -> bool {
+    let since = Instant::now();
+    while since.elapsed() < within {
+        client.exchange();
+        compositor
+            .dispatch(Duration::from_millis(5))
+            .expect("dispatch");
+        client.exchange();
+        if client.seen.keys.len() >= keys {
+            return true;
+        }
+    }
+    client.seen.keys.len() >= keys
+}
+
+/// A compositor waiting for launch 1, which never shows, with a focused window "files" and a
+/// launcher surface that takes the keyboard while `wants_keyboard` holds: the keys typed for the
+/// launch gave up on it.
+fn given_up() -> (Compositor, TestClient, Rc<RefCell<HostLog>>) {
+    let waits = Rc::new(Cell::new(None));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let launcher = Rc::new(RefCell::new(HostLog::default()));
+    compositor.add_surface(Rc::new(RefCell::new(Square::new(
+        (0, 0, 10, 10),
+        [0, 255, 0, 255],
+        Rc::clone(&launcher),
+    ))));
+    let mut client = mapped_client(&mut compositor, "files", (200, 100), [0, 0, 255, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+    waits.set(Some(1));
+    let typed = Instant::now();
+    key(&mut compositor, KEY_N, true);
+    key(&mut compositor, KEY_N, false);
+    wait_out(&mut compositor, &mut client, 2, typed);
+    (compositor, client, launcher)
+}
+
+/// Keys that gave up on a window wait for it no more: the launcher taking the keyboard and
+/// letting it go doesn't start the wait for it again.
+#[test]
+fn a_launcher_after_a_give_up_starts_no_wait_for_that_window() {
+    let (mut compositor, mut client, launcher) = given_up();
+    launcher.borrow_mut().wants_keyboard = true;
+    pump(&mut compositor, &mut [&mut client], |_, _| true);
+    launcher.borrow_mut().wants_keyboard = false;
+    pump(&mut compositor, &mut [&mut client], |_, _| true);
+    key(&mut compositor, KEY_N, true);
+    assert!(
+        heard_within(&mut compositor, &mut client, 3, Duration::from_millis(500)),
+        "a key after the launcher goes at once, not behind the window given up on"
+    );
+}
+
+/// Keys that gave up on a window wait for it no more: the lock coming and going doesn't start the
+/// wait for it again.
+#[test]
+fn the_lock_after_a_give_up_starts_no_wait_for_that_window() {
+    let (mut compositor, mut client, _launcher) = given_up();
+    compositor.lock_now().expect("lock");
+    pump(&mut compositor, &mut [&mut client], |compositor, _| {
+        compositor.locked()
+    });
+    compositor.unlock().expect("unlock");
+    pump(&mut compositor, &mut [&mut client], |compositor, _| {
+        !compositor.locked()
+    });
+    // A press: only a press starts a wait.
+    key(&mut compositor, KEY_N, true);
+    assert!(
+        heard_within(&mut compositor, &mut client, 3, Duration::from_millis(500)),
+        "a key after the lock goes at once, not behind the window given up on"
+    );
+}
+
+/// Keys that gave up on one launch wait for the next, even one that follows straight on with no
+/// moment between when nothing was on its way.
+#[test]
+fn keys_wait_for_a_launch_straight_after_one_they_gave_up_on() {
+    let waits = Rc::new(Cell::new(None));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let mut client = mapped_client(&mut compositor, "files", (200, 100), [0, 0, 255, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+
+    waits.set(Some(1));
+    let typed = Instant::now();
+    key(&mut compositor, KEY_N, true);
+    key(&mut compositor, KEY_N, false);
+    wait_out(&mut compositor, &mut client, 2, typed);
+
+    // Another launch takes over from the first in the same turn.
+    waits.set(Some(2));
+    key(&mut compositor, KEY_N, true);
+    assert!(
+        !heard_within(&mut compositor, &mut client, 3, Duration::from_millis(500)),
+        "the key waits for the next launch's window"
+    );
+}
+
+/// With nothing focused, keys that gave up on a window reach the shell's own shortcuts: Super+X
+/// typed for a window that never comes is the shell's once the wait gives up, and the next one at
+/// once.
+#[test]
+fn the_shells_shortcuts_answer_once_keys_give_up_with_nothing_focused() {
+    let waits = Rc::new(Cell::new(Some(1)));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let chords = Rc::new(RefCell::new(HostLog::default()));
+    compositor.add_surface(Rc::new(RefCell::new(Chords {
+        log: Rc::clone(&chords),
+    })));
+
+    let typed = Instant::now();
+    press_keys(&mut compositor, &[KEY_LEFTMETA, KEY_X]);
+    compositor
+        .dispatch(Duration::from_millis(50))
+        .expect("dispatch");
+    assert!(
+        chords.borrow().taken.is_empty(),
+        "the chord waits for the window on its way"
+    );
+    let deadline = typed
+        .checked_add(Duration::from_secs(10))
+        .expect("ten seconds on is a time");
+    while chords.borrow().taken.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the chord still waits for a window that never showed, 10 s on"
+        );
+        compositor
+            .dispatch(Duration::from_millis(50))
+            .expect("dispatch");
+    }
+    assert_eq!(chords.borrow().taken, vec![(KEY_X, false)]);
+
+    press_keys(&mut compositor, &[KEY_LEFTMETA, KEY_X]);
+    compositor
+        .dispatch(Duration::from_millis(50))
+        .expect("dispatch");
+    assert_eq!(
+        chords.borrow().taken.len(),
+        2,
+        "the next chord is the shell's at once"
     );
 }

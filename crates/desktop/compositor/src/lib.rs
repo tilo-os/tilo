@@ -160,8 +160,8 @@ impl Underway {
     }
 }
 pub use policy::{
-    LayoutPoint, LayoutRect, MadeFor, ResizeEdges, StackPolicy, TouchSample, WindowInfo,
-    WindowPlacement, WindowPolicy, WindowRequest,
+    KeyboardWait, LayoutPoint, LayoutRect, MadeFor, ResizeEdges, StackPolicy, TouchSample,
+    WindowInfo, WindowPlacement, WindowPolicy, WindowRequest,
 };
 pub use selection::{Selection, TEXT_MIME};
 pub use share_stream::ShareStream;

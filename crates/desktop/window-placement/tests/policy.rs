@@ -1635,10 +1635,27 @@ fn the_keyboard_waits_for_the_window_a_launch_in_front_of_the_person_brings() {
     assert!(policy.hold_open("so.tilo.files", false, None));
     settle(&mut policy);
     assert!(policy.awaits_launched_window());
+    let first = policy.awaited_launch();
+    settle(&mut policy);
+    assert_eq!(
+        policy.awaited_launch(),
+        first,
+        "the same launch keeps its name while it is on its way"
+    );
     // It started nothing: its place goes, and the keys with it.
     policy.release_held("so.tilo.files");
     settle(&mut policy);
     assert!(!policy.awaits_launched_window());
+
+    // The same app started again is another launch: keys that gave up on the first wait for it.
+    assert!(policy.hold_open("so.tilo.files", false, None));
+    settle(&mut policy);
+    assert!(policy.awaited_launch().is_some());
+    assert_ne!(
+        policy.awaited_launch(),
+        first,
+        "another launch of the same app is named apart"
+    );
 }
 
 #[test]

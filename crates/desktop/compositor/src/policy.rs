@@ -115,6 +115,14 @@ pub enum WindowRequest {
     Minimize,
 }
 
+/// A wait of the keyboard's ([`WindowPolicy::keyboard_awaits_window`]): what it waits for, as the
+/// policy names it. A window on its way, a press an app has not read, the launches on their way.
+/// Keys that gave up on a name don't wait for it again, and wait for any other: a policy keeps a
+/// name for as long as the person would call it the same wait (an app that reads no presses is one
+/// wait, however many presses it is sent) and gives the next wait another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KeyboardWait(pub u64);
+
 /// Decides placement, initial size and focus for windows.
 pub trait WindowPolicy {
     /// The size a new toplevel is configured to before its first buffer, or `None` to let the
@@ -179,11 +187,12 @@ pub trait WindowPolicy {
         true
     }
 
-    /// Whether the keyboard waits for a window that has not shown yet: the person looks at the
-    /// place of one on its way to them, which will take the keyboard as it shows. Their keys wait
-    /// for it in order ([`crate::awaited_keys`]) until this says no more. By default nothing waits.
-    fn keyboard_awaits_window(&mut self) -> bool {
-        false
+    /// What the keyboard waits for, if anything: a window that has not shown yet, at whose place
+    /// the person looks, and which will take the keyboard as it shows. Their keys wait for it in
+    /// order ([`crate::awaited_keys`]) until this says no more, named so keys that gave up on it
+    /// are told from keys for the next ([`KeyboardWait`]). By default nothing waits.
+    fn keyboard_awaits_window(&mut self) -> Option<KeyboardWait> {
+        None
     }
 
     /// Whether pressing a pointer button on a window focuses and raises it.

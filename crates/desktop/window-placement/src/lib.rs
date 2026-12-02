@@ -89,7 +89,7 @@ pub type ByConnection = Rc<dyn Fn(&str) -> bool>;
 
 /// A window an app keeper shows, by what names it across a restart of the desktop: the keeper's
 /// process and the window's tag, unique within that keeper.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KeptWindow {
     pub keeper: u32,
     pub tag: String,
@@ -244,7 +244,7 @@ type AppNames = Rc<RefCell<Option<Rc<dyn Fn(&str) -> String>>>>;
 /// there, the one window it is held for, when that is known (a kept app's
 /// window after a restart of the desktop) rather than any next window of the
 /// app, and the item that window opens on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct HeldTab {
     tab: Option<TabId>,
     background: bool,
@@ -2105,31 +2105,48 @@ impl DesktopPolicy {
     /// holds no place for one, so nothing waits.
     #[must_use]
     pub fn awaits_launched_window(&self) -> bool {
+        self.awaited_launch().is_some()
+    }
+
+    /// The launches the keys wait for ([`Self::awaits_launched_window`]), named as one: the name
+    /// stays while the same launches are on their way and changes with another one.
+    #[must_use]
+    pub fn awaited_launch(&self) -> Option<u64> {
         if !self.starts_windows {
-            return false;
+            return None;
         }
         let active = self.handle.read(|tree| {
             let route = tilo_session_core::desktop::navigation::active_route(tree)?;
             Some((route.tab, window_of(tree, route.tab).is_some()))
         });
         if active.is_some_and(|(_, shows_window)| shows_window) {
-            return false;
+            return None;
         }
         // A launch that failed in its tab brings no window: the tab says why instead, and the
         // keys typed there go on to whatever the person does next.
         let crashed = self.crashed.borrow();
         let held = self.held.borrow();
-        held.values().flatten().any(|held| {
-            !held.background
-                && !held
-                    .tab
-                    .is_some_and(|tab| crashed.contains_key(&tab) || self.set_aside.contains(&tab))
-                && match (held.tab, active) {
-                    (Some(tab), Some((front, _))) => tab == front,
-                    (Some(_), None) => false,
-                    (None, _) => true,
-                }
-        })
+        let mut awaited = held
+            .iter()
+            .flat_map(|(app, held)| held.iter().map(move |held| (app, held)))
+            .filter(|(_, held)| {
+                !held.background
+                    && !held.tab.is_some_and(|tab| {
+                        crashed.contains_key(&tab) || self.set_aside.contains(&tab)
+                    })
+                    && match (held.tab, active) {
+                        (Some(tab), Some((front, _))) => tab == front,
+                        (Some(_), None) => false,
+                        (None, _) => true,
+                    }
+            })
+            .peekable();
+        awaited.peek()?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for launch in awaited {
+            std::hash::Hash::hash(&launch, &mut hasher);
+        }
+        Some(std::hash::Hasher::finish(&hasher))
     }
 
     fn newest_dialog_of(&self, window: u64) -> Option<u64> {
