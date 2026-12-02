@@ -421,11 +421,18 @@ impl Transports {
         self.ip.iter().map(|t| t.bind_addr()).collect()
     }
 
+    /// TILO PATCH: the most any IP socket sends at once, where upstream took the least of
+    /// every transport's: one socket without GSO (an IPv6 one, say) turned it off for every
+    /// path. An IP socket that sends fewer splits the batch itself (`IpSender::poll_send`); a
+    /// custom transport does not, so the least of theirs still bounds it.
     #[cfg(not(wasm_browser))]
     pub(crate) fn max_transmit_segments(&self) -> NonZeroUsize {
-        let ip = self.ip.iter().map(|t| t.max_transmit_segments());
-        let custom = self.custom.iter().map(|t| t.max_transmit_segments());
-        ip.chain(custom).min().unwrap_or(NonZeroUsize::MIN)
+        let ip = self.ip.iter().map(|t| t.max_transmit_segments()).max();
+        let custom = self.custom.iter().map(|t| t.max_transmit_segments()).min();
+        match (ip, custom) {
+            (Some(ip), Some(custom)) => ip.min(custom),
+            (ip, custom) => ip.or(custom).unwrap_or(NonZeroUsize::MIN),
+        }
     }
 
     #[cfg(wasm_browser)]
@@ -725,7 +732,7 @@ pub struct Transmit<'a> {
 }
 
 impl<'a> Transmit<'a> {
-    fn datagram_count(&self) -> usize {
+    pub(crate) fn datagram_count(&self) -> usize {
         match self.segment_size {
             None => 1,
             Some(size) => self.contents.len().div_ceil(size),

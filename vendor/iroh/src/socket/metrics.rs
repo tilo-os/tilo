@@ -32,6 +32,16 @@ pub struct Metrics {
     /// This counts batches, not the individual datagrams within them. See
     /// [`Self::recv_datagrams`] for the datagram count.
     pub recv_gro_datagrams: Counter,
+    /// TILO PATCH: number of sends handed to the IP sockets, each one system call carrying a
+    /// datagram or, with GSO, a batch of them.
+    pub send_ip_ios: Counter,
+    /// TILO PATCH: number of datagrams those sends carried.
+    pub send_ip_datagrams: Counter,
+    /// TILO PATCH: number of buffers read from the IP sockets, each a datagram or, with GRO, a
+    /// batch of them.
+    pub recv_ip_ios: Counter,
+    /// TILO PATCH: number of datagrams those buffers held.
+    pub recv_ip_datagrams: Counter,
 
     /// Number of times the home relay changed to a different relay.
     ///

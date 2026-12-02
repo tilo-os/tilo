@@ -633,6 +633,14 @@ impl Socket {
             } else {
                 trace!(src = ?remote_addr, len = noq_meta.len, "datagram received");
             }
+            // TILO PATCH: count the reads from the IP sockets against the datagrams they held.
+            if let transports::Addr::Ip(_) = remote_addr {
+                self.metrics.socket.recv_ip_ios.inc();
+                self.metrics
+                    .socket
+                    .recv_ip_datagrams
+                    .inc_by(datagram_count as _);
+            }
             match remote_addr {
                 transports::Addr::Ip(SocketAddr::V4(..)) => {
                     self.metrics.socket.recv_data_ipv4.inc_by(noq_meta.len as _);

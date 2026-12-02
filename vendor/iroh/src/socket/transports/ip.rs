@@ -261,6 +261,7 @@ impl IpTransport {
         let sender = self.socket.clone().create_sender();
         IpSender {
             config: self.config,
+            socket: self.socket.clone(),
             sender,
             metrics: self.metrics.clone(),
         }
@@ -293,6 +294,8 @@ impl IpNetworkChangeSender {
 #[pin_project]
 pub(super) struct IpSender {
     config: Config,
+    /// TILO PATCH: the socket, for how many datagrams it sends at once now.
+    socket: Arc<UdpSocket>,
     #[pin]
     sender: UdpSender,
     metrics: Arc<SocketMetrics>,
@@ -317,7 +320,40 @@ impl IpSender {
         SocketAddr::new(addr.ip().to_canonical(), addr.port())
     }
 
+    /// TILO PATCH: the endpoint batches as many datagrams as its most capable IP socket sends
+    /// at once ([`super::Transports::max_transmit_segments`]). A socket that sends fewer (one
+    /// without GSO, or one whose GSO the kernel refused since) sends the batch in parts of what
+    /// it takes. A part still pending ends the send, and noq counts the rest lost, as it does a
+    /// whole transmit still pending.
     pub(super) fn poll_send(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context,
+        dst: SocketAddr,
+        src: Option<IpAddr>,
+        transmit: &Transmit<'_>,
+    ) -> Poll<io::Result<()>> {
+        let segments = self.socket.max_gso_segments().get();
+        let Some(size) = transmit
+            .segment_size
+            .filter(|_| transmit.datagram_count() > segments)
+        else {
+            return self.poll_send_whole(cx, dst, src, transmit);
+        };
+        for contents in transmit.contents.chunks(size.saturating_mul(segments)) {
+            let part = Transmit {
+                ecn: transmit.ecn,
+                contents,
+                segment_size: (contents.len() > size).then_some(size),
+            };
+            match self.as_mut().poll_send_whole(cx, dst, src, &part) {
+                Poll::Ready(Ok(())) => {}
+                other => return other,
+            }
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_send_whole(
         mut self: Pin<&mut Self>,
         cx: &mut std::task::Context,
         dst: SocketAddr,
@@ -338,6 +374,11 @@ impl IpSender {
 
         match res {
             Poll::Ready(Ok(res)) => {
+                // TILO PATCH: one send, and the datagrams it carried.
+                self.metrics.send_ip_ios.inc();
+                self.metrics
+                    .send_ip_datagrams
+                    .inc_by(transmit.datagram_count() as u64);
                 match dst {
                     SocketAddr::V4(_) => {
                         self.metrics.send_ipv4.inc_by(total_bytes);

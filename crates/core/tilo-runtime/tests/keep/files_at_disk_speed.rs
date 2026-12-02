@@ -603,6 +603,37 @@ fn resident_mb() -> u64 {
     pages.saturating_mul(page) / (1024 * 1024)
 }
 
+/// What an endpoint's UDP sockets carried so far: sends and the datagrams in them, and reads and
+/// the datagrams in them. GSO and GRO batch many datagrams into one send or read.
+fn link_io(endpoint: &iroh::Endpoint) -> [u64; 4] {
+    let socket = &endpoint.metrics().socket;
+    [
+        socket.send_ip_ios.get(),
+        socket.send_ip_datagrams.get(),
+        socket.recv_ip_ios.get(),
+        socket.recv_ip_datagrams.get(),
+    ]
+}
+
+/// What `endpoint` carried since `before`, per file moved.
+fn link_report(name: &str, endpoint: &iroh::Endpoint, before: [u64; 4], files: usize) -> String {
+    let now = link_io(endpoint);
+    let [sends, sent, reads, read] =
+        std::array::from_fn::<u64, 4, _>(|at| now[at].saturating_sub(before[at]));
+    let per_file = |count: u64| {
+        f64::from(u32::try_from(count).unwrap_or(u32::MAX))
+            / f64::from(u32::try_from(files.max(1)).unwrap_or(u32::MAX))
+    };
+    format!(
+        "{name}: {sends} sends of {sent} datagrams ({:.1} and {:.1} per file), {reads} reads of \
+         {read} datagrams ({:.1} and {:.1} per file)",
+        per_file(sends),
+        per_file(sent),
+        per_file(reads),
+        per_file(read),
+    )
+}
+
 /// The process's peak resident memory, page faults and context switches, for the report.
 fn usage() -> String {
     // SAFETY: an all-zero rusage is valid for `getrusage` to fill.
@@ -778,6 +809,8 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     let hint = host_hint(hosted, &workspace, server_key).await;
 
     let state = tempfile::tempdir().unwrap();
+    let laptop_endpoint = device_endpoint(&laptop).await;
+    let server_endpoint = server.server.endpoint();
     let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
         std::sync::Arc::new(laptop.sk.clone());
     let Opened { service, keys } = open_in(
@@ -788,7 +821,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
             itself: None,
         },
         key_group::VaultKey::new([3; 32]),
-        device_endpoint(&laptop).await,
+        laptop_endpoint.clone(),
         std::sync::Arc::new(key_group::NoSealChecks),
         |config| config,
     )
@@ -862,6 +895,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     // written, the tree's names go out as they land, and the server takes in all of it.
     let copying = Arc::new(Copying::default());
     let cpu_before = cpu_used();
+    let (laptop_io, server_io) = (link_io(&laptop_endpoint), link_io(&server_endpoint));
     let started = Instant::now();
     let ((copied_in, naming_took), live) = tokio::join!(
         copy_and_name(
@@ -907,6 +941,11 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         live,
     });
     eprintln!("{report}; {}", usage());
+    eprintln!(
+        "{}\n{}",
+        link_report("laptop", &laptop_endpoint, laptop_io, size.files),
+        link_report("server", &server_endpoint, server_io, size.files),
+    );
     if let Some(times) = &span_times {
         eprintln!("time in each span:\n{}", times.report(size.files));
     }

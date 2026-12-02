@@ -320,4 +320,94 @@ mod tests {
         let relayed = ServerAddress::at(addr).over(Carrier::Relay);
         assert_eq!(relayed.addr(), EndpointAddr::new(key).with_relay_url(relay));
     }
+
+    /// What an endpoint's UDP sockets carried: sends and the datagrams in them, reads and the
+    /// datagrams in them.
+    #[cfg(all(feature = "dial", not(target_family = "wasm")))]
+    fn udp_io(endpoint: &iroh::Endpoint) -> [u64; 4] {
+        let socket = &endpoint.metrics().socket;
+        [
+            socket.send_ip_ios.get(),
+            socket.send_ip_datagrams.get(),
+            socket.recv_ip_ios.get(),
+            socket.recv_ip_datagrams.get(),
+        ]
+    }
+
+    /// A device pushing ten thousand files of 35 KB to its server over loopback hands its socket
+    /// batches of datagrams, at least eight to a send, and the server's socket reads them in
+    /// batches as large: a system call per datagram is most of what moving small files costs.
+    #[cfg(all(feature = "dial", not(target_family = "wasm")))]
+    #[tokio::test]
+    async fn a_bulk_push_moves_in_batches_of_datagrams() {
+        const ALPN: &[u8] = b"tilo/test/bulk";
+        const FILES: usize = 10_000;
+        const SIZE: usize = 35 * 1024;
+        const AT_ONCE: usize = 50;
+        let bind = |server: bool| async move {
+            let mut builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+                .relay_mode(iroh::RelayMode::Disabled)
+                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+                .alpns(vec![ALPN.to_vec()]);
+            if server {
+                builder = builder.transport_config(super::transport());
+            }
+            builder
+                .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+                .unwrap()
+                .bind()
+                .await
+                .unwrap()
+        };
+        let (server, device) = (bind(true).await, bind(false).await);
+        let taking = tokio::spawn({
+            let server = server.clone();
+            async move {
+                let connection = server.accept().await.unwrap().await.unwrap();
+                let mut taken = 0_usize;
+                while taken < FILES {
+                    let mut stream = connection.accept_uni().await.unwrap();
+                    let bytes = stream.read_to_end(SIZE).await.unwrap();
+                    assert_eq!(bytes.len(), SIZE);
+                    taken += 1;
+                }
+                connection
+            }
+        });
+        let connection = device.connect(server.addr(), ALPN).await.unwrap();
+        let (device_before, server_before) = (udp_io(&device), udp_io(&server));
+        let file = vec![7_u8; SIZE];
+        let pushes: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                let (connection, file) = (connection.clone(), file.clone());
+                tokio::spawn(async move {
+                    for _ in 0..FILES / AT_ONCE {
+                        let mut stream = connection.open_uni().await.unwrap();
+                        stream.write_all(&file).await.unwrap();
+                        stream.finish().unwrap();
+                    }
+                })
+            })
+            .collect();
+        for push in pushes {
+            push.await.unwrap();
+        }
+        let taken = taking.await.unwrap();
+        let [sends, sent, _, _] = std::array::from_fn::<u64, 4, _>(|at| {
+            udp_io(&device)[at].saturating_sub(device_before[at])
+        });
+        let [_, _, reads, read] = std::array::from_fn::<u64, 4, _>(|at| {
+            udp_io(&server)[at].saturating_sub(server_before[at])
+        });
+        let said = format!(
+            "the device sent {sent} datagrams in {sends} sends, the server read {read} in {reads} reads"
+        );
+        assert!(sent >= (FILES * SIZE / 1500) as u64, "{said}");
+        assert!(sends.saturating_mul(8) <= sent, "{said}");
+        assert!(reads.saturating_mul(8) <= read, "{said}");
+        taken.close(0u32.into(), b"done");
+        connection.close(0u32.into(), b"done");
+        device.close().await;
+        server.close().await;
+    }
 }

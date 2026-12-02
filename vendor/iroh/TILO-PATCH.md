@@ -177,6 +177,21 @@ daemon ending then waits out whatever bound its caller put on the stop, for noth
 What a peer is told at Tilo's session layer is what tells it the device has gone. The daemon's
 `DeviceEndpoint` uses it at its stop (`crates/core/tilo-runtime/src/daemon.rs`).
 
+## One socket without GSO leaves it on for the rest (`src/socket/transports.rs`, `src/socket/transports/ip.rs`, `src/socket/metrics.rs`, `src/socket.rs`)
+
+`Transports::max_transmit_segments`, how many datagrams noq batches into one send, was the
+least of every IP and custom transport's. An endpoint binds an IPv4 and an IPv6 socket, so one
+of them without GSO (or one whose GSO the kernel refused later, which `noq-udp` notes on that
+socket alone) sent every path one datagram per system call. It is now the most any IP socket
+takes, bounded by the custom transports' least; an `IpSender` whose socket takes fewer sends
+the batch in parts (`IpSender::poll_send`), and a part still pending ends the send as a
+pending transmit did. The relay transport carried batches already.
+
+noq's `UdpStats::ios` is deprecated and always 0, so the socket metrics count what the IP
+sockets carried: `send_ip_ios` and `send_ip_datagrams`, `recv_ip_ios` and `recv_ip_datagrams`.
+`tilo-server-client`'s `a_bulk_push_moves_in_batches_of_datagrams` holds a push of 10k files
+of 35 KB over loopback to at least eight datagrams per send and per read.
+
 ## Upstream
 
 Prepared for an upstream issue/PR against `n0-computer/iroh` (not opened):
@@ -211,6 +226,13 @@ Prepared for an upstream issue/PR against `n0-computer/iroh` (not opened):
 > `ActiveRelayActor` answers `CheckConnection` for a stream without a local
 > address with `LocalAddrMissing`, and a `wasm_browser` stream never has one.
 > Proposed: ping such a connection like one whose address is still local.
+>
+> **One IP socket without GSO turns batching off for every path.**
+> `Transports::max_transmit_segments` takes the minimum over all IP and custom transports,
+> so an IPv6 socket without GSO beside an IPv4 one with it sends every datagram on its own.
+> Proposed: take the maximum over the IP sockets and have an `IpSender` whose socket takes
+> fewer split the transmit; also count sends and reads per datagram in the socket metrics,
+> since `UdpStats::ios` is always 0.
 >
 > **A burst of new connections loses handshake datagrams.** The relay actor
 > moves received datagrams onto the socket's receive queue with `try_send`

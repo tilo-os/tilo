@@ -121,6 +121,15 @@ upstream `cdylib` dropped the hash from the library filenames, so two builds
 in one Cargo run overwrote each other's outputs (E0460/E0463).
 Remove a copy once its upstream release carries the change.
 
+## iroh batches datagrams whatever its slowest socket
+
+`iroh` batched as many datagrams into one send as the least capable of its
+transports took, so one IP socket without GSO (an IPv6 one, say) sent every
+path one datagram per system call. It now batches what its most capable IP
+socket takes, and a socket that takes fewer sends the batch in parts. Its
+socket metrics also count sends and reads against the datagrams they carried.
+`vendor/iroh/TILO-PATCH.md` has the details and an upstream-ready description.
+
 ## Tables without relocations
 
 `pulldown-cmark` 0.12.2 is the checksum-verified MIT registry release with one
