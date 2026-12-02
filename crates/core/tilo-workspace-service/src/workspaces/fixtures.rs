@@ -3636,6 +3636,41 @@ pub fn loopback_addr(endpoint: &iroh::Endpoint) -> iroh::EndpointAddr {
     )))
 }
 
+/// The apps whose records a device's own roles write, each running from a package that declares
+/// only a resource of its own, as on a device: the records are the system's, judged by the types
+/// the system declares for them, which no package declares.
+#[cfg(feature = "files")]
+pub const DEVICE_WRITERS: [(&str, &str); 3] = [
+    (fs_protocol::tree::FILES_APP, "files.folder-view"),
+    (crate::workspaces::vault::APP, "passwords.item"),
+    (tilo_desktop_model::ownership::DESKTOP_APP, "desktop.item"),
+];
+
+/// Decide every change against the surfaces its app runs with, as a daemon does: the whole
+/// process's. A test that calls it runs in a process of its own.
+#[cfg(feature = "files")]
+pub fn decide_as_a_daemon() {
+    let known = collab_types::app_surface::Surfaces::process();
+    crate::workspaces::person_workspace::declare_kinds(known).unwrap();
+    for (app, kind) in DEVICE_WRITERS {
+        let surface = format!(
+            r#"{{"format":2,"resources":[{{"fields":[{{"path":"title","readonly":true,"type":"text"}}],"kind":"{kind}","label":"Item","verbs":[{{"id":"type","kind":"undoable"}}],"version":1}}]}}"#
+        );
+        known.register_package(app, surface.as_bytes());
+    }
+    tilo_peer_state::decide_with_surfaces(
+        collab_types::Surfaces::from_source(Arc::new(collab_types::surface::ContentSurfaces::new(
+            |record, hash| {
+                let running = collab_types::app_surface::hash_of(record.app)?;
+                (hex::encode(running) == hash)
+                    .then(|| collab_types::app_surface::bytes_of(record.app).map(<[u8]>::to_vec))
+                    .flatten()
+            },
+        ))),
+        collab_types::app_surface::hash_of,
+    );
+}
+
 /// The id of `readers`' group in `workspace`, as the fixture keys it.
 fn reader_group_of(workspace: &str, readers: &str) -> String {
     collab_types::reader_group(

@@ -2425,41 +2425,6 @@ async fn a_copied_disk_holds_its_workspace_as_a_member_copy_once_the_source_admi
     );
 }
 
-/// The apps whose records a device's own roles write, each running from a package that declares
-/// only a resource of its own, as on a device: the records are the system's, judged by the types
-/// the system declares for them, which no package declares.
-#[cfg(feature = "files")]
-const DEVICE_WRITERS: [(&str, &str); 3] = [
-    (fs_protocol::tree::FILES_APP, "files.folder-view"),
-    (crate::workspaces::vault::APP, "passwords.item"),
-    (tilo_desktop_model::ownership::DESKTOP_APP, "desktop.item"),
-];
-
-/// Decide every change against the surfaces its app runs with, as a daemon does: the whole
-/// process's.
-#[cfg(feature = "files")]
-fn decide_as_a_daemon() {
-    let known = collab_types::app_surface::Surfaces::process();
-    crate::workspaces::person_workspace::declare_kinds(known).unwrap();
-    for (app, kind) in DEVICE_WRITERS {
-        let surface = format!(
-            r#"{{"format":2,"resources":[{{"fields":[{{"path":"title","readonly":true,"type":"text"}}],"kind":"{kind}","label":"Item","verbs":[{{"id":"type","kind":"undoable"}}],"version":1}}]}}"#
-        );
-        known.register_package(app, surface.as_bytes());
-    }
-    tilo_peer_state::decide_with_surfaces(
-        collab_types::Surfaces::from_source(Arc::new(collab_types::surface::ContentSurfaces::new(
-            |record, hash| {
-                let running = collab_types::app_surface::hash_of(record.app)?;
-                (hex::encode(running) == hash)
-                    .then(|| collab_types::app_surface::bytes_of(record.app).map(<[u8]>::to_vec))
-                    .flatten()
-            },
-        ))),
-        collab_types::app_surface::hash_of,
-    );
-}
-
 /// The device's own writes of `workspace`'s records, each as the role that keeps it writes it:
 /// the Files tree's record as the mount writes it (its derived founding and the mount's edit,
 /// then the whole record again with the next edit), the shared desktop as the layout writes it
@@ -2545,12 +2510,12 @@ async fn the_records_a_devices_roles_write_are_taken_and_opened_by_a_member() {
     ) {
         return;
     }
-    decide_as_a_daemon();
+    super::super::fixtures::decide_as_a_daemon();
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (serving, device, created, invitation) = shared(serving_state.path(), "Roles", 49).await;
     let workspace = created.workspace.clone();
-    for (app, _) in DEVICE_WRITERS {
+    for (app, _) in super::super::fixtures::DEVICE_WRITERS {
         super::super::fixtures::install_app(serving.workspaces(), &workspace, app)
             .await
             .expect("the workspace runs the app");

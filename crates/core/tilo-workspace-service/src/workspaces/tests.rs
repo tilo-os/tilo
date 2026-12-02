@@ -53,6 +53,8 @@ mod sent_message;
 mod stopped_writer;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod system_settings;
+#[cfg(all(unix, feature = "files", feature = "test-support"))]
+mod tree_write_cost;
 mod unreadable_workspace;
 #[cfg(all(unix, feature = "test-support"))]
 mod write_cost;
