@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_actions::remote::ActionProvider as _;
 
 use crate::language::host;
 
@@ -49,34 +48,6 @@ async fn asked(key: &host::Key, name: &str) -> (String, String) {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-}
-
-/// The person answers the question in `record` where Tilo asks them, in their shell.
-async fn answer(host: &host::Host, record: &str, resolution: &str) {
-    let (workspace, record) = record.split_once('/').expect("<workspace>/<record>");
-    let (own, person) = host
-        .daemon()
-        .own_shell_in(workspace)
-        .expect("the person's shell reaches their workspace");
-    let receipt = own
-        .invoke(
-            &person,
-            host::call(
-                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
-                tilo_actions::ActionAddress::new(record, "resolve"),
-                &json!({"resolution": resolution}),
-            ),
-        )
-        .await
-        .expect("the dispatch answers")
-        .unwrap_or_else(|error| panic!("the person's answer is taken: {error:?}"));
-    assert!(
-        matches!(
-            receipt.status,
-            tilo_actions::remote::ReceiptStatus::Completed { .. }
-        ),
-        "the person's answer is done: {receipt:?}"
-    );
 }
 
 /// How the invocation `id` ended, as `key` follows it.
@@ -122,7 +93,7 @@ fn a_key_asked_for_on_the_persons_device_is_theirs_once_they_approve_it() {
         );
         assert_eq!(status(&device, &id).await["status"], "asked");
 
-        answer(&host, &record, "approve").await;
+        host::answer_ask(&host, &record, "approve").await;
         let made = ended(&device, &id).await;
         assert_eq!(made["status"], "ok", "{made}");
         assert_eq!(made["result"]["name"], "Nightly build", "{made}");
@@ -147,7 +118,7 @@ fn a_key_asked_for_on_the_persons_device_is_theirs_once_they_approve_it() {
 
         // A "no" ends the call, and says so.
         let (id, record) = asked(&device, "Unwanted").await;
-        answer(&host, &record, "decline").await;
+        host::answer_ask(&host, &record, "decline").await;
         let declined = ended(&device, &id).await;
         assert_eq!(declined["status"], "failed", "{declined}");
         assert_eq!(declined["error"]["code"], "declined", "{declined}");

@@ -1885,6 +1885,36 @@ pub async fn act(agent: &Agent, resource: &str, action: &str, args: &Value) -> V
     answer["structuredContent"].clone()
 }
 
+/// Answer the person's question waiting in `record` (`<workspace>/<record>`, as `tilo_status`
+/// names where a call waits) on their own shell's connection, as they answer its card:
+/// `approve` or `decline`.
+pub async fn answer_ask(host: &Host, record: &str, resolution: &str) {
+    let (workspace, record) = record.split_once('/').expect("<workspace>/<record>");
+    let (own, person) = host
+        .daemon()
+        .own_shell_in(workspace)
+        .expect("the person's shell reaches their workspace");
+    let receipt = own
+        .invoke(
+            &person,
+            call(
+                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+                tilo_actions::ActionAddress::new(record, "resolve"),
+                &json!({"resolution": resolution}),
+            ),
+        )
+        .await
+        .expect("the dispatch answers")
+        .unwrap_or_else(|error| panic!("the person's answer is taken: {error:?}"));
+    assert!(
+        matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Completed { .. }
+        ),
+        "the person's answer is done: {receipt:?}"
+    );
+}
+
 /// The address of what `answer`, a call that made one thing, names, under the app `app` that
 /// made it: the path the tools take it at.
 pub fn made_address(answer: &Value, app: &str) -> String {

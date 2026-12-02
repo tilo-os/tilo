@@ -86,24 +86,76 @@ fn a_key_lists_reads_runs_and_follows_on_the_daemon() {
     });
 }
 
-/// An agent the person runs on this device (`tilo mcp`) lists what the device publishes, and is
-/// refused adding a device, which only the person does: no ticket is served for it.
+/// How the invocation `id` stands, as `agent` follows it.
+async fn status(agent: &host::Agent, id: &str) -> Value {
+    agent
+        .tool_structured("tilo_status", &json!({"invocation_id": id}))
+        .await["structuredContent"]
+        .clone()
+}
+
+/// An agent the person runs on this device (`tilo mcp`) lists what the device publishes, and
+/// adding a device, which only the person does, becomes their question: the call waits on the
+/// person's card with no ticket served to the agent, and the person's "no" ends it with none.
 #[test]
-fn an_agent_on_the_device_is_refused_what_only_its_person_does() {
+fn an_agent_on_the_device_waits_for_its_person_to_add_a_device() {
     host::run(|host| async move {
         let agent = host.agent();
         let (listed, failed) = said(&agent.tool("tilo_ls", &json!({})).await);
         assert!(!failed, "{listed}");
         assert!(listed.contains("devices"), "{listed}");
-        let (refused, failed) = said(
-            &agent
-                .tool("tilo_do", &json!({"path": "devices#issue"}))
-                .await,
-        );
-        assert!(failed, "an agent adds no device: {refused}");
+        let started = agent
+            .tool_structured("tilo_do", &json!({"path": "devices#issue"}))
+            .await;
         assert!(
-            !refused.contains("tilo login"),
-            "no ticket is printed: {refused}"
+            !started.to_string().contains("tilo login"),
+            "no ticket is served to the agent: {started}"
+        );
+        let id = started["structuredContent"]["invocation_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the call waits as an invocation to follow: {started}"))
+            .to_owned();
+
+        // It waits on the person's card, and the agent holds no ticket while it does.
+        let deadline = tilo_test_env::hang_deadline();
+        let record = loop {
+            let now = status(&agent, &id).await;
+            assert!(
+                !now.to_string().contains("tilo login"),
+                "no ticket while it waits: {now}"
+            );
+            if now["status"] == "asked" {
+                break now["record"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("the ask names where it waits: {now}"))
+                    .to_owned();
+            }
+            assert_eq!(now["status"], "pending", "it waits for the person: {now}");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the person was never asked: {now}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+
+        // The person's "no" ends it, and the agent is left with no ticket.
+        host::answer_ask(&host, &record, "decline").await;
+        let ended = loop {
+            let now = status(&agent, &id).await;
+            if !matches!(now["status"].as_str(), Some("pending" | "asked")) {
+                break now;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "it never ended: {now}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        assert_eq!(ended["status"], "failed", "{ended}");
+        assert_eq!(ended["error"]["message"], "declined", "{ended}");
+        assert!(
+            !ended.to_string().contains("tilo login"),
+            "a declined call serves no ticket: {ended}"
         );
     });
 }
