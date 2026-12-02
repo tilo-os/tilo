@@ -22,23 +22,11 @@ use tilo_session::{AppSocket, Options, Session};
 
 use crate::common::{CANVAS, PERSON, layout, on_screen, private_home, show_preset, until};
 
-/// A headless session with the shell as the whole screen and the apps a development session seeds,
-/// the framed canvas in front.
+/// A session as the shell of a device daemon of the test's own
+/// ([`crate::common::seeded_session`]): the workspace in front is the person's, held by the
+/// daemon, the apps a development session seeds are kept there, and the framed canvas is in front.
 fn session(root: &std::path::Path) -> Session {
-    let mut session = crate::common::headless(Options {
-        person: PERSON.to_owned(),
-        collab: false,
-        services: crate::common::seeded_apps(),
-        asks: Some(tilo_service::asks::channel()),
-        app_socket: AppSocket::At(root.join("app_wire.sock")),
-        agent_socket: Some(root.join("agent.sock")),
-        ..Options::default()
-    });
-    show_preset(&mut session, "so.tilo.shell:frames");
-    until(&mut session, "the canvas", |session| {
-        on_screen(session, CANVAS).is_some()
-    });
-    session
+    crate::common::seeded_session(root)
 }
 
 /// Point at the canvas's free ground and say `text` there, Enter sending it: the person asking,
@@ -70,11 +58,13 @@ fn the_first_ask_on_the_canvas_makes_the_workspaces_agent_and_the_second_goes_to
     assert_eq!(first["text"], "what is on my task list?", "{first}");
     let to = first["to"].as_array().expect("whom it went to");
     assert_eq!(to.len(), 1, "one agent is asked: {first}");
-    assert_eq!(
-        to[0]["kind"], "new-agent",
-        "the person kept no agent yet: {first}"
-    );
+    // The person kept none, so the ask made one: its send names the agent it made.
+    assert_eq!(to[0]["kind"], "agent", "the agent the ask made: {first}");
     assert_eq!(to[0]["name"], "Assistant", "{first}");
+    assert!(
+        to[0]["id"].as_str().is_some_and(|id| !id.is_empty()),
+        "named by its id: {first}"
+    );
     assert_eq!(
         layout(&session).places.len(),
         places,
@@ -112,12 +102,11 @@ fn the_first_ask_on_the_canvas_makes_the_workspaces_agent_and_the_second_goes_to
     assert_eq!(sends[1], second, "the second is the last carried out");
 }
 
-/// A send goes to Chat in the pass that took it. The canvas's ask is taken as the shell is read
-/// over the frame just drawn, after the pass's own settle; it still goes out before that pass
-/// ends, never waiting for the loop's next wake and the frame that wake draws. After every step of
-/// the ask, from the Enter on, no send is waiting.
+/// An ask that makes an agent never holds the loop for the making: the pass that took it leaves
+/// the send waiting for the agent. The making's answer arrives, and the send goes out in the pass
+/// that answer wakes, with no key typed since the Enter and exactly once.
 #[test]
-fn an_ask_goes_out_in_the_pass_that_took_it() {
+fn an_ask_that_makes_an_agent_goes_out_once_its_creation_answers_without_further_input() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let mut session = session(root.path());
@@ -129,7 +118,7 @@ fn an_ask_goes_out_in_the_pass_that_took_it() {
         |session| on_screen(session, crate::common::CANVAS_CARET).is_some(),
     );
     crate::common::type_text(&mut session, "what is on my task list?");
-    let waiting = |session: &mut Session| {
+    let sends = |session: &mut Session| {
         session.settle_services();
         let reading = session
             .read("session:send-to")
@@ -139,6 +128,8 @@ fn an_ask_goes_out_in_the_pass_that_took_it() {
             reading["sent"].as_array().map_or(0, Vec::len),
         )
     };
+    // The Enter is the only input the person gives. The pass that takes the ask leaves the send
+    // waiting for the agent it names, so the loop runs on while the making is asked.
     for pressed in [true, false] {
         session
             .compositor()
@@ -147,26 +138,50 @@ fn an_ask_goes_out_in_the_pass_that_took_it() {
                 pressed,
             })
             .unwrap();
-        session.step(Duration::from_millis(1)).unwrap();
-        assert_eq!(
-            waiting(&mut session).0,
-            0,
-            "a pass ends with no send waiting"
-        );
     }
-    let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
-    loop {
-        let (waiting, sent) = waiting(&mut session);
-        assert_eq!(waiting, 0, "a pass ends with no send waiting");
-        if sent == 1 {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the ask was never sent"
-        );
-        session.step(Duration::from_millis(1)).unwrap();
-    }
+    let taken = crate::common::wait_for(&mut session, "the ask taken", |session| {
+        let sends = sends(session);
+        (sends != (0, 0)).then_some(sends)
+    });
+    assert_eq!(
+        taken,
+        (1, 0),
+        "the pass that took the ask left its send waiting for the agent, and sent nothing"
+    );
+    // The making answers as the workspace's record lists the agent it made: the production
+    // signal the pass is woken by.
+    tilo_test_env::wait_until("the workspace lists the agent the ask makes", || {
+        lists_agent(&session, "Assistant")
+    });
+    // The answer's pass carries the send, with no key typed since the Enter.
+    crate::common::wait_for(
+        &mut session,
+        "the answer's pass to carry the send",
+        |session| (sends(session) == (0, 1)).then_some(()),
+    );
+    assert_eq!(
+        sends(&mut session),
+        (0, 1),
+        "the send went out once the making answered, and nothing waits"
+    );
+    // And nothing sends it again.
+    session.step(Duration::from_millis(16)).unwrap();
+    assert_eq!(sends(&mut session), (0, 1), "the send went out once");
+}
+
+/// Whether the workspace's record of its agents lists `name`, as the session publishes it.
+fn lists_agent(session: &Session, name: &str) -> bool {
+    session
+        .read("workspace:tilo.workspace.agent")
+        .and_then(|reading| {
+            Some(
+                reading["agents"]
+                    .as_array()?
+                    .iter()
+                    .any(|agent| agent["name"].as_str() == Some(name)),
+            )
+        })
+        .unwrap_or(false)
 }
 
 /// The agent the steps below are attributed to, as an agent's turn names it.
