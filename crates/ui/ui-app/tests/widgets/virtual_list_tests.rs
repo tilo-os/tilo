@@ -426,3 +426,53 @@ fn a_row_that_grows_in_place_takes_its_height_and_its_presses() {
     window.relayout();
     assert_eq!(saved.get(), 1, "the press on Save reached Save");
 }
+
+/// A grid of cards, each a card under its hover toolbar: a card that layers its parts stands at the
+/// height its content comes to, the line under it starts below it, and a press on the card's own
+/// control reaches it.
+#[test]
+fn a_layered_card_in_a_grid_takes_its_height_and_its_presses() {
+    let opened = Rc::new(Cell::new(None::<u32>));
+    let build = {
+        let opened = Rc::clone(&opened);
+        move |_: &VecListModel<u32, u32>, _: usize, key: &u32| {
+            let opened = Rc::clone(&opened);
+            let key = *key;
+            let said = tilo_ui_app::widget::arrange::Stack::stack()
+                .push(Box::new(Text::new(&format!("Card {key}"))))
+                .push(Box::new(
+                    Button::new("open", &format!("Open {key}"))
+                        .on_click(move || opened.set(Some(key))),
+                ));
+            Box::new(HoverToolbar::new(
+                Box::new(said),
+                vec![Box::new(Button::new("edit", "Edit")) as Element],
+            )) as Element
+        }
+    };
+    let columns = Rc::new(GridColumns::new());
+    columns.set_count(2);
+    let list = VirtualList::new(
+        VecListModel::new((0..6_u32).collect(), |item| *item).expect("the cards"),
+        40.0,
+        build,
+    )
+    .in_grid(Rc::clone(&columns))
+    .with_viewport_height(480.0);
+    let mut window = Driver::for_root(tilo_ui_app::State::new(), list, (480, 480), Theme::light());
+    for _ in 0..4 {
+        window.relayout();
+    }
+    let nodes = window.a11y_nodes();
+    let (_, open) = named(&nodes, AkRole::Button, "Open 2");
+    let open = open.bounds().expect("the card's control is drawn");
+    let (_, below) = named(&nodes, AkRole::Button, "Open 4");
+    let below = below.bounds().expect("the next line's control is drawn");
+    assert!(
+        below.y0 >= open.y1 - 0.5,
+        "the line under it stands below it: Open 4 at {below:?}, Open 2 at {open:?}"
+    );
+    window.click_at((open.x0 + open.x1) / 2.0, (open.y0 + open.y1) / 2.0);
+    window.relayout();
+    assert_eq!(opened.get(), Some(2), "the press on Open 2 reached it");
+}
