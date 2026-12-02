@@ -690,11 +690,7 @@ impl StatePeer {
                 .insert(entry)
                 .map_err(crate::AdmissionError::malformed)?;
         }
-        if self
-            .core
-            .revocations
-            .is_revoked(&cert.user_public_key, &source)
-        {
+        if self.core.revocations.refuses(cert) {
             return Err(crate::AdmissionError::rejected(
                 neighbour_wire::RefusalReason::Revoked,
                 "device revoked",

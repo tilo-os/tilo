@@ -608,10 +608,9 @@ impl PeerCore {
         now: SystemTime,
     ) -> Result<&DeviceCert, CertificateLookupError> {
         let certificate = self.certificate_held(source, now)?;
-        if self
-            .revocations
-            .is_revoked(&certificate.user_public_key, source)
-        {
+        // Its own revocation, and that of what issued it where what it issued does not outlive
+        // it: a revoked device's workspace service is refused with the device.
+        if self.revocations.refuses(certificate) {
             return Err(CertificateLookupError::Revoked);
         }
         Ok(certificate)

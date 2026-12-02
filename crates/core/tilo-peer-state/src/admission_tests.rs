@@ -2258,3 +2258,76 @@ fn admitted_guest(
     ));
     (key, cert)
 }
+
+/// A device's workspace service is the device's own: it is let in while the device is the
+/// person's, and refused once their root revokes the device, though no revocation names the
+/// service itself.
+#[test]
+fn what_a_revoked_device_issued_is_let_in_no_more() {
+    use tilo_user_identity::{RevocationEntry, RevocationReason, sign_revocation_entry};
+    let (a, (b, bc)) = (crate::fixture::device(1, 2), crate::fixture::device(1, 3));
+    let service_key = SigningKey::from_bytes(&[0x57; 32]);
+    let mut service = tilo_user_identity::prepare_service_cert(
+        &bc,
+        service_key.verifying_key().to_bytes(),
+        "Desk's workspaces",
+        bc.issued_at_ns,
+    );
+    sign_device_cert(&mut service, &b).unwrap();
+    let mut native = crate::fixture::Founding::by(&a)
+        .with([&bc, &service])
+        .peer();
+    let now = crate::fixture::at();
+    assert!(
+        native.permissions(service.device_public_key, now).is_ok(),
+        "the desk's service is let in while the desk is the person's"
+    );
+
+    let mut revocation = RevocationEntry {
+        user_public_key: bc.user_public_key,
+        revoked_device_public_key: bc.device_public_key,
+        revoked_at_ns: bc.issued_at_ns + 1,
+        reason: RevocationReason::Compromised,
+        signature: [0; 64],
+    };
+    sign_revocation_entry(&mut revocation, &SigningKey::from_bytes(&[1; 32])).unwrap();
+    native
+        .receive_from(
+            TransportOrigin::ServerDelta(native.owner_certificates()[0].device_public_key),
+            NeighbourMsg::IdentityHello {
+                protocol: neighbour_wire::PEER_PROTOCOL_VERSION,
+                cert: Box::new(native.owner_certificates()[0].clone()),
+                revocations: vec![revocation],
+            },
+            now,
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            native.permissions(bc.device_public_key, now),
+            Err(MembershipError::Revoked)
+        ),
+        "the desk itself is refused"
+    );
+    assert!(
+        matches!(
+            native.permissions(service.device_public_key, now),
+            Err(MembershipError::Revoked)
+        ),
+        "the revoked desk's service is let in no more"
+    );
+    assert!(
+        native
+            .receive_from(
+                TransportOrigin::UntrustedPresence(service.device_public_key),
+                NeighbourMsg::IdentityHello {
+                    protocol: neighbour_wire::PEER_PROTOCOL_VERSION,
+                    cert: Box::new(service),
+                    revocations: vec![],
+                },
+                now,
+            )
+            .is_err(),
+        "nor does it come back by saying hello again"
+    );
+}

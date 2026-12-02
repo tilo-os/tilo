@@ -120,7 +120,7 @@ fn current(
             && tilo_user_identity::verify_device_cert_at(cert, crate::state::now_ns(now)).is_ok()
             && cert.capabilities.reaches_workspace(&peer.workspace)
             && cert.capabilities.records.is_none()
-            && !peer.revocations.is_revoked(&cert.user_public_key, source);
+            && !peer.revocations.refuses(cert);
         if !known_then {
             return Err(error.into());
         }
