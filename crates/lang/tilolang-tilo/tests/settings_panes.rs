@@ -718,10 +718,16 @@ fn the_apps_page_names_an_unverified_publisher_by_its_key() {
         "Key ab12 cd34 ef56 7890",
         "Unverified publisher",
     ] {
-        assert!(shown.iter().any(|text| text == expected), "{expected}: {shown:?}");
+        assert!(
+            shown.iter().any(|text| text == expected),
+            "{expected}: {shown:?}"
+        );
     }
     assert_eq!(
-        shown.iter().filter(|text| *text == "Unverified publisher").count(),
+        shown
+            .iter()
+            .filter(|text| *text == "Unverified publisher")
+            .count(),
         1,
         "only the app nobody vouches for says so: {shown:?}"
     );
@@ -735,7 +741,10 @@ fn the_apps_page_names_an_unverified_publisher_by_its_key() {
             _ => None,
         })
         .expect("the workspace is asked which apps it runs");
-    assert_eq!(asked, "tilo.workspace/workspace.permissions:w1/apps#installed");
+    assert_eq!(
+        asked,
+        "tilo.workspace/workspace.permissions:w1/apps#installed"
+    );
 }
 
 /// The language packs the workspace's registries offer are read from the workspace itself and

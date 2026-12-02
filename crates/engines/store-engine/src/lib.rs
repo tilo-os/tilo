@@ -904,14 +904,16 @@ fn review(input: &str) -> Result<String, String> {
         name: package.name.clone().unwrap_or_else(|| package.id.clone()),
         origin: "local".to_owned(),
         registry: "Local package".to_owned(),
-        versions: vec![record(&Version {
-            version: package.version.clone(),
-            root: root.clone(),
-            surface: String::new(),
-            size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-            ..Version::default()
-        })
-        .unwrap_or_default()],
+        versions: vec![
+            record(&Version {
+                version: package.version.clone(),
+                root: root.clone(),
+                surface: String::new(),
+                size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+                ..Version::default()
+            })
+            .unwrap_or_default(),
+        ],
         available: package.version.clone(),
         runnable: true,
         publisher: publisher.clone(),
@@ -2016,8 +2018,11 @@ type = "gui"
         env.set("XDG_RUNTIME_DIR", scratch.path());
         env.set("TILO_DAEMON_NATIVE", scratch.path().join("native.sock"));
         env.remove("TILO_APPS_SYSTEM_DIR");
-        let tapp = tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::blobs::DiscardBlobs)
-            .expect("the package reads");
+        let tapp = tilo_app_package::tapp::read(
+            bytes.as_slice(),
+            &mut tilo_app_package::blobs::DiscardBlobs,
+        )
+        .expect("the package reads");
         assert_eq!(local_vouched(&tapp.meta), Ok(false));
     }
 
@@ -2036,11 +2041,14 @@ type = "gui"
         env.set("XDG_RUNTIME_DIR", scratch.path());
         env.set("TILO_DAEMON_NATIVE", scratch.path().join("native.sock"));
         let root = hex::encode(
-            tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::blobs::DiscardBlobs)
-                .expect("the package reads")
-                .meta
-                .id
-                .0,
+            tilo_app_package::tapp::read(
+                bytes.as_slice(),
+                &mut tilo_app_package::blobs::DiscardBlobs,
+            )
+            .expect("the package reads")
+            .meta
+            .id
+            .0,
         );
         let asked = Change {
             identity: "so.tilo.editor".to_owned(),

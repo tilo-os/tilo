@@ -743,7 +743,10 @@ impl Workspaces {
     ///
     /// # Errors
     /// The workspace is not held here.
-    pub(super) async fn installed_listing(&self, workspace: &str) -> Result<serde_json::Value, String> {
+    pub(super) async fn installed_listing(
+        &self,
+        workspace: &str,
+    ) -> Result<serde_json::Value, String> {
         let running = self
             .app_versions(workspace)
             .await
@@ -766,7 +769,13 @@ impl Workspaces {
                 let name = held
                     .as_ref()
                     .and_then(|held| std::fs::read_to_string(&held.manifest_path).ok())
-                    .and_then(|text| tilo_app_package::Manifest::from_toml_str(&text).ok())
+                    .and_then(|text| {
+                        tilo_failure::ignored!(
+                            "a manifest this device cannot read gives no name: the app's id names it",
+                            tilo_app_package::Manifest::from_toml_str(&text)
+                        )
+                        .ok()
+                    })
                     .and_then(|manifest| manifest.package.name)
                     .unwrap_or_else(|| package_store::display_name_for_package_id(&release.app));
                 let tapp = matches!(release.payload, AppPayload::Tapp);
@@ -1071,16 +1080,26 @@ pub(super) fn publisher_verified(
     let Some(kept) = &release.file else {
         return true;
     };
-    let Ok(key) = <[u8; 32]>::try_from(hex::decode(&release.publisher).unwrap_or_default()) else {
+    let Ok(key) = <[u8; 32]>::try_from(
+        tilo_failure::ignored!(
+            "a publisher whose key is not hex is nobody the workspace trusts",
+            hex::decode(&release.publisher)
+        )
+        .unwrap_or_default(),
+    ) else {
         return false;
     };
     if trust.system.contains(&key) {
         return true;
     }
     if let Some(bytes) = file(kept) {
-        let Ok(tapp) =
-            tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::blobs::DiscardBlobs)
-        else {
+        let Ok(tapp) = tilo_failure::ignored!(
+            "a kept file that does not read as a package vouches for no publisher",
+            tilo_app_package::tapp::read(
+                bytes.as_slice(),
+                &mut tilo_app_package::blobs::DiscardBlobs,
+            )
+        ) else {
             return false;
         };
         return tilo_app_package::verify::publisher_vouched(
@@ -1094,7 +1113,8 @@ pub(super) fn publisher_verified(
         .ok()
         .and_then(|catalog| catalog.find(&release.app).ok().flatten())
         .is_some_and(|held| {
-            held.package_id_hex.eq_ignore_ascii_case(&release.package) && !held.attested_by.is_empty()
+            held.package_id_hex.eq_ignore_ascii_case(&release.package)
+                && !held.attested_by.is_empty()
         })
 }
 
