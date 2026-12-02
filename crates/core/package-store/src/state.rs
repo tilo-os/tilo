@@ -71,17 +71,6 @@ pub fn total_bytes(states: &[WorkspaceState]) -> u64 {
     states.iter().map(|s| s.bytes).sum()
 }
 
-/// `1.4 MB`, for a prompt: the shared format's one spelling of a byte count.
-#[must_use]
-pub fn human_bytes(bytes: u64) -> String {
-    tilo_formats::sized(
-        bytes,
-        tilo_formats::Units::Decimal,
-        tilo_formats::RegionFormats::default(),
-        "en",
-    )
-}
-
 /// The saved data `states` lists, as an uninstall's plan and its question show it.
 #[must_use]
 pub fn summary(states: &[WorkspaceState]) -> Vec<String> {
@@ -91,13 +80,13 @@ pub fn summary(states: &[WorkspaceState]) -> Vec<String> {
     let mut lines = vec![format!(
         "  saved data: {} workspace(s), {} total",
         states.len(),
-        human_bytes(total_bytes(states))
+        tilo_formats::sized_source(total_bytes(states), tilo_formats::Units::Decimal)
     )];
     lines.extend(states.iter().map(|saved| {
         format!(
             "              {:<24} {:>10}  {} file(s)",
             saved.workspace,
-            human_bytes(saved.bytes),
+            tilo_formats::sized_source(saved.bytes, tilo_formats::Units::Decimal),
             saved.files
         )
     }));

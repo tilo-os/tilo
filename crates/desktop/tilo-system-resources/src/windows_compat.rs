@@ -28,7 +28,7 @@ pub enum WindowsState {
     NotOffered,
 }
 
-/// The step an install is taking, and the megabytes it has fetched so far.
+/// The step an install is taking, and the bytes it has fetched so far.
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
 )]
@@ -40,11 +40,11 @@ pub struct WindowsStep {
     /// Which step it is, counted from one, and how many there are.
     pub number: u32,
     pub count: u32,
-    /// Megabytes fetched of the whole download, when its size is known.
+    /// Bytes fetched of the whole download, when its size is known.
     #[serde(default)]
-    pub megabytes_done: Option<u64>,
+    pub bytes_done: Option<u64>,
     #[serde(default)]
-    pub megabytes_total: Option<u64>,
+    pub bytes_total: Option<u64>,
 }
 
 /// An action the reading offers now: installing the layer, or removing it.

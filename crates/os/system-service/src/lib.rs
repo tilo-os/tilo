@@ -1912,9 +1912,7 @@ impl SystemService {
             tilo_system_resources::storage::StorageAction::SetPrefetch { on } => {
                 Ok(self.start_storage(id, Some(StorageChange::SetPrefetch { on })))
             }
-            tilo_system_resources::storage::StorageAction::SetCacheSize { size } => {
-                let bytes =
-                    crate::storage::cache_budget(&size).map_err(ApiError::InvalidArguments)?;
+            tilo_system_resources::storage::StorageAction::SetCacheSize { bytes } => {
                 Ok(self.start_storage(id, Some(StorageChange::SetCacheSize { bytes })))
             }
             tilo_system_resources::storage::StorageAction::KeepFile {

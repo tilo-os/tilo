@@ -2090,7 +2090,7 @@ fn how_fetched_files_are_kept_is_tuned_and_one_file_freed() {
         "changing the prefetch switch keeps the space chosen"
     );
 
-    let size = Map::from_iter([("size".to_owned(), json!("25 GB"))]);
+    let size = Map::from_iter([("bytes".to_owned(), json!(25_000_000_000_u64))]);
     service.invoke(STORAGE, "set-cache-size", &size).unwrap();
     service.settle();
     assert_eq!(
@@ -2101,7 +2101,7 @@ fn how_fetched_files_are_kept_is_tuned_and_one_file_freed() {
     );
 
     // Automatic is the daemon's own share of the disk, not a size in bytes.
-    let automatic = Map::from_iter([("size".to_owned(), json!("Automatic"))]);
+    let automatic = Map::from_iter([("bytes".to_owned(), Value::Null)]);
     service
         .invoke(STORAGE, "set-cache-size", &automatic)
         .unwrap();
@@ -2111,8 +2111,8 @@ fn how_fetched_files_are_kept_is_tuned_and_one_file_freed() {
         Some(&StorageChange::SetCacheSize { bytes: None })
     );
 
-    // A size nobody offers is refused before the daemon is asked.
-    let unknown = Map::from_iter([("size".to_owned(), json!("7 GB"))]);
+    // A label is not a byte count; it is refused before the daemon is asked.
+    let unknown = Map::from_iter([("bytes".to_owned(), json!("7 GB"))]);
     assert!(matches!(
         service.invoke(STORAGE, "set-cache-size", &unknown),
         Err(ApiError::InvalidArguments(_))

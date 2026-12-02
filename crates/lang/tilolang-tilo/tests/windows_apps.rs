@@ -830,8 +830,8 @@ fn windows_support_says_its_size_its_progress_and_why_it_failed() {
         "label": "Fetching Wine",
         "number": 2,
         "count": 5,
-        "megabytes-done": 120,
-        "megabytes-total": 400
+        "bytes-done": 120000000,
+        "bytes-total": 400000000
     });
     let app = installed(reading(vec![reader_app()], appliance(), None, installing));
     let window = shown_at(&app, "adobe-reader");

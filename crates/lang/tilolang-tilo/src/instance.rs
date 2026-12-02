@@ -3720,7 +3720,8 @@ impl Instance {
             tilolang_runtime::store::StoreError::Declined(reason),
         ) = error
         {
-            let (id, args) = reason.words();
+            let (id, args) = reason
+                .words(|bytes| tilo_formats::sized_source(bytes, tilo_formats::Units::Mebibytes));
             return Words::Phrase { id, args };
         }
         Words::Plain(error.to_string())

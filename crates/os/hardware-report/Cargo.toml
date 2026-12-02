@@ -11,6 +11,7 @@ description = "What this computer's hardware is, and what the selected Tilo rele
 # grants nothing, and a change re-probes before it acts.
 
 [dependencies]
+tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }
 serde.workspace = true
 serde_json.workspace = true
 

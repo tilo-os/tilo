@@ -41,22 +41,25 @@ pub fn reading() -> WindowsPrograms {
             } else {
                 WindowsState::NeedsInstall
             },
-            Some(os_actions::windows_compat::size(disclosure.download_bytes)),
+            Some(tilo_formats::sized_source(
+                disclosure.download_bytes_rounded(),
+                tilo_formats::Units::Decimal,
+            )),
         ),
         Readiness::Installing(_) => (WindowsState::Installing, None),
         Readiness::WaitingForNetwork => (WindowsState::WaitingForNetwork, None),
         Readiness::NotOffered => (WindowsState::NotOffered, None),
     };
     let step = readiness.progress_label().map(|(label, number, count)| {
-        let (megabytes_done, megabytes_total) = readiness
-            .progress_megabytes()
+        let (bytes_done, bytes_total) = readiness
+            .progress_bytes()
             .map_or((None, None), |(done, total)| (Some(done), Some(total)));
         WindowsStep {
             label,
             number,
             count,
-            megabytes_done,
-            megabytes_total,
+            bytes_done,
+            bytes_total,
         }
     });
     WindowsPrograms {

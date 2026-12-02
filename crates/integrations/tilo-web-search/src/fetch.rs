@@ -137,11 +137,9 @@ impl fmt::Display for FetchError {
             Self::TooLarge(limit) => write!(
                 f,
                 "the file is larger than {}, the most one fetch keeps",
-                tilo_formats::sized(
-                    *limit as u64,
-                    tilo_formats::Units::Decimal,
-                    tilo_formats::RegionFormats::default(),
-                    "en"
+                tilo_formats::sized_source(
+                    u64::try_from(*limit).unwrap_or(u64::MAX),
+                    tilo_formats::Units::Decimal
                 )
             ),
             Self::Redirects => f.write_str("too many redirects, or one to an unusable address"),

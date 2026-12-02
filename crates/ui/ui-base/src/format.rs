@@ -7,10 +7,10 @@ pub use jiff::civil::{Date, DateTime, Time, Weekday};
 pub use jiff::tz::TimeZone;
 pub use jiff::{SignedDuration, Span, Timestamp, Zoned};
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
+/// The units a byte count is read in: the one formatter's choice at every call.
+pub use tilo_formats::Units;
 /// Text for a machine rather than a person: [`machine!`] names why it is not written in the person's
 /// formats (see its docs).
-/// A byte count as a person reads a size, in the shared format's one spelling.
-pub use tilo_formats::Units;
 pub use tilo_formats::machine;
 
 use crate::i18n::{ArgValue, widget_format};

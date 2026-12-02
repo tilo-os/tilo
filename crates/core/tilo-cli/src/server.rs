@@ -307,11 +307,9 @@ fn print_status(status: &ServerStatus) {
         status.hardware.product,
         status.hardware.cpu_model,
         status.hardware.cpus,
-        tilo_formats::sized(
-            status.hardware.memory_mb.saturating_mul(1_000_000),
-            tilo_formats::Units::Decimal,
-            tilo_formats::RegionFormats::default(),
-            "en",
+        tilo_formats::sized_source(
+            status.hardware.memory_mb.saturating_mul(1 << 20),
+            tilo_formats::Units::Binary,
         ),
         tilo_formats::sized_of_source(
             status

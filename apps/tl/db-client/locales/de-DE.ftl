@@ -286,7 +286,7 @@ d-77ih35sb-answer = Antwort
 
 d-dyll4uhn = Kürzungshinweis
     .w-this-result-was-cut-at-1 = Dieses Ergebnis wurde bei 1.000 Zeilen gekürzt. Schränke die Abfrage ein oder blättere stattdessen durch die Tabelle.
-    .w-this-result-was-cut-to-keep = Dieses Ergebnis wurde gekürzt, damit das Fenster bedienbar bleibt: 8 MB davon werden gehalten. Schränke die Abfrage ein, um den Rest zu sehen.
+    .w-this-result-was-cut-to-keep = Dieses Ergebnis wurde gekürzt, damit das Fenster bedienbar bleibt: { $mib } davon werden gehalten. Schränke die Abfrage ein, um den Rest zu sehen.
 
 d-v5uqe3yc = Abfrage speichern
 

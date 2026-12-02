@@ -29,8 +29,6 @@ use advisory_lock::{FileLock, LockMode, TryLockError};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::os::human_size;
-
 pub const SYSTEM_POLICY: &str = "/etc/tilo/cache-gc.toml";
 pub const SYSTEM_RECORD: &str = "/var/lib/tilo-cache-gc/record.json";
 pub const VM_ROOT: &str = "/var/lib/tilo-vm";
@@ -778,7 +776,7 @@ pub fn render(title: &str, record: Option<&Record>, now: SystemTime) -> String {
             .collect();
         lines.push(format!(
             "  Freed {}: removed {}.",
-            human_size(record.freed()),
+            tilo_formats::sized_source(record.freed(), tilo_formats::Units::Decimal),
             names.join(", ")
         ));
     }
@@ -786,7 +784,7 @@ pub fn render(title: &str, record: Option<&Record>, now: SystemTime) -> String {
         let what = format!(
             "{} ({})",
             describe(kept.kind, &kept.name),
-            human_size(kept.bytes)
+            tilo_formats::sized_source(kept.bytes, tilo_formats::Units::Decimal)
         );
         match (kept.because, kept.eligible) {
             (KeptBecause::Recent, Some(eligible)) => format!(

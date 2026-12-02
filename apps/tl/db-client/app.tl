@@ -273,7 +273,7 @@ fn cut_note(truncated: Text) -> Text {
     if truncated == "rows" {
         "This result was cut at 1,000 rows. Narrow the query, or page through the table instead."
     } else if truncated == "payload" {
-        "This result was cut to keep the window responsive: 8 MB is as much of it as is held. Narrow the query to see the rest."
+        "This result was cut to keep the window responsive: {std.mib(8388608)} is as much of it as is held. Narrow the query to see the rest."
     } else { "" }
 }
 

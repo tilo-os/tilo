@@ -22,7 +22,7 @@ use tilo_device_protocol::{
 };
 
 use super::reach::device_sh;
-use super::{App, KernelFlags, Outcome, Resolved, describe_apply, human_bytes, on_path, short};
+use super::{App, KernelFlags, Outcome, Resolved, describe_apply, on_path, short};
 use crate::build;
 use crate::config::DirectKernel;
 use crate::context::Worktree;
@@ -242,7 +242,7 @@ impl App {
         let size = std::fs::metadata(&archive).map_or(0, |m| m.len());
         eprintln!(
             "tilo-vm: uploading the kernel layer ({})",
-            human_bytes(size)
+            tilo_formats::sized_source(size, tilo_formats::Units::Binary)
         );
         let upload = self
             .receipt

@@ -1847,6 +1847,7 @@ d-psdd5qyk = Speakers page
 d-v6duuqqr = Storage pane
     .w-this-device = Dieses Gerät
     .w-used-2 = { $size_of } belegt
+    .w-automatic = Automatisch
     .w-used = Belegt
     .w-free = Frei
     .w-total = Gesamt
@@ -2444,6 +2445,9 @@ d-xsjggxny = Registrierungswörter
     .w-emergency-calls-only = Nur Notrufe
     .w-not-looking = Es wird nicht gesucht
     .w-unknown = Unbekannt
+
+d-o67xwvpu = Cache-Größe
+    .w-automatic = Automatisch
 
 d-6mazknnq = Reichweite des Agenten
     .w-only-in = Nur in { $name }

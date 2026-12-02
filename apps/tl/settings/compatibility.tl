@@ -133,10 +133,10 @@ fn windows_state_words(state: device.WindowsState) -> Text {
 
 /// The step an install is taking, with how far its download has got where that is known.
 fn windows_step_words(step: device.WindowsStep) -> Text {
-    if let done = step.megabytes_done {
-        if let total = step.megabytes_total {
+    if let done = step.bytes_done {
+        if let total = step.bytes_total {
             std.say(
-                "{step.label} {std.size_of(done * 1000000, total * 1000000, false)} (step {step.number} of {step.count})…",
+                "{step.label} {std.size_of(done, total, false)} (step {step.number} of {step.count})…",
             )
         } else {
             std.say("{step.label} (step {step.number} of {step.count})…")

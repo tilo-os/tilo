@@ -105,24 +105,6 @@ pub struct CachePolicy {
     pub budget_bytes: Option<u64>,
 }
 
-/// The space fetched files may take, in the words the action takes them.
-pub const CACHE_SIZES: [&str; 6] = ["Automatic", "5 GB", "10 GB", "25 GB", "50 GB", "100 GB"];
-
-/// The bytes `size` names, as [`CACHE_SIZES`] spells it: `Some(None)` is the daemon's own share
-/// of the disk, and `None` a size it does not offer.
-#[must_use]
-pub fn cache_budget(size: &str) -> Option<Option<u64>> {
-    if size == "Automatic" {
-        return Some(None);
-    }
-    CACHE_SIZES
-        .iter()
-        .filter(|offered| **offered == size)
-        .find_map(|offered| offered.strip_suffix(" GB"))
-        .and_then(|gigabytes| gigabytes.parse::<u64>().ok())
-        .map(|gigabytes| Some(gigabytes.saturating_mul(1_000_000_000)))
-}
-
 /// A synced workspace file whose copy on this device can be freed without losing anything: the
 /// workspace has it elsewhere, or it downloads again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
@@ -325,9 +307,9 @@ pub enum StorageAction {
         keywords = "cache size, space for fetched files, cache-größe"
     )]
     SetCacheSize {
-        /// The space to keep, as `CACHE_SIZES` names it.
-        #[param("The space to keep", choices = CACHE_SIZES)]
-        size: String,
+        /// The space to keep in bytes; none is the share of the disk the daemon chooses.
+        #[param("The space to keep in bytes, or none for automatic")]
+        bytes: Option<u64>,
     },
     /// Keep one file of a workspace on this device, so it opens with no network, or stop keeping
     /// it. A file kept offline is never freed to make room.

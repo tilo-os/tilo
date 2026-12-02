@@ -47,17 +47,17 @@ impl VmSize {
     }
 
     #[must_use]
-    pub const fn disk_gib(self) -> u64 {
+    pub const fn disk_gb(self) -> u64 {
         match self {
             Self::Small | Self::Default => 50,
-            Self::Large => 110,
+            Self::Large => 120,
             Self::Xlarge => 250,
         }
     }
 
     #[must_use]
     pub const fn disk_bytes(self) -> u64 {
-        self.disk_gib().saturating_mul(1 << 30)
+        self.disk_gb().saturating_mul(1_000_000_000)
     }
 
     #[must_use]
@@ -81,18 +81,11 @@ impl VmSize {
             "{} ({} vCPU, {}, {} disk)",
             self.as_str(),
             self.vcpus(),
-            tilo_formats::sized(
+            tilo_formats::sized_source(
                 self.memory_mib().saturating_mul(1 << 20),
                 tilo_formats::Units::Binary,
-                tilo_formats::RegionFormats::default(),
-                "en",
             ),
-            tilo_formats::sized(
-                self.disk_bytes(),
-                tilo_formats::Units::Decimal,
-                tilo_formats::RegionFormats::default(),
-                "en",
-            )
+            tilo_formats::sized_source(self.disk_bytes(), tilo_formats::Units::Decimal)
         )
     }
 }
@@ -116,7 +109,7 @@ mod tests {
                     size.as_str(),
                     size.vcpus(),
                     size.memory_mib(),
-                    size.disk_gib(),
+                    size.disk_gb(),
                 )
             })
             .collect();
@@ -125,7 +118,7 @@ mod tests {
             [
                 ("small", 2, 4096, 50),
                 ("default", 4, 8192, 50),
-                ("large", 8, 16384, 110),
+                ("large", 8, 16384, 120),
                 ("xlarge", 16, 32768, 250),
             ]
         );
@@ -137,7 +130,7 @@ mod tests {
         assert_eq!(VmSize::parse("huge"), None);
         assert_eq!(
             VmSize::Large.describe(),
-            "large (8 vCPU, 16 GiB, 118.1 GB disk)"
+            "large (8 vCPU, 16 GiB, 120 GB disk)"
         );
     }
 }

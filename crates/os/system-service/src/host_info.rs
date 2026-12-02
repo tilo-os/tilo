@@ -174,15 +174,10 @@ fn parse_mem_total_kb(contents: &str) -> Option<u64> {
     None
 }
 
-/// The memory in the toolkit's one spelling (`34.4 GB` for a 32 GiB machine), the way sizes
-/// read everywhere else.
+/// The memory in the toolkit's one spelling (`32 GiB` for a 32 GiB machine), as memory reads
+/// everywhere else.
 fn format_memory(kilobytes: u64) -> String {
-    tilo_formats::sized(
-        kilobytes.saturating_mul(1024),
-        tilo_formats::Units::Decimal,
-        tilo_formats::RegionFormats::default(),
-        "en",
-    )
+    tilo_formats::sized_source(kilobytes.saturating_mul(1024), tilo_formats::Units::Binary)
 }
 
 fn parse_uptime_seconds(contents: &str) -> Option<f64> {

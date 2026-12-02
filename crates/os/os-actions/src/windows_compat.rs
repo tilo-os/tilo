@@ -69,14 +69,33 @@ impl SizeDisclosure {
         Self::parse(&std::fs::read_to_string(id().catalogue_path()).ok()?)
     }
 
+    /// The bytes a disclosure states, rounded up to the next 100 MB: a download a person is
+    /// asked to accept must never be understated.
+    #[must_use]
+    pub fn rounded(bytes: u64) -> u64 {
+        bytes.div_ceil(100_000_000).saturating_mul(100_000_000)
+    }
+
+    /// The download this disclosure offers, rounded up.
+    #[must_use]
+    pub fn download_bytes_rounded(self) -> u64 {
+        Self::rounded(self.download_bytes)
+    }
+
     #[must_use]
     pub fn sentence(&self) -> String {
         format!(
             "Windows support is a separate download of about {} that needs about {} of \
              disk space. It is fetched from Tilo, checked against Tilo's signature and added \
              beside the system. It is only installed because you asked for it.",
-            size(self.download_bytes),
-            size(self.installed_bytes),
+            tilo_formats::sized_source(
+                Self::rounded(self.download_bytes),
+                tilo_formats::Units::Decimal
+            ),
+            tilo_formats::sized_source(
+                Self::rounded(self.installed_bytes),
+                tilo_formats::Units::Decimal
+            ),
         )
     }
 }
@@ -209,9 +228,9 @@ impl Readiness {
     }
 
     #[must_use]
-    pub fn progress_megabytes(&self) -> Option<(u64, u64)> {
+    pub fn progress_bytes(&self) -> Option<(u64, u64)> {
         match self {
-            Self::Installing(Some(progress)) => progress.megabytes(),
+            Self::Installing(Some(progress)) => progress.bytes(),
             _ => None,
         }
     }
@@ -243,17 +262,6 @@ pub fn watch(
     extension::watch(&id(), on_change)
 }
 
-/// A byte count as the toolkit reads it (`3.4 GB`).
-#[must_use]
-pub fn size(bytes: u64) -> String {
-    tilo_formats::sized(
-        bytes,
-        tilo_formats::Units::Decimal,
-        tilo_formats::RegionFormats::default(),
-        "en",
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,7 +284,7 @@ mod tests {
         {
             let shipped = SizeDisclosure::parse(CATALOGUE).expect("size disclosure in the catalogue");
             assert_eq!(shipped, disclosure());
-            assert_eq!(shipped.sentence().matches("about 2.5 GB").count(), 2, "{}", shipped.sentence());
+            assert_eq!(shipped.sentence().matches("about 2.6 GB").count(), 2, "{}", shipped.sentence());
         }
 
         phase a_catalogue_without_sizes_discloses_nothing;
@@ -289,10 +297,18 @@ mod tests {
             assert_eq!(SizeDisclosure::parse("not json"), None);
         }
 
-        phase sizes_read_in_the_toolkits_one_spelling;
+        phase sizes_round_up_never_down;
         {
-            assert_eq!(size(1_900_000_001), "1.9 GB");
-            assert_eq!(size(3_100_000_000), "3.1 GB");
+            assert_eq!(SizeDisclosure::rounded(1_900_000_001), 2_000_000_000);
+            assert_eq!(
+                tilo_formats::sized_source(SizeDisclosure::rounded(1_900_000_001), tilo_formats::Units::Decimal),
+                "2 GB"
+            );
+            assert_eq!(SizeDisclosure::rounded(3_100_000_000), 3_100_000_000);
+            assert_eq!(
+                tilo_formats::sized_source(SizeDisclosure::rounded(3_100_000_000), tilo_formats::Units::Decimal),
+                "3.1 GB"
+            );
         }
 
         phase the_payload_is_present_only_when_every_marker_is;
@@ -323,7 +339,7 @@ mod tests {
             assert_eq!(needs, Readiness::NeedsInstall(disclosure()));
             assert!(needs.can_install());
             assert!(needs.message().contains("not installed"));
-            assert!(needs.message().contains("about 2.5 GB"));
+            assert!(needs.message().contains("about 2.6 GB"));
             assert!(matches!(
                 Readiness::from_facts(false, offered, &status(r#"{"state":"installing"}"#)),
                 Readiness::Installing(None)
@@ -395,7 +411,7 @@ mod tests {
                 working.progress_label(),
                 Some(("Downloading".to_string(), 2, 5))
             );
-            assert_eq!(working.progress_megabytes(), Some((20, 40)));
+            assert_eq!(working.progress_bytes(), Some((20_000_000, 40_000_000)));
             assert!(needs.progress_fraction().is_none());
             assert!(Readiness::NotOffered.offered_actions().is_empty());
             assert!(!Readiness::NotOffered.can_install());

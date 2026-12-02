@@ -703,7 +703,7 @@ destructive action paste(s: Session, text: Text) (
     label: "Paste",
     keywords: ["insert", "clipboard"],
 ) {
-    require text.len() <= max_send_bytes() * 8 "at most 64 KiB at once"
+    require text.len() <= max_send_bytes() * 8 "at most {std.size(max_send_bytes() * 8, true)} at once"
     require s.shell != "" and s.state == .open "this window's shell is not running"
     require s.target != "host" or invoker.kind() != .agent "an agent never types into the device's own shell"
     let _ = engine.call("paste", json.encode(ShellAsk(shell: s.shell, text: text)))

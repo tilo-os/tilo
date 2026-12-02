@@ -148,11 +148,10 @@ impl Progress {
     }
 
     #[must_use]
-    pub fn megabytes(&self) -> Option<(u64, u64)> {
-        const MB: u64 = 1_000_000;
+    pub fn bytes(&self) -> Option<(u64, u64)> {
         self.bytes
             .filter(|(_, total)| *total > 0)
-            .map(|(bytes, total)| (bytes.min(total) / MB, total.div_ceil(MB)))
+            .map(|(bytes, total)| (bytes.min(total), total))
     }
 }
 
@@ -517,14 +516,14 @@ mod tests {
             let progress = installing.progress.unwrap();
             assert_eq!(progress.step, 3);
             assert!((progress.fraction() - 2.0 / 6.0).abs() < f32::EPSILON);
-            assert_eq!(progress.megabytes(), None);
+            assert_eq!(progress.bytes(), None);
             let downloading = ExtensionStatus::parse(
                 r#"{"state":"installing","progress":{"step":3,"steps":5,"label":"Downloading","bytes":12500000,"total":40000000}}"#,
             )
             .progress
             .unwrap();
             assert_eq!(downloading.bytes, Some((12_500_000, 40_000_000)));
-            assert_eq!(downloading.megabytes(), Some((12, 40)));
+            assert_eq!(downloading.bytes(), Some((12_500_000, 40_000_000)));
             assert!((downloading.fraction() - (2.0 + 0.3125) / 5.0).abs() < 1e-6);
             let stale = ExtensionStatus::parse(
                 r#"{"state":"installed","progress":{"step":3,"steps":6,"label":"x"}}"#,

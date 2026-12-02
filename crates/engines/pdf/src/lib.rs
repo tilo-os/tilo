@@ -259,8 +259,11 @@ impl std::fmt::Display for Error {
         match self {
             Self::TooLarge => write!(
                 f,
-                "the file is larger than the {} MB a reader opens",
-                MAX_DOCUMENT_BYTES / (1024 * 1024)
+                "the file is larger than the {} a reader opens",
+                tilo_formats::sized_source(
+                    u64::try_from(MAX_DOCUMENT_BYTES).unwrap_or(u64::MAX),
+                    tilo_formats::Units::Binary
+                )
             ),
             Self::Password => write!(f, "the PDF is password-protected, so it cannot be opened"),
             Self::Unavailable(why) => write!(f, "PDFs cannot be read on this device now: {why}"),

@@ -136,11 +136,19 @@ pub enum Declined {
 impl Declined {
     /// The catalogue message that says it, and the message's arguments: the toolkit's catalogue
     /// holds the words, in every language it ships, so every window tells the same reason.
+    /// `size` writes a byte count in the reader's formats: the window showing the refusal owns
+    /// those, and this crate stays free of the toolkit's formatter.
     #[must_use]
-    pub fn words(self) -> (String, Vec<(String, String)>) {
+    pub fn words(self, size: impl FnOnce(u64) -> String) -> (String, Vec<(String, String)>) {
         match self {
             Self::Changed => ("rich-text-changed-while-typing".to_owned(), Vec::new()),
-            Self::TooLong => ("rich-text-too-long".to_owned(), Vec::new()),
+            Self::TooLong => (
+                "rich-text-too-long".to_owned(),
+                vec![(
+                    "limit".to_owned(),
+                    size(u64::try_from(MAX_TEXT_BYTES).unwrap_or(u64::MAX)),
+                )],
+            ),
         }
     }
 }

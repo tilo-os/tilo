@@ -118,10 +118,42 @@ fn tier(mut value: f64, base: f64, units: usize) -> (f64, usize) {
     (value, unit)
 }
 
+/// A scaled value at the precision it will be shown with: what rounding does to it before the
+/// unit is chosen.
+fn rounded(value: f64, digits: usize) -> f64 {
+    if digits == 0 {
+        value.round()
+    } else {
+        (value * 10.0).round() / 10.0
+    }
+}
+
+/// Step up a unit while showing `value` at `digits` would round it to `base` (`999,999 B` reads
+/// `1 MB`, never `1,000 kB`).
+fn settled(
+    mut value: f64,
+    mut unit: usize,
+    base: f64,
+    units: usize,
+    digits: Option<usize>,
+) -> (f64, usize) {
+    while unit + 1 < units {
+        let digits = digits.unwrap_or_else(|| fractional_digits(value));
+        if rounded(value, digits) >= base {
+            value /= base;
+            unit += 1;
+        } else {
+            break;
+        }
+    }
+    (value, unit)
+}
+
 /// Divide by `base` until below one step; whole bytes print with no decimal, larger units with
 /// one.
 fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language: &str) -> String {
-    let (value, unit) = tier(as_float(n), base, units.len());
+    let at = tier(as_float(n), base, units.len());
+    let (value, unit) = settled(at.0, at.1, base, units.len(), None);
     let name = units.get(unit).copied().unwrap_or_default();
     if unit == 0 {
         format!("{} {name}", count(n, formats, language))
@@ -133,12 +165,21 @@ fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language
     }
 }
 
+/// A byte count in the catalogues' source language and the units chosen, for machine-facing
+/// text: `2.2 MB`, `1.2 GiB`.
+#[must_use]
+pub fn sized_source(bytes: u64, units: Units) -> String {
+    let formats = RegionFormats::default();
+    sized(bytes, units, formats, "en")
+}
+
 /// A transfer rate from bytes per second, in the size style's SI steps (`512 B/s`, `6.7 MB/s`).
 /// Negative rates read as zero.
 #[must_use]
 pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> String {
     const UNITS: [&str; 5] = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s"];
-    let (value, unit) = tier(bytes_per_sec.max(0.0), 1000.0, UNITS.len());
+    let at = tier(bytes_per_sec.max(0.0), 1000.0, UNITS.len());
+    let (value, unit) = settled(at.0, at.1, 1000.0, UNITS.len(), None);
     let digits = if unit == 0 {
         0
     } else {
@@ -156,7 +197,8 @@ pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> Strin
 #[must_use]
 pub fn memory_value(value: f64, digits: usize, formats: RegionFormats, language: &str) -> String {
     const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    let (scaled, unit) = tier(value.abs(), 1024.0, UNITS.len());
+    let at = tier(value.abs(), 1024.0, UNITS.len());
+    let (scaled, unit) = settled(at.0, at.1, 1024.0, UNITS.len(), Some(digits));
     format!(
         "{} {}",
         decimal(scaled.copysign(value), digits, formats, language),
@@ -198,11 +240,10 @@ pub fn sized_of(
 /// no message for it: `2.2 MB of 3.6 MB`.
 #[must_use]
 pub fn sized_of_source(part: u64, whole: u64, units: Units) -> String {
-    let formats = RegionFormats::default();
     format!(
         "{} of {}",
-        sized(part, units, formats, "en"),
-        sized(whole, units, formats, "en")
+        sized_source(part, units),
+        sized_source(whole, units)
     )
 }
 
@@ -268,6 +309,56 @@ mod tests {
         assert_eq!(Units::from_code(2), Some(Units::Mebibytes));
         assert_eq!(Units::from_code(3), None);
         assert_eq!(Units::from_code(-1), None);
+    }
+
+    #[test]
+    fn a_decimal_size_reads_in_its_tiers() {
+        let english = RegionFormats::default();
+        for (bytes, want) in [
+            (0, "0 B"),
+            (1, "1 B"),
+            (999, "999 B"),
+            (1_000, "1 kB"),
+            (1_023, "1 kB"),
+            (1_024, "1 kB"),
+            (1_500, "1.5 kB"),
+            (999_999, "1 MB"),
+            (1_000_000, "1 MB"),
+            (1_048_576, "1 MB"),
+            (1_500_000, "1.5 MB"),
+            (1_073_741_824, "1.1 GB"),
+            (5_000_000_000, "5 GB"),
+            (u64::MAX, "18.4 EB"),
+        ] {
+            assert_eq!(
+                sized(bytes, Units::Decimal, english, "en"),
+                want,
+                "bytes={bytes}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_binary_size_reads_in_its_tiers() {
+        let english = RegionFormats::default();
+        for (bytes, want) in [
+            (0, "0 B"),
+            (1, "1 B"),
+            (999, "999 B"),
+            (1_000, "1,000 B"),
+            (1_500, "1.5 KiB"),
+            (999_999, "976.6 KiB"),
+            (1_000_000, "976.6 KiB"),
+            (1_500_000, "1.4 MiB"),
+            (5_000_000_000, "4.7 GiB"),
+            (u64::MAX, "16 EiB"),
+        ] {
+            assert_eq!(
+                sized(bytes, Units::Binary, english, "en"),
+                want,
+                "bytes={bytes}"
+            );
+        }
     }
 
     #[test]

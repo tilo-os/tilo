@@ -889,7 +889,7 @@ fn storage(disks: &[RawDisk]) -> ComponentSupport {
                 vendor: None,
                 product: disk
                     .size_bytes
-                    .map(|bytes| format!("{} GiB", bytes / (1 << 30))),
+                    .map(|bytes| tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)),
                 reported_problem: false,
             },
         })

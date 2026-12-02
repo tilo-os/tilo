@@ -31,7 +31,7 @@ pub use dates::{
 };
 pub use number::{
     Units, count, decimal, fractional_digits, group_digits, mebibytes, memory, memory_value, rate,
-    size, sized, sized_of, sized_of_source,
+    size, sized, sized_of, sized_of_source, sized_source,
 };
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
 pub use relative::{Ago, ago, ago_bucket, ago_source};

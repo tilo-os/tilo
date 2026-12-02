@@ -491,8 +491,8 @@ impl Workspaces {
                 return Err(format!(
                     "your workspaces on {} are full: they keep {} of the {} it keeps for you",
                     own.offer().host,
-                    size(used),
-                    size(limit)
+                    tilo_formats::sized_source(used, tilo_formats::Units::Decimal),
+                    tilo_formats::sized_source(limit, tilo_formats::Units::Decimal)
                 ));
             }
         }
@@ -792,8 +792,8 @@ impl Workspaces {
             },
             message: format!(
                 "Your workspaces are full: they keep {} of the {} this host keeps for you, so this change was not kept.",
-                size(used),
-                size(limit)
+                tilo_formats::sized_source(used, tilo_formats::Units::Decimal),
+                tilo_formats::sized_source(limit, tilo_formats::Units::Decimal)
             ),
             next: vec![NextStep {
                 kind: NextStepKind::RaiseLimit,
@@ -847,16 +847,6 @@ impl Workspaces {
             manage_billing: None,
         })
     }
-}
-
-/// A byte count as a person reads it, in the toolkit's one spelling (`2.3 GB`).
-fn size(bytes: u64) -> String {
-    tilo_formats::sized(
-        bytes,
-        tilo_formats::Units::Decimal,
-        tilo_formats::RegionFormats::default(),
-        "en",
-    )
 }
 
 #[cfg(test)]

@@ -1234,7 +1234,10 @@ pub fn uninstall(
         said.say(format!(
             "  state    : kept — {} workspace(s), {} under {}",
             workspaces.len(),
-            package_store::state::human_bytes(package_store::state::total_bytes(&workspaces)),
+            tilo_formats::sized_source(
+                package_store::state::total_bytes(&workspaces),
+                tilo_formats::Units::Decimal
+            ),
             data_home
                 .join(package_store::state::WORKSPACES_DIR)
                 .display()
@@ -1362,7 +1365,7 @@ fn collect_after(target: &Target<'_>, started: u64, said: &mut Said) {
     match collect_after_change(target, written) {
         Ok(report) if report.freed_bytes() > 0 || !report.evicted.is_empty() => said.warn(format!(
             "reclaimed {} ({} runtime build(s), {} app(s) evicted)",
-            package_store::state::human_bytes(report.freed_bytes()),
+            tilo_formats::sized_source(report.freed_bytes(), tilo_formats::Units::Decimal),
             report.runtimes.removed.len(),
             report.evicted.len()
         )),
@@ -1428,14 +1431,14 @@ fn collect(
     if report.orphans.staging_bytes > 0 {
         said.line(format!(
             "removed  : {} of staging crashed installs left",
-            package_store::state::human_bytes(report.orphans.staging_bytes)
+            tilo_formats::sized_source(report.orphans.staging_bytes, tilo_formats::Units::Decimal)
         ));
     }
     for (version, bytes) in &runtimes.removed {
         let verb = if dry_run { "would go" } else { "removed " };
         said.line(format!(
             "{verb} : runtime {version} ({})",
-            package_store::state::human_bytes(*bytes)
+            tilo_formats::sized_source(*bytes, tilo_formats::Units::Decimal)
         ));
     }
     for (version, why) in &runtimes.kept {
@@ -1452,7 +1455,7 @@ fn collect(
     let verb = if dry_run { "would free" } else { "freed" };
     said.line(format!(
         "{verb}: {}",
-        package_store::state::human_bytes(report.freed_bytes())
+        tilo_formats::sized_source(report.freed_bytes(), tilo_formats::Units::Decimal)
     ));
     Ok(())
 }

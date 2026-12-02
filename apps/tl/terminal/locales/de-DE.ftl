@@ -644,7 +644,7 @@ d-6adfyuih-text = Text
 d-uv3msar4 = Einfügen
     .doc = Fügt Text genau so in die Shell ein, wie er übergeben wurde. Jeder außer der Person am Fenster wird vorher gefragt: was an der Eingabeaufforderung landet, wird ausgeführt.
     .keywords = einfügen, zwischenablage
-    .w-at-most-64-kib-at-once = höchstens 64 KiB auf einmal
+    .w-at-most-at-once = höchstens { $size } auf einmal
     .w-this-window-s-shell-is-not = die Shell dieses Fensters läuft nicht
     .w-an-agent-never-types-into-the = ein Agent tippt nie in die eigene Shell des Geräts
 

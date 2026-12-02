@@ -263,16 +263,6 @@ pub struct ProgressView {
     stage: Option<String>,
 }
 
-#[must_use]
-pub fn human_size(bytes: u64) -> String {
-    tilo_formats::sized(
-        bytes,
-        tilo_formats::Units::Decimal,
-        tilo_formats::RegionFormats::default(),
-        "en",
-    )
-}
-
 impl ProgressView {
     pub fn new(terminal: bool) -> Self {
         Self::starting_at(terminal, Instant::now())
@@ -288,6 +278,10 @@ impl ProgressView {
         }
     }
 
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a transfer rate shown to a person keeps a fraction of a byte per second"
+    )]
     pub fn line(&mut self, json: &str, now: Instant) -> Option<String> {
         let event: Value = serde_json::from_str(json.trim()).ok()?;
         let number = |key: &str| event.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -358,7 +352,10 @@ impl ProgressView {
         let elapsed = now.duration_since(self.started).as_secs().max(1);
         let speed = bytes.checked_div(elapsed).unwrap_or(0);
         let to_go = steps_total.saturating_sub(steps);
-        let mut line = format!("Downloading {} of {}", human_size(bytes), human_size(total));
+        let mut line = format!(
+            "Downloading {}",
+            tilo_formats::sized_of_source(bytes, total, tilo_formats::Units::Decimal)
+        );
         if steps_total > 0 {
             let _ = write!(line, ", {to_go} of {steps_total} layers to go");
         }
@@ -366,7 +363,11 @@ impl ProgressView {
             let _ = write!(line, " ({cached} already here)");
         }
         if bytes > 0 {
-            let _ = write!(line, ", {}/s", human_size(speed));
+            let _ = write!(
+                line,
+                ", {}",
+                tilo_formats::rate(speed as f64, tilo_formats::RegionFormats::default(), "en")
+            );
         }
         line
     }
@@ -735,29 +736,6 @@ mod tests {
                 "{note}"
             );
             assert!(note.contains("passphrase"), "{note}");
-        }
-    }
-
-    #[test]
-    fn human_size_formats_table() {
-        let cases = [
-            (0, "0 B"),
-            (1, "1 B"),
-            (999, "999 B"),
-            (1_000, "1 kB"),
-            (1_023, "1 kB"),
-            (1_024, "1 kB"),
-            (1_500, "1.5 kB"),
-            (999_999, "1,000 kB"),
-            (1_000_000, "1 MB"),
-            (1_048_576, "1 MB"),
-            (1_500_000, "1.5 MB"),
-            (1_073_741_824, "1.1 GB"),
-            (5_000_000_000, "5 GB"),
-            (u64::MAX, "18.4 EB"),
-        ];
-        for (input, expected) in cases {
-            assert_eq!(human_size(input), expected, "input={input}");
         }
     }
 }

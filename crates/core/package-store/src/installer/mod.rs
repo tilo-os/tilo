@@ -1233,7 +1233,7 @@ fn update_plan(
     report.line(format!(
         "  state     : KEPT — {} workspace(s), {}",
         workspaces.len(),
-        state::human_bytes(state::total_bytes(workspaces))
+        tilo_formats::sized_source(state::total_bytes(workspaces), tilo_formats::Units::Decimal)
     ));
     report.line("(nothing was written)");
     Ok(())
@@ -1333,7 +1333,10 @@ pub fn update(
     report.line(format!(
         "  state    : kept ({} workspace(s), {})",
         workspaces.len(),
-        state::human_bytes(state::total_bytes(&workspaces))
+        tilo_formats::sized_source(
+            state::total_bytes(&workspaces),
+            tilo_formats::Units::Decimal
+        )
     ));
     Ok(report)
 }

@@ -20,8 +20,8 @@ use tilo_fs_client::storage::{
 use tilo_service::offer;
 use tilo_storage_scan::{StorageCategory, StorageRoots};
 use tilo_system_resources::storage::{
-    AppCache, AppCacheItem, CACHE_SIZES, CachePolicy, CategoryUsage, DiskUsage, KEPT_SHOWN,
-    KeptFile, ReclaimableFile, STORAGE, Storage, StorageAction, StoredItem, WorkspaceHold,
+    AppCache, AppCacheItem, CachePolicy, CategoryUsage, DiskUsage, KEPT_SHOWN, KeptFile,
+    ReclaimableFile, STORAGE, Storage, StorageAction, StoredItem, WorkspaceHold,
 };
 
 use crate::i18n::name;
@@ -386,19 +386,6 @@ pub fn set_cache_size(bytes: Option<u64>) -> Result<(), String> {
         let _ = bytes;
         Err("How this device keeps workspace files cannot be changed here".to_owned())
     }
-}
-
-/// The bytes `size` names, as `CACHE_SIZES` spells it.
-///
-/// # Errors
-/// `size` is none of the sizes the person can choose.
-pub fn cache_budget(size: &str) -> Result<Option<u64>, String> {
-    tilo_system_resources::storage::cache_budget(size).ok_or_else(|| {
-        format!(
-            "{size} is not a space fetched files may take; one of {} is",
-            CACHE_SIZES.join(", ")
-        )
-    })
 }
 
 /// Free one synced file's copy on this device, asking the daemon for its current version so the

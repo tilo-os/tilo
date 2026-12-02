@@ -262,11 +262,11 @@ fn purpose_words(purpose: Text) -> Text {
 /// What Windows support's install is doing now, as the helper reports it.
 fn support_progress(support: device.WindowsPrograms) -> Text {
     if let step = support.step {
-        if let done = step.megabytes_done {
-            if let total = step.megabytes_total {
-                std.say("{step.label}: {std.size_of(done * 1000000, total * 1000000, false)}")
+        if let done = step.bytes_done {
+            if let total = step.bytes_total {
+                std.say("{step.label}: {std.size_of(done, total, false)}")
             } else {
-                std.say("{step.label}: {std.size(done * 1000000, false)}")
+                std.say("{step.label}: {std.size(done, false)}")
             }
         } else {
             std.say("{step.label} (step {step.number} of {step.count})")

@@ -174,7 +174,7 @@ tilo_test_env::scenario! {
         I18nManager::set_locale("en-US");
         assert_eq!(
             declined_text(tilo_actions::Declined::TooLong),
-            "This paste is too long to keep. Paste it in smaller parts."
+            "This paste is too long to keep (limit 8 MiB). Paste it in smaller parts."
         );
         assert_eq!(
             declined_text(tilo_actions::Declined::Changed),
@@ -183,7 +183,7 @@ tilo_test_env::scenario! {
         I18nManager::set_locale("de-DE");
         assert_eq!(
             declined_text(tilo_actions::Declined::TooLong),
-            "Der eingefügte Text ist zu lang. Füge ihn in kleineren Stücken ein."
+            "Der eingefügte Text ist zu lang (höchstens 8 MiB). Füge ihn in kleineren Stücken ein."
         );
         assert_eq!(
             declined_text(tilo_actions::Declined::Changed),

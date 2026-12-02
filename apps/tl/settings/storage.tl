@@ -101,12 +101,22 @@ view storage_pane() {
                 }
             }
             setting("Space for fetched files", "How much of this disk fetched files may take") {
-                ui.Dropdown(
-                    value: cache_size_label(policy.budget_bytes),
-                    options: cache_size_options(),
-                    caption: "Space for fetched files",
-                ) {
-                    on change(size): device.set_cache_size(device.storage, size: size)
+                ui.MenuButton(cache_size_label(policy.budget_bytes)) {
+                    ui.MenuItem(
+                        "Automatic",
+                        checked: cache_size_label(policy.budget_bytes) == "Automatic",
+                    ) {
+                        on choose: device.set_cache_size(device.storage, bytes: .none)
+                    }
+                    for bytes in cache_bytes() {
+                        ui.MenuItem(
+                            std.size(bytes, false),
+                            checked: cache_size_label(policy.budget_bytes)
+                                == std.size(bytes, false),
+                        ) {
+                            on choose: device.set_cache_size(device.storage, bytes: .some(bytes))
+                        }
+                    }
                 }
             }
             ui.Text(
@@ -347,15 +357,6 @@ fn seen_words(seen_ms: Int) -> Text {
 /// The spaces fetched files may take, in bytes: the storage resource's action takes them.
 fn cache_bytes() -> List<Int> {
     [5000000000, 10000000000, 25000000000, 50000000000, 100000000000]
-}
-
-/// The spaces the dropdown offers, in the words a person reads: "Automatic", then each space.
-fn cache_size_options() -> List<Text> {
-    let options = ["Automatic"]
-    for bytes in cache_bytes() {
-        options = options + [std.size(bytes, false)]
-    }
-    options
 }
 
 /// The space fetched files may take, as the dropdown shows it: `10 GB` for a space it offers,

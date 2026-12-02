@@ -6,8 +6,6 @@
 
 use std::path::Path;
 
-use super::human_bytes;
-
 pub(super) fn existing_ancestor(path: &Path) -> &Path {
     path.ancestors()
         .find(|p| p.exists())
@@ -103,12 +101,12 @@ pub(super) fn measured(dir: &Path, space: &HostSpace) -> String {
 /// The free space with the size of the filesystem beside it, so a small one is recognizable.
 pub(super) fn room(space: &HostSpace) -> String {
     if space.total == 0 {
-        human_bytes(space.free)
+        tilo_formats::sized_source(space.free, tilo_formats::Units::Binary)
     } else {
         format!(
             "{} of {}",
-            human_bytes(space.free),
-            human_bytes(space.total)
+            tilo_formats::sized_source(space.free, tilo_formats::Units::Binary),
+            tilo_formats::sized_source(space.total, tilo_formats::Units::Binary)
         )
     }
 }

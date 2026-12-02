@@ -10,7 +10,9 @@ use crate::i18n::{widget_text, widget_text_with};
 /// reads, for a window that draws it itself.
 #[must_use]
 pub fn declined_text(reason: Declined) -> String {
-    let (key, args) = reason.words();
+    let (key, args) = reason.words(|bytes| {
+        crate::format::Formats::current().sized(bytes, crate::format::Units::Mebibytes)
+    });
     if args.is_empty() {
         return widget_text(&key);
     }

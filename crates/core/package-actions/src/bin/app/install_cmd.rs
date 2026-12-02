@@ -729,7 +729,10 @@ fn inspect(pkg_id: &str) -> Result<(), Error> {
         println!(
             "saved data    : {} workspace(s), {}",
             workspaces.len(),
-            package_store::state::human_bytes(package_store::state::total_bytes(&workspaces))
+            tilo_formats::sized_source(
+                package_store::state::total_bytes(&workspaces),
+                tilo_formats::Units::Decimal
+            )
         );
         for saved in &workspaces {
             println!(

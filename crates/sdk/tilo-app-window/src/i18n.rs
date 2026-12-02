@@ -217,11 +217,15 @@ mod tests {
     #[test]
     fn a_notice_an_app_sends_reads_in_the_windows_words() {
         ensure();
-        let none: [(&str, tilo_ui_base::i18n::ArgValue); 0] = [];
+        let limit = [(
+            "limit",
+            tilo_ui_base::i18n::ArgValue::Text("8 MiB".to_owned()),
+        )];
         assert_eq!(
-            t_args("rich-text-too-long", &none),
-            "This paste is too long to keep. Paste it in smaller parts."
+            t_args("rich-text-too-long", &limit),
+            "This paste is too long to keep (limit 8 MiB). Paste it in smaller parts."
         );
+        let none: [(&str, tilo_ui_base::i18n::ArgValue); 0] = [];
         assert_eq!(
             t_args("rich-text-changed-while-typing", &none),
             "This paragraph changed while you were typing. Your edit wasn't kept."

@@ -12,7 +12,6 @@ use app_cli::{
 };
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::Shell;
-use package_store::state::human_bytes;
 
 mod install_cmd;
 mod local_tapp;
@@ -764,14 +763,17 @@ fn progress_reporter() -> impl FnMut(DownloadProgress) {
         let elapsed = started.elapsed();
         let message = match (percent, progress.total) {
             (Some(percent), Some(total)) => format!(
-                "Downloading… {percent:>3}% ({}/{}, {})",
-                human_bytes(progress.received),
-                human_bytes(total),
+                "Downloading… {percent:>3}% ({}, {})",
+                tilo_formats::sized_of_source(
+                    progress.received,
+                    total,
+                    tilo_formats::Units::Decimal
+                ),
                 human_duration(elapsed)
             ),
             _ => format!(
                 "Downloading… {} ({})",
-                human_bytes(progress.received),
+                tilo_formats::sized_source(progress.received, tilo_formats::Units::Decimal),
                 human_duration(elapsed)
             ),
         };

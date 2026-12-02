@@ -5113,6 +5113,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tilo-bounded-command",
+ "tilo-formats",
  "tilo-test-env",
  "workspace-hack",
 ]
@@ -19364,6 +19365,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tilo-formats",
  "tilo-image-codec",
  "tilo-pdf",
  "tilo-test-env",

@@ -516,7 +516,7 @@ pub fn fetch(
         eprintln!(
             "downloading {} ({})",
             disk.url,
-            crate::app::human_bytes(disk.size)
+            tilo_formats::sized_source(disk.size, tilo_formats::Units::Binary)
         );
         if !runner.interactive(&download_command(&disk.url, &part, auth))? {
             return Err(CliError::DownloadFailed {

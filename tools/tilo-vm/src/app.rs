@@ -399,7 +399,7 @@ impl Plan {
                     p.tag,
                     p.disk.arch,
                     p.disk.format,
-                    human_bytes(p.disk.size),
+                    tilo_formats::sized_source(p.disk.size, tilo_formats::Units::Binary),
                     if disk::cached(&p.dest, &p.disk) {
                         ", already downloaded"
                     } else {
@@ -441,14 +441,6 @@ pub struct App {
 }
 
 #[must_use]
-pub fn human_bytes(bytes: u64) -> String {
-    tilo_formats::sized(
-        bytes,
-        tilo_formats::Units::Binary,
-        tilo_formats::RegionFormats::default(),
-        "en",
-    )
-}
 
 fn insert(value: &mut Value, key: &str, item: Value) {
     if let Value::Object(map) = value {
@@ -1229,9 +1221,15 @@ impl App {
             let low = free < registry.min_free_bytes();
             lines.push(format!(
                 "  disk: {} free, layers use {}, build dirs {}{}",
-                human_bytes(free),
-                human_bytes(status.storage.layers_bytes),
-                human_bytes(status.storage.targets_bytes),
+                tilo_formats::sized_source(free, tilo_formats::Units::Binary),
+                tilo_formats::sized_source(
+                    status.storage.layers_bytes,
+                    tilo_formats::Units::Binary
+                ),
+                tilo_formats::sized_source(
+                    status.storage.targets_bytes,
+                    tilo_formats::Units::Binary
+                ),
                 if low { "  LOW: tilo-vm gc" } else { "" }
             ));
         }
@@ -1382,7 +1380,10 @@ impl App {
             && let Ok(meta) = std::fs::metadata(disk)
         {
             let limit = self.registry().map_or(u64::MAX, |r| r.warn_disk_bytes());
-            let detail = format!("{disk} is {}", human_bytes(meta.len()));
+            let detail = format!(
+                "{disk} is {}",
+                tilo_formats::sized_source(meta.len(), tilo_formats::Units::Binary)
+            );
             checks.push(if meta.len() > limit {
                 Check::warn("vm disk", detail, "tilo-vm gc")
             } else {
@@ -1438,7 +1439,11 @@ impl App {
         };
         let floor = self.registry().map_or(0, |r| r.min_free_bytes());
         if let Some(free) = status.storage.free_bytes {
-            let detail = format!("{} free, floor {}", human_bytes(free), human_bytes(floor));
+            let detail = format!(
+                "{} free, floor {}",
+                tilo_formats::sized_source(free, tilo_formats::Units::Binary),
+                tilo_formats::sized_source(floor, tilo_formats::Units::Binary)
+            );
             checks.push(if free < floor {
                 Check::fail("vm free space", detail, "tilo-vm gc")
             } else {
@@ -2020,7 +2025,10 @@ impl App {
                     place: measured(dir, &space),
                     free: room(&space),
                     what: format!("the {} dev disk download", published.tag),
-                    needed: human_bytes(needed.saturating_add(floor)),
+                    needed: tilo_formats::sized_source(
+                        needed.saturating_add(floor),
+                        tilo_formats::Units::Binary,
+                    ),
                 });
             }
         }
@@ -2048,7 +2056,7 @@ impl App {
                 return Err(CliError::LowDisk {
                     place: measured(dir, &space),
                     free: room(&space),
-                    floor: human_bytes(floor),
+                    floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
                 });
             }
         }
@@ -2590,7 +2598,7 @@ impl App {
             return Err(CliError::LowDisk {
                 place: measured(dir, &space),
                 free: room(&space),
-                floor: human_bytes(floor),
+                floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
             });
         }
         let adapter = Self::adapter(&vm)?;
@@ -2849,7 +2857,7 @@ impl App {
             short_digest(&digest),
             started.elapsed().as_secs(),
             built.display(),
-            human_bytes(imageup::layout_bytes(&layout)),
+            tilo_formats::sized_source(imageup::layout_bytes(&layout), tilo_formats::Units::Binary),
             disk.as_deref()
                 .map(|d| format!("\n  disk:  {d}"))
                 .unwrap_or_default(),
@@ -2922,8 +2930,8 @@ impl App {
         {
             return Err(CliError::LowDisk {
                 place: format!("VM {}", vm.name),
-                free: human_bytes(free),
-                floor: human_bytes(floor),
+                free: tilo_formats::sized_source(free, tilo_formats::Units::Binary),
+                floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
             });
         }
         self.receipt.set("digest", &digest);
@@ -2950,8 +2958,8 @@ impl App {
         if !self.json {
             eprintln!(
                 "tilo-vm: sent {} of the image's {} to VM {}",
-                human_bytes(transferred),
-                human_bytes(layout_bytes),
+                tilo_formats::sized_source(transferred, tilo_formats::Units::Binary),
+                tilo_formats::sized_source(layout_bytes, tilo_formats::Units::Binary),
                 vm.name,
             );
         }
@@ -3889,8 +3897,8 @@ impl App {
         match status.storage.free_bytes {
             Some(free) if free < floor => Err(CliError::LowDisk {
                 place: format!("VM {}", vm.name),
-                free: human_bytes(free),
-                floor: human_bytes(floor),
+                free: tilo_formats::sized_source(free, tilo_formats::Units::Binary),
+                floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
             }),
             _ => Ok(()),
         }
@@ -4657,14 +4665,14 @@ impl App {
         let mut text = format!(
             "{verb} {} layers ({}) and {} generations; keeping the current and newest {keep} per account",
             result.removed_layers.len(),
-            human_bytes(result.freed_bytes),
+            tilo_formats::sized_source(result.freed_bytes, tilo_formats::Units::Binary),
             result.removed_generations.len()
         );
         let _ = write!(
             text,
             "\n{verb} {} in-VM build dirs ({}), least recently used first{}",
             result.removed_targets.len(),
-            human_bytes(result.freed_target_bytes),
+            tilo_formats::sized_source(result.freed_target_bytes, tilo_formats::Units::Binary),
             if result.removed_targets.is_empty() {
                 String::new()
             } else {
@@ -7149,8 +7157,8 @@ mod tests {
             }
 
             {
-                assert_eq!(human_bytes(5 << 30), "5 GiB");
-                assert_eq!(human_bytes(300 << 20), "300 MiB");
+                assert_eq!(tilo_formats::sized_source(5 << 30, tilo_formats::Units::Binary), "5 GiB");
+                assert_eq!(tilo_formats::sized_source(300 << 20, tilo_formats::Units::Binary), "300 MiB");
             }
         }
     }

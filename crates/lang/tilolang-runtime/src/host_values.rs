@@ -162,9 +162,7 @@ impl Core {
     pub(crate) fn size_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         self.read_person();
         let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
-        let Some(units) = tilo_formats::Units::from_code(a.long(1)?) else {
-            return crate::core::trap(format!("unknown size units {}", a.long(1)?));
-        };
+        let units = size_units(a.long(1)?)?;
         self.ret_text(self.size_text(bytes, units))
     }
 
@@ -175,9 +173,7 @@ impl Core {
         self.read_person();
         let part = u64::try_from(a.long(0)?).unwrap_or(0);
         let whole = u64::try_from(a.long(1)?).unwrap_or(0);
-        let Some(units) = tilo_formats::Units::from_code(a.long(2)?) else {
-            return crate::core::trap(format!("unknown size units {}", a.long(2)?));
-        };
+        let units = size_units(a.long(2)?)?;
         self.ret_text(self.size_of_text(part, whole, units))
     }
 
@@ -859,4 +855,26 @@ fn compare_keys(a: &Value, b: &Value) -> Result<std::cmp::Ordering, String> {
 /// none before it has ([`Core::coll_counted`]).
 fn option_int(count: Option<usize>) -> Value {
     count.map_or_else(Value::none, |n| Value::some(Value::Int(len_to_i64(n))))
+}
+
+/// The units a size import names, or a trap for a code no unit has.
+fn size_units(code: i64) -> HResult<tilo_formats::Units> {
+    match tilo_formats::Units::from_code(code) {
+        Some(units) => Ok(units),
+        None => crate::core::trap(format!("unknown size units {code}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::HostFail;
+
+    #[test]
+    fn an_unknown_units_code_traps() {
+        let Err(HostFail::Trap(said)) = size_units(3) else {
+            panic!("an unknown units code traps");
+        };
+        assert_eq!(said, "unknown size units 3");
+    }
 }

@@ -78,15 +78,11 @@ impl CodecPackStatus {
                     .into()
             }
             (PackState::Installing, _) => match &self.progress {
-                Some(progress) if !progress.label.is_empty() => match progress.megabytes() {
+                Some(progress) if !progress.label.is_empty() => match progress.bytes() {
                     Some((done, total)) => format!(
                         "{} {} (step {} of {})\u{2026}",
                         progress.label,
-                        tilo_formats::sized_of_source(
-                            done.saturating_mul(1_000_000),
-                            total.saturating_mul(1_000_000),
-                            tilo_formats::Units::Decimal
-                        ),
+                        tilo_formats::sized_of_source(done, total, tilo_formats::Units::Decimal),
                         progress.step,
                         progress.steps
                     ),

@@ -388,11 +388,6 @@ fn node_with(view: &ViewInstance, kind: &str, prop: &str, value: &str) -> UiNode
     UiNode::clone(found)
 }
 
-/// The dropdown the pane captions `caption`.
-fn dropdown(view: &ViewInstance, caption: &str) -> String {
-    node_with(view, "ui.Dropdown", "caption", caption).key
-}
-
 /// The button under `row` labelled `label`.
 fn row_button(view: &ViewInstance, row: &str, label: &str) -> String {
     let listed = node_with(view, "ui.ListRow", "title", row);
@@ -434,17 +429,18 @@ fn fetched_files_are_fetched_ahead_or_held_to_a_space_the_person_chooses() {
     );
 
     // The space shows the one chosen, and a choice is the action's.
-    let space = dropdown(&view, "Space for fetched files");
+    let space = node_with(&view, "ui.MenuButton", "label", "10 GB");
     assert_eq!(
-        view.find(&space).expect("the space").props.get("value"),
+        space.props.get("label"),
         Some(&Value::text("10 GB")),
         "the ten gigabytes the daemon holds fetched files to"
     );
-    view.fire_with(&space, "change", Some(&Value::text("25 GB")))
+    let bigger = node_with(&view, "ui.MenuItem", "label", "25 GB");
+    view.fire(&bigger.key, "choose")
         .expect("the space is chosen");
     assert_eq!(
-        sent.last_argument_acting_on("set-cache-size", "size", &storage()),
-        Value::text("25 GB")
+        sent.last_argument_acting_on("set-cache-size", "bytes", &storage()),
+        Value::some(Value::Int(25_000_000_000))
     );
 
     // A device that fetches nothing ahead says so on the same switch.
