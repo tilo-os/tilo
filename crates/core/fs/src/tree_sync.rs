@@ -837,10 +837,22 @@ fn read_due(documents: &dyn Records, workspace: &str, due: Vec<DueRead>) -> Vec<
         .collect()
 }
 
+/// Whether `heads` are the heads `since` in any order.
+fn same_heads(since: &[[u8; 32]], heads: &[[u8; 32]]) -> bool {
+    let mut heads = heads.to_vec();
+    heads.sort_unstable();
+    heads.dedup();
+    let mut since = since.to_vec();
+    since.sort_unstable();
+    since.dedup();
+    heads == since
+}
+
 /// A document of the tree read: its chunk, and the read.
 type DueReading = (TreeChunk, Result<Reading, String>);
 
-/// A document of the tree due a read: its chunk and the heads this namespace merged of it last.
+/// A document of the tree due a read: its chunk and the heads it is asked past, which the peer
+/// and this namespace both hold.
 type DueRead = (TreeChunk, Option<Vec<[u8; 32]>>);
 
 /// When a step whose cost grows with the tree may run again.
@@ -1462,6 +1474,7 @@ impl Sync {
         if due.is_empty() {
             return;
         }
+        let asked: BTreeMap<TreeChunk, Option<Vec<[u8; 32]>>> = due.iter().cloned().collect();
         // The reads happen away from the runtime's workers: opening a sealed history takes as long
         // as it is, and a worker inside it leaves the tasks it would take up next (the session's) waiting.
         let read =
@@ -1472,7 +1485,16 @@ impl Sync {
         };
         let mut readings = Vec::new();
         for (chunk, reading) in read {
+            let since = asked.get(&chunk).cloned().flatten();
             match reading {
+                // Changes that bring the record to the heads it was asked past bring nothing new.
+                Ok(Reading::Changes { heads, .. })
+                    if since
+                        .as_ref()
+                        .is_some_and(|since| same_heads(since, &heads)) =>
+                {
+                    self.unchanged(chunk, since);
+                }
                 Ok(Reading::Whole { heads, bytes } | Reading::Changes { heads, bytes }) => {
                     if self.unreadable.remove(&chunk) {
                         tracing::info!(chunk, workspace = %self.workspace, "a document of the workspace's tree reads here now");
@@ -1481,16 +1503,7 @@ impl Sync {
                     self.documents.entry(chunk).or_default().read = true;
                     readings.push((chunk, heads, bytes));
                 }
-                Ok(Reading::Unchanged) => {
-                    // The record stands at what this device holds of it, and the workspace holds
-                    // it: nothing is merged, and it is open all the same. A tree that only ever
-                    // reads unchanged (the one this computer wrote before it stopped) is open,
-                    // and its changes go out — nothing else would ever mark it.
-                    let held = self.documents.entry(chunk).or_default();
-                    held.founded = true;
-                    held.read = true;
-                    self.again.remove(&chunk);
-                }
+                Ok(Reading::Unchanged) => self.unchanged(chunk, since),
                 Ok(Reading::Absent | Reading::Pending) => self.not_read(chunk, None),
                 Err(error) => self.not_read(chunk, Some(&error)),
             }
@@ -1508,6 +1521,7 @@ impl Sync {
         // as long as it takes.
         let namespace = Arc::clone(&self.namespace);
         let merged = tokio::task::spawn_blocking(move || {
+            let _merging = tracing::trace_span!("tree.merge").entered();
             let mut namespace = namespace.lock_recover();
             namespace
                 .take_documents(records)
@@ -1558,6 +1572,26 @@ impl Sync {
         self.open_when_whole();
     }
 
+    /// Record `chunk` stands at the heads `since` it was asked past, which the namespace holds.
+    ///
+    /// The record stands at what this device holds of it, and the workspace holds it: nothing is
+    /// merged, and it is open all the same. A tree that only ever reads unchanged (the one this
+    /// computer wrote before it stopped) is open, and its changes go out — nothing else would
+    /// ever mark it. The heads it stands at are what the namespace merged of it, kept for the
+    /// next run.
+    fn unchanged(&mut self, chunk: TreeChunk, since: Option<Vec<[u8; 32]>>) {
+        let held = self.documents.entry(chunk).or_default();
+        held.founded = true;
+        held.read = true;
+        if let Some(since) = since
+            && held.merged.as_ref() != Some(&since)
+        {
+            held.merged = Some(since);
+            self.records_changed = true;
+        }
+        self.again.remove(&chunk);
+    }
+
     /// Mark the tree read here once its own record and every chunk that record lists are merged:
     /// a change made before a listed chunk came would place its files in a tree that lacks the
     /// nodes that chunk holds, and the folder it changes would go out without them.
@@ -1572,14 +1606,28 @@ impl Sync {
         }
     }
 
-    /// The documents of the tree to read now, each with the heads this namespace merged of it
-    /// last: those a write was told of since they were read.
+    /// The documents of the tree to read now, each with the heads the peer and this namespace
+    /// both hold of it: those a write was told of since they were read.
+    ///
+    /// What this device sent is asked past rather than what it merged last: the heads it sent
+    /// cover every change it merged (they are the namespace's heads at a write made after that
+    /// merge, or those merged heads themselves), and asked past them the peer answers only what
+    /// another device wrote. Asked past what it merged, it hands back this device's own writes,
+    /// to be merged again for nothing.
     fn due_reads(&mut self) -> Vec<DueRead> {
         std::mem::take(&mut self.unread)
             .into_iter()
             .map(|chunk| {
                 let held = self.documents.get(&chunk);
-                (chunk, held.and_then(|held| held.merged.clone()))
+                let since = held.and_then(|held| {
+                    if held.sent.is_empty() {
+                        return held.merged.clone();
+                    }
+                    let mut sent: Vec<[u8; 32]> = held.sent.iter().map(|head| head.0).collect();
+                    sent.sort_unstable();
+                    Some(sent)
+                });
+                (chunk, since)
             })
             .collect()
     }
@@ -2484,6 +2532,224 @@ mod tests {
                 Box::pin(std::future::ready(Ok(())))
             }
         }
+    }
+
+    /// A workspace two devices share: it keeps each record of the tree as the writes made it,
+    /// tells every device of each write as a copy does (the writer's own included), and answers
+    /// a read past heads it holds with the changes after them. It counts each device's reads,
+    /// and those that handed it something to merge, by record.
+    #[derive(Default)]
+    struct Shared {
+        records: Mutex<BTreeMap<TreeChunk, automerge::Automerge>>,
+        devices: Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Wake>>>,
+        merged: Mutex<BTreeMap<(usize, TreeChunk), usize>>,
+        reads: Mutex<BTreeMap<usize, usize>>,
+    }
+
+    impl Shared {
+        fn answer(&self, chunk: TreeChunk) -> DocumentAnswer {
+            let frames = u32::from(
+                self.records
+                    .lock_recover()
+                    .get(&chunk)
+                    .is_some_and(|record| !record.get_heads().is_empty()),
+            );
+            DocumentAnswer::Sent { frames }
+        }
+
+        fn merged_by(&self, device: usize) -> BTreeMap<TreeChunk, usize> {
+            self.merged
+                .lock_recover()
+                .iter()
+                .filter(|((by, _), _)| *by == device)
+                .map(|((_, chunk), count)| (*chunk, *count))
+                .collect()
+        }
+
+        fn reads_by(&self, device: usize) -> usize {
+            self.reads.lock_recover().get(&device).copied().unwrap_or(0)
+        }
+    }
+
+    /// One device's side of a [`Shared`] workspace, by its index there.
+    struct Member(Arc<Shared>, usize);
+
+    impl Records for Member {
+        fn read(
+            &self,
+            _: &str,
+            _: &str,
+            document: &str,
+            since: Option<&[[u8; 32]]>,
+        ) -> Result<Reading, String> {
+            let chunk = fs_protocol::tree::chunk_of_record(document).expect("a record of the tree");
+            let mut reads = self.0.reads.lock_recover();
+            let read = reads.entry(self.1).or_default();
+            *read = read.saturating_add(1);
+            drop(reads);
+            let Some(record) = self.0.records.lock_recover().get(&chunk).cloned() else {
+                return Ok(Reading::Absent);
+            };
+            let mut heads: Vec<[u8; 32]> = record.get_heads().iter().map(|head| head.0).collect();
+            heads.sort_unstable();
+            let since: Vec<automerge::ChangeHash> = since
+                .unwrap_or_default()
+                .iter()
+                .map(|head| automerge::ChangeHash(*head))
+                .collect();
+            let mut asked: Vec<[u8; 32]> = since.iter().map(|head| head.0).collect();
+            asked.sort_unstable();
+            if !since.is_empty() && asked == heads {
+                return Ok(Reading::Unchanged);
+            }
+            let mut merged = self.0.merged.lock_recover();
+            let times = merged.entry((self.1, chunk)).or_default();
+            *times = times.saturating_add(1);
+            drop(merged);
+            if !since.is_empty() && since.iter().all(|head| record.has_change(head)) {
+                return Ok(Reading::Changes {
+                    heads,
+                    bytes: record.save_after(&since),
+                });
+            }
+            Ok(Reading::Whole {
+                heads,
+                bytes: record.save(),
+            })
+        }
+    }
+
+    impl TreePeer for Member {
+        fn open(&self, chunk: TreeChunk) {
+            let answer = self.0.answer(chunk);
+            if let Some(device) = self.0.devices.lock_recover().get(self.1) {
+                let _ = device.send(Wake::Opened { chunk, answer });
+            }
+        }
+        fn answer(&self, chunk: TreeChunk) -> Option<DocumentAnswer> {
+            Some(self.0.answer(chunk))
+        }
+        fn holds(&self, chunk: TreeChunk) -> bool {
+            self.0.records.lock_recover().contains_key(&chunk)
+        }
+        fn holding(&self, _: TreeChunk) -> bool {
+            false
+        }
+        fn pending(&self) -> usize {
+            0
+        }
+        fn reask_content(&self) {}
+    }
+
+    impl TreeWriter for Member {
+        fn write<'a>(&'a mut self, chunk: TreeChunk, changes: &'a [u8]) -> WriteFuture<'a> {
+            self.0
+                .records
+                .lock_recover()
+                .entry(chunk)
+                .or_default()
+                .load_incremental(changes)
+                .unwrap();
+            for device in self.0.devices.lock_recover().iter() {
+                let _ = device.send(Wake::Wrote(chunk));
+            }
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    /// A device of `shared`, its tree kept under `dir`.
+    async fn member(shared: &Arc<Shared>, dir: &std::path::Path, device: u8) -> TreeSync {
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let index = {
+            let mut devices = shared.devices.lock_recover();
+            devices.push(tell);
+            devices.len().saturating_sub(1)
+        };
+        let member = Arc::new(Member(Arc::clone(shared), index));
+        TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [device; 32],
+            person: Some([2; 32]),
+            kept_at: dir.join(format!("tree-{device}")),
+            documents: Arc::clone(&member) as Arc<dyn Records>,
+            writer: Box::new(Member(Arc::clone(shared), index)),
+            peer: member,
+            content: None,
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap()
+    }
+
+    /// Wait until `condition` holds, failing with `what` did not happen if it never does.
+    async fn until(what: &str, condition: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !condition() {
+            assert!(began.elapsed() < Duration::from_secs(30), "{what}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// A device's own writes are not read back from the workspace and merged again: it asks past
+    /// what it sent, so a record only it wrote reads unchanged. What another device writes to
+    /// that record still comes, and both trees name every file.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_device_never_merges_its_own_writes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        let has =
+            |sync: &TreeSync, name: &str| sync.namespace.lock_recover().entry_at(name).is_some();
+        let laptop = member(&shared, dir.path(), 1).await;
+        laptop
+            .namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "a.txt", None, 1, 1)
+            .unwrap();
+        laptop.wait_sent(Duration::from_secs(30)).await.unwrap();
+        let desktop = member(&shared, dir.path(), 3).await;
+        until("the desktop never read the tree", || has(&desktop, "a.txt")).await;
+
+        // The laptop writes again, alone: the records it wrote read unchanged.
+        let (merged, reads) = (shared.merged_by(0), shared.reads_by(0));
+        laptop
+            .namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "b.txt", None, 1, 1)
+            .unwrap();
+        laptop.wait_sent(Duration::from_secs(30)).await.unwrap();
+        until("the laptop never read what its write told it of", || {
+            shared.reads_by(0) > reads
+        })
+        .await;
+        assert_eq!(
+            shared.merged_by(0),
+            merged,
+            "the laptop merged its own write back from the workspace"
+        );
+
+        // The desktop writes to the same records: that comes to the laptop, and the laptop's
+        // write to the desktop.
+        desktop
+            .namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "c.txt", None, 1, 1)
+            .unwrap();
+        desktop.wait_sent(Duration::from_secs(30)).await.unwrap();
+        until("the desktop's write never reached the laptop", || {
+            has(&laptop, "c.txt")
+        })
+        .await;
+        assert_ne!(
+            shared.merged_by(0),
+            merged,
+            "the laptop merged the desktop's write"
+        );
+        until("the laptop's write never reached the desktop", || {
+            has(&desktop, "b.txt")
+        })
+        .await;
     }
 
     /// A peer that never answers an open: the workspace's tree never reads here.
