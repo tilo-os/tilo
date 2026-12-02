@@ -980,6 +980,222 @@ async fn a_joined_device_reads_a_record_its_earlier_version_declared() {
     home.shutdown().await;
 }
 
+/// Declare `kind` as the app's on `workspaces`' own store, beside what the versions the workspace
+/// ran declare: a device that writes past its workspace's versions, as one misbehaving or out of
+/// step with the workspace does. Its writer's own check then lets a record of the kind out, and
+/// the record reaches the workspace's other copies as any write of its does.
+async fn declare_beyond_its_versions(workspaces: &Workspaces, workspace: &str, kind: &str) {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("the workspace");
+    let mut hosted = state.lock().await;
+    let file =
+        collab_types::surface::SurfaceFile::compiled(&surface_of(kind)).expect("the surface reads");
+    let mut store = workspaces.store_of(&mut hosted);
+    for resource in &file.resources {
+        store
+            .declare(tilo_resource_store::Schema::of_app(APP, resource))
+            .expect("the store takes the kind");
+    }
+}
+
+/// The document `workspaces`, the device that wrote the record `id` of `kind`, placed it in:
+/// what every copy's frames of the record name.
+async fn document_of(workspaces: &Workspaces, workspace: &str, (kind, id): (&str, &str)) -> String {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("the workspace");
+    let mut hosted = state.lock().await;
+    workspaces
+        .store_of(&mut hosted)
+        .index()
+        .get(kind, id)
+        .expect("the writing device holds the record")
+        .doc
+        .clone()
+}
+
+/// Whether `workspaces` keeps a frame of `document` in `workspace`: what it holds of a record
+/// whether or not it reads it.
+async fn retains_document(workspaces: &Workspaces, workspace: &str, document: &str) -> bool {
+    let Some(workspace_id) = WorkspaceId::parse(workspace) else {
+        return false;
+    };
+    workspaces
+        .workspace_documents()
+        .retained(workspace_id)
+        .await
+        .is_ok_and(|frames| {
+            frames.iter().any(|frame| {
+                matches!(
+                    neighbour_wire::NeighbourMsg::decode(&frame.body),
+                    Ok(neighbour_wire::NeighbourMsg::AppDocument { document_id, .. })
+                        if document_id == document
+                )
+            })
+        })
+}
+
+/// Replay what `workspaces` keeps for `workspace`, and answer once that replay ended: woken by
+/// each replay's start and end, never by a clock.
+async fn replayed(workspaces: &Workspaces, workspace: &str) {
+    use std::sync::atomic::Ordering;
+    use tilo_lock::MutexRecover as _;
+    let mut moved = workspaces.inner.replays_moved.subscribe();
+    let before = workspaces.inner.replays.load(Ordering::Relaxed);
+    workspaces.replay_soon(workspace.to_owned());
+    tilo_test_env::within("the replay ends", async {
+        loop {
+            let idle = !workspaces
+                .inner
+                .replaying
+                .lock_recover()
+                .contains_key(workspace);
+            if idle && workspaces.inner.replays.load(Ordering::Relaxed) > before {
+                return;
+            }
+            moved.changed().await.expect("the service runs");
+        }
+    })
+    .await;
+}
+
+/// A record of a kind no version the workspace ever ran declares reaches the desk from a device
+/// that wrote it past its workspace's versions. The desk keeps its frame and never reads it: not
+/// as it arrives, and not when the workspace's apps move and the desk replays what it keeps. A
+/// record of a declared kind the same device sent the same way, after it, is read.
+#[tokio::test]
+async fn a_joined_device_never_reads_a_record_no_version_declares() {
+    const STRAY: &str = "tl.test.own.Stray";
+    const OTHER: &str = "test.never";
+    const OTHERS: &str = "tl.test.never.Its";
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+
+    declare_beyond_its_versions(home.workspaces(), &workspace, STRAY).await;
+    write_record(home.workspaces(), &workspace, (STRAY, "stray"), "stray").await;
+    write_record(home.workspaces(), &workspace, (MEMO, "sibling"), "sibling").await;
+    let stray = document_of(home.workspaces(), &workspace, (STRAY, "stray")).await;
+    tilo_test_env::within(
+        "the desk reads the declared record and keeps the other's frame",
+        async {
+            while !(reads_record(desk.workspaces(), &workspace, (MEMO, "sibling")).await
+                && retains_document(desk.workspaces(), &workspace, &stray).await)
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (STRAY, "stray")).await,
+        "the desk reads no record of a kind no version declares"
+    );
+
+    // The workspace's apps move, and the desk replays what it keeps.
+    declare_app(&home, OTHER, &surface_of(OTHERS));
+    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, OTHER)
+        .await
+        .expect("the person installs another app");
+    tilo_test_env::within("the desk runs the other app", async {
+        while !desk
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| installed.release.app == OTHER)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    replayed(desk.workspaces(), &workspace).await;
+    assert!(
+        retains_document(desk.workspaces(), &workspace, &stray).await,
+        "the desk still keeps the record's frame"
+    );
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (STRAY, "stray")).await,
+        "a replay after the apps moved reads no record of a kind no version declares"
+    );
+    assert!(reads_record(desk.workspaces(), &workspace, (MEMO, "sibling")).await);
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// A record reaches the desk before the app record of the version that declares its kind: the
+/// desk keeps it and reads none of it, and once the app record arrives and the desk replays what
+/// it keeps, it reads the record.
+#[tokio::test]
+async fn a_joined_device_reads_a_record_that_came_before_its_version() {
+    const EARLY: &str = "tl.test.own.Early";
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+
+    // The home device writes the record before the workspace runs the version declaring it.
+    declare_beyond_its_versions(home.workspaces(), &workspace, EARLY).await;
+    write_record(home.workspaces(), &workspace, (EARLY, "early"), "early").await;
+    let early = document_of(home.workspaces(), &workspace, (EARLY, "early")).await;
+    tilo_test_env::within("the desk keeps the record", async {
+        while !retains_document(desk.workspaces(), &workspace, &early).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (EARLY, "early")).await,
+        "the desk reads no record of a kind no version it was told of declares"
+    );
+
+    // The workspace moves to the version declaring the kind, whose surface every device keeps.
+    let later = surface_of(EARLY);
+    let hash = blake3::hash(&later).to_hex();
+    assert!(crate::surfaces::keep(&hash, &later));
+    let mut release = crate::workspaces::fixtures::release(APP).expect("a release of the app");
+    release.surface = hash.to_string();
+    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, APP, release)
+        .await
+        .expect("the person moves to the version declaring the kind");
+    tilo_test_env::within("the desk runs the version declaring the kind", async {
+        while !desk
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| {
+                installed.release.app == APP && installed.release.surface == hash.as_str()
+            })
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    replayed(desk.workspaces(), &workspace).await;
+    assert!(
+        reads_record(desk.workspaces(), &workspace, (EARLY, "early")).await,
+        "the record that came first is read once its version arrived"
+    );
+    assert!(retains_document(desk.workspaces(), &workspace, &early).await);
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// The shared layout is written whole each time, so every write of it carries the change that
 /// founded its document. On the desk, a copy whose store holds that document after its first
 /// write, the next write is kept and answered as any other: it is not drafted again and again for
