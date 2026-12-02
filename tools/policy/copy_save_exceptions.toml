@@ -11,7 +11,7 @@
 # An entry that no longer matches anything fails the check.
 
 [[allow]]
-unit = "crates-ui-ui-base"
+unit = "crates-ui-tilo-i18n"
 key = "save-status-saved"
 reason = "The save status surface's own one-time Saved, after a save the person saw stall or fail; the one place the word answers a save."
 

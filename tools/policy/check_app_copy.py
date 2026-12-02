@@ -350,7 +350,8 @@ def copy_readers(root: Path, modules: dict[str, Path], crates: list[Path]) -> li
     return readers
 
 
-TOOLKIT = crate("tilo-ui-base").as_posix()
+# The toolkit's shared catalogue: the words its widgets and every app's window fall back to.
+TOOLKIT = crate("tilo-i18n").as_posix()
 # Crates whose copy keys also travel through conditionals and tables, by the
 # namespaces their code picks keys in. The session's desktop picks `activity-`
 # keys in a `match` and in its word builders.
