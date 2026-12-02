@@ -11,7 +11,7 @@
 //! concurrent move on another device would make it name something else.
 
 use automerge::transaction::Transactable as _;
-use automerge::{ObjId, ObjType, ReadDoc as _, ScalarValue};
+use automerge::{ObjId, ObjType, ROOT, ReadDoc as _, ScalarValue};
 use serde::{Deserialize, Serialize};
 use tilo_actions::{ActionError, ActionKind};
 use tilo_automerge::read::ReadTyped as _;
@@ -128,14 +128,26 @@ impl FileAction {
     /// A node the document does not hold (for anything but [`Self::Create`]), a name no file
     /// may have, or a document that refused the write.
     pub fn write(&self, doc: &mut Doc) -> Result<(), ActionError> {
+        if matches!(self, Self::ListChunk { .. }) {
+            return self.write_in(doc, &ROOT);
+        }
+        let nodes = tree_nodes(doc)?;
+        self.write_in(doc, &nodes)
+    }
+
+    /// [`Self::write`] into `doc`, whose map of nodes is `nodes`: what a holder that keeps
+    /// where the map is writes, without looking it up for every action.
+    ///
+    /// # Errors
+    /// As [`Self::write`].
+    pub fn write_in(&self, doc: &mut Doc, nodes: &ObjId) -> Result<(), ActionError> {
         if let Self::ListChunk { chunk } = self {
             crate::tree::list_chunk(doc, *chunk)?;
             return Ok(());
         }
-        let nodes = tree_nodes(doc)?;
         match self {
-            Self::Create { .. } => self.write_create(doc, &nodes),
-            Self::Write { .. } => self.write_content(doc, &nodes),
+            Self::Create { .. } => self.write_create(doc, nodes),
+            Self::Write { .. } => self.write_content(doc, nodes),
             Self::Move {
                 node,
                 parent,
@@ -146,7 +158,7 @@ impl FileAction {
                 if parent == node {
                     return Err(ActionError::Refused("a folder cannot hold itself".into()));
                 }
-                let obj = node_obj(doc, &nodes, node)?;
+                let obj = node_obj(doc, nodes, node)?;
                 let current = doc
                     .str_at(&obj, PARENT_KEY)
                     .unwrap_or_else(|| ROOT_ID.to_owned());
@@ -157,13 +169,13 @@ impl FileAction {
                 doc.put(&obj, MTIME_KEY, *mtime)?;
                 Ok(())
             }
-            Self::Trash { .. } | Self::Restore { .. } => self.write_trash(doc, &nodes),
+            Self::Trash { .. } | Self::Restore { .. } => self.write_trash(doc, nodes),
             Self::Purge { node } => {
-                let obj = node_obj(doc, &nodes, node)?;
+                let obj = node_obj(doc, nodes, node)?;
                 if doc.str_at(&obj, PARENT_KEY).as_deref() != Some(TRASH_ID) {
                     return Err(ActionError::Refused("it is not in the trash".into()));
                 }
-                doc.delete(&nodes, node.as_str())?;
+                doc.delete(nodes, node.as_str())?;
                 Ok(())
             }
             Self::ListChunk { .. } => Ok(()),

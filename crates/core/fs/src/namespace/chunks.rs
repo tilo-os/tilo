@@ -105,6 +105,10 @@ pub(crate) struct Chunks {
     /// written atomically, because a namespace is shared by reference across the mount's threads
     /// and the answer is only a cache of what the document already holds.
     counted: AtomicU64,
+    /// The chunk the tree's own record was last read to list, and that record's revision then:
+    /// a chunk is never unlisted, so while the record is unchanged a node made in the same chunk
+    /// reads nothing of it.
+    listed: Option<(TreeChunk, u64)>,
     /// The workspace whose tree these are: a chunk made here is founded within it.
     workspace: String,
     /// The number the next file action written here takes: what the journal orders the file
@@ -141,6 +145,7 @@ impl Clone for Chunks {
             opened: self.opened.clone(),
             located: self.located.clone(),
             counted: AtomicU64::new(self.counted.load(Ordering::Relaxed)),
+            listed: self.listed,
             workspace: self.workspace.clone(),
             next_action: self.next_action,
             intents: self.intents.clone(),
@@ -170,6 +175,7 @@ impl Chunks {
             opened: Opened::default(),
             located: HashMap::new(),
             counted: AtomicU64::new(NOT_COUNTED),
+            listed: None,
             workspace,
             next_action: 1,
             intents: None,
@@ -285,12 +291,15 @@ impl Chunks {
         // Looked up as the record holds it now, merges of other devices' listings included: a
         // node is made in the chunk on every create, and reading every chunk the tree lists for
         // each would cost the tree's size per file.
-        if list && !fs_protocol::tree::lists_chunk(&*self.index, chunk) {
-            // Listing a chunk writes the tree's own record's `chunks` map, which its founding
-            // stood up: this device's pending edits are named as the mount's first, so the
-            // listing is the one change it is.
-            self.index.commit_named();
-            fs_protocol::tree::list_chunk(&mut self.index, chunk)?;
+        if list && self.listed != Some((chunk, self.index.revision())) {
+            if !fs_protocol::tree::lists_chunk(&*self.index, chunk) {
+                // Listing a chunk writes the tree's own record's `chunks` map, which its
+                // founding stood up: this device's pending edits are named as the mount's
+                // first, so the listing is the one change it is.
+                self.index.commit_named();
+                fs_protocol::tree::list_chunk(&mut self.index, chunk)?;
+            }
+            self.listed = Some((chunk, self.index.revision()));
         }
         self.held
             .get_mut(&chunk)
@@ -672,11 +681,18 @@ impl Chunks {
         } else {
             fs_protocol::tree::chunk_document_id(chunk)
         };
-        let doc = self
-            .doc_mut(chunk)
-            .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no chunk {chunk}")))?;
+        // A chunk's map of nodes is where the chunk says it is, not looked up for every action.
+        let (doc, nodes) = if chunk == 0 {
+            (&mut self.index, None)
+        } else {
+            let held = self
+                .held
+                .get_mut(&chunk)
+                .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no chunk {chunk}")))?;
+            (&mut held.doc, Some(&held.nodes))
+        };
         drop(locates);
-        doc.write_action(&document, action, (ambient, process), number)?;
+        doc.write_action(&document, action, (ambient, process), (number, nodes))?;
         let _locates = tracing::trace_span!("namespace.action.locate").entered();
         if matches!(action, fs_protocol::FileAction::Purge { .. }) {
             self.located.remove(node);

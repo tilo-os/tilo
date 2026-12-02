@@ -167,7 +167,7 @@ impl ChangeTrackedDoc {
         document: &str,
         action: &FileAction,
         (ambient, process): (Option<&ActionContext>, Option<u32>),
-        number: u64,
+        (number, nodes): (u64, Option<&automerge::ObjId>),
     ) -> Result<(), tilo_actions::ActionError> {
         let closes = tracing::trace_span!("namespace.action.close_change").entered();
         if self.naming.as_ref().is_some_and(|naming| {
@@ -179,7 +179,10 @@ impl ChangeTrackedDoc {
             self.commit_named();
         }
         drop(closes);
-        tracing::trace_span!("namespace.action.write").in_scope(|| action.write(self))?;
+        tracing::trace_span!("namespace.action.write").in_scope(|| match nodes {
+            Some(nodes) => action.write_in(self, nodes),
+            None => action.write(self),
+        })?;
         let _names = tracing::trace_span!("namespace.action.name").entered();
         self.name(document, action.described().what, action.node(), ambient);
         if let Some(naming) = self.naming.as_mut() {
