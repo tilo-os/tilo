@@ -255,18 +255,27 @@ fn init_speed_log() -> Option<Arc<SpanTimes>> {
                 .with_filter(tracing_subscriber::EnvFilter::new(log.unwrap_or_default())),
         )
         .with(
-            Timing(Arc::clone(&times)).with_filter(tracing_subscriber::EnvFilter::new(
-                spans.unwrap_or_default(),
-            )),
+            Timing(Arc::clone(&times)).with_filter(tracing_subscriber::EnvFilter::new(format!(
+                "{},{LIVE_SPAN}=trace",
+                spans.unwrap_or_default()
+            ))),
         )
         .try_init();
     Some(times)
 }
 
+/// The target of the span the record written while the files move is written in: the spans
+/// inside it are reported apart, each from its start to its end, waits included.
+const LIVE_SPAN: &str = "files_speed";
+
 /// How often each span was entered, how long it was in and how much of that its thread ran, by
-/// name, across every thread.
+/// name, across every thread; and the spans of the record written while the files move, from
+/// their start to their end.
 #[derive(Default)]
-struct SpanTimes(std::sync::Mutex<BTreeMap<&'static str, Spent>>);
+struct SpanTimes(
+    std::sync::Mutex<BTreeMap<&'static str, Spent>>,
+    std::sync::Mutex<Vec<(&'static str, Duration)>>,
+);
 
 #[derive(Default)]
 struct Spent {
@@ -281,6 +290,9 @@ struct Timing(Arc<SpanTimes>);
 /// When the span was entered, and its thread's CPU time then, kept in its extensions until it is
 /// left.
 struct Entered(Instant, Duration);
+
+/// When the span was made.
+struct Made(Instant);
 
 /// The CPU time the calling thread has used.
 fn thread_cpu() -> Duration {
@@ -300,6 +312,31 @@ impl<S> tracing_subscriber::Layer<S> for Timing
 where
     S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
 {
+    fn on_new_span(
+        &self,
+        _: &tracing::span::Attributes<'_>,
+        id: &tracing::span::Id,
+        ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if let Some(span) = ctx.span(id) {
+            span.extensions_mut().insert(Made(Instant::now()));
+        }
+    }
+
+    fn on_close(&self, id: tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
+        let Some(span) = ctx.span(&id) else { return };
+        if !span
+            .scope()
+            .any(|outer| outer.metadata().target() == LIVE_SPAN)
+        {
+            return;
+        }
+        let Some(lived) = span.extensions().get::<Made>().map(|Made(at)| at.elapsed()) else {
+            return;
+        };
+        self.0.1.lock().unwrap().push((span.name(), lived));
+    }
+
     fn on_enter(&self, id: &tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
         if let Some(span) = ctx.span(id) {
             span.extensions_mut()
@@ -340,6 +377,13 @@ impl SpanTimes {
                 spent.wall / each,
                 spent.cpu / each,
             );
+        }
+        let _ = writeln!(
+            report,
+            "the record written while the files moved, each span from its start to its end:"
+        );
+        for (name, lived) in self.1.lock().unwrap().iter() {
+            let _ = writeln!(report, "  {name}: {lived:.3?}");
         }
         report
     }
@@ -677,8 +721,13 @@ async fn wait_for_move(
         // Halfway through the copy, the laptop writes a record, and the server takes it in as
         // fast as when nothing else moves: content travels apart from the workspace's records.
         if live.is_none() && copying.files.load(Ordering::Relaxed).saturating_mul(2) >= files {
+            let span = tracing::trace_span!(target: LIVE_SPAN, "live_record");
             live = Some(
-                write_live_record(copies, hosted, workspace, "written_while_files_move").await,
+                tracing::Instrument::instrument(
+                    write_live_record(copies, hosted, workspace, "written_while_files_move"),
+                    span,
+                )
+                .await,
             );
         }
         // While files are still copied in, every push can be answered and the move not over:
@@ -738,14 +787,19 @@ async fn write_live_record(
             }
         }
     });
+    // Written as an app writes it: the workspace runs the app already, so nothing reads the
+    // installed apps first.
+    let (app, record) = LIVE_RECORD;
+    let kind = tilo_workspace_service::workspaces::fixtures::record_kind(app);
     let written = Instant::now();
-    crate::keep::common::write_record(laptop, workspace, LIVE_RECORD, |doc| {
-        use automerge::transaction::Transactable as _;
-        doc.put(automerge::ROOT, field, true)
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .expect("the workspace takes the laptop's write");
+    laptop
+        .author_record(workspace, (app, &kind, record), |doc| {
+            use automerge::transaction::Transactable as _;
+            doc.put(automerge::ROOT, field, true)
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .expect("the workspace takes the laptop's write");
     let kept = written.elapsed();
     let arrived =
         tilo_test_env::within("the server takes in the record written meanwhile", arrived)
@@ -878,6 +932,10 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
 
     // The record written while the files move is founded first, with the app it belongs to, so
     // the write timed then is one more change of it.
+    tilo_workspace_service::workspaces::fixtures::declare_record_kind(&copies, LIVE_RECORD.0);
+    tilo_workspace_service::workspaces::fixtures::runs_app(&copies, &workspace, LIVE_RECORD.0)
+        .await
+        .expect("the laptop's workspace runs the record's app");
     let founded = write_live_record(&copies, hosted, &workspace, "founded").await;
     eprintln!("the record to write while the files move was founded in {founded:.2?}");
 

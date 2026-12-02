@@ -1306,20 +1306,24 @@ impl Workspaces {
             record.to_owned(),
         );
         // Boxed, as the record write it carries is: inline it would make every author's future
-        // as large.
-        let kept = Box::pin(tilo_peer_state::reach::carrying(async move {
-            copies
-                .keep_authored_here(
-                    &device,
-                    state,
-                    hosted,
-                    turn,
-                    &workspace,
-                    (&app, &kind, &record),
-                    changes,
-                )
-                .await
-        }));
+        // as large. Its steps are timed as parts of the write that asked for it, wherever it runs.
+        let on_writes = tracing::trace_span!("records.on_writes");
+        let kept = Box::pin(tracing::Instrument::instrument(
+            tilo_peer_state::reach::carrying(async move {
+                copies
+                    .keep_authored_here(
+                        &device,
+                        state,
+                        hosted,
+                        turn,
+                        &workspace,
+                        (&app, &kind, &record),
+                        changes,
+                    )
+                    .await
+            }),
+            on_writes,
+        ));
         match self.record_writes_runtime() {
             Some(runtime) => match runtime.spawn(kept).await {
                 Ok(kept) => kept,
