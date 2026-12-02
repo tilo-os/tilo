@@ -214,6 +214,8 @@ fn a_child_process_compiles_or_holds_a_module() {
 /// given, its mode, and its output read by the caller.
 #[cfg(feature = "compile")]
 fn child(dir: &Path, module: &Path, mode: &str, gate: Option<&Path>) -> std::process::Child {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+
     let mut command = std::process::Command::new(std::env::current_exe().expect("the test binary"));
     command
         .args([
@@ -231,7 +233,7 @@ fn child(dir: &Path, module: &Path, mode: &str, gate: Option<&Path>) -> std::pro
     if let Some(gate) = gate {
         command.env("TILO_AOT_TEST_GATE", gate);
     }
-    command.spawn().expect("the child starts")
+    command.spawn_locked().expect("the child starts")
 }
 
 /// The module a test writes for the children, and the directory they compile it into.

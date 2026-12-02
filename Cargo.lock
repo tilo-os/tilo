@@ -22921,6 +22921,7 @@ dependencies = [
  "blake3",
  "tempfile",
  "tilo-advisory-lock",
+ "tilo-test-env",
  "wasmtime",
  "wat",
  "workspace-hack",

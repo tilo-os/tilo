@@ -29,6 +29,8 @@ workspace-hack = { version = "0.1" }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # A module for the tests to compile, written as WAT.
 wat = "1"
+# The single-flight tests start child processes, which take the environment lock like any test.
+tilo-test-env = { path = "../../../tools/test-env" }
 
 [features]
 # Compile modules to machine code. Only the device daemon links this: the runtimes that
