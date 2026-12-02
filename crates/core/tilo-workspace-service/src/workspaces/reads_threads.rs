@@ -17,8 +17,7 @@
 //! read finished or was cancelled.
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// The reads of the threads' runtime: what a caller spawns a read on, and what the thread waits
@@ -41,8 +40,10 @@ struct Carrying {
     quiet: Condvar,
     /// The end was told: a read started after it runs where it was asked for instead.
     stopping: AtomicBool,
-    /// The number a task is kept under until it ends, so the end can cancel it.
-    tokens: AtomicU64,
+    /// The number a task is kept under until it ends, so the end can cancel it: only where a
+    /// task is spawned on the runtime ([`Reads::spawn_read`], the build that serves apps).
+    #[cfg(any(feature = "apps", test))]
+    tokens: std::sync::atomic::AtomicU64,
     /// The tasks on the runtime, to cancel when the end is told.
     cancels: Mutex<HashMap<u64, tokio::task::AbortHandle>>,
     /// The threads' runtime is shut.
@@ -212,9 +213,13 @@ impl Reads {
     /// `work`, a read an ask waits on, run on the runtime: counted while it runs, and cancelled
     /// when the end is told, so the thread waits for it as it ends rather than after its runtime
     /// shut. Handed back when the end was told first: nothing starts on a runtime that is ending.
+    ///
+    /// Only the build that serves apps runs an ask's answer on this runtime; the device's own
+    /// service reads through [`Reads::carry`].
+    #[cfg(any(feature = "apps", test))]
     pub(crate) fn spawn_read<F>(&self, work: F) -> Result<tokio::task::JoinHandle<F::Output>, F>
     where
-        F: Future + Send + 'static,
+        F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
     {
         if self.carrying.stopping() {
