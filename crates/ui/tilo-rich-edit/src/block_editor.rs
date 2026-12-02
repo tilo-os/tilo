@@ -879,6 +879,42 @@ const FORMULA_PREVIEW_GAP: f64 = 6.0;
 const TABLE_ROW_HEIGHT: f64 = 34.0;
 const TRANSCLUSION_MIN_HEIGHT: f32 = 76.0;
 
+/// Where the person writes, as [`BlockEditor::typing_caret`] hands it back: the block, the words
+/// it held, and the caret in them, in bytes.
+pub(super) struct TypingCaret {
+    block: usize,
+    text: String,
+    at: usize,
+}
+
+/// The caret `at` in `before`, in the text `after` the same words stand in once the change
+/// between them is applied: the smallest splice, as the store applies it
+/// ([`tilo_actions::splice_between`]), moves a place after what it changed by what it wrote and
+/// removed, keeps a place before it, and puts one inside it after the words it wrote. A place
+/// past what `after` holds stands at its end.
+fn map_caret(before: &str, at: usize, after: &str) -> usize {
+    let Some(splice) = tilo_actions::splice_between(before, after) else {
+        return at.min(after.len());
+    };
+    let caret = before
+        .char_indices()
+        .take_while(|(byte, _)| *byte < at)
+        .count();
+    let wrote = splice.insert.chars().count();
+    let changed = splice.at.saturating_add(splice.delete);
+    let mapped = if caret < splice.at {
+        caret
+    } else if caret >= changed {
+        caret.saturating_sub(splice.delete).saturating_add(wrote)
+    } else {
+        splice.at.saturating_add(wrote)
+    };
+    after
+        .char_indices()
+        .nth(mapped)
+        .map_or(after.len(), |(byte, _)| byte)
+}
+
 impl BlockEditor {
     /// Starts with one empty paragraph — there must be a block to focus.
     pub fn new() -> Self {
@@ -1533,26 +1569,33 @@ impl BlockEditor {
     /// The block the person writes in and the words into it, when the keyboard is in this
     /// editor: what a document another wrote into keeps, so their typing stays where they made
     /// it and goes on from there.
-    pub(super) fn typing_caret(&self) -> Option<(usize, usize)> {
+    pub(super) fn typing_caret(&self) -> Option<TypingCaret> {
         if !self.is_focused {
             return None;
         }
         let index = self.focused?;
-        let at = self.blocks.get(index)?.line.cursor_pos();
-        Some((index, at))
+        let block = self.blocks.get(index)?;
+        Some(TypingCaret {
+            block: index,
+            text: block.text().to_owned(),
+            at: block.line.cursor_pos(),
+        })
     }
 
     /// Put the keyboard back at `caret` after [`Self::set_blocks`] showed a document that
-    /// changed under `typing_caret`: in the block it was in, or the last block when the document
-    /// is shorter, at the words it was writing, never past them.
-    pub(super) fn restore_typing(&mut self, (index, at): (usize, usize)) {
-        let index = index.min(self.blocks.len().saturating_sub(1));
-        self.focused = Some(index);
+    /// changed under it, the caret mapped through the same splice the store applies
+    /// ([`map_caret`]): words written or removed before it move it, so typing goes on right
+    /// after what the person had typed; one whose block is gone goes to the last block.
+    pub(super) fn restore_typing(&mut self, caret: TypingCaret) {
+        let block = caret.block.min(self.blocks.len().saturating_sub(1));
+        let at = self.blocks.get(block).map_or(0, |block| {
+            map_caret(&caret.text, caret.at, block.line.value())
+        });
+        self.focused = Some(block);
         self.is_focused = true;
-        if let Some(block) = self.blocks.get_mut(index) {
-            let end = block.line.value().len();
+        if let Some(block) = self.blocks.get_mut(block) {
             block.line.set_focus(true);
-            block.line.set_cursor_pos(at.min(end));
+            block.line.set_cursor_pos(at);
         }
         self.dirty = true;
     }

@@ -460,6 +460,96 @@ fn fast_typing_around_an_edit_from_elsewhere_keeps_both() {
     );
 }
 
+/// Another caller, an agent or another device, replaces every `query` in the note the person
+/// types in with `with`, through the document's own find: a change of the same paragraph, made
+/// before the caret the person left in it.
+fn replace_in_note(session: &mut Session, query: &str, with: &str) {
+    let identity = session.identity_doing("Note", "find");
+    let note = ui::tilo_actions::ActionAddress::parse(&identity)
+        .unwrap_or_else(|| panic!("{identity} names a resource and an action"))
+        .resource;
+    for (action, arguments) in [
+        (
+            "find",
+            serde_json::json!({ "query": query, "window": "w1" }),
+        ),
+        (
+            "replace_all",
+            serde_json::json!({ "with": with, "window": "w1" }),
+        ),
+    ] {
+        let address = ui::tilo_actions::ActionAddress::new(note.as_str(), action).encode();
+        let answered = session.invoke_doing(&address, &arguments);
+        assert!(
+            matches!(
+                answered,
+                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
+            ),
+            "the {action} wrote into the note: {answered:?}"
+        );
+    }
+    session.settle();
+}
+
+/// Words another caller writes earlier in the paragraph the person types in keep the person's
+/// place: the keys typed after them land right after what they had typed, never over the words
+/// written before their caret.
+#[test]
+fn words_inserted_before_the_caret_keep_the_typing_after_them() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::notes();
+    new_note_with_title(&mut session, "Shared");
+    session.window.type_text("Alpha beta");
+    session.settle();
+    let note = last_note(&session);
+    assert_eq!(stored_text(&session, &note, "body"), "Alpha beta");
+    replace_in_note(&mut session, "Alpha", "Start here Alpha");
+    assert_eq!(
+        stored_text(&session, &note, "body"),
+        "Start here Alpha beta",
+        "the call wrote before the caret"
+    );
+    session.window.type_text(" more");
+    session.settle();
+    assert_eq!(
+        stored_text(&session, &note, "body"),
+        "Start here Alpha beta more",
+        "the keys typed after it land right after what the person typed"
+    );
+}
+
+/// Words another caller deletes earlier in the paragraph the person types into keep the person's
+/// place: the keys typed after them land right after what they had typed, never past it at the
+/// paragraph's end.
+#[test]
+fn words_deleted_before_the_caret_keep_the_typing_after_them() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::notes();
+    new_note_with_title(&mut session, "Shared");
+    session.window.type_text("Alpha beta gamma");
+    session.settle();
+    for _ in 0..5 {
+        session
+            .window
+            .press_key(ui::winit::keyboard::NamedKey::ArrowLeft);
+    }
+    session.settle();
+    let note = last_note(&session);
+    replace_in_note(&mut session, "Alpha", "");
+    assert_eq!(
+        stored_text(&session, &note, "body"),
+        " beta gamma",
+        "the call deleted words before the caret"
+    );
+    session.window.type_text("more");
+    session.settle();
+    assert_eq!(
+        stored_text(&session, &note, "body"),
+        " beta moregamma",
+        "the keys typed after it land right after what the person typed"
+    );
+}
+
 /// The page of the field box app, as the app's store reads it.
 fn fieldbox_page(session: &Session) -> ResourceRef {
     session.instance_host().root_of(FIELDBOX).expect("the page")
