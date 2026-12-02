@@ -2930,6 +2930,26 @@ fn a_delivered_message_shows_in_recovered_mail_with_no_account() {
     );
 }
 
+/// Click the bar's New message as the person does, where the window draws it: the topmost of the
+/// window's New message buttons, since an empty list offers one of its own below the bar.
+fn click_the_bar_s_new_message(session: &mut Session) {
+    let bar = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter(|(_, node)| {
+            node.role() == ui::accesskit::Role::Button
+                && node.label().map(str::trim) == Some("New message")
+        })
+        .filter_map(|(_, node)| node.bounds())
+        .min_by(|a, b| a.y0.total_cmp(&b.y0))
+        .expect("the window's bar offers New message");
+    session
+        .window
+        .click_at(f64::midpoint(bar.x0, bar.x1), f64::midpoint(bar.y0, bar.y1));
+    session.settle();
+}
+
 // USER REQUIREMENT: with no account yet, the bar's New message opens the composer of the message
 // it made, where the person writes it. A press of the app's primary action opens what it made.
 #[test]
@@ -2941,17 +2961,9 @@ fn new_message_with_no_account_opens_the_composer_of_the_draft_it_made() {
     let root = session.mail_root();
     assert!(session.accounts().is_empty(), "no account yet");
 
-    // The bar's New message, pressed where the window draws it: the person's own press of the
+    // The bar's New message, clicked where the window draws it: the person's own press of the
     // app's primary action.
-    let identity = session.identity_named("New message");
-    assert!(
-        session
-            .window
-            .app()
-            .press_window_control(&identity, ui::window_targets::TargetAction::Activate),
-        "the window presses the New message it lists"
-    );
-    session.settle();
+    click_the_bar_s_new_message(&mut session);
 
     assert_eq!(
         session.refs(&root, "drafts").len(),
@@ -2992,15 +3004,7 @@ fn new_message_opens_the_composer_after_a_draft_arrived_in_the_list() {
     let before = session.refs(&root, "drafts");
     assert!(before.contains(&drafted), "the agent's draft is in Drafts");
 
-    let identity = session.identity_named("New message");
-    assert!(
-        session
-            .window
-            .app()
-            .press_window_control(&identity, ui::window_targets::TargetAction::Activate),
-        "the window presses the New message it lists"
-    );
-    session.settle();
+    click_the_bar_s_new_message(&mut session);
 
     assert_eq!(
         session.refs(&root, "drafts").len(),
