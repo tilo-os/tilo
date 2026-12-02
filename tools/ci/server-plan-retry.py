@@ -169,13 +169,15 @@ def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
             else:
                 affected |= every_bin(set(reached) & set(packages), packages, reverse)
         elif path.startswith(OS_BASE):
-            refused.append({"path": path, "reason": "part of the OS images the base holds"})
+            entry = {"path": path, "reason": "part of the OS images the base holds"}
+            (base_drift if allow_base_drift else refused).append(entry)
         elif (owner := owner_for(path, by_dir)) is not None:
             own = [name for name, src, owns_dir in bin_roots(packages[owner], root)
                    if Path(path) == src or (owns_dir and Path(path).is_relative_to(src.parent))]
             affected |= set(own) if own else every_bin({owner}, packages, reverse)
         elif path in ("Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml"):
-            refused.append({"path": path, "reason": "builds every program again"})
+            entry = {"path": path, "reason": "builds every program again"}
+            (base_drift if allow_base_drift else refused).append(entry)
         else:
             outside.append(path)
 
