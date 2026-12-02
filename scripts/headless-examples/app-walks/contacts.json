@@ -229,6 +229,12 @@
       "ops": {
         "tl": [
           {
+            "scroll": {
+              "dy": 160,
+              "to": "Favorite"
+            }
+          },
+          {
             "press_any": [
               "Favorite"
             ]
@@ -249,6 +255,14 @@
       "said": "Put the contact in a group, which the sidebar then offers as a place",
       "ops": {
         "tl": [
+          {
+            "scroll": {
+              "dy": -160,
+              "to": {
+                "prefix": "Add to a group"
+              }
+            }
+          },
           {
             "click_any": [
               {
