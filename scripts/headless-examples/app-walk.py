@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import argparse
 import array
-import base64
 import contextlib
 import datetime
 import fnmatch
@@ -61,10 +60,12 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
 from collections.abc import Callable
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -109,14 +110,27 @@ SHELL_RESOURCE = "desktop:shell"
 # program's file chooser is such a record; its answer is the files chosen.
 INVOCATIONS_APP = "tilo.invocations"
 ASKED_RESOLVE = "resolve"
-# The small picture a walk of an app that shows photographs imports: the same
-# 64-by-64 PNG in two colours that `ui::headless::FIXTURE_PICTURE` carries, kept
-# here as its bytes so a file chooser can be handed a real image.
-FIXTURE_PICTURE_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAEAAAABAAQMAAACQp+OdAAAABlBMVEXyyHpLP7ovf/CwAAAAf0lE"
-    "QVR42j3RsRHAMAhDUcj+QzEKI1BScJAi+nHjdyp0NvjZdx7dBxYMaFAgQbh6XMlRuGBAgwIJwtTj"
-    "So6HLRjQoECCMPW4kuODCwY0KJAgTD2u5BjUggENCiQIU48rOQa+YECDAglCgz329WPBgAYFEgR7"
-    "Zu8/FgxoUCABNS8YGz171qSmDgAAAABJRU5ErkJggg==")
+def picture_named(name: str) -> bytes:
+    """A 64-by-64 PNG in two colours the name decides, so a walk that imports a
+    few pictures gives each its own bytes: a person choosing sunset.png and
+    dawn.png chooses two photographs, not one file under two names."""
+    seed = zlib.crc32(name.encode())
+    top = bytes((seed & 0xFF, (seed >> 8) & 0xFF, (seed >> 16) & 0xFF))
+    bottom = bytes(255 - colour for colour in top)
+    rows = b"".join(
+        b"\x00" + (top if y < 32 else bottom) * 64 for y in range(64)
+    )
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
 
 
 class PageServer(SimpleHTTPRequestHandler):
@@ -4901,12 +4915,13 @@ class Walk:
     def op_image(self, value) -> dict:
         """Write a picture where a person's file chooser reaches it, and record
         its path: `{"name": "beach.png"}` writes a 64-by-64 PNG in two colours
-        (the same picture the framework's own capture tests show), which an app
-        that shows photographs can import."""
+        of the name's own, which an app that shows photographs can import. Two
+        names are two pictures, so a step that imports a few imports a few."""
+
         name = pick(value["name"], self.variant) if isinstance(value["name"], dict) \
             else value["name"]
         made = self.fixture(name)
-        made.write_bytes(FIXTURE_PICTURE_PNG)
+        made.write_bytes(picture_named(name))
         path = self.place(made, name)
         return {"image": str(path)}
 
