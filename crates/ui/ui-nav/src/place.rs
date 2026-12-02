@@ -622,7 +622,9 @@ fn place_header(
     let mut title_whole = title_whole;
     let mut primary_keep = primary_keep;
     let mut short_stands = false;
-    if inputs.window_controls.is_some() && title_whole > 0.0 {
+    // Only a window's bar too narrow for its title's words takes the plan: a wide bar keeps the
+    // title and its buttons as it always has.
+    if inputs.window_controls.is_some() && title_whole > 0.0 && avail < NARROW_BAR {
         let long_words = title_whole;
         let short = measured_title
             .and_then(|(index, _, _)| {
@@ -1080,6 +1082,10 @@ fn place_header(
     }
     Ok(())
 }
+
+/// A window's bar narrower than this asks its title for the short form a header names: under
+/// it the title's words and the app's primary no longer stand together.
+const NARROW_BAR: f64 = 400.0;
 
 /// The room a header row leaves its title for the actions it stands whatever the space: each
 /// forced action's width and the gaps between them, and the overflow button's room only where
