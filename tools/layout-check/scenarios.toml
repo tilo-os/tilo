@@ -587,8 +587,20 @@ title = "the setup card, at its first step"
 [[scenario]]
 name = "passwords/a-vault-of-logins"
 app = "passwords"
-file = ""
+file = "apps/tl/passwords/0001-a-vault-of-logins.scenario.tl"
 title = "a vault of logins"
+
+[[scenario]]
+name = "passwords/a-login-the-vault-did-not-keep"
+app = "passwords"
+file = "apps/tl/passwords/0002-a-login-the-vault-did-not-keep.scenario.tl"
+title = "a login the vault did not keep"
+
+[[scenario]]
+name = "passwords/a-login-waiting-for-a-yes"
+app = "passwords"
+file = "apps/tl/passwords/0003-a-login-waiting-for-a-yes.scenario.tl"
+title = "a login waiting for a yes"
 
 [[scenario]]
 name = "photos/a-library"
