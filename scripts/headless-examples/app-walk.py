@@ -1813,6 +1813,18 @@ def show_sidebar(session: Session, window: dict | None, name: str) -> bool:
     return False
 
 
+def window_area(window: dict | None) -> list | None:
+    """Where `window` draws its content, as `(x, y, w, h)` of the desktop: the app's own surface,
+    below the window's bar, so its tab and bar controls — a window named after the row it opens —
+    stand outside it. The window's rect serves where its row names no surface."""
+    surface = (window or {}).get("surface") or {}
+    geometry = surface.get("geometry")
+    if geometry and len(geometry) == 4:
+        return [float(v) for v in geometry]
+    area = (window or {}).get("rect")
+    return area if area is not None and len(area) == 4 else None
+
+
 def press(session: Session, selector, verb: str = "activate", window: dict | None = None) -> dict:
     """Press the control `selector` names, as a person's pointer does; `verb`
     opens its context menu where the control offers one.
@@ -1852,14 +1864,16 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
             and len(session.targets(identities=[identity])) == 1):
         return session.click_doing(identity, verb)
     name = (target.get("name") or "").strip()
-    # A name more than one window goes by is pressed on the window the step is in, as a person's
-    # click lands in the window they are looking at: the session presses the one whose control
-    # stands there.
-    area = (window or {}).get("rect")
+    # A name more than one window or surface goes by is pressed on the control this step found,
+    # as a person's click lands on the control they mean: the session presses the one whose
+    # control stands there, told apart by where it stands to the pixel.
     scoped = getattr(session, "click_named_within", None)
     if name:
-        if area is not None and len(area) == 4 and scoped is not None:
-            return scoped(name, area, verb)
+        rect = target.get("rect")
+        if window is not None and scoped is not None and rect and len(rect) == 4:
+            tx, ty, tw, th = (float(v) for v in rect)
+            at = [tx + tw / 2 - 1.0, ty + th / 2 - 1.0, 2.0, 2.0]
+            return scoped(name, at, verb)
         return session.click_named(name, verb)
     # Two controls run one action with different arguments (a question's Allow and Don't
     # allow both answer its record's `resolve`): the identity names either, and the press goes
@@ -2886,32 +2900,31 @@ class Walk:
 
     def window_control(self, selector):
         """The control `selector` names that stands in the window this step opened, where a name
-        more than one surface goes by is told apart by where it stands — a row and the window's
-        tab of the same words are two controls, and a person's click is in the window they look
-        at. The first of that name serves when the step opened no window or none of them
-        stands in it."""
+        more than one surface goes by is told apart by where it stands — a row, and the window's
+        tab and bar of the same words, are told apart by what stands in the app's content, below
+        its bar, where a person's click lands. A control of the bar itself (the window's own Show
+        sidebar) serves where the content holds none. The first of the name serves when the step
+        opened no window or none stands in it."""
         found = control(self.session, selector)
-        # The window the step opened, or — before any `open` — the walk's own app window: a row
-        # and the window's tab of the same words are told apart by which stands in the app.
         window = self.opened_window or self.window_of() or {}
-        area = window.get("rect")
-        if found is None or area is None or len(area) != 4:
+        if found is None:
             return found
-        x, y, w, h = (float(v) for v in area)
 
-        def inside(target) -> bool:
+        def inside(area, target) -> bool:
             rect = target.get("rect")
-            if not rect or len(rect) != 4:
+            if not area or len(area) != 4 or not rect or len(rect) != 4:
                 return False
+            x, y, w, h = (float(v) for v in area)
             tx, ty, tw, th = (float(v) for v in rect)
             across, down = tx + tw / 2, ty + th / 2
             return x <= across <= x + w and y <= down <= y + h
 
-        if inside(found):
-            return found
-        for target in targets_of(self.session, [selector]):
-            if inside(target):
-                return target
+        for area in (window_area(window), window.get("rect")):
+            if inside(area, found):
+                return found
+            for target in targets_of(self.session, [selector]):
+                if inside(area, target):
+                    return target
         return found
 
     def op_press(self, value) -> dict:
