@@ -1644,6 +1644,24 @@ impl Host {
         }
     }
 
+    /// Host a window on a device with no workspace: the records of `apps` — the app and the
+    /// packages it is made with — are the person's own private store, and `handed` is what the
+    /// launch decided of what the window shows. What the window shows and what its code calls
+    /// are decided by the one authority, as a joined window's are by its device.
+    pub fn as_local_window(
+        &self,
+        apps: impl IntoIterator<Item = String>,
+        handed: Vec<tilo_actions::shown::ActionDecision>,
+    ) {
+        self.inner.authority.as_local_window(apps, handed);
+        self.inner.record_reads.as_window(&self.inner.viewer);
+        self.inner.window.set(true);
+        if !self.inner.members_elsewhere.get() {
+            self.inner.members_known.set(false);
+            self.inner.members_stale.set(true);
+        }
+    }
+
     #[must_use]
     pub fn authority(&self) -> &TiloAuthority {
         &self.inner.authority
