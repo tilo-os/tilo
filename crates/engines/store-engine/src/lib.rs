@@ -2127,8 +2127,8 @@ type = "gui"
         (bytes, packed)
     }
 
-    /// The same package carrying no signature at all.
-    fn unsigned(packed: &tilo_app_package::Packed) -> Vec<u8> {
+    /// The same package carrying no signature at all: its bytes, and the root they name.
+    fn unsigned(packed: &tilo_app_package::Packed) -> (Vec<u8>, String) {
         let mut root = packed.meta.root.clone();
         root.signature = None;
         let meta = tilo_app_package::PackageMeta::from_root(
@@ -2137,12 +2137,14 @@ type = "gui"
             packed.meta.collection_bytes.clone(),
         )
         .expect("the unsigned root reads");
-        tilo_app_package::tapp::to_bytes(&meta, Some(packed)).expect("the package writes")
+        let bytes =
+            tilo_app_package::tapp::to_bytes(&meta, Some(packed)).expect("the package writes");
+        (bytes, hex::encode(meta.id.0))
     }
 
     /// The same package with a signature its named publisher never made: a real, public key and
-    /// 64 random bytes.
-    fn forged(packed: &tilo_app_package::Packed) -> Vec<u8> {
+    /// 64 random bytes, and the root those bytes name.
+    fn forged(packed: &tilo_app_package::Packed) -> (Vec<u8>, String) {
         let mut root = packed.meta.root.clone();
         root.signature = Some([0x5a; 64]);
         let meta = tilo_app_package::PackageMeta::from_root(
@@ -2151,7 +2153,9 @@ type = "gui"
             packed.meta.collection_bytes.clone(),
         )
         .expect("the forged root reads");
-        tilo_app_package::tapp::to_bytes(&meta, Some(packed)).expect("the package writes")
+        let bytes =
+            tilo_app_package::tapp::to_bytes(&meta, Some(packed)).expect("the package writes");
+        (bytes, hex::encode(meta.id.0))
     }
 
     #[test]
@@ -2172,7 +2176,7 @@ type = "gui"
                 .expect("the review reads");
         assert_eq!(answer["trouble"], "", "a signed file reviews normally");
 
-        let forged = forged(&packed);
+        let (forged, forged_root) = forged(&packed);
         let answer: serde_json::Value =
             serde_json::from_str(&review_bytes(&forged).expect("the forged file answers"))
                 .expect("the review reads");
@@ -2183,16 +2187,18 @@ type = "gui"
         );
         assert!(answer.get("item").is_none(), "nothing about it is shown");
 
-        let asked = Change {
+        let ask = |root: String| Change {
             identity: "so.tilo.forged".to_owned(),
             kind: "local".to_owned(),
             file: "reviewed".to_owned(),
+            root,
             ..Change::default()
         };
-        let error = change(&asked, false, Some(&forged)).expect_err("the hand-off refuses it");
+        let error =
+            change(&ask(forged_root), false, Some(&forged)).expect_err("the hand-off refuses it");
         assert_eq!(error, tilo_app_package::SIGNATURE_REFUSAL_KEY);
 
-        let unsigned = unsigned(&packed);
+        let (unsigned, unsigned_root) = unsigned(&packed);
         let answer: serde_json::Value =
             serde_json::from_str(&review_bytes(&unsigned).expect("the unsigned file answers"))
                 .expect("the review reads");
@@ -2201,11 +2207,13 @@ type = "gui"
             tilo_app_package::UNSIGNED_REFUSAL_KEY,
             "the review says the file carries no signature"
         );
-        let error = change(&asked, false, Some(&unsigned)).expect_err("the hand-off refuses it");
+        let error = change(&ask(unsigned_root), false, Some(&unsigned))
+            .expect_err("the hand-off refuses it");
         assert_eq!(error, tilo_app_package::UNSIGNED_REFUSAL_KEY);
         // The same package with its real signature gets past the signature check and reaches
         // the device, which does not answer here.
-        let error = change(&asked, false, Some(&valid)).expect_err("no device answers this change");
+        let error = change(&ask(hex::encode(packed.meta.id.0)), false, Some(&valid))
+            .expect_err("no device answers this change");
         assert!(
             error.contains("isn't answering"),
             "the valid package passes the signature check: {error}"
