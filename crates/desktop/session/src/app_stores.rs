@@ -442,6 +442,9 @@ struct GaveUp {
     /// What the daemon answered a command a pass gave up waiting for, until the workspace
     /// moves on.
     answers: std::collections::HashMap<String, Result<Vec<u8>, String>>,
+    /// The reads on their way when this device wrote what they read: each answer wakes the pass
+    /// that waits for it, and is not kept, so that pass asks again and reads what the write left.
+    outdated: std::collections::BTreeSet<String>,
 }
 
 impl Told {
@@ -457,7 +460,9 @@ impl Told {
             if held.answers.len() >= Self::KEPT {
                 held.answers.clear();
             }
-            held.answers.insert(key.to_owned(), answer.clone());
+            if !held.outdated.remove(key) {
+                held.answers.insert(key.to_owned(), answer.clone());
+            }
             held.waited.remove(key)
         };
         if waited {
@@ -492,6 +497,23 @@ impl Told {
         }
     }
 
+    /// This device writes `app`'s resources: what the daemon answered that app's reads before
+    /// the write is not what it holds after it. Those answers are let go, so the read that asks
+    /// again asks the daemon, and a read still on its way wakes the pass waiting for it without
+    /// being kept. What a write answered stays: a write asked again unchanged is answered once.
+    fn wrote(&self, app: &str) {
+        let mut held = self.lock();
+        let read_of_app = |key: &str| app_of(key) == app && !writes(key);
+        held.answers.retain(|key, _| !read_of_app(key));
+        let coming: Vec<String> = held
+            .waited
+            .iter()
+            .filter(|key| read_of_app(key))
+            .cloned()
+            .collect();
+        held.outdated.extend(coming);
+    }
+
     /// The workspace's resources moved on: what the store kept of its reads is read again.
     fn forget(&self) {
         let mut held = self.lock();
@@ -519,6 +541,14 @@ enum Kept {
 /// The app a command's key names ([`HeldStore::command`]): the part before the first separator.
 fn app_of(key: &str) -> &str {
     key.split('\u{0}').next().unwrap_or(key)
+}
+
+/// Whether the command a key names ([`HeldStore::command`]) writes. One that does not parse is
+/// taken as a write, whose answer is kept.
+fn writes(key: &str) -> bool {
+    let command = key.split_once('\u{0}').map_or(key, |(_, command)| command);
+    serde_json::from_str::<collab_types::store::wire::Command>(command)
+        .map_or(true, |command| command.writes())
 }
 
 /// What the store answers a read whose answer is on its way: the read waits for it, and the view
@@ -597,54 +627,77 @@ fn answered_within(
     Err(ON_ITS_WAY.to_owned())
 }
 
+/// `command` of `app`, as a store that keeps the daemon's answers in `told` answers it: from what
+/// the daemon answered already, as on its way while a pass waits for it, or asked of the daemon
+/// through `ask` on `runtime`.
+fn asked_of(
+    told: &Told,
+    asked: &std::sync::Mutex<Asked>,
+    runtime: &tokio::runtime::Handle,
+    app: &str,
+    command: &str,
+    ask: impl std::future::Future<Output = Result<Vec<u8>, String>> + Send + 'static,
+) -> Result<Vec<u8>, String> {
+    let key = format!("{app}\u{0}{command}");
+    // A write moves what the app's reads read: none of their answers is read again after it.
+    if writes(&key) {
+        told.wrote(app);
+    }
+    // What the daemon answered a pass that gave up on it is read here, without asking again;
+    // one a pass still waits for is asked nowhere else, so the read waits for that answer.
+    match told.kept(&key) {
+        Kept::Answer(answer) => return answer,
+        Kept::Coming => return pending(),
+        Kept::Ask => {}
+    }
+    match answered_within(runtime, asked, key, ask) {
+        // The answer that came within the pass is read here, and kept with the rest: a step
+        // asked again from its start reads what it read already.
+        Ok(answer) => Ok(answer),
+        // The answer is on its way: the read waits, and the views that waited run again when
+        // the store answered, woken there.
+        Err(why) if why == ON_ITS_WAY => pending(),
+        Err(why) => Err(why),
+    }
+}
+
 impl tilo_service::WorkspaceStore for HeldStore {
     fn command(&self, app: &str, command: &[u8]) -> Result<Vec<u8>, String> {
         use runtime_collab::wire::shell::{ShellCall, ShellReply};
         let command = std::str::from_utf8(command)
             .map_err(|_| "a resource command is not text".to_owned())?
             .to_owned();
-        let key = format!("{app}\u{0}{command}");
-        // What the daemon answered a pass that gave up on it is read here, without asking again;
-        // one a pass still waits for is asked nowhere else, so the read waits for that answer.
-        match self.told.kept(&key) {
-            Kept::Answer(answer) => return answer,
-            Kept::Coming => return pending(),
-            Kept::Ask => {}
-        }
         let daemon = self.daemon.clone();
         let runtime = daemon.runtime().clone();
         let deadline = daemon.deadline();
         let call = ShellCall::Resources {
             workspace: self.workspace.clone(),
             app: app.to_owned(),
-            command,
+            command: command.clone(),
         };
-        match answered_within(&runtime, &self.asked, key, async move {
-            match tokio::time::timeout(deadline, daemon.ask(call)).await {
-                Ok(Ok(ShellReply::Resources(reply))) => reply.map(String::into_bytes),
-                Ok(Ok(other)) => Err(format!(
-                    "the daemon answered a resource command with {other:?}"
-                )),
-                Ok(Err(error)) => Err(error),
-                // A daemon that never answers fails the command as it did when the wait was a
-                // thread's: the view that read it says so and reads again.
-                Err(_) => Err(format!(
-                    "{}: {DID_NOT_ANSWER} it in {} s",
-                    tilolang_tilo::runtime::store::UNANSWERED,
-                    deadline.as_secs()
-                )),
-            }
-        }) {
-            Ok(answer) => {
-                // The answer that came within the pass is read here, and kept with the rest: a
-                // step asked again from its start reads what it read already.
-                Ok(answer)
-            }
-            // The answer is on its way: the read waits, and the views that waited run again
-            // when the store answered, woken there.
-            Err(why) if why == ON_ITS_WAY => pending(),
-            Err(why) => Err(why),
-        }
+        asked_of(
+            &self.told,
+            &self.asked,
+            &runtime,
+            app,
+            &command,
+            async move {
+                match tokio::time::timeout(deadline, daemon.ask(call)).await {
+                    Ok(Ok(ShellReply::Resources(reply))) => reply.map(String::into_bytes),
+                    Ok(Ok(other)) => Err(format!(
+                        "the daemon answered a resource command with {other:?}"
+                    )),
+                    Ok(Err(error)) => Err(error),
+                    // A daemon that never answers fails the command as it did when the wait was a
+                    // thread's: the view that read it says so and reads again.
+                    Err(_) => Err(format!(
+                        "{}: {DID_NOT_ANSWER} it in {} s",
+                        tilolang_tilo::runtime::store::UNANSWERED,
+                        deadline.as_secs()
+                    )),
+                }
+            },
+        )
     }
 
     fn access(&self) -> Option<tilo_actions::policy::MemberAccess> {
@@ -882,7 +935,124 @@ mod tests {
         reason = "test fixtures: a failed step is the assertion"
     )]
 
-    use super::{Asked, WaitsForAnswers, answered_within};
+    use super::{Asked, StoreAnswers, Told, WaitsForAnswers, answered_within, asked_of};
+    use collab_types::store::wire::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A store keeping its daemon's answers, waking `woken` each time an answer a pass gave up
+    /// on comes; and the daemon's record, a number each write moves on, which a read answers.
+    fn kept_store(
+        woken: std::sync::mpsc::Sender<()>,
+    ) -> (Arc<Told>, std::sync::Mutex<Asked>, Arc<AtomicU64>) {
+        let woken = std::sync::Mutex::new(woken);
+        let told = Arc::new(Told {
+            held: std::sync::Mutex::default(),
+            answers: StoreAnswers::default(),
+            wake: Arc::new(move || {
+                let _ = woken.lock().unwrap().send(());
+            }),
+        });
+        let asked = std::sync::Mutex::new(Asked {
+            pending: std::collections::HashMap::new(),
+            telling: Some(Arc::clone(&told)),
+        });
+        (told, asked, Arc::new(AtomicU64::new(0)))
+    }
+
+    /// What the daemon answers a command.
+    type Daemon =
+        std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>;
+
+    /// What the daemon answers a read of its record: the number it holds.
+    fn read_of(record: &Arc<AtomicU64>) -> Daemon {
+        let record = Arc::clone(record);
+        Box::pin(async move { Ok(record.load(Ordering::SeqCst).to_string().into_bytes()) })
+    }
+
+    /// What the daemon answers a write of its record: it moves the number on.
+    fn write_of(record: &Arc<AtomicU64>) -> Daemon {
+        let record = Arc::clone(record);
+        Box::pin(async move {
+            record.fetch_add(1, Ordering::SeqCst);
+            Ok(b"taken".to_vec())
+        })
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    fn commands() -> (String, String) {
+        let read = Command::Get {
+            kind: "tl.app.Layout".to_owned(),
+            id: "root-layout".to_owned(),
+        };
+        (
+            serde_json::to_string(&read).unwrap(),
+            serde_json::to_string(&Command::Batch(Vec::new())).unwrap(),
+        )
+    }
+
+    /// A read asked again after this device wrote what it reads is asked of the device: what it
+    /// answered before the write is the record as it stood then. Read again from the store, a
+    /// view would draw the record without its own write: the shell's windows gone from the screen
+    /// while its layout holds them.
+    #[test]
+    fn a_read_after_this_devices_write_reads_what_the_write_left() {
+        let runtime = runtime();
+        let (woken, _wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, write) = commands();
+        let _waits = WaitsForAnswers::now();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(&told, &asked, runtime.handle(), "app", command, daemon)
+        };
+        assert_eq!(ask(&read, read_of(&record)).unwrap(), b"0");
+        assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
+        assert_eq!(
+            ask(&read, read_of(&record)).unwrap(),
+            b"1",
+            "the read after the write reads what the write left"
+        );
+    }
+
+    /// A read the pass gave up on, whose answer comes after this device wrote what it reads, wakes
+    /// the pass and is asked again: the answer it brings is the record before the write.
+    #[test]
+    fn a_read_answered_after_this_devices_write_is_asked_again() {
+        let runtime = runtime();
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let (told, asked, record) = kept_store(woken);
+        let (read, write) = commands();
+        // The device answers the read only once the test lets it, as it stood before the write.
+        let (answer, answering) = tokio::sync::oneshot::channel::<()>();
+        let first = asked_of(&told, &asked, runtime.handle(), "app", &read, async move {
+            let _ = answering.await;
+            Ok(b"0".to_vec())
+        });
+        assert!(
+            first.is_ok_and(|reply| reply == super::pending().unwrap()),
+            "the read is on its way"
+        );
+        let waits = WaitsForAnswers::now();
+        let ask = |command: &str, daemon: Daemon| {
+            asked_of(&told, &asked, runtime.handle(), "app", command, daemon)
+        };
+        assert_eq!(ask(&write, write_of(&record)).unwrap(), b"taken");
+        answer.send(()).unwrap();
+        wakes.recv().unwrap();
+        assert_eq!(
+            ask(&read, read_of(&record)).unwrap(),
+            b"1",
+            "the woken pass reads what the write left"
+        );
+        drop(waits);
+    }
 
     /// A move of the apps' records waits for the device's answer however slow: one refused on an
     /// answer still on its way would leave the records outside the workspace for good.
