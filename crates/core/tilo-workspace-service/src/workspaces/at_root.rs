@@ -245,7 +245,7 @@ fn site_facts(site: &Site) -> [Fact; 2] {
     let kept_at = match site.origin.as_deref() {
         Some(origin) => {
             let host = origin.split_once("://").map_or(origin, |(_, host)| host);
-            format!("{label}, at {}", host.trim_end_matches('/'))
+            format!("{label}, run by {}", host.trim_end_matches('/'))
         }
         None => label.clone(),
     };
