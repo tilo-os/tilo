@@ -82,8 +82,8 @@ tilo_test_env::scenario! {
         let written = peer.workspace_changes_since(&heads);
         assert_eq!(
             written.len(),
-            2,
-            "the rename, and the operation recording what it moved"
+            1,
+            "the rename and the operation recording what it moved are one change"
         );
         let renamed_at = i64::try_from(MADE_AT + 60).unwrap();
         for (time, person) in stamps(&peer, &written) {

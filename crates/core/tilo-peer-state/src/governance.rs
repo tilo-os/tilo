@@ -40,7 +40,8 @@ fn retain_latest_admissions(admissions: &mut Vec<RedemptionReceipt>) {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdmissionOutcome {
-    Applied { changes: Vec<Vec<u8>> },
+    /// Written into the document, still open: the caller's operation joins the change.
+    Applied,
     AlreadyApplied,
 }
 
@@ -147,7 +148,6 @@ pub(crate) fn admit_invited_member(
         return Err("certificate conflict".into());
     }
     let mut candidate = document.clone();
-    let before = candidate.get_heads();
     let identities = candidate
         .get(ROOT, "peer_identities_v1")
         .map_err(|error| error.to_string())?
@@ -249,14 +249,8 @@ pub(crate) fn admit_invited_member(
             }
         }
     }
-    crate::state::commit_governance(&mut candidate, crate::state::now_secs(now), None);
-    let changes = candidate
-        .get_changes(&before)
-        .into_iter()
-        .map(|change| change.raw_bytes().to_vec())
-        .collect();
     *document = candidate;
-    Ok(AdmissionOutcome::Applied { changes })
+    Ok(AdmissionOutcome::Applied)
 }
 
 /// Apply an entry admission to the caller's workspace document as one
@@ -273,10 +267,6 @@ pub(crate) fn admit_invited_member(
 ///
 /// `cert` is not current, the entry is not the workspace's now or opens to
 /// nobody, the person is banned, the row conflicts, or it cannot be written.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one atomic governance transaction; on error the document stays unchanged"
-)]
 pub(crate) fn admit_entered_member(
     document: &mut AutoCommit,
     held: &crate::cached_document::CachedDocument,
@@ -353,7 +343,6 @@ pub(crate) fn admit_entered_member(
         entry: Some(receipt),
     };
     let mut candidate = document.clone();
-    let before = candidate.get_heads();
     let identities = candidate
         .get(ROOT, "peer_identities_v1")
         .map_err(|error| error.to_string())?
@@ -381,14 +370,8 @@ pub(crate) fn admit_entered_member(
             known.as_deref().unwrap_or(cert.device_label.as_str()),
         )
         .map_err(|error| error.to_string())?;
-    crate::state::commit_governance(&mut candidate, crate::state::now_secs(now), None);
-    let changes = candidate
-        .get_changes(&before)
-        .into_iter()
-        .map(|change| change.raw_bytes().to_vec())
-        .collect();
     *document = candidate;
-    Ok(AdmissionOutcome::Applied { changes })
+    Ok(AdmissionOutcome::Applied)
 }
 
 /// A member name, bounded as every host keeps one

@@ -310,8 +310,8 @@ impl PeerGovernanceMut<'_> {
         let before = doc.get_heads();
         doc.set_actor(self.peer.workspace_actor_of(key));
         edit(&mut doc).map_err(err)?;
-        super::commit_governance(&mut doc, super::now_secs(now), None);
-        if doc.get_heads() == before {
+        // The edit and the operation recording it are one change ([`StatePeer::write_governance`]).
+        if automerge::transaction::Transactable::pending_ops(&*doc) == 0 {
             return Ok(false);
         }
         self.peer.write_governance(doc, &before, key, now)

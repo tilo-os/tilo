@@ -44,6 +44,14 @@ pub struct Writer<'a> {
 }
 
 impl Writer<'_> {
+    /// The device whose signed write this is, by its key: `None` for a sender the transport
+    /// names by no device key.
+    fn device(&self) -> Option<[u8; 32]> {
+        let mut device = [0; 32];
+        hex::decode_to_slice(self.key, &mut device).ok()?;
+        Some(device)
+    }
+
     fn person(&self) -> Option<&[u8; 32]> {
         match &self.access {
             SenderAccess::Member { person, .. } => Some(person),
@@ -334,7 +342,7 @@ pub fn admit_workspace_changes(
                 super::membership::admit_operations(
                     input.before,
                     &candidate,
-                    &changes,
+                    (&changes, input.source.device()),
                     input.workspace,
                     (input.now_ns, keeps_checkpoints(&input)),
                 )
@@ -549,7 +557,7 @@ fn enrolling_writes(
     super::membership::admit_operations(
         Some(before),
         &candidate,
-        &changes,
+        (&changes, Some(sender)),
         input.workspace,
         (input.now_ns, false),
     )

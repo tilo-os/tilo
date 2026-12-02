@@ -420,7 +420,7 @@ fn an_owners_device_comes_in_on_an_expired_invitation_and_nobody_else_does() {
 
 /// The batch `key`'s device signs writing `listed`'s row onto `peer`'s member
 /// list, put there by hand as a device that skips its own checks would: the
-/// row, and the operation naming it under `key`'s device.
+/// row, and the operation naming it under `key`'s device, in one change.
 fn row_written_by(
     peer: &StatePeer,
     listed: &DeviceCert,
@@ -447,7 +447,6 @@ fn row_written_by(
         automerge::ScalarValue::Bytes(row.encode().unwrap()),
     )
     .unwrap();
-    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None);
     peer.record_governance(
         &mut doc,
         vec![crate::workspace::GovernanceRow::Identities],
@@ -598,10 +597,11 @@ fn removal_mark(
         .collect()
 }
 
-/// A removal mark is a change only someone who may remove members makes, and only as the device
-/// that carries it: every receiver refuses a mark an editor writes on another person's device, and
-/// a mark on a device's own row that another device's actor wrote under that device's operation.
-/// The marked device stays one of the workspace's either way.
+/// A removal mark is a change only someone who may remove members makes, and only in a write
+/// that answers for it: every receiver refuses a mark an editor writes on another person's device,
+/// and a mark on a device's own row that another device carries beside that device's operation,
+/// whichever actor wrote it. The marked device stays one of the workspace's either way. A mark the
+/// device signs itself on its own row is taken in, whichever actor wrote it.
 #[test]
 fn every_receiver_refuses_a_forged_removal_mark() {
     let (mut peer, owner_key, _, _, now) = crate::admission_tests::seeded();
@@ -648,20 +648,49 @@ fn every_receiver_refuses_a_forged_removal_mark() {
         owner_device,
     );
 
-    // A mark on the editor's own row, written by another device's actor beside an operation the
-    // editor's device signed: the operation answers for no row it did not write, and the row is
-    // refused as one no device writes in for another.
-    let other_key = SigningKey::from_bytes(&[88; 32]);
+    // The editor's own mark on its row, carried by the owner's device in a write the owner
+    // signed, beside the operation the editor signed: the change that writes the row is not the
+    // one that keeps the operation, and its actor, the editor's own, says nothing of who wrote it.
+    // The row is refused as one no device writes in for another, whoever's actor it is under.
     refused(
         removal_mark(
             &peer,
             editor.device_public_key,
-            (&other_key, &editor_key),
+            (&editor_key, &editor_key),
             now,
         ),
-        editor.device_public_key,
+        owner_device,
         "writes its own row",
         editor.device_public_key,
+    );
+
+    // The editor's device signs the write itself, its mark under another device's actor: every
+    // row of the write it signed is its own to answer for, whatever actor wrote it, and its mark
+    // on its own row is taken in.
+    let other_key = SigningKey::from_bytes(&[88; 32]);
+    let mut receiver = peer.clone();
+    receiver
+        .receive_from(
+            TransportOrigin::ServerDelta(editor.device_public_key),
+            NeighbourMsg::SyncResp {
+                changes: removal_mark(
+                    &peer,
+                    editor.device_public_key,
+                    (&other_key, &editor_key),
+                    now,
+                ),
+                workspace: receiver.workspace_id().to_owned(),
+            },
+            now,
+        )
+        .expect("the editor's own write marks its own row");
+    assert!(
+        crate::workspace::governance_of(receiver.core.workspace_doc.as_deref())
+            .identities
+            .get(&hex::encode(editor.device_public_key))
+            .and_then(|row| DeviceRow::decode(row).ok())
+            .is_some_and(|row| row.removed),
+        "its row is marked as it wrote it"
     );
 }
 
@@ -844,4 +873,68 @@ fn a_founded_workspace_names_its_owner_a_member_and_its_founder_their_device() {
         access.member_devices.contains(&founder.device_public_key),
         "the founding device is a device of theirs"
     );
+}
+
+/// A workspace whose history holds a device's row and its operation in two changes, as every
+/// governance write was made before they were one, opens again with the members it held: what a
+/// copy admitted when it arrived is not judged again when it opens.
+#[test]
+fn a_workspace_whose_rows_and_operations_were_written_apart_opens_with_its_members() {
+    let (mut peer, owner_key, _, _, now) = crate::admission_tests::seeded();
+    let (editor, _) = crate::admission_tests::add_editor(&mut peer, &owner_key, now);
+    let editor_key = SigningKey::from_bytes(&[6; 32]);
+    // The editor's mark on its own row, and the operation naming it, each a change of its own.
+    let written_apart = removal_mark(
+        &peer,
+        editor.device_public_key,
+        (&editor_key, &editor_key),
+        now,
+    );
+    assert_eq!(
+        written_apart.len(),
+        2,
+        "the row and the operation are two changes"
+    );
+    peer.receive_from(
+        TransportOrigin::ServerDelta(editor.device_public_key),
+        NeighbourMsg::SyncResp {
+            changes: written_apart,
+            workspace: peer.workspace_id().to_owned(),
+        },
+        now,
+    )
+    .unwrap();
+    let held = crate::workspace::governance_of(peer.core.workspace_doc.as_deref());
+    let opened = crate::fixture::restored(&peer, now).expect("the workspace opens again");
+    assert_eq!(
+        crate::workspace::governance_of(opened.core.workspace_doc.as_deref()).identities,
+        held.identities,
+        "it holds every member it held"
+    );
+    let owner = owner_key.verifying_key().to_bytes();
+    assert_eq!(opened.role(&owner, now).unwrap(), Role::Owner);
+}
+
+/// A device at a peer protocol version before the oldest this one works with, which wrote a
+/// device's row and the operation naming it as two changes, is admitted to nothing.
+#[test]
+fn a_device_below_the_oldest_peer_protocol_is_admitted_to_nothing() {
+    let (mut receiver, _, _, _, now) = crate::admission_tests::seeded();
+    let (_, stranger) = device(40, 41);
+    let refusal = receiver
+        .receive_from(
+            TransportOrigin::ServerDelta(stranger.device_public_key),
+            NeighbourMsg::IdentityHello {
+                protocol: neighbour_wire::OLDEST_PEER_PROTOCOL_VERSION - 1,
+                cert: Box::new(stranger.clone()),
+                revocations: Vec::new(),
+            },
+            now,
+        )
+        .unwrap_err();
+    assert!(
+        refusal.to_string().contains("speaks peer protocol"),
+        "{refusal:?}"
+    );
+    assert!(!receiver.certificates().contains(&stranger));
 }

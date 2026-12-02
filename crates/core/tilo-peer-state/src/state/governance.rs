@@ -1157,7 +1157,7 @@ impl PeerGovernanceMut<'_> {
         match crate::governance::admit_invited_member(&mut document, cached, redemption, name, now)?
         {
             crate::governance::AdmissionOutcome::AlreadyApplied => Ok(false),
-            crate::governance::AdmissionOutcome::Applied { .. } => {
+            crate::governance::AdmissionOutcome::Applied => {
                 // The workspace's owner is not one of its members: they hold
                 // it from its beginning, and their device's certificate is
                 // what admits it.
@@ -1239,7 +1239,7 @@ impl PeerGovernanceMut<'_> {
             now,
         )? {
             crate::governance::AdmissionOutcome::AlreadyApplied => Ok(false),
-            crate::governance::AdmissionOutcome::Applied { .. } => {
+            crate::governance::AdmissionOutcome::Applied => {
                 // The workspace's owner is not one of its members: they hold
                 // it from its beginning, and their device's certificate is
                 // what admits it.

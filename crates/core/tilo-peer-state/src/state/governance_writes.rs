@@ -225,14 +225,18 @@ impl StatePeer {
         now: SystemTime,
         membership: Option<crate::members::MembershipOpCommand>,
     ) -> Result<bool, String> {
-        // What the caller wrote lands as one governance change by this device, stamped with its
-        // time and, when this copy writes as a governance action, that action: the operation
-        // recording it is the next one.
-        commit_governance(&mut doc, super::now_secs(now), self.action_stamp.as_ref());
-        // A change that writes no operation leaves the membership as it was.
-        let written = doc.get_changes(before);
-        crate::members::replay::carry(before, &doc, &written, &self.core.workspace);
-        let unrecorded = doc.get_heads();
+        // What the caller wrote and the operations recording it land as one governance change by
+        // this device, stamped with its time and, when this copy writes as a governance action,
+        // that action: whoever carries the change on, the operations answer for every row it
+        // writes ([`crate::workspace::membership`]). The rows are read off a copy of it committed
+        // alone, and the change itself stays open until the operations join it.
+        let mut rows_alone = doc.clone();
+        commit_governance(
+            &mut rows_alone,
+            super::now_secs(now),
+            self.action_stamp.as_ref(),
+        );
+        let written = rows_alone.get_changes(before);
         // An admission names the device row it writes itself
         // ([`workspace::membership::admit_operations`]).
         let admitted = match &membership {
@@ -253,7 +257,7 @@ impl StatePeer {
                 .workspace_doc
                 .as_deref()
                 .ok_or("missing workspace")?,
-            &doc,
+            &rows_alone,
         );
         if let Some(membership) = membership {
             self.record_membership(&mut doc, key, now, membership)?;
@@ -267,13 +271,13 @@ impl StatePeer {
             // Only what the change wrote can differ from what is held: the rows of the change
             // committed above, not the operations still open here, which reading the document's
             // changes would close without a stamp.
-            let rows = crate::workspace::changed_rows_by(held, &doc, &written, false);
+            let rows = crate::workspace::changed_rows_by(held, &rows_alone, &written, false);
             // Every governance write a test makes checks the narrowed
             // reading against the whole one.
             #[cfg(test)]
             assert_eq!(
                 rows,
-                crate::workspace::changed_rows(Some(held), Some(&doc), false),
+                crate::workspace::changed_rows(Some(held), Some(&rows_alone), false),
                 "the parts a change wrote are the parts it changed"
             );
             rows
@@ -287,17 +291,12 @@ impl StatePeer {
             rows.push(crate::workspace::GovernanceRow::Standing);
         }
         self.record_governance(&mut doc, rows, key, now)?;
-        // The operations, and the policy bound to what they leave, are one change of this
-        // device's, stamped like the one that moved the rows: a member change's rows and its
-        // operation are applied here, where a governance write's own operations are in the
-        // change before.
         commit_governance(&mut doc, super::now_secs(now), self.action_stamp.as_ref());
         // The operations are written on top of every head the state held.
-        let recorded = doc.get_changes(&unrecorded);
-        crate::members::replay::carry(&unrecorded, &doc, &recorded, &self.core.workspace);
-        let changes = doc
-            .get_changes(before)
-            .into_iter()
+        let recorded = doc.get_changes(before);
+        crate::members::replay::carry(before, &doc, &recorded, &self.core.workspace);
+        let changes = recorded
+            .iter()
             .map(|change| change.raw_bytes().to_vec())
             .collect();
         let workspace = self.core.workspace.clone();
