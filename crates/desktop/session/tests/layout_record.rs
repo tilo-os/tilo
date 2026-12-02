@@ -264,26 +264,40 @@ fn window_name(session: &Session, tab: u64) -> String {
     }
 }
 
-/// The bar of the window of the place `tab`, as the shell lays it on screen: the control across the
-/// top of the window's frame, which the window's name also names, as wide as the frame. Never a
-/// corner's mark, the dock's button for the window's app, nor anything else of that name drawn
-/// before the window's frame is laid out. The name is read each time it is looked for: the place
+/// The bar of the window of the place `tab` on screen now, if the shell has laid it out: the
+/// control across the top of the window's frame, which the window's name also names, as wide as
+/// the frame. Never a corner's mark, the dock's button for the window's app, nor anything else of
+/// that name drawn before the window's frame is laid out. The name is read each time: the place
 /// takes its app's own name once the app says it, and the bar says that from then on.
-fn bar_of(session: &mut Session, tab: u64) -> (f64, f64, f64, f64) {
-    crate::common::wait_for(session, "the window's bar", |session| {
-        let named = session.shell_controls(&window_name(session, tab));
-        let frame = named
-            .iter()
-            .filter(|rect| rect.3 >= 100.0)
-            .max_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
-            .copied()?;
-        named.into_iter().find(|rect| {
-            rect.3 < 100.0
-                && (rect.0 - frame.0).abs() < 1.0
-                && (rect.2 - frame.2).abs() < 1.0
-                && rect.1 >= frame.1
-                && rect.1 + rect.3 <= frame.1 + frame.3
-        })
+fn bar_now(session: &Session, tab: u64) -> Option<(f64, f64, f64, f64)> {
+    let named = session.shell_controls(&window_name(session, tab));
+    let frame = named
+        .iter()
+        .filter(|rect| rect.3 >= 100.0)
+        .max_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
+        .copied()?;
+    named.into_iter().find(|rect| {
+        rect.3 < 100.0
+            && (rect.0 - frame.0).abs() < 1.0
+            && (rect.2 - frame.2).abs() < 1.0
+            && rect.1 >= frame.1
+            && rect.1 + rect.3 <= frame.1 + frame.3
+    })
+}
+
+/// The bars of the windows of the places `first` and `second`, read from one frame once both
+/// stand side by side: a window opened beside another takes half the row a frame after the first
+/// one still filled it, so a bar read before that is where no bar stands by the time it is
+/// pressed.
+fn bars_of(
+    session: &mut Session,
+    first: u64,
+    second: u64,
+) -> ((f64, f64, f64, f64), (f64, f64, f64, f64)) {
+    crate::common::wait_for(session, "the windows' bars side by side", |session| {
+        let (a, b) = (bar_now(session, first)?, bar_now(session, second)?);
+        let apart = a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0;
+        apart.then_some((a, b))
     })
 }
 
@@ -342,8 +356,7 @@ fn a_tab_dragged_onto_another_window_lands_and_one_undo_puts_it_back() {
     );
     // The first window's bar is pressed and dragged onto the second window's bar, where the second
     // window's drop target takes the place it carries.
-    let first_bar = bar_of(&mut session, first);
-    let second_bar = bar_of(&mut session, second);
+    let (first_bar, second_bar) = bars_of(&mut session, first, second);
     let from = bar_grip(&session, first_bar);
     let to = bar_grip(&session, second_bar);
     crate::common::drag(&mut session, from, to);
