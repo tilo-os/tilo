@@ -299,6 +299,50 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         self.assertTrue((self.root / "fresh-marked").exists())
         self.assertFalse(self.marked.exists())
 
+    def stage_widget(self):
+        widget = self.root / "crates/ui/ui-base/src/a.rs"
+        widget.parent.mkdir(parents=True)
+        widget.write_text("// a widget\n", encoding="utf-8")
+        self.git("add", "--", str(widget.relative_to(self.root)))
+
+    def with_t(self, fix):
+        """This tree's t, whose `ui-graph` fix runs `fix` over the checkout it is given."""
+        (self.root / "t.toml").write_text('[[check]]\nname = "ui-graph"\n', encoding="utf-8")
+        self.git("add", "--", "t.toml")
+        self.cargo_saying("exit 1\n")
+        self.script(self.cargo.parent / "t", fix)
+
+    def run_hook_with_t(self):
+        environment = dict(os.environ)
+        environment.pop("CARGO", None)
+        environment["PATH"] = f"{self.cargo.parent}:{environment['PATH']}"
+        return subprocess.run(["bash", str(self.root / ".githooks/pre-commit")],
+                              cwd=self.root, capture_output=True, text=True,
+                              env=environment)
+
+    def test_a_catalogue_the_check_fix_cannot_write_refuses_the_commit(self):
+        # t's own ui-graph fix writes the catalogue, keyed by what the generator reads; one that
+        # fails refuses the commit rather than landing the stale file.
+        self.with_t("printf 'the example did not build\\n' >&2\nexit 1\n")
+        self.stage_widget()
+        result = self.run_hook_with_t()
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("couldn't regenerate crates/ui/ui-graph/components.json", result.stderr)
+
+    def test_the_check_fix_writes_the_catalogue_and_the_commit_stages_it(self):
+        # The fix runs on the server and writes only what it changed here: the commit stages
+        # the generated catalogue without building the example itself.
+        self.with_t(f"printf '{{}}\\n' > '{self.root}/crates/ui/ui-graph/components.json'\n")
+        (self.root / "crates/ui/ui-graph").mkdir(parents=True, exist_ok=True)
+        (self.root / "crates/ui/ui-graph/components.json").write_text("old\n", encoding="utf-8")
+        self.git("add", "--", "crates/ui/ui-graph/components.json")
+        self.stage_widget()
+        result = self.run_hook_with_t()
+        self.assertIn("regenerated from the staged widget sources and staged", result.stderr)
+        staged = self.git("diff", "--cached", "--name-only").stdout.splitlines()
+        self.assertIn("crates/ui/ui-graph/components.json", staged)
+        self.assertEqual((self.root / "crates/ui/ui-graph/components.json").read_text(), "{}\n")
+
 
 if __name__ == "__main__":
     unittest.main()

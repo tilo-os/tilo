@@ -359,40 +359,86 @@ and commit again, or regenerate it with 'cargo run -p tilo-app-window --example 
     sources_id=$(GIT_INDEX_FILE="$full_index" git ls-files -s -- "${widget_dirs[@]}" \
       | git hash-object --stdin)
     catalogue_id=$(GIT_INDEX_FILE="$full_index" git rev-parse -q --verify ":$catalogue" || true)
-    verified_at="$(git rev-parse --path-format=absolute --git-dir)/component-catalogue-verified"
+    # Every worktree of a repository shares the answers kept here: a commit replayed in
+    # another worktree (a rebase, a cherry-pick, an amend) is the same sources and the same
+    # catalogue, and needs no second build.
+    verified_at="$(git rev-parse --path-format=absolute --git-common-dir)/component-catalogue-verified"
     if [ "$(cat "$verified_at" 2>/dev/null)" != "$sources_id $catalogue_id" ]; then
-      # No binary is built for this: the generator is the window's registry itself, so the one
-      # command that writes the catalogue compiles it first. It waits for that build here, as
-      # the commit cannot land until it has the generated file.
+      # The generator is the window's registry, so the command that writes the catalogue
+      # compiles it first. Through t it is t's own `ui-graph` check and its fix: the result is
+      # keyed by the inputs the generator reads, run on the server, and cached for every tree
+      # with those inputs, where a `cargo run` here built the 89 MB example once per commit
+      # (8m24s of a starved worker, 2026-12-02). Without t, this tree's cargo runs it.
       cat_generated=""
       cat_failed=""
-      if ! command -v cargo >/dev/null 2>&1; then
-        cat_failed="there is no cargo on PATH to build the generator with"
+      cat_how=""
+      if [ -z "${CARGO:-}" ] && command -v t >/dev/null 2>&1 \
+         && grep -qx 'name = "ui-graph"' "$root/t.toml" 2>/dev/null; then
+        cat_how=t
+      elif command -v cargo >/dev/null 2>&1; then
+        cat_how=cargo
       else
-        # A commit lands work, so its build ranks as a person's, not behind the agents' test
-        # backlog: the same per-checkout human: session the push lint uses.
-        cat_log=$(mktemp)
-        cat_status=0
-        cat_generated=$(T_SESSION="human:commit.$(hostname).$(basename "$root" | tr -c 'A-Za-z0-9_.\n-' _)" \
-          cargo run --locked -q -p tilo-app-window --example component-catalogue 2>"$cat_log") \
-          || cat_status=$?
-        if [ "$cat_status" -ne 0 ]; then
-          cat_generated=""
-          cat_why=$(tail -n 1 "$cat_log" | cut -c1-200)
-          cat_failed="the generator failed (exit $cat_status)${cat_why:+: $cat_why}"
+        cat_failed="there is no cargo on PATH to build the generator with"
+      fi
+      if [ "$cat_how" = t ]; then
+        if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "$catalogue"; then
+          cat_failed="$catalogue has unstaged edits: stage the whole file and commit again"
+        else
+          # A commit lands work, so its build ranks as a person's, not behind the agents' test
+          # backlog: the same per-checkout human: session the push lint uses.
+          cat_log=$(mktemp)
+          cat_status=0
+          T_SESSION="human:commit.$(hostname).$(basename "$root" | tr -c 'A-Za-z0-9_.\n-' _)" \
+            t fix ui-graph >"$cat_log" 2>&1 || cat_status=$?
+          if [ "$cat_status" -ne 0 ]; then
+            cat_why=$(tail -n 1 "$cat_log" | cut -c1-200)
+            cat_failed="the fix failed (exit $cat_status)${cat_why:+: $cat_why}"
+          fi
+          rm -f "$cat_log"
+          # The fix writes the generated file into this checkout; only one that parses is a
+          # catalogue, and only one that changed against the index is the commit's to stage.
+          if [ -z "$cat_failed" ] \
+             && python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$root/$catalogue" 2>/dev/null; then
+            cat_generated=$(cat "$root/$catalogue")
+          elif [ -z "$cat_failed" ]; then
+            cat_failed="the fix left no readable catalogue"
+          fi
         fi
-        rm -f "$cat_log"
-        # Only one JSON document is a catalogue: a cargo that writes its own build messages to
-        # stdout before the program's (a build server's `t cargo run`) would otherwise be
-        # committed as the catalogue.
-        if [ -n "$cat_generated" ] && ! printf '%s' "$cat_generated" \
-          | python3 -c 'import json, sys; json.load(sys.stdin)' 2>/dev/null; then
-          cat_generated=""
-          cat_failed="the generator's output is not one JSON document (cargo's own messages on stdout?)"
+      elif [ "$cat_how" = cargo ]; then
+        if ! command -v cargo >/dev/null 2>&1; then
+          cat_failed="there is no cargo on PATH to build the generator with"
+        else
+          cat_log=$(mktemp)
+          cat_status=0
+          cat_generated=$(T_SESSION="human:commit.$(hostname).$(basename "$root" | tr -c 'A-Za-z0-9_.\n-' _)" \
+            cargo run --locked -q -p tilo-app-window --example component-catalogue 2>"$cat_log") \
+            || cat_status=$?
+          if [ "$cat_status" -ne 0 ]; then
+            cat_generated=""
+            cat_why=$(tail -n 1 "$cat_log" | cut -c1-200)
+            cat_failed="the generator failed (exit $cat_status)${cat_why:+: $cat_why}"
+          fi
+          rm -f "$cat_log"
+          # Only one JSON document is a catalogue: a cargo that writes its own build messages to
+          # stdout before the program's (a build server's `t cargo run`) would otherwise be
+          # committed as the catalogue.
+          if [ -n "$cat_generated" ] && ! printf '%s' "$cat_generated" \
+            | python3 -c 'import json, sys; json.load(sys.stdin)' 2>/dev/null; then
+            cat_generated=""
+            cat_failed="the generator's output is not one JSON document (cargo's own messages on stdout?)"
+          fi
         fi
       fi
       if [ -n "$cat_generated" ]; then
-        if [ "$cat_generated" != "$(cat "$root/$catalogue")" ]; then
+        if [ "$cat_how" = t ]; then
+          # The fix wrote the generated catalogue here; the commit stages it when it held
+          # another.
+          if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "$catalogue"; then
+            GIT_INDEX_FILE="$full_index" git add -- "$catalogue"
+            catalogue_id=$(GIT_INDEX_FILE="$full_index" git rev-parse -q --verify ":$catalogue" || true)
+            note "$catalogue: regenerated from the staged widget sources and staged"
+          fi
+        elif [ "$cat_generated" != "$(cat "$root/$catalogue")" ]; then
           if GIT_INDEX_FILE="$full_index" git diff --quiet -- "$catalogue"; then
             printf '%s\n' "$cat_generated" > "$root/$catalogue"
             GIT_INDEX_FILE="$full_index" git add -- "$catalogue"
