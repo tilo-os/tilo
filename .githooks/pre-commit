@@ -363,7 +363,7 @@ and commit again, or regenerate it with 'cargo run -p tilo-app-window --example 
     # another worktree (a rebase, a cherry-pick, an amend) is the same sources and the same
     # catalogue, and needs no second build.
     verified_at="$(git rev-parse --path-format=absolute --git-common-dir)/component-catalogue-verified"
-    if [ "$(cat "$verified_at" 2>/dev/null)" != "$sources_id $catalogue_id" ]; then
+    if ! grep -qxF "$sources_id $catalogue_id" "$verified_at" 2>/dev/null; then
       # The generator is the window's registry, so the command that writes the catalogue
       # compiles it first. Through t it is t's own `ui-graph` check and its fix: the result is
       # keyed by the inputs the generator reads, run on the server, and cached for every tree
@@ -452,7 +452,11 @@ and commit again, or regenerate it with 'cargo run -p tilo-app-window --example 
         # Only a catalogue that is now the generated one is remembered: the next commit of the
         # same sources builds nothing, a commit that left it stale is checked again.
         if [ "$cat_generated" = "$(cat "$root/$catalogue")" ]; then
-          printf '%s %s\n' "$sources_id" "$catalogue_id" > "$verified_at"
+          # The newest answers are kept, each a worktree or a lane's own: any of them skips a
+          # build, and the file stays small.
+          printf '%s %s\n' "$sources_id" "$catalogue_id" >> "$verified_at" 2>/dev/null || true
+          tail -n 64 "$verified_at" > "$verified_at.new" 2>/dev/null \
+            && mv "$verified_at.new" "$verified_at" 2>/dev/null || true
         fi
       else
         note "component catalogue: couldn't regenerate $catalogue: $cat_failed; run \
