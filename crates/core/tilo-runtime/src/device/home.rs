@@ -70,6 +70,15 @@ struct Taken {
     watching: Option<tokio::task::JoinHandle<()>>,
 }
 
+impl Drop for Taken {
+    /// The watch for the copy ends with the home that started it.
+    fn drop(&mut self) {
+        if let Some(watching) = self.watching.take() {
+            watching.abort();
+        }
+    }
+}
+
 impl Home {
     /// The home of the device `cert` certifies, kept in `workspaces`, entered through `entered`
     /// when this computer just logged in with a ticket.
@@ -180,15 +189,18 @@ impl Home {
         {
             return;
         }
-        let workspaces = Arc::clone(&self.workspaces);
+        // Held weakly: the watch is no part of the device's workspaces, and ends with them and
+        // with this home rather than keeping a stopped part's service alive.
+        let workspaces = Arc::downgrade(&self.workspaces);
         let own = self.person();
         let away = device.server_cert.device_label.clone();
         let key = hex::encode(&device.server_cert.device_public_key[..4]);
         taken.watching = Some(tokio::spawn(async move {
-            if tokio::time::timeout(LET_IN_WITHIN, kept_here(&workspaces, &own))
-                .await
-                .is_err()
+            let arrived = if let Ok(arrived) =
+                tokio::time::timeout(LET_IN_WITHIN, arrives(&workspaces, &own)).await
             {
+                arrived
+            } else {
                 tracing::warn!(
                     workspace = %own,
                     device = %key,
@@ -196,9 +208,11 @@ impl Home {
                     "the person's own workspace did not arrive over this device's session in time"
                 );
                 refused(&own, Some(Refusal::Away { device: away }));
-                kept_here(&workspaces, &own).await;
+                arrives(&workspaces, &own).await
+            };
+            if arrived {
+                refused(&own, None);
             }
-            refused(&own, None);
         }));
     }
 
@@ -634,6 +648,27 @@ async fn served_here(workspaces: &Arc<ServiceWorkspaces>, workspace: WorkspaceId
         }
         if holds.changed().await.is_err() {
             return std::future::pending().await;
+        }
+    }
+}
+
+/// [`kept_here`] for a watch that keeps nothing alive: whether this device came to keep `own`
+/// before its workspaces went.
+async fn arrives(workspaces: &std::sync::Weak<ServiceWorkspaces>, own: &str) -> bool {
+    let Some(mut holds) = workspaces.upgrade().map(|open| open.holds_changed()) else {
+        return false;
+    };
+    loop {
+        let Some(open) = workspaces.upgrade() else {
+            return false;
+        };
+        // Subscribed before the read: a copy taken in between the two is not missed.
+        if open.copies().state(own).await.is_some() {
+            return true;
+        }
+        drop(open);
+        if holds.changed().await.is_err() {
+            return false;
         }
     }
 }
