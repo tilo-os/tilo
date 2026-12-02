@@ -1005,7 +1005,7 @@ impl HostedWindow {
     /// `channel`; `identity` is the identity connection the instance signs on, kept as long as
     /// the host runs.
     fn running(
-        host: TilolangProcess,
+        mut host: TilolangProcess,
         channel: PatchConnection,
         (app, wake, woken): (
             String,
@@ -1020,6 +1020,12 @@ impl HostedWindow {
         // would tell its actions and its surface which app they are.
         if let Some(connected) = &mut window.connected {
             connected.view.set_app_id(app.as_str());
+        }
+        // No compositor proves a press at a window running in this process: a question its press
+        // raises waits as the person's asked record, which their computer's shell shows, and the
+        // window says where to answer it.
+        if let Some(hosted) = host.instances_mut().next() {
+            hosted.answer_elsewhere();
         }
         window.in_process = Some(InProcess {
             host,

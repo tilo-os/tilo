@@ -39,6 +39,8 @@ include!("hosted/support.rs");
 #[path = "hosted/inline_tests.rs"]
 mod inline_tests;
 
+#[path = "hosted/answer_elsewhere.rs"]
+mod answer_elsewhere;
 #[path = "hosted/api.rs"]
 mod api;
 #[path = "hosted/calendar.rs"]

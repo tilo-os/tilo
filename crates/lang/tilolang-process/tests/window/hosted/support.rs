@@ -789,6 +789,18 @@ impl Session {
         Self::open(app, person, Window::in_harness)
     }
 
+    /// `person` at a harness window of the app `app` in a workspace, on a device whose presses
+    /// nothing proves (a phone's own): a question its press raises waits as their asked record,
+    /// which their computer's shell shows, and the window says where to answer it.
+    pub(crate) fn answering_elsewhere(app: &str, person: &str) -> Self {
+        let mut session = Self::new(app, person);
+        for hosted in session.host.instances_mut() {
+            hosted.answer_elsewhere();
+        }
+        session.settle();
+        session
+    }
+
     /// `person` at a harness window of the app `app` on a device with no workspace: its records
     /// in a store of the device's own and its connection to no broker, as a capture or a phone
     /// nobody signed in to runs it.

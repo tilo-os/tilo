@@ -2064,6 +2064,16 @@ impl EditPublished {
     }
 }
 
+/// Where a question the window's calls wait for is answered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum AskedOn {
+    /// Here, by the shell's card over the windows, as every computer asks.
+    #[default]
+    Here,
+    /// On the person's computer: this device proves no press at the window (a phone's own).
+    Elsewhere,
+}
+
 /// One app instance. See the module docs.
 pub struct Hosted {
     /// What each step of the last turn took ([`Self::turn_steps`]).
@@ -2134,6 +2144,9 @@ pub struct Hosted {
     stopping: RefCell<std::collections::HashSet<tilo_actions::InvocationId>>,
     /// Whether the runtime sends its calls of other apps' actions on this instance's connection.
     sending: bool,
+    /// Where a question the window's calls wait for is answered ([`Self::answer_elsewhere`]): a
+    /// device that proves no press at the window (a phone's own) asks it on the person's computer.
+    asked_on: AskedOn,
     /// The documents this window put an empty find for in the person's record, by published id,
     /// so its bar draws the find before the person typed in it.
     find_seeded: std::collections::BTreeSet<String>,
@@ -2709,14 +2722,7 @@ impl Hosted {
         // Each press of the person's at the window is a call of its own, recorded with the
         // dispatch and run here at once.
         let presses: Rc<RefCell<Presses>> = Rc::default();
-        instance.set_press_calls(Rc::new(PressLine {
-            store: store.clone(),
-            presses: Rc::clone(&presses),
-            manager: connection.shared_manager(),
-            app: spec.app.clone(),
-            person: spec.person.clone(),
-            recorded: !connection.is_local(),
-        }));
+        instance.set_press_calls(Rc::new(press_line_of(&store, &presses, &connection, &spec)));
 
         Self {
             emoji: follow_emoji(&spec, &connection),
@@ -2748,6 +2754,7 @@ impl Hosted {
             awaited_jobs: RefCell::default(),
             jobs_told: RefCell::default(),
             sending: false,
+            asked_on: AskedOn::Here,
             find_seeded: std::collections::BTreeSet::new(),
             pending_list_find: None,
             list_totals: BTreeMap::new(),
@@ -3191,6 +3198,27 @@ impl Hosted {
     /// was made. Its views read the members again through the store and name people again.
     pub fn members_moved(&mut self) {
         self.instance.members_moved();
+    }
+
+    /// A question this window's calls raise is answered on the person's computer: the window runs
+    /// where no compositor proves its presses (a phone's own, in this process), so it asks them
+    /// nothing in place, and a call the dispatch keeps asked says where to answer it.
+    pub fn answer_elsewhere(&mut self) {
+        self.asked_on = AskedOn::Elsewhere;
+    }
+
+    /// The dispatch keeps a call as a question its person answers. A window whose device proves
+    /// no press (a phone's own) asks them nothing in place: the question waits for them on their
+    /// computer, and the window says where to answer it.
+    fn answer_elsewhere_asked(&mut self) {
+        if self.asked_on != AskedOn::Elsewhere {
+            return;
+        }
+        self.instance.say(ToUi::Notice {
+            words: tilo_render_protocol::patch::Words::phrase("tilolang-ask-answer-on-a-computer"),
+            kind: tilo_render_protocol::patch::NoticeKind::Error,
+            undo: false,
+        });
     }
 
     /// The person chose `language` (`de-DE`) in Settings: the window reads its words in it where
@@ -5020,6 +5048,7 @@ impl Hosted {
             } = &state.update
             && phase == tilo_actions::remote::asked::ASKED_PHASE
         {
+            self.answer_elsewhere_asked();
             self.asked_in(*invocation, record.clone().unwrap_or_default());
         }
         let Some(receipt) = receipt_of(message) else {
@@ -6963,6 +6992,23 @@ fn say_surface(instance: &mut Instance, delta: &SurfaceDelta) {
     instance.say(ToUi::Actions(bytes));
     // The window takes it now, not on the frame after.
     instance.flush();
+}
+
+/// What records each press of the person's at `spec`'s window as the call it made of itself.
+fn press_line_of(
+    store: &ResourceStore,
+    presses: &Rc<RefCell<Presses>>,
+    connection: &Connection,
+    spec: &Spec,
+) -> PressLine {
+    PressLine {
+        store: store.clone(),
+        presses: Rc::clone(presses),
+        manager: connection.shared_manager(),
+        app: spec.app.clone(),
+        person: spec.person.clone(),
+        recorded: !connection.is_local(),
+    }
 }
 
 /// A content store held in memory: what an instance on this device alone keeps its content in.

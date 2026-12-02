@@ -35,6 +35,9 @@ tilolang-ask-denied-members = You don't have permission to make this change here
 # The link beside a control the person turned off: it opens Settings' Permissions page.
 tilolang-open-permissions = Open Permissions
 tilolang-ask-needs-approval = That change needs approval first.
+# A press that needs the person's yes in a window whose device cannot ask them here (a phone):
+# the call waits as their asked record, which their computer's shell shows.
+tilolang-ask-answer-on-a-computer = Answer this on a computer.
 # What else a call writes, one line each, under the question that allows it: the app that keeps
 # the record, and what the step does there ("Also writes to Passwords: Record where an entry was
 # used").
