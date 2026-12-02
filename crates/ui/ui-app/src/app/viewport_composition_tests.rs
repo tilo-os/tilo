@@ -609,7 +609,10 @@ fn resize_restores_editor_identity_selection_and_focus() {
             })
             .unwrap()
             .as_deref(),
-            Some("0"),
+            // The fallback editor took the keyboard before it held its text: an empty field keeps
+            // no place, so the caret stands after the words it was given, never at the outside
+            // editor's selection.
+            Some("11"),
             "fallback editor keeps its own caret and no selection"
         );
         let outside = app
