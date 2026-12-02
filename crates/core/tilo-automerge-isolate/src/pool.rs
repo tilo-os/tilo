@@ -471,6 +471,20 @@ fn command(limits: &Limits) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit());
+    // A worker serves for minutes and takes in document after document, so its data segment must
+    // not keep the high-water of every large block it ever held: glibc raises its mmap threshold
+    // each time a large block is freed, and blocks at or below the raised threshold then come
+    // from the segment, which can only shrink from its top. Free space trapped below a live
+    // document stays counted against the worker's heap ceiling ([`Limits::memory_bytes`]) while
+    // the live heap is small, until a document the size of a change no longer fits. Fixed
+    // thresholds keep a block the size of a change or a document in a mapping of its own, freed
+    // with it, so the ceiling bounds what the worker holds; one arena keeps a thread from
+    // reserving a heap of its own. These are glibc's tunables; another allocator ignores them.
+    #[cfg(target_env = "gnu")]
+    command
+        .env("MALLOC_MMAP_THRESHOLD_", "131072")
+        .env("MALLOC_TRIM_THRESHOLD_", "131072")
+        .env("MALLOC_ARENA_MAX", "1");
     command
 }
 
@@ -598,6 +612,12 @@ fn spawner() -> &'static Spawner {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::arithmetic_side_effects,
+        clippy::cast_possible_truncation,
+        reason = "the records' sizes and the noise's bytes are the test's own arithmetic"
+    )]
+
     use automerge::transaction::Transactable as _;
 
     use super::*;
@@ -619,6 +639,46 @@ mod tests {
             .expect("the field is in /proc/<pid>/status")
             .trim()
             .to_owned()
+    }
+
+    /// A document's base and the dependent changes that write `size` bytes of `part`-sized values
+    /// into it, as a sealed record's history opens to a worker.
+    fn sealed_record(size: usize, part: usize, seed: u64) -> (Vec<u8>, Vec<u8>) {
+        /// Test-only noise, so a value does not compress.
+        fn noise(len: usize, seed: u64) -> Vec<u8> {
+            let mut state = seed | 1;
+            (0..len)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state as u8
+                })
+                .collect()
+        }
+        let mut doc = AutoCommit::new();
+        doc.put(automerge::ROOT, "value", "base").unwrap();
+        doc.commit();
+        let base = doc.save();
+        let parts = size.div_ceil(part);
+        let mut history = Vec::new();
+        for index in 0..parts {
+            let heads = doc.get_heads();
+            let len = if index + 1 == parts {
+                size - (parts - 1) * part
+            } else {
+                part
+            };
+            doc.put(
+                automerge::ROOT,
+                format!("p{seed}-{index}"),
+                noise(len, seed.wrapping_mul(31).wrapping_add(index as u64)),
+            )
+            .unwrap();
+            doc.commit();
+            history.extend(doc.save_after(&heads));
+        }
+        (base, history)
     }
 
     tilo_test_env::scenario! {
@@ -757,6 +817,37 @@ mod tests {
             assert!(
                 pool.full_rebuilds() > before_cold,
                 "a document never seen by a worker must still rebuild once from a full save"
+            );
+        }
+
+        phase a_worker_keeps_the_heap_it_holds_not_the_high_water_of_its_documents;
+        {
+            // The heap ceiling bounds the data segment, and glibc raises its mmap threshold each
+            // time a large block is freed: blocks at or below the raised threshold then come from
+            // the segment, whose free space below a live document cannot be given back, and the
+            // segment keeps the high-water of every large document the worker took in. The worker
+            // serves for minutes, so that high-water reaches the ceiling while the heap it holds
+            // is small; a block the size of a change then fails to allocate.
+            let pool = Pool::new(limits());
+            for round in 0..20usize {
+                let size = (10 + (round * 7) % 20) << 20;
+                let (base, history) = sealed_record(size, 1 << 20, round as u64);
+                let mut doc = AutoCommit::load(&base).unwrap();
+                assert_eq!(
+                    pool.apply(&mut doc, &history, Dependencies::RequireComplete),
+                    Ok(Applied::Changed(true)),
+                    "the {size}-byte record of round {round}"
+                );
+            }
+            let pid = (pool.places[0]).lock_recover().as_ref().unwrap().child.id();
+            let vmdata = status_line(pid, "VmData:");
+            let held = vmdata
+                .strip_suffix(" kB")
+                .and_then(|kib| kib.parse::<u64>().ok())
+                .expect("VmData is in kB");
+            assert!(
+                held < 200 * 1024,
+                "the worker's data segment held {held} KiB after documents of at most 29 MiB"
             );
         }
     }
