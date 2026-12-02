@@ -533,6 +533,9 @@ mod tests {
     #[test]
     fn another_app_holding_a_reference_reads_whos_typing_and_the_typing_ends_by_itself() {
         let start = tilo_process_services::time::now();
+        // What the bridge hears is stamped with the clock as it hears it: held, the linger is
+        // measured from the instant the test reads from, however late a loaded machine runs it.
+        let _clock = tilo_process_services::time::testing::MonotonicHold::hold(start);
         let at = |ms: u64| {
             start
                 .checked_add(std::time::Duration::from_millis(ms))
