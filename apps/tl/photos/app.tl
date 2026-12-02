@@ -690,7 +690,7 @@ action analyze_photo(lib: Library, p: Photo) (icon: .sparkles, label: "Analyze",
     }
 }
 
-/// Adds what a caller already found in a picture — another device's analysis, an agent's reading —
+/// Adds what a caller already found in a picture (another device's analysis, an agent's reading)
 /// to the photo: the sentence, the words in it, the objects and the pets. Names the photo already
 /// lists are kept once, so the same result shared twice says the same.
 action merge_analysis(
@@ -2640,7 +2640,7 @@ view empty_place(lib: Library, place: Text) {
     } else if let person = lib.people.find(x -> x.id == place) {
         ui.EmptyState(
             "No photos of {person.name} yet",
-            message: "Photos you add them to show here.",
+            message: "Photos that name them are kept here.",
             icon: .user,
         )
     } else if place != "library" and place != "timeline" {

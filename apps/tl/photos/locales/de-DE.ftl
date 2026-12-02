@@ -455,7 +455,7 @@ d-pwxkkjpa = Person
     .w-photos = { $len } Fotos
 
 d-opj2blvg = Leerer Ort
-    .w-photos-you-add-them-to-show = Fotos, zu denen du sie hinzufügst, erscheinen hier.
+    .w-photos-that-name-them-are-kept = Fotos, auf denen du sie nennst, sind hier.
     .w-no-photos-of-yet = Noch keine Fotos von { $name }
     .w-no-favorites-yet = Noch keine Favoriten
     .w-star-a-photo-to-find-it = Markiere ein Foto mit einem Stern, um es hier zu finden.
@@ -968,7 +968,7 @@ d-6iggnfxe = Aus Datei neu einlesen
 d-6iggnfxe-p = F
 
 d-j3gphpon = Analyse teilen
-    .doc = Fügt dem Foto hinzu, was ein Aufrufer schon in einem Bild gefunden hat — die Analyse eines anderen Geräts, die Lesart eines Agenten: den Satz, die Wörter darin, die Objekte und die Haustiere.
+    .doc = Fügt dem Foto hinzu, was ein Aufrufer schon in einem Bild gefunden hat: die Analyse eines anderen Geräts, die Lesart eines Agenten. Es setzt den Satz, die Wörter darin, die Objekte und die Haustiere.
 
 d-j3gphpon-p = F
 
