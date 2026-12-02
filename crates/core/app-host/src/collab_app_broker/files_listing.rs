@@ -313,16 +313,15 @@ impl AppBrokerState {
         };
         let reader = tilo_workspace_service::workspaces::person_reading(caller);
         let asked = tilo_workspace_service::workspaces::Asked::by(caller);
-        let naming = |address: &str| {
+        let naming = |address: &str, reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send)| {
             // The index is read on a thread of its own, as the folder's reads are: it waits for
             // the workspace's records, which this device's runtime serves meanwhile.
-            let (puts, reader, address) = (puts.clone(), reader.clone(), address.to_owned());
-            std::thread::spawn(move || puts.naming_content(id, &reader, &address, asked))
-                .join()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|named| (named.app, named.kind, named.id))
-                .collect()
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| puts.reads_named_content(id, &reader, address, asked, reads))
+                    .join()
+                    .unwrap_or_default()
+            })
         };
         tilo_resource_store::content::may_read_content(address, naming, |app, kind, id| {
             let node = tilo_actions::resource_node(&workspace.policy.node(), app, kind, id);

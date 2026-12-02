@@ -122,13 +122,14 @@ impl FilesTreePuts for Recorder {
             .filter(|message| message.carries.iter().any(|carried| carried == hash))
     }
 
-    fn naming_content(
+    fn reads_named_content(
         &self,
         workspace: WorkspaceId,
         reader: &str,
         address: &str,
         asked: Asked,
-    ) -> Vec<NamingResource> {
+        reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send),
+    ) -> bool {
         // A reader set that stays on this device reads nothing asked from another.
         let here = format!("{}{reader}", collab_types::DEVICE_READERS);
         self.2
@@ -141,8 +142,13 @@ impl FilesTreePuts for Recorder {
                     one == "*" || one == reader || (asked == Asked::Here && *one == here)
                 })
             })
-            .map(|named| named.resource.clone())
-            .collect()
+            .any(|named| {
+                reads(
+                    &named.resource.app,
+                    &named.resource.kind,
+                    &named.resource.id,
+                )
+            })
     }
 }
 

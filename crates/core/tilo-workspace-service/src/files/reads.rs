@@ -210,25 +210,28 @@ impl OpenedFiles {
             .filter(|sent| sent.carries.iter().any(|carried| carried == hash))
     }
 
-    /// The resources of `workspace` that name the content at `address` and that `reader` (a
-    /// person's key, hex) is among the readers of, asked from where `asked` says, each by its app,
-    /// kind and id: what decides who reads that content by its address
-    /// ([`crate::workspaces::Workspaces::store_naming_content`]).
+    /// Whether `reads` reads one of the resources of `workspace` that name the content at
+    /// `address` and that `reader` (a person's key, hex) is among the readers of, asked from where
+    /// `asked` says, each handed to it by its app, kind and id until one is read: what decides who
+    /// reads that content by its address
+    /// ([`crate::workspaces::Workspaces::store_reads_named_content`]).
     #[must_use]
-    pub fn naming_content(
+    pub fn reads_named_content(
         &self,
         workspace: WorkspaceId,
         reader: &str,
         address: &str,
         asked: crate::workspaces::Asked,
-    ) -> Vec<crate::workspaces::NamingResource> {
+        reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send),
+    ) -> bool {
         // A runtime that cannot run the read names nothing: the content is refused.
         tilo_rt::app()
-            .block_on(self.workspaces.store_naming_content(
+            .block_on(self.workspaces.store_reads_named_content(
                 &workspace.to_string(),
                 reader,
                 address,
                 asked,
+                reads,
             ))
             .unwrap_or_default()
     }

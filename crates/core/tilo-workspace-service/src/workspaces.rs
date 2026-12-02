@@ -260,7 +260,7 @@ mod unattended;
 mod views;
 mod wait_list;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -3133,8 +3133,7 @@ impl Workspaces {
     /// and its id. Read from the store's index of what each resource names, as every write leaves
     /// it: whoever may read one of them may read that content by its address, and nobody else.
     /// None where this device does not hold the workspace, or nothing `reader` reads names it.
-    /// Asked from another device, a resource that stays on this device names nothing
-    /// ([`Self::naming_content_in`]).
+    /// Asked from another device, a resource that stays on this device names nothing.
     pub async fn store_naming_content(
         &self,
         workspace: &str,
@@ -3145,44 +3144,65 @@ impl Workspaces {
         let Ok(reading) = self.reading_now(workspace).await else {
             return Vec::new();
         };
-        self.naming_content_in(&reading, reader, address, asked)
+        let mut named = BTreeSet::new();
+        self.naming_content_in(&reading, reader, address, asked, &mut |app, kind, id| {
+            named.insert((app.to_owned(), kind.to_owned(), id.to_owned()));
+            false
+        });
+        named
+            .into_iter()
+            .map(|(app, kind, id)| NamingResource { app, kind, id })
+            .collect()
     }
 
-    /// [`Self::store_naming_content`] from `reading`, the copy a link's answer holds already: read
-    /// without the workspace's lock, on a thread of its own. Asked from another device, a resource
-    /// whose readers stay on this device ([`collab_types::Readers::Device`]) names nothing: its
-    /// person reads it here alone, never on another device of theirs.
+    /// Whether `reads` reads one of the resources [`Self::store_naming_content`] lists, each
+    /// handed to it by its app, kind and id until one is read: a hash many resources name costs
+    /// as little as the first one read. False where this device does not hold the workspace.
+    pub async fn store_reads_named_content(
+        &self,
+        workspace: &str,
+        reader: &str,
+        address: &str,
+        asked: Asked,
+        reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send),
+    ) -> bool {
+        let Ok(reading) = self.reading_now(workspace).await else {
+            return false;
+        };
+        self.naming_content_in(&reading, reader, address, asked, reads)
+    }
+
+    /// [`Self::store_reads_named_content`] from `reading`, the copy a link's answer holds already:
+    /// read without the workspace's lock, on a thread of its own. Asked from another device, a
+    /// resource whose readers stay on this device ([`collab_types::Readers::Device`]) names
+    /// nothing: its person reads it here alone, never on another device of theirs.
     fn naming_content_in(
         &self,
         reading: &readings::Reading,
         reader: &str,
         address: &str,
         asked: Asked,
-    ) -> Vec<NamingResource> {
-        let reads = resources::may_read_in(reading, reader);
+        reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send),
+    ) -> bool {
+        let readable = resources::may_read_in(reading, reader);
+        // A set that parses as one kept on its device starts so; one that does not parse is
+        // read by nobody.
         let may_read = |readers: &str| {
-            reads(readers)
-                && (asked == Asked::Here
-                    || !matches!(
-                        collab_types::Readers::parse(readers),
-                        Some(collab_types::Readers::Device(_))
-                    ))
+            readable(readers)
+                && (asked == Asked::Here || !readers.starts_with(collab_types::DEVICE_READERS))
         };
-        let named = reading.store().naming_content(address, &may_read);
         let kinds = self.inner.host.surfaces.kinds();
+        let store = reading.store();
         // A resource whose kind no app here declares is decided by no app's rules: it names
         // nothing anyone reads by its address.
-        named
-            .into_iter()
-            .filter_map(|(kind, id)| {
-                let (app, _) = kinds.iter().find(|(_, known)| *known == kind)?;
-                Some(NamingResource {
-                    app: app.clone(),
-                    kind,
-                    id,
-                })
+        store
+            .naming_content_each(address, &may_read)
+            .any(|(kind, id)| {
+                kinds
+                    .iter()
+                    .find(|(_, known)| known.as_str() == kind)
+                    .is_some_and(|(app, _)| reads(app, kind, id))
             })
-            .collect()
     }
 
     /// The `(app, record)` of every record of `workspace` the host's copy

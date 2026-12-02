@@ -951,16 +951,14 @@ impl Workspaces {
         let peer = asking.reading.replica.read(StatePeer::clone);
         may_read_content(
             address,
-            |address| {
+            |address, reads| {
                 self.naming_content_in(
                     &asking.reading,
                     &asking.person,
                     address,
                     super::Asked::FromAnotherDevice,
+                    reads,
                 )
-                .into_iter()
-                .map(|named| (named.app, named.kind, named.id))
-                .collect()
             },
             |app, kind, id| {
                 // The record the resource is in is one the asker reaches; the read of the

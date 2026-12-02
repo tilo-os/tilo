@@ -837,13 +837,25 @@ impl Store {
         may_read: &dyn Fn(&str) -> bool,
     ) -> Vec<(String, String)> {
         // A resource naming it in a field and in its content is one resource.
-        self.index
-            .naming_content(address)
-            .filter(|(_, _, readers)| may_read(readers))
-            .map(|(kind, id, _)| (kind.to_owned(), id.to_owned()))
+        self.naming_content_each(address, may_read)
+            .map(|(kind, id)| (kind.to_owned(), id.to_owned()))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
+    }
+
+    /// [`Self::naming_content`], walked lazily: each resource by its kind and id, as the index
+    /// holds it, so a caller that needs one stops at it. A resource naming the content in a field
+    /// and in its content comes twice.
+    pub fn naming_content_each<'a>(
+        &'a self,
+        address: &'a str,
+        may_read: &'a dyn Fn(&str) -> bool,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> + 'a {
+        self.index
+            .naming_content(address)
+            .filter(move |(_, _, readers)| may_read(readers))
+            .map(|(kind, id, _)| (kind, id))
     }
 
     /// Every resource nested directly in the resource `id` of `kind`, each by its kind, its id and
