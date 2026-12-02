@@ -2727,11 +2727,22 @@ fn a_press_on_a_launcher_row_brings_its_window_front() {
         .find(|w| !w.focused)
         .expect("one window is behind the other");
     let tab: u64 = behind.key.parse().unwrap();
+    // The window's own bar names it too, by the tab it shows: the press is the launcher's row,
+    // a button by the window's name, which the launcher draws once it stands open.
     show(&mut session, "launcher");
-    until(&mut session, |session| {
-        session.shell_control(&behind.title).is_some()
-    });
-    press(&mut session, &behind.title);
+    let row = |session: &Session| {
+        session
+            .a11y_windows()
+            .into_iter()
+            .flat_map(|(_, _, tree)| tree.nodes.into_iter())
+            .find(|(_, node)| {
+                node.role() == ui::accesskit::Role::Button
+                    && node.label() == Some(behind.title.as_str())
+            })
+            .and_then(|(_, node)| node.bounds())
+            .map(|rect| (rect.x0, rect.y0, rect.width(), rect.height()))
+    };
+    crate::common::press_where(&mut session, "the launcher's row", row);
     until(&mut session, |session| in_front(session, tab));
     assert!(
         session.shell_refusals().is_empty(),
