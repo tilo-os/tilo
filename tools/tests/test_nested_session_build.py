@@ -142,6 +142,17 @@ class NestedSessionBuildTests(unittest.TestCase):
         # The session is timed by the walks that drive it: its programs are optimised.
         self.assertEqual({build[3] for build in builds}, {"lounge-local"})
 
+    def test_every_check_reading_the_session_build_says_t_handed_it_over(self):
+        # A t job's build records no tree: the check's key says which tree made it
+        # (dist/dev/nested-session-build.sh). A check that reads that build must say it was
+        # handed by a need, or the session start refuses it as another tree's build.
+        project = tomllib.loads((ROOT / "t.toml").read_text())
+        reading = [check for check in project["check"]
+                   if "TILO_NESTED_SESSION_BUILD" in check.get("env", {})]
+        self.assertTrue(reading)
+        for check in reading:
+            self.assertEqual(check["env"].get("TILO_NESTED_SESSION_ON_T"), "1", check["name"])
+
     def test_a_job_given_the_pieces_assembles_them_and_compiles_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

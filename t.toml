@@ -4463,7 +4463,7 @@ isolation = "vm"
 # Chromium engine, its fonts and its pinned assets are those checks' work. Its app set is the
 # one the build carries, so the session knows Discord is there to install.
 needs = ["font-seed", "nested-session"]
-env = { TILO_NESTED_APPS = "files discord", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session" }
+env = { TILO_NESTED_APPS = "files discord", TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1" }
 run = "bash tools/test-env.sh bash tools/ci/app-screenshots.sh /target/app-screenshots"
 dispatch_inputs = { apps = "" }
 requires = ["arch=x86_64"]
