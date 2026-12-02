@@ -608,7 +608,14 @@ class Run:
         try:
             text = box.vm.root_exec(
                 "systemd-analyze; systemd-analyze blame --no-pager | head -n 25; "
-                "systemd-analyze critical-chain --no-pager tilo-runtime.service",
+                "systemd-analyze critical-chain --no-pager tilo-runtime.service; "
+                "echo '== udev'; journalctl -b --no-pager -o short-monotonic -u systemd-udevd "
+                "-u systemd-udev-trigger -u systemd-udev-settle | head -n 60; "
+                "echo '== from the switch to the real root on, where nothing logged for a while'; "
+                "journalctl -b --no-pager -o short-monotonic | awk '/Switching root/ {on=1} on' "
+                "| awk '{s=$0; sub(/^\\[ */, \"\", s); t=s+0; "
+                "if (NR > 1 && t - last > 2) print \"   (\" t - last \"s quiet)\"; "
+                "last=t; print}' | head -n 250",
                 timeout=120, check=False)
         except VmError as exc:
             text = f"systemd-analyze failed: {exc}"
