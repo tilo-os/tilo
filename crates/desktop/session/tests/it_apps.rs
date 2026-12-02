@@ -52,6 +52,8 @@ mod daemon_relink;
 mod daemon_start;
 #[path = "file_question.rs"]
 mod file_question;
+#[path = "files_place.rs"]
+mod files_place;
 #[path = "find_records.rs"]
 mod find_records;
 #[path = "float_windows.rs"]
