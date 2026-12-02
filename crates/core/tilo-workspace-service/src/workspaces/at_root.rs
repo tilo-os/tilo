@@ -505,7 +505,8 @@ impl Workspaces {
     /// chose it: their own press, or a `server add` they ran, which their root certified. The
     /// listing counts by the signature it carries alone ([`servers::Listing`]), never by who wrote
     /// the change that put it there. A listing an agent, an app or the server itself signed is
-    /// no listing the person made, and is no site of theirs.
+    /// no listing the person made, and is no site of theirs; nor is one signed by a key that is
+    /// none of their certified devices now, a key a device they revoked issued among them.
     async fn listed_by_a_person_device(&self, person: [u8; 32], device: [u8; 32]) -> bool {
         let Some(writer) = servers::read_on(self, &person_workspace_id(&person))
             .await
@@ -514,16 +515,12 @@ impl Workspaces {
         else {
             return false;
         };
-        let now = tilo_clock::unix_now_ns();
         crate::workspaces::person_workspace::devices::of(self, &person)
             .await
-            .listed(&person)
+            .listed_certified_at(&person, tilo_clock::unix_now_ns())
             .into_iter()
             .any(|listed| {
-                listed.cert.device_public_key == writer
-                    && listed.cert.capabilities.agent.is_none()
-                    && !listed.device.revoked(&listed.cert)
-                    && tilo_user_identity::verify_device_cert_at(&listed.cert, now).is_ok()
+                listed.cert.device_public_key == writer && listed.cert.capabilities.agent.is_none()
             })
     }
 
@@ -1318,6 +1315,109 @@ mod device_add_tests {
         assert!(
             asked(Some((&key, me))).is_some(),
             "taken back, it asks again"
+        );
+    }
+}
+
+#[cfg(test)]
+mod site_listing_tests {
+    #![allow(clippy::unwrap_used, reason = "in a test this is the assertion")]
+    use crate::workspaces::fixtures::{self, hosting_device, test_host};
+    use crate::workspaces::person_workspace::devices::{DEVICES, Devices};
+    use crate::workspaces::{person_workspace, servers};
+    use ed25519_dalek::{Signer as _, SigningKey};
+    use tilo_action_policy::roles::person_workspace_id;
+
+    /// A site counts as one the person chose by a listing one of their devices signed, and stops
+    /// counting once that device is no longer theirs: a key a device they revoked issued signs no
+    /// listing of theirs, though its own entry holds no revocation.
+    #[tokio::test]
+    async fn a_listing_signed_by_what_a_revoked_device_issued_names_no_site() {
+        let state = tempfile::tempdir().unwrap();
+        let (key, cert) = hosting_device();
+        let host = test_host(state.path(), &key, &cert).await;
+        let workspaces = host.workspaces();
+        person_workspace::found_named_by_the_fixture(workspaces)
+            .await
+            .unwrap();
+        let person = cert.user_public_key;
+        let own = person_workspace_id(&person);
+        let root = fixtures::persons_root();
+        let laptop_key = SigningKey::from_bytes(&[0x56; 32]);
+        let laptop = fixtures::member_cert(&root, &laptop_key, "Laptop");
+        let now = tilo_clock::unix_now_ns();
+        let service_key = SigningKey::from_bytes(&[0x57; 32]);
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &laptop,
+            service_key.verifying_key().to_bytes(),
+            "Laptop's workspaces",
+            now,
+        );
+        tilo_user_identity::sign_device_cert(&mut service, &laptop_key).unwrap();
+        for kept in [&laptop, &service] {
+            person_workspace::apply_on(workspaces, &own, DEVICES, Devices::keeping(kept).unwrap())
+                .await
+                .unwrap();
+        }
+
+        let site_key = iroh_base::SecretKey::from_bytes(&[0x58; 32]);
+        let site = *site_key.public().as_bytes();
+        let endpoint = serde_json::to_string(&iroh_base::EndpointAddr::from_parts(
+            site_key.public(),
+            std::iter::empty(),
+        ))
+        .unwrap();
+        servers::apply_on(
+            workspaces,
+            &own,
+            servers::Servers::ENROLL_SERVER.with((
+                hex::encode(site),
+                "Attic".to_owned(),
+                endpoint.clone(),
+            )),
+        )
+        .await
+        .unwrap();
+        let signature = service_key.sign(&servers::listing_message(&person, &site, &endpoint));
+        servers::apply_on(
+            workspaces,
+            &own,
+            servers::Servers::SIGN_LISTING.with((
+                servers::device_id(&site),
+                hex::encode(service.device_public_key),
+                endpoint,
+                hex::encode(signature.to_bytes()),
+            )),
+        )
+        .await
+        .unwrap();
+        assert!(
+            workspaces.listed_by_a_person_device(person, site).await,
+            "a listing the laptop's service signed names the site while the laptop is theirs"
+        );
+
+        let mut revoked = tilo_user_identity::RevocationEntry {
+            user_public_key: person,
+            revoked_device_public_key: laptop.device_public_key,
+            revoked_at_ns: now + 1,
+            reason: tilo_user_identity::RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        tilo_user_identity::sign_revocation_entry(&mut revoked, &root).unwrap();
+        person_workspace::apply_on(
+            workspaces,
+            &own,
+            DEVICES,
+            Devices::REVOKE_DEVICE.with((
+                hex::encode(laptop.device_public_key),
+                hex::encode(postcard::to_allocvec(&revoked).unwrap()),
+            )),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !workspaces.listed_by_a_person_device(person, site).await,
+            "what the revoked laptop issued lists no site of theirs"
         );
     }
 }
