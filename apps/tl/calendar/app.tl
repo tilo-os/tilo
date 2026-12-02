@@ -3815,7 +3815,12 @@ template view event_body(e: Event) {
         stack(gap: .related) {
             ui.TextInput(bind: e.title, placeholder: std.say("Event title"), title: true)
             stack {
-                std.origin(e)
+                // An event nothing was put in yet was made from nothing: its origin has nothing
+                // to say, and its page asks the store nothing for it. Once something is written,
+                // the origin stands where it does.
+                if not pristine(e) {
+                    std.origin(e)
+                }
                 ui.BlockEditor(bind: e.body, placeholder: std.say("What is it about?"))
                 if e.notes != "" {
                     ui.Text(e.notes, secondary: true)
@@ -4285,9 +4290,13 @@ template view event_body(e: Event) {
                     on submit: invite(e, guest, guest).then(set(guest, ""))
                 }
             }
-            std.after_body {
-                std.linked(e)
-                std.history(e)
+            // Nothing links to or happened to an event nothing was put in yet: its page reads
+            // none of the store for those, so it draws at once, whatever the store is doing.
+            if not pristine(e) {
+                std.after_body {
+                    std.linked(e)
+                    std.history(e)
+                }
             }
         }
     }
