@@ -43,8 +43,8 @@ tilolang_build_package "$bin/tilolang" "$PWD" "$dir" "$id" "$out" "$identity" \
 
 tapp=$out/$id.tapp
 "$bin/tilo-app-package" inspect "$tapp" > "$out/inspect.txt"
-grep -qx 'signed: yes' "$out/inspect.txt" \
-    || { printf 'the packed package is not signed:\n' >&2; cat "$out/inspect.txt" >&2; exit 1; }
+grep -qx 'signature: valid' "$out/inspect.txt" \
+    || { printf "the packed package's signature does not verify:\n" >&2; cat "$out/inspect.txt" >&2; exit 1; }
 for entry in app.wasm surface.json; do
     grep -q "^  $entry  (" "$out/inspect.txt" \
         || { printf 'the packed package carries no %s:\n' "$entry" >&2; cat "$out/inspect.txt" >&2; exit 1; }
