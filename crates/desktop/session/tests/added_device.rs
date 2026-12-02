@@ -104,6 +104,30 @@ fn a_window_the_added_device_writes_is_on_the_laptop_and_closes_there() {
         json!(rows(&phone, NOTES))
     );
 
+    // The person closes the laptop's window on the phone, by the tab both show: one window in
+    // the layout, so the laptop loses it.
+    let closed = phone.act(
+        &at("so.tilo.session", "desktop:shell", "close-tab"),
+        &json!({ "tab": notes.to_string() }),
+    );
+    assert!(
+        closed.get("err").is_none(),
+        "{} closes the laptop's window: {closed}\n{}",
+        phone.label,
+        phone.diagnostic()
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !rows(&laptop, NOTES).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "{} still shows the window closed on the phone: {}\n{}",
+            laptop.label,
+            json!(rows(&laptop, NOTES)),
+            laptop.diagnostic()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
     // The phone opens the Calculator, and the laptop shows it: the phone's write of the layout
     // reaches the device whose ticket added it.
     phone.open(CALCULATOR);
@@ -142,9 +166,4 @@ fn a_window_the_added_device_writes_is_on_the_laptop_and_closes_there() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    // Notes is the laptop's own window and stays.
-    assert!(
-        !rows(&laptop, NOTES).is_empty(),
-        "the laptop keeps its own window"
-    );
 }

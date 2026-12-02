@@ -1651,3 +1651,39 @@ fn the_empty_strip_a_shell_started_on_is_no_second_row_once_the_layout_arrives()
         "the strip in front is none the workspace dropped"
     );
 }
+
+/// A window closed here, on this device, is the layout's to write: the look after the close is not
+/// settled, so the close reaches the workspace rather than waiting for another device's change.
+#[test]
+fn a_close_made_here_is_the_layout_s_to_write() {
+    let desktops = Layouts::default();
+    let mut ids = tilo_desktop_model::IdMinter::new(7);
+    let (main, tab) = strip_of(&mut ids, "Main");
+    let mut workspace = Workspace::new(workspace_id(), "Layout");
+    workspace.strips = vec![main];
+    let mut tree = Layout {
+        workspaces: vec![workspace],
+        ..Layout::default()
+    };
+    let shown: HashMap<_, _> = tree
+        .workspaces
+        .iter()
+        .map(|held| (held.id(), (held.strips.clone(), held.layout.clone())))
+        .collect();
+    *desktops.shown.borrow_mut() = shown;
+    let key = (tree.workspaces[0].id(), Route::layout());
+    desktops.held(&key, |held| {
+        held.read = true;
+        held.read_at = Some(0);
+    });
+    desktops.seen.set(Some(tree.external_revision));
+    assert!(
+        desktops.settled(0, &tree),
+        "the tree as the look left it is settled"
+    );
+    assert!(tree.close_tab(tab).is_some(), "the window closes here");
+    assert!(
+        !desktops.settled(0, &tree),
+        "a close made here is not settled: the look after it writes the layout"
+    );
+}

@@ -1003,6 +1003,21 @@ impl Layouts {
                     && held.pending_steps.is_empty()
             })
             && self.seen.get() == Some(tree.external_revision)
+            // What changed here since the last look is the layout's to write as much as what
+            // another device's change brought: a window the person closed on this device stands
+            // on no other, and a look that steps over it leaves it open everywhere.
+            && tree
+                .workspaces
+                .iter()
+                .filter(|workspace| !workspace.id().is_nil())
+                .all(|workspace| {
+                    self.shown
+                        .borrow()
+                        .get(&workspace.id())
+                        .is_some_and(|(strips, layout)| {
+                            workspace.strips == *strips && workspace.layout == *layout
+                        })
+                })
             && tree
                 .workspaces
                 .iter()
