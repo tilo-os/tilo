@@ -221,6 +221,14 @@ impl<I> ActionEmitter<I> {
         self.binding.queue.borrow().has_pending()
     }
 
+    /// Whether an invocation the person's own press made waits in the binding's queue: what the
+    /// input typed after that press waits for, where [`Self::has_pending`] counts a call the
+    /// window queued for itself as well.
+    #[must_use]
+    pub fn has_pending_pressed(&self) -> bool {
+        self.binding.queue.borrow().has_pending_pressed()
+    }
+
     pub fn binding(&self) -> &BoundAction<I> {
         &self.binding
     }

@@ -238,6 +238,11 @@ impl ActionControls for RowMenu {
     fn has_pending_control_invocation(&self) -> bool {
         self.chosen.get().is_some()
     }
+
+    fn has_pending_pressed_control_invocation(&self) -> bool {
+        // A chosen command is one the person pressed.
+        self.chosen.get().is_some()
+    }
 }
 
 #[cfg(test)]

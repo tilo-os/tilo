@@ -2156,6 +2156,20 @@ mod component_adapter {
                     tilo_ui_base::widget::controls::has_pending_control_invocation(root)
                 })
         }
+        fn has_pending_pressed_control_invocation(&self) -> bool {
+            let binding = self.component.callback_binding();
+            let Ok(_entry) = binding.enter() else {
+                return false;
+            };
+            binding
+                .queued_controls
+                .borrow()
+                .iter()
+                .any(|queued| queued.press.is_some())
+                || self.component.root.as_deref().is_some_and(|root| {
+                    tilo_ui_base::widget::controls::has_pending_pressed_control_invocation(root)
+                })
+        }
         fn action_control_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
             self.in_root(|root| tilo_ui_base::widget::controls::action_control_bindings(root))
                 .unwrap_or_default()

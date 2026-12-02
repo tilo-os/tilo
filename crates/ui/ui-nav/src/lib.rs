@@ -4449,6 +4449,15 @@ impl tilo_ui_base::widget::controls::ActionControls for NavShell {
         });
         pending
     }
+
+    fn has_pending_pressed_control_invocation(&self) -> bool {
+        let mut pending = false;
+        self.for_each_owned(|child| {
+            pending |=
+                tilo_ui_base::widget::controls::has_pending_pressed_control_invocation(child);
+        });
+        pending
+    }
 }
 
 mod component;

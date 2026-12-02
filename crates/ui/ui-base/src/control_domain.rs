@@ -647,6 +647,20 @@ impl ControlHolder {
             .as_ref()
             .is_some_and(|queue| !queue.producer.borrow().pending.is_empty())
     }
+
+    /// Whether a report the person's own press made waits in the queue for its host to take it.
+    /// The input typed after a press follows what it made; a call a program, a callback or a
+    /// timer queued names no press and holds none of it.
+    pub(crate) fn has_pending_pressed(&self) -> bool {
+        self.queue.as_ref().is_some_and(|queue| {
+            queue
+                .producer
+                .borrow()
+                .pending
+                .iter()
+                .any(|(_, invocation, _)| invocation.press.is_some())
+        })
+    }
 }
 
 /// Retained raw descriptor ownership for a single last-write-wins producer.

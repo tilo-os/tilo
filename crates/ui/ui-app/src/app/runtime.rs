@@ -597,10 +597,8 @@ pub(super) struct ActionRuntime {
     #[cfg(feature = "model")]
     pub(super) answers_await_route: bool,
     /// Operations started from this window rather than by the broker.
-    pub(super) local_invocations: std::collections::HashMap<
-        tilo_actions::InvocationId,
-        (tilo_actions::ActionAddress, tilo_actions::OperationKind),
-    >,
+    pub(super) local_invocations:
+        std::collections::HashMap<tilo_actions::InvocationId, LocalInvocation>,
     #[cfg(feature = "model")]
     /// The invocation this window's own last call went out as, and the address it names, until
     /// a caller reads it ([`App::take_started_window_invocation`]): a call the window hands the
@@ -643,6 +641,16 @@ pub(super) enum BrokerReply {
     Receipt(tilo_actions::InvocationId),
     /// The state of an invocation being observed.
     Update(tilo_actions::InvocationId),
+}
+
+/// An operation this window started, what it names, and the press that made it, when one did.
+pub(super) struct LocalInvocation {
+    pub(super) address: tilo_actions::ActionAddress,
+    pub(super) kind: tilo_actions::OperationKind,
+    /// The serial of the person's own press the invocation was queued in, when one was: the
+    /// input typed after that press follows what it made, where a call a program, a callback or
+    /// a timer made names none and holds none of it.
+    pub(super) press: Option<u32>,
 }
 
 /// An invocation of this app's own action waiting for the route to carry the

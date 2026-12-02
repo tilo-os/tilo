@@ -1613,9 +1613,14 @@ impl App {
         ) {
             self.actions.bound_invocations.insert(id, target.clone());
             if invocation.is_none() {
-                self.actions
-                    .local_invocations
-                    .insert(id, (target.address.address.clone(), kind));
+                self.actions.local_invocations.insert(
+                    id,
+                    crate::app::runtime::LocalInvocation {
+                        address: target.address.address.clone(),
+                        kind,
+                        press,
+                    },
+                );
                 self.note_started_window_invocation(id, &target.address.address);
             }
         }
@@ -2166,9 +2171,15 @@ impl App {
                     tilo_ui_base::widget::ResourceOperationStart::Accepted
                 )
             {
-                self.actions
-                    .local_invocations
-                    .insert(operation_invocation, (address.clone(), kind));
+                self.actions.local_invocations.insert(
+                    operation_invocation,
+                    crate::app::runtime::LocalInvocation {
+                        address: address.clone(),
+                        kind,
+                        // A caller beside the window made it: no person's press names it.
+                        press: None,
+                    },
+                );
                 self.note_started_window_invocation(operation_invocation, address);
             }
             if matches!(
@@ -2564,7 +2575,7 @@ impl App {
             .actions
             .local_invocations
             .iter()
-            .map(|(invocation, (address, kind))| (*invocation, address.clone(), *kind))
+            .map(|(invocation, local)| (*invocation, local.address.clone(), local.kind))
             .collect::<Vec<_>>();
         for (invocation, address, kind) in local_invocations {
             let polled = if let Some(target) = self.actions.bound_invocations.get(&invocation) {

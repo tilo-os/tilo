@@ -1243,6 +1243,12 @@ impl tilo_ui_base::widget::controls::ActionControls for SearchField {
         self.opener.is_pending()
             || tilo_ui_base::widget::controls::has_pending_control_invocation(&*self.input)
     }
+
+    fn has_pending_pressed_control_invocation(&self) -> bool {
+        // Search opens on a key or a press of the person's own, never on a call.
+        self.opener.is_pending()
+            || tilo_ui_base::widget::controls::has_pending_pressed_control_invocation(&*self.input)
+    }
 }
 
 /// Content with a filter: a [`SearchField::filter`] in a band above the content, narrowing the

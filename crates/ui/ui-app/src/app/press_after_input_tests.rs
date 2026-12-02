@@ -286,3 +286,145 @@ fn a_press_waits_for_a_page_that_draws_it_later() {
         "and nothing is left waiting"
     );
 }
+
+/// A root holding a call the window queued itself, as a host script does, and no person's
+/// press names. The call is not attached to the window's control domain: it waits where the app
+/// put it, as one the window has not dispatched yet.
+struct QueuedCall {
+    call: Rc<RefCell<tilo_ui_base::widget::ActionEmitter<()>>>,
+    children: Vec<Box<dyn Widget>>,
+    child_node: Option<NodeId>,
+    rect: Rect,
+}
+
+impl Widget for QueuedCall {
+    tilo_ui_base::provides!(dyn tilo_ui_base::widget::controls::ActionControls);
+
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        theme: &Theme,
+        node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        let kids: Vec<NodeId> = self
+            .children
+            .iter_mut()
+            .map(|child| child.build_layout(taffy, theme, node_map))
+            .collect();
+        self.child_node = kids.first().copied();
+        taffy.widget_node(taffy::Style::default(), &kids, node_map, self)
+    }
+
+    fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        if let Ok(child_nodes) = taffy.children(node) {
+            for (child, &at) in self.children.iter_mut().zip(child_nodes.iter()) {
+                child.apply_layout(taffy, at, Point::new(self.rect.x0, self.rect.y0));
+            }
+        }
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &winit::event::WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) {
+        let Some(node) = self.child_node else {
+            return;
+        };
+        tilo_ui_base::widget::route_to_children(&mut self.children, &[node], event, ctx);
+    }
+
+    fn children(&self) -> Vec<&dyn Widget> {
+        self.children.iter().map(Box::as_ref).collect()
+    }
+
+    fn children_mut(&mut self) -> Vec<&mut (dyn Widget + '_)> {
+        self.children
+            .iter_mut()
+            .map(|child| child.as_mut() as &mut (dyn Widget + '_))
+            .collect()
+    }
+
+    fn name(&self) -> &'static str {
+        "QueuedCall"
+    }
+
+    fn get_rect(&self) -> Rect {
+        self.rect
+    }
+}
+
+impl tilo_ui_base::widget::controls::ActionControls for QueuedCall {
+    fn has_pending_control_invocation(&self) -> bool {
+        self.call.borrow().has_pending()
+    }
+
+    fn has_pending_pressed_control_invocation(&self) -> bool {
+        self.call.borrow().has_pending_pressed()
+    }
+}
+
+/// Keys typed while the window holds only a call it queued itself land at once: nothing the
+/// person pressed waits for them, so no character waits on that call.
+#[test]
+fn keys_typed_while_only_a_queued_call_is_pending_land_at_once() {
+    let name = tilo_ui_base::LocalState::new(String::new());
+    let read = name.clone();
+    let field = crate::widget::TextInput::from_state(&name)
+        .with_id("name")
+        .with_accessible_name("Display name");
+    let call = Rc::new(RefCell::new(tilo_ui_base::widget::ActionEmitter::new(
+        tilo_ui_controls::Bind::bound(
+            tilo_actions::ActionBinding::unit_for(
+                &crate::history_mode::testing::resource(),
+                "export",
+            )
+            .unwrap(),
+        ),
+    )));
+    let content = crate::widget::Column::new().push(Box::new(field));
+    let mut app = app_with_root(
+        crate::State::new(),
+        Box::new(QueuedCall {
+            call: Rc::clone(&call),
+            children: vec![Box::new(content)],
+            child_node: None,
+            rect: Rect::ZERO,
+        }),
+    );
+    layout(&mut app);
+    let field = find_rect(app.root_widget.as_ref(), "name")
+        .unwrap_or_else(|| panic!("the window draws the name field"));
+    click(&mut app, field.center());
+    call.borrow_mut().emit(()).unwrap();
+    for ch in "Ada".chars() {
+        app.surface_input(&Window, char_key(&ch.to_string()), false);
+    }
+    assert_eq!(
+        read.get(),
+        "Ada",
+        "a call the window queued itself holds no typing"
+    );
+}
+
+/// A click on Save after the person typed into the field runs after the typing, and the save
+/// holds every character: a pointer press never jumps ahead of held keys.
+#[test]
+fn a_save_clicked_after_typing_sees_the_typed_text() {
+    let (mut app, saved) = window(false);
+    let field = find_rect(app.root_widget.as_ref(), "name")
+        .unwrap_or_else(|| panic!("the window draws the name field"));
+    click(&mut app, field.center());
+    for ch in "Ada".chars() {
+        app.surface_input(&Window, char_key(&ch.to_string()), false);
+    }
+    let save = find_rect(app.root_widget.as_ref(), "save")
+        .unwrap_or_else(|| panic!("the window draws Save"));
+    click(&mut app, save.center());
+    assert_eq!(
+        saved.borrow().as_slice(),
+        ["Ada".to_owned()],
+        "the Save click sees the typed text"
+    );
+}

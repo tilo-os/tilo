@@ -128,6 +128,15 @@ pub trait ActionControls: Widget {
             .into_iter()
             .any(has_pending_control_invocation)
     }
+
+    /// [`Self::has_pending_control_invocation`], counting only intents a press of the person's
+    /// made: what the input typed after that press waits for, never a call the window queued for
+    /// itself.
+    fn has_pending_pressed_control_invocation(&self) -> bool {
+        self.children()
+            .into_iter()
+            .any(has_pending_pressed_control_invocation)
+    }
 }
 
 /// The ownership, drain and availability [`ActionControls`](crate::widget::controls::ActionControls)
@@ -485,6 +494,19 @@ pub fn has_pending_control_invocation(widget: &dyn Widget) -> bool {
         .children()
         .into_iter()
         .any(has_pending_control_invocation)
+}
+
+/// Whether a control intent the person's press made waits under `widget`: what the input typed
+/// after that press follows, where [`has_pending_control_invocation`] counts the window's own
+/// queued calls too.
+pub fn has_pending_pressed_control_invocation(widget: &dyn Widget) -> bool {
+    if let Some(controls) = capability::<dyn ActionControls>(widget) {
+        return controls.has_pending_pressed_control_invocation();
+    }
+    widget
+        .children()
+        .into_iter()
+        .any(has_pending_pressed_control_invocation)
 }
 
 /// A control whose press has nothing to run — no bound action and no handler of its own — says

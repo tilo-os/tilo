@@ -572,7 +572,7 @@ impl App {
                     .actions
                     .local_invocations
                     .iter()
-                    .find(|(id, (address, _))| !before.contains(*id) && *address == document.save)
+                    .find(|(id, local)| !before.contains(*id) && local.address == document.save)
                     .map(|(id, _)| *id);
                 if connected && self.actions.next_broker_request_id != broker_request {
                     self.close_admission.save_broker_request = broker_request;

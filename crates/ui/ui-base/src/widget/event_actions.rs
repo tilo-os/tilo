@@ -197,4 +197,9 @@ impl ActionControls for EventActions {
         self.actions.iter().any(ActionEmitter::has_pending)
             || controls::has_pending_control_invocation(self.content.as_ref())
     }
+
+    fn has_pending_pressed_control_invocation(&self) -> bool {
+        self.actions.iter().any(ActionEmitter::has_pending_pressed)
+            || controls::has_pending_pressed_control_invocation(self.content.as_ref())
+    }
 }

@@ -5,16 +5,17 @@
 //! opens would make no note, and say nothing. So the keys, and the text an input method commits,
 //! wait in order, each with the modifiers held when it was pressed, until the content stands; the
 //! frame that first lays it out hands them on, as if they had just been typed. Later, a key waits
-//! only while a press its app runs is unanswered, for what that press opens.
+//! only while an operation a press of the person's own made is unanswered, for what that press
+//! opens: a call the window, a timer or an agent makes holds no typing behind it.
 //!
 //! A key something in the window takes (a chord the window's framework answers, Tab moving the
 //! keyboard) is not held: only what nothing took waits. A press of the pointer is not held for
 //! content: what it lands on is what the person sees, and over a placeholder that is nothing a
 //! press could mean. It does wait while the tree holds a change no frame has drawn, and what it
 //! waits with: once a pointer's press waits, its release, moves and the wheel after it wait in
-//! the same order, so the click lands where the frame that draws the change put it. The pointer
-//! waits while the app still owes an answer to a key press too, as a key does: the frame that
-//! answer draws is the one a move or a wheel given then belongs to.
+//! the same order, so the click lands where the frame that draws the change put it. Keys queued
+//! before a press are the person typing: a press that follows them waits behind them, so a Save
+//! clicked after typing sees the typed text.
 
 use std::collections::VecDeque;
 
@@ -229,11 +230,11 @@ impl super::App {
     }
 
     /// Whether a press the window took still asks for a frame before the person sees what it
-    /// made: the control invocation it queued has not run, the app's answer to a call is still
-    /// on its way, or the tree that answer builds has not been laid out.
+    /// made: the invocation a press of the person's own queued has not run, the app's answer to
+    /// a call is still on its way, or the tree that answer builds has not been laid out.
     fn press_awaits_answer(&self) -> bool {
         if self.layout.structure_dirty
-            || tilo_ui_base::widget::controls::has_pending_control_invocation(
+            || tilo_ui_base::widget::controls::has_pending_pressed_control_invocation(
                 self.root_widget.as_ref(),
             )
             // The window sent a press to its app and the app has not answered it: what that
@@ -245,7 +246,13 @@ impl super::App {
         }
         #[cfg(feature = "model")]
         {
-            self.actions.bound_calls_running() || !self.actions.local_invocations.is_empty()
+            // Only an operation a press of the person's own made holds the input typed after
+            // it: a call the window, a timer or an agent made names no press, and what it
+            // produces never stands where the person's typing goes.
+            self.actions
+                .local_invocations
+                .values()
+                .any(|local| local.press.is_some())
         }
         #[cfg(not(feature = "model"))]
         {

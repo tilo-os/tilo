@@ -843,10 +843,11 @@ fn bound_components_keep_child_binding() {
         let close_probe = *app.actions.bound_invocations.keys().next().unwrap();
         app.actions.local_invocations.insert(
             close_probe,
-            (
-                tilo_actions::ActionAddress::new("bound:probe", "follow-up"),
-                tilo_actions::OperationKind::Effect,
-            ),
+            crate::app::runtime::LocalInvocation {
+                address: tilo_actions::ActionAddress::new("bound:probe", "follow-up"),
+                kind: tilo_actions::OperationKind::Effect,
+                press: None,
+            },
         );
         app.close_admission.save_waiting = true;
         app.close_admission.save_local = Some(close_probe);
