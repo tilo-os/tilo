@@ -389,6 +389,9 @@ struct Inner {
     past: RefCell<Option<(String, HashMap<String, Look>)>>,
     /// The moment the last id minted here leads with.
     minted: StdCell<u64>,
+    /// What ids are minted from instead of the clock and chance, and how many were
+    /// ([`ResourceStore::mint_from`]).
+    minting: RefCell<Option<(String, u64)>>,
     /// The text written here since [`ResourceStore::take_wrote`] was last asked.
     wrote: RefCell<Wrote>,
     /// What was read of each resource's history, by id, until a write of it or of what it
@@ -759,6 +762,7 @@ impl ResourceStore {
                 moment: StdCell::new(0),
                 past: RefCell::default(),
                 minted: StdCell::new(0),
+                minting: RefCell::default(),
                 wrote: RefCell::default(),
                 versions: RefCell::default(),
                 newest: RefCell::default(),
@@ -4584,10 +4588,32 @@ impl ResourceStore {
         }
     }
 
+    /// Mint every id from `identity` from now on, in turn, rather than from the clock and chance;
+    /// `None` mints as before. A step asked again from its start — an app's records moving into a
+    /// workspace, its seed with them, asked again on each pass until the workspace answered all of
+    /// it — then mints the same ids each time: what it writes again is the resources a pass that
+    /// went on without its answers already wrote, never copies beside them.
+    pub fn mint_from(&self, identity: Option<&str>) {
+        *self.inner.minting.borrow_mut() = identity.map(|identity| (identity.to_owned(), 0));
+    }
+
     /// A new id: the moment it is minted, then random digits. Ids minted here sort in the order
     /// they were made, so what lists resources by id lists them oldest first, as a person made
     /// them; ids minted on two devices at once still never meet.
     fn fresh(&self, prefix: &str) -> String {
+        if let Some((identity, count)) = &mut *self.inner.minting.borrow_mut() {
+            *count = count.saturating_add(1);
+            let digits = uuid::Uuid::new_v5(
+                &uuid::Uuid::NAMESPACE_OID,
+                format!("{identity}\u{0}{count}").as_bytes(),
+            )
+            .simple()
+            .to_string();
+            return format!(
+                "{prefix}{count:012x}{}",
+                digits.get(12..).unwrap_or_default()
+            );
+        }
         let minted = tilo_clock::unix_now_ms().max(self.inner.minted.get().saturating_add(1));
         self.inner.minted.set(minted);
         let random = uuid::Uuid::new_v4().simple().to_string();

@@ -119,6 +119,8 @@ pub struct ResourceService {
     /// Whether the service reads and writes the workspace's store
     /// ([`Service::keep_in_workspace`]).
     in_workspace: bool,
+    /// Whether a move into the workspace began its seed ([`Seeding`]).
+    seeding: Seeding,
     /// Where the app's resources open on the web, where this host mints their links
     /// ([`tilolang_tilo::share`]): set by the session that knows the workspace's entry.
     link_home: Option<tilolang_tilo::share::LinkHome>,
@@ -138,6 +140,15 @@ struct Unanswered {
     arguments: Map<String, Json>,
     invoker: tilo_actions::ActionInvoker,
     answer: tilo_actions::remote::Completer<Result<ActionOutput, ApiError>>,
+}
+
+/// Whether a move into the workspace began its seed. A move asked again after a pass went on
+/// without the workspace's answers seeds again, whatever of the seed the workspace took: that part
+/// is the resources this seed writes, not a workspace that holds the app already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seeding {
+    NotBegun,
+    Began,
 }
 
 /// Whether `error` is a run that met a read the workspace's store has not answered yet: one that
@@ -175,6 +186,7 @@ impl ResourceService {
             session_document: false,
             seed: None,
             in_workspace: false,
+            seeding: Seeding::NotBegun,
             link_home: None,
             out: None,
             unanswered: Vec::new(),
@@ -1489,6 +1501,9 @@ impl Service for ResourceService {
         // Its members are the workspace's own: the seed stages no one, and does only what the
         // person running it does.
         host.runtime().decide_by_workspace();
+        // The move is asked again from its start until the workspace answered all of it, and
+        // each time writes the same resources: what it mints is minted from the app it moves.
+        host.store().mint_from(Some(&app));
         // Seeded once something besides the app's root is kept: a root alone is what a seed the
         // workspace refused partway left (its keys were not here yet), and it is seeded again.
         let held = !owns
@@ -1513,7 +1528,12 @@ impl Service for ResourceService {
                 }
                 None => true,
             };
-        if !held && let Some(seed) = &self.seed {
+        // A seed that began on an earlier pass is seeded again whole: what the workspace took of
+        // it is the same resources this pass writes, and is no workspace holding the app's own.
+        if (self.seeding == Seeding::Began || !held)
+            && let Some(seed) = &self.seed
+        {
+            self.seeding = Seeding::Began;
             seed(&host)?;
             if let Some(refused) = host.store().take_refusal() {
                 return Err(refused);
@@ -1524,6 +1544,7 @@ impl Service for ResourceService {
         if !self.origins.borrow().is_empty() {
             self.host.settle_effects()?;
         }
+        host.store().mint_from(None);
         self.install(host);
         self.in_workspace = true;
         self.publications.update(&self.host, &self.planner);

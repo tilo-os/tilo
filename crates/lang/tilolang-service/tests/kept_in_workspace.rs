@@ -166,6 +166,16 @@ fn seed_as_ada(
     by: &str,
     policy: tilo_action_policy::WorkspacePolicy,
 ) -> (Result<bool, String>, String) {
+    let (mut service, source) = talk_service(by);
+    let held = std::rc::Rc::new(Store::governed(policy));
+    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = held;
+    let refused = service.keep_in_workspace(&store);
+    (refused, said_in(&source, &store))
+}
+
+/// The app of `talk(by)` as Ada's session runs it before it moves into a workspace, seeded with
+/// its first scenario run as her, and its source.
+fn talk_service(by: &str) -> (ResourceService, String) {
     let source = talk(by);
     let (ada, _) = Replica::new("ada", Workspace::new(), &[(source.as_str(), TALK_IDS)]);
     let mut service = ResourceService::of_app("test.talk", ada.host, "ada");
@@ -188,15 +198,16 @@ fn seed_as_ada(
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
-    let held = std::rc::Rc::new(Store::governed(policy));
-    let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = held;
-    let refused = service.keep_in_workspace(&store);
-    // The workspace as Ada's next session opens it: the app's service moved into the same store,
-    // which holds the app's resources now, so it seeds nothing.
-    let (again, _) = Replica::new("ada", Workspace::new(), &[(source.as_str(), TALK_IDS)]);
+    (service, source)
+}
+
+/// What the talk of `source` says in `store`, as Ada's next session opens it: the app's service
+/// moved into the same store, which holds the app's resources now, so it seeds nothing.
+fn said_in(source: &str, store: &std::rc::Rc<dyn tilo_service::WorkspaceStore>) -> String {
+    let (again, _) = Replica::new("ada", Workspace::new(), &[(source, TALK_IDS)]);
     let mut opened = ResourceService::of_app("test.talk", again.host, "ada");
     opened
-        .keep_in_workspace(&store)
+        .keep_in_workspace(store)
         .expect("the workspace opens again");
     let host = opened.host();
     let said = host
@@ -210,14 +221,131 @@ fn seed_as_ada(
                 .map(|action| action.id.clone())
         })
         .expect("the app's action that reads its lines");
-    let said = match host.runtime().invoke_action(
+    match host.runtime().invoke_action(
         &tilolang_runtime::Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
         (said.as_str(), vec![]),
     ) {
         Ok(tilolang_runtime::InvokeOutcome::Done(tilolang_runtime::Value::Text(said))) => said,
         other => panic!("the talk's lines are text: {other:?}"),
-    };
-    (refused, said)
+    }
+}
+
+/// [`Store`] over a device slow to answer, as the session's store is: every answer is kept by its
+/// command, and a step asked again reads it there rather than asking the device again. From its
+/// `nth` write on, it gives up on an answer: the workspace takes that write, and the pass goes on
+/// without the answer, every command after it answered as on its way, until the device answers
+/// again ([`Self::answers`]).
+struct Slow {
+    store: Store,
+    kept: std::cell::RefCell<std::collections::HashMap<String, Vec<u8>>>,
+    writes: std::cell::Cell<usize>,
+    nth: usize,
+    gave_up: std::cell::Cell<bool>,
+}
+
+impl Slow {
+    fn new(nth: usize) -> Self {
+        Self {
+            store: Store::ada_alone(),
+            kept: std::cell::RefCell::default(),
+            writes: std::cell::Cell::new(0),
+            nth,
+            gave_up: std::cell::Cell::new(false),
+        }
+    }
+
+    /// The device answers again, and the step asked again reads its answers.
+    fn answers(&self) {
+        self.gave_up.set(false);
+    }
+
+    fn on_its_way() -> Vec<u8> {
+        serde_json::to_vec(&collab_types::store::wire::Reply::Pending).expect("a reply encodes")
+    }
+}
+
+impl tilo_service::WorkspaceStore for Slow {
+    fn command(&self, app: &str, command: &[u8]) -> Result<Vec<u8>, String> {
+        let key = format!("{app}\u{0}{}", String::from_utf8_lossy(command));
+        if let Some(kept) = self.kept.borrow().get(&key) {
+            return Ok(kept.clone());
+        }
+        if self.gave_up.get() {
+            return Ok(Self::on_its_way());
+        }
+        let parsed: collab_types::store::wire::Command =
+            serde_json::from_slice(command).map_err(|error| error.to_string())?;
+        let writes = matches!(
+            parsed,
+            collab_types::store::wire::Command::Put { .. }
+                | collab_types::store::wire::Command::Edit { .. }
+                | collab_types::store::wire::Command::Remove { .. }
+                | collab_types::store::wire::Command::Batch(_)
+        );
+        let answer = self.store.command(app, command)?;
+        self.kept.borrow_mut().insert(key, answer.clone());
+        if writes {
+            self.writes.set(self.writes.get().saturating_add(1));
+            if self.writes.get() == self.nth {
+                self.gave_up.set(true);
+                return Ok(Self::on_its_way());
+            }
+        }
+        Ok(answer)
+    }
+
+    fn access(&self) -> Option<tilo_action_policy::MemberAccess> {
+        self.store.access()
+    }
+
+    fn moved(&self) {
+        self.kept.borrow_mut().clear();
+    }
+}
+
+/// A move whose pass went on without the workspace's answer to one of the seed's writes is asked
+/// again, and its seed ends whole, each line once: what the workspace took before the pass gave
+/// up is the same resources the move writes again, never a part that reads as the workspace
+/// holding the app already, and never copies beside it. Whichever write the pass gave up on.
+#[test]
+fn a_seed_asked_again_after_a_pass_went_on_without_its_answer_lands_whole_and_once() {
+    let mut interrupted = 0;
+    for nth in 1..=8 {
+        let (mut service, source) = talk_service("ada");
+        let slow = std::rc::Rc::new(Slow::new(nth));
+        let store: std::rc::Rc<dyn tilo_service::WorkspaceStore> = slow.clone();
+        let mut passes = 0;
+        loop {
+            passes += 1;
+            assert!(
+                passes <= 3,
+                "the move ends once the device answers (write {nth})"
+            );
+            match service.keep_in_workspace(&store) {
+                Ok(_) => break,
+                Err(error) => {
+                    assert!(
+                        tilolang_tilo::runtime::store::not_answered(&error),
+                        "a pass that went on without an answer waits for it, never refused \
+                         (write {nth}): {error}"
+                    );
+                    interrupted += 1;
+                    slow.answers();
+                }
+            }
+        }
+        // The workspace moved on: what is read of it now is what it holds.
+        store.moved();
+        assert_eq!(
+            said_in(&source, &store),
+            "Morning, from me | Morning, from someone else | Anyone there?",
+            "the seed landed whole and once when the pass gave up on its write {nth}"
+        );
+    }
+    assert!(
+        interrupted >= 2,
+        "passes went on without the answers to several of the seed's writes: {interrupted}"
+    );
 }
 
 /// A seed into a person's workspace does only what they do: a step it takes as someone who is
