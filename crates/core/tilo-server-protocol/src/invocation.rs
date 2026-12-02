@@ -756,7 +756,8 @@ fn declares(
 /// arguments: only their hash is in it.
 ///
 /// The call must be this workspace's; it must name the record the claim is of,
-/// the app it belongs to, or the resource kind the claim names; every action
+/// the app's published resource, or the resource kind the claim names, or be a
+/// press in the app's window, or name the app for a step of its history; every action
 /// the claim names must be the one the caller asked for; its certificate must
 /// verify and not be revoked; and the person who signed must be the member the
 /// claim names, under the same rules a change's kept invocation is checked by
@@ -874,10 +875,20 @@ pub fn carried_effect(
         return false;
     }
     let named = &target.address.resource;
-    // The call names the record the change is of, the app, the kind of it, or a resource the
-    // app publishes in it.
+    // The call names the record the change is of, the kind of it, or a resource the app
+    // publishes in it; or it is a press in one of the app's windows, which names the app by its
+    // id ([`sign_act_now`]) and covers only what is written within its run
+    // ([`within_press_run`]). Another call naming the app by its id covers only the app's
+    // history, as an opened change is read ([`outside_call`]).
+    let history_only = {
+        let members = claim.action.record_members();
+        !members.is_empty()
+            && members
+                .iter()
+                .all(|member| matches!(member, collab_types::claim::ClaimedAction::History(_)))
+    };
     let in_record = named == record.document
-        || named == record.app
+        || (named == record.app && (signed.pressed_in() == Some(record.app) || history_only))
         || names_app(named, record.app)
         || claim_names_kind(claim, named);
     let verbs = claimed_verbs(claim);
@@ -2035,8 +2046,8 @@ mod tests {
         phase a_call_at_a_tilolang_apps_own_resource_covers_the_apps_records;
         // A tilolang app publishes its own resource (`tl:<app>`), where it offers the actions
         // that take no record and those on its roots (`publish_package`): a call named there is
-        // the app's, as a call naming it by its id is, and a change of any of the app's records
-        // is inside it.
+        // the app's, and a change of any of the app's records is inside it. A call naming the
+        // app by its id covers them only as a press.
         {
             let (root, _) = UserIdentity::generate("Alice", 1);
             let key = SigningKey::from_bytes(&[7; 32]);
@@ -2077,10 +2088,45 @@ mod tests {
                 !outside(&at("tl:so.tilo.notes")),
                 "the app's own resource names the app"
             );
-            assert!(!outside(&at("so.tilo.notes")), "so does its id");
             assert!(
                 outside(&at("tl:so.tilo.other")),
                 "another app's resource is outside it"
+            );
+            // A call naming the app by its id is a press's form: one that is no press covers
+            // none of the app's records, and a press covers the fields its run edits.
+            assert!(outside(&at("so.tilo.notes")), "a call by the app's id that is no press");
+            let typed = collab_types::claim::ChangeClaim {
+                action: collab_types::claim::ClaimedAction::Edit {
+                    kind: "tl.so.tilo.notes.Notebook".into(),
+                    path: Vec::new(),
+                },
+                ..claim.clone()
+            };
+            let press = sign_act_now(
+                (WORKSPACE, "so.tilo.notes"),
+                serde_json::json!({"key": "title", "event": "press"}).as_object().unwrap().clone(),
+                &cert,
+                &key,
+                NOW,
+            )
+            .unwrap();
+            assert!(
+                !carried_effect(&press.signed, &record, &typed, None),
+                "a press in the app's window covers its records"
+            );
+            let unpressed = at("so.tilo.notes");
+            assert!(
+                carried_effect(unpressed.signed.as_deref().unwrap(), &record, &typed, None),
+                "a call by the app's id that is no press covers no field it edits"
+            );
+            // A step through the record's history stays inside any call naming the app.
+            let undone = collab_types::claim::ChangeClaim {
+                action: collab_types::claim::ClaimedAction::History(tilo_actions::HistoryOp::Undo),
+                ..claim.clone()
+            };
+            assert!(
+                !carried_effect(unpressed.signed.as_deref().unwrap(), &record, &undone, None),
+                "a history step under a call by the app's id"
             );
         }
 
