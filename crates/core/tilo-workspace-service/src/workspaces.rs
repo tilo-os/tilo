@@ -1503,6 +1503,10 @@ struct WorkspacesInner {
     /// before the write lands, so a list read before it is known to be behind
     /// ([`Workspaces::agents_written`]).
     agents_written: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// The agents this device follows its workspaces' lists of ([`FollowedAgents`]): what an
+    /// agent's key is admitted on, every call.
+    #[cfg(feature = "apps")]
+    followed_agents: std::sync::Mutex<std::sync::Weak<FollowedAgents>>,
     /// What members asking for content are answered from.
     content: content::ContentSlot,
     /// Channel access requests and commits of members waiting for the device's
@@ -2157,6 +2161,8 @@ impl Workspaces {
                 retiring: std::sync::Mutex::default(),
                 not_here: tokio::sync::watch::channel(Vec::new()).0,
                 agents_written: std::sync::Mutex::default(),
+                #[cfg(feature = "apps")]
+                followed_agents: std::sync::Mutex::default(),
                 content: content::ContentSlot::default(),
                 channel_notices: std::sync::Mutex::default(),
                 queued_admissions: std::sync::Mutex::default(),
@@ -2953,9 +2959,13 @@ impl Workspaces {
     /// Count a write of `app`'s record `record` in `workspace` that begins now, when it is the
     /// workspace's list of its agents ([`Self::agents_written`]).
     pub(crate) fn begins_write(&self, workspace: &str, app: &str, record: &str) {
-        if app == tilo_workspace_agent::OWNER
-            && record == collab_types::workspace_document_id(tilo_workspace_agent::KIND)
-        {
+        let write = ResourceWrite {
+            workspace: workspace.to_owned(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+            together: std::sync::Arc::default(),
+        };
+        if write.is_agents_list() {
             self.inner
                 .agents_written
                 .lock()

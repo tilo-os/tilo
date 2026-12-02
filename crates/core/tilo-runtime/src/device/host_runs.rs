@@ -121,14 +121,9 @@ impl crate::key_sessions::Sessions for HostRuns {
         &self,
         workspace: &str,
         key: &DeviceCert,
-        whose: Whose,
+        _: Whose,
     ) -> Result<(crate::key_sessions::SessionHost, Caller), String> {
-        key_run(
-            &self.provider()?,
-            workspace,
-            (key, whose),
-            (&self.actor, &self.policy_time),
-        )
+        key_run(&self.provider()?, workspace, key, &self.policy_time)
     }
 }
 
@@ -167,47 +162,30 @@ impl crate::key_sessions::Sessions for KeptRuns {
         &self,
         workspace: &str,
         key: &DeviceCert,
-        whose: Whose,
+        _: Whose,
     ) -> Result<(crate::key_sessions::SessionHost, Caller), String> {
         key_run(
             &self
                 .provider(workspace)
                 .map_err(|error| error.to_string())?,
             workspace,
-            (key, whose),
-            (&self.actor, &self.policy_time),
+            key,
+            &self.policy_time,
         )
     }
 }
 
-/// The run of `key`, `whose` it is, in `workspace` through `provider`: an agent's grant of the
-/// person's as an agent of `actor`'s named after the key, any device as its own person, which
-/// needs no root of theirs here.
-///
-/// The key's agent is named as the workspace lists every agent of its person's devices
-/// ([`tilo_actions::remote::device_agent_id`]): the run is admitted as the agent the record
-/// keeps, never as one it has no entry for.
+/// The run of `key` in `workspace` through `provider`: a device as its own person, an agent's
+/// key as the agent the workspace's record lists, acting for its person
+/// ([`RuntimeActionProvider::member_session`]).
 pub(super) fn key_run(
     provider: &RuntimeActionProvider,
     workspace: &str,
-    (key, whose): (&DeviceCert, Whose),
-    (actor, policy_time): (&str, &tilo_app_host::policy_clock::PolicyTime),
+    key: &DeviceCert,
+    policy_time: &tilo_app_host::policy_clock::PolicyTime,
 ) -> Result<(crate::key_sessions::SessionHost, Caller), String> {
-    let name = match key.device_label.trim() {
-        "" => "agent",
-        label => label,
-    };
-    let (run, caller) = match whose {
-        Whose::Own if key.capabilities.agent.is_some() => provider
-            .agent_session(workspace, actor, policy_time, |person| {
-                (
-                    tilo_actions::remote::device_agent_id(person, name),
-                    name.to_owned(),
-                )
-            })
-            .map(|(run, caller, _, _)| (run, caller)),
-        Whose::Own | Whose::Member => provider.member_session(workspace, key, policy_time),
-    }
-    .map_err(|error| error.to_string())?;
+    let (run, caller) = provider
+        .member_session(workspace, key, policy_time)
+        .map_err(|error| error.to_string())?;
     Ok((Arc::new(run), caller))
 }

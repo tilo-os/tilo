@@ -43,6 +43,13 @@ pub trait AgentRoster: Send + Sync {
     }
     /// The active agents the workspace's record names: its agent members.
     fn listed(&self, workspace: &str) -> Vec<ListedAgent>;
+    /// Why `agent` does not act in `workspace`, as its client reads it, where [`Self::lists`]
+    /// does not list it: paused, taken out, or never listed. Every refusal of an agent that is not
+    /// listed says this, on its first call and every call after.
+    fn refusal(&self, workspace: &str, agent: &str) -> String {
+        let _ = workspace;
+        format!("the workspace keeps no active agent {agent}")
+    }
     /// What `agent` may spend on the day its person counts: the limit its
     /// person set and what it spent of it. `None` where this host reads no
     /// such record, and then the agent works unmetered.

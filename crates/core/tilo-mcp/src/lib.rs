@@ -1293,7 +1293,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         // A request may have retained this server before HTTP DELETE or expiry
         // and only now reached it. Do not let it resume a retired run.
         if self.caller.execution_id().is_some() && !self.caller.execution_is_live() {
-            return Some(error(&id, -32000, "execution session ended"));
+            return Some(error(&id, -32000, &self.caller.execution_ended_words()));
         }
         let method = request
             .get("method")
@@ -1527,7 +1527,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         name: &str,
     ) -> Result<Option<[tokio::sync::SemaphorePermit<'_>; 2]>, Refused> {
         if self.caller.execution_id().is_some() && !self.caller.execution_is_live() {
-            return Err(Refused::new("unavailable", "execution session ended"));
+            return Err(Refused::new(
+                "unavailable",
+                self.caller.execution_ended_words(),
+            ));
         }
         self.turn("tools/call", &json!({"name": name}))
             .await

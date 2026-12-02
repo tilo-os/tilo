@@ -486,6 +486,23 @@ impl ExecutionPins {
         }
     }
 
+    /// End now every run admitted to `workspace` that `ends` gives words for, each with them:
+    /// what its client reads on its next call. How a run ends when what admitted it is withdrawn,
+    /// whatever withdrew it ([`super::Workspaces::end_runs_because`]): a run is never left to
+    /// find out on its own next call.
+    pub(super) fn end_runs_because(
+        &self,
+        workspace: WorkspaceId,
+        ends: &dyn Fn(&SessionAdmission) -> Option<String>,
+    ) {
+        // Read with the registry released: a run that ends meanwhile unregisters itself.
+        for admission in self.admissions(workspace).unwrap_or_default() {
+            if let Some(why) = ends(&admission) {
+                admission.caller().retire_execution_because(&why);
+            }
+        }
+    }
+
     pub(super) fn register_checked(
         self: &Arc<Self>,
         workspace: WorkspaceId,

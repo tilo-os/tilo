@@ -1,4 +1,5 @@
 //! Production collaboration routing, application broker facade and lifetime.
+pub use crate::collab_app_broker::AgentsPerson;
 use crate::collab_app_broker::AppBrokerState;
 pub use crate::route::CrdtRoute;
 use runtime_collab::event::CollabEvent;
@@ -660,18 +661,19 @@ impl AppActionBroker {
             .certified_local_action_provider(caller, presentation, own_connection)
     }
 
-    /// The calls of the listed agent `agent` acting for the person an already-issued signed
-    /// workspace admission certifies: a run of theirs, owned by that agent for that person
-    /// ([`AppBrokerState::certified_agent_run`]). No device is enrolled and no grant is minted.
+    /// The calls of the listed agent `agent` acting for its person, whom `person` admits: a run
+    /// of theirs, owned by that agent for that person, the one admission every agent's run goes
+    /// through ([`AppBrokerState::certified_agent_run`]). No device is enrolled and no grant is
+    /// minted.
     ///
     /// [`AppBrokerState::certified_agent_run`]: crate::collab_app_broker::AppBrokerState::certified_agent_run
-    pub fn certified_agent_run(
+    pub fn certified_agent_run<'a>(
         &self,
         caller: &tilo_actions::remote::Caller,
-        presentation: &[u8],
+        person: impl Into<AgentsPerson<'a>>,
         agent: (&str, Option<&tilo_user_identity::DeviceCert>),
     ) -> Result<Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>, String> {
-        self.state.certified_agent_run(caller, presentation, agent)
+        self.state.certified_agent_run(caller, person, agent)
     }
 
     /// The calls of the person whose key `certificate` certifies, as a link verified it: a run

@@ -13,6 +13,6 @@ pub use app_id::{
 pub use composing::{COMPOSING_LINGER, Composers};
 pub use member::{
     Acting, Actor, AgentSessionId, AutomationId, DIRECT_CONVERSATION_PREFIX, MemberId, ResourceId,
-    identity_color, key_agent_id, key_of_agent,
+    bare_agent_id, identity_color, is_key_agent, key_agent_id, key_of_agent,
 };
 pub use person::{PersonId, PersonIdError};

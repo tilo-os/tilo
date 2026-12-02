@@ -988,6 +988,16 @@ impl Host {
         Key { direct }
     }
 
+    /// `key`, certified by `cert`, calling this daemon's API as a program holding it does: what a
+    /// test that also dials the device link with the same key calls `/v1` and MCP with.
+    #[must_use]
+    pub fn key_held(&self, key: SigningKey, cert: DeviceCert) -> Key {
+        let label = cert.device_label.clone();
+        let direct =
+            tilo_api::direct::Direct::here(self.daemon().api_here(), key, cert, &label).unwrap();
+        Key { direct }
+    }
+
     /// One of the person's own devices, named `label`, as a key: what a page open on their
     /// workspace calls this daemon with, entered in the workspace as their device rather than
     /// as an agent of theirs.
@@ -1365,7 +1375,16 @@ impl Key {
             .mcp(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}))
             .await
             .unwrap();
-        answer["result"].clone()
+        // An error the connection answered instead of a result is the call's failure, in its
+        // words, as an MCP client shows it: never an empty answer that reads as done.
+        match answer.get("error") {
+            Some(error) => json!({
+                "isError": true,
+                "content": [{"type": "text", "text": error["message"].as_str().unwrap_or_default()}],
+                "error": error,
+            }),
+            None => answer["result"].clone(),
+        }
     }
 }
 

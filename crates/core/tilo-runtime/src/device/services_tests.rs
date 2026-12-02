@@ -4425,22 +4425,17 @@ fn a_runtimes_endpoint_relays_as_the_server_it_logged_in_to() {
 const OWN_KEY_AGENT_TEST: &str =
     "device::services::tests::an_own_keys_run_is_the_agent_its_workspace_lists";
 
-/// A key of the person's that reaches this computer runs as an agent of theirs named after the
-/// key: the workspace lists that agent as it lists every agent of its person's devices, the run
-/// is admitted as it, and its calls are answered.
-#[test]
-fn an_own_keys_run_is_the_agent_its_workspace_lists() {
-    use tilo_actions::remote::{ActionProvider as _, CatalogueQuery};
-
-    let Some(root) = isolated_root(OWN_KEY_AGENT_TEST) else {
-        return;
-    };
-    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
-    let workspace = daemon.workspace().unwrap();
+/// An agent's key of the person whose identity this test's root holds, `seed` its key, entered
+/// in `workspace` on its own link as every key of its person's is.
+fn own_agent_key(
+    daemon: &Daemon,
+    workspace: &str,
+    seed: u8,
+) -> (ed25519_dalek::SigningKey, tilo_user_identity::DeviceCert) {
     let dir = super::this_accounts_root_dir().unwrap();
     let record = tilo_identity::store::resolve_active_identity(&dir).unwrap();
     let identity = tilo_identity::store::load_from_path(record).unwrap();
-    let key = ed25519_dalek::SigningKey::from_bytes(&[0x4b; 32]);
+    let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
     let now = tilo_clock::unix_now_ns();
     let mut cert = tilo_user_identity::DeviceCert {
         user_public_key: identity.group_public_key(),
@@ -4455,16 +4450,68 @@ fn an_own_keys_run_is_the_agent_its_workspace_lists() {
         issuer: None,
     };
     tilo_user_identity::sign_device_cert(&mut cert, &identity).unwrap();
-    let time = daemon.policy_origin.capture().unwrap();
+    tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().enter(
+            workspace,
+            (&cert, &key as &dyn collab_types::signer::DeviceSigner),
+        ))
+        .expect("the key enters the workspace");
+    (key, cert)
+}
 
+/// The person takes `agent` out of `workspace`, from their own seat on the daemon.
+fn take_out(daemon: &Arc<Daemon>, workspace: &str, agent: &str) {
+    use tilo_actions::remote::ActionProvider as _;
+    let _runtime = tilo_rt::app().handle().enter();
+    let (tree, person) = daemon.connection_tree_in(Some(workspace)).unwrap();
+    let mut retire = tilo_actions::remote::InvokeRequest::plain(
+        tilo_actions::remote::RemoteActionTarget::workspace_governance(
+            workspace,
+            tilo_actions::remote::WORKSPACE_AGENT_DELETE,
+        ),
+        json!({ "agent": agent }).as_object().unwrap().clone(),
+    );
+    retire.wait_ms = Some(20_000);
+    let retired = tree
+        .invoke(&person, retire)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    assert!(
+        matches!(&retired, Some(Ok(receipt)) if matches!(receipt.status, tilo_actions::remote::ReceiptStatus::Completed { .. })),
+        "the person takes the agent out: {retired:?}"
+    );
+}
+
+/// An agent's key of the person's that reaches this computer over its link runs as the key's own
+/// agent: the workspace lists it under the key's label, the run is admitted as it, and its calls
+/// are answered. Once its person takes the agent out, the run ends saying why and the key's next
+/// run is refused in the same words.
+#[test]
+fn an_own_keys_run_is_the_agent_its_workspace_lists() {
+    use tilo_actions::remote::{ActionProvider as _, CatalogueQuery};
+
+    let Some(root) = isolated_root(OWN_KEY_AGENT_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (_key, cert) = own_agent_key(&daemon, &workspace, 0x4b);
+    let time = daemon.policy_origin.capture().unwrap();
     let (run, caller) = super::super::host_runs::key_run(
         &daemon.provider_for(&workspace).unwrap(),
         &workspace,
-        (&cert, crate::personal_devices::Whose::Own),
-        (&daemon.actor, &time),
+        &cert,
+        &time,
     )
     .expect("the key's run is admitted as its agent");
-    let agent = tilo_actions::remote::device_agent_id(&cert.user_public_key, "Ada's backend");
+    let agent = tilo_member_types::key_agent_id(&cert.device_public_key);
+    assert_eq!(
+        caller.acting().agent_id(),
+        Some(agent.as_str()),
+        "{caller:?}"
+    );
     let listed = tilo_rt::app()
         .handle()
         .block_on(daemon.workspaces.copies().agent_name(&workspace, &agent));
@@ -4480,6 +4527,98 @@ fn an_own_keys_run_is_the_agent_its_workspace_lists() {
         .flatten()
         .expect("the run answers");
     assert!(page.is_ok(), "the agent's run lists: {page:?}");
+
+    take_out(&daemon, &workspace, &agent);
+    let deadline = Instant::now() + tilo_test_env::hang_bound();
+    while caller.execution_is_live() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let ended = caller.execution_ended_words();
+    assert!(
+        ended.contains("taken out of the workspace"),
+        "the key's run ends, and says why: {ended}"
+    );
+    let provider = daemon.provider_for(&workspace).unwrap();
+    let refused = super::super::host_runs::key_run(&provider, &workspace, &cert, &time)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        refused.contains("taken out of the workspace"),
+        "the key's next run is refused in the same words: {refused}"
+    );
+}
+
+const HELD_KEY_RUN_TEST: &str =
+    "device::services::tests::a_keys_run_its_link_holds_is_refused_once_its_agent_is_taken_out";
+
+/// The run the sessions of the person's keys hold open between a key's calls over its link ends
+/// as the key's agent is taken out of the workspace: the key's next call is refused with the
+/// words why, never answered by the run it held, and so is every call after it.
+#[test]
+fn a_keys_run_its_link_holds_is_refused_once_its_agent_is_taken_out() {
+    use tilo_actions::remote::{CatalogueQuery, RemoteActionMessage};
+    use tilo_workspace_service::app_serving::AppActionServer as _;
+
+    let Some(root) = isolated_root(HELD_KEY_RUN_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let workspace_id = collab_types::WorkspaceId::parse(&workspace).unwrap();
+    let (_key, cert) = own_agent_key(&daemon, &workspace, 0x4c);
+    let sessions = Arc::clone(
+        daemon
+            .key_runs
+            .get()
+            .expect("this computer serves its keys"),
+    );
+    let caller =
+        tilo_workspace_join::key_caller::caller_of_key_here(&cert).in_workspace(&workspace);
+    let ask = || {
+        let asked = sessions
+            .serve_certified(
+                workspace_id,
+                &caller,
+                &cert,
+                RemoteActionMessage::CatalogueRequest {
+                    correlation: 1,
+                    query: CatalogueQuery::default(),
+                },
+            )
+            .expect("the key's link is answered")
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("answered in time");
+        match asked {
+            RemoteActionMessage::CatalogueResponse { result, .. } => result.map(drop),
+            other => panic!("a listing is answered with a listing: {other:?}"),
+        }
+    };
+    ask().expect("the key's run lists, and its sessions hold it");
+
+    take_out(
+        &daemon,
+        &workspace,
+        &tilo_member_types::key_agent_id(&cert.device_public_key),
+    );
+    let deadline = Instant::now() + tilo_test_env::hang_bound();
+    let refused = loop {
+        match ask() {
+            Err(refused) => break format!("{refused:?}"),
+            Ok(()) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            Ok(()) => panic!("the run the key's sessions held still answers"),
+        }
+    };
+    assert!(
+        refused.contains("taken out of the workspace"),
+        "the held run is refused, saying why: {refused}"
+    );
+    let again = format!("{:?}", ask().expect_err("every later call is refused"));
+    assert!(
+        again.contains("taken out of the workspace"),
+        "every later call says the same: {again}"
+    );
 }
 
 const SHELL_LINK_PROVIDER_TEST: &str =

@@ -269,6 +269,7 @@ impl Runs {
         let at = (workspace_id, key.device_public_key, whose);
         if let Some(run) = open.get(&at)
             && run.cert == *key
+            && run.caller.execution_is_live()
         {
             return Ok(Run::Open(Box::new((
                 Arc::clone(&run.host),
@@ -276,10 +277,20 @@ impl Runs {
             ))));
         }
         // A key that renewed its certificate starts its run again under the
-        // one it shows now.
+        // one it shows now. A run that something else ended (its agent taken out of the
+        // workspace) is let go of, and the key is told why: never served on.
         let renewed = open.remove(&at);
         if let Some(run) = renewed {
             run.host.retire_execution(&run.caller);
+            let why = run
+                .caller
+                .execution_lease()
+                .and_then(|lease| lease.ended_because().map(str::to_owned));
+            if run.cert == *key
+                && let Some(reason) = why
+            {
+                return Err(ActionCallError::Refused { reason });
+            }
         }
         if open.len() >= MAX_SESSIONS {
             return Err(ActionCallError::Unavailable {

@@ -418,19 +418,7 @@ impl AgentKeys for DeviceMadeKeys {
         request: &mut InvokeRequest,
     ) -> Result<(), String> {
         let (cert, agent_key) = self.current(key)?;
-        request.signed = None;
-        let invocation = tilo_server_protocol::invocation::sign_invocation_now(
-            &workspace.to_string(),
-            request,
-            &cert,
-            &agent_key,
-            tilo_clock::unix_now_ns(),
-        )
-        .map_err(|error| error.to_string())?;
-        request.signed = Some(Box::new(invocation));
-        tilo_server_protocol::invocation::sign_parts_now(request, &agent_key)
-            .map_err(|error| error.to_string())?;
-        Ok(())
+        sign_as(workspace, (&cert, &agent_key), request)
     }
 
     fn made(&self, key: &[u8; 32]) -> Option<(DeviceCert, SigningKey)> {
@@ -510,6 +498,78 @@ pub fn this_device() -> Result<Arc<dyn AgentKeys>, String> {
     })))
 }
 
+/// Sign `request` in `workspace` as the agent key `key` its certificate `cert` names: the
+/// invocation and each of its parts.
+fn sign_as(
+    workspace: WorkspaceId,
+    (cert, key): (&DeviceCert, &SigningKey),
+    request: &mut InvokeRequest,
+) -> Result<(), String> {
+    request.signed = None;
+    let invocation = tilo_server_protocol::invocation::sign_invocation_now(
+        &workspace.to_string(),
+        request,
+        cert,
+        key,
+        tilo_clock::unix_now_ns(),
+    )
+    .map_err(|error| error.to_string())?;
+    request.signed = Some(Box::new(invocation));
+    tilo_server_protocol::invocation::sign_parts_now(request, key)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// An agent's key the program it serves holds (`TILO_AGENT_KEY`), its person's root having
+/// certified it: it signs that agent's calls while its person has not revoked it, reading their
+/// revocations from `grants` on every signing, and makes no other key.
+struct HeldKey {
+    cert: DeviceCert,
+    key: SigningKey,
+    grants: Arc<dyn AgentGrants>,
+}
+
+impl HeldKey {
+    /// The key, while `key` names it and its person has not revoked it.
+    fn current(&self, key: &[u8; 32]) -> Result<(&DeviceCert, &SigningKey), String> {
+        if *key != self.cert.device_public_key {
+            return Err("no key this program holds".to_owned());
+        }
+        match self.revocation(&self.cert.user_public_key, key)? {
+            Some(_) => Err(REVOKED.to_owned()),
+            None => Ok((&self.cert, &self.key)),
+        }
+    }
+}
+
+impl AgentKeys for HeldKey {
+    fn grant(&self, _: WorkspaceId, _: &str, _: &str, _: [u8; 32]) -> Result<[u8; 32], String> {
+        Err("a key its program holds makes no other key".to_owned())
+    }
+
+    fn sign(
+        &self,
+        workspace: WorkspaceId,
+        key: &[u8; 32],
+        request: &mut InvokeRequest,
+    ) -> Result<(), String> {
+        sign_as(workspace, self.current(key)?, request)
+    }
+
+    fn made(&self, key: &[u8; 32]) -> Option<(DeviceCert, SigningKey)> {
+        let (cert, key) = self.current(key).ok()?;
+        Some((cert.clone(), key.clone()))
+    }
+
+    fn revocation(
+        &self,
+        person: &[u8; 32],
+        key: &[u8; 32],
+    ) -> Result<Option<RevocationEntry>, String> {
+        self.grants.revocation(person, key)
+    }
+}
+
 /// One agent's key in one workspace, as this device made it: what signs every call the agent
 /// makes there.
 #[derive(Clone)]
@@ -556,6 +616,36 @@ impl AgentSigner {
             },
             caller,
         ))
+    }
+
+    /// The agent key `key` that `cert` certifies, held by the program it serves, in `workspace`:
+    /// what signs every call of that agent's run, as [`Self::grant`]'s key signs a device's
+    /// agent's.
+    ///
+    /// # Errors
+    /// The workspace is no workspace id, or `cert` certifies another key.
+    pub fn held(workspace: &str, cert: DeviceCert, key: SigningKey) -> Result<Self, String> {
+        Self::held_by(Arc::new(Installed), workspace, cert, key)
+    }
+
+    /// [`Self::held`], its person's revocations read from `grants`.
+    fn held_by(
+        grants: Arc<dyn AgentGrants>,
+        workspace: &str,
+        cert: DeviceCert,
+        key: SigningKey,
+    ) -> Result<Self, String> {
+        let id = WorkspaceId::parse(workspace).ok_or("the agent's workspace is no workspace id")?;
+        if key.verifying_key().to_bytes() != cert.device_public_key {
+            return Err("the certificate certifies another key".to_owned());
+        }
+        let (public, person) = (cert.device_public_key, cert.user_public_key);
+        Ok(Self {
+            keys: Arc::new(HeldKey { cert, key, grants }),
+            workspace: id,
+            key: public,
+            person,
+        })
     }
 
     /// Why the agent's key signs nothing more, once its person revoked it ([`REVOKED`]) or their
@@ -889,6 +979,47 @@ mod tests {
                 })
                 .cloned())
         }
+    }
+
+    /// A key its program holds signs its agent's calls until the person takes it back, and
+    /// signs nothing after: no call, and no frame of a connection dialled as it.
+    #[test]
+    fn a_held_key_signs_nothing_once_its_person_revoked_it() {
+        let root = Arc::new(TestRoot::new());
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let workspace = WorkspaceId::new();
+        let mut cert = DeviceCert {
+            user_public_key: root.person(),
+            device_public_key: key.verifying_key().to_bytes(),
+            device_label: "Reviewer's agent".into(),
+            capabilities: DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces),
+            issued_at_ns: tilo_clock::unix_now_ns().saturating_sub(60_000_000_000),
+            expires_at_ns: Some(tilo_clock::unix_now_ns().saturating_add(3_600_000_000_000)),
+            signature: [0; 64],
+            issuer: None,
+        };
+        sign_device_cert(&mut cert, &root.root).unwrap();
+        let signer = AgentSigner::held_by(
+            Arc::clone(&root) as Arc<dyn AgentGrants>,
+            &workspace.to_string(),
+            cert.clone(),
+            key,
+        )
+        .unwrap();
+        let mut asked = request();
+        signer.sign(&mut asked).expect("the held key signs");
+        assert!(asked.signed.is_some());
+        assert!(signer.signing().is_ok());
+
+        root.revoke(cert.device_public_key);
+        let mut asked = request();
+        assert!(
+            matches!(signer.sign(&mut asked), Err(ActionCallError::Refused { ref reason }) if reason == REVOKED),
+            "a revoked key signs no call"
+        );
+        assert!(asked.signed.is_none());
+        assert_eq!(signer.revoked().as_deref(), Some(REVOKED));
+        assert!(signer.signing().is_err(), "nor any connection's frame");
     }
 
     /// A provisioned device the environment names, whose key this process took as its daemon

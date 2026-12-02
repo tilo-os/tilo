@@ -803,6 +803,20 @@ pub fn key_of_agent(agent: &str) -> Option<[u8; 32]> {
     hex::decode(hex).ok()?.try_into().ok()
 }
 
+/// The agent id `agent` names, in its one spelling: an actor string (`agent:mcp-7`) names the
+/// same agent as its bare id (`mcp-7`), and every comparison of agents compares this.
+#[must_use]
+pub fn bare_agent_id(agent: &str) -> &str {
+    agent.strip_prefix("agent:").unwrap_or(agent)
+}
+
+/// Whether `agent`, in either spelling ([`bare_agent_id`]), is the agent of the key
+/// `device_public_key` ([`key_agent_id`]).
+#[must_use]
+pub fn is_key_agent(agent: &str, device_public_key: &[u8; 32]) -> bool {
+    bare_agent_id(agent) == key_agent_id(device_public_key)
+}
+
 /// What [`key_agent_id`] starts with.
 const KEY_AGENT_PREFIX: &str = "grant-";
 

@@ -51,7 +51,7 @@ impl VerifiedActionCaller {
 /// the one point every one of them passes, so the durable owner and every
 /// later comparison see one spelling.
 pub(super) fn delegated_agent_name(agent: &str) -> &str {
-    agent.strip_prefix("agent:").unwrap_or(agent)
+    tilo_member_types::bare_agent_id(agent)
 }
 
 /// The person and device an owner names, for an owner that retains an

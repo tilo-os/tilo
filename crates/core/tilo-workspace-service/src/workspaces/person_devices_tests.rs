@@ -1240,3 +1240,118 @@ async fn the_founding_device_s_revocation_reaches_the_others_through_the_record(
     );
     drop(desk);
 }
+
+/// An agent the person takes out of their workspace on their laptop acts no more on their desktop,
+/// which keeps the workspace and so runs its keys: the desktop ends the runs of the agent's key
+/// where the record's change lands there, with no call of the key's and no word between the two
+/// sessions.
+#[tokio::test]
+async fn an_agent_retired_on_one_device_ends_its_keys_runs_on_the_other() {
+    use tilo_actions::remote::{WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_DELETE};
+    use tilo_user_identity::AgentScope;
+
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (desk, desk_cert, laptop, own) = desk_and_laptop(one.path(), two.path()).await;
+    let followed = super::super::FollowedAgents::new(desk.workspaces());
+    let following = tokio::spawn(std::sync::Arc::clone(&followed).follow());
+    let (agent_key, agent_cert) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "Scout",
+        DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces),
+    );
+    let agent = tilo_member_types::key_agent_id(&agent_cert.device_public_key);
+    super::super::fixtures::ask_agents(
+        desk.workspaces(),
+        &own,
+        &desk_cert,
+        (
+            WORKSPACE_AGENT_CREATE,
+            serde_json::json!({ "name": "Scout", "id": agent }),
+        ),
+    )
+    .await
+    .expect("the person lists the key's agent");
+    let listed = |workspaces: &Workspaces| {
+        let (workspaces, own, agent) = (workspaces.clone(), own.clone(), agent.clone());
+        async move {
+            workspaces
+                .listed_agents(&own)
+                .await
+                .iter()
+                .any(|listed| listed.id == agent)
+        }
+    };
+    desk.workspaces().keep_issued_device(&agent_cert, "").await;
+    desk.workspaces()
+        .enter(&own, (&agent_cert, &agent_key))
+        .await
+        .expect("the agent's key enters the workspace on the desktop");
+    let run = desk
+        .workspaces()
+        .admit_key(&own, &agent_cert, Vec::new())
+        .await
+        .expect("the key's run is admitted on the desktop");
+    assert!(run.caller().execution_is_live());
+    assert_eq!(
+        run.caller().acting().agent_id(),
+        Some(agent.as_str()),
+        "the key's run is its agent's: {:?}",
+        run.caller()
+    );
+    assert_eq!(
+        followed_agents(&followed, &own),
+        vec![agent.clone()],
+        "the desktop's roster names the agent"
+    );
+    tilo_test_env::within("the laptop reads the agent listed", async {
+        while !listed(laptop.workspaces()).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    let laptop_cert = laptop.workspaces().device_cert().clone();
+    super::super::fixtures::ask_agents(
+        laptop.workspaces(),
+        &own,
+        &laptop_cert,
+        (
+            WORKSPACE_AGENT_DELETE,
+            serde_json::json!({ "agent": agent }),
+        ),
+    )
+    .await
+    .expect("the person takes the agent out on their laptop");
+    assert!(
+        !listed(laptop.workspaces()).await,
+        "the laptop's list no longer names the agent"
+    );
+    tilo_test_env::within("the desktop reads the agent taken out", async {
+        while listed(desk.workspaces()).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let ended = tokio::time::timeout(Duration::from_secs(20), async {
+        while run.caller().execution_is_live() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        ended.is_ok(),
+        "the desktop ends the retired agent's run; its roster names {:?}",
+        followed_agents(&followed, &own)
+    );
+    following.abort();
+    drop(laptop);
+}
+
+/// The agents `followed`'s roster names in `workspace`, as a broker admits them.
+fn followed_agents(followed: &super::super::FollowedAgents, workspace: &str) -> Vec<String> {
+    followed
+        .listed(workspace)
+        .into_iter()
+        .map(|agent| agent.id)
+        .collect()
+}

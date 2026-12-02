@@ -232,27 +232,74 @@ impl AppBrokerState {
         Ok(self.checked_local_host(caller, presentation, own_connection)?)
     }
 
-    /// The calls of `agent`, which the workspace's record lists, acting for the person
-    /// `caller`'s existing signed admission (`presentation`) certifies: a run of theirs,
-    /// carrying that admission with the agent's delegation as its origin, so a host action
-    /// is owned by this agent acting for this person and nobody else. The delegation is
-    /// checked again, against the record, on every revalidation; the agent's own signature
-    /// never stands in for it. The workspace's grants and its asked records still decide each
-    /// call. No device is enrolled and no grant is minted.
+    /// The calls of `agent`, which the workspace's record lists, acting for its person: the one
+    /// admission every agent's run goes through. `person` admits that person, by the signed
+    /// admission their device presented for `caller`, them ([`AgentsPerson::Presented`]), or by
+    /// the agent's key the link that carries `caller`, the agent, verified
+    /// ([`AgentsPerson::Key`]). The run carries that admission with the agent's delegation as its
+    /// origin, so a host action is owned by this agent acting for this person and nobody else,
+    /// decided by what the person may now, capped as their device or the key is. The delegation
+    /// is checked again, against the record, on every revalidation; the agent's own signature
+    /// never stands in for it. No device is enrolled and no grant is minted.
     ///
     /// # Errors
     /// The admission does not verify or names another caller, or the record lists no such
-    /// agent, or the person's device is one the workspace caps and `grant`, the agent key's
-    /// certificate, is no grant their root signed for that agent here.
-    pub fn certified_agent_run(
+    /// agent, or the person's device or the key is one the workspace caps and `grant`, the agent
+    /// key's certificate, is no grant their root signed for that agent here.
+    pub fn certified_agent_run<'a>(
         self: &Arc<Self>,
         caller: &Caller,
-        presentation: &[u8],
+        person: impl Into<AgentsPerson<'a>>,
         (agent, grant): (&str, Option<&tilo_user_identity::DeviceCert>),
     ) -> Result<Arc<dyn ActionProvider + Send + Sync>, String> {
-        let checked = self.checked_local_host(caller, presentation, false)?;
-        let workspace = checked.admission.workspace.clone();
-        let mut admitted = checked.admission.admitted.clone();
+        let (workspace, mut admitted, time) = match person.into() {
+            AgentsPerson::Presented(presentation) => {
+                let checked = self.checked_local_host(caller, presentation, false)?;
+                // A foreign device's agent is capped as the device is, as `certified_origin`
+                // caps it.
+                let mut admitted = checked.admission.admitted.clone();
+                admitted.verified.capped |= checked.effective.is_foreign_device();
+                (
+                    checked.admission.workspace.clone(),
+                    admitted,
+                    checked.admission.policy_time.clone(),
+                )
+            }
+            AgentsPerson::Key(certificate) => {
+                // The agent its key's certificate names, acting for the person whose root
+                // certified it, as the link verified the key: its calls carry the key's own
+                // signature, which the client holding the key makes.
+                let workspace = caller
+                    .workspace()
+                    .ok_or("an exact admitted workspace is required")?;
+                let person = super::person_id_for_root(certificate.user_public_key);
+                if certificate.capabilities.agent.is_none()
+                    || grant != Some(certificate)
+                    || caller
+                        .acting()
+                        .agent_id()
+                        .map(tilo_member_types::bare_agent_id)
+                        != Some(tilo_member_types::bare_agent_id(agent))
+                    || !tilo_member_types::is_key_agent(agent, &certificate.device_public_key)
+                    || caller.acting().acted_for_person() != Some(person.as_str())
+                    || caller.user_public_key() != Some(&certificate.user_public_key)
+                    || caller.device_public_key() != Some(&certificate.device_public_key)
+                {
+                    return Err("caller is not the agent its link verified".into());
+                }
+                let time = self
+                    .registered_policy_time()?
+                    .ok_or("original policy clock unavailable")?;
+                let admitted = self
+                    .admit_certificate(
+                        &super::CrdtRoute::cluster(workspace),
+                        certificate,
+                        caller.is_foreign_device(),
+                    )
+                    .map_err(|error| error.to_string())?;
+                (workspace.to_owned(), admitted, Some(time))
+            }
+        };
         admitted.agent_grant = grant.cloned();
         let roster = self
             .services
@@ -261,9 +308,9 @@ impl AppBrokerState {
             .ok_or("this host reads no workspace's agents")?;
         super::agent_cert::admit_listed_agent(roster, &workspace, &mut admitted, agent)?;
         let origin = InvocationCaller::Local {
-            route: super::CrdtRoute::cluster(workspace),
+            route: super::CrdtRoute::cluster(&workspace),
             admitted: Box::new(admitted),
-            time: checked.admission.policy_time.clone(),
+            time,
             pressed: false,
         };
         Ok(Arc::new(super::action_provider::BrokerApi::for_run(
@@ -287,6 +334,8 @@ impl AppBrokerState {
         caller: &Caller,
         certificate: &tilo_user_identity::DeviceCert,
     ) -> Result<Arc<dyn ActionProvider + Send + Sync>, String> {
+        // An agent's key acts as its agent, through the one admission of agents' runs
+        // ([`Self::certified_agent_run`]): here the person alone, whom the agent never is.
         let origin = self.certified_origin(caller, certificate, false)?;
         Ok(Arc::new(super::action_provider::BrokerApi::for_run(
             Arc::clone(self),
@@ -446,6 +495,13 @@ impl AppBrokerState {
         presentation: &[u8],
         own_connection: bool,
     ) -> Result<Arc<CertifiedLocalActionProvider>, String> {
+        // The caller is the person the certificate names, never an agent acting for them: an
+        // agent's calls are its own run (`certified_agent_run`), decided as
+        // the agent the workspace's record lists, and never on a person's admission, whichever
+        // key presented it.
+        if caller.acting().agent_id().is_some() {
+            return Err("an agent acts in its own run, never on the person's admission".into());
+        }
         // This api never falls back to the legacy wall clock during verification.
         self.registered_policy_time()?
             .ok_or("original policy clock unavailable")?;
@@ -461,14 +517,7 @@ impl AppBrokerState {
             .certificate
             .as_ref()
             .ok_or("original certificate unavailable")?;
-        // The caller is the person the certificate names, or an agent of theirs acting for them
-        // under that same key: what the agent may do is still the workspace's grants, never the
-        // person's own.
-        let person = caller
-            .acting()
-            .person_id()
-            .or_else(|| caller.acting().acted_for_person());
-        if person != Some(admission.admitted.actor_key.as_str())
+        if caller.acting().person_id() != Some(admission.admitted.actor_key.as_str())
             || caller.user_public_key() != Some(&certificate.user_public_key)
             || caller.device_public_key() != Some(&certificate.device_public_key)
         {
@@ -1131,5 +1180,22 @@ mod tests {
         );
         assert_eq!(page.revision, "revision");
         assert_eq!(page.next_cursor, [1]);
+    }
+}
+
+/// What admits the person an agent's run acts for ([`AppBrokerState::certified_agent_run`]).
+#[derive(Clone, Copy, Debug)]
+pub enum AgentsPerson<'a> {
+    /// The person's own signed workspace admission, which their device presented: the run's
+    /// caller is them.
+    Presented(&'a [u8]),
+    /// The agent's key, as the link that carries its calls verified it: the run's caller is the
+    /// agent the key is, and the key's certificate is the grant its person's root signed for it.
+    Key(&'a tilo_user_identity::DeviceCert),
+}
+
+impl<'a> From<&'a [u8]> for AgentsPerson<'a> {
+    fn from(presentation: &'a [u8]) -> Self {
+        Self::Presented(presentation)
     }
 }

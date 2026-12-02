@@ -18,6 +18,8 @@ pub struct ExecutionLease {
     minted: u64,
     /// When it was closed, in [`ORDER`]; zero while it is live.
     closed: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// Why it was closed, in the words the run's caller reads, where whoever closed it said.
+    why: std::sync::Arc<std::sync::OnceLock<String>>,
 }
 impl PartialEq for ExecutionLease {
     fn eq(&self, other: &Self) -> bool {
@@ -40,6 +42,7 @@ impl ExecutionLease {
             live: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             minted: next(),
             closed: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            why: std::sync::Arc::default(),
         }
     }
 
@@ -56,6 +59,22 @@ impl ExecutionLease {
             std::sync::atomic::Ordering::Acquire,
         );
         self.live.store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    /// [`Self::close`], saying why in the words the run's caller reads on its next call: what
+    /// ended a run its client did not end itself. The first reason given stands.
+    pub fn close_because(&self, why: impl Into<String>) {
+        let _ = self.why.set(why.into());
+        self.close();
+    }
+
+    /// Why this execution was closed, where whoever closed it said ([`Self::close_because`]).
+    #[must_use]
+    pub fn ended_because(&self) -> Option<&str> {
+        if self.is_live() {
+            return None;
+        }
+        self.why.get().map(String::as_str)
     }
 
     /// Whether this execution was minted after `ended` closed: the connection that replaced it,

@@ -604,6 +604,112 @@ tilo_test_env::scenario! {
         assert!(state.revalidate_admission(&route, &scribe).is_ok());
     }
 
+    phase a_key_agent_holds_no_more_than_its_person_holds_now;
+    // An agent's key acts as its listed agent with its person's role, capped: what its person
+    // may run and an agent's role may not is refused it, and a right its person loses is the
+    // agent's no more on its next call.
+    {
+        use crate::test_support::{Grants as _, KindSet, TreePath};
+        use tilo_action_policy::roles::governance;
+        let owner_root = SigningKey::from_bytes(&[47; 32]);
+        let owner = person_id_for_root(owner_root.verifying_key().to_bytes());
+        let ada_root = SigningKey::from_bytes(&[48; 32]);
+        let ada = person_id_for_root(ada_root.verifying_key().to_bytes());
+        let keys = [[49; 32], [50; 32]].map(|seed| SigningKey::from_bytes(&seed));
+        let [owners, adas] = keys.each_ref().map(|key| {
+            tilo_member_types::key_agent_id(&key.verifying_key().to_bytes())
+        });
+        let mut workspace = crate::test_support::Workspace::new(
+            crate::test_support::WorkspaceId::from_u128(47),
+            "Keys",
+        );
+        workspace.policy.set_owner(owner.clone());
+        workspace.policy.add_member(ada.clone(), Role::Editor);
+        let workspace_id = workspace.policy.workspace.clone();
+        for (agent, person) in [(&owners, &owner), (&adas, &ada)] {
+            workspace.allow(
+                Grantee::agent(agent.clone(), person.clone()),
+                &TreePath::root(),
+                KindSet::READ_UNDOABLE,
+            );
+        }
+        let route = CrdtRoute::cluster(workspace.id().to_string());
+        let notes = workspace.policy.node().app("so.tilo.notes");
+        let set_role = roles::governance_action(&workspace_id, governance::SET_ROLE);
+        let mut tree = WorkspaceTree::default();
+        tree.workspaces.push(workspace);
+        let workspace_id = tree.workspaces[0].id().to_string();
+        let kept = crate::test_support::KeptAgents::default()
+            .listing(&workspace_id, (&owners, &owner))
+            .listing(&workspace_id, (&adas, &ada));
+        // The key's own run: its person's root, on the agent's key.
+        let on_key = |root: &SigningKey, key: &SigningKey| VerifiedJoinIdentity {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: key.verifying_key().to_bytes(),
+            capped: false,
+        };
+        let answer = |admitted: &AdmittedJoinIdentity,
+                      tree: &WorkspaceTree,
+                      node: &TreePath,
+                      kind: ActionKind| {
+            admitted
+                .with_authority(Some(&tree.desktop), &route.cluster_id, |access| {
+                    access
+                        .authority()
+                        .decide(node, kind, &tilo_action_policy::Context::at_secs(0))
+                        .answer
+                })
+                .unwrap()
+        };
+
+        let person = admit_verified_join(&tree, &route, verified_device(&owner_root)).unwrap();
+        let mut owners_agent =
+            admit_verified_join(&tree, &route, on_key(&owner_root, &keys[0])).unwrap();
+        admit_listed_agent(&kept, &workspace_id, &mut owners_agent, &owners).unwrap();
+        assert_eq!(
+            answer(&person, &tree, &set_role, roles::GOVERNANCE_KIND),
+            Answer::Allow,
+            "the owner sets a member's role"
+        );
+        assert_eq!(
+            answer(&owners_agent, &tree, &set_role, roles::GOVERNANCE_KIND),
+            Answer::Deny,
+            "their agent's key, capped at an agent's role, does not"
+        );
+
+        let mut adas_agent =
+            admit_verified_join(&tree, &route, on_key(&ada_root, &keys[1])).unwrap();
+        admit_listed_agent(&kept, &workspace_id, &mut adas_agent, &adas).unwrap();
+        assert_eq!(
+            answer(&adas_agent, &tree, &notes, ActionKind::Undoable),
+            Answer::Allow,
+            "an editor's agent changes notes"
+        );
+        let membership = tree.shared();
+        let fanout = Arc::new(FanoutState::new());
+        let (state, _bridge_rx) = AppBrokerState::new_configured(
+            &fanout,
+            PeerPublisher::disabled(),
+            Some(membership.authority()),
+            None,
+            None,
+            crate::services::ProcessServices {
+                agents: Some(Arc::new(kept.clone())),
+                ..membership.services()
+            },
+        );
+        membership.write().workspaces[0]
+            .policy
+            .add_member(ada, Role::Viewer);
+        let now = state.revalidate_admission(&route, &adas_agent).unwrap();
+        assert_eq!(now.role, Role::Viewer, "the agent holds its person's role now");
+        assert_eq!(
+            answer(&now, &membership.read(), &notes, ActionKind::Undoable),
+            Answer::Deny,
+            "a right its person lost is the agent's no more"
+        );
+    }
+
     phase non_owner_cannot_claim_an_agent_actor;
     {
         let member = SigningKey::from_bytes(&[45; 32]);

@@ -1154,6 +1154,10 @@ impl tilo_app_host::services::AgentRoster for RecordedAgents {
     fn spend(&self, workspace: &str, agent: &str) -> Option<runtime_collab::AgentSpend> {
         self.session.spend(workspace, agent)
     }
+
+    fn refusal(&self, workspace: &str, agent: &str) -> String {
+        self.followed.refusal(workspace, agent)
+    }
 }
 
 /// `workspace` as `workspaces` hold it here, with its name: its member copy, or the workspace

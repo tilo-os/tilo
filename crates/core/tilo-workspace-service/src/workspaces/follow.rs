@@ -42,6 +42,17 @@ impl ResourceWrite {
                 || tilo_resource_store::content_resource(&self.record)
                     .is_some_and(|(_, id)| id == record))
     }
+
+    /// Whether this write changed its workspace's list of its agents, as this device wrote it
+    /// or took in another's change to it: the one test whoever keeps the list current wakes by.
+    #[must_use]
+    pub fn is_agents_list(&self) -> bool {
+        self.is(
+            &self.workspace,
+            tilo_workspace_agent::OWNER,
+            &collab_types::workspace_document_id(tilo_workspace_agent::KIND),
+        )
+    }
 }
 
 /// What taking a member's write into the host's copy did.

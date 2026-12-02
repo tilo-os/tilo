@@ -175,25 +175,46 @@ pub(super) fn admit_listed_agent(
     // agent of the same id.
     let agent = tilo_member_types::MemberId::agent(agent_id, admitted.actor_key.clone());
     if !roster.lists(workspace, &agent) {
-        return Err(format!("the workspace keeps no active agent {agent_id}"));
+        return Err(roster.refusal(workspace, agent_id));
     }
     admitted.role = roles::agent_policy::role(admitted.role);
     admitted.agent_id = Some(agent_id.to_string());
-    admitted.session_delegated = true;
+    // A session one of its person's devices handed the agent is delegated; an agent acting on
+    // its own key is not: it reads and changes what both its grants and its person's allow
+    // (`resource_read::agent_person`).
+    admitted.session_delegated = !admitted
+        .certificate
+        .iter()
+        .chain(&admitted.agent_grant)
+        .any(|key| tilo_member_types::is_key_agent(agent_id, &key.device_public_key));
     Ok(())
 }
 
 /// Whether `admitted` carries a grant its person's root signed, in force now, for the agent
 /// `agent_id` in `workspace`: the person's yes, given when they let in the computer the agent
-/// runs on, which is often no device of Tilo's and so one the workspace caps.
+/// runs on, which is often no device of Tilo's and so one the workspace caps. An agent's key
+/// is such a grant for the agent it is (`grant-<key>`, [`tilo_member_types::key_agent_id`]):
+/// its person's root certified that very key for an agent, in the workspaces its scope reaches,
+/// and every run of a key is one the workspace caps.
 fn root_granted(admitted: &AdmittedJoinIdentity, workspace: &str, agent_id: &str) -> bool {
     admitted.agent_grant.as_ref().is_some_and(|grant| {
+        let named = match &grant.capabilities.agent {
+            Some(tilo_user_identity::AgentScope::Agent(scope)) => {
+                scope.agent == agent_id
+                    && tilo_workspace_service::workspace_access::granted_agent_key(grant, workspace)
+            }
+            Some(scope) => {
+                tilo_member_types::is_key_agent(agent_id, &grant.device_public_key)
+                    && grant.issuer.is_none()
+                    && !grant.capabilities.stand_in
+                    && !grant.capabilities.workspace_service
+                    && grant.capabilities.records.is_none()
+                    && scope.reaches(workspace)
+            }
+            None => false,
+        };
         grant.user_public_key == admitted.verified.user_public_key
-            && tilo_workspace_service::workspace_access::granted_agent_key(grant, workspace)
-            && matches!(
-                &grant.capabilities.agent,
-                Some(tilo_user_identity::AgentScope::Agent(scope)) if scope.agent == agent_id
-            )
+            && named
             && tilo_user_identity::verify_device_cert_at(grant, tilo_clock::unix_now_ns()).is_ok()
     })
 }

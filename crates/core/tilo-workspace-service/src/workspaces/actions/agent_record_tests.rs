@@ -424,3 +424,152 @@ async fn a_retired_agent_leaves_the_followed_members_before_it_is_read_again() {
     );
     server.shutdown().await;
 }
+
+/// Removing an agent from the workspace's agents ends the runs of the key that acts as it as the
+/// record's change lands: its admission's execution closes with no call of it, and the run of
+/// another agent's key goes on.
+#[tokio::test]
+async fn retiring_an_agent_ends_its_keys_runs_as_the_record_changes() {
+    use tilo_user_identity::{AgentScope, DeviceCapabilities};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let workspace = workspaces.create("Studio").await.unwrap().workspace;
+    let followed = crate::workspaces::FollowedAgents::new(workspaces);
+    let following = tokio::spawn(std::sync::Arc::clone(&followed).follow());
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let mut runs = Vec::new();
+    for label in ["Reviewer's agent", "Scout"] {
+        let (agent_key, agent_cert) = crate::workspaces::fixtures::device_cert(
+            &root,
+            label,
+            DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces),
+        );
+        workspaces.keep_issued_device(&agent_cert, "").await;
+        workspaces
+            .enter(&workspace, (&agent_cert, &agent_key))
+            .await
+            .expect("the agent's key enters the workspace");
+        let agent = tilo_member_types::key_agent_id(&agent_cert.device_public_key);
+        ask(
+            workspaces,
+            &workspace,
+            &owner,
+            (
+                WORKSPACE_AGENT_CREATE,
+                json!({ "name": label, "id": agent }),
+            ),
+        )
+        .await
+        .expect("the person lists the key's agent");
+        let admission = workspaces
+            .admit_key(&workspace, &agent_cert, Vec::new())
+            .await
+            .expect("the key's run is admitted");
+        assert!(admission.caller().execution_is_live());
+        runs.push((agent, admission));
+    }
+
+    ask(
+        workspaces,
+        &workspace,
+        &owner,
+        (WORKSPACE_AGENT_DELETE, json!({ "agent": runs[0].0 })),
+    )
+    .await
+    .expect("the person removes the reviewer");
+    tilo_test_env::within("the removed agent's key acts no more", async {
+        while runs[0].1.caller().execution_is_live() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert!(
+        runs[1].1.caller().execution_is_live(),
+        "another agent's key goes on"
+    );
+    following.abort();
+    server.shutdown().await;
+}
+
+/// Pausing an agent ends its key's run as the record's change lands, saying it is paused, and
+/// each later call of the key is refused in those words; letting it work again admits the key's
+/// next run.
+#[tokio::test]
+async fn a_paused_agents_key_is_refused_until_it_works_again() {
+    use tilo_user_identity::{AgentScope, DeviceCapabilities};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let workspace = workspaces.create("Studio").await.unwrap().workspace;
+    let followed = crate::workspaces::FollowedAgents::new(workspaces);
+    let following = tokio::spawn(std::sync::Arc::clone(&followed).follow());
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let (agent_key, agent_cert) = crate::workspaces::fixtures::device_cert(
+        &root,
+        "Scout",
+        DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces),
+    );
+    workspaces.keep_issued_device(&agent_cert, "").await;
+    workspaces
+        .enter(&workspace, (&agent_cert, &agent_key))
+        .await
+        .expect("the agent's key enters the workspace");
+    let agent = tilo_member_types::key_agent_id(&agent_cert.device_public_key);
+    ask(
+        workspaces,
+        &workspace,
+        &owner,
+        (
+            WORKSPACE_AGENT_CREATE,
+            json!({ "name": "Scout", "id": agent }),
+        ),
+    )
+    .await
+    .expect("the person lists the key's agent");
+    let admit = || workspaces.admit_key(&workspace, &agent_cert, Vec::new());
+    let run = admit().await.expect("the key's run is admitted");
+    let state = |action: &str| {
+        (
+            WORKSPACE_AGENT_UPDATE,
+            json!({ "action": action, "arguments": { "agent": agent } }),
+        )
+    };
+
+    ask(workspaces, &workspace, &owner, state("pause-agent"))
+        .await
+        .expect("the person pauses the agent");
+    tilo_test_env::within("the paused agent's run ends", async {
+        while run.caller().execution_is_live() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let ended = run.caller().execution_ended_words();
+    assert!(ended.contains("paused"), "the run says why: {ended}");
+    for _ in 0..2 {
+        let refused = workspaces.key_agent_refusal(run.caller());
+        assert!(
+            refused
+                .as_deref()
+                .is_some_and(|refused| refused.contains("paused")),
+            "each later call of the key is refused, saying so: {refused:?}"
+        );
+    }
+
+    ask(workspaces, &workspace, &owner, state("resume-agent"))
+        .await
+        .expect("the person lets the agent work again");
+    tilo_test_env::within("the agent works again", async {
+        while workspaces.key_agent_refusal(run.caller()).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let again = admit().await.expect("the key's next run is admitted");
+    assert!(again.caller().execution_is_live(), "and runs");
+    following.abort();
+    server.shutdown().await;
+}

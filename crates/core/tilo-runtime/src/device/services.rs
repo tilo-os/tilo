@@ -6020,7 +6020,7 @@ impl Daemon {
         key: &tilo_api::grant_key::GrantKey,
     ) -> io::Result<RuntimeActionProvider> {
         let admission = block_on_owned(self.admit_key(workspace, key))?;
-        self.key_run(workspace, admission)
+        self.key_run(workspace, key, admission)
     }
 
     /// Admit `key` in `workspace` ([`ServiceWorkspaces::admit_key`]), which waits on the
@@ -6036,10 +6036,14 @@ impl Daemon {
         let workspaces = Arc::clone(&self.workspaces);
         let (named, signing, cert) = (workspace.to_owned(), key.key().clone(), key.cert().clone());
         async move {
-            workspaces
+            let admission = workspaces
                 .admit_key(&named, &signing, &cert)
                 .await
-                .map_err(io::Error::other)
+                .map_err(io::Error::other)?;
+            list_key_agent(workspaces.copies(), &named, admission.caller(), &cert)
+                .await
+                .map_err(io::Error::other)?;
+            Ok(admission)
         }
     }
 
@@ -6047,15 +6051,42 @@ impl Daemon {
     fn key_run(
         &self,
         workspace: &str,
+        key: &tilo_api::grant_key::GrantKey,
         admission: Arc<tilo_workspace_service::workspaces::SessionAdmission>,
     ) -> io::Result<RuntimeActionProvider> {
         let broker = self
             .broker
             .app_action_broker()
             .ok_or_else(|| io::Error::other("the action broker is unavailable"))?;
-        let provider = broker
-            .certified_local_action_provider(admission.caller(), admission.presentation(), false)
-            .map_err(io::Error::other)?;
+        // An agent's key is the agent the workspace's record lists, in a run of its own: what
+        // it reaches is decided and recorded as that agent, acting for the person whose root
+        // certified the key, and every call checks the record still lists it. Any other key is
+        // its person.
+        // The key signs each call of the agent's, as a device's agent's own key signs its
+        // calls, so what it changes is the agent's own.
+        let provider: Arc<dyn ActionProvider + Send + Sync> =
+            match admission.caller().acting().agent_id() {
+                Some(agent) => {
+                    let signer =
+                        AgentSigner::held(workspace, key.cert().clone(), key.key().clone())
+                            .map_err(io::Error::other)?;
+                    let run = broker
+                        .certified_agent_run(
+                            &key_person(&admission),
+                            admission.presentation(),
+                            (agent, Some(admission.certificate())),
+                        )
+                        .map_err(io::Error::other)?;
+                    Arc::new(Signed::new(run, Some(signer)))
+                }
+                None => broker
+                    .certified_local_action_provider(
+                        admission.caller(),
+                        admission.presentation(),
+                        false,
+                    )
+                    .map_err(io::Error::other)?,
+            };
         admission
             .check(self.workspaces.copies())
             .map_err(io::Error::other)?;
@@ -6081,6 +6112,53 @@ impl Daemon {
             voice: None,
             asked: Some(Arc::clone(&self.asked)),
         })
+    }
+}
+
+/// List the agent of the key `cert` certifies, whose run `caller` is, in `workspace`'s record of
+/// its agents, under the label its person approved the key with: an agent's key is one of the
+/// workspace's agents from its first run there, as a computer's agent is from its first arrival,
+/// so the Agents tab shows it and its run is admitted as it. Its person writes it, on this device
+/// of theirs; another person's key is listed by a device of theirs. Nothing for any other key.
+async fn list_key_agent(
+    copies: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    caller: &Caller,
+    cert: &DeviceCert,
+) -> Result<(), String> {
+    let device = copies.device_cert();
+    let Some(id) = WorkspaceId::parse(workspace) else {
+        return Ok(());
+    };
+    if caller.acting().agent_id().is_none() || device.user_public_key != cert.user_public_key {
+        return Ok(());
+    }
+    let person = Caller::authenticated(device.user_public_key, device.device_public_key)
+        .in_workspace(workspace);
+    tilo_app_host::agents::workspace_agent_named(copies, id, &cert.device_label, caller, &person)
+        .await
+        .map_err(|error| {
+            format!(
+                "this agent key can't act in the workspace until the workspace lists its agent, \
+                 and adding it to the workspace's agents was refused: {error}"
+            )
+        })
+}
+
+/// The person an agent's key `admission` admitted acts for: their root, at the key that carries
+/// the run, in its workspace and execution. The agent's run carries their admission; the
+/// agent's calls are still its own.
+fn key_person(admission: &tilo_workspace_service::workspaces::SessionAdmission) -> Caller {
+    let (cert, agent) = (admission.certificate(), admission.caller());
+    let person = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+        .from_foreign_device(agent.is_foreign_device());
+    let person = match agent.workspace() {
+        Some(workspace) => person.in_workspace(workspace),
+        None => person,
+    };
+    match agent.execution_lease() {
+        Some(lease) => person.in_execution(lease),
+        None => person,
     }
 }
 
@@ -6301,13 +6379,14 @@ impl tilo_api::session::Here for Daemon {
         // Admitting the key waits on the workspaces: awaited, as the programs API this answers
         // runs on the app runtime's thread.
         let admitted = self.admit_key(&workspace, key);
+        let key = key.clone();
         Box::pin(async move {
             if !mine {
                 return Err("this key is not of this computer's person".to_owned());
             }
             let admission = admitted.await.map_err(|error| error.to_string())?;
             let provider = self
-                .key_run(&workspace, admission)
+                .key_run(&workspace, &key, admission)
                 .map_err(|error| error.to_string())?;
             let caller = provider
                 .admission_caller()
@@ -8055,14 +8134,17 @@ impl RuntimeActionProvider {
             let Some(id) = WorkspaceId::parse(&named) else {
                 return;
             };
-            tilo_app_host::agents::workspace_agent_named(
+            if let Err(error) = tilo_app_host::agents::workspace_agent_named(
                 record.copies(),
                 id,
                 &label,
                 &listed,
                 &person,
             )
-            .await;
+            .await
+            {
+                tracing::warn!(workspace = %named, %error, "a computer's agent is not listed in the workspace's agents");
+            }
         });
         // The key enters the workspace as every key of its person's does, by the admission it
         // signs itself, so the workspace reads it as that agent, with its person's grants.
@@ -8147,21 +8229,26 @@ impl RuntimeActionProvider {
         );
         // The member's device proved its key on the link that carries its calls, and the
         // workspace's roster admitted it there: its run presents nothing of its own.
-        let admission =
-            block_on_owned(async move { copies.admit_key(&named, &cert, Vec::new()).await })
-                .map_err(io::Error::other)?;
+        let admission = block_on_owned(async move {
+            let admission = copies.admit_key(&named, &cert, Vec::new()).await?;
+            list_key_agent(&copies, &named, admission.caller(), &cert).await?;
+            Ok::<_, String>(admission)
+        })
+        .map_err(io::Error::other)?;
         let caller = admission.caller().clone();
         // A member is the run's original caller, with the certificate their link verified as
         // its evidence: what a host action the run reaches is owned by and decided as, never
-        // this device. An agent's grant has no such evidence of a person, so what it reaches
-        // that needs one is refused.
-        let provider = if caller.acting().is_person() {
-            self.broker
-                .certified_key_run(&caller, key)
-                .map_err(io::Error::other)?
-        } else {
-            self.broker.device_host()
-        };
+        // this device. An agent's key is the agent the workspace's record lists, acting for its
+        // person, each call signed by the key its client holds.
+        let provider = match caller.acting().agent_id() {
+            Some(agent) => self.broker.certified_agent_run(
+                &caller,
+                tilo_app_host::collab_broker::AgentsPerson::Key(key),
+                (agent, Some(key)),
+            ),
+            None => self.broker.certified_key_run(&caller, key),
+        }
+        .map_err(io::Error::other)?;
         let run = Self {
             broker: self.broker.clone(),
             workspace: self.workspace.clone(),
@@ -8171,7 +8258,7 @@ impl RuntimeActionProvider {
                 policy_time: policy_time.clone(),
                 provider,
                 admission,
-                agent: None,
+                agent: caller.acting().is_agent().then(|| caller.clone()),
                 projection: None,
                 pressed: None,
                 own_shell: false,

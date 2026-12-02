@@ -215,7 +215,7 @@ impl PersonSession {
     fn agent(state: &Arc<AppBrokerState>, workspace: &signed_worker::OriginalWorkspace) -> Self {
         let (person, evidence) = person(workspace);
         let provider = state
-            .certified_agent_run(&person, &evidence, (AGENT, None))
+            .certified_agent_run(&person, evidence.as_slice(), (AGENT, None))
             .unwrap();
         let caller = tilo_actions::remote::Caller::delegated_agent(
             AGENT,

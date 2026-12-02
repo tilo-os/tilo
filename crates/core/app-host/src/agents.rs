@@ -2782,24 +2782,22 @@ pub async fn workspace_agent_named(
     name: &str,
     caller: &Caller,
     person: &Caller,
-) {
+) -> Result<(), String> {
     let (Some(agent), Some(acted_for)) = (
         caller.acting().agent_id(),
         caller.acting().acted_for_person(),
     ) else {
-        return;
+        return Ok(());
     };
     // Only the agent's own person lists it, as themselves.
     if !caller.is_device_agent() || person.acting().person_id() != Some(acted_for) {
-        return;
+        return Ok(());
     }
     let workspace = workspace.to_string();
     if workspaces.agent_name(&workspace, agent).await.is_some() {
-        return;
+        return Ok(());
     }
-    if let Err(error) = list_agent(workspaces, &workspace, (agent, name), person).await {
-        tracing::warn!(%workspace, %agent, %error, "a computer's agent is not listed in the workspace's agents");
-    }
+    list_agent(workspaces, &workspace, (agent, name), person).await
 }
 
 /// Name the agent `agent` in `workspace`'s list as `name`, keeping its id: what the client the

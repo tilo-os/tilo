@@ -843,6 +843,25 @@ impl Caller {
         }
     }
 
+    /// [`Self::retire_execution`], saying why in the words the run's client reads on its next
+    /// call: a run something other than its own transport ended.
+    pub fn retire_execution_because(&self, why: &str) {
+        if let Some(lease) = &self.execution {
+            lease.close_because(why);
+        }
+    }
+
+    /// What a call of this caller's ended run is told: why the run ended, where whatever ended
+    /// it said, and that it ended otherwise.
+    #[must_use]
+    pub fn execution_ended_words(&self) -> String {
+        self.execution
+            .as_ref()
+            .and_then(ExecutionLease::ended_because)
+            .unwrap_or("execution session ended")
+            .to_owned()
+    }
+
     /// Mark whether the caller acts from a foreign device: a Tilo runtime on
     /// an operating system Tilo does not control, as its certificate says.
     /// Workspaces it does not govern cap such a caller's role.

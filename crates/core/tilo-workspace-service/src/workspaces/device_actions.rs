@@ -1425,6 +1425,27 @@ impl ActionProvider for Answers {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        // An agent's key acts as the agent the workspace's record lists, on every path its call
+        // takes here: a call its client signed and another device brought is decided on its own,
+        // with no run of the key's to end, so each is admitted on the list this device follows,
+        // and refused while it follows none.
+        #[cfg(feature = "apps")]
+        if super::actions::agents::key_agent(caller).is_some() {
+            let refused = match self
+                .work
+                .turns
+                .get()
+                .and_then(super::WeakWorkspaces::upgrade)
+            {
+                Some(workspaces) => workspaces.key_agent_refusal(caller),
+                None => Some(
+                    "this device isn't serving its workspaces yet; try again in a moment".into(),
+                ),
+            };
+            if let Some(reason) = refused {
+                return Pending::ready(Err(ActionCallError::Refused { reason }));
+            }
+        }
         // A person's call on their own shell record, which their page on another member's
         // computer signed: answered from this device's copy of their own workspace.
         if let Some((_, call)) = collab_types::shell_own_record_call(&request.target) {

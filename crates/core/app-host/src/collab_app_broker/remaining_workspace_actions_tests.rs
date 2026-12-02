@@ -219,6 +219,102 @@ tilo_test_env::scenario! {
     }
 }
 
+/// An agent of the person never reaches the person's reach by presenting the person's
+/// admission: a registered workspace action the person may run, and the agent holds no grant
+/// for, is refused to it and never runs. The certified host refuses to serve the agent at all;
+/// and a call that still arrived with the person's admission as its origin is refused.
+#[test]
+fn an_agent_on_the_persons_admission_never_acts_as_the_person() {
+    use super::super::provided::signed_test_support::Fixture;
+    let governance = Arc::new(Governance::default());
+    let f = Fixture::new_certified(ProcessServices {
+        workspace_governance: Some(governance.clone()),
+        ..Default::default()
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let (_, _, _, _, mut request) = fixture(directory.path());
+    request.target.provider = tilo_actions::remote::workspace_provider(&f.workspace);
+    let run = |caller: &Caller, request: &InvokeRequest| {
+        // The workspace is decided for this caller, as a provider decides it; one it may not act
+        // in at all is refused there.
+        let Some((workspace, actor, now)) =
+            f.state
+                .decide_for(caller, &f.workspace, |workspace, actor, now| {
+                    (workspace.clone(), actor.clone(), now)
+                })
+        else {
+            return Err(ActionCallError::NotPermitted);
+        };
+        f.state
+            .start_remaining_workspace_action(
+                caller,
+                Some(&f.origin),
+                (&workspace, &actor, now),
+                request,
+                None,
+            )
+            .expect("registered governance is handled")
+    };
+    run(&f.caller, &request).expect("the person runs it");
+    assert_eq!(
+        governance.0.lock().unwrap().len(),
+        1,
+        "the person's own call runs"
+    );
+
+    // The person's agent key: a certificate their identity issued an agent, presented with its
+    // own key, the caller the agent it is.
+    let person = tilo_identity::store::load_from_path(
+        tilo_identity::store::resolve_active_identity(
+            &tilo_identity::store::account_identity_dir_from_env().unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[0x4b; 32]);
+    let now = tilo_clock::unix_now_ns();
+    let mut certificate = tilo_user_identity::DeviceCert {
+        user_public_key: person.group_public_key(),
+        device_public_key: key.verifying_key().to_bytes(),
+        device_label: "Ada's backend".into(),
+        capabilities: tilo_user_identity::DeviceCapabilities::agent_grant(
+            tilo_user_identity::AgentScope::AllWorkspaces,
+        ),
+        issued_at_ns: now.saturating_sub(60_000_000_000),
+        expires_at_ns: Some(now.saturating_add(3_600_000_000_000)),
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut certificate, &person).unwrap();
+    let presentation =
+        crate::collab_app_broker::tests::presentation(&f.workspace, &certificate, &key);
+    let agent = Caller::delegated_agent(
+        tilo_member_types::key_agent_id(&certificate.device_public_key),
+        certificate.user_public_key,
+        certificate.device_public_key,
+    )
+    .in_workspace(&f.workspace)
+    .in_new_execution();
+    let served = f
+        .state
+        .certified_local_action_provider(&agent, &presentation, false)
+        .err();
+    let mut request = request;
+    request.invocation = tilo_actions::InvocationId::new();
+    let answer = run(&agent, &request);
+    assert!(answer.is_err(), "the agent acted as the person: {answer:?}");
+    assert_eq!(
+        governance.0.lock().unwrap().len(),
+        1,
+        "the agent's call never ran as the person's"
+    );
+    assert_eq!(
+        served.as_deref(),
+        Some("an agent acts in its own run, never on the person's admission"),
+        "the person's certified host serves no agent, on its own key's admission either"
+    );
+}
+
 #[test]
 fn keyboard_rechecks_live_policy_and_execution_after_ownership() {
     for change in ["policy", "execution", "workspace"] {
