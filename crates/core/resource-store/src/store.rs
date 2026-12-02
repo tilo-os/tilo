@@ -5213,7 +5213,17 @@ impl Store {
                 break;
             }
         }
-        let moment = moment.ok_or_else(not_theirs)?;
+        // A change written in another record's document can be a version of these: a comment
+        // made from a task is a change of the task, kept in the comment's document. Its moment
+        // places it among their own changes all the same.
+        let moment = moment
+            .or_else(|| {
+                self.docs.keys().find_map(|doc| {
+                    let found = self.docs.get(doc)?.get_change_by_hash(&version)?;
+                    Some(Stamp::of(&found).map_or(0, |stamp| stamp.moment))
+                })
+            })
+            .ok_or_else(not_theirs)?;
         // What was nested in them then goes back with them too.
         self.nest(&mut held, loaded, Some((version, moment)));
         let mut restoring = Vec::new();

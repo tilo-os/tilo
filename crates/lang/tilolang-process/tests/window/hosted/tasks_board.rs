@@ -388,7 +388,8 @@ fn what_a_run_did_in_tasks_is_marked_on_its_rows() {
 
 /// A task's history in its window, under the window bar's History: who set its due day and when,
 /// the day it was due before and the day it is due now, each shown as a day, and an agent's run as
-/// one entry. With
+/// one entry. Ada's making of the task and the due day she set after are two acts, each a step.
+/// With
 /// `TILO_HISTORY_SHOTS=<dir>` the window is written, light and dark, the run's entry closed and
 /// open.
 #[test]
@@ -443,8 +444,9 @@ fn a_tasks_history_shows_its_due_day_before_and_after_and_who_set_it() {
         assert!(press_history(&mut app), "the window's History stands open");
         assert_eq!(
             times(&mut app).len(),
-            2,
-            "the run's entry and Ada's own, each saying when"
+            3,
+            "the run's entry, then Ada's due day and her making of the task, each an act of its \
+             own and saying when"
         );
         shoot(&mut app, "tasks-history", settle);
         let show = named(&mut app, "Button", "Show changes");
@@ -453,7 +455,7 @@ fn a_tasks_history_shows_its_due_day_before_and_after_and_who_set_it() {
         settle(&mut app);
         assert_eq!(
             times(&mut app).len(),
-            4,
+            5,
             "opened, each of the run's changes says when"
         );
         shoot(&mut app, "tasks-history-open", settle);
