@@ -2038,6 +2038,41 @@ pub async fn save_signed(
         .unwrap();
 }
 
+/// A host that created the workspace "Team" and saved `shortcuts` there as the person whose root
+/// is `[1; 32]`, started again with its key certified by the person whose root is `[2; 32]`, and
+/// running its own person's work alone: the workspace knows the device as the first person, its
+/// certificate names the second. Answers the host, the workspace and the two people's keys.
+///
+/// # Panics
+///
+/// The workspace cannot be created or a shortcut saved.
+pub async fn certified_for_another(
+    state_root: &Path,
+    shortcuts: Vec<tilo_automation::Shortcut>,
+) -> (TestHost, String, ([u8; 32], [u8; 32])) {
+    let (key, first) = hosting_device();
+    let host = test_host(state_root, &key, &first).await;
+    let workspace = host.workspaces().create("Team").await.unwrap().workspace;
+    for shortcut in shortcuts {
+        save_signed(host.workspaces(), &workspace, shortcut, (&key, &first)).await;
+    }
+    host.shutdown().await;
+    let second = labelled_with(
+        &SigningKey::from_bytes(&[2; 32]),
+        &key,
+        "home",
+        DeviceCapabilities::member(),
+        first.issued_at_ns.saturating_add(1),
+        None,
+    );
+    let host = test_host(state_root, &key, &second).await;
+    host.workspaces()
+        .take_work(tilo_server_protocol::WorkSetting::own_person, |_| {})
+        .await;
+    let people = (first.user_public_key, second.user_public_key);
+    (host, workspace, people)
+}
+
 /// A shortcut whose trigger is a change of an issue in the tasks app.
 pub fn on_issue_change() -> tilo_automation::Shortcut {
     serde_json::from_value(serde_json::json!({

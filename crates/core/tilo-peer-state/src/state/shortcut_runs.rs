@@ -3,6 +3,7 @@
 //! and its steps, at the governance a write is judged by, for every device that arms, runs,
 //! signs or takes in a run.
 
+use tilo_action_policy::Answer;
 use tilo_member_types::{Acting, Actor};
 
 use super::{ActionKind, MemberAccess, StatePeer, SystemTime, TreePath, now_ns};
@@ -136,10 +137,12 @@ impl RunRefused {
     }
 }
 
-/// Whether `member`, the device that signed a change, lets its invoker take the action at
-/// `node`, decided as the person whose saved shortcut it is a run of where `owner_of` names
-/// them: the one rule a device signing a change, and every receiver taking it in, decides an
-/// invoker by ([`super::authority::allowing`]), with no caller's own call beside it.
+/// The answer `member`, the device that signed a change or reads for a call, gives its invoker
+/// taking the action at `node`, decided as the person whose saved shortcut it is a run of where
+/// `owner_of` names them: the one rule a device acting for someone else, and every receiver
+/// taking its change in, decides an invoker by ([`super::authority::answering`]), with no
+/// caller's own call beside it. [`Answer::Ask`] is the person's own yes to wait for: a caller
+/// that can ask them does, and a receiver, with nobody to ask, refuses it.
 #[must_use]
 pub fn decides_invoked(
     member: &MemberAccess,
@@ -147,9 +150,9 @@ pub fn decides_invoked(
     invoker: &Acting,
     (node, kind): (&TreePath, ActionKind),
     cx: &tilo_action_policy::Context,
-) -> bool {
+) -> Answer {
     let refused = std::cell::RefCell::new(None);
-    super::authority::allowing(None, member, owner_of, cx, &refused)(Some(invoker), node, kind)
+    super::authority::answering(None, member, owner_of, cx, &refused)(Some(invoker), node, kind)
 }
 
 impl StatePeer {
@@ -297,11 +300,11 @@ impl StatePeer {
         Ok(owner)
     }
 
-    /// Whether the change `source` (the access `member`) signed naming `invoker`, taking
-    /// `takes`, may take the action at `node`: decided as every device that takes it in decides
+    /// The answer to the change `source` (the access `member`) signed naming `invoker`, taking
+    /// `takes`, taking the action at `node`: decided as every device that takes it in decides
     /// it ([`decides_invoked`]): the signer alone, then the invoker as the signer's own, or as
-    /// the person whose saved shortcut it is a run of. The one rule a device signing a change on
-    /// another's behalf decides it by.
+    /// the person whose saved shortcut it is a run of. The one rule a device acting on
+    /// another's behalf decides it by; a read takes nothing, so no other person's run reads.
     #[must_use]
     pub fn decides_invoked(
         &self,
@@ -310,7 +313,7 @@ impl StatePeer {
         takes: &[Taken],
         (node, kind): (&TreePath, ActionKind),
         now: SystemTime,
-    ) -> bool {
+    ) -> Answer {
         let owner_of = |acting: &Acting| {
             self.automation_owner(acting, (source, member), takes, now)
                 .ok()
@@ -335,13 +338,13 @@ impl StatePeer {
         (app, record, claims): (&str, &str, &[&collab_types::claim::ChangeClaim]),
         at: (&TreePath, ActionKind),
         now: SystemTime,
-    ) -> bool {
+    ) -> Answer {
         if claims.is_empty() {
             return self.decides_invoked(invoker, signer, &[], at, now);
         }
-        claims.iter().all(|claim| {
+        claims.iter().fold(Answer::Allow, |answer, claim| {
             let takes = Taken::of_claim(claim, (app, Some(record)));
-            self.decides_invoked(invoker, signer, &takes, at, now)
+            answer.min(self.decides_invoked(invoker, signer, &takes, at, now))
         })
     }
 
@@ -467,4 +470,52 @@ fn stepped(
         }
         Taken::Other => false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_action_policy::{Grant, Grantee, WorkspacePolicy};
+
+    /// Where the rules ask a person first, the one rule answers so, for a caller that can ask
+    /// them; a receiver, with nobody to ask, takes no change on it.
+    #[test]
+    fn an_ask_is_answered_as_one_and_refused_by_receivers() {
+        const OWNER: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+        const EDITOR: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+        let mut policy = WorkspacePolicy::new("w", OWNER);
+        policy
+            .members
+            .insert(EDITOR.into(), tilo_action_policy::Role::Editor.into());
+        let node = TreePath::workspace("w").app("so.tilo.notes");
+        policy.grants.push(Grant::new(
+            "ask-the-editor",
+            Grantee::person(EDITOR),
+            node.clone(),
+            tilo_action_types::KindSet::ALL,
+            Answer::Ask,
+            Grantee::person(OWNER),
+        ));
+        let member = MemberAccess::person(policy, EDITOR);
+        let invoker = Acting::person(EDITOR);
+        let cx = tilo_action_policy::Context::at_time(std::time::SystemTime::now());
+        let no_run = |_: &Acting| None;
+        assert_eq!(
+            decides_invoked(
+                &member,
+                &no_run,
+                &invoker,
+                (&node, ActionKind::Undoable),
+                &cx
+            ),
+            Answer::Ask
+        );
+        let refused = std::cell::RefCell::new(None);
+        let receives = super::super::authority::allowing(None, &member, &no_run, &cx, &refused);
+        assert!(!receives(Some(&invoker), &node, ActionKind::Undoable));
+        assert!(
+            refused.borrow().is_none(),
+            "the question is the signer's own, no caller's refusal"
+        );
+    }
 }

@@ -520,13 +520,15 @@ fn decide_written(
                 .iter()
                 .filter(|claim| claim.invoker.as_deref() == Some(invoker))
                 .collect();
+            // The broker signs for an app with nobody to ask, and no receiver takes a change on
+            // a question: an ask refuses it.
             tree.decides_invoked(
                 &id,
                 (device, access),
                 invoker,
                 (app_id, document_id, &written),
                 (node, kind),
-            )
+            ) == Answer::Allow
         }
     };
     collab_admission::decide_op(
@@ -855,12 +857,13 @@ mod tests {
             invoker: &tilo_member_types::Acting,
             _: (&str, &str, &[&collab_types::claim::ChangeClaim]),
             (node, kind): (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
-        ) -> bool {
+        ) -> Answer {
             let cx = tilo_action_policy::Context::at_secs(unix_now());
-            signer.answer(node, kind, &cx) == Answer::Allow
-                && signer
+            signer.answer(node, kind, &cx).min(
+                signer
                     .invoked_by(invoker)
-                    .is_some_and(|access| access.answer(node, kind, &cx) == Answer::Allow)
+                    .map_or(Answer::Deny, |access| access.answer(node, kind, &cx)),
+            )
         }
         fn with_workspace(&self, workspace: &WorkspaceId, read: &mut dyn FnMut(&Workspace)) {
             if let Some(committed) = self
@@ -919,6 +922,65 @@ mod tests {
     #[test]
     fn identity_service_wire_is_pinned() {
         assert_identity_service_wire_bytes_are_pinned();
+    }
+
+    /// The workspaces as they answer a change naming an invoker with `0`, whatever it names.
+    struct Answering(Answer);
+
+    impl WorkspaceMembership for Answering {
+        fn decides_invoked(
+            &self,
+            _: &WorkspaceId,
+            _: (&[u8; 32], &tilo_action_policy::MemberAccess),
+            _: &tilo_member_types::Acting,
+            _: (&str, &str, &[&collab_types::claim::ChangeClaim]),
+            _: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
+        ) -> Answer {
+            self.0
+        }
+        fn with_workspace(&self, _: &WorkspaceId, _: &mut dyn FnMut(&Workspace)) {}
+    }
+
+    /// The broker signs for an app with nobody there to answer a question: a change the
+    /// workspace asks its person about first is refused, as its receivers would refuse it.
+    #[test]
+    fn a_change_asked_about_first_is_not_signed() {
+        use automerge::transaction::Transactable as _;
+        let person = hex::encode([7; 32]);
+        let id = WorkspaceId::new();
+        let workspace_id = id.to_string();
+        let mut workspace = Workspace::new(id, "Workspace");
+        workspace.policy.set_owner(person.clone());
+        let (app_id, document_id) = ("so.tilo.notes", "meeting-notes");
+        let mut doc = automerge::AutoCommit::new();
+        doc.put(automerge::ROOT, "written", 1).expect("write");
+        let context = tilo_actions::ActionContext::for_resource(document_id, "notes.page", "Page")
+            .with_invoker(tilo_actions::ActionInvoker::person(person.clone()));
+        doc.commit_with(
+            automerge::transaction::CommitOptions::default()
+                .with_message(context.entry_in(&doc).expect("entry")),
+        );
+        let op = SignedOp::new_unsigned(
+            DocumentMutation::Incremental(doc.save_after(&[]))
+                .encode()
+                .expect("typed mutation"),
+            document_artifact_id(app_id, &workspace_id, document_id),
+            Ed25519PublicKey::from_bytes([9; 32]),
+            document_attestation_id(app_id, &workspace_id, document_id),
+            collab_types::OpKind::Change,
+            std::time::SystemTime::now(),
+            1,
+        );
+        let decided = |answer| {
+            decide_written(
+                (&Answering(answer), &workspace),
+                (&person, &[9; 32]),
+                (app_id, document_id),
+                &op,
+            )
+        };
+        assert_eq!(decided(Answer::Allow), Ok(collab_types::Receipt::Admit));
+        assert!(decided(Answer::Ask).is_err(), "an ask is not signed");
     }
 
     tilo_test_env::scenario! {

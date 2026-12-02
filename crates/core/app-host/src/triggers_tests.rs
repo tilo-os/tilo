@@ -2660,3 +2660,37 @@ async fn an_agents_daily_event_fires_at_its_persons_eight_across_a_clock_change(
     assert_eq!(started.0.lock().unwrap().len(), 2, "once a day");
     host.shutdown().await;
 }
+
+/// A host whose key another person's root certified since it saved its person's shortcut arms
+/// that shortcut still: the person whose shortcuts it arms is the one the workspace knows it as,
+/// as every device admitting its runs reads it, not the one its certificate names now.
+#[tokio::test]
+async fn a_host_certified_for_another_person_arms_the_shortcuts_of_the_one_the_workspace_knows() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, workspace, (first, second)) =
+        tilo_workspace_service::workspaces::fixtures::certified_for_another(
+            dir.path(),
+            vec![on_issue_change()],
+        )
+        .await;
+    assert_eq!(host.workspaces().device_cert().user_public_key, second);
+    let mut runner = Runner::new(
+        host.workspaces().clone(),
+        Arc::new(Started::default()) as Arc<dyn StartRun>,
+        Order::WORKSPACE,
+    );
+    runner.arm().await;
+    let armed: Vec<(&str, &str)> = runner
+        .armed
+        .iter()
+        .map(|armed| (armed.workspace.as_str(), armed.shortcut.id.as_str()))
+        .collect();
+    assert_eq!(
+        armed,
+        [(workspace.as_str(), "tidy")],
+        "the shortcut {} saved is armed on their device",
+        hex::encode(first)
+    );
+    drop(runner);
+    host.shutdown().await;
+}

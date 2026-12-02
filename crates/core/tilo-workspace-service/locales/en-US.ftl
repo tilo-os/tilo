@@ -193,6 +193,9 @@ passwords-workspace-vault-keep-sealed = Save encrypted vault entry
 passwords-workspace-vault-import-sealed = Import encrypted vault entry
 passwords-workspace-vault-remove-sealed = Delete encrypted vault entry
 passwords-workspace-vault-keep-uses = Record where an entry was used
+# A vault read asked for someone this device does not act for: another member's shortcut run,
+# or the person a device certified again for names now.
+vault-device-of-another-member = This device is another member's in this workspace, so it doesn't use the workspace's passwords for you. Use one of your own devices.
 browser-environment = Workspace computer settings
 
 

@@ -15,8 +15,8 @@ pub trait WorkspaceMembership: collab_types::signer::MaybeSendSync + 'static {
     /// Run `read` over the workspace with this id, when this host has it.
     fn with_workspace(&self, workspace: &WorkspaceId, read: &mut dyn FnMut(&Workspace));
 
-    /// Whether a change the device `signer.0` (the access `signer.1`) signs in `workspace`,
-    /// naming `invoker`, may take the action `at` names: the change one of `written.2`, the
+    /// The answer to a change the device `signer.0` (the access `signer.1`) signs in
+    /// `workspace`, naming `invoker`, taking the action `at` names: the change one of `written.2`, the
     /// claims of the changes naming `invoker` in the record `written.1` of the app `written.0`.
     /// What every receiver of the change decides it by.
     fn decides_invoked(
@@ -26,7 +26,7 @@ pub trait WorkspaceMembership: collab_types::signer::MaybeSendSync + 'static {
         invoker: &tilo_member_types::Acting,
         written: (&str, &str, &[&collab_types::claim::ChangeClaim]),
         at: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
-    ) -> bool;
+    ) -> tilo_action_policy::Answer;
 }
 
 /// A route's access, generation and content keys, as [`GroupKeySource`]

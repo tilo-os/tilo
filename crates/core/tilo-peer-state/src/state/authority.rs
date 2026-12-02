@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use tilo_action_policy::ActingPolicy as _;
+use tilo_action_policy::Answer;
 
 use super::written_under::Under;
 use super::{
@@ -104,18 +105,19 @@ fn cleartext_changes_of(envelope: &SignedOp) -> Option<Vec<automerge::Change>> {
     )
 }
 
-/// Whether `member` lets a change's invoker take the action at `node`, the
-/// caller whose own signed call the change carries having its say too: a caller
-/// refused is named in `caller_refused`. `owner_of` is the access of the person
-/// who saved the automation an invoker is a run of, where that person may be named
-/// by it ([`StatePeer::automation_owner`]).
-pub(super) fn allowing<'a>(
+/// The answer `member` gives a change's invoker taking the action at `node`, the caller whose
+/// own signed call the change carries having its say too: a caller refused is named in
+/// `caller_refused`. `owner_of` is the access of the person who saved the automation an invoker
+/// is a run of, where that person may be named by it ([`StatePeer::automation_owner`]). The
+/// stricter of every answer that bounds it: where the rules ask first, it is the person's own
+/// yes that lets it, which only a caller that can ask them waits for.
+pub(super) fn answering<'a>(
     caller: Option<&'a CallerAccess>,
     member: &'a MemberAccess,
     owner_of: &'a dyn Fn(&tilo_member_types::Acting) -> Option<MemberAccess>,
     cx: &'a tilo_action_policy::Context,
     caller_refused: &'a std::cell::RefCell<Option<(String, String, ActionKind)>>,
-) -> impl Fn(Option<&tilo_member_types::Acting>, &TreePath, ActionKind) -> bool + 'a {
+) -> impl Fn(Option<&tilo_member_types::Acting>, &TreePath, ActionKind) -> Answer + 'a {
     move |invoker, node, kind| {
         // An agent a device that is not its person's runs hands its session to the agent: it
         // acts with its person's preset, as an agent on that person's own device does. A
@@ -136,13 +138,9 @@ pub(super) fn allowing<'a>(
         };
         // The device that signed the change bounds it, whatever member the
         // change names.
-        if collab_types::ChangeAuthor::answer(member, None, node, kind, cx)
-            != tilo_action_policy::Answer::Allow
-        {
-            return false;
-        }
-        let Some(acting) = invoker else {
-            return true;
+        let signer = collab_types::ChangeAuthor::answer(member, None, node, kind, cx);
+        let Some(acting) = invoker.filter(|_| signer != Answer::Deny) else {
+            return signer;
         };
         // Who the change was written for: the member must be the device's
         // own person or an agent it runs, the caller whose own signed call
@@ -157,7 +155,7 @@ pub(super) fn allowing<'a>(
             .then(|| owner_of(acting))
             .flatten();
         if !by_signer && !by_caller && owner.is_none() {
-            return false;
+            return Answer::Deny;
         }
         // A step the called action declares, which the record's host took for the call: the
         // call was decided once, when it was allowed (its person's yes, or a lasting grant,
@@ -169,36 +167,48 @@ pub(super) fn allowing<'a>(
             && caller.effect
             && by_caller
         {
-            let allowed = caller.access.policy.active_role(&caller.person).is_some();
-            if !allowed {
+            if caller.access.policy.active_role(&caller.person).is_some() {
+                return signer;
+            }
+            if signer == Answer::Allow {
                 *caller_refused.borrow_mut() =
                     Some((caller.person.clone(), node.to_string(), kind));
             }
-            return allowed;
+            return Answer::Deny;
         }
-        let mut allowed = match &owner {
-            Some(owner) => {
-                collab_types::ChangeAuthor::answer(owner, Some(acting), node, kind, cx)
-                    == tilo_action_policy::Answer::Allow
+        let answer = signer.min(match &owner {
+            Some(owner) => collab_types::ChangeAuthor::answer(owner, Some(acting), node, kind, cx),
+            None if by_signer => {
+                collab_types::ChangeAuthor::answer(member, Some(acting), node, kind, cx)
             }
-            None => {
-                !by_signer
-                    || collab_types::ChangeAuthor::answer(member, Some(acting), node, kind, cx)
-                        == tilo_action_policy::Answer::Allow
-            }
-        };
+            None => Answer::Allow,
+        });
         // The caller asked for this action, so the member list must let
         // them take it, not only the device that ran it for them.
-        if let Some(caller) = caller.as_ref()
-            && by_caller
-            && collab_types::ChangeAuthor::answer(&caller.access, Some(acting), node, kind, cx)
-                != tilo_action_policy::Answer::Allow
-        {
+        let Some(caller) = caller.as_ref().filter(|_| by_caller) else {
+            return answer;
+        };
+        let theirs =
+            collab_types::ChangeAuthor::answer(&caller.access, Some(acting), node, kind, cx);
+        // The signer's own question is its refusal, not the caller's.
+        if theirs != Answer::Allow && signer == Answer::Allow {
             *caller_refused.borrow_mut() = Some((caller.person.clone(), node.to_string(), kind));
-            allowed = false;
         }
-        allowed
+        answer.min(theirs)
     }
+}
+
+/// Whether [`answering`] lets the change: a write's receivers take no change on a question,
+/// since nobody is there to answer it.
+pub(super) fn allowing<'a>(
+    caller: Option<&'a CallerAccess>,
+    member: &'a MemberAccess,
+    owner_of: &'a dyn Fn(&tilo_member_types::Acting) -> Option<MemberAccess>,
+    cx: &'a tilo_action_policy::Context,
+    caller_refused: &'a std::cell::RefCell<Option<(String, String, ActionKind)>>,
+) -> impl Fn(Option<&tilo_member_types::Acting>, &TreePath, ActionKind) -> bool + 'a {
+    let answers = answering(caller, member, owner_of, cx, caller_refused);
+    move |invoker, node, kind| answers(invoker, node, kind) == Answer::Allow
 }
 
 /// `allows`, noting in `own` when it refuses the app `app` acting by itself: the right an app has

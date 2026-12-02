@@ -47,7 +47,7 @@ pub type AdmittingSource = dyn Fn() -> Option<(WorkspacePolicy, MemberId)> + Sen
 /// Whether a file action this device signs, naming `invoker` and taking `action`, may take the
 /// action at the node and kind `at` names, from the device's own access in the workspace: what
 /// every receiver of the change decides it by (`tilo_peer_state::StatePeer::decides_invoked`).
-pub type Decides = dyn Fn(&MemberAccess, &Acting, &tilo_actions::ActionKey, (&TreePath, ActionKind)) -> bool
+pub type Decides = dyn Fn(&MemberAccess, &Acting, &tilo_actions::ActionKey, (&TreePath, ActionKind)) -> Answer
     + Send
     + Sync;
 
@@ -190,7 +190,7 @@ impl FileAdmission {
                 fs_protocol::file_action::FILE_ACTION_TYPE,
                 verb,
             );
-            (self.decides)(&access, invoker, &action, (&at, ActionKind::Undoable))
+            (self.decides)(&access, invoker, &action, (&at, ActionKind::Undoable)) == Answer::Allow
         } else {
             let cx = Context::at_time(tilo_clock::wall());
             access.answer(&at, ActionKind::Undoable, &cx) == Answer::Allow
@@ -220,10 +220,11 @@ pub(crate) mod tests {
     pub(crate) fn invoked_by() -> Box<Decides> {
         Box::new(|access, invoker, _, (node, kind)| {
             let cx = Context::at_time(tilo_clock::wall());
-            access.answer(node, kind, &cx) == Answer::Allow
-                && access
+            access.answer(node, kind, &cx).min(
+                access
                     .invoked_by(invoker)
-                    .is_some_and(|access| access.answer(node, kind, &cx) == Answer::Allow)
+                    .map_or(Answer::Deny, |access| access.answer(node, kind, &cx)),
+            )
         })
     }
 
@@ -252,6 +253,23 @@ pub(crate) mod tests {
         )
         .expect("a person's key")
         .waiting_at_most(Duration::from_secs(10))
+    }
+
+    /// A file action the workspace asks its person about first is refused: nobody answers for a
+    /// file operation, and no receiver takes a change on a question.
+    #[test]
+    fn a_file_action_asked_first_is_refused() {
+        let decided = |answer: Answer| {
+            FileAdmission::new(
+                EDITOR,
+                Box::new(|| Some(policy())),
+                Box::new(move |_, _, _, _| answer),
+            )
+            .expect("a person's key")
+            .admits(Some(&Acting::person(EDITOR)), None, verbs::WRITE)
+        };
+        assert!(decided(Answer::Allow));
+        assert!(!decided(Answer::Ask));
     }
 
     tilo_test_env::scenario! {
@@ -337,13 +355,12 @@ pub(crate) mod tests {
             let seen = Arc::clone(&asked);
             let decides: Box<Decides> = Box::new(move |access, invoker, action, (node, kind)| {
                 seen.lock_recover().push(action.clone());
-                action.action == verbs::WRITE
-                    && MemberAccess::person(access.policy.clone(), OWNER)
-                        .invoked_by(invoker)
-                        .is_some_and(|access| {
-                            access.answer(node, kind, &Context::at_time(tilo_clock::wall()))
-                                == Answer::Allow
-                        })
+                MemberAccess::person(access.policy.clone(), OWNER)
+                    .invoked_by(invoker)
+                    .filter(|_| action.action == verbs::WRITE)
+                    .map_or(Answer::Deny, |access| {
+                        access.answer(node, kind, &Context::at_time(tilo_clock::wall()))
+                    })
             });
             let policy = policy();
             let admission =

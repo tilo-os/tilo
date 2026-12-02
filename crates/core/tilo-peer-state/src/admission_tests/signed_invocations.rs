@@ -2533,7 +2533,7 @@ tilo_test_env::scenario! {
             &takes,
             (&node, tilo_action_types::ActionKind::Undoable),
             now,
-        ));
+        ) == tilo_action_policy::Answer::Allow);
     }
 
     phase a_claims_edit_borrows_no_verb_of_another_claim;
@@ -2572,7 +2572,7 @@ tilo_test_env::scenario! {
                 (APP, RECORD, claims),
                 (&node, tilo_action_types::ActionKind::Undoable),
                 now,
-            )
+            ) == tilo_action_policy::Answer::Allow
         };
         let (verb_claim, edit_claim) = (claim(verb.clone()), claim(edit.clone()));
         let both = claim(collab_types::claim::ClaimedAction::Group(vec![verb, edit]));
@@ -2609,7 +2609,7 @@ tilo_test_env::scenario! {
                 &takes,
                 (&node, tilo_action_types::ActionKind::Undoable),
                 now,
-            )
+            ) == tilo_action_policy::Answer::Allow
         };
         assert!(decided(&receiver), "an editor's host runs the owner's step");
         // The shortcut saved again with rules reaching another app only: its step is beyond

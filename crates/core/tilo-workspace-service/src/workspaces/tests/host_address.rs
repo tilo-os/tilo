@@ -348,3 +348,38 @@ async fn two_quick_changes_of_the_work_setting_end_on_the_last() {
     );
     host.shutdown().await;
 }
+
+/// A host whose key its person's root no longer certifies, and another person's root does, runs
+/// the work of the person the workspace knows it as, its person there, and not that of the
+/// person its certificate names now: it takes no member's work, and to the workspace the second
+/// person is no one of this device's.
+#[tokio::test]
+async fn a_host_certified_for_another_person_runs_the_work_of_the_one_the_workspace_knows() {
+    use crate::work::{Actor, Ineligible, Turn, eligible};
+    let dir = tempfile::tempdir().unwrap();
+    let (host, workspace, (first, second)) =
+        super::super::fixtures::certified_for_another(dir.path(), Vec::new()).await;
+    let workspaces = host.workspaces();
+    assert_eq!(
+        workspaces.device_cert().user_public_key,
+        second,
+        "the host's certificate names the second person"
+    );
+    let as_person = |person: [u8; 32]| {
+        Turn::once("shortcuts.shortcut:tidy#run", serde_json::json!({}))
+            .acting_as(Actor::Person(hex::encode(person)))
+    };
+    assert_eq!(
+        eligible(workspaces, &workspace, &as_person(first)).await,
+        Ok(()),
+        "it runs the work of the person the workspace knows it as"
+    );
+    assert!(
+        matches!(
+            eligible(workspaces, &workspace, &as_person(second)).await,
+            Err(Ineligible::CannotActAs(_))
+        ),
+        "and not that of the person its certificate names"
+    );
+    host.shutdown().await;
+}

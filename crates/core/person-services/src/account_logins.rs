@@ -58,6 +58,17 @@ pub const NOT_ON_A_FOREIGN_DEVICE: &str = "This device is not one of your own, s
                                            device.";
 pub use tilo_workspace_service::workspaces::vault::VAULT_NOT_HERE;
 
+/// The words for a call this device makes for someone else than the person the workspace knows
+/// it as: another member's shortcut run, or the person a device certified again for names now.
+#[must_use]
+pub fn for_another_member() -> String {
+    tilo_workspace_service::i18n::message(
+        None,
+        "vault-device-of-another-member",
+        &tilo_history::FluentArgs::new(),
+    )
+}
+
 /// The words for an entry of the vault that no enabled account of the workspace signs in with.
 pub const NOT_NAMED: &str = "No account of this workspace signs in with that entry of its vault";
 
@@ -92,9 +103,13 @@ pub fn accounts_document() -> String {
 impl crate::PersonServices {
     /// That `by` may use the workspace's vault and, signing `app` in, read `app` there: the one
     /// decision every route to an account's password takes. The device `by` asks from must be
-    /// a member's now, with its role and approved keys, bounded by `by`'s acting (an agent's
-    /// approval and its turn's rules); a password is released only to the person's own device.
-    /// Where the rules ask first, the person's own yes (`confirmed`, never an agent's) lets it.
+    /// a member's now, with its role and approved keys, and `by` is decided as everyone a
+    /// device acts for is ([`tilo_peer_state::StatePeer::decides_invoked`]), bounded by `by`'s
+    /// grants (an agent's approval and its turn's rules). A read takes no step, so no other
+    /// member's run reads here ([`for_another_member`]); a password is released only to the
+    /// person's own device. Where the rules ask first, the person's own yes lets it:
+    /// `confirmed` from a call the person made themselves, never one an agent or a shortcut's
+    /// run made anywhere in it, as no person is there to answer.
     pub(crate) async fn using_vault(
         &self,
         workspace: &str,
@@ -102,7 +117,7 @@ impl crate::PersonServices {
         app: Option<&str>,
         confirmed: bool,
     ) -> Result<(), String> {
-        use tilo_action_policy::{Answer, Context};
+        use tilo_action_policy::Answer;
         use tilo_action_types::ActionKind;
         let now = tilo_clock::wall();
         let device = by.device_public_key().ok_or(NOT_A_MEMBER_DEVICE)?;
@@ -110,57 +125,85 @@ impl crate::PersonServices {
             .workspace(workspace)
             .await
             .map_err(|_| NOT_A_MEMBER_DEVICE.to_owned())?;
-        let access = state
-            .lock()
-            .await
-            .peer()
-            .permissions(*device, now)
-            .map_err(|_| NOT_A_MEMBER_DEVICE.to_owned())?;
-        if app.is_some() && access.acting.foreign_device {
-            return Err(NOT_ON_A_FOREIGN_DEVICE.to_owned());
-        }
-        let Some(access) = access.invoked_by(by.acting()) else {
-            return Err("the call names another member than this device writes for".to_owned());
-        };
-        let access = by.held(access);
-        let asked = confirmed && by.agent_called().is_none();
-        let reads = |node: &tilo_action_policy::TreePath, refused: &str| match access.answer(
-            node,
-            ActionKind::Read,
-            &Context::at_time(now),
-        ) {
-            Answer::Allow => Ok(()),
-            Answer::Ask if asked => Ok(()),
-            Answer::Ask => Err(ASKS_FIRST.to_owned()),
-            Answer::Deny => {
-                let person = access.person_id().unwrap_or_default();
-                tracing::warn!(
-                    %workspace,
-                    person,
-                    role = ?access.policy.role_of(person),
-                    members = access.policy.members.len(),
-                    %node,
-                    "the workspace's rules on this device refused its person"
-                );
-                Err(refused.to_owned())
-            }
-        };
         // The app asked of is read first: a caller its person's answers keep from reading it
         // learns that, and nothing of the vault behind it. Both are refused either way.
-        if let Some(app) = app {
-            reads(
-                &tilo_action_policy::TreePath::workspace(workspace).app(app),
-                MAY_NOT_READ_APP,
-            )?;
+        let read: Vec<(tilo_action_policy::TreePath, &str)> = app
+            .map(|app| {
+                (
+                    tilo_action_policy::TreePath::workspace(workspace).app(app),
+                    MAY_NOT_READ_APP,
+                )
+            })
+            .into_iter()
+            .chain([(
+                collab_types::document_node(
+                    workspace,
+                    tilo_workspace_service::workspaces::vault::APP,
+                    tilo_app_id::passwords::VAULT_RECORD,
+                ),
+                MAY_NOT_USE_PASSWORDS,
+            )])
+            .collect();
+        let (member, answers) = {
+            let state = state.lock().await;
+            let peer = state.peer();
+            let member = peer
+                .permissions(*device, now)
+                .map_err(|_| NOT_A_MEMBER_DEVICE.to_owned())?;
+            if app.is_some() && member.acting.foreign_device {
+                return Err(NOT_ON_A_FOREIGN_DEVICE.to_owned());
+            }
+            let member = by.held(member);
+            let answers: Vec<Answer> = read
+                .iter()
+                .map(|(node, _)| {
+                    peer.decides_invoked(
+                        by.acting(),
+                        (device, &member),
+                        &[],
+                        (node, ActionKind::Read),
+                        now,
+                    )
+                })
+                .collect();
+            drop(peer);
+            drop(state);
+            (member, answers)
+        };
+        let asked = confirmed
+            && by
+                .acting()
+                .nodes()
+                .iter()
+                .all(|node| !node.is_agent() && !node.is_automation());
+        for ((node, refused), answer) in read.iter().zip(answers) {
+            match answer {
+                Answer::Allow => {}
+                Answer::Ask if asked => {}
+                Answer::Ask => return Err(ASKS_FIRST.to_owned()),
+                Answer::Deny if !member.may_write_for(by.acting()) => {
+                    tracing::warn!(
+                        %workspace,
+                        device = member.person_id().unwrap_or_default(),
+                        caller = ?by.acting(),
+                        "the call names someone this device does not act for in the workspace"
+                    );
+                    return Err(for_another_member());
+                }
+                Answer::Deny => {
+                    let person = member.person_id().unwrap_or_default();
+                    tracing::warn!(
+                        %workspace,
+                        person,
+                        role = ?member.policy.role_of(person),
+                        members = member.policy.members.len(),
+                        %node,
+                        "the workspace's rules on this device refused its person"
+                    );
+                    return Err((*refused).to_owned());
+                }
+            }
         }
-        reads(
-            &collab_types::document_node(
-                workspace,
-                tilo_workspace_service::workspaces::vault::APP,
-                tilo_app_id::passwords::VAULT_RECORD,
-            ),
-            MAY_NOT_USE_PASSWORDS,
-        )?;
         Ok(())
     }
 

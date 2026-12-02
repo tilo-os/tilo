@@ -1046,7 +1046,7 @@ impl WorkspaceMembership for ServiceWorkspaces {
         invoker: &tilo_member_types::Acting,
         (app, record, claims): (&str, &str, &[&collab_types::claim::ChangeClaim]),
         at: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
-    ) -> bool {
+    ) -> tilo_action_policy::Answer {
         match self.copies().copy_now(*workspace) {
             Some(copy) => copy.peer.decides_claims_invoked(
                 invoker,
@@ -1079,7 +1079,7 @@ fn decided_here(
     invoker: &tilo_member_types::Acting,
     takes: &[tilo_peer_state::Taken],
     at: (&tilo_action_policy::TreePath, tilo_action_types::ActionKind),
-) -> bool {
+) -> tilo_action_policy::Answer {
     let now = tilo_clock::wall();
     match copy {
         Some(copy) => copy.decides_invoked(invoker, signer, takes, at, now),

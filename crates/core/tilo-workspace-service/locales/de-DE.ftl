@@ -187,6 +187,9 @@ passwords-workspace-vault-keep-sealed = Verschlüsselten Tresoreintrag speichern
 passwords-workspace-vault-import-sealed = Verschlüsselten Tresoreintrag importieren
 passwords-workspace-vault-remove-sealed = Verschlüsselten Tresoreintrag löschen
 passwords-workspace-vault-keep-uses = Festhalten, wo ein Eintrag verwendet wurde
+# A vault read asked for someone this device does not act for: another member's shortcut run,
+# or the person a device certified again for names now.
+vault-device-of-another-member = Dieses Gerät gehört in diesem Arbeitsbereich einem anderen Mitglied, darum verwendet es die Passwörter des Arbeitsbereichs nicht für dich. Verwende eines deiner eigenen Geräte.
 browser-environment = Einstellungen des Arbeitsbereichsrechners
 
 

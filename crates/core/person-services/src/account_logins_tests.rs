@@ -1470,3 +1470,101 @@ async fn every_device_attaching_an_account_keeps_its_own_row_and_writes_no_other
         "no device has the account now: {reading}"
     );
 }
+
+/// Whom a login is read for is decided as every write made for someone else is: a person's own
+/// shortcut run reads it; another member's run, and a person this device does not act for, are
+/// told so; an agent the workspace keeps from Passwords reads nothing. Where the workspace asks
+/// first, only a call the person made themselves carries their yes: an agent's, and a shortcut
+/// run's (an agent's scheduled one too), have nobody there to answer.
+#[tokio::test]
+async fn a_login_is_read_for_a_run_or_an_agent_as_every_write_for_someone_else_is_decided() {
+    use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
+    use tilo_action_types::KindSet;
+    let members = Members::new().await;
+    let workspace = members.workspace.clone();
+    let owner = &members.owner;
+    let reads = async |by: &Caller, confirmed: bool| {
+        owner.using_vault(&workspace, by, None, confirmed).await
+    };
+    let owner_person = hex::encode(members.owner_cert.user_public_key);
+    let member = hex::encode(members.member_cert.user_public_key);
+    let passwords = TreePath::workspace(&workspace).app(tilo_app_id::apps::PASSWORDS);
+    let for_agent = |id: &str, agent: &str, answer| {
+        Grant::new(
+            id,
+            Grantee::agent(agent, member.clone()),
+            passwords.clone(),
+            KindSet::ALL,
+            answer,
+            Grantee::person(owner_person.clone()),
+        )
+    };
+
+    // The person's own run reads the login.
+    let run = members.owner_caller().running_shortcut("nightly");
+    assert_eq!(
+        owner.using_vault(&workspace, &run, Some(MAIL), false).await,
+        Ok(())
+    );
+
+    // A run of the owner's shortcut from the member's device is another member's run there, and
+    // the owner calling from it is someone that device does not act for: both are told so, not
+    // that their role leaves Passwords out.
+    let on_members_device = Caller::authenticated(
+        members.owner_cert.user_public_key,
+        members.member_cert.device_public_key,
+    )
+    .in_workspace(workspace.clone());
+    let refused = crate::account_logins::for_another_member();
+    assert!(refused.contains("another member's"), "{refused}");
+    assert_eq!(
+        reads(&on_members_device.clone().running_shortcut("nightly"), true).await,
+        Err(refused.clone()),
+        "another member's run reads nothing"
+    );
+    assert_eq!(reads(&on_members_device, true).await, Err(refused));
+
+    // An agent the workspace keeps from Passwords reads nothing, while its person does.
+    given(
+        owner,
+        &workspace,
+        &members.owner_cert,
+        vec![
+            for_agent("no-passwords-for-the-helper", "helper", Answer::Deny),
+            for_agent("passwords-for-the-scribe", "scribe", Answer::Allow),
+        ],
+    )
+    .await;
+    assert_eq!(reads(&members.member_caller(), false).await, Ok(()));
+    let helper = members.member_caller().delegated_to("helper");
+    assert_eq!(
+        reads(&helper, true).await,
+        Err(MAY_NOT_USE_PASSWORDS.to_owned()),
+        "the agent's bound holds"
+    );
+
+    // Asked first, the member's own call reads the login on their yes, and not without it.
+    members.rule_passwords_for_the_member(Answer::Ask).await;
+    let asks_first = Err(ASKS_FIRST.to_owned());
+    assert_eq!(reads(&members.member_caller(), false).await, asks_first);
+    assert_eq!(reads(&members.member_caller(), true).await, Ok(()));
+    // An agent the workspace lets use Passwords is asked first with its person, and its yes is
+    // not theirs.
+    let scribe = members.member_caller().delegated_to("scribe");
+    assert_eq!(reads(&scribe, false).await, asks_first);
+    assert_eq!(
+        reads(&scribe, true).await,
+        asks_first,
+        "an agent's yes is not the person's"
+    );
+    // A shortcut's run has no person there to answer: the member's, and the scribe's scheduled
+    // one, whatever the call says.
+    let run = members.member_caller().running_shortcut("nightly");
+    assert_eq!(reads(&run, true).await, asks_first, "a run carries no yes");
+    let scheduled = scribe.running_shortcut("nightly");
+    assert_eq!(
+        reads(&scheduled, true).await,
+        asks_first,
+        "nor does an agent's scheduled run"
+    );
+}
