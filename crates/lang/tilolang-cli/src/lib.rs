@@ -3,6 +3,7 @@
 
 #[cfg(all(test, feature = "window"))]
 mod action_routes;
+pub mod cores;
 pub mod describe;
 pub mod dev;
 pub mod examples;

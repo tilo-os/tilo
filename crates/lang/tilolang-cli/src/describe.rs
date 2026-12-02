@@ -598,10 +598,7 @@ fn fleet_files(root: &Path, search: &[PathBuf]) -> Result<Vec<(PathBuf, String)>
     if dirs.is_empty() {
         return Ok(Vec::new());
     }
-    let workers = std::thread::available_parallelism()
-        .map_or(4, std::num::NonZeroUsize::get)
-        .min(dirs.len())
-        .max(1);
+    let workers = crate::cores::granted().min(dirs.len()).max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: Vec<std::sync::Mutex<Option<FleetOutcome>>> = (0..dirs.len())
         .map(|_| std::sync::Mutex::new(None))

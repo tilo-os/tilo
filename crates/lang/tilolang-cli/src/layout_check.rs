@@ -1335,14 +1335,17 @@ fn machine_lock() -> Result<advisory_lock::FileLock, String> {
     }
 }
 
-/// The workers a run of `units` starts: one per unit of work, and never more than the machine lays
-/// out at once. What a check spends is its units — one scenario laid out every way — so a check
+/// The workers a run of `units` starts: one per unit of work, and never more than the run may keep
+/// busy at once. What a check spends is its units — one scenario laid out every way — so a check
 /// that names one app starts a pool that app's scenarios fill rather than one per core; a worker
 /// takes the next unit when it is free, and a worker over the units would only wait on `next`
 /// holding a worker's stack.
+///
+/// The cores are the ones the run was granted, never the machine's ([`crate::cores::granted`]): a
+/// whole-tree check on a build server once started a thread per core of a 276-core node under a job
+/// booked at 16, and laid every window out beside every other job on the machine.
 fn workers(units: usize) -> usize {
-    let at_once = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    at_once.min(units)
+    crate::cores::granted().min(units)
 }
 
 /// Run every unit of `units` at the same time, each on a worker of its own, and return what each
@@ -1426,23 +1429,30 @@ fn run(
     Ok(out)
 }
 
-/// Run `chain` for each app of `busy` at once, each on a
-/// worker of its own, and write what it found in that app's
-/// result.
+/// Run `chain` for the apps of `busy`, at most as many at once as the run may keep busy, and write
+/// what it found in each app's result. A worker takes the next app when it is free, as a run of
+/// units takes the next unit: an app over the cores would only hold a worker's stack waiting.
 fn opens_together(
     busy: &[usize],
     results: &[Mutex<Option<Result<Opened, String>>>],
     chain: &(impl Fn(usize) -> Result<Opened, String> + Sync),
 ) -> Result<(), String> {
     let unstarted: Mutex<Option<String>> = Mutex::new(None);
+    let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for &app in busy {
-            let Some(result) = results.get(app) else {
-                continue;
-            };
-            let started = spawn_worker(scope, move || {
+        for _ in 0..crate::cores::granted().min(busy.len()) {
+            let started = spawn_worker(scope, || {
                 tilo_app_window::i18n::ensure();
-                *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(chain(app));
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&app) = busy.get(at) else {
+                        break;
+                    };
+                    let Some(result) = results.get(app) else {
+                        continue;
+                    };
+                    *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(chain(app));
+                }
             });
             if let Err(failure) = started {
                 *unstarted.lock().unwrap_or_else(PoisonError::into_inner) = Some(failure);
