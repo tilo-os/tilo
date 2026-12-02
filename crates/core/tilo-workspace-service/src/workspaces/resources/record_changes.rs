@@ -568,6 +568,8 @@ impl Workspaces {
                 // A change the store holds already is no write: a window that started the record
                 // from the genesis every device derives sends that first change with its own, and
                 // the store founded the record with it.
+                #[cfg(test)]
+                write_work::checked(parsed.len());
                 let parsed: Vec<AmChange> = match store
                     .content_doc(&kind, record)
                     .and_then(|doc| store.document(&doc))
@@ -1464,6 +1466,8 @@ impl Workspaces {
             tilo_automerge_isolate::parse_changes(changes).map_err(|error| {
                 WriteRefusal::Refused(format!("the record's changes do not read: {error}"))
             })?;
+        #[cfg(test)]
+        write_work::decoded(parsed.len());
         if parsed.is_empty() {
             return Ok(());
         }
@@ -1592,6 +1596,197 @@ async fn record_turn(
 /// How a write of a record ends where the record, or its content, has not reached this device
 /// yet ([`Workspaces::author_record_as`]): it comes with the workspace's next sync.
 pub(crate) const NOT_HELD_YET: &str = "has not reached this device yet";
+
+/// What one record write did, counted, so a test can say a write's work grows with the changes
+/// it carries and never with the document it writes: a test's counts, never a cost of a write.
+#[cfg(test)]
+pub(crate) mod write_work {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The work one measured write did.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct Work {
+        /// Changes the write's bytes decoded to.
+        pub(crate) decoded: usize,
+        /// Changes checked against what the document already holds.
+        pub(crate) checked: usize,
+        /// Changes the write handed the store to apply.
+        pub(crate) applied: usize,
+        /// Changes the store took and handed to its admission: what it read of each change to
+        /// project it, counted where the store hands the projection over.
+        pub(crate) admitted: usize,
+        /// Resources the store's projection named for those changes.
+        pub(crate) projected_resources: usize,
+        /// Changes whose step through history the store read the document for.
+        pub(crate) taken_back_steps: usize,
+        /// Index rows the store's commits added for the document.
+        pub(crate) indexed_rows: usize,
+        /// Changes of the document the workspace read back after the store took them.
+        pub(crate) read_back: usize,
+        /// Times the workspace asked the store whether the document holds app records.
+        pub(crate) holds_checks: usize,
+        /// Times that answer moved the apps the workspace runs.
+        pub(crate) apps_moved: usize,
+        /// Follower notices the write sent.
+        pub(crate) notices: usize,
+        /// Bytes of the changes encoded for the change log.
+        pub(crate) encoded_bytes: usize,
+        /// Times the whole document was encoded for the log, and its bytes.
+        pub(crate) whole_encodes: usize,
+        pub(crate) whole_bytes: usize,
+        /// Bytes of changes sealed for the frames carried.
+        pub(crate) sealed_bytes: usize,
+        /// Frames the write was carried in.
+        pub(crate) frames: usize,
+        /// Bytes appended to the workspace's change log.
+        pub(crate) log_bytes: usize,
+        /// Changes a document load in the write walked.
+        pub(crate) reloaded_changes: usize,
+    }
+
+    static DECODED: AtomicUsize = AtomicUsize::new(0);
+    static CHECKED: AtomicUsize = AtomicUsize::new(0);
+    static APPLIED: AtomicUsize = AtomicUsize::new(0);
+    static ADMITTED: AtomicUsize = AtomicUsize::new(0);
+    static PROJECTED_RESOURCES: AtomicUsize = AtomicUsize::new(0);
+    static TAKEN_BACK_STEPS: AtomicUsize = AtomicUsize::new(0);
+    static INDEXED_ROWS: AtomicUsize = AtomicUsize::new(0);
+    static READ_BACK: AtomicUsize = AtomicUsize::new(0);
+    static HOLDS_CHECKS: AtomicUsize = AtomicUsize::new(0);
+    static APPS_MOVED: AtomicUsize = AtomicUsize::new(0);
+    static NOTICES: AtomicUsize = AtomicUsize::new(0);
+    static ENCODED_BYTES: AtomicUsize = AtomicUsize::new(0);
+    static WHOLE_ENCODES: AtomicUsize = AtomicUsize::new(0);
+    static WHOLE_BYTES: AtomicUsize = AtomicUsize::new(0);
+    static SEALED_BYTES: AtomicUsize = AtomicUsize::new(0);
+    static FRAMES: AtomicUsize = AtomicUsize::new(0);
+    static LOG_BYTES: AtomicUsize = AtomicUsize::new(0);
+    static RELOADED_CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+    fn add(counter: &AtomicUsize, by: usize) {
+        counter.fetch_add(by, Ordering::Relaxed);
+    }
+
+    pub(crate) fn decoded(by: usize) {
+        add(&DECODED, by);
+    }
+
+    pub(crate) fn checked(by: usize) {
+        add(&CHECKED, by);
+    }
+
+    pub(crate) fn applied(by: usize) {
+        add(&APPLIED, by);
+    }
+
+    pub(crate) fn admitted() {
+        add(&ADMITTED, 1);
+    }
+
+    pub(crate) fn projected(resources: usize) {
+        add(&PROJECTED_RESOURCES, resources);
+    }
+
+    pub(crate) fn taken_back() {
+        add(&TAKEN_BACK_STEPS, 1);
+    }
+
+    pub(crate) fn indexed(rows: usize) {
+        add(&INDEXED_ROWS, rows);
+    }
+
+    pub(crate) fn read_back(by: usize) {
+        add(&READ_BACK, by);
+    }
+
+    pub(crate) fn holds_checked() {
+        add(&HOLDS_CHECKS, 1);
+    }
+
+    pub(crate) fn apps_moved() {
+        add(&APPS_MOVED, 1);
+    }
+
+    pub(crate) fn noticed() {
+        add(&NOTICES, 1);
+    }
+
+    /// `bytes` of the document's changes were encoded for the change log.
+    pub(crate) fn encoded(bytes: usize) {
+        add(&ENCODED_BYTES, bytes);
+    }
+
+    /// The whole document, `bytes` of it, was encoded for the change log.
+    pub(crate) fn whole(by: usize) {
+        add(&WHOLE_ENCODES, 1);
+        add(&WHOLE_BYTES, by);
+    }
+
+    pub(crate) fn sealed(by: usize) {
+        add(&SEALED_BYTES, by);
+    }
+
+    pub(crate) fn frames(by: usize) {
+        add(&FRAMES, by);
+    }
+
+    pub(crate) fn logged(by: usize) {
+        add(&LOG_BYTES, by);
+    }
+
+    pub(crate) fn reloaded(by: usize) {
+        add(&RELOADED_CHANGES, by);
+    }
+
+    pub(crate) fn snapshot() -> Work {
+        Work {
+            decoded: DECODED.load(Ordering::Relaxed),
+            checked: CHECKED.load(Ordering::Relaxed),
+            applied: APPLIED.load(Ordering::Relaxed),
+            admitted: ADMITTED.load(Ordering::Relaxed),
+            projected_resources: PROJECTED_RESOURCES.load(Ordering::Relaxed),
+            taken_back_steps: TAKEN_BACK_STEPS.load(Ordering::Relaxed),
+            indexed_rows: INDEXED_ROWS.load(Ordering::Relaxed),
+            read_back: READ_BACK.load(Ordering::Relaxed),
+            holds_checks: HOLDS_CHECKS.load(Ordering::Relaxed),
+            apps_moved: APPS_MOVED.load(Ordering::Relaxed),
+            notices: NOTICES.load(Ordering::Relaxed),
+            encoded_bytes: ENCODED_BYTES.load(Ordering::Relaxed),
+            whole_encodes: WHOLE_ENCODES.load(Ordering::Relaxed),
+            whole_bytes: WHOLE_BYTES.load(Ordering::Relaxed),
+            sealed_bytes: SEALED_BYTES.load(Ordering::Relaxed),
+            frames: FRAMES.load(Ordering::Relaxed),
+            log_bytes: LOG_BYTES.load(Ordering::Relaxed),
+            reloaded_changes: RELOADED_CHANGES.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Zero the counts before one measured write.
+    pub(crate) fn reset() {
+        for counter in [
+            &DECODED,
+            &CHECKED,
+            &APPLIED,
+            &ADMITTED,
+            &PROJECTED_RESOURCES,
+            &TAKEN_BACK_STEPS,
+            &INDEXED_ROWS,
+            &READ_BACK,
+            &HOLDS_CHECKS,
+            &APPS_MOVED,
+            &NOTICES,
+            &ENCODED_BYTES,
+            &WHOLE_ENCODES,
+            &WHOLE_BYTES,
+            &SEALED_BYTES,
+            &FRAMES,
+            &LOG_BYTES,
+            &RELOADED_CHANGES,
+        ] {
+            counter.store(0, Ordering::Relaxed);
+        }
+    }
+}
 
 /// The threads this device's own record changes were kept on, so a test can say a change asked
 /// on one thread was kept on another.

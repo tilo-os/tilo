@@ -1,28 +1,32 @@
 //! What a write of the Files tree costs the device that keeps it: the changes it carries, not the
-//! size of the chunk they go into nor how many chunks the tree has.
+//! size of the chunk they go into nor how many chunks the tree has. Cost is counted in the work
+//! the write does — changes decoded, checked, applied and admitted by the store, resources the
+//! store projects, index rows it adds, changes and bytes read back, notices sent — so a busy
+//! machine can neither hide nor fake a cost that grows with the tree.
 #![allow(
     clippy::arithmetic_side_effects,
-    clippy::cast_precision_loss,
     reason = "counts and ratios of a measurement are its own arithmetic"
 )]
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use fs_protocol::tree::{CHUNK_NODES, FILES_APP, TREE_KIND};
 use tilo_fs::namespace::{MountAuthor, Namespace};
 
 use crate::workspaces::fixtures::{DEVICE_WRITERS, decide_as_a_daemon, install_app, shared};
+use crate::workspaces::resources::write_work::{self, Work};
 
 /// How many changes a measured write carries.
 const CHANGES: [usize; 3] = [1, 16, 64];
-/// How many times each write is measured; the median counts.
-const REPEATS: usize = 3;
+/// How many more bytes than a change's own a change may cost from a later position in the tree:
+/// the counters of a change's operations take a wider number the more the document holds, and no
+/// document work fits in this.
+const WIDER_COUNTERS_PER_CHANGE: usize = 16;
 
 /// A tree of `chunks` records of nodes, the last holding `nodes` of them, kept by a workspace this
-/// device hosts: what one write of `k` changes into that last chunk costs, for each of
-/// [`CHANGES`], in the process's CPU time.
-async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Duration)> {
+/// device hosts: what one write of `k` changes into that last chunk did, for each of
+/// [`CHANGES`], as the work it did.
+async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Work)> {
     let state = tempfile::tempdir().unwrap();
     let (serving, _, created, _) = shared(state.path(), "Tree", 61).await;
     let workspace = created.workspace.clone();
@@ -73,47 +77,48 @@ async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Duration)> {
     let mut made = total;
     let mut measured = Vec::new();
     for k in CHANGES {
-        let mut each = Vec::new();
-        for _ in 0..REPEATS {
-            // Each file its own change, as a mount that commits every close makes them.
-            for _ in 0..k {
-                tree.create_file(tilo_fs::ROOT_INO, format!("f{made:06}"), None, 1, 1)
-                    .unwrap();
-                made += 1;
-                let _ = tree.heads();
-            }
-            let write = tree
-                .document_write(last, &sent[&last], usize::MAX)
-                .expect("the chunk changed");
-            let started = tilo_test_env::process_cpu_time();
-            workspaces
-                .own_record_write(
-                    &workspace,
-                    (
-                        FILES_APP,
-                        Some(TREE_KIND),
-                        &tilo_fs::tree_sync::document_for(last),
-                    ),
-                    &write.changes,
-                    None,
-                )
-                .await
-                .expect("the workspace takes the write");
-            each.push(tilo_test_env::process_cpu_time().saturating_sub(started));
-            sent.insert(last, write.heads);
+        // Each file its own change, as a mount that commits every close makes them.
+        for _ in 0..k {
+            tree.create_file(tilo_fs::ROOT_INO, format!("f{made:06}"), None, 1, 1)
+                .unwrap();
+            made += 1;
+            let _ = tree.heads();
         }
-        each.sort_unstable();
-        measured.push((k, each[each.len() / 2]));
+        let write = tree
+            .document_write(last, &sent[&last], usize::MAX)
+            .expect("the chunk changed");
+        write_work::reset();
+        workspaces
+            .own_record_write(
+                &workspace,
+                (
+                    FILES_APP,
+                    Some(TREE_KIND),
+                    &tilo_fs::tree_sync::document_for(last),
+                ),
+                &write.changes,
+                None,
+            )
+            .await
+            .expect("the workspace takes the write");
+        measured.push((k, write_work::snapshot()));
+        sent.insert(last, write.heads);
     }
     drop(workspaces);
     serving.shutdown().await;
     measured
 }
 
-/// A write of the tree costs what its changes do: the same in a chunk of 700 nodes as in one of
-/// 64, and the same in a tree of four chunks as in a tree of one. Measured in CPU time, so a busy
-/// machine neither hides nor fakes a cost that grows with the tree.
+/// A write of the tree costs its changes, and the store takes them without projecting the record:
+/// the same changes decoded, checked, applied and admitted, the same resources projected for them,
+/// index rows added, changes read back and follower notices sent in a chunk of 700 nodes as in one
+/// of 64, and in a tree of four chunks as in a tree of one, with no whole document encoded or read
+/// back. The counters are the process's, so the test runs in a process of its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one assertion for each step of the write it counts"
+)]
 async fn a_tree_write_costs_its_changes_not_the_tree() {
     if !tilo_test_env::in_own_process_here(
         module_path!(),
@@ -128,29 +133,137 @@ async fn a_tree_write_costs_its_changes_not_the_tree() {
         eprintln!("{chunks} chunks, {nodes} nodes in the written chunk: {costs:?}");
         table.push(((chunks, nodes), costs));
     }
-    let of = |at: (usize, usize), k: usize| {
-        table
+    let of = |at: (usize, usize), k: usize| -> Work {
+        *table
             .iter()
             .find(|(shape, _)| *shape == at)
             .and_then(|(_, costs)| costs.iter().find(|(changes, _)| *changes == k))
-            .map(|(_, cost)| cost.as_secs_f64())
+            .map(|(_, work)| work)
             .unwrap()
     };
     let (few, many) = (CHANGES[0], CHANGES[CHANGES.len() - 1]);
     let small = (1, 64);
     for shape in [(1, 700), (4, 64), (4, 700)] {
-        for k in [few, many] {
-            let (base, cost) = (of(small, k), of(shape, k));
-            assert!(
-                cost <= base * 1.5 + 0.002,
-                "a write of {k} changes into {shape:?} (chunks, nodes) costs {cost:.4} s against \
-                 {base:.4} s in {small:?}: it grows with the tree"
+        for k in CHANGES {
+            let (base, work) = (of(small, k), of(shape, k));
+            assert_eq!(
+                work.decoded, base.decoded,
+                "a write of {k} changes into {shape:?} (chunks, nodes) decoded {} changes against \
+                 {} in {small:?}",
+                work.decoded, base.decoded
+            );
+            assert_eq!(
+                work.checked, base.checked,
+                "a write of {k} changes into {shape:?} (chunks, nodes) checked {} changes against \
+                 {} in {small:?}",
+                work.checked, base.checked
+            );
+            assert_eq!(
+                work.applied, base.applied,
+                "a write of {k} changes into {shape:?} (chunks, nodes) applied {} changes against \
+                 {} in {small:?}",
+                work.applied, base.applied
+            );
+            assert_eq!(
+                work.admitted, base.admitted,
+                "a write of {k} changes into {shape:?} (chunks, nodes) had {} changes admitted \
+                 against {} in {small:?}",
+                work.admitted, base.admitted
+            );
+            assert_eq!(
+                work.projected_resources, base.projected_resources,
+                "a write of {k} changes into {shape:?} (chunks, nodes) projected {} resources \
+                 against {} in {small:?}",
+                work.projected_resources, base.projected_resources
+            );
+            assert_eq!(
+                work.taken_back_steps, base.taken_back_steps,
+                "a write of {k} changes into {shape:?} (chunks, nodes) read the document for {} \
+                 steps back against {} in {small:?}",
+                work.taken_back_steps, base.taken_back_steps
+            );
+            assert_eq!(
+                work.indexed_rows, base.indexed_rows,
+                "a write of {k} changes into {shape:?} (chunks, nodes) added {} index rows \
+                 against {} in {small:?}",
+                work.indexed_rows, base.indexed_rows
+            );
+            assert_eq!(
+                work.read_back, base.read_back,
+                "a write of {k} changes into {shape:?} (chunks, nodes) read back {} changes \
+                 against {} in {small:?}",
+                work.read_back, base.read_back
+            );
+            assert_eq!(
+                (work.holds_checks, work.apps_moved, work.notices),
+                (base.holds_checks, base.apps_moved, base.notices),
+                "a write of {k} changes into {shape:?} (chunks, nodes) asked {} times whether the \
+                 document holds app records, moved the apps {} times and sent {} notices, against \
+                 {} / {} / {} in {small:?}",
+                work.holds_checks,
+                work.apps_moved,
+                work.notices,
+                base.holds_checks,
+                base.apps_moved,
+                base.notices
+            );
+            assert_eq!(
+                work.frames, base.frames,
+                "a write of {k} changes into {shape:?} (chunks, nodes) took {} frames against {} \
+                 in {small:?}",
+                work.frames, base.frames
+            );
+            for (what, base_bytes, bytes) in [
+                ("sealed", base.sealed_bytes, work.sealed_bytes),
+                ("encoded", base.encoded_bytes, work.encoded_bytes),
+                ("logged", base.log_bytes, work.log_bytes),
+            ] {
+                let bound = base_bytes + k * WIDER_COUNTERS_PER_CHANGE;
+                assert!(
+                    bytes <= bound,
+                    "a write of {k} changes into {shape:?} (chunks, nodes) {what} {bytes} bytes \
+                     against {base_bytes} in {small:?}, over the {bound} its own changes cost: it \
+                     grows with the tree"
+                );
+            }
+            assert_eq!(
+                (work.whole_encodes, work.whole_bytes),
+                (0, 0),
+                "a write of {k} changes into {shape:?} (chunks, nodes) encoded the whole document"
+            );
+            assert_eq!(
+                work.reloaded_changes, 0,
+                "a write of {k} changes into {shape:?} (chunks, nodes) read the document whole"
             );
         }
     }
+    for (shape, _) in &table {
+        for k in CHANGES {
+            let work = of(*shape, k);
+            assert_eq!(
+                work.applied, k,
+                "a write of {k} changes into {shape:?} (chunks, nodes) applied every one of them"
+            );
+            assert_eq!(
+                work.admitted, k,
+                "a write of {k} changes into {shape:?} (chunks, nodes) had every one of them \
+                 judged and admitted by the store"
+            );
+            assert_eq!(
+                work.read_back, k,
+                "a write of {k} changes into {shape:?} (chunks, nodes) read back every one of its \
+                 changes, and nothing else"
+            );
+        }
+    }
+    // The write costs more with more changes: what its own changes take, never the tree.
+    assert!(
+        of(small, many).encoded_bytes > of(small, few).encoded_bytes,
+        "a write of {many} changes costs more than one of {few}"
+    );
     eprintln!(
-        "per change: {:.0} us, the write itself: {:.0} us",
-        (of(small, many) - of(small, few)) / (many - few) as f64 * 1e6,
-        of(small, few) * 1e6
+        "per change: {} bytes, the write itself: {} bytes",
+        (of(small, many).encoded_bytes - of(small, few).encoded_bytes) / (many - few),
+        of(small, few).encoded_bytes
     );
 }

@@ -714,6 +714,16 @@ impl Resources {
     ) -> Result<Vec<(ChangeHash, Refusal)>, String> {
         let before = self.heads(doc);
         let arrived = Arrived::of(self.store_mut().document(doc), &changes);
+        // A document the store does not hold in memory is read whole from its file as this
+        // write takes it: a test counts the changes that read walks.
+        #[cfg(test)]
+        let reading_whole = self.store_mut().document(doc).is_none();
+        #[cfg(test)]
+        write_work::applied(changes.len());
+        // The index rows the document held before the store took the changes: what its commits
+        // add for them is the document work a test counts.
+        #[cfg(test)]
+        let rows_before = self.store_mut().index().held(doc).count();
         let refused = {
             let mut store = self.store_mut();
             if whole {
@@ -725,7 +735,27 @@ impl Resources {
             }
         }
         .map_err(|error| error.to_string())?;
+        #[cfg(test)]
+        if reading_whole {
+            let walked = self
+                .store_mut()
+                .document(doc)
+                .map_or(0, |document| document.change_hashes().len());
+            write_work::reloaded(walked);
+        }
+        #[cfg(test)]
+        write_work::indexed(
+            self.store_mut()
+                .index()
+                .held(doc)
+                .count()
+                .saturating_sub(rows_before),
+        );
+        #[cfg(test)]
+        write_work::holds_checked();
         if tilo_resource_store::apps::holds_records(doc) && self.heads(doc) != before {
+            #[cfg(test)]
+            write_work::apps_moved();
             self.apps_moved = true;
         }
         self.kept(doc, &before, Some(&arrived))?;
@@ -796,6 +826,14 @@ impl Resources {
             if heads == since {
                 return Ok(());
             }
+            // What the workspace reads back of the document to keep it: the changes the write
+            // brought that it checks the document holds before encoding them.
+            #[cfg(test)]
+            if let Some(arrived) = arrived {
+                write_work::read_back(arrived.changes.len());
+            }
+            #[cfg(test)]
+            let whole_document = since.is_empty();
             let bytes = if since.is_empty() {
                 // A document new to this store: kept uncompressed, as compressing a record's
                 // first few changes costs more than it saves. Its file holds it compressed
@@ -811,11 +849,20 @@ impl Resources {
             } else {
                 document.save_after(since)
             };
+            #[cfg(test)]
+            {
+                write_work::encoded(bytes.len());
+                if whole_document {
+                    write_work::whole(bytes.len());
+                }
+            }
             drop(store);
             (bytes, heads)
         };
         let body = postcard::to_stdvec(&(doc, &bytes)).map_err(|error| error.to_string())?;
         let framed = change_log::frame(change_log::Kind::Documents, &body)?;
+        #[cfg(test)]
+        write_work::logged(framed.len());
         let (_, at) = self.log.append(&framed)?;
         self.log.uncompacted(framed.len());
         self.logged_at.insert(doc.to_owned(), at);
@@ -2468,6 +2515,8 @@ impl HostedWorkspace {
             .iter()
             .flat_map(|write| write.change.raw_bytes().iter().copied())
             .collect();
+        #[cfg(test)]
+        write_work::sealed(bytes.len());
         let (envelopes, _) = tilo_peer_state::owner::draft_local_write(
             peer,
             self.workspace(),
@@ -4956,6 +5005,8 @@ impl Workspaces {
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
         // The frames the admission built, never framed again here.
         let messages = requests;
+        #[cfg(test)]
+        write_work::frames(messages.iter().map(Vec::len).sum::<usize>());
         hosted.resources.batch();
         let mut kept: Vec<neighbour_wire::NeighbourMsg> = Vec::new();
         let mut taken = Ok(());
@@ -5877,6 +5928,19 @@ impl tilo_resource_store::Admit for WriteAdmission {
         proposal: &tilo_resource_store::Proposal<'_>,
     ) -> Result<(), tilo_resource_store::Refusal> {
         use tilo_resource_store::Refusal;
+        // What the store read of the change to project it, counted as it hands the projection
+        // over: every resource it named for it, and the document it read for a step back.
+        #[cfg(test)]
+        write_work::admitted();
+        #[cfg(test)]
+        write_work::projected(proposal.touched.resources.len());
+        #[cfg(test)]
+        if !matches!(
+            &proposal.taken_back,
+            tilo_resource_store::TakenBack::Nothing
+        ) {
+            write_work::taken_back();
+        }
         let Some(stamp) = proposal.stamp else {
             return self.permitted.clone().map_err(Refusal::NotPermitted);
         };
@@ -6338,6 +6402,8 @@ mod record_changes;
 pub(super) use record_changes::NOT_HELD_YET;
 #[cfg(test)]
 pub(super) use record_changes::kept_on;
+#[cfg(test)]
+pub(super) use record_changes::write_work;
 mod verb_grants;
 
 /// What a write held for its app's surface waits for: the surface it names, the one the

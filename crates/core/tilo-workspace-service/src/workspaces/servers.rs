@@ -1573,6 +1573,8 @@ impl super::Workspaces {
         record: &str,
         together: std::sync::Arc<Vec<String>>,
     ) {
+        #[cfg(test)]
+        crate::workspaces::resources::write_work::noticed();
         self.begins_write(workspace, app, record);
         tracing::debug!(
             workspace,
