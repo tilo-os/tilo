@@ -314,7 +314,8 @@ mod tests {
 
     /// A run admitted before its key was revoked is refused on its next call after it: the
     /// revocation answers, and every call the key makes is refused from then on, whatever
-    /// session the key was admitted in.
+    /// session the key was admitted in. A run of the device's workspace service, which no
+    /// revocation names, ends with it.
     #[tokio::test]
     async fn a_run_admitted_before_its_key_was_revoked_is_refused_after() {
         // The authority epoch is the whole process's, which every test that narrows anything
@@ -333,17 +334,27 @@ mod tests {
         let workspaces = server.workspaces();
         let created = workspaces.create("Plans").await.unwrap();
         // Another device of the person's holds a run in their workspace.
-        let (_, laptop) = device_cert(&root, "laptop", DeviceCapabilities::member());
-        let admission = workspaces
-            .admit_execution(
-                &created.workspace,
-                &hex::encode(cert.user_public_key),
-                &laptop,
-                Vec::new(),
-            )
+        let (laptop_key, laptop) = device_cert(&root, "laptop", DeviceCapabilities::member());
+        let mut service = tilo_user_identity::prepare_service_cert(
+            &laptop,
+            SigningKey::from_bytes(&[0x57; 32])
+                .verifying_key()
+                .to_bytes(),
+            "Laptop's workspaces",
+            laptop.issued_at_ns,
+        );
+        tilo_user_identity::sign_device_cert(&mut service, &laptop_key).unwrap();
+        let person = hex::encode(cert.user_public_key);
+        let admit =
+            |device| workspaces.admit_execution(&created.workspace, &person, device, Vec::new());
+        let admission = admit(&laptop)
             .await
             .expect("the person's device holds a run");
         admission.check(workspaces).expect("its key acts");
+        let services = admit(&service)
+            .await
+            .expect("the device's workspace service holds a run");
+        services.check(workspaces).expect("the service acts");
         // Their root takes the key back: the run admitted before it is refused on its next call.
         workspaces
             .take_revocations(vec![revocation(&root, laptop.device_public_key)])
@@ -359,6 +370,13 @@ mod tests {
         assert!(
             refusal.message().contains("key_revoked"),
             "the refusal says the key was revoked: {refusal}"
+        );
+        assert!(
+            matches!(
+                services.check(workspaces),
+                Err(crate::workspaces::Refusal::Revoked { .. })
+            ),
+            "the revoked device's service acts no more"
         );
         server.shutdown().await;
     }
