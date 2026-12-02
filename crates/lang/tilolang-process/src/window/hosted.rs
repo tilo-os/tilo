@@ -785,8 +785,8 @@ pub struct HostedWindow {
     /// The window's one save status, the framework's: this page's saves are reported into it, so
     /// the bar says one save — the app's — and the framework's record adds to the same one.
     saves: Option<ui::mount::Saves>,
-    /// The instance sent something no frame placed yet: the frame that puts it on screen is
-    /// still owed, so a host waiting for the window to come to rest draws it.
+    /// The instance sent something no frame drew yet: the frame that puts it on screen is owed
+    /// now (it needs a redraw), so a host waiting for the window to come to rest draws it.
     received: std::cell::Cell<bool>,
 }
 
@@ -1778,6 +1778,9 @@ impl ui::widget::Decorator for HostedWindow {
             tilo_startup_metrics::mark("tilolang-first-draw-before-tree");
         }
         self.drawn = true;
+        // This frame puts what the instance sent on screen: the window asks for no frame of its
+        // own again until more arrives.
+        self.received.set(false);
         self.content_mut()
             .draw_child(scene, transform, text, theme, &env);
     }
@@ -1789,25 +1792,18 @@ impl ui::widget::Decorator for HostedWindow {
             || self.content().needs_idle_sync()
     }
 
-    fn has_pending_visual_work(&self) -> bool {
-        self.received.get()
-            || self
-                .in_process
-                .as_ref()
-                .is_some_and(|running| running.host.owes_work())
-            || self.content().has_pending_visual_work()
+    /// What the instance sent is a frame owed now, never work a deadline completes: a window that
+    /// received a change and shows a date that next reads differently in a month draws the change
+    /// at once, and leaves the date to its wake.
+    fn needs_redraw(&self) -> bool {
+        self.received.get() || self.content().needs_redraw()
     }
 
-    /// The frame placed what the instance last sent: the window asks for no frame of its own
-    /// again until more arrives.
-    fn apply_layout(
-        &mut self,
-        taffy: &ui::taffy::TaffyTree<()>,
-        node: ui::taffy::NodeId,
-        origin: ui::kurbo::Point,
-    ) {
-        self.received.set(false);
-        self.content_mut().apply_layout(taffy, node, origin);
+    fn has_pending_visual_work(&self) -> bool {
+        self.in_process
+            .as_ref()
+            .is_some_and(|running| running.host.owes_work())
+            || self.content().has_pending_visual_work()
     }
 
     fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
@@ -1956,8 +1952,8 @@ mod frame_tests {
 
     use super::HostedWindow;
 
-    /// A view the instance sent is a frame the window owes until one places it: a host that draws
-    /// while the window has work pending draws the change, not the view from before it.
+    /// A view the instance sent is a frame the window owes now, until one draws it: a host draws
+    /// the change at once, not the view from before it, and never waits for a deadline to.
     #[test]
     fn a_view_the_instance_sent_is_a_frame_owed_until_one_places_it() {
         let (app, window) = crate::patch_pair().expect("a patch pair");
@@ -1979,8 +1975,12 @@ mod frame_tests {
         let model = automerge::AutoCommit::new();
         ui::widget::Widget::sync(&mut window, &model, &automerge::ROOT);
         assert!(
-            ui::widget::Widget::has_pending_visual_work(&window),
-            "the window owes the frame that places what its instance sent"
+            ui::widget::Widget::needs_redraw(&window),
+            "the window owes the frame that draws what its instance sent"
+        );
+        assert!(
+            !ui::widget::Widget::has_pending_visual_work(&window),
+            "what the instance sent is drawn now, not work a deadline completes"
         );
     }
 }

@@ -1160,6 +1160,50 @@ fn read_on_the_server(servers: &Servers) -> bool {
 // USER REQUIREMENT: what the mail server sets back acts at once, the person's press and an
 // agent's call alike: opening a conversation and Mark as read confirm nothing, an agent's
 // Mark as read goes by its grants, and undo of it marks it unread on the server again.
+// USER REQUIREMENT: in the last minutes of the year, a conversation whose dates read without a
+// year takes an undo that comes from outside the window and comes to rest at once: the date that
+// reads differently when the year turns wakes the window then, and owes no frame before it.
+#[test]
+fn an_undo_as_the_year_ends_comes_to_rest_at_once() {
+    // 2026-12-31 23:58:30 UTC: the conversation's dates read without a year for 90 seconds more.
+    let year_end = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_761_510);
+    tilo_process_services::time::testing::with_wall(year_end, || {
+        let servers = servers();
+        let (_connector, mut session) = window_of(account(&servers));
+        synced(&mut session);
+        let plan = session.thread("Launch plan");
+        session.open_conversation(&plan);
+        let view = session
+            .instance_host()
+            .open_resource(&plan, None)
+            .expect("the conversation opens");
+        let button = labelled(view.tree(), "Mark as unread")
+            .first()
+            .expect("the conversation offers Mark as unread")
+            .key
+            .clone();
+        view.fire(&button, "press").expect("the press runs");
+        session.settle();
+        assert!(session.flag(&plan, "unread"), "Mark as unread took");
+
+        // The undo comes through the API, not the window: the window only hears what changed.
+        let record = tilolang_tilo::naming::package_resource_id(APP);
+        let mut one = serde_json::Map::new();
+        one.insert("steps".to_owned(), 1.into());
+        let began = tilo_process_services::time::now();
+        session
+            .invoke(None, None, &record, "undo", &one)
+            .expect("the person undoes it");
+        session.settle();
+        let took = tilo_process_services::time::now().saturating_duration_since(began);
+        assert!(!session.flag(&plan, "unread"), "undo marks it read again");
+        assert!(
+            took < std::time::Duration::from_secs(60),
+            "the window came to rest {took:?} after the undo, not at once"
+        );
+    });
+}
+
 #[test]
 fn what_the_server_sets_back_acts_at_once() {
     let servers = servers();
