@@ -44,6 +44,13 @@ pub type PolicySource = dyn Fn() -> Option<WorkspacePolicy> + Send + Sync;
 /// workspace now; `None` while it holds no policy, or names the device as no one's yet.
 pub type AdmittingSource = dyn Fn() -> Option<(WorkspacePolicy, MemberId)> + Send + Sync;
 
+/// The access a file action this device signs, naming `invoker` and taking `action`, is decided
+/// by, from the device's own access in the workspace: what every receiver of the change decides
+/// it by (`tilo_peer_state::StatePeer::decided_access`). `None` when the device writes for no
+/// such invoker.
+pub type Decides =
+    dyn Fn(&MemberAccess, &Acting, &tilo_actions::ActionKey) -> Option<MemberAccess> + Send + Sync;
+
 /// A policy held, with the person at this device it answers for.
 type Held = (Arc<WorkspacePolicy>, Acting);
 
@@ -52,6 +59,8 @@ pub struct FileAdmission {
     /// The policy, and the device writing the changes as receivers name their author: the
     /// person the workspace knows it as, on their own device.
     source: Box<AdmittingSource>,
+    /// Whom a file action naming an invoker is decided as ([`Decides`]).
+    decides: Box<Decides>,
     held: Mutex<Option<(Instant, Held)>>,
     /// How long a write waits for a first policy ([`POLICY_WAIT`]).
     wait: Duration,
@@ -67,20 +76,23 @@ impl FileAdmission {
     /// The admission of what this device writes for `person` (their root key, hex), deciding by
     /// the policy `source` reads. `None` for a person key that is none.
     #[must_use]
-    pub fn new(person: &str, source: Box<PolicySource>) -> Option<Self> {
+    pub fn new(person: &str, source: Box<PolicySource>, decides: Box<Decides>) -> Option<Self> {
         let person = MemberId::parsed_person(person)?;
-        Some(Self::known_as(Box::new(move || {
-            source().map(|policy| (policy, person.clone()))
-        })))
+        Some(Self::known_as(
+            Box::new(move || source().map(|policy| (policy, person.clone()))),
+            decides,
+        ))
     }
 
     /// The admission of what this device writes for the person its workspace knows it as,
-    /// deciding by the policy: both as `source` reads them. A device certified for more than
-    /// one person acts in each workspace as the one it was admitted for there.
+    /// deciding by the policy: both as `source` reads them, and an action naming an invoker as
+    /// `decides` says. A device certified for more than one person acts in each workspace as the
+    /// one it was admitted for there.
     #[must_use]
-    pub fn known_as(source: Box<AdmittingSource>) -> Self {
+    pub fn known_as(source: Box<AdmittingSource>, decides: Box<Decides>) -> Self {
         Self {
             source,
+            decides,
             held: Mutex::new(None),
             wait: POLICY_WAIT,
         }
@@ -170,10 +182,17 @@ impl FileAdmission {
         };
         let access = MemberAccess::new(policy, signer);
         let access = match invoker {
-            Some(invoker) => match access.invoked_by(invoker) {
-                Some(access) => access,
-                None => return false,
-            },
+            Some(invoker) => {
+                let action = tilo_actions::ActionKey::new(
+                    fs_protocol::tree::FILES_APP,
+                    fs_protocol::file_action::FILE_ACTION_TYPE,
+                    verb,
+                );
+                match (self.decides)(&access, invoker, &action) {
+                    Some(access) => access,
+                    None => return false,
+                }
+            }
             None => access,
         };
         let at = access.node(&fs_protocol::file_action::verb_node(node, verb));
@@ -185,7 +204,7 @@ impl FileAdmission {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use fs_protocol::file_action::verbs;
     use tilo_action_policy::Role;
@@ -201,11 +220,21 @@ mod tests {
         policy
     }
 
+    /// A device's own access invoked by the invoker, as a workspace with no saved shortcuts
+    /// decides it.
+    pub(crate) fn invoked_by() -> Box<Decides> {
+        Box::new(|access, invoker, _| access.invoked_by(invoker))
+    }
+
     fn admission(person: &str, policy: Option<WorkspacePolicy>) -> FileAdmission {
         let policy = Mutex::new(policy);
-        FileAdmission::new(person, Box::new(move || policy.lock_recover().clone()))
-            .expect("a person's key")
-            .waiting_at_most(Duration::from_millis(200))
+        FileAdmission::new(
+            person,
+            Box::new(move || policy.lock_recover().clone()),
+            invoked_by(),
+        )
+        .expect("a person's key")
+        .waiting_at_most(Duration::from_millis(200))
     }
 
     /// An admission whose source has a policy only from its `arrives`-th read on, and none
@@ -218,6 +247,7 @@ mod tests {
                 let read = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 (arrives..leaves).contains(&read).then(policy)
             }),
+            invoked_by(),
         )
         .expect("a person's key")
         .waiting_at_most(Duration::from_secs(10))
@@ -243,9 +273,10 @@ mod tests {
                 "4444444444444444444444444444444444444444444444444444444444444444";
             assert!(!admission(STRANGER, Some(policy())).reads());
             let known = |person: Option<&'static str>| {
-                FileAdmission::known_as(Box::new(move || {
-                    Some((policy(), MemberId::parsed_person(person?)?))
-                }))
+                FileAdmission::known_as(
+                    Box::new(move || Some((policy(), MemberId::parsed_person(person?)?))),
+                    invoked_by(),
+                )
                 .waiting_at_most(Duration::from_millis(200))
             };
             assert!(known(Some(EDITOR)).reads());
@@ -294,6 +325,37 @@ mod tests {
             assert!(admission(EDITOR, Some(policy())).admits(Some(&for_editor), None, verbs::WRITE));
             let for_viewer = agent(VIEWER);
             assert!(!admission(VIEWER, Some(policy())).admits(Some(&for_viewer), None, verbs::WRITE));
+        }
+
+        phase an_invoker_is_decided_as_the_workspace_decides_it;
+        {
+            // The device's own access does not write for an automation acting for the owner;
+            // the workspace decides it as the owner's run when that action is a step of theirs.
+            let run = Acting::automation("nightly").acting_for(Acting::person(OWNER));
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&asked);
+            let decides: Box<Decides> = Box::new(move |access, invoker, action| {
+                seen.lock_recover().push(action.clone());
+                (action.action == verbs::WRITE).then(|| {
+                    MemberAccess::person(access.policy.clone(), OWNER)
+                        .invoked_by(invoker)
+                })?
+            });
+            let policy = policy();
+            let admission =
+                FileAdmission::new(EDITOR, Box::new(move || Some(policy.clone())), decides)
+                    .expect("a person's key");
+            assert!(admission.admits(Some(&run), Some("n1"), verbs::WRITE));
+            assert!(!admission.admits(Some(&run), Some("n1"), verbs::TRASH));
+            assert_eq!(
+                asked.lock_recover().first(),
+                Some(&tilo_actions::ActionKey::new(
+                    fs_protocol::tree::FILES_APP,
+                    fs_protocol::file_action::FILE_ACTION_TYPE,
+                    verbs::WRITE,
+                )),
+                "the file action is the action the run takes"
+            );
         }
 
         phase a_program_writes_with_its_person_s_access;

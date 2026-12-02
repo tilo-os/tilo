@@ -420,9 +420,10 @@ impl Peer {
         // Every write is the workspace's to take, as its policy reads on this device's copy now: a
         // role changed or a grant taken back answers at the next write, never at mount time. It
         // is taken for the person the workspace knows this device as.
-        let admission = Arc::new(tilo_fs::admission::FileAdmission::known_as(Box::new(
-            own.admitting(workspace, key),
-        )));
+        let admission = Arc::new(tilo_fs::admission::FileAdmission::known_as(
+            Box::new(own.admitting(workspace, key)),
+            own.decides(workspace, key),
+        ));
         let person = own.device_cert().user_public_key;
         let workspaces = own.copies();
         let routed = self.routed.get_or_init(|| {

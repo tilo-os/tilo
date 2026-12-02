@@ -475,6 +475,19 @@ fn named_by_context(action: ClaimedAction, context: Option<&ActionContext>) -> C
 }
 
 impl ChangeClaim {
+    /// The verbs this claim names.
+    #[must_use]
+    pub fn verbs(&self) -> Vec<&tilo_actions::ActionKey> {
+        self.action
+            .record_members()
+            .into_iter()
+            .filter_map(|member| match member {
+                ClaimedAction::Verb { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The claim of the change `hash` whose commit message is `message`,
     /// writing `units`.
     ///

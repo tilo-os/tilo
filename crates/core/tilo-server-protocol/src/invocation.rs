@@ -739,7 +739,8 @@ fn declares_undo(target: &tilo_actions::remote::RemoteActionTarget, app: &str) -
 }
 
 /// Whether the action `target` names declares the step `verb` on records of `kind` in `app`.
-fn declares(
+#[must_use]
+pub fn declares(
     target: &tilo_actions::remote::RemoteActionTarget,
     app: &str,
     kind: &str,
@@ -797,7 +798,7 @@ pub fn verify_carried(
     // device that signed the change keeps the record (`kept`), every verb the
     // claim names is a step the called action declares it takes there.
     let outside = carried_effect(signed, record, claim, published_name);
-    let verbs = claimed_verbs(claim);
+    let verbs = claim.verbs();
     let declared = keeper.is_some()
         && if verbs.is_empty() {
             // A store's change claims only the kinds of the records it writes: what a receiver
@@ -844,19 +845,6 @@ pub fn verify_carried(
     Ok(cert)
 }
 
-/// The verbs `claim` names.
-fn claimed_verbs(claim: &collab_types::claim::ChangeClaim) -> Vec<&tilo_actions::ActionKey> {
-    claim
-        .action
-        .record_members()
-        .into_iter()
-        .filter_map(|member| match member {
-            collab_types::claim::ClaimedAction::Verb { action, .. } => Some(action),
-            _ => None,
-        })
-        .collect()
-}
-
 /// Whether the sealed change `claim` describes, of `record`, is outside the call `signed`: not
 /// the record, app or kind it names, or another verb than the one it asked. As
 /// [`declared_effect`] says of an open change, such a change counts only as a step the called
@@ -891,7 +879,7 @@ pub fn carried_effect(
         || (named == record.app && (signed.pressed_in() == Some(record.app) || history_only))
         || names_app(named, record.app)
         || claim_names_kind(claim, named);
-    let verbs = claimed_verbs(claim);
+    let verbs = claim.verbs();
     let names_verb = verbs
         .iter()
         .all(|action| same_action(&action.action, &target.address.action, published_name));

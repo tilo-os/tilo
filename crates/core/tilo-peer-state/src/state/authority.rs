@@ -1971,8 +1971,11 @@ impl StatePeer {
         let caller_refused = std::cell::RefCell::new(None);
         // Whether the app itself was refused the right to its own records.
         let own_refused = std::cell::Cell::new(false);
+        // Whom an automation's run is decided as; its changes were bound to the saved steps as
+        // their calls were read ([`Self::recorded_caller`]).
         let owner_of = |invoker: &tilo_member_types::Acting| {
-            self.automation_owner(invoker, &member.policy, authorization_time)
+            self.shortcut_run(invoker, (source, &member), authorization_time)
+                .map(|(owner, _)| owner)
         };
         let allows = allowing(caller.as_ref(), &member, &owner_of, &cx, &caller_refused);
         let allows = noting_own_refusal(allows, app_id, &own_refused);
@@ -2052,17 +2055,52 @@ impl StatePeer {
         }
     }
 
-    /// The access of the person who saved the automation `invoker` is a run of, in the
-    /// governance `policy` the write is judged by, when its tree acts for them alone
-    /// ([`MemberAccess::may_write_for`]): the saver the workspace's record of it proves
-    /// ([`crate::workspace::proven`]). `None` for any other invoker, and for an automation the
-    /// workspace holds no proven record of.
-    fn automation_owner(
+    /// Whether the device `device`, of the person `device_person` (their root, hex), runs the
+    /// shortcuts `saver` saved in this workspace: one `saver` did not keep their work off
+    /// ([`WorkspacePolicy::excludes_work`]) that is a device of theirs, or one this workspace's
+    /// governance names among the devices keeping it, by the address that device signed saying
+    /// it runs the workspace's work. What arms a saved shortcut's triggers on a device and
+    /// what admits its runs' writes from one.
+    #[must_use]
+    pub fn runs_shortcuts_of(&self, device: &[u8; 32], device_person: &str, saver: &str) -> bool {
+        let Some(doc) = self.core.workspace_doc.as_ref() else {
+            return false;
+        };
+        if doc
+            .shared_policy(&self.core.workspace)
+            .excludes_work(saver, device)
+        {
+            return false;
+        }
+        if device_person.eq_ignore_ascii_case(saver) {
+            return true;
+        }
+        super::keeping_devices::keeping_devices_of(doc)
+            .iter()
+            .filter_map(|hint| {
+                tilo_failure::ignored!(
+                    "an address another build signed is not one this one reads: it runs nothing",
+                    tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint(hint)
+                        .ok()
+                )
+            })
+            .any(|address| {
+                address.runs_work && address.device_certificate.device_public_key == *device
+            })
+    }
+
+    /// The access of the person who saved the automation `invoker` is a run of, when the device
+    /// `source` (the access `member`) signed it: the saver its record in this workspace proves
+    /// ([`crate::workspace::proven`]), when the invoker's tree acts for them alone
+    /// ([`MemberAccess::may_write_for`]) and `source` is a device that runs their shortcuts
+    /// ([`Self::runs_shortcuts_of`]), in the governance the write is judged by. `None` for any
+    /// other invoker, an automation the workspace holds no proven record of, or another device.
+    fn shortcut_run(
         &self,
         invoker: &tilo_member_types::Acting,
-        policy: &std::sync::Arc<WorkspacePolicy>,
+        (source, member): (&[u8; 32], &MemberAccess),
         now: SystemTime,
-    ) -> Option<MemberAccess> {
+    ) -> Option<(MemberAccess, tilo_automation::Shortcut)> {
         let tilo_member_types::Actor::Automation(id) = &invoker.by else {
             return None;
         };
@@ -2080,9 +2118,89 @@ impl StatePeer {
             &crate::workspace::workspace_revocations(doc),
             now_ns(now),
         )?;
-        let owner =
-            MemberAccess::person(policy.clone(), saver.person).granted(self.approved_keys(now));
-        owner.may_write_for(invoker).then_some(owner)
+        if !self.runs_shortcuts_of(source, member.person_id()?, &saver.person) {
+            return None;
+        }
+        let owner = MemberAccess::person(member.policy.clone(), saver.person)
+            .granted(self.approved_keys(now));
+        owner.may_write_for(invoker).then_some((owner, shortcut))
+    }
+
+    /// The access of the person whose saved automation `invoker` is a run of, signed by the
+    /// device `source` (the access `member`), when every action in `takes` is a step of it: an
+    /// action a step invokes, or one such an action declares it takes
+    /// ([`tilo_server_protocol::invocation::declares`]). `None` as [`Self::shortcut_run`] is,
+    /// for a change that takes no action, and for any action outside the saved steps.
+    #[must_use]
+    pub fn automation_owner(
+        &self,
+        invoker: &tilo_member_types::Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        takes: &[&tilo_actions::ActionKey],
+        now: SystemTime,
+    ) -> Option<MemberAccess> {
+        let (owner, shortcut) = self.shortcut_run(invoker, (source, member), now)?;
+        let steps = tilo_automation::requirements::invoked(&shortcut);
+        let stepped = |key: &tilo_actions::ActionKey| {
+            steps.iter().any(|(step, resource)| {
+                let target = tilo_actions::remote::RemoteActionTarget {
+                    provider: step.app.clone(),
+                    address: tilo_actions::ActionAddress::new(
+                        match resource {
+                            tilo_automation::Selector::Fixed(id) => id.as_str(),
+                            tilo_automation::Selector::FromBinding(_)
+                            | tilo_automation::Selector::FirstOfKind(_) => "",
+                        },
+                        step.action.as_str(),
+                    ),
+                };
+                *step == key
+                    || tilo_server_protocol::invocation::declares(
+                        &target,
+                        &key.app,
+                        &key.kind,
+                        &key.action,
+                    )
+            })
+        };
+        (!takes.is_empty() && takes.iter().all(|key| stepped(key))).then_some(owner)
+    }
+
+    /// The access a change `source` (the access `member`) signed naming `invoker` is decided by:
+    /// the signer's, invoked by `invoker` ([`MemberAccess::invoked_by`]), or the access of the
+    /// person whose saved automation it is a run of, taking `takes`
+    /// ([`Self::automation_owner`]). `None` when `source` may write for neither. The one rule
+    /// every device that signs or takes in a change decides its invoker by.
+    #[must_use]
+    pub fn decided_access(
+        &self,
+        invoker: &tilo_member_types::Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        takes: &[&tilo_actions::ActionKey],
+        now: SystemTime,
+    ) -> Option<MemberAccess> {
+        member.invoked_by(invoker).or_else(|| {
+            self.automation_owner(invoker, (source, member), takes, now)?
+                .invoked_by(invoker)
+        })
+    }
+
+    /// Whether a change `source` (the access `member`) signed with no call, naming `acting`,
+    /// stays within what it may take: any change the device may write for its invoker
+    /// ([`MemberAccess::may_write_for`]), and an automation's run only the steps its saver saved
+    /// ([`Self::automation_owner`]). The run's writes are then decided as that saver's.
+    fn run_takes(
+        &self,
+        acting: &tilo_member_types::Acting,
+        (source, member): (&[u8; 32], &MemberAccess),
+        takes: &[&tilo_actions::ActionKey],
+        now: SystemTime,
+    ) -> bool {
+        !acting.is_automation()
+            || member.may_write_for(acting)
+            || self
+                .automation_owner(acting, (source, member), takes, now)
+                .is_some()
     }
 
     /// The caller a change `envelope` of `record` in `app_id` was made for, if
@@ -2168,9 +2286,10 @@ impl StatePeer {
             // caller elsewhere: a call beside a member this device may write
             // for must still be that member's.
             let Some(call) = claim.call.as_deref() else {
+                let takes = claim.verbs();
                 if member.may_write_for(invoker)
                     || self
-                        .automation_owner(invoker, &member.policy, authorization_time)
+                        .automation_owner(invoker, (source, member), &takes, authorization_time)
                         .is_some()
                 {
                     bare = true;
@@ -2299,7 +2418,10 @@ impl StatePeer {
         source: &[u8; 32],
         envelope: &SignedOp,
         (change, calls): (&automerge::Change, &tilo_actions::stamp::KeptCalls),
-        keeper: Option<tilo_server_protocol::invocation::RecordHost<'_>>,
+        (keeper, member): (
+            Option<tilo_server_protocol::invocation::RecordHost<'_>>,
+            &MemberAccess,
+        ),
         authorization_time: SystemTime,
     ) -> Result<NamedCall, AuthorizeRefusal> {
         let app_id = route.app.as_str();
@@ -2338,6 +2460,12 @@ impl StatePeer {
                     .is_none()
             {
                 return Err(refused_no_invoker(route, source, envelope));
+            }
+            // An edit an automation's run names with no entry takes no step its saver saved.
+            if collab_types::claim::invoker_of(change).is_some_and(|acting| {
+                !self.run_takes(&acting, (source, member), &[], authorization_time)
+            }) {
+                return Err(refused_run(route, source, envelope));
             }
             return Ok(NamedCall::Passed { bare: false });
         };
@@ -2388,7 +2516,22 @@ impl StatePeer {
                     effect,
                 })
             }
-            None if invoker.device.is_none() => Ok(NamedCall::Passed { bare: true }),
+            None if invoker.device.is_none() => {
+                let takes: Vec<&tilo_actions::ActionKey> = match &context.what {
+                    Some(tilo_actions::Did::Verb(verb)) => vec![&verb.action],
+                    _ => Vec::new(),
+                };
+                if self.run_takes(
+                    &invoker.acting,
+                    (source, member),
+                    &takes,
+                    authorization_time,
+                ) {
+                    Ok(NamedCall::Passed { bare: true })
+                } else {
+                    Err(refused_run(route, source, envelope))
+                }
+            }
             None => Err(refused_invocation(
                 route,
                 source,
@@ -2434,7 +2577,7 @@ impl StatePeer {
                 source,
                 envelope,
                 (change, &calls),
-                keeper,
+                (keeper, member),
                 authorization_time,
             )? {
                 NamedCall::Passed { bare: named_bare } => {
@@ -2461,6 +2604,17 @@ impl StatePeer {
 /// `reason` as a change of `route` from `source` is refused: typed as the
 /// workspace's rules refuse a change, and in words that name who made it and
 /// which device signed it.
+/// The refusal of a change a shortcut's run made beyond its saved steps, or from a device that
+/// does not run its saver's shortcuts ([`StatePeer::automation_owner`]).
+fn refused_run(route: &Route, source: &[u8; 32], envelope: &SignedOp) -> AuthorizeRefusal {
+    refused_invocation(
+        route,
+        source,
+        envelope,
+        "a shortcut's run takes only the steps its saver saved, from a device that runs them",
+    )
+}
+
 fn refused_invocation(
     route: &Route,
     source: &[u8; 32],

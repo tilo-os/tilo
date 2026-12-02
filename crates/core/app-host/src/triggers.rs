@@ -154,14 +154,14 @@ pub struct Armed {
 
 /// Every shortcut with triggers in `workspaces` saved by the proof of a member's device
 /// ([`tilo_peer_state::workspace::proven_saver`]) that is valid at `now_ns` against the
-/// revocations the workspace records: those the person this device acts for in its workspace
-/// (`person`) saved, or every member's when this device runs them all (`hosts`).
+/// revocations the workspace records, whose saver this device runs the shortcuts of in that
+/// workspace (`runs`, by the workspace's id and the saver's root:
+/// [`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
 #[must_use]
 pub fn armed(
     workspaces: &[tilo_desktop_model::Workspace],
     revocations: impl Fn(&str) -> Option<tilo_user_identity::RevocationList>,
-    person: impl Fn(&str) -> String,
-    hosts: bool,
+    runs: impl Fn(&str, &str) -> bool,
     now_ns: u64,
 ) -> Vec<Armed> {
     let mut armed = Vec::new();
@@ -186,11 +186,10 @@ pub fn armed(
         let Some(revocations) = revocations(&id) else {
             continue;
         };
-        let person = person(&id);
         for shortcut in triggered {
             let Some(proven) =
                 tilo_peer_state::workspace::proven(&id, &shortcut, &revocations, now_ns)
-                    .filter(|saver| hosts || saver.person == person)
+                    .filter(|saver| runs(&id, &saver.person))
             else {
                 continue;
             };
@@ -855,26 +854,37 @@ impl Runner {
         }
     }
 
-    /// Arm the shortcuts this device's person saved in the workspaces it keeps now, and every
-    /// member's on a device that runs them all ([`tilo_workspace_service::work::hosts_shortcuts`]).
+    /// Arm the shortcuts this device's person saved in the workspaces it keeps now, and those of
+    /// savers this device runs the shortcuts of there
+    /// ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
     pub async fn arm(&mut self) {
         let person = hex::encode(self.workspaces.device_cert().user_public_key);
-        let hosts = tilo_workspace_service::work::hosts_shortcuts(&self.workspaces).await;
+        let device = self.workspaces.device_cert().device_public_key;
         let described = self.workspaces.described().await;
-        let mut revocations = BTreeMap::new();
+        let mut kept = BTreeMap::new();
         for workspace in &described {
             let id = workspace.id().to_string();
             if let Some(state) = self.workspaces.state(&id).await
                 && let Some(doc) = state.admitted_workspace()
             {
-                revocations.insert(id, tilo_peer_state::workspace::workspace_revocations(doc));
+                let revocations = tilo_peer_state::workspace::workspace_revocations(doc);
+                kept.insert(id, (revocations, state));
             }
         }
         self.armed = armed(
             &described,
-            |workspace| revocations.get(workspace).cloned(),
-            |_| person.clone(),
-            hosts,
+            |workspace| {
+                kept.get(workspace)
+                    .map(|(revocations, _)| revocations.clone())
+            },
+            // The saver's own devices arm their shortcuts even where the saver excluded them, so
+            // a firing no allowed device takes waits in sight; taking it decides again.
+            |workspace, saver| {
+                saver == person
+                    || kept
+                        .get(workspace)
+                        .is_some_and(|(_, state)| state.runs_shortcuts_of(&device, &person, saver))
+            },
             tilo_clock::unix_now_ns(),
         );
         // An agent's key is made by the device that runs the agent, and a shortcut it saved
@@ -882,7 +892,6 @@ impl Runner {
         // other device would wait out the grace for a turn nobody takes. The one that made it
         // starts its own, and the others keep the grace only for when it is away. An engine
         // that starts after the arming arms again ([`Self::run`]).
-        let device = self.workspaces.device_cert().device_public_key;
         let engine = self.workspaces.agent_keys();
         self.agent_engine = engine.is_some();
         if let Some(engine) = engine {

@@ -649,6 +649,25 @@ impl ServiceWorkspaces {
         }
     }
 
+    /// Whom a file action `device` signs in `workspace` naming an invoker is decided as, by the
+    /// workspace's copy here as it reads now ([`tilo_peer_state::StatePeer::decided_access`]):
+    /// what every receiver of the change decides it by.
+    pub(crate) fn decides(
+        &self,
+        workspace: WorkspaceId,
+        device: [u8; 32],
+    ) -> Box<tilo_fs::admission::Decides> {
+        let copies = self.copies().clone();
+        Box::new(move |access, invoker, action| {
+            copies.copy_now(workspace)?.peer.decided_access(
+                invoker,
+                (&device, access),
+                &[action],
+                tilo_clock::wall(),
+            )
+        })
+    }
+
     /// The person `workspace` knows this device as, where it says: its own rows for the device,
     /// or the signed address naming it among those keeping the workspace. `None` while the copy
     /// is not here or it names the device as no one's. A device certified again for another
@@ -1016,6 +1035,21 @@ impl WorkspaceMembership for ServiceWorkspaces {
         if let Some(held) = self.workspace(*workspace) {
             read(&held);
         }
+    }
+
+    fn decided_access(
+        &self,
+        workspace: &WorkspaceId,
+        (device, signer): (&[u8; 32], &tilo_action_policy::MemberAccess),
+        invoker: &tilo_member_types::Acting,
+        takes: &[&tilo_actions::ActionKey],
+    ) -> Option<tilo_action_policy::MemberAccess> {
+        self.copies().copy_now(*workspace)?.peer.decided_access(
+            invoker,
+            (device, signer),
+            takes,
+            tilo_clock::wall(),
+        )
     }
 }
 

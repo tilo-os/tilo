@@ -321,9 +321,10 @@ impl Replicas {
             .ok_or_else(|| io::Error::other("the workspace service closed"))?;
         // What the folder shows and takes is decided for the person the workspace knows this
         // device as, as its copy here reads now.
-        let admission = tilo_fs::admission::FileAdmission::known_as(Box::new(
-            service.admitting(id, credentials.device_public_key()),
-        ));
+        let admission = tilo_fs::admission::FileAdmission::known_as(
+            Box::new(service.admitting(id, credentials.device_public_key())),
+            service.decides(id, credentials.device_public_key()),
+        );
         let state = self
             .host
             .profile

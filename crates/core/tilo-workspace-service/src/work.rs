@@ -880,12 +880,6 @@ pub async fn connection_call(
     )
 }
 
-/// Whether this device runs the shortcuts of every member of the workspaces it keeps: it is one
-/// of its person's always-on servers and offers them compute.
-pub async fn hosts_shortcuts(workspaces: &Workspaces) -> bool {
-    offers_compute(workspaces).await
-}
-
 /// Whether this device is one of its person's always-on servers: it has an
 /// entry among their servers that was not retired.
 async fn always_on(workspaces: &Workspaces) -> bool {
@@ -1103,8 +1097,9 @@ async fn once_eligible(
 
 /// Whether this device may run the workspace's work as `person`: never one they excluded from
 /// their work in the workspace, whoever's device it is; else their own device runs it, and a
-/// server runs a member's shortcuts for them as their saved proof says, so their automations go on
-/// while none of their own devices is up.
+/// device the workspace names as running its work runs a member's shortcuts for them as their
+/// saved proof says, so their automations go on while none of their own devices is up
+/// ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
 async fn once_as_person(
     workspaces: &Workspaces,
     workspace: &str,
@@ -1114,13 +1109,18 @@ async fn once_as_person(
         return Err(Ineligible::Excluded);
     }
     let serving = hex::encode(workspaces.device_cert().user_public_key);
-    if person == serving || hosts_shortcuts(workspaces).await {
+    let device = workspaces.device_cert().device_public_key;
+    if workspaces
+        .state(workspace)
+        .await
+        .is_some_and(|state| state.runs_shortcuts_of(&device, &serving, person))
+    {
         Ok(())
     } else {
         Err(Ineligible::CannotActAs(
-            "their work runs on one of their own devices, or on a server of theirs that offers \
-             it"
-            .to_owned(),
+            "their work runs on one of their own devices, or on one the workspace names as \
+             running its work"
+                .to_owned(),
         ))
     }
 }

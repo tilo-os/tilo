@@ -299,8 +299,7 @@ fn a_shortcut_saved_by_someone_elses_device_arms_nothing_here() {
         armed(
             std::slice::from_ref(&described),
             |_| Some(none()),
-            |_| saver.clone(),
-            false,
+            |_, of| *of == saver,
             now
         )
         .len(),
@@ -311,8 +310,7 @@ fn a_shortcut_saved_by_someone_elses_device_arms_nothing_here() {
         armed(
             &[described],
             |_| Some(none()),
-            |_| "someone else".to_owned(),
-            false,
+            |_, of| of == "someone else",
             now
         )
         .is_empty(),

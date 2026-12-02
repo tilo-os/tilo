@@ -14,6 +14,17 @@ use tilo_user_identity::{DeviceCert, RevocationEntry};
 pub trait WorkspaceMembership: collab_types::signer::MaybeSendSync + 'static {
     /// Run `read` over the workspace with this id, when this host has it.
     fn with_workspace(&self, workspace: &WorkspaceId, read: &mut dyn FnMut(&Workspace));
+
+    /// The access a change the device `signer.0` (the access `signer.1`) signs in `workspace`,
+    /// naming `invoker` and taking the actions `takes`, is decided by: what every receiver of
+    /// the change decides it by. `None` when the device writes for no such invoker.
+    fn decided_access(
+        &self,
+        workspace: &WorkspaceId,
+        signer: (&[u8; 32], &tilo_action_policy::MemberAccess),
+        invoker: &tilo_member_types::Acting,
+        takes: &[&tilo_actions::ActionKey],
+    ) -> Option<tilo_action_policy::MemberAccess>;
 }
 
 /// A route's access, generation and content keys, as [`GroupKeySource`]

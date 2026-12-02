@@ -1933,6 +1933,89 @@ fn unasked(
     context
 }
 
+/// The verb `nightly`'s one step takes on the record.
+const STEP_VERB: &str = "stamp";
+
+/// The owner's `nightly`, a shortcut whose one step takes [`STEP_VERB`] on the record, saved
+/// from the owner's device `cert` (`key`).
+fn save_nightly(
+    receiver: &mut StatePeer,
+    (cert, key): (&DeviceCert, &SigningKey),
+    now: SystemTime,
+) {
+    let workspace = receiver.workspace_id().to_owned();
+    let mut nightly = crate::owner::testing::shortcut("nightly");
+    nightly.steps = vec![tilo_automation::Step {
+        id: "stamp".into(),
+        on_error: tilo_automation::StepPolicy::default(),
+        kind: tilo_automation::StepKind::Invoke {
+            action: tilo_actions::ActionKey::new(APP, KIND, STEP_VERB),
+            resource: tilo_automation::Selector::Fixed(RECORD.into()),
+            args: std::collections::BTreeMap::new(),
+            appearance: None,
+        },
+    }];
+    crate::workspace::sign_saved_shortcut(&workspace, &mut nightly, cert, key).unwrap();
+    assert_eq!(
+        receiver.workspace_mut().apply_shortcut_change(
+            cert,
+            &tilo_automation::ShortcutChange::Save(Box::new(nightly)),
+            key,
+            now,
+        ),
+        Ok(true)
+    );
+}
+
+/// A run of `nightly` for the person whose device `cert` is.
+fn nightly_for(cert: &DeviceCert) -> Acting {
+    Acting::automation("nightly").acting_for(Acting::person(hex::encode(cert.user_public_key)))
+}
+
+/// `context` taking the verb `verb` of the record.
+fn run_step(mut context: ActionContext, verb: &str) -> ActionContext {
+    context.what = Some(Did::Verb(tilo_actions::VerbCall::new(
+        tilo_actions::ActionKey::new(APP, KIND, verb),
+        [],
+    )));
+    context
+}
+
+/// Another member's device, which the workspace's governance (the owner's device `owner`, by
+/// the founder's `founder`) names as keeping it and running its work.
+fn allowed_host(
+    receiver: &mut StatePeer,
+    (founder, owner): (&SigningKey, &SigningKey),
+    now: SystemTime,
+) -> (SigningKey, DeviceCert) {
+    let (key, cert, _) = add_member_with(receiver, founder, now, 31, 32);
+    let workspace = tilo_server_protocol::WorkspaceId::parse(WORKSPACE).unwrap();
+    let hint = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
+        version: 1,
+        holds_keys: true,
+        runs_work: true,
+        label: String::new(),
+        cloud: false,
+        origin: None,
+        workspace_id: workspace,
+        endpoint_addr: iroh_base::EndpointAddr::new(
+            iroh_base::EndpointId::from_bytes(&cert.device_public_key).unwrap(),
+        ),
+        user_public_key: cert.user_public_key,
+        device_certificate: cert.clone(),
+        packet_relay_url: "iroh:direct".into(),
+    }
+    .transport_hint(&key)
+    .unwrap();
+    assert!(
+        receiver
+            .governance_mut()
+            .author_keeping_device(&hint, owner, now)
+            .unwrap()
+    );
+    (key, cert)
+}
+
 tilo_test_env::scenario! {
     fn software_names_another_person_only_by_their_call_or_their_saved_automation;
 
@@ -1949,32 +2032,38 @@ tilo_test_env::scenario! {
             let message = written(&receiver, &key, &context, "as the owner", now);
             let taken = take(&mut receiver, message, now);
             let refused = taken.expect_err(&format!("{acting:?} is refused"));
-            assert!(refused.reason.contains("not granted"), "{acting:?}: {}", refused.reason);
+            assert!(
+                refused.reason.contains("not granted") || refused.reason.contains("steps its saver saved"),
+                "{acting:?}: {}",
+                refused.reason
+            );
             assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
         }
     }
 
-    phase an_automation_runs_for_the_person_whose_signed_record_saved_it;
+    phase another_members_device_stamping_the_owners_shortcut_is_refused;
     {
-        // The owner saved `nightly` from their device; another member's device, which runs
-        // every member's automations, runs it on its schedule, with no call anyone signed.
+        // A device that merely keeps the workspace runs none of the owner's shortcuts.
         let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
         let (key, cert, _) = add_member_with(&mut receiver, &a, now, 31, 32);
-        let owner = hex::encode(bc.user_public_key);
-        let workspace = receiver.workspace_id().to_owned();
-        let mut nightly = crate::owner::testing::shortcut("nightly");
-        crate::workspace::sign_saved_shortcut(&workspace, &mut nightly, &bc, &b).unwrap();
-        assert_eq!(
-            receiver.workspace_mut().apply_shortcut_change(
-                &bc,
-                &tilo_automation::ShortcutChange::Save(Box::new(nightly)),
-                &b,
-                now,
-            ),
-            Ok(true)
-        );
-        let run = Acting::automation("nightly").acting_for(Acting::person(owner));
-        let context = unasked((&cert, &key), &run, now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let run = nightly_for(&bc);
+        let context = run_step(unasked((&cert, &key), &run, now), STEP_VERB);
+        let message = written(&receiver, &key, &context, "nightly ran", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains("steps its saver saved"), "{}", refused.reason);
+        assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
+    }
+
+    phase the_scheduled_run_on_an_allowed_host_is_admitted;
+    {
+        // A device the workspace names as running its work runs the owner's `nightly` on its
+        // schedule, with no call anyone signed.
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let run = nightly_for(&bc);
+        let context = run_step(unasked((&cert, &key), &run, now), STEP_VERB);
         let message = written(&receiver, &key, &context, "nightly ran", now);
         take(&mut receiver, message, now).expect("the run is its saver's own");
         assert!(value(&receiver).contains("nightly ran"), "{}", value(&receiver));
@@ -1990,9 +2079,49 @@ tilo_test_env::scenario! {
         // The same run named for a person who did not save it is refused.
         let (_, _, third) = add_member_with(&mut receiver, &a, now, 33, 34);
         let other = Acting::automation("nightly").acting_for(Acting::person(hex::encode(third)));
-        let context = unasked((&cert, &key), &other, now);
+        let context = run_step(unasked((&cert, &key), &other, now), STEP_VERB);
         let message = written(&receiver, &key, &context, "for a third", now);
+        assert!(take(&mut receiver, message, now).is_err());
+    }
+
+    phase the_owners_host_writing_a_verb_outside_the_shortcuts_steps_is_refused;
+    {
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let run = nightly_for(&bc);
+        for context in [
+            run_step(unasked((&cert, &key), &run, now), "wipe"),
+            // An edit naming no verb takes no step.
+            unasked((&cert, &key), &run, now),
+        ] {
+            let message = written(&receiver, &key, &context, "outside", now);
+            let refused = take(&mut receiver, message, now).unwrap_err();
+            assert!(refused.reason.contains("steps its saver saved"), "{}", refused.reason);
+        }
+        assert!(value(&receiver).contains("seed"), "never applied: {}", value(&receiver));
+    }
+
+    phase a_host_the_owner_excluded_is_refused;
+    {
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        save_nightly(&mut receiver, (&bc, &b), now);
+        let exclude = crate::workspace_membership::WorkspaceMembershipCommand::Member {
+            change: tilo_action_policy::Change::SetDeviceWork {
+                person: hex::encode(bc.user_public_key),
+                device: hex::encode(cert.device_public_key),
+                runs: false,
+            },
+        };
+        receiver
+            .workspace_mut()
+            .apply_workspace_membership_command(&bc, &exclude, &b, now)
+            .unwrap();
+        let run = nightly_for(&bc);
+        let context = run_step(unasked((&cert, &key), &run, now), STEP_VERB);
+        let message = written(&receiver, &key, &context, "nightly ran", now);
         let refused = take(&mut receiver, message, now).unwrap_err();
-        assert!(refused.reason.contains("not granted"), "{}", refused.reason);
+        assert!(refused.reason.contains("steps its saver saved"), "{}", refused.reason);
     }
 }

@@ -201,9 +201,8 @@ impl Automation {
                 // of it is known here, and the run it starts is refused by the broker unless the
                 // workspace it keeps says otherwise.
                 |workspace| Some(revocations.of(workspace).unwrap_or_default()),
-                |workspace| crate::identity::person_in(workspace, person),
                 // A desktop session runs its own person's shortcuts only.
-                false,
+                |workspace, saver| crate::identity::person_in(workspace, person) == saver,
                 tilo_clock::unix_now_ns(),
             )
         });

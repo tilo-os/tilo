@@ -2660,6 +2660,7 @@ async fn a_folder_is_shown_and_written_as_the_person_its_workspace_knows_the_dev
         crate::admission::FileAdmission::new(
             &hex::encode(CERTIFIED),
             Box::new(move || Some(policy())),
+            crate::admission::tests::invoked_by(),
         )
         .expect("a person's key"),
     );
@@ -2668,14 +2669,15 @@ async fn a_folder_is_shown_and_written_as_the_person_its_workspace_knows_the_dev
         Some(ENOENT)
     );
 
-    let known = mounted(crate::admission::FileAdmission::known_as(Box::new(
-        move || {
+    let known = mounted(crate::admission::FileAdmission::known_as(
+        Box::new(move || {
             Some((
                 policy(),
                 tilo_member_types::MemberId::parsed_person(ADMITTED)?,
             ))
-        },
-    )));
+        }),
+        crate::admission::tests::invoked_by(),
+    ));
     assert!(
         known.attr_for_request(ROOT_INO, None).is_ok(),
         "the root answers"

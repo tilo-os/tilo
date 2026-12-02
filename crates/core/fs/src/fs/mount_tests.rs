@@ -301,6 +301,7 @@ fn a_desktop_editor_saves_with_its_person_s_access() {
         let admission = crate::admission::FileAdmission::new(
             &"03".repeat(32),
             Box::new(move || Some(policy_with(role))),
+            crate::admission::tests::invoked_by(),
         )
         .unwrap();
         let fs = fs
