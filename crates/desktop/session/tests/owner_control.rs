@@ -280,11 +280,12 @@ fn a_locked_session_invokes_nothing_through_the_owner_socket() {
         refused(&invoked).is_some() && invoked.to_string().contains("locked"),
         "the owner's socket invokes nothing while the screen is locked: {invoked}"
     );
-    // The listing stays readable: what the person may run is not the lock's to hide.
+    // The socket answers the listing while locked, with nothing offered: the same lock that
+    // hides the windows and the workspace tree leaves the shell's catalogue empty.
     let listed = ask(&mut session, &owner, &listing(""));
     assert!(
-        !crate::common::listed(&listed).is_empty(),
-        "the actions are still listed: {listed}"
+        crate::common::listed(&listed).is_empty(),
+        "a locked shell offers no actions: {listed}"
     );
     // The state it shows carries nothing the lock hides: no windows, no workspaces, no titles.
     let locked = ask(&mut session, &owner, &json!({"op": "state_dump"}));
@@ -373,6 +374,11 @@ fn unlock_through_the_development_socket(
     assert!(
         shown["state"]["workspace_tree"].is_object(),
         "the shell is shown again once it is unlocked: {shown}"
+    );
+    let listed = ask(session, owner, &listing(""));
+    assert!(
+        !crate::common::listed(&listed).is_empty(),
+        "the actions are listed again once it is unlocked: {listed}"
     );
     let unlocked_png = root.join("unlocked.png");
     let shot = ask(
