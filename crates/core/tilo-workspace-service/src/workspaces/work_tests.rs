@@ -796,7 +796,7 @@ async fn a_firing_goes_to_its_starter_then_a_server_then_any_device() {
             takes_turn(workspaces, &workspace, &theirs).await.err(),
             Some(NotTaken::Ineligible(Ineligible::CannotActAs(_)))
         ),
-        "a device that is no server runs only its own person's automations"
+        "a server whose person offers no compute runs only its own person's automations"
     );
     offer_compute(&host, &cert, true).await;
     assert!(

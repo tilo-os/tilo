@@ -870,25 +870,28 @@ impl Runner {
                 // This device's person in the workspace is the one it knows the device as, as
                 // every device admitting what it writes reads it.
                 let person = state.person_of_device(&device).map(hex::encode);
-                kept.insert(id, (revocations, state, person));
+                let members =
+                    tilo_workspace_service::work::takes_members_shortcuts(&self.workspaces, &id)
+                        .await;
+                kept.insert(id, (revocations, state, person, members));
             }
         }
         self.armed = armed(
             &described,
             |workspace| {
                 kept.get(workspace)
-                    .map(|(revocations, _, _)| revocations.clone())
+                    .map(|(revocations, ..)| revocations.clone())
             },
             // The saver's own devices arm their shortcuts even where the saver excluded them, so
             // a firing no allowed device takes waits in sight; taking it decides again.
             |workspace, saver| {
-                kept.get(workspace).is_some_and(|(_, state, person)| {
-                    person.as_deref().is_some_and(|person| {
-                        saver == person
-                            || (self.workspaces.takes_members_work_in(workspace)
-                                && state.runs_shortcuts_of(&device, person, saver))
+                kept.get(workspace)
+                    .is_some_and(|(_, state, person, members)| {
+                        person.as_deref().is_some_and(|person| {
+                            saver == person
+                                || (*members && state.runs_shortcuts_of(&device, person, saver))
+                        })
                     })
-                })
             },
             tilo_clock::unix_now_ns(),
         );

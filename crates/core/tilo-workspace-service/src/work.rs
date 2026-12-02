@@ -928,6 +928,16 @@ pub async fn offers_compute(workspaces: &Workspaces) -> bool {
         .is_some_and(|entry| entry.compute && !entry.retired)
 }
 
+/// Whether this device takes the shortcuts of `workspace`'s members other than its own person, as
+/// its person chose: they offer its compute among their servers, and its work setting takes the
+/// work of that workspace's members. Arming and taking a firing both ask it, beside the
+/// workspace's own say ([`tilo_peer_state::StatePeer::runs_shortcuts_of`]).
+pub async fn takes_members_shortcuts(workspaces: &Workspaces, workspace: &str) -> bool {
+    // Read on its own allocation: every turn's eligibility awaits this, and the read of the
+    // person's servers would otherwise grow each of those futures by its whole size.
+    workspaces.takes_members_work_in(workspace) && Box::pin(offers_compute(workspaces)).await
+}
+
 /// Whether `person` runs none of their own work on this device, as they said in `workspace`
 /// ([`tilo_action_policy::Change::SetDeviceWork`]): their shortcuts, their agents' turns and the
 /// actions their other devices offload then wait for another device they allow. Every host of
@@ -1116,21 +1126,27 @@ async fn once_as_person(
         .as_ref()
         .and_then(|state| state.person_of_device(&device))
         .map(hex::encode);
-    // Another member's work runs here only while this device's work setting takes it, whatever
+    let Some((state, serving)) = state.zip(serving) else {
+        return Err(cannot_act_as());
+    };
+    // Another member's work runs here only while its person lets this device take it, whatever
     // its address in the workspace still says.
-    let runs = state.zip(serving).is_some_and(|(state, serving)| {
-        (person.eq_ignore_ascii_case(&serving) || workspaces.takes_members_work_in(workspace))
-            && state.runs_shortcuts_of(&device, &serving, person)
-    });
-    if runs {
+    let chosen = person.eq_ignore_ascii_case(&serving)
+        || takes_members_shortcuts(workspaces, workspace).await;
+    if chosen && state.runs_shortcuts_of(&device, &serving, person) {
         Ok(())
     } else {
-        Err(Ineligible::CannotActAs(
-            "their work runs on one of their own devices, or on one the workspace names as \
-             running its work"
-                .to_owned(),
-        ))
+        Err(cannot_act_as())
     }
+}
+
+/// Why this device does not run a person's work as them.
+fn cannot_act_as() -> Ineligible {
+    Ineligible::CannotActAs(
+        "their work runs on one of their own devices, or on one the workspace names as running \
+         its work"
+            .to_owned(),
+    )
 }
 
 /// Whether this device may take an agent's turn: it acts only for its own person's agents, so
