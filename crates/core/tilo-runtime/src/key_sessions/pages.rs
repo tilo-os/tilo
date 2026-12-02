@@ -447,14 +447,12 @@ impl Inner {
         page
     }
 
-    /// The search of `workspace_id` as `caller` finds `needle` there, saying `notice` over what
-    /// it found when there is one.
+    /// The search of `workspace_id` as `caller` finds `needle` there.
     fn search_page(
         &self,
         workspace_id: WorkspaceId,
         (dispatch, caller): (SessionHost, &Caller),
         needle: &str,
-        notice: Option<String>,
     ) -> OpenedPage {
         let mut search = Search {
             workspace_id,
@@ -472,7 +470,6 @@ impl Inner {
             needle: String::new(),
         };
         search.find(needle);
-        search.notice = notice;
         let body = search_body(needle, &search.results());
         let page = self.hold(Held::Search(Box::new(search)));
         OpenedPage {
@@ -493,34 +490,18 @@ impl Inner {
     ) -> Result<OpenedPage, PageRefusal> {
         let (workspace, dispatch, caller) = self.run(workspace_id, reader)?;
         let caller = &caller;
-        // The app an app's page shows, among those its person may open. A page of one the
-        // workspace does not have for them says so, in the search they can find what they meant
-        // in, rather than refusing the page.
+        // An app's page is the page of an app the catalogue lists for its person: one it does
+        // not list has no page here, as one no app of that name has none, and the refusal is
+        // what they read. Never the search page under another app's name.
         let names_app = address.app != SEARCH_APP && address.app != DESKTOP && !address.is_home();
         let named = if names_app {
-            match app_named(&dispatch, caller, &address.app) {
-                Ok(app_id) => Some(app_id),
-                Err(PageRefusal::NoSuchApp) => None,
-                Err(refusal) => return Err(refusal),
-            }
+            Some(app_named(&dispatch, caller, &address.app)?)
         } else {
             None
         };
         if address.app == SEARCH_APP {
             let needle = address.show.as_deref().unwrap_or_default();
-            return Ok(self.search_page(workspace_id, (dispatch, caller), needle, None));
-        }
-        if names_app && named.is_none() {
-            let notice = format!(
-                "{} could not be opened: this workspace doesn't have it",
-                field_title(page_app_name(&address.app))
-            );
-            return Ok(self.search_page(
-                workspace_id,
-                (dispatch, caller),
-                &address.app,
-                Some(notice),
-            ));
+            return Ok(self.search_page(workspace_id, (dispatch, caller), needle));
         }
         let views = self
             .views
