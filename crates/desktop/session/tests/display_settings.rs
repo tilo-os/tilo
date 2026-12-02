@@ -862,6 +862,30 @@ fn the_keyboard_types_in_the_next_input_source_and_keeps_the_choice() {
     );
 }
 
+/// An account made with outputs before any session held the device's settings: the account's own
+/// session lays the recorded outputs out the first time it holds them, keeps them without
+/// asking anybody (the create that recorded them asked on the person's behalf), and a layout
+/// remembered for the monitors attached is never overwritten by them.
+#[test]
+fn an_account_made_with_outputs_is_laid_out_by_its_first_session() {
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("TILO_ACCOUNT_OUTPUTS", "[[1280,800,1.0]]");
+    let mut session = session(1);
+    let remembered = crate::common::wait_for(&mut session, "the account's layout", |session| {
+        let (_, set) = attached(session);
+        let remembered = DisplayConfig::load_for(&set);
+        (!remembered.outputs.is_empty()).then_some(remembered)
+    });
+    let (connector, output) = remembered.outputs.iter().next().expect("one monitor");
+    assert_eq!(
+        output.mode.map(|mode| (mode.width, mode.height)),
+        Some((WIDTH as u32, HEIGHT as u32)),
+        "the account's size on {connector}"
+    );
+    assert!(output.primary, "the first monitor is primary");
+    assert!((output.scale - 1.0).abs() < f64::EPSILON);
+}
+
 /// Milliseconds since the Unix epoch.
 fn unix_now_ms() -> u64 {
     std::time::SystemTime::now()

@@ -503,6 +503,25 @@ pub fn identity_environment(
     Ok(DEVICE_FIRST_USE_ENVIRONMENT.to_owned())
 }
 
+/// The outputs the account was made with, as its session's own environment: the sizes and scales,
+/// left to right, that its session lays the monitors out with the first time it holds the
+/// device's settings. Empty for an account made without any.
+fn outputs_environment(record: &AccountEntry) -> String {
+    if record.outputs.is_empty() {
+        return String::new();
+    }
+    let sizes: Vec<(u32, u32, f64)> = record
+        .outputs
+        .iter()
+        .map(|output| (output.width, output.height, output.scale))
+        .collect();
+    let Ok(recorded) = serde_json::to_string(&sizes) else {
+        return String::new();
+    };
+    // Digits, commas and brackets: no quoting inside a systemd environment assignment.
+    format!("Environment=\"TILO_ACCOUNT_OUTPUTS={recorded}\"\n")
+}
+
 pub fn account_identity_environment(home: &std::path::Path) -> Result<String, DaemonError> {
     let home = home
         .to_str()
@@ -583,6 +602,7 @@ pub fn activate(
 
     let mut dropin = apply.session_layer_dropin(&record.name, generation.number, layers)?;
     dropin.push_str(&identity_environment(apply, record, &session)?);
+    dropin.push_str(&outputs_environment(record));
     for unit in layered_units(&session, uid) {
         let text = if unit == session.unit
             && generation

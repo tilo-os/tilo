@@ -10,68 +10,24 @@ use std::time::{Duration, Instant};
 use settings_store::display_mode::attached_set;
 use settings_store::hardware::{
     DisplayConfig, DisplayHardwareSnapshot, DisplayOutputSnapshot, DisplayTransaction,
-    DisplayTransactionState, OutputConfig, OutputMode, OutputTransform, logical_extent,
+    DisplayTransactionState, OutputTransform, logical_extent,
 };
 use tilo_device_protocol::OutputSpec;
 use tilo_device_protocol::display::format_outputs;
 
-/// Refresh rate vkms modes run at; the closest one wins among equal sizes.
-const PREFERRED_REFRESH_MHZ: u32 = 60_000;
-
 /// The layout for `outputs` on `specs`: the n-th connector, in connector order as vkms numbers
 /// them, gets the n-th spec; they sit left to right, top-aligned, edge to edge in logical pixels,
-/// the first one primary.
+/// the first one primary ([`settings_store::hardware::plan_layout`], which the session lays an
+/// account's recorded outputs out with too).
 pub fn plan(
     outputs: &[DisplayOutputSnapshot],
     specs: &[OutputSpec],
 ) -> Result<DisplayConfig, String> {
-    if outputs.len() != specs.len() {
-        return Err(format!(
-            "the compositor shows {} output(s), --outputs {} asks for {}",
-            outputs.len(),
-            format_outputs(specs),
-            specs.len()
-        ));
-    }
-    let mut ordered: Vec<&DisplayOutputSnapshot> = outputs.iter().collect();
-    ordered.sort_by_key(|o| connector_order(o.descriptor.label()));
-    let mut config = DisplayConfig::default();
-    let mut x: i32 = 0;
-    for (index, (output, spec)) in ordered.iter().zip(specs).enumerate() {
-        let mode = pick_mode(&output.descriptor.modes, spec).ok_or_else(|| {
-            format!(
-                "{} offers no {}x{} mode; it has {}",
-                output.descriptor.label(),
-                spec.width,
-                spec.height,
-                sizes(&output.descriptor.modes)
-            )
-        })?;
-        config.outputs.insert(
-            output.descriptor.connector.clone(),
-            OutputConfig {
-                enabled: true,
-                primary: index == 0,
-                x,
-                y: 0,
-                scale: spec.scale,
-                transform: OutputTransform::Normal,
-                mode: Some(mode),
-                ..OutputConfig::default()
-            },
-        );
-        let (width, _) = logical_extent(
-            (mode.width, mode.height),
-            spec.scale,
-            OutputTransform::Normal,
-        );
-        x = x.saturating_add(i32::try_from(width).unwrap_or(i32::MAX));
-    }
-    let descriptors: Vec<_> = outputs.iter().map(|o| o.descriptor.clone()).collect();
-    config
-        .validate_for(&descriptors)
-        .map_err(|e| format!("the display settings refuse this layout: {e:?}"))?;
-    Ok(config)
+    let sizes: Vec<(u32, u32, f64)> = specs
+        .iter()
+        .map(|spec| (spec.width, spec.height, spec.scale))
+        .collect();
+    settings_store::hardware::plan_layout(outputs, &sizes)
 }
 
 /// The combined logical desktop `specs` make when laid out by [`plan`]. An absolute pointer spans
@@ -87,39 +43,21 @@ pub fn desktop_extent(specs: &[OutputSpec]) -> (u32, u32) {
     })
 }
 
-/// `Virtual-2` sorts before `Virtual-10`.
-fn connector_order(label: &str) -> (String, u64) {
-    let name = label.trim_end_matches(|c: char| c.is_ascii_digit());
-    let number = label.strip_prefix(name).unwrap_or_default();
-    (name.to_owned(), number.parse().unwrap_or(0))
-}
-
-fn pick_mode(modes: &[OutputMode], spec: &OutputSpec) -> Option<OutputMode> {
-    modes
-        .iter()
-        .filter(|m| m.width == spec.width && m.height == spec.height)
-        .min_by_key(|m| m.refresh_mhz.abs_diff(PREFERRED_REFRESH_MHZ))
-        .copied()
-}
-
-fn sizes(modes: &[OutputMode]) -> String {
-    let mut sizes: Vec<(u32, u32)> = modes.iter().map(|m| (m.width, m.height)).collect();
-    sizes.sort_unstable();
-    sizes.dedup();
-    if sizes.is_empty() {
-        return "no modes".into();
-    }
-    sizes
-        .iter()
-        .rev()
-        .map(|(w, h)| format!("{w}x{h}"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// Stage, wait for and confirm the layout for `specs`, as the account's user with its `HOME` and
 /// `XDG_RUNTIME_DIR`.
 pub fn apply(specs: &[OutputSpec], timeout: Duration) -> Result<String, String> {
+    // A change is staged as a section of the device whose session holds the settings, and that
+    // session names its device in the settings it leaves as it starts. An account made a moment
+    // ago has no such session yet: its own session lays the outputs it was made with out the
+    // first time it holds the device's settings, from the record the create writes beside them.
+    // Nothing is waited for here; running the create again once the session holds the settings
+    // applies the layout from this side, and ends with the compositor's answer.
+    if settings_store::installed_source().is_none() && settings_store::outside::device().is_none() {
+        return Ok(format!(
+            "outputs {} recorded for the account's first session",
+            format_outputs(specs)
+        ));
+    }
     let started = Instant::now();
     let left = || timeout.saturating_sub(started.elapsed());
     let snapshot = wait_for(left(), || {
@@ -192,7 +130,7 @@ fn wait_for<T>(timeout: Duration, mut probe: impl FnMut() -> Option<T>) -> Optio
 mod tests {
     use std::collections::BTreeMap;
 
-    use settings_store::hardware::OutputDescriptor;
+    use settings_store::hardware::{OutputDescriptor, OutputMode};
     use tilo_device_protocol::display::parse_outputs;
 
     use super::*;
@@ -235,54 +173,6 @@ mod tests {
         }
     }
 
-    tilo_test_env::scenario! {
-        fn outputs_are_planned_onto_the_connectors_there_are;
-
-        phase outputs_line_up_left_to_right_in_logical_pixels;
-        {
-            // Published out of order: connectors still map to specs by number.
-            let outputs = [vkms_output("Virtual-2"), vkms_output("Virtual-1")];
-            let specs = parse_outputs("2560x1600@2,1920x1080").unwrap();
-            let config = plan(&outputs, &specs).unwrap();
-            let first = &config.outputs["Virtual-1"];
-            let second = &config.outputs["Virtual-2"];
-            assert_eq!(first.mode, Some(mode(2560, 1600, 59_987)));
-            assert!((first.scale - 2.0).abs() < f64::EPSILON);
-            assert!(first.primary && !second.primary);
-            assert_eq!((first.x, second.x), (0, 1280));
-            assert_eq!(second.mode, Some(mode(1920, 1080, 60_000)));
-            assert_eq!(desktop_extent(&specs), (1280 + 1920, 1080));
-        }
-
-        phase a_missing_mode_lists_the_ones_there_are;
-        {
-            let error = plan(
-                &[vkms_output("Virtual-1")],
-                &parse_outputs("1366x768").unwrap(),
-            )
-            .unwrap_err();
-            assert!(error.contains("Virtual-1 offers no 1366x768"), "{error}");
-            assert!(error.contains("2560x1600, 1920x1080"), "{error}");
-        }
-
-        phase a_count_mismatch_is_refused;
-        {
-            let error = plan(
-                &[vkms_output("Virtual-1")],
-                &parse_outputs("800x600,800x600").unwrap(),
-            )
-            .unwrap_err();
-            assert!(error.contains("shows 1 output"), "{error}");
-        }
-
-        phase connectors_sort_by_number;
-        {
-            let mut labels = ["Virtual-10", "Virtual-2", "Virtual-1"];
-            labels.sort_by_key(|l| connector_order(l));
-            assert_eq!(labels, ["Virtual-1", "Virtual-2", "Virtual-10"]);
-        }
-    }
-
     #[test]
     fn a_change_the_compositor_keeps_at_once_is_applied() {
         let _home = tilo_test_env::TestHome::new().unwrap();
@@ -316,5 +206,26 @@ mod tests {
         );
         compositor.join().unwrap();
         assert_eq!(applied, Ok("outputs set to 1024x768@1".to_owned()));
+    }
+
+    /// An account made a moment ago has no session that has left this device's settings: its
+    /// create records the outputs it was made with and returns, and its own session lays them out
+    /// when it first holds them. Nothing is staged or waited for from here.
+    #[test]
+    fn an_account_before_its_first_session_has_its_outputs_recorded() {
+        let home = tempfile::tempdir().unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", home.path())
+            .set("XDG_CONFIG_HOME", home.path().join("config"))
+            .set("XDG_RUNTIME_DIR", home.path().join("run"));
+        settings_store::install_source(None);
+        let recorded = apply(
+            &parse_outputs("1280x800@1").unwrap(),
+            Duration::from_millis(1),
+        );
+        assert_eq!(
+            recorded,
+            Ok("outputs 1280x800@1 recorded for the account's first session".to_owned())
+        );
     }
 }

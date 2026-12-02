@@ -26,7 +26,6 @@ use tilo_compositor::backend::drm::devices::RequestedMode;
 use tilo_compositor::{Backlight, Compositor, Hdr, Transform};
 
 /// The displays as the person configured them, kept in step with the ones attached.
-#[derive(Default)]
 pub(crate) struct Displays {
     /// The monitors the applied layout is for, and their descriptors.
     set: Option<DisplaySet>,
@@ -46,6 +45,37 @@ pub(crate) struct Displays {
     /// The built-in output last turned with the device, and the turn, so a device that stays put is
     /// not laid out again on every pass.
     turned: Option<(String, Transform)>,
+    /// The outputs the account was made with, left to right, until this session lays them out.
+    account_outputs: Option<Vec<(u32, u32, f64)>>,
+    /// The change this session staged to lay them out, kept rather than put back unanswered.
+    account_transaction: Option<u64>,
+}
+
+impl Default for Displays {
+    fn default() -> Self {
+        Self {
+            set: None,
+            descriptors: Vec::new(),
+            generation: None,
+            settings: settings_store::SettingsFollower::default(),
+            deadline: None,
+            applied: None,
+            staged: None,
+            trusted: None,
+            turned: None,
+            account_outputs: account_outputs_from_env(),
+            account_transaction: None,
+        }
+    }
+}
+
+/// The outputs the account was made with, as the step that made it names them in its session's
+/// unit: the sizes and scales, left to right, that the session lays the monitors out with the
+/// first time it holds the device's settings.
+fn account_outputs_from_env() -> Option<Vec<(u32, u32, f64)>> {
+    let recorded = std::env::var("TILO_ACCOUNT_OUTPUTS").ok()?;
+    let sizes: Vec<(u32, u32, f64)> = serde_json::from_str(&recorded).ok()?;
+    (!sizes.is_empty()).then_some(sizes)
 }
 
 impl Displays {
@@ -94,9 +124,40 @@ impl Displays {
         let Some(set) = self.set.clone() else {
             return Ok(());
         };
+        // The account was made with these outputs, recorded with it: its first session holding
+        // this device's settings lays them out, unless a layout is already remembered for the
+        // monitors attached, which is the person's to keep.
+        if let Some(sizes) = self.account_outputs.take()
+            && settings_store::hardware::DisplayConfig::load_for(&set)
+                .outputs
+                .is_empty()
+        {
+            self.stage_account_layout(compositor, &set, &sizes);
+        }
         let staged = DisplayTransaction::load();
         if staged != self.staged || expired {
             self.staged = staged.map(|transaction| settle(transaction, &self.descriptors, &set));
+        }
+        // Nobody was asked about the account's own layout: the create that recorded it asked on
+        // the person's behalf, as it does for the rest of an account, so its change is kept
+        // rather than put back unanswered.
+        if let Some(id) = self.account_transaction
+            && let Some(transaction) = self
+                .staged
+                .as_ref()
+                .filter(|transaction| transaction.id == id)
+        {
+            match transaction.state {
+                DisplayTransactionState::AwaitingConfirmation => {
+                    let mut transaction = transaction.clone();
+                    if let Err(error) = transaction.request_confirmation() {
+                        tracing::warn!(%error, "the account's display layout was not kept");
+                        self.account_transaction = None;
+                    }
+                }
+                DisplayTransactionState::Confirmed => self.account_transaction = None,
+                _ => {}
+            }
         }
         self.deadline = match &self.staged {
             Some(transaction)
@@ -126,6 +187,30 @@ impl Displays {
         compositor.set_display_config(&config)?;
         self.applied = Some(config);
         Ok(())
+    }
+
+    /// Stage the layout `sizes` make on the monitors attached, as the change this account's first
+    /// session asks for: the compositor applies it, and the session keeps it.
+    fn stage_account_layout(
+        &mut self,
+        compositor: &Compositor,
+        set: &DisplaySet,
+        sizes: &[(u32, u32, f64)],
+    ) {
+        let Some(snapshot) = compositor.display_snapshot().cloned() else {
+            return;
+        };
+        let staged =
+            settings_store::hardware::plan_layout(&snapshot.outputs, sizes).and_then(|candidate| {
+                DisplayTransaction::request(set.clone(), candidate)
+                    .map_err(|error| error.to_string())
+            });
+        match staged {
+            Ok(transaction) => self.account_transaction = Some(transaction.id),
+            Err(reason) => {
+                tracing::warn!(%reason, "the account's displays were not laid out as it was made with");
+            }
+        }
     }
 
     /// The change waiting for the person's answer now: its id, and when the previous change

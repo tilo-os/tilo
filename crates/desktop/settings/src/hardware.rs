@@ -59,6 +59,99 @@ pub fn logical_extent(mode: (u32, u32), scale: f64, transform: OutputTransform) 
     }
 }
 
+/// The refresh rate a mode of a requested size is picked by first: the one nearest to it, as vkms
+/// offers sixty hertz and its neighbours.
+const PREFERRED_REFRESH_MHZ: u32 = 60_000;
+
+/// The layout `specs` (a width, height and scale each, left to right) make on `outputs`: the nth
+/// connector, in connector order as vkms numbers them, gets the nth spec; they sit left to right,
+/// top-aligned, edge to edge in logical pixels, the first one primary.
+///
+/// # Errors
+/// A different number of outputs and specs, a monitor offering no mode of a spec's size, or a
+/// layout the display settings refuse.
+pub fn plan_layout(
+    outputs: &[DisplayOutputSnapshot],
+    specs: &[(u32, u32, f64)],
+) -> Result<DisplayConfig, String> {
+    if outputs.len() != specs.len() {
+        return Err(format!(
+            "the compositor shows {} output(s), and {} are asked for ({})",
+            outputs.len(),
+            specs.len(),
+            specs
+                .iter()
+                .map(|(width, height, scale)| format!("{width}x{height}@{scale}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    let mut ordered: Vec<&DisplayOutputSnapshot> = outputs.iter().collect();
+    ordered.sort_by_key(|output| connector_order(output.descriptor.label()));
+    let mut config = DisplayConfig::default();
+    let mut x: i32 = 0;
+    for (index, (output, spec)) in ordered.iter().zip(specs).enumerate() {
+        let (width, height, scale) = *spec;
+        let mode = pick_mode(&output.descriptor.modes, width, height).ok_or_else(|| {
+            format!(
+                "{} offers no {width}x{height} mode; it has {}",
+                output.descriptor.label(),
+                sizes(&output.descriptor.modes)
+            )
+        })?;
+        config.outputs.insert(
+            output.descriptor.connector.clone(),
+            OutputConfig {
+                enabled: true,
+                primary: index == 0,
+                x,
+                y: 0,
+                scale,
+                transform: OutputTransform::Normal,
+                mode: Some(mode),
+                ..OutputConfig::default()
+            },
+        );
+        let (width, _) = logical_extent((mode.width, mode.height), scale, OutputTransform::Normal);
+        x = x.saturating_add(i32::try_from(width).unwrap_or(i32::MAX));
+    }
+    let descriptors: Vec<_> = outputs.iter().map(|o| o.descriptor.clone()).collect();
+    config
+        .validate_for(&descriptors)
+        .map_err(|error| format!("the display settings refuse this layout: {error:?}"))?;
+    Ok(config)
+}
+
+/// `Virtual-2` sorts before `Virtual-10`.
+fn connector_order(label: &str) -> (String, u64) {
+    let name = label.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number = label.strip_prefix(name).unwrap_or_default();
+    (name.to_owned(), number.parse().unwrap_or(0))
+}
+
+fn pick_mode(modes: &[OutputMode], width: u32, height: u32) -> Option<OutputMode> {
+    modes
+        .iter()
+        .filter(|mode| mode.width == width && mode.height == height)
+        .min_by_key(|mode| mode.refresh_mhz.abs_diff(PREFERRED_REFRESH_MHZ))
+        .copied()
+}
+
+fn sizes(modes: &[OutputMode]) -> String {
+    let mut sizes: Vec<(u32, u32)> = modes.iter().map(|mode| (mode.width, mode.height)).collect();
+    sizes.sort_unstable();
+    sizes.dedup();
+    if sizes.is_empty() {
+        return "no modes".into();
+    }
+    sizes
+        .iter()
+        .rev()
+        .map(|(width, height)| format!("{width}x{height}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg_attr(feature = "model", derive(tilo_resource::JsonSchema))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
@@ -2923,6 +3016,88 @@ mod tests {
                 assert!((back - position).abs() < 1e-9, "{position} -> {back}");
             }
             assert!((clamp_scroll_speed(f64::NAN) - 1.0).abs() < f64::EPSILON);
+        }
+    }
+
+    fn vkms_mode(width: u32, height: u32, refresh_mhz: u32) -> OutputMode {
+        OutputMode {
+            width,
+            height,
+            refresh_mhz,
+        }
+    }
+
+    fn vkms_output(label: &str) -> DisplayOutputSnapshot {
+        let modes = vec![
+            vkms_mode(1024, 768, 60_004),
+            vkms_mode(2560, 1600, 59_972),
+            vkms_mode(2560, 1600, 59_987),
+            vkms_mode(1920, 1080, 60_000),
+            vkms_mode(800, 600, 60_317),
+        ];
+        DisplayOutputSnapshot {
+            descriptor: OutputDescriptor {
+                connector: label.into(),
+                connector_label: label.into(),
+                modes,
+                hdr: false,
+                vrr: false,
+                color_profiles: vec![],
+                monitor: None,
+            },
+            current_mode: vkms_mode(1024, 768, 60_004),
+            scale: 1.0,
+            builtin: false,
+            sink_hdr: false,
+            hdr_unavailable_reason: None,
+            sink_vrr: false,
+            vrr_unavailable_reason: None,
+            unavailable_reason: None,
+            color_profile_labels: BTreeMap::new(),
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn outputs_are_planned_onto_the_connectors_there_are;
+
+        phase outputs_line_up_left_to_right_in_logical_pixels;
+        {
+            // Published out of order: connectors still map to specs by number.
+            let outputs = [vkms_output("Virtual-2"), vkms_output("Virtual-1")];
+            let config = plan_layout(&outputs, &[(2560, 1600, 2.0), (1920, 1080, 1.0)]).unwrap();
+            let first = &config.outputs["Virtual-1"];
+            let second = &config.outputs["Virtual-2"];
+            assert_eq!(first.mode, Some(vkms_mode(2560, 1600, 59_987)));
+            assert!((first.scale - 2.0).abs() < f64::EPSILON);
+            assert!(first.primary && !second.primary);
+            assert_eq!((first.x, second.x), (0, 1280));
+            assert_eq!(second.mode, Some(vkms_mode(1920, 1080, 60_000)));
+            assert_eq!(
+                logical_extent((2560, 1600), 2.0, OutputTransform::Normal),
+                (1280, 800)
+            );
+        }
+
+        phase a_missing_mode_lists_the_ones_there_are;
+        {
+            let error = plan_layout(&[vkms_output("Virtual-1")], &[(1366, 768, 1.0)]).unwrap_err();
+            assert!(error.contains("Virtual-1 offers no 1366x768"), "{error}");
+            assert!(error.contains("2560x1600, 1920x1080"), "{error}");
+        }
+
+        phase a_count_mismatch_is_refused;
+        {
+            let error =
+                plan_layout(&[vkms_output("Virtual-1")], &[(800, 600, 1.0), (800, 600, 1.0)])
+                    .unwrap_err();
+            assert!(error.contains("shows 1 output"), "{error}");
+        }
+
+        phase connectors_sort_by_number;
+        {
+            let mut labels = ["Virtual-10", "Virtual-2", "Virtual-1"];
+            labels.sort_by_key(|label| connector_order(label));
+            assert_eq!(labels, ["Virtual-1", "Virtual-2", "Virtual-10"]);
         }
     }
 }
