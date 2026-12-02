@@ -3097,7 +3097,10 @@ impl Workspaces {
     }
 
     /// The workspaces this service serves to their members: every kept copy
-    /// but the member copies, which sync with the device serving them.
+    /// but the member copies, which sync with the device serving them. Each
+    /// copy's lock is waited for, never tried: a copy held by a task that opened
+    /// with it is served all the same, and dials the devices that keep it with
+    /// this one. Passed over, it linked to none of them until its next change.
     pub(super) async fn served_kept(&self) -> Vec<Arc<tokio::sync::Mutex<HostedWorkspace>>> {
         let states = self
             .inner
@@ -3109,7 +3112,7 @@ impl Workspaces {
             .collect::<Vec<_>>();
         let mut served = Vec::with_capacity(states.len());
         for state in states {
-            if state.try_lock().is_ok_and(|hosted| hosted.member.is_none()) {
+            if state.lock().await.member.is_none() {
                 served.push(state);
             }
         }

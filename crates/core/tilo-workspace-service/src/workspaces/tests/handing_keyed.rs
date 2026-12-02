@@ -17,6 +17,25 @@ use crate::workspaces::person_workspace::{apply_on, found_named_by_the_fixture, 
 /// How long the server's write may wait for the computer to come back and let it in.
 const LET_IN_WITHIN: Duration = Duration::from_secs(60);
 
+/// How long a device takes to start or to stop.
+const STARTS_WITHIN: Duration = Duration::from_secs(60);
+
+/// How long a hand-over may take: past the two minutes its server has to answer it.
+const HANDED_WITHIN: Duration = Duration::from_secs(150);
+
+/// `step`, which fails naming `what` when it takes longer than `within`: a hang says where it is.
+fn bounded<'a, T: 'a>(
+    what: &'a str,
+    within: Duration,
+    step: impl std::future::Future<Output = T> + Send + 'a,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>> {
+    Box::pin(async move {
+        tokio::time::timeout(within, step)
+            .await
+            .unwrap_or_else(|_| panic!("{what} took longer than {within:?}"))
+    })
+}
+
 /// The computer hands the person's own workspace to their server and goes off before the server's
 /// link back to it is up. The server writes the record of the person's devices, sealed to their
 /// devices alone, while the computer is off. Once the computer is on again, each opens what the
@@ -28,7 +47,12 @@ async fn a_server_handed_the_workspace_while_its_link_is_late_seals_under_the_on
     let (desk_key, desk_cert) = device_cert(&root, "computer", DeviceCapabilities::member());
     let (server_key, server_cert) = device_cert(&root, "server", DeviceCapabilities::member());
 
-    let (desk, desk_keys) = test_host_keyed(one.path(), &desk_key, &desk_cert).await;
+    let (desk, desk_keys) = bounded(
+        "the computer starting",
+        STARTS_WITHIN,
+        test_host_keyed(one.path(), &desk_key, &desk_cert),
+    )
+    .await;
     let own = found_named_by_the_fixture(desk.workspaces())
         .await
         .expect("the computer founds the person's own workspace");
@@ -41,20 +65,28 @@ async fn a_server_handed_the_workspace_while_its_link_is_late_seals_under_the_on
     .await
     .expect("the computer keeps itself among the person's devices");
 
-    let (server, _server_keys) = test_host_keyed(two.path(), &server_key, &server_cert).await;
+    let (server, _server_keys) = bounded(
+        "the server starting",
+        STARTS_WITHIN,
+        test_host_keyed(two.path(), &server_key, &server_cert),
+    )
+    .await;
     // Off the network for whoever dials it: the server's link back to the computer cannot come
     // up, and the computer goes off altogether once the hand-over answers.
     desk.away();
-    desk.workspaces()
-        .attach_server(
+    bounded(
+        "the computer handing the workspace to the server (attach_server)",
+        HANDED_WITHIN,
+        desk.workspaces().attach_server(
             &own,
             server_cert.device_public_key,
             server.node_addr(),
             CopyRole::KeyHolder,
-        )
-        .await
-        .expect("the server takes the person's workspace");
-    desk.shutdown().await;
+        ),
+    )
+    .await
+    .expect("the server takes the person's workspace");
+    bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
     drop(desk_keys);
 
     // The server writes while the computer is off: the write waits for the group's keys, or is
@@ -65,7 +97,12 @@ async fn a_server_handed_the_workspace_while_its_link_is_late_seals_under_the_on
         server_cert.clone(),
     ));
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let (desk, _desk_keys) = test_host_keyed(one.path(), &desk_key, &desk_cert).await;
+    let (desk, _desk_keys) = bounded(
+        "the computer starting again",
+        STARTS_WITHIN,
+        test_host_keyed(one.path(), &desk_key, &desk_cert),
+    )
+    .await;
     tokio::time::timeout(LET_IN_WITHIN, writing)
         .await
         .expect("the server's write is made once the computer is back")
@@ -95,8 +132,13 @@ async fn a_server_handed_the_workspace_while_its_link_is_late_seals_under_the_on
             "the {which} asked for no write again and made none again"
         );
     }
-    server.shutdown().await;
-    desk.shutdown().await;
+    bounded("the server stopping", STARTS_WITHIN, server.shutdown()).await;
+    bounded(
+        "the computer stopping at the end",
+        STARTS_WITHIN,
+        desk.shutdown(),
+    )
+    .await;
 }
 
 /// Write `cert` into the record of the person's devices in `workspace` on `workspaces`, again
