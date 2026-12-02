@@ -963,6 +963,119 @@
       },
       "dark": true,
       "budget_ms": 30000
+    },
+    {
+      "id": "place-agenda",
+      "said": "Choose Agenda: the coming days at a glance",
+      "ops": {
+        "tl": [
+          {
+            "do_app": {
+              "app": "so.tilo.calendar",
+              "operation": "show-agenda"
+            }
+          },
+          {
+            "must": [
+              "New event"
+            ]
+          },
+          {
+            "must_not": [
+              "Previous month"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-tasks",
+      "said": "Choose Tasks: the tasks due, and the way to add one",
+      "ops": {
+        "tl": [
+          {
+            "do_app": {
+              "app": "so.tilo.calendar",
+              "operation": "show-tasks"
+            }
+          },
+          {
+            "must": [
+              "New task"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "place-calendars",
+      "said": "Choose All calendars: every calendar's events together",
+      "ops": {
+        "tl": [
+          {
+            "do_app": {
+              "app": "so.tilo.calendar",
+              "operation": "show-week"
+            }
+          },
+          {
+            "do_app": {
+              "app": "so.tilo.calendar",
+              "operation": "show-calendars"
+            }
+          },
+          {
+            "must": [
+              "Previous week"
+            ]
+          },
+          {
+            "must_not": [
+              "Previous month"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "project",
+      "said": "Start a task project by its name",
+      "ops": {
+        "tl": [
+          {
+            "do_app": {
+              "app": "so.tilo.calendar",
+              "operation": "show-tasks"
+            }
+          },
+          {
+            "act": [
+              "tl.so.tilo.calendar.Calendars",
+              "new_project",
+              {
+                "name": "Offsite"
+              }
+            ]
+          },
+          {
+            "must": [
+              "Offsite"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "export",
+      "said": "Export the calendar as an iCalendar file",
+      "ops": [
+        {
+          "act": [
+            "tl.so.tilo.calendar.Calendars",
+            "export_calendar"
+          ]
+        }
+      ]
     }
   ]
 }

@@ -915,8 +915,15 @@ destructive action remove_task(c: Calendars, t: Task) (icon: .trash, label: "Del
 }
 
 /// Starts a project.
-action new_project(c: Calendars) -> Project (icon: .folder_plus, label: "New project") {
-    c.projects.insert(Project(name: std.say("New project"), order: c.projects.len()))
+action new_project(c: Calendars, name: Text = "") -> Project (
+    icon: .folder_plus,
+    label: "New project",
+) {
+    let made = c.projects.insert(Project(name: std.say("New project"), order: c.projects.len()))
+    if name.trim() != "" {
+        made.name = name.trim()
+    }
+    made
 }
 
 /// Sets the colour a project is drawn in.
@@ -1477,6 +1484,42 @@ action file_in(e: Event, k: Calendar) (group: "Calendar", label: "Calendar", ico
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.calendar != .some(k) "It is in that calendar already"
     e.calendar = k
+}
+
+/// Moves an event to a calendar, or gives it a colour of its own, or both: what "Move to
+/// calendar" does with the calendar and colour the person chose.
+action move_to_calendar(e: Event, k: Option<Calendar> = .none, color: Option<Color> = .none) (
+    group: "Calendar",
+    icon: .calendar,
+    label: "Move to calendar",
+) {
+    if let calendar = k { file_in(e, calendar) }
+    if let chosen = color { set_event_color(e, chosen) }
+}
+
+/// Whether an event rescheduled to `start` and `end` would end at or after it starts, each
+/// time read on the event's own wall.
+fn ends_after_start(e: Event, start: Time, end: Time) -> Bool {
+    let zone = zone_of(e)
+    (end.wall(zone) ?? e.end) >= (start.wall(zone) ?? e.start)
+}
+
+/// Moves an event to a new start and a new end at once: the length and the day follow, as they
+/// do when either ends alone is changed.
+action reschedule(e: Event, start: Time, end: Time) uses time (group: "Days", label: "Reschedule") {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    require ends_after_start(e, start, end) "An event cannot end before it starts"
+    let zone = zone_of(e)
+    let begins = start.wall(zone) ?? e.start
+    let ends_at = end.wall(zone) ?? e.end
+    e.start = begins
+    e.end = ends_at
+    e.day = Date.parse(e.start, near: now) ?? today
+    e.end_day = end_day_of(e.all_day, Date.parse(e.end, near: now) ?? today)
+    if e.remind_min >= 0 {
+        e.remind = reminder_at(e, e.remind_min, now) ?? Time("1970-01-01T00:00:00Z")
+    }
 }
 
 /// Invites someone to an event, by the name and address the person gives.
@@ -3339,7 +3382,7 @@ template view timeline_item(
                 ui.MenuSeparator()
                 for k in others {
                     ui.MenuItem(std.say("Move to {k.name}"), icon: .calendar) {
-                        on choose: file_in(e, k)
+                        on choose: move_to_calendar(e, .some(k), .none)
                     }
                 }
             }
@@ -3406,7 +3449,7 @@ template view timeline_occurrence(
                 ui.MenuSeparator()
                 for k in others {
                     ui.MenuItem(std.say("Move to {k.name}"), icon: .calendar) {
-                        on choose: file_in(e, k)
+                        on choose: move_to_calendar(e, .some(k), .none)
                     }
                 }
             }

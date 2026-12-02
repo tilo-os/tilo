@@ -1552,3 +1552,24 @@ d-ihrhmwdi = What the zone is called where a person picks it: the local time it 
 
 d-qeg4563j = Agenda nichts
     .w-nothing-planned = Nichts geplant
+
+d-aaijm6cm-name = Name
+
+d-xrlwop3x = In den Kalender verschieben
+    .doc = Verschiebt einen Termin in einen Kalender oder gibt ihm eine eigene Farbe, oder beides: was „In den Kalender verschieben“ mit dem gewählten Kalender und der Farbe tut.
+
+d-xrlwop3x-k = Kalender
+
+d-xrlwop3x-color = Farbe
+
+d-k7e6vscz = Neu planen
+    .doc = Verschiebt einen Termin auf einen neuen Beginn und ein neues Ende zugleich: die Dauer und der Tag folgen, wie wenn jeweils nur eines geändert wird.
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+    .w-an-event-cannot-end-before-it = Ein Termin kann nicht vor seinem Beginn enden
+
+d-k7e6vscz-start = Beginn
+
+d-k7e6vscz-end = Ende
+
+d-pv6zy5fc = Neu planen~present

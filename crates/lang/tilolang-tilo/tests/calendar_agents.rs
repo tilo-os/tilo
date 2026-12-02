@@ -164,6 +164,23 @@ impl Ada {
             .clone()
     }
 
+    /// One case of the calendar's `Color`, as the value an action takes.
+    fn colour(&self, case: &str) -> Value {
+        let package = self.replica.host.package(APP).expect("Calendar runs");
+        let ids = tilolang::IdsLock::parse(&package.ids).expect("the ids lock reads");
+        Value::Enum(tilolang_runtime::EnumValue {
+            ty: ids
+                .get("Color")
+                .expect("the calendar declares Color")
+                .to_owned(),
+            variant: ids
+                .get(&format!("Color.{case}"))
+                .unwrap_or_else(|| panic!("Color has no case {case}"))
+                .to_owned(),
+            fields: std::collections::BTreeMap::new(),
+        })
+    }
+
     /// What her calendar server sent, written as the calendar origin writes it.
     fn origin(&self, writes: Vec<OriginWrite>) -> Vec<Option<ResourceRef>> {
         let made = self
@@ -379,6 +396,24 @@ fn invitation(method: &str, uid: &str, organizer: &str, invited: &[&str]) -> Str
          SUMMARY:Offsite\r\nDTSTART;TZID=Europe/Berlin:20261119T140000\r\nDURATION:PT30M\r\n\
          ORGANIZER;CN=Organiser:mailto:{organizer}\r\n{people}END:VEVENT\r\nEND:VCALENDAR\r\n"
     )
+}
+
+/// What the field `field` of `at`, a resource of `ty`, names: the id of the resource it
+/// links to, or none for a field that names nothing.
+fn linked(ada: &Ada, at: &ResourceRef, ty: &str, field: &str) -> Option<String> {
+    match ada
+        .replica
+        .host
+        .runtime()
+        .read(at, &ada.field(ty, field))
+        .unwrap()
+    {
+        Value::Opt(Some(inner)) => match *inner {
+            Value::Ref(r) => Some(r.target.id_string()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 tilo_test_env::scenario! {
@@ -712,5 +747,240 @@ tilo_test_env::scenario! {
         assert!(ada.categories(&board).is_empty() && ada.categories(&dinner).is_empty());
         assert_eq!(ada.text(&board, "Event", "organizer"), "");
         assert_eq!(ada.text(&guest, "Attendee", "email"), "bo@example.test");
+    }
+
+    phase a_project_is_named_as_it_is_made_and_deleted_with_its_tasks;
+    {
+        let ada = Ada::new();
+        let made = ada.allowed(
+            &herself(),
+            "new_project",
+            vec![Value::resource(&ada.root), Value::text("Offsite")],
+        );
+        assert!(matches!(made, Ok(InvokeOutcome::Done(_))), "{made:?}");
+        let projects = ada.items("projects");
+        assert_eq!(projects.len(), 1, "the project is made");
+        assert_eq!(ada.text(&projects[0], "Project", "name"), "Offsite");
+        // A task made in it, and then the task and the project both deleted.
+        let task = ada.allowed(
+            &herself(),
+            "new_task",
+            vec![
+                Value::resource(&ada.root),
+                Value::some(Value::resource(&projects[0])),
+                Value::none(),
+                Value::text("Book the room"),
+            ],
+        );
+        assert!(matches!(task, Ok(InvokeOutcome::Done(_))), "{task:?}");
+        let tasks = ada.items("tasks");
+        assert_eq!(tasks.len(), 1, "the task is made in the project");
+        let filed = linked(&ada, &tasks[0], "Task", "project");
+        assert_eq!(filed.as_deref(), Some(projects[0].id_string().as_str()), "the task names its project");
+        let deleted = ada.allowed(
+            &herself(),
+            "remove_task",
+            vec![Value::resource(&ada.root), Value::resource(&tasks[0])],
+        );
+        assert!(matches!(deleted, Ok(InvokeOutcome::Done(_))), "{deleted:?}");
+        assert!(ada.items("tasks").is_empty(), "the task is deleted");
+        let gone = ada.allowed(
+            &herself(),
+            "remove_project",
+            vec![Value::resource(&ada.root), Value::resource(&projects[0])],
+        );
+        assert!(matches!(gone, Ok(InvokeOutcome::Done(_))), "{gone:?}");
+        assert!(ada.items("projects").is_empty(), "the project is deleted");
+    }
+
+    phase an_event_moves_to_another_calendar_with_a_colour_and_is_rescheduled;
+    {
+        let ada = Ada::new();
+        ada.origin(vec![OriginWrite::Insert {
+            owner: ada.root.clone(),
+            field: ada.field("Calendars", "calendars"),
+            ty: ada.ty("Calendar"),
+            fields: vec![
+                (ada.field("Calendar", "key"), Value::text("/dav/personal/")),
+                (ada.field("Calendar", "account"), Value::text("work")),
+                (ada.field("Calendar", "name"), Value::text("Personal")),
+                (ada.field("Calendar", "writable"), Value::Bool(true)),
+            ],
+        }]);
+        let personal = ada
+            .items("calendars")
+            .into_iter()
+            .find(|k| ada.text(k, "Calendar", "name") == "Personal")
+            .expect("the Personal calendar");
+        let event = ada.entry_from_her_server("move-1@example.test", "Stand-up", "", &[]);
+        let moved = ada.allowed(
+            &herself(),
+            "move_to_calendar",
+            vec![
+                Value::resource(&event),
+                Value::some(Value::resource(&personal)),
+                Value::some(ada.colour("emerald")),
+            ],
+        );
+        assert!(matches!(moved, Ok(InvokeOutcome::Done(_))), "{moved:?}");
+        assert_eq!(
+            linked(&ada, &event, "Event", "calendar").as_deref(),
+            Some(personal.id_string().as_str()),
+            "the event is in the calendar it moved to"
+        );
+        assert_eq!(ada.text(&event, "Event", "color"), "emerald", "with its own colour");
+        // The colour the calendar is drawn in is set on the calendar itself.
+        let painted = ada.allowed(
+            &herself(),
+            "set_calendar_color",
+            vec![Value::resource(&personal), ada.colour("violet")],
+        );
+        assert!(matches!(painted, Ok(InvokeOutcome::Done(_))), "{painted:?}");
+        assert_eq!(ada.text(&personal, "Calendar", "color"), "violet");
+        // A new start and end together, and the day follows the start.
+        let rescheduled = ada.allowed(
+            &herself(),
+            "reschedule",
+            vec![
+                Value::resource(&event),
+                Value::text("2026-11-21T09:00:00Z"),
+                Value::text("2026-11-21T10:30:00Z"),
+            ],
+        );
+        assert!(matches!(rescheduled, Ok(InvokeOutcome::Done(_))), "{rescheduled:?}");
+        assert_eq!(ada.text(&event, "Event", "start"), "2026-11-21T09:00:00");
+        assert_eq!(ada.text(&event, "Event", "end"), "2026-11-21T10:30:00");
+        assert_eq!(ada.text(&event, "Event", "day"), "2026-11-21");
+    }
+
+    phase an_invitation_is_prepared_in_mail_for_a_guest;
+    {
+        let ada = Ada::new();
+        // A mail account, as the mail origin writes one.
+        let mail_root = ada.replica.host.root_of("so.tilo.mail").expect("Mail runs");
+        let mail = ada.replica.host.package("so.tilo.mail").expect("Mail runs");
+        let field = |name: &str, in_ty: &str| {
+            let declared = mail
+                .meta
+                .types
+                .iter()
+                .find(|declared| declared.name == in_ty)
+                .unwrap_or_else(|| panic!("Mail declares {in_ty}"));
+            declared
+                .fields
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("{in_ty} declares {name}"))
+                .id
+                .clone()
+        };
+        ada.replica
+            .host
+            .runtime()
+            .apply_origin(
+                "imap",
+                vec![OriginWrite::Insert {
+                    owner: mail_root.clone(),
+                    field: field("accounts", "Mail"),
+                    ty: {
+                        let declared = mail
+                            .meta
+                            .types
+                            .iter()
+                            .find(|declared| declared.name == "Account")
+                            .unwrap();
+                        declared.id.clone()
+                    },
+                    fields: vec![
+                        (field("key", "Account"), Value::text("mine")),
+                        (field("address", "Account"), Value::text(ADDRESS)),
+                        (field("name", "Account"), Value::text("Mine")),
+                    ],
+                }],
+                None,
+            )
+            .expect("the mail origin writes");
+        ada.replica.commit();
+        let event = ada.entry_from_her_server("mail-1@example.test", "Offsite", "", &[]);
+        let invited = ada.allowed(
+            &herself(),
+            "invite",
+            vec![
+                Value::resource(&event),
+                Value::text("Cy"),
+                Value::text("cy@example.test"),
+            ],
+        );
+        assert!(matches!(invited, Ok(InvokeOutcome::Done(_))), "{invited:?}");
+        let guest = match ada
+            .replica
+            .host
+            .runtime()
+            .read(&event, &ada.field("Event", "attendees"))
+            .unwrap()
+        {
+            Value::List(items) => items
+                .into_iter()
+                .find_map(|item| match item {
+                    Value::Ref(r) => Some((*r.target).clone()),
+                    _ => None,
+                })
+                .expect("the guest it just invited"),
+            other => panic!("attendees reads {other:?}"),
+        };
+        // Preparing the invitation in Mail writes a draft that carries it.
+        let prepared = ada.allowed(
+            &herself(),
+            "invite_by_mail",
+            vec![Value::resource(&event), Value::resource(&guest)],
+        );
+        assert!(matches!(prepared, Ok(InvokeOutcome::Done(_))), "{prepared:?}");
+        let drafts = match ada
+            .replica
+            .host
+            .runtime()
+            .read(&mail_root, &field("drafts", "Mail"))
+            .unwrap()
+        {
+            Value::List(items) => items.len(),
+            other => panic!("drafts reads {other:?}"),
+        };
+        assert_eq!(drafts, 1, "Mail holds the invitation the calendar prepared");
+    }
+
+    phase a_calendar_is_kept_out_of_the_window_and_shown_again;
+    {
+        let ada = Ada::new();
+        let work = ada.work();
+        let hidden = ada.allowed(
+            &herself(),
+            "hide_calendar",
+            vec![Value::resource(&ada.root), Value::resource(&work)],
+        );
+        assert!(matches!(hidden, Ok(InvokeOutcome::Done(_))), "{hidden:?}");
+        let displays = ada.items("displays");
+        assert_eq!(displays.len(), 1, "the person's own record keeps it");
+        assert!(
+            ada.text(&displays[0], "Display", "hidden").contains(&work.id_string()),
+            "the calendar is kept out of the window"
+        );
+        let shown = ada.allowed(
+            &herself(),
+            "show_calendar",
+            vec![Value::resource(&ada.root), Value::resource(&work)],
+        );
+        assert!(matches!(shown, Ok(InvokeOutcome::Done(_))), "{shown:?}");
+        assert_eq!(
+            ada.text(&displays[0], "Display", "hidden"),
+            "",
+            "and shown again"
+        );
+        // Showing a calendar the window keeps in it already says it is shown.
+        let again = ada.allowed(
+            &herself(),
+            "show_calendar",
+            vec![Value::resource(&ada.root), Value::resource(&work)],
+        );
+        assert!(again.is_err(), "a calendar the window shows is not shown again");
     }
 }

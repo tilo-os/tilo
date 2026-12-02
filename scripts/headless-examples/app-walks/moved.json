@@ -3287,5 +3287,184 @@
   "so.tilo.photos photos.library#rename-person": {
     "to": "so.tilo.photos tl.so.tilo.photos.Library#rename_person",
     "test": "crates/lang/tilolang-tilo/tests/photos.rs::photos_answer_what_a_person_could_do_before"
+  },
+  "so.tilo.calendar calendar.calendar#add-invitation": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#take_invitation",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#adopt-remote-event": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#sync_calendar",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::an_accounts_calendars_and_entries_sync_into_records",
+    "description": "the device's calendar origin adopts what the server holds when the calendar syncs"
+  },
+  "so.tilo.calendar calendar.calendar#adopt-remote-task": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#sync_calendar",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::an_accounts_calendars_and_entries_sync_into_records",
+    "description": "the device's calendar origin adopts what the server holds when the calendar syncs"
+  },
+  "so.tilo.calendar calendar.calendar#contact-attendees": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#invite",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in",
+    "description": "the event page's From Contacts menu invites a name and address the workspace's address book knows"
+  },
+  "so.tilo.calendar calendar.calendar#delete-event": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#remove",
+    "test": "scripts/headless-examples/app-walks/calendar.json:415"
+  },
+  "so.tilo.calendar calendar.calendar#delete-project": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#remove_project",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#delete-task": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#remove_task",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#drop-remote-item": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#sync_calendar",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::an_accounts_calendars_and_entries_sync_into_records",
+    "description": "the origin drops what the server no longer holds"
+  },
+  "so.tilo.calendar calendar.calendar#export-ics": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#export_calendar",
+    "test": "scripts/headless-examples/app-walks/calendar.json:1069"
+  },
+  "so.tilo.calendar calendar.calendar#export-ics-content": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#export_calendar",
+    "test": "scripts/headless-examples/app-walks/calendar.json:1069",
+    "description": "one event's own export"
+  },
+  "so.tilo.calendar calendar.calendar#import-ics": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#import_ics",
+    "test": "scripts/headless-examples/app-walks/calendar.json:747"
+  },
+  "so.tilo.calendar calendar.calendar#import-items": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#import_ics",
+    "test": "scripts/headless-examples/app-walks/calendar.json:747",
+    "description": "items arrive as an iCalendar file, events and tasks alike"
+  },
+  "so.tilo.calendar calendar.calendar#invite": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#invite",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#move-to-calendar": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#move_to_calendar",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#new-project": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#new_project",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#prepare-in-mail": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#invite_by_mail",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#pulled": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#sync_calendar",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::an_accounts_calendars_and_entries_sync_into_records",
+    "description": "what the server holds is read in over the calendar's own records"
+  },
+  "so.tilo.calendar calendar.calendar#reschedule": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#reschedule",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#server-applied": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#sync_calendar",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::an_accounts_calendars_and_entries_sync_into_records",
+    "description": "the origin records what the server took"
+  },
+  "so.tilo.calendar calendar.calendar#server-removed": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#sync_calendar",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::an_accounts_calendars_and_entries_sync_into_records",
+    "description": "the origin takes out what the server removed"
+  },
+  "so.tilo.calendar calendar.calendar#set-categories": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#set_categories",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#set-color": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#set_event_color",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in",
+    "description": "an event's own colour; a calendar's is set on the calendar"
+  },
+  "so.tilo.calendar calendar.calendar#set-start": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Event#change_start",
+    "test": "scripts/headless-examples/app-walks/calendar.json:580"
+  },
+  "so.tilo.calendar calendar.calendar#show-agenda": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-agenda",
+    "test": "scripts/headless-examples/app-walks/calendar.json:968"
+  },
+  "so.tilo.calendar calendar.calendar#show-all-calendars": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-calendars",
+    "test": "scripts/headless-examples/app-walks/calendar.json:1011"
+  },
+  "so.tilo.calendar calendar.calendar#show-day": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-day",
+    "test": "scripts/headless-examples/app-walks/calendar.json:130"
+  },
+  "so.tilo.calendar calendar.calendar#show-month": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-month",
+    "test": "scripts/headless-examples/app-walks/calendar.json:169"
+  },
+  "so.tilo.calendar calendar.calendar#show-tasks": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-tasks",
+    "test": "scripts/headless-examples/app-walks/calendar.json:992"
+  },
+  "so.tilo.calendar calendar.calendar#show-view": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-week",
+    "test": "scripts/headless-examples/app-walks/calendar.json:895",
+    "description": "each view is a place of its own"
+  },
+  "so.tilo.calendar calendar.calendar#show-week": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show-week",
+    "test": "scripts/headless-examples/app-walks/calendar.json:87"
+  },
+  "so.tilo.calendar calendar.calendar#start-event": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#new_event",
+    "test": "scripts/headless-examples/app-walks/calendar.json:211"
+  },
+  "so.tilo.calendar calendar.calendar#start-task": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#new_task",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.collection#read-calendar": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#read",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.collection#set-color": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendar#set_calendar_color",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#hide-calendar": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#hide_calendar",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#new-event": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#new_event",
+    "test": "scripts/headless-examples/app-walks/calendar.json:211"
+  },
+  "so.tilo.calendar calendar.calendar#new-task": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#new_task",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#outline": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar#outline",
+    "test": "crates/lang/tilolang-process/tests/process/outline.rs::an_agent_reads_the_window_calls_the_action_it_names_and_reads_the_change"
+  },
+  "so.tilo.calendar calendar.calendar#show-calendar": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show_calendar",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.calendar#sync": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#sync",
+    "test": "crates/integrations/tilolang-calendar/tests/sync.rs::check_asks_the_server_now_and_brings_in_what_it_holds"
+  },
+  "so.tilo.calendar calendar.collection#hide-calendar": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#hide_calendar",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
+  },
+  "so.tilo.calendar calendar.collection#show-calendar": {
+    "to": "so.tilo.calendar tl.so.tilo.calendar.Calendars#show_calendar",
+    "test": "crates/lang/tilolang-tilo/tests/calendar_agents.rs::every_members_agent_asks_and_changes_only_what_it_put_in"
   }
 }
