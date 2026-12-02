@@ -838,3 +838,123 @@ fn three_tasks_typed_one_after_another_are_all_made() {
         );
     }
 }
+
+/// The notebook's notes, oldest first, as the store lists them.
+fn notes_of(session: &Session) -> Vec<ResourceRef> {
+    let host = session.instance_host();
+    let notebook = host.root_of(NOTES).expect("the notebook");
+    let Ok(Value::List(items)) = host.runtime().read(&notebook, "notes") else {
+        panic!("the notebook lists its notes");
+    };
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            Value::Ref(note) => Some(std::rc::Rc::unwrap_or_clone(note.target)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A person presses New note and, before the app has answered, clicks the title of the note the
+/// page still shows and types a word: they titled the note in front of them. The press finishing
+/// halfway through the word takes none of it, and the page stays on the note they type in.
+#[test]
+fn a_title_clicked_while_new_note_runs_takes_the_whole_word() {
+    a_title_clicked_while_new_note_runs(Session::notes());
+}
+
+/// [`a_title_clicked_while_new_note_runs_takes_the_whole_word`], over a store slow to answer what
+/// the window's views read: the tree waits on it as the press lands.
+#[test]
+fn a_title_clicked_while_new_note_runs_over_a_slow_store_takes_the_whole_word() {
+    let slow = tilolang_process::testing::Slow::for_passes(3);
+    a_title_clicked_while_new_note_runs(Session::notes_over_slow_store(&slow));
+}
+
+fn a_title_clicked_while_new_note_runs(mut session: Session) {
+    let _settled = ui::motion::testing::settled();
+    press_new_note(&mut session);
+    session.settle();
+    let shown = last_note(&session);
+    press_new_note(&mut session);
+    let title = session.field("title");
+    session.window.click_at(title.0, title.1);
+    session.window.type_text("T");
+    // The app runs the press and answers before the window draws again: the rest of the word is
+    // typed after the answer.
+    session.settle_host();
+    session.window.type_text("rip to Lisbon");
+    session.settle();
+    let notes = notes_of(&session);
+    assert_eq!(notes.len(), 2, "the press made its note: {notes:?}");
+    let made = notes
+        .iter()
+        .find(|note| **note != shown)
+        .expect("the note the press made")
+        .clone();
+    assert_eq!(
+        stored_text(&session, &shown, "title"),
+        "Trip to Lisbon",
+        "the note the person clicked has every letter they typed"
+    );
+    assert_eq!(
+        stored_text(&session, &made, "title"),
+        "",
+        "the note the press made has none of them"
+    );
+    assert_eq!(
+        session.field_value("title"),
+        Some(tilo_app_window::Value::Text("Trip to Lisbon".to_owned())),
+        "the page still shows the note the person types in"
+    );
+    let mut titles = session.titles();
+    titles.sort();
+    assert_eq!(
+        titles,
+        ["Trip to Lisbon", "Untitled"],
+        "the tree names each note as it is titled"
+    );
+}
+
+/// A person presses New note, clicks the title of the note the page still shows, and writes its
+/// title and on into its body while the press runs, the app answering halfway through the body:
+/// title and body are the clicked note's, and the note the press made holds none of it.
+#[test]
+fn a_title_and_body_written_while_new_note_runs_stay_with_the_clicked_note() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::notes();
+    press_new_note(&mut session);
+    session.settle();
+    let shown = last_note(&session);
+    press_new_note(&mut session);
+    let title = session.field("title");
+    session.window.click_at(title.0, title.1);
+    session.window.type_text("Trip to Lisbon");
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.window.type_text("Pack");
+    session.settle_host();
+    session.window.type_text("ing");
+    session.settle();
+    let notes = notes_of(&session);
+    let made = notes
+        .iter()
+        .find(|note| **note != shown)
+        .expect("the note the press made")
+        .clone();
+    assert_eq!(stored_text(&session, &shown, "title"), "Trip to Lisbon");
+    assert_eq!(
+        stored_text(&session, &shown, "body").trim_end(),
+        "Packing",
+        "the body written under the title is the clicked note's"
+    );
+    assert_eq!(
+        (
+            stored_text(&session, &made, "title"),
+            stored_text(&session, &made, "body").trim_end().to_owned()
+        ),
+        (String::new(), String::new()),
+        "the note the press made holds none of it"
+    );
+}

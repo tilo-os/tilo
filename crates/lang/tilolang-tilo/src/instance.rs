@@ -633,6 +633,12 @@ pub struct Instance {
     /// Each rich-text field's value as the window's last gesture of it left it: what a gesture
     /// sent as the words it spliced goes on from.
     rich_chains: rich_chain::Chains,
+    /// What the window sent that the app has read and not yet carried out, in order.
+    ahead: std::collections::VecDeque<(ToApp, u64)>,
+    /// How many presses the window had sent when the person last put the keyboard in a field or
+    /// typed: what those presses made stands where the view lists it, and opens no page in place
+    /// of the one they moved on in.
+    moved_on_after: u64,
     /// How many of the window's gestures the act being carried out stands for: a run of typing
     /// the window sent while the instance was busy is taken as one change, and counted as the
     /// gestures it was, so the window knows the values the app sends after it took them all.
@@ -795,6 +801,8 @@ impl Instance {
             held: ui::Held::default(),
             fired: 0,
             rich_chains: rich_chain::Chains::default(),
+            ahead: std::collections::VecDeque::new(),
+            moved_on_after: 0,
             taking: 1,
             last_fire: 0,
             taken_press: 0,
@@ -2242,6 +2250,7 @@ impl Instance {
         let anchors: Vec<(crate::effects::OpenEffect, ui::Front, u64)> =
             std::mem::take(&mut self.pressed_opens)
                 .into_iter()
+                .filter(|(press, _)| *press > self.moved_on_after)
                 .map(|(press, anchor)| {
                     (
                         crate::effects::OpenEffect::Open { anchor },
@@ -2255,7 +2264,8 @@ impl Instance {
                         .map(|open| (open, ui::Front::Action, self.last_fire)),
                 )
                 .collect();
-        let shows = std::mem::take(&mut self.pressed_shows);
+        let mut shows = std::mem::take(&mut self.pressed_shows);
+        shows.retain(|(press, _)| *press > self.moved_on_after);
         if anchors.is_empty() && shows.is_empty() {
             return false;
         }
@@ -2483,6 +2493,19 @@ impl Instance {
         }
         // Everything the window sent by now, taken together: the typing it sent while the
         // instance was busy is taken as the changes it makes, not replayed key by key.
+        let arrived = self.take_arrived();
+        self.ahead.extend(self.rich_chains.coalesced(arrived));
+        while let Some((message, gestures)) = self.ahead.pop_front() {
+            changed = true;
+            self.taking = gestures;
+            self.event(message);
+            self.taking = 1;
+        }
+        changed
+    }
+
+    /// What the window sent that has not been read yet, in the order it sent it.
+    fn take_arrived(&self) -> Vec<ToApp> {
         let mut arrived: Vec<ToApp> = Vec::new();
         loop {
             let batch = match self.transport.borrow_mut().recv() {
@@ -2499,13 +2522,7 @@ impl Instance {
                 Err(error) => tracing::warn!(%error, "the window sent what is no batch"),
             }
         }
-        for (message, gestures) in self.rich_chains.coalesced(arrived) {
-            changed = true;
-            self.taking = gestures;
-            self.event(message);
-            self.taking = 1;
-        }
-        changed
+        arrived
     }
 
     /// Layout gave the view of `level` at `key` — the level's own root, or a view call by its
@@ -2640,6 +2657,9 @@ impl Instance {
             }
         };
         let pressed = matches!(message, ToApp::Fire { .. });
+        if moves_on(&message) {
+            self.moved_on_after = self.fired;
+        }
         self.carried(message);
         // A press may run one of the app's actions: the frame after it takes in what the action
         // wrote, which the store told the views of, and what is published of it. The store is not
@@ -2655,7 +2675,13 @@ impl Instance {
             // press of the same batch opens.
             // What it opened is drawn before what the person did after the press reaches the
             // view: the page beside the list shows the item the press opened, and what they
-            // type into it is that item's.
+            // type into it is that item's. What the person did after the press while it ran
+            // is read first: one who moved on keeps their page ([`Self::moved_on_after`]).
+            let arrived = self.take_arrived();
+            self.ahead.extend(self.rich_chains.coalesced(arrived));
+            if self.ahead.iter().any(|(message, _)| moves_on(message)) {
+                self.moved_on_after = self.fired;
+            }
             self.take_open_requests();
             self.poll_views();
             self.press_ran(self.last_fire);
@@ -4392,4 +4418,17 @@ fn made_resource(value: &Value) -> Option<&ResourceRef> {
         Value::Opt(Some(held)) => made_resource(held),
         _ => None,
     }
+}
+
+/// Whether the window's `message` is the person putting the keyboard in a field or typing there.
+fn moves_on(message: &ToApp) -> bool {
+    matches!(
+        message,
+        ToApp::Focus { at: Some(_) }
+            | ToApp::Splice { .. }
+            | ToApp::Edit { .. }
+            | ToApp::EditRich { .. }
+            | ToApp::SpliceRich { .. }
+            | ToApp::Toggle { .. }
+    )
 }
