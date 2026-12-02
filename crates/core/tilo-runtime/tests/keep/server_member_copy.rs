@@ -405,10 +405,61 @@ fn declare_notes() {
     );
 }
 
+/// Make `workspace` run the notes version [`declare_notes`] declares, through the workspace's own
+/// `install-app` action: the store declares the kinds of the versions a workspace runs, and a
+/// surface registered in the test process alone is no version it runs.
+async fn runs_notes(workspaces: &Workspaces, workspace: &str, device: &TestDevice) {
+    declare_notes();
+    let running = workspaces.app_versions(workspace).await.unwrap_or_default();
+    if running
+        .iter()
+        .any(|installed| installed.release.app == NOTES)
+    {
+        return;
+    }
+    let caller = tilo_actions::remote::Caller::authenticated(
+        device.cert.user_public_key,
+        device.cert.device_public_key,
+    )
+    .in_workspace(workspace);
+    // A version whose surface the test process declares and whose package nothing here keeps:
+    // the workspace runs the version, and the records it judges are the surface's.
+    let release = serde_json::json!({
+        "app": NOTES,
+        "version": "1.0.0",
+        "package": "11".repeat(32),
+        "publisher": "22".repeat(32),
+    });
+    let request = tilo_workspace_service::workspaces::fixtures::request(
+        workspace,
+        tilo_action_policy::roles::governance::INSTALL_APP,
+        release,
+    );
+    let receipt = workspaces
+        .device_actions()
+        .invoke(&caller, request)
+        .await
+        .expect("the workspace answers the notes install")
+        .expect("the workspace installs the version it is given");
+    assert!(
+        matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Completed { .. }
+        ),
+        "the workspace runs the notes version: {receipt:?}"
+    );
+}
+
 /// Write the note `note` on `workspaces`, in the workspace's store as someone typing it writes
 /// it: a founding write, then edits after it, the last of them titling it `title`.
-async fn write_note(workspaces: &Workspaces, person: &str, note: &str, title: &str) {
-    declare_notes();
+async fn write_note(
+    workspaces: &Workspaces,
+    device: &TestDevice,
+    person: &str,
+    note: &str,
+    title: &str,
+) {
+    runs_notes(workspaces, &WORKSPACE.to_string(), device).await;
     let mut document = automerge::AutoCommit::new();
     let mut founding = true;
     for typed in ["", "Untitled", title] {
@@ -525,7 +576,7 @@ async fn notes_written_long_ago(
     .await
     .expect("the server admits the laptop's membership");
     for (note, title) in NOTES_WRITTEN {
-        write_note(&copies, &hex::encode(ada.user_pk), note, title).await;
+        write_note(&copies, &laptop, &hex::encode(ada.user_pk), note, title).await;
     }
     reads_every_note(&hosted, "the server opens the laptop's notes").await;
     // The laptop's sync stops, and time passes.
