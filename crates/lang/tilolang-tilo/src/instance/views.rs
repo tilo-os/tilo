@@ -88,6 +88,11 @@ impl Instance {
         {
             self.windowless = false;
             self.open_root(&host);
+            // What a scenario staged before the root opened returned: it is shown in the window
+            // now the root is there, as a scenario's is when the window was open already.
+            if let Some(shown) = self.staged_shown.take() {
+                self.show_in_window(&shown, Some(ui::Front::Action), 0);
+            }
         }
     }
 

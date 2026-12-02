@@ -153,6 +153,14 @@ impl Window {
         if part.is_some() {
             instance.without_root();
         }
+        // A scenario fills the workspace before the window opens on it: what opening the root
+        // does (a Files' first session, a Terminal's shell) reads the scenario's state, so a
+        // state it writes is the state the window stands in. A part has no root of its own to
+        // hold back; its scenario writes what it can without one.
+        let staged_first = scenario.is_some() && part.is_none();
+        if staged_first {
+            instance.without_window();
+        }
         instance.sync();
         // The providers the app uses that run here take its calls to them, so what its scenario
         // and its controls change of theirs is changed by their own actions.
@@ -171,25 +179,23 @@ impl Window {
         if let Some(why) = instance.take_open_failure() {
             return Err(format!("the app's window did not open: {why}"));
         }
-        // Counted from the first frame: a workspace's opening is what it costs to open.
-        if costs && let Some(host) = instance.host() {
-            host.runtime().record_costs(true);
-        }
-        if part.is_none() {
-            make_roots(&instance, app)?;
-        }
-        if seed > 0
+        if !staged_first
+            && costs
             && let Some(host) = instance.host()
         {
-            tilolang_tilo::seed::seed(&host, app, seed, &packages.now())?;
+            // Counted from the first frame: a workspace's opening is what it costs to open.
+            host.runtime().record_costs(true);
         }
-        instance.commit_planned();
-        // Its sample data is what the scenario writes without a time of its own, and what it
-        // dates is the story it tells.
-        if let Some(scenario) = scenario {
-            instance.stage_story(scenario)?;
-        }
-        take_in(providers.as_ref(), &instance)?;
+        fill_and_open(
+            &mut instance,
+            app,
+            packages,
+            providers.as_ref(),
+            scenario,
+            seed,
+            (part.is_none(), costs),
+            staged_first,
+        )?;
         // What the page opened the app with, run as a shell launches the app on it: the app's
         // own action for the file's kind, or its `open-link`, and what either made opens.
         if let Some(opened) = open {
@@ -288,6 +294,50 @@ impl Window {
             self.harness.relayout();
         }
     }
+}
+
+/// Fill `instance`'s workspace — its roots, its seed and its scenario — and open its root on what
+/// they wrote. A scenario that writes the window's own state (the folder it stands in, what is
+/// chosen there) is staged before the root opens, so what opening the root does reads it; the
+/// root then opens where the scenario put it, never on the empty state its opening made first.
+/// `roots` makes the package's roots, `costs` counts the opening from the frame it opens on, and
+/// `staged_first` held the root back until the scenario ran.
+fn fill_and_open(
+    instance: &mut Instance,
+    app: &str,
+    packages: &Packages,
+    providers: Option<&services::Providers>,
+    scenario: Option<&str>,
+    seed: usize,
+    (roots, costs): (bool, bool),
+    staged_first: bool,
+) -> Result<(), String> {
+    if roots {
+        make_roots(instance, app)?;
+    }
+    if seed > 0
+        && let Some(host) = instance.host()
+    {
+        tilolang_tilo::seed::seed(&host, app, seed, &packages.now())?;
+    }
+    instance.commit_planned();
+    // Its sample data is what the scenario writes without a time of its own, and what it dates is
+    // the story it tells.
+    if let Some(scenario) = scenario {
+        instance.stage_story(scenario)?;
+    }
+    take_in(providers, instance)?;
+    if staged_first {
+        // Counted from the first frame: a workspace's opening is what it costs to open.
+        if costs && let Some(host) = instance.host() {
+            host.runtime().record_costs(true);
+        }
+        instance.open_to_read();
+        if let Some(why) = instance.take_open_failure() {
+            return Err(format!("the app's window did not open: {why}"));
+        }
+    }
+    Ok(())
 }
 
 /// Hand `instance` what its providers published since their last calls.

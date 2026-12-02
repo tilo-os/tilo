@@ -585,6 +585,9 @@ pub struct Instance {
     /// The root's `opened action` ran: a root opened again once its store answered does not run
     /// it a second time.
     opened_ran: bool,
+    /// The resource a staged scenario returned, while the window's root was held back for it
+    /// ([`Instance::without_window`]): shown once the root opens, as a scenario's own is.
+    staged_shown: Option<ResourceRef>,
     /// The view states a window opens with (`--state place=Task.today`), seeded before its root
     /// view is made: the window stands in them from its first frame, never sliding into them
     /// after it has shown.
@@ -772,6 +775,7 @@ impl Instance {
             open_failed: None,
             root_on_its_way: false,
             opened_ran: false,
+            staged_shown: None,
             seeded_states: Vec::new(),
             seeded_ids: Vec::new(),
             started: false,
@@ -2141,7 +2145,13 @@ impl Instance {
         // in place in the list of the place it belongs to, when the view lists its type. A
         // script opened it, so a narrow window brings it in front at once.
         if let Some(shown) = shown {
-            self.show_in_window(&shown, Some(ui::Front::Action), 0);
+            // A scenario staged before the window's root opens: the resource it shows is shown
+            // once the root is there, never opened as a page of its own ([`Self::open_to_read`]).
+            if self.windowless && self.root.is_none() {
+                self.staged_shown = Some(shown);
+            } else {
+                self.show_in_window(&shown, Some(ui::Front::Action), 0);
+            }
         }
     }
 
