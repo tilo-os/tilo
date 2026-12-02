@@ -666,16 +666,19 @@ impl Workspaces {
         let dialing = tokio::spawn(super::holding::dial_holder(
             link,
             self.inner.host.endpoint.clone(),
-            signed.endpoint_addr,
+            signed.endpoint_addr.clone(),
             device,
             links,
             name,
             Arc::downgrade(&self.inner),
         ));
-        hosted
-            .holders
-            .sessions
-            .insert(device, super::holding::AbortOnDrop::new(dialing));
+        hosted.holders.sessions.insert(
+            device,
+            super::holding::Session {
+                addr: signed.endpoint_addr,
+                _dialling: super::holding::AbortOnDrop::new(dialing),
+            },
+        );
     }
 
     /// The address `reached` signs for `workspace` in `role`, checked to be its

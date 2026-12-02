@@ -181,3 +181,173 @@ async fn holds_devices(reader: &Workspaces, workspace: &str, what: &str, kept: &
     })
     .await;
 }
+
+/// Wait until `device`'s link to `other` holds everything `other` holds: failing, naming `what`,
+/// past `within`.
+async fn current_with(
+    device: &Workspaces,
+    workspace: &str,
+    other: [u8; 32],
+    what: &str,
+    within: Duration,
+) {
+    bounded(what, within, async {
+        loop {
+            let current = {
+                let held = device.workspace(workspace).await.unwrap();
+                let held = held.lock().await;
+                matches!(
+                    held.holders.links.now().get(&other),
+                    Some(crate::workspaces::links::Link::Current)
+                )
+            };
+            if current {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// Wait until `device`'s session to `other` dials it at `addr`: failing past a minute.
+async fn dialled_at(
+    device: &Workspaces,
+    workspace: &str,
+    other: [u8; 32],
+    addr: &iroh_base::EndpointAddr,
+) {
+    bounded(
+        "the first server dialling the computer at its new address",
+        LET_IN_WITHIN,
+        async {
+            loop {
+                let dialled = {
+                    let held = device.workspace(workspace).await.unwrap();
+                    let held = held.lock().await;
+                    held.holders
+                        .sessions
+                        .get(&other)
+                        .map(|session| session.addr.clone())
+                };
+                if dialled.as_ref() == Some(addr) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+}
+
+/// The computer hands the person's own workspace to two servers, goes off, and comes back on
+/// another address while one server answers no dial at all. The other server takes in the
+/// computer's new address, the first hears it from that one, and dials the computer there itself:
+/// a holder that came back elsewhere is reached without waiting for it to dial.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_holder_that_comes_back_elsewhere_is_dialled_where_it_now_is() {
+    let dirs = [
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    ];
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let (desk_key, desk_cert) = device_cert(&root, "computer", DeviceCapabilities::member());
+    let (first_key, first_cert) = device_cert(&root, "first server", DeviceCapabilities::member());
+    let (second_key, second_cert) =
+        device_cert(&root, "second server", DeviceCapabilities::member());
+
+    let (desk, desk_keys) = bounded(
+        "the computer starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[0].path(), &desk_key, &desk_cert),
+    )
+    .await;
+    let own = found_named_by_the_fixture(desk.workspaces())
+        .await
+        .expect("the computer founds the person's own workspace");
+    let (first, _first_keys) = bounded(
+        "the first server starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[1].path(), &first_key, &first_cert),
+    )
+    .await;
+    let (second, _second_keys) = bounded(
+        "the second server starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[2].path(), &second_key, &second_cert),
+    )
+    .await;
+    for (server, cert) in [(&first, &first_cert), (&second, &second_cert)] {
+        bounded(
+            "the computer handing the workspace to a server",
+            HANDED_WITHIN,
+            desk.workspaces().attach_server(
+                &own,
+                cert.device_public_key,
+                server.node_addr(),
+                CopyRole::KeyHolder,
+            ),
+        )
+        .await
+        .expect("the server takes the person's workspace");
+    }
+    current_with(
+        first.workspaces(),
+        &own,
+        second_cert.device_public_key,
+        "the servers linking to each other",
+        LET_IN_WITHIN,
+    )
+    .await;
+    let before = desk.node_addr();
+    bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
+    drop(desk_keys);
+
+    // The first server answers no dial from here on: only its own dial reaches the computer.
+    first.away();
+    let (desk, _desk_keys) = bounded(
+        "the computer starting again",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[0].path(), &desk_key, &desk_cert),
+    )
+    .await;
+    assert_ne!(desk.node_addr(), before, "the computer came back elsewhere");
+    // The first server dials the computer where the governance names it now, which the second
+    // server carried to it, not at the address the hand-over gave it. (A dial that reaches it
+    // also teaches its endpoint the way back, so a link alone would not show which.)
+    dialled_at(
+        first.workspaces(),
+        &own,
+        desk_cert.device_public_key,
+        &tilo_delivery_protocol::workspace_join::reachable(&desk.node_addr()),
+    )
+    .await;
+    // A link the first server dialled is up on the computer: the computer's own dial to it is
+    // refused, so the first server reached it where it now is.
+    let id = tilo_server_protocol::WorkspaceId::parse(&own).unwrap();
+    let link = desk
+        .workspaces()
+        .inner
+        .direct
+        .link(id)
+        .expect("the computer keeps the workspace's link");
+    bounded(
+        "the first server dialling the computer where it now is",
+        LET_IN_WITHIN,
+        async {
+            while !link.pair_carried(first_cert.device_public_key) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+
+    for (host, what) in [
+        (first, "the first server stopping"),
+        (second, "the second server stopping"),
+        (desk, "the computer stopping at the end"),
+    ] {
+        bounded(what, STARTS_WITHIN, host.shutdown()).await;
+    }
+}

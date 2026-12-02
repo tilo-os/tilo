@@ -713,18 +713,23 @@ impl Workspaces {
         };
         for holder in &named {
             let dialled = holder.device_certificate.device_public_key;
-            if dialled == own || hosted.holders.sessions.contains_key(&dialled) {
+            // A holder is dialled where the governance names it: each holder names its own
+            // address again as it starts, so a naming is the newest address it signed. The
+            // hand-over's address stands only for a device the governance does not name. A
+            // holder named somewhere new since its session started is dialled there from now
+            // on, at once: one that came back on another address is reached without waiting
+            // for it to dial.
+            let addr = &holder.endpoint_addr;
+            if dialled == own
+                || hosted
+                    .holders
+                    .sessions
+                    .get(&dialled)
+                    .is_some_and(|session| session.addr == *addr)
+            {
                 continue;
             }
-            // The address the hand-over itself carried is fresher than the one
-            // the device's naming in the governance keeps, and it is the device
-            // that just answered here: dial it at that one.
-            let addr = hosted
-                .handed_by
-                .as_ref()
-                .filter(|handed| handed.device_certificate.device_public_key == dialled)
-                .map_or(&holder.endpoint_addr, |handed| &handed.endpoint_addr);
-            let dialing = tokio::spawn(dial_holder(
+            let dialling = tokio::spawn(dial_holder(
                 link.clone(),
                 host.endpoint.clone(),
                 addr.clone(),
@@ -733,10 +738,13 @@ impl Workspaces {
                 hosted.workspace().to_owned(),
                 Arc::downgrade(&self.inner),
             ));
-            hosted
-                .holders
-                .sessions
-                .insert(dialled, AbortOnDrop(dialing));
+            hosted.holders.sessions.insert(
+                dialled,
+                Session {
+                    addr: addr.clone(),
+                    _dialling: AbortOnDrop(dialling),
+                },
+            );
         }
     }
 }
@@ -945,11 +953,19 @@ impl Workspaces {
     }
 }
 
+/// One session to another holder: the address it dials, and its dialling.
+pub(super) struct Session {
+    /// Where it dials the holder.
+    pub(super) addr: iroh_base::EndpointAddr,
+    /// Its dialling, ended with the session.
+    pub(super) _dialling: AbortOnDrop,
+}
+
 /// This device's sessions to a workspace's other holders.
 #[derive(Default)]
 pub(super) struct Holders {
     /// A session to each other holder, by device.
-    pub(super) sessions: HashMap<[u8; 32], AbortOnDrop>,
+    pub(super) sessions: HashMap<[u8; 32], Session>,
     /// Where each of those sessions stands.
     pub(super) links: Links,
     /// What says in the workspace where this device's copy stands.
