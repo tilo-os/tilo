@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use taffy::style_helpers::length;
+use taffy::style_helpers::{fr, length, minmax};
 use taffy::{AvailableSpace, Display, NodeId, Size, Style, TaffyTree};
 
 /// A column of three rows each 10.4 px tall, its rows standing on the pixel grid or not, laid out
@@ -97,6 +97,54 @@ fn a_pitched_columns_gaps_are_exactly_its_rows_margins() {
         "each row stands its own margin below the last"
     );
     assert!((taffy.unrounded_layout(list).size.height - 38.0).abs() < 1e-4);
+}
+
+/// A row that layers its parts in one grid cell, a flexible row that may shrink to nothing (a
+/// message under its hover toolbar): a pitched column lays it at the height its content comes to.
+#[test]
+fn a_pitched_columns_layered_row_is_as_tall_as_its_content() {
+    let mut taffy: TaffyTree<()> = TaffyTree::new();
+    let said = taffy
+        .new_leaf(Style {
+            size: Size {
+                width: taffy::Dimension::auto(),
+                height: length(30.0_f32),
+            },
+            ..Style::default()
+        })
+        .expect("what the row says");
+    let layered = taffy
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_template_columns: vec![minmax(length(0.0_f32), fr(1.0_f32))],
+                grid_template_rows: vec![minmax(length(0.0_f32), fr(1.0_f32))],
+                ..Style::default()
+            },
+            &[said],
+        )
+        .expect("the layered row");
+    let list = taffy
+        .new_with_children(
+            Style {
+                display: Display::Block,
+                pitch_on_grid: true,
+                ..Style::default()
+            },
+            &[layered],
+        )
+        .expect("the column");
+    solve(&mut taffy, list);
+    let row = taffy.unrounded_layout(layered).size.height;
+    assert!(
+        (row - 30.0).abs() < 1e-4,
+        "the column lays its layered row at its content's height: {row}"
+    );
+    let height = taffy.unrounded_layout(list).size.height;
+    assert!(
+        (height - 30.0).abs() < 1e-4,
+        "and ends where it does: {height}"
+    );
 }
 
 #[test]

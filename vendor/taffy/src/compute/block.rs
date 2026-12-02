@@ -688,8 +688,11 @@ fn perform_final_layout_on_in_flow_children(
     let container_percentage_resolution_height =
         container_percentage_resolution_height.maybe_sub(resolved_content_box_inset.vertical_axis_sum());
     let parent_size = Size { width: Some(container_inner_width), height: container_percentage_resolution_height };
-    let available_space =
-        Size { width: AvailableSpace::Definite(container_inner_width), height: AvailableSpace::MinContent };
+    // A container whose children stand on the grid lays each at the height its content comes to:
+    // under a min-content height a grid's flexible rows take no room, and a row that layers its
+    // parts in one (a message under its toolbar) would come to nothing.
+    let available_height = if pitch_scale.is_some() { AvailableSpace::MaxContent } else { AvailableSpace::MinContent };
+    let available_space = Size { width: AvailableSpace::Definite(container_inner_width), height: available_height };
 
     // TODO: handle nested blocks with different widths
     #[cfg(feature = "float_layout")]

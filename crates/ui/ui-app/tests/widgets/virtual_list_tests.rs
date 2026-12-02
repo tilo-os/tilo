@@ -350,3 +350,79 @@ fn a_rows_part_below_is_read_once_within_it() {
         }
     }
 }
+
+/// A message under its hover toolbar is a row that layers its parts. Its editor opens in place,
+/// the row is built again taller, and the list stands it at the height it comes to: the rows
+/// after it move down, the list's end with them, and a press on the editor's Save, below where
+/// the row ended before, reaches Save.
+#[test]
+fn a_row_that_grows_in_place_takes_its_height_and_its_presses() {
+    let editing = Rc::new(Cell::new(None::<u32>));
+    let saved = Rc::new(Cell::new(0_usize));
+    let build = {
+        let editing = Rc::clone(&editing);
+        let saved = Rc::clone(&saved);
+        move |_: &VecListModel<u32, u32>, _: usize, key: &u32| {
+            let mut said = tilo_ui_app::widget::arrange::Stack::stack()
+                .push(Box::new(Text::new(&format!("Message {key}"))));
+            if editing.get() == Some(*key) {
+                let saved = Rc::clone(&saved);
+                said = said.push(Box::new(
+                    Button::new("save", "Save").on_click(move || saved.set(saved.get() + 1)),
+                ));
+            }
+            Box::new(HoverToolbar::new(
+                Box::new(said),
+                vec![Box::new(Button::new("edit", "Edit")) as Element],
+            )) as Element
+        }
+    };
+    let list = VirtualList::new(
+        VecListModel::new((0..4_u32).collect(), |item| *item).expect("the rows"),
+        40.0,
+        build,
+    )
+    .with_viewport_height(480.0);
+    let mut window = Driver::for_root(tilo_ui_app::State::new(), list, (480, 480), Theme::light());
+    window.relayout();
+    let box_of = |window: &mut Driver, index: usize| {
+        window
+            .root_widget_mut()
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<VirtualList<VecListModel<u32, u32>>>())
+            .expect("the list")
+            .test_row_box(index)
+            .expect("the row is placed")
+    };
+    let closed = box_of(&mut window, 1);
+    assert!(
+        closed.height() >= 17.0,
+        "a row under its toolbar is as tall as what it says: {closed:?}"
+    );
+
+    editing.set(Some(1));
+    window
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<VirtualList<VecListModel<u32, u32>>>())
+        .expect("the list")
+        .invalidate_rows([1]);
+    for _ in 0..4 {
+        window.relayout();
+    }
+    let (_, save) = named(&window.a11y_nodes(), AkRole::Button, "Save");
+    let save = save.bounds().expect("Save is drawn");
+    let open = box_of(&mut window, 1);
+    let next = box_of(&mut window, 2);
+    assert!(
+        open.y1 >= save.y1 - 0.5 && open.height() > closed.height(),
+        "the row grew to hold its editor: {open:?} holds Save at {save:?} (was {closed:?})"
+    );
+    assert!(
+        next.y0 >= save.y1 - 0.5,
+        "the row after it stands below the editor: {next:?}, Save at {save:?}"
+    );
+    window.click_at((save.x0 + save.x1) / 2.0, (save.y0 + save.y1) / 2.0);
+    window.relayout();
+    assert_eq!(saved.get(), 1, "the press on Save reached Save");
+}

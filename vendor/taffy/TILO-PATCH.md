@@ -167,8 +167,11 @@ margin is exactly the gap the list placed.
 - `src/tree/traits.rs`: `LayoutBlockContainer::rounding_scale`, which
   `TaffyView` answers from the tree's config.
 - `src/compute/block.rs`: a pitched container is a scroll-container-like root,
-  its children are never collapsed through, and the committed offset advances
-  by the rounded child height.
+  its children are never collapsed through, the committed offset advances by
+  the rounded child height, and its children are laid out under a max-content
+  height rather than a min-content one: under a min-content height a grid's
+  flexible rows resolve to their minimum, so a row that layers its parts in one
+  grid cell (`minmax(0, 1fr)`) came to no height at all.
 
 Remove this part once upstream can lay out a column on the rounding grid.
 
