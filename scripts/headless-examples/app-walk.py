@@ -110,6 +110,8 @@ SHELL_RESOURCE = "desktop:shell"
 # program's file chooser is such a record; its answer is the files chosen.
 INVOCATIONS_APP = "tilo.invocations"
 ASKED_RESOLVE = "resolve"
+
+
 def picture_named(name: str) -> bytes:
     """A 64-by-64 PNG in two colours the name decides, so a walk that imports a
     few pictures gives each its own bytes: a person choosing sunset.png and
