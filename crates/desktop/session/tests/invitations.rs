@@ -5,8 +5,30 @@
 
 #![cfg(target_os = "linux")]
 
-use crate::common::people::{Person, new_workspace, shared_invitation};
+use crate::common::people::{Device, Person, new_workspace, shared_invitation};
 use serde_json::json;
+
+/// The app whose window stands in a workspace's layout.
+const APP: &str = "so.tilo.notes";
+
+/// The strips `device`'s shell holds of `workspace`, as its session's state reads them.
+fn strips_of(device: &Device, workspace: &str) -> Vec<serde_json::Value> {
+    device.state()["state"]["workspace_tree"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|held| held["id"].as_str() == Some(workspace))
+        .and_then(|held| held["strips"].as_array())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Whether `strip` holds a window.
+fn holds_a_window(strip: &serde_json::Value) -> bool {
+    strip["window_groups"]
+        .as_array()
+        .is_some_and(|groups| !groups.is_empty())
+}
 
 /// The invitation the shell hands out admits the person it was made for: their device joins the
 /// workspace the shell shows, holds it, and shows it on their own shell.
@@ -31,6 +53,59 @@ fn the_shells_invitation_admits_the_person_it_names() {
     bob_laptop.join(&invitation);
     bob_laptop.wait_holding(&workspace);
     bob_laptop.wait_showing(&workspace);
+}
+
+/// Every shell stands a workspace on an empty strip until its layout arrives. A member who joins
+/// is shown the workspace's own rows, with the window that stands in them, and the strip their
+/// shell started on goes: it is written nowhere, so the member who invited them never sees it
+/// beside their own, and the joiner's shell, holding the workspace's one strip alone, never
+/// stands on an empty strip while the workspace's windows are in another.
+#[test]
+fn a_member_who_joins_stands_on_the_workspaces_own_strips() {
+    let ada = Person::new("Ada");
+    let bob = Person::new("Bob");
+    let mut laptop = ada.device("Ada's laptop");
+    let mut bob_laptop = bob.device("Bob's laptop");
+    laptop.start();
+    tilo_test_env::wait_until("Ada's shell shows the workspace it made", || {
+        laptop.showing().is_some()
+    });
+    let workspace = laptop.showing().expect("the workspace Ada's shell made");
+    laptop.wait_holding(&workspace);
+    let _window = laptop.window(APP, "Ada's notes");
+    let hers = tilo_test_env::wait_for("Ada's window in her strip", || {
+        let strips = strips_of(&laptop, &workspace);
+        (strips.len() == 1 && holds_a_window(&strips[0])).then_some(strips)
+    });
+
+    let invitation = shared_invitation(&laptop, "editor", bob.public);
+    bob_laptop.install_files();
+    bob_laptop.join(&invitation);
+    bob_laptop.wait_holding(&workspace);
+    bob_laptop.wait_showing(&workspace);
+    let his = tilo_test_env::wait_for("Bob's shell to stand on the workspace's strip", || {
+        let strips = strips_of(&bob_laptop, &workspace);
+        strips.iter().any(holds_a_window).then_some(strips)
+    });
+    assert_eq!(
+        his.iter()
+            .map(|strip| strip["id"].clone())
+            .collect::<Vec<_>>(),
+        hers.iter()
+            .map(|strip| strip["id"].clone())
+            .collect::<Vec<_>>(),
+        "Bob's shell shows the workspace's one strip, not the one it started on beside it\n{}",
+        bob_laptop.diagnostic()
+    );
+    // Bob's session has read and written the workspace's layout by now: Ada's still holds her
+    // one strip.
+    let now = strips_of(&laptop, &workspace);
+    assert_eq!(
+        now.len(),
+        1,
+        "Ada's shell holds no strip Bob's shell started on: {now:?}\n{}",
+        laptop.diagnostic()
+    );
 }
 
 /// A workspace this session makes is on its own workspace service before the session writes its

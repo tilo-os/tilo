@@ -1757,10 +1757,13 @@ impl Layouts {
             .is_some_and(|(strips, layout)| {
                 *strips != workspace.strips || *layout != workspace.layout
             });
-        // What this device has to share: the strips it shows, and what stands in them. The
-        // layout's shape is the workspace's layout, so a workspace with strips is one however few
-        // windows it holds; a workspace with no strip at all is one this device shows nothing of.
-        let shares = !workspace.strips.is_empty();
+        // What this device has to share: a window, and the strips the windows stand in. The
+        // empty strip every shell stands a workspace on until its layout arrives
+        // (`DesktopHandle::open_workspace`) is the person's to share only in a workspace of
+        // theirs: in one they joined it is no step of theirs, and written before the workspace's
+        // own layout reached this device every member would see it beside the workspace's rows,
+        // with the joiner's shell standing on it while their windows open in the rows that arrived.
+        let shares = self.shares(workspace, certificate, person);
         // The shell this look shows is the person's to keep where it changed, and where the
         // workspace holds nothing of it here yet: a change that cannot be written now is kept for
         // the look that can write it, never dropped with the session.
@@ -1802,9 +1805,8 @@ impl Layouts {
             // windows the workspace holds. The look after the read writes what they do change.
             return false;
         }
-        // A record nobody wrote yet is founded by the first layout with a strip in it: a device with
-        // nothing to show founds nothing, so the record stays one the devices that do show
-        // something make.
+        // A record nobody wrote yet is founded by a layout this device has to share: a device with
+        // nothing to share founds nothing, so the record stays one the workspace's own devices make.
         if reached.is_none() && !holds && !shares {
             self.unwritten(
                 workspace_id,
@@ -2878,6 +2880,31 @@ impl Layouts {
         } else {
             None
         }
+    }
+
+    /// Whether `workspace`'s layout here is the person's to share: a strip holding a window, or the
+    /// strips alone in a workspace that is theirs or this device is founding. One whose owner is
+    /// not read here yet is someone else's to found until it is.
+    fn shares(&self, workspace: &Workspace, certificate: &DeviceCert, person: &str) -> bool {
+        if workspace
+            .strips
+            .iter()
+            .any(|strip| !strip.window_groups.is_empty())
+        {
+            return true;
+        }
+        if workspace.strips.is_empty() {
+            return false;
+        }
+        let Some(view) = self.view.borrow().clone() else {
+            return true;
+        };
+        view.is_founding(workspace.id())
+            || view
+                .owner_of(&workspace.id().to_string())
+                .is_ok_and(|owner| {
+                    owner == person || owner == hex::encode(certificate.user_public_key)
+                })
     }
 
     /// Whether this device is admitted in `workspace`, as the daemon's governance names it: a
