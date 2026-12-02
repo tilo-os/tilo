@@ -9,9 +9,13 @@ sees with Mail's `smtp.send` listed.
 It runs where the session build and the tilolang tool are, as an app-walk does:
 
   t exec --nested --needs nested-session --needs font-seed --fetch target/settings-shots \
-    -- env TILO_NESTED_SESSION_BUILD=/target/nested-session \
+    -- env TILO_NESTED_SESSION_BUILD=/target/nested-session TILO_NESTED_SESSION_ON_T=1 \
            TILO_FONT_ASSET_CACHE=/target/font-seed TILO_FONT_ASSETS_OFFLINE=1 \
            python3 -I -B tools/screenshots/settings-apps-shots.py
+
+The nested-session check's build records no tree, because its key says which tree
+made it; TILO_NESTED_SESSION_ON_T says the build came from t, so the session does
+not hash the tree again and refuse it.
 
 `--build` makes the session build in the exec's own image, through t's compiler cache, instead of
 needing the nested-session check's image chain:
