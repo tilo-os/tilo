@@ -198,14 +198,16 @@ impl super::App {
             return Some(event);
         }
         // A press of the pointer while the tree holds a change no frame has drawn waits for that
-        // frame, as a press by name is held: it lands on the frame the person sees.
+        // frame, as a press by name is held: it lands on the frame the person sees. Only a change
+        // of the tree the frame draws holds it: a model change (a control's queued call, an
+        // answer on its way) leaves the controls where they stand, and the press acts at once.
         if matches!(
             &event,
             WindowEvent::MouseInput {
                 state: winit::event::ElementState::Pressed,
                 ..
             }
-        ) && self.holds_undrawn_change()
+        ) && self.layout.structure_dirty
         {
             let modifiers = self.input.modifiers;
             self.input.held.queue(event, modifiers);
