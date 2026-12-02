@@ -1724,6 +1724,23 @@ find_caddy() {
   printf '%s' "$dir/caddy"
 }
 
+# t's `tilo-sh-programs` build of these programs at the newest commit of main that passed it,
+# when every source they are built from is that commit's (dist/dev/kept-builds.sh, the helper the
+# development session takes its pieces through). Prints its directory, or nothing: a tree whose
+# program sources differ from the kept commit builds its own. Main keeps it `warm` for this.
+kept_programs() {
+  local out sha dir
+  out=$("$repo/dist/dev/kept-builds.sh" kept tilo-sh-programs 2>/dev/null) || return 1
+  sha=${out%% *}
+  [ -n "$sha" ] && [ "$sha" != "$out" ] || return 1
+  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
+  git -C "$repo" diff --quiet "$sha" -- crates Cargo.toml Cargo.lock .cargo vendor ':!*.md' || return 1
+  dir=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/kept-builds/tilo-sh-programs
+  TILO_KEPT_WAIT=60 "$repo/dist/dev/kept-builds.sh" fetch tilo-sh-programs "$dir" >/dev/null 2>&1 || return 1
+  [ -x "$dir/target/publish/tilo-sh-programs/tilo-api" ] || return 1
+  printf '%s\n' "$dir/target/publish/tilo-sh-programs"
+}
+
 # The programs, for every service at once: one build, so the features Cargo
 # unifies are the same each time and a change relinks only what it touches.
 # A caller that built them already (TILO_SH_PROGRAMS) compiles nothing.
@@ -1744,6 +1761,15 @@ build_programs() {
     t_build programs tilo-sh-programs lounge-fonts
     copy_programs "$t_fetched/target/publish/tilo-sh-programs"
     say "programs built ($((SECONDS - began))s)"
+    return
+  fi
+  # Main's kept build of the same programs, when this tree's program sources are the commit it
+  # was built from: it costs a fetch, where building them here compiles the native stack. A tree
+  # that moved those sources builds its own (`stack.sh restart NAME` does the same for one later).
+  local kept
+  if kept=$(kept_programs); then
+    copy_programs "$kept"
+    say "programs from main's kept build ($((SECONDS - began))s); stack.sh restart NAME builds one from this tree"
     return
   fi
   local from=$repo/target/$profile

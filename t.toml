@@ -9561,6 +9561,12 @@ run = "bash tools/ci/publish/tilo-sh-programs.sh /target/publish/tilo-sh-program
 requires = ["arch=x86_64"]
 heavy = true
 outputs = ["/target/publish/tilo-sh-programs/**"]
+# Built of main's newest head before anyone asks (`warm`): `os/containers/tilo-sh/stack.sh` takes
+# these programs at a fresh checkout through its kept build, and without one the checkout compiled
+# the whole native stack for itself (17 minutes on a busy node, 2026-12-02). It is the stack's
+# programs in the release's code (`lounge-check`, the profile `TILO_SH_BUILD=t` takes), so a warm
+# run now builds the native stack's programs on every head that changes what they compile.
+on = ["warm"]
 default = false
 
 # A fresh tilo.sh stack answers an agent's program: brought up from tilo-sh-programs' one build
