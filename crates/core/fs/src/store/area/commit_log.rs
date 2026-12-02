@@ -42,8 +42,11 @@ pub(super) enum Write<'a> {
     Origin(AreaKey, Cow<'a, str>),
     /// Entries' stored states, each already encoded.
     Entries(Vec<(AreaKey, Cow<'a, [u8]>)>),
-    /// An entry gone: its stored state, outboard, origin and chunk index.
+    /// An entry gone: its stored state, outboard, origin, chunk index and pack location.
     Unpersist(AreaKey),
+    /// Where in which pack an entry's bytes are (`(pack, base)`), or that they are in a file of
+    /// its own again.
+    Packed(AreaKey, Option<(u64, u64)>),
     /// Writes committed as one, as an entry and its chunk index are.
     Batch(Vec<Write<'a>>),
 }
@@ -57,6 +60,7 @@ const ORIGIN: u8 = 6;
 const ENTRIES: u8 = 7;
 const UNPERSIST: u8 = 8;
 const BATCH: u8 = 9;
+const PACKED: u8 = 10;
 
 /// A frame's length and checksum before its writes.
 const HEADER: usize = 8;
@@ -89,9 +93,11 @@ impl Write<'_> {
                 .map(Write::encoded_len)
                 .sum::<usize>()
                 .saturating_add(9),
-            Self::RemoveInline(_) | Self::Reference(..) | Self::Origin(..) | Self::Unpersist(_) => {
-                64
-            }
+            Self::RemoveInline(_)
+            | Self::Reference(..)
+            | Self::Origin(..)
+            | Self::Unpersist(_)
+            | Self::Packed(..) => 64,
         }
     }
 
@@ -154,6 +160,18 @@ impl Write<'_> {
                 out.push(UNPERSIST);
                 out.extend_from_slice(key);
             }
+            Self::Packed(key, at) => {
+                out.push(PACKED);
+                out.extend_from_slice(key);
+                match at {
+                    Some((pack, base)) => {
+                        out.push(1);
+                        out.extend_from_slice(&pack.to_le_bytes());
+                        out.extend_from_slice(&base.to_le_bytes());
+                    }
+                    None => out.push(0),
+                }
+            }
             Self::Batch(writes) => {
                 out.push(BATCH);
                 out.extend_from_slice(&(writes.len() as u64).to_le_bytes());
@@ -189,6 +207,15 @@ impl Write<'_> {
                 Write::Origin(key, Cow::Owned(origin))
             }
             UNPERSIST => Write::Unpersist(frame.key()?),
+            PACKED => {
+                let key = frame.key()?;
+                let at = match frame.u8()? {
+                    0 => None,
+                    1 => Some((frame.u64()?, frame.u64()?)),
+                    _ => return None,
+                };
+                Write::Packed(key, at)
+            }
             BATCH => {
                 let count = frame.count(1)?;
                 let mut writes = Vec::with_capacity(count);
@@ -482,6 +509,8 @@ mod tests {
             Write::Origin([9; 32], Cow::Owned("https://example.org/a".into())),
             Write::Entries(vec![([10; 32], Cow::Owned(vec![0, 1]))]),
             Write::Unpersist([11; 32]),
+            Write::Packed([12; 32], Some((3, 4096))),
+            Write::Packed([13; 32], None),
         ]
     }
 

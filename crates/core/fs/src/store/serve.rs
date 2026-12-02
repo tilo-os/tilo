@@ -111,12 +111,12 @@ fn prepare(files: &FileArea, hash: Hash) -> std::io::Result<Option<(u64, Source)
         return Ok(Some((entry.size, Source::Whole { file, outboard })));
     }
     if let Some(location) = files.find_chunk(&key) {
-        let file = files.file(&location.key)?.as_ref().try_clone()?;
+        let (file, base) = files.backing(&location.key)?;
         return Ok(Some((
             u64::from(location.len),
             Source::Chunk {
-                file,
-                offset: location.offset,
+                file: file.as_ref().try_clone()?,
+                offset: base.saturating_add(location.offset),
                 len: location.len,
             },
         )));

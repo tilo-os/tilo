@@ -9,7 +9,6 @@
 //! snapshot, and a file without one is chunked as a stream.
 
 use std::fs::File;
-use std::io;
 use std::io::BufReader;
 use std::ops::Range;
 use std::path::Path;
@@ -22,28 +21,24 @@ use iroh_blobs::Hash;
 use super::{ContentStore, Retention};
 use crate::content::{self, ChunkTier, Manifest};
 
-/// The largest file a mount's staged bytes become an entry for by a link: above this the entry is
-/// cloned or copied from the stage as the capture paths do, and one photo-sized file is exactly
-/// what a copy of a photo library closes, so the link is what a copy pays.
-const ADOPT_MAX: u64 = 1024 * 1024;
+/// The largest file a mount's staged bytes are read whole and packed as a version for: every one
+/// that is not file-backed, whose entry is cloned or copied from the stage as the capture paths
+/// do. One photo-sized file is exactly what a copy of a photo library closes.
+const ADOPT_MAX: u64 = super::area::PACKED_MAX;
 
 /// What became of a staged file handed to the store.
 enum Staged {
-    /// Its bytes are the entry now: the content id, and the encoded manifest to cache.
-    Linked { hash: Hash, encoded: Bytes },
+    /// Its bytes are the entry's now: the content id, and the encoded manifest to cache.
+    Stored { hash: Hash, encoded: Bytes },
     /// The store already holds these bytes; the manifest names them.
     AlreadyStored(Manifest),
-    /// The stage and the store are on different filesystems, so it is written in as content.
-    Elsewhere,
 }
 
-/// Links the staged bytes at `path` in as the entry for their chunks: the one place a stage
-/// becomes an entry, shared by the mount's own thread ([`ContentStore::adopt_staged_inline`]) and
-/// the async paths.
-fn link_staged(
+/// Stores a stage's bytes, `data`, as the entry for their chunks, packed with other versions:
+/// the one place a stage becomes an entry, shared by the mount's own thread
+/// ([`ContentStore::adopt_staged_inline`]) and the async paths.
+fn store_staged(
     files: &crate::store::FileArea,
-    path: &Path,
-    len: u64,
     data: &[u8],
     tier: Option<ChunkTier>,
 ) -> Result<Staged> {
@@ -54,14 +49,8 @@ fn link_staged(
     }
     let encoded = manifest.encode();
     let chunks = content::chunk_locations(&manifest);
-    match files.adopt_version_file(&key, path, len, Retention::LocalOnly, &chunks, &encoded) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
-            return Ok(Staged::Elsewhere);
-        }
-        Err(error) => return Err(error.into()),
-    }
-    Ok(Staged::Linked {
+    files.adopt_version_bytes(&key, data, Retention::LocalOnly, &chunks, Some(&encoded))?;
+    Ok(Staged::Stored {
         hash: Hash::from_bytes(key),
         encoded: Bytes::from(encoded),
     })
@@ -145,11 +134,11 @@ impl ContentStore {
     /// close): no hand-off to another thread and back for each file a copy closes. `None` when
     /// `data` is empty.
     ///
-    /// The version becomes an entry of its own, its bytes written once into the entry's file and
+    /// The version becomes an entry of its own, its bytes written once into the current pack and
     /// its manifest committed with it, as a staged version's close makes it
     /// ([`Self::adopt_staged_inline`]): bytes kept inline would be written again when the area's
     /// log is checkpointed into its index, and a small file's content is most of what a copy
-    /// writes. The entry's file is synced by the window's barrier before the index naming it.
+    /// writes. The pack is synced by the window's barrier before the index naming it.
     ///
     /// # Errors
     ///
@@ -191,11 +180,10 @@ impl ContentStore {
         Ok(Some(hash))
     }
 
-    /// A staged file becomes the entry itself on the calling thread: its bytes are read for their
-    /// chunks and linked in as the one write the mount already made, so a closed photo costs no
-    /// thread hand-off beside it. A photo the library already holds is named here too. `None` when
-    /// the stage is on another filesystem or the bytes need the async paths to be named;
-    /// [`Self::publish_file`] then does that.
+    /// A staged file becomes an entry on the calling thread: its bytes are read for their chunks
+    /// and appended to the current pack, so a closed photo costs no thread hand-off beside it. A
+    /// photo the library already holds is named here too. `None` when the stage is too large to
+    /// pack or the bytes need the async paths to be named; [`Self::publish_file`] then does that.
     ///
     /// # Errors
     ///
@@ -218,8 +206,8 @@ impl ContentStore {
         );
         // A version with no previous one keeps the default chunk tier, so nothing here waits on
         // a manifest.
-        match link_staged(&self.files, path, len, &data, None)? {
-            Staged::Linked { hash, encoded } => {
+        match store_staged(&self.files, &data, None)? {
+            Staged::Stored { hash, encoded } => {
                 self.cache_insert(hash, encoded);
                 Ok(Some((Some((hash, len)), true)))
             }
@@ -238,7 +226,6 @@ impl ContentStore {
                     Ok(None)
                 }
             }
-            Staged::Elsewhere => Ok(None),
         }
     }
 
@@ -250,9 +237,9 @@ impl ContentStore {
     /// chunked as a stream. Large content is cloned into the area, sharing
     /// extents with `path` where the filesystem can.
     ///
-    /// `adopt` lets a file a mount staged become the stored entry itself, instead
-    /// of a second write, for sizes up to [`ADOPT_MAX`]. The caller must not
-    /// write it again: its bytes are the entry's.
+    /// `adopt` lets a file a mount staged up to [`ADOPT_MAX`] be read once and
+    /// packed as the stored entry, and retires the stage: the caller must not
+    /// write it again.
     ///
     /// # Errors
     ///
@@ -276,18 +263,13 @@ impl ContentStore {
                 "{} changed while it was published",
                 path.display()
             );
-            // The bytes are read once for their chunks and linked into the store as they stand:
-            // the write the mount already made is the write the entry holds.
+            // The bytes are read once for their chunks and packed as they stand.
             let tier = self.tier_of(previous).await;
             let files = Arc::clone(&self.files);
-            let staged = path.to_path_buf();
-            let (outcome, data) = tokio::task::spawn_blocking(move || {
-                let outcome = link_staged(&files, &staged, len, &data, tier);
-                (outcome, data)
-            })
-            .await?;
+            let outcome =
+                tokio::task::spawn_blocking(move || store_staged(&files, &data, tier)).await?;
             match outcome? {
-                Staged::Linked { hash, encoded } => {
+                Staged::Stored { hash, encoded } => {
                     self.cache_insert(hash, encoded);
                     return Ok((Some((hash, len)), true));
                 }
@@ -298,10 +280,7 @@ impl ContentStore {
                     self.cache_insert(hash, Bytes::from(manifest.encode()));
                     return Ok((Some((hash, len)), true));
                 }
-                Staged::Elsewhere => {}
             }
-            let hash = self.write_content_after(&data, previous).await?;
-            return Ok((hash.map(|hash| (hash, len)), false));
         }
         // A file this size's bytes cost less to hold in memory once than to chunk from the disk
         // and read again: a mount staging writes on disk hands every closed file through here.
@@ -512,28 +491,22 @@ mod tests {
         assert!(store.has(Hash::from(first.hash)).await);
     }
 
-    /// A small file a mount staged is stored as one entry that is the staged file itself: its
-    /// chunks are ranges of it, and dropping the stage name leaves the entry whole.
+    /// A small file a mount staged is stored as one packed entry: its chunks are ranges of it,
+    /// and dropping the stage leaves the entry whole.
     #[tokio::test]
-    async fn a_staged_small_file_becomes_the_entry_itself() {
-        use std::os::unix::fs::MetadataExt as _;
-
+    async fn a_staged_small_file_becomes_one_packed_entry() {
         let dir = tempfile::tempdir().unwrap();
         let store = ContentStore::memory();
         let path = dir.path().join("photo");
         let bytes = pseudo(256 * 1024, 5);
         std::fs::write(&path, &bytes).unwrap();
-        let staged = std::fs::metadata(&path).unwrap();
         let (stored, adopted) = store.publish_file(&path, None, None, true).await.unwrap();
         assert!(adopted);
         let (hash, len) = stored.unwrap();
         assert_eq!(len, bytes.len() as u64);
-        assert_eq!(
-            std::fs::metadata(store.files().path_of(hash.as_bytes()))
-                .unwrap()
-                .ino(),
-            staged.ino(),
-            "the entry is the staged file, moved in by a link rather than written again"
+        assert!(
+            store.files().file(hash.as_bytes()).is_err(),
+            "the entry has no file of its own: its bytes are in a pack"
         );
         let manifest = store.manifest(hash).await.unwrap();
         assert!(!content::is_file_backed(&manifest));

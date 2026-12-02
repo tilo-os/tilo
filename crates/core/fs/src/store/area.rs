@@ -11,9 +11,24 @@
 //!
 //! Small blobs (manifests, the chunks of small files fetched as blobs, thumbnails) are inline: their
 //! bytes are rows of the index database, which the budget never evicts. A version a mount closes is
-//! an entry of its own however small, its bytes written once into its file. A whole blob too large to inline is a
-//! [`Kind::Blob`] entry with its BAO outboard persisted beside it, so peers are served ranges from the
-//! outboard rather than by hashing the file again.
+//! an entry of its own however small, but one no larger than [`PACKED_MAX`] is not a file of its
+//! own: its bytes are appended to a pack, one file many versions share, so a copy of a hundred
+//! thousand small files writes and syncs a few packs instead of creating, renaming and syncing a
+//! file for each. A whole blob too large to inline is a [`Kind::Blob`] entry with its BAO outboard
+//! persisted beside it, so peers are served ranges from the outboard rather than by hashing the
+//! file again.
+//!
+//! A pack is appended to until it holds [`PACK_TARGET`] bytes, and never written over. Each
+//! version in it is live until it is removed (by eviction, retention or a newer version); the
+//! pack goes once none is, and one at least half dead is compacted: its live versions are
+//! copied into the current pack, synced, recorded there, and the pack goes once a barrier made
+//! that record durable. An entry's chunk index is relative to the entry, so a version's chunks
+//! are found the same wherever its bytes are.
+//!
+//! A pack append keeps the area's promises ([`commit_log`]): the bytes are in the kernel's hands
+//! before the commit that names them, so a close survives a kill once it answered, and a
+//! window's barrier syncs the packs it appended to before the log, so a power loss takes at most
+//! the window.
 //!
 //! Nothing here verifies content: callers write only verified bytes, and chunks are re-verified
 //! against their hash before being served.
@@ -56,6 +71,15 @@ const CHUNKS: MultimapTableDefinition<[u8; 32], [u8; 44]> =
 const MEMBERS: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("area_members");
 /// Entry key to where a [`Retention::Fetchable`] entry's bytes are fetched from.
 const ORIGINS: TableDefinition<[u8; 32], &str> = TableDefinition::new("area_origins");
+/// Entry key to the pack its bytes are in and where they start, `(pack, base)`, for an entry
+/// whose bytes are packed with others rather than in a file of its own.
+const PACKED: TableDefinition<[u8; 32], (u64, u64)> = TableDefinition::new("area_packed");
+
+/// The largest version packed with others: every one that is not file-backed content
+/// ([`crate::content::FILE_BACKED_MIN`]), whose chunks are read and cloned by range.
+pub const PACKED_MAX: u64 = crate::content::FILE_BACKED_MIN;
+/// How large a pack grows before versions go into a new one: what compacting one copies at most.
+const PACK_TARGET: u64 = 32 * 1024 * 1024;
 
 const OPEN_FILES: usize = 256;
 const COPY_BUFFER: usize = 1024 * 1024;
@@ -217,6 +241,26 @@ struct Entry {
     /// Changes whenever the entry's file is created anew, so a write into an earlier file is never
     /// recorded against the new one.
     generation: u64,
+    /// Where its bytes are when they are packed with others' rather than in a file of its own.
+    packed: Option<Packed>,
+}
+
+/// Where a packed entry's bytes start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Packed {
+    pack: u64,
+    base: u64,
+}
+
+/// A pack's file and how much of it is live.
+struct Pack {
+    file: Arc<File>,
+    /// Bytes handed out in it, written or being written.
+    len: u64,
+    /// Bytes of the entries it holds.
+    live: u64,
+    /// Appends handed room in it whose entry is not recorded yet.
+    pending: u32,
 }
 
 impl Entry {
@@ -251,6 +295,16 @@ struct State {
     clock: u64,
     generations: u64,
     digests: HashMap<[u8; 32], AreaKey>,
+    packs: HashMap<u64, Pack>,
+    /// The pack versions are appended to now.
+    current_pack: Option<u64>,
+    next_pack: u64,
+    /// Packs appended to since the last barrier, which syncs them before the log.
+    unsynced_packs: Vec<u64>,
+    /// Whether a pack was created since the last barrier, whose name the barrier syncs.
+    packs_dir_unsynced: bool,
+    /// Packs no entry is in any more: each goes once a barrier made that durable.
+    dead_packs: Vec<u64>,
 }
 
 impl State {
@@ -262,6 +316,34 @@ impl State {
     fn tick(&mut self) -> u64 {
         self.clock = self.clock.saturating_add(1);
         self.clock
+    }
+
+    /// Note that `size` bytes of `at`'s pack are no longer live.
+    fn release(&mut self, at: Packed, size: u64) {
+        if let Some(pack) = self.packs.get_mut(&at.pack) {
+            pack.live = pack.live.saturating_sub(size);
+        }
+        self.maybe_dead(at.pack);
+    }
+
+    /// Queue `pack` to go when nothing is in it, nothing is being appended to it and it is not
+    /// the one appended to.
+    fn maybe_dead(&mut self, id: u64) {
+        let dead = self.current_pack != Some(id)
+            && self
+                .packs
+                .get(&id)
+                .is_some_and(|pack| pack.live == 0 && pack.pending == 0);
+        if dead && !self.dead_packs.contains(&id) {
+            self.dead_packs.push(id);
+        }
+    }
+
+    /// Note that `pack` holds bytes the next barrier syncs.
+    fn note_unsynced(&mut self, id: u64) {
+        if !self.unsynced_packs.contains(&id) {
+            self.unsynced_packs.push(id);
+        }
     }
 
     /// Keep `file` open for `key`, letting another entry's go once [`OPEN_FILES`] are open: a
@@ -280,6 +362,8 @@ impl State {
 
 pub struct FileArea {
     data: PathBuf,
+    /// Where the packs are, each named by its number in hex.
+    packs: PathBuf,
     db: std::sync::RwLock<Option<Arc<Database>>>,
     state: Mutex<State>,
     /// Serialises persistence so an older snapshot of an entry never overwrites a newer one.
@@ -306,6 +390,8 @@ pub struct FileArea {
     overlay: std::sync::RwLock<Layers>,
     /// Held across a checkpoint, so one runs at a time.
     checkpoints: Mutex<()>,
+    /// Held across a compaction of the packs, so one runs at a time.
+    compacting: Mutex<()>,
     /// How many checkpoints ended: a read of the database and then the overlay that one ended
     /// between reads again ([`Self::over_db`]).
     checkpointed: AtomicU64,
@@ -377,6 +463,8 @@ impl FileArea {
         let durable = log.is_some();
         let data = data_dir(dir);
         std::fs::create_dir_all(&data)?;
+        let packs = dir.join("packs");
+        std::fs::create_dir_all(&packs)?;
         {
             let txn = db.begin_write().map_err(db_error)?;
             txn.open_table(ENTRIES).map_err(db_error)?;
@@ -386,6 +474,7 @@ impl FileArea {
             txn.open_multimap_table(CHUNKS).map_err(db_error)?;
             txn.open_table(MEMBERS).map_err(db_error)?;
             txn.open_table(ORIGINS).map_err(db_error)?;
+            txn.open_table(PACKED).map_err(db_error)?;
             // What the log kept since the last checkpoint goes in, as it was committed, before
             // anything reads the index.
             if let Some(log) = &log {
@@ -404,6 +493,7 @@ impl FileArea {
         let logged_to = log.as_ref().map(CommitLog::file);
         let area = Self {
             data,
+            packs,
             db: std::sync::RwLock::new(Some(Arc::new(db))),
             state: Mutex::new(State::default()),
             commit: Mutex::new(()),
@@ -420,6 +510,7 @@ impl FileArea {
                 checkpointing: None,
             }),
             checkpoints: Mutex::new(()),
+            compacting: Mutex::new(()),
             checkpointed: AtomicU64::new(0),
             written: Mutex::new(Vec::new()),
         };
@@ -427,13 +518,15 @@ impl FileArea {
         Ok(area)
     }
 
-    /// Reads the persisted entries, dropping those whose file is gone and files that belong to no
-    /// entry (left by a crash before the entry was recorded).
+    /// Reads the persisted entries, dropping those whose bytes are gone (a file of its own, or
+    /// its part of a pack, not as long as the entry), files that belong to no entry (left by a
+    /// crash before the entry was recorded) and packs no entry is in.
     fn load(&self) -> io::Result<()> {
         let mut entries = HashMap::new();
         let mut clock = 0_u64;
         {
             let txn = self.database()?.begin_read().map_err(db_error)?;
+            let packed = txn.open_table(PACKED).map_err(db_error)?;
             let table = txn.open_table(ENTRIES).map_err(db_error)?;
             for row in table.iter().map_err(db_error)? {
                 let (key, value) = row.map_err(db_error)?;
@@ -441,8 +534,13 @@ impl FileArea {
                     continue;
                 };
                 clock = clock.max(stored.last_use);
+                let key = key.value();
+                let packed = packed.get(key).map_err(db_error)?.map(|at| {
+                    let (pack, base) = at.value();
+                    Packed { pack, base }
+                });
                 entries.insert(
-                    key.value(),
+                    key,
                     Entry {
                         size: stored.size,
                         resident: range_set(&stored.resident),
@@ -453,13 +551,28 @@ impl FileArea {
                         unsynced: 0,
                         durable: range_set(&stored.resident),
                         generation: 0,
+                        packed,
                     },
                 );
             }
         }
+        let (mut packs, mut next_pack) = self.open_packs()?;
         let mut gone = Vec::new();
         entries.retain(|key, entry| {
-            let present = std::fs::metadata(self.path_of(key)).is_ok_and(|m| m.len() == entry.size);
+            let present = match entry.packed {
+                Some(at) => {
+                    // A pack named by an entry is never numbered again, even once it is gone.
+                    next_pack = next_pack.max(at.pack.saturating_add(1));
+                    packs.get_mut(&at.pack).is_some_and(|pack| {
+                        let whole = at.base.saturating_add(entry.size) <= pack.len;
+                        if whole {
+                            pack.live = pack.live.saturating_add(entry.size);
+                        }
+                        whole
+                    })
+                }
+                None => std::fs::metadata(self.path_of(key)).is_ok_and(|m| m.len() == entry.size),
+            };
             if !present {
                 gone.push(*key);
             }
@@ -474,7 +587,8 @@ impl FileArea {
                 let known = name
                     .to_str()
                     .and_then(parse_hex)
-                    .is_some_and(|key| entries.contains_key(&key));
+                    .and_then(|key| entries.get(&key))
+                    .is_some_and(|entry| entry.packed.is_none());
                 if !known {
                     let _ = std::fs::remove_file(file.path());
                 }
@@ -487,8 +601,46 @@ impl FileArea {
             .collect();
         state.entries = entries;
         state.clock = clock;
+        state.next_pack = next_pack;
+        state.dead_packs = packs
+            .iter()
+            .filter(|(_, pack)| pack.live == 0)
+            .map(|(id, _)| *id)
+            .collect();
+        state.packs = packs;
         drop(state);
+        // The database is what this open read: a pack none of its entries is in goes now.
+        self.remove_dead_packs(self.take_dead_packs());
         Ok(())
+    }
+
+    /// The packs on disk, nothing live in them yet, and the number after the highest.
+    fn open_packs(&self) -> io::Result<(HashMap<u64, Pack>, u64)> {
+        let mut packs = HashMap::new();
+        let mut next = 1_u64;
+        for file in std::fs::read_dir(&self.packs)?.flatten() {
+            let id = file
+                .file_name()
+                .to_str()
+                .and_then(|name| u64::from_str_radix(name, 16).ok());
+            let Some(id) = id else {
+                let _ = std::fs::remove_file(file.path());
+                continue;
+            };
+            let opened = File::open(file.path())?;
+            let len = opened.metadata()?.len();
+            next = next.max(id.saturating_add(1));
+            packs.insert(
+                id,
+                Pack {
+                    file: Arc::new(opened),
+                    len,
+                    live: 0,
+                    pending: 0,
+                },
+            );
+        }
+        Ok((packs, next))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -614,8 +766,22 @@ impl FileArea {
     /// Makes every commit so far durable: the log is synced, and written into the database once
     /// it grew past [`CHECKPOINT_AT`] or [`CHECKPOINT_FRAMES`]. A checkpoint under way is waited for, since the commits it
     /// took are durable only once the database holds them; one that failed is made again.
+    ///
+    /// A pack no entry was in before it began goes once it made that durable, and a pack at
+    /// least half dead is compacted after ([`Self::compact_packs`]).
     pub fn sync_db(&self) -> io::Result<()> {
         let _syncs = tracing::trace_span!("area.sync_db").entered();
+        let dead = self.take_dead_packs();
+        if let Err(error) = self.sync_index() {
+            self.lock().dead_packs.extend(dead);
+            return Err(error);
+        }
+        self.remove_dead_packs(dead);
+        self.compact_packs().map(drop)
+    }
+
+    /// Makes every commit so far durable: [`Self::sync_db`] without what it does to packs.
+    fn sync_index(&self) -> io::Result<()> {
         self.sync_log()?;
         let due = self
             .log
@@ -630,6 +796,246 @@ impl FileArea {
             return self.checkpoint();
         }
         Ok(())
+    }
+
+    /// The packs queued to go, for a barrier to remove once it made what emptied them durable.
+    fn take_dead_packs(&self) -> Vec<u64> {
+        std::mem::take(&mut self.lock().dead_packs)
+    }
+
+    /// Remove the packs in `dead` that are still empty and appended to by no one.
+    fn remove_dead_packs(&self, dead: Vec<u64>) {
+        for id in dead {
+            let gone = {
+                let mut state = self.lock();
+                let empty = state.current_pack != Some(id)
+                    && state
+                        .packs
+                        .get(&id)
+                        .is_some_and(|pack| pack.live == 0 && pack.pending == 0);
+                empty && state.packs.remove(&id).is_some()
+            };
+            if gone {
+                let _ = std::fs::remove_file(self.pack_path(id));
+            }
+        }
+    }
+
+    fn pack_path(&self, id: u64) -> PathBuf {
+        self.packs.join(format!("{id:016x}"))
+    }
+
+    /// Room for `len` bytes at the end of the current pack, a new one once it holds
+    /// [`PACK_TARGET`]: the pack, its file and where the room starts. The append is pending in
+    /// the pack, which therefore stays, until [`Self::settle`] says what became of it.
+    fn reserve(&self, len: u64) -> io::Result<(u64, Arc<File>, u64)> {
+        let mut state = self.lock();
+        let full = state
+            .current_pack
+            .and_then(|id| state.packs.get(&id))
+            .is_none_or(|pack| pack.len > 0 && pack.len.saturating_add(len) > PACK_TARGET);
+        if full {
+            let id = state.next_pack;
+            let file = OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .open(self.pack_path(id))?;
+            state.next_pack = id.saturating_add(1);
+            state.packs.insert(
+                id,
+                Pack {
+                    file: Arc::new(file),
+                    len: 0,
+                    live: 0,
+                    pending: 0,
+                },
+            );
+            state.packs_dir_unsynced = self.durable;
+            if let Some(last) = state.current_pack.replace(id) {
+                state.maybe_dead(last);
+            }
+        }
+        let id = state
+            .current_pack
+            .ok_or_else(|| io::Error::other("no pack to append to"))?;
+        let pack = state
+            .packs
+            .get_mut(&id)
+            .ok_or_else(|| io::Error::other("the current pack is gone"))?;
+        let base = pack.len;
+        pack.len = pack.len.saturating_add(len);
+        pack.pending = pack.pending.saturating_add(1);
+        let file = Arc::clone(&pack.file);
+        drop(state);
+        Ok((id, file, base))
+    }
+
+    /// An append [`Self::reserve`] made room for is no longer pending: `live` bytes of it are an
+    /// entry's now, or none when it failed or its entry went meanwhile.
+    fn settle(state: &mut State, id: u64, live: u64) {
+        if let Some(pack) = state.packs.get_mut(&id) {
+            pack.pending = pack.pending.saturating_sub(1);
+            pack.live = pack.live.saturating_add(live);
+        }
+        state.maybe_dead(id);
+    }
+
+    /// Appends `bytes` to the current pack: where they start. The pack is left to the window's
+    /// barrier, or synced now when commits wait for the disk.
+    fn append_packed(&self, bytes: &[u8]) -> io::Result<Packed> {
+        let len = bytes.len() as u64;
+        let (pack, file, base) = self.reserve(len)?;
+        let windowed = !self.sync_writes.load(Ordering::Relaxed);
+        let written = file
+            .write_all_at(bytes, base)
+            .and_then(|()| if windowed { Ok(()) } else { self.sync(&file) });
+        let mut state = self.lock();
+        if let Err(error) = written {
+            Self::settle(&mut state, pack, 0);
+            return Err(error);
+        }
+        // Noted after the bytes are written, under the lock a barrier takes the list under: a
+        // barrier that took it before this syncs the pack after these bytes, or the next one
+        // does.
+        if self.durable && windowed {
+            state.note_unsynced(pack);
+        }
+        drop(state);
+        Ok(Packed { pack, base })
+    }
+
+    /// Copies the live entries of every pack at least half dead into the current pack, syncs
+    /// them and records where they went; each such pack goes at the next barrier. Answers how
+    /// many entries moved.
+    ///
+    /// # Errors
+    /// A pack could not be read, or the copies written, synced or recorded; an entry whose new
+    /// place was not recorded stays where it was.
+    pub fn compact_packs(&self) -> io::Result<usize> {
+        let _one = self.compacting.lock_recover();
+        let candidates: Vec<u64> = {
+            let mut state = self.lock();
+            let candidates: Vec<u64> = state
+                .packs
+                .iter()
+                .filter(|(_, pack)| {
+                    pack.pending == 0 && pack.live > 0 && pack.live.saturating_mul(2) <= pack.len
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            // Nothing more is appended to a pack being compacted.
+            if state
+                .current_pack
+                .is_some_and(|current| candidates.contains(&current))
+            {
+                state.current_pack = None;
+            }
+            candidates
+        };
+        let mut moved = 0_usize;
+        for id in candidates {
+            moved = moved.saturating_add(self.compact_pack(id)?);
+        }
+        Ok(moved)
+    }
+
+    fn compact_pack(&self, id: u64) -> io::Result<usize> {
+        let _compacts = tracing::trace_span!("area.compact_pack").entered();
+        let (source, members) = {
+            let state = self.lock();
+            let Some(pack) = state.packs.get(&id) else {
+                return Ok(0);
+            };
+            let members: Vec<(AreaKey, Packed, u64)> = state
+                .entries
+                .iter()
+                .filter_map(|(key, entry)| {
+                    let at = entry.packed?;
+                    (at.pack == id).then_some((*key, at, entry.size))
+                })
+                .collect();
+            let source = Arc::clone(&pack.file);
+            drop(state);
+            (source, members)
+        };
+        let mut copies: Vec<(AreaKey, Packed, Packed, u64)> = Vec::with_capacity(members.len());
+        let written = (|| {
+            let mut bytes = Vec::new();
+            let mut synced: Vec<(u64, Arc<File>)> = Vec::new();
+            for (key, from, size) in &members {
+                bytes.resize(usize::try_from(*size).map_err(io::Error::other)?, 0);
+                source.read_exact_at(&mut bytes, from.base)?;
+                let (pack, file, base) = self.reserve(*size)?;
+                copies.push((*key, *from, Packed { pack, base }, *size));
+                file.write_all_at(&bytes, base)?;
+                if !synced.iter().any(|(id, _)| *id == pack) {
+                    synced.push((pack, file));
+                }
+            }
+            // The copies are on the disk before any record names them, so the pack they came
+            // from may go once the records are.
+            for (_, file) in &synced {
+                self.sync(file)?;
+            }
+            if std::mem::take(&mut self.lock().packs_dir_unsynced) {
+                tilo_files::native::atomic::sync_directory(&self.packs)?;
+            }
+            Ok::<_, io::Error>(())
+        })();
+        let _commit = self.commit.lock_recover();
+        let mut moving = Vec::with_capacity(copies.len());
+        {
+            let mut state = self.lock();
+            for (key, from, to, size) in copies {
+                // An entry removed or replaced meanwhile leaves its copy dead.
+                let still = written.is_ok()
+                    && state
+                        .entries
+                        .get(&key)
+                        .is_some_and(|entry| entry.packed == Some(from));
+                if still {
+                    moving.push((key, from, to, size));
+                } else {
+                    Self::settle(&mut state, to.pack, 0);
+                }
+            }
+            drop(state);
+        }
+        written?;
+        // Recorded before the entries are read from their new place: a removal waits for the
+        // commit lock held here, so its record comes after this one.
+        let writes = moving
+            .iter()
+            .map(|(key, _, to, _)| Write::Packed(*key, Some((to.pack, to.base))))
+            .collect::<Vec<_>>();
+        if !writes.is_empty()
+            && let Err(error) = self.commit_write(&Write::Batch(writes))
+        {
+            let mut state = self.lock();
+            for (_, _, to, _) in &moving {
+                Self::settle(&mut state, to.pack, 0);
+            }
+            return Err(error);
+        }
+        let mut state = self.lock();
+        for (key, from, to, size) in &moving {
+            let moved = match state.entries.get_mut(key) {
+                Some(entry) if entry.packed == Some(*from) => {
+                    entry.packed = Some(*to);
+                    true
+                }
+                _ => false,
+            };
+            if moved {
+                Self::settle(&mut state, to.pack, *size);
+                state.release(*from, *size);
+            } else {
+                Self::settle(&mut state, to.pack, 0);
+            }
+        }
+        drop(state);
+        Ok(moving.len())
     }
 
     /// Write everything the log holds into the database, so the log is empty: what a store that
@@ -1011,6 +1417,7 @@ impl FileArea {
                     unsynced: 0,
                     durable: RangeSet::new(),
                     generation,
+                    packed: None,
                 },
             );
             state.hold_open(*key, Arc::new(file));
@@ -1077,12 +1484,19 @@ impl FileArea {
         })
     }
 
-    /// The open file of `key`.
+    /// The open file of `key`, an entry with a file of its own: a packed one has none
+    /// ([`Self::backing`] says where its bytes are).
     pub fn file(&self, key: &AreaKey) -> io::Result<Arc<File>> {
         {
             let state = self.lock();
-            if !state.entries.contains_key(key) {
+            let Some(entry) = state.entries.get(key) else {
                 return Err(io::Error::new(io::ErrorKind::NotFound, "no such entry"));
+            };
+            if entry.packed.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "the entry is packed with others",
+                ));
             }
             if let Some(file) = state.handles.get(key) {
                 return Ok(Arc::clone(file));
@@ -1096,6 +1510,30 @@ impl FileArea {
         );
         self.lock().hold_open(*key, Arc::clone(&file));
         Ok(file)
+    }
+
+    /// The file `key`'s bytes are in and where in it they start: its own file at its start, or
+    /// its pack where it was appended.
+    pub fn backing(&self, key: &AreaKey) -> io::Result<(Arc<File>, u64)> {
+        let packed = {
+            let state = self.lock();
+            let Some(entry) = state.entries.get(key) else {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "no such entry"));
+            };
+            let packed = entry.packed.map(|at| {
+                state
+                    .packs
+                    .get(&at.pack)
+                    .map(|pack| (Arc::clone(&pack.file), at.base))
+            });
+            drop(state);
+            packed
+        };
+        match packed {
+            Some(Some(found)) => Ok(found),
+            Some(None) => Err(io::Error::other("a packed entry's pack is gone")),
+            None => Ok((self.file(key)?, 0)),
+        }
     }
 
     /// Writes `bytes` at `offset` of `key` without marking them resident.
@@ -1196,7 +1634,7 @@ impl FileArea {
     /// Syncs `key`'s data, then records `stored`, a snapshot taken before the sync: ranges recorded
     /// later are not covered by it.
     fn persist_synced(&self, key: &AreaKey, stored: &Stored) -> io::Result<()> {
-        self.sync(self.file(key)?.as_ref())?;
+        self.sync(self.backing(key)?.0.as_ref())?;
         self.persist_stored(key, stored)?;
         let mut state = self.lock();
         if let Some(entry) = state.entries.get_mut(key) {
@@ -1221,7 +1659,8 @@ impl FileArea {
         let size = self.entry(key).map_or(0, |e| e.size);
         let len = len.min(size.saturating_sub(offset));
         let mut out = vec![0_u8; usize::try_from(len).map_err(io::Error::other)?];
-        self.file(key)?.read_exact_at(&mut out, offset)?;
+        let (file, base) = self.backing(key)?;
+        file.read_exact_at(&mut out, base.saturating_add(offset))?;
         self.read_bytes.fetch_add(len, Ordering::Relaxed);
         Ok(out)
     }
@@ -1348,13 +1787,75 @@ impl FileArea {
         retention: Retention,
         chunks: &[([u8; 32], u64, u32)],
     ) -> io::Result<()> {
-        self.adopt_version_bytes(key, bytes, retention, chunks, None)
+        self.adopt_entry_bytes(key, bytes, retention, chunks, None)
     }
 
     /// [`Self::adopt_bytes`] for a file version, whose encoded `manifest` (naming the entry's
-    /// chunks) is stored in the same commit as the entry, as a staged version's is
-    /// ([`Self::adopt_version_file`]).
+    /// chunks) is stored in the same commit as the entry.
+    ///
+    /// A version no larger than [`PACKED_MAX`] is appended to the current pack: a copy of many
+    /// small files writes each once, into a file it shares, and a window's barrier syncs that
+    /// file once for all of them.
     pub fn adopt_version_bytes(
+        &self,
+        key: &AreaKey,
+        bytes: &[u8],
+        retention: Retention,
+        chunks: &[([u8; 32], u64, u32)],
+        manifest: Option<&[u8]>,
+    ) -> io::Result<()> {
+        let len = bytes.len() as u64;
+        if len == 0 || len > PACKED_MAX {
+            return self.adopt_entry_bytes(key, bytes, retention, chunks, manifest);
+        }
+        let at = self.append_packed(bytes)?;
+        let _create = self.create.lock_recover();
+        if self.entry(key).is_some()
+            && let Err(error) = self.remove(key)
+        {
+            Self::settle(&mut self.lock(), at.pack, 0);
+            return Err(error);
+        }
+        let stored = {
+            let mut guard = self.lock();
+            let state = &mut *guard;
+            let now = state.tick();
+            let generation = state.next_generation();
+            Self::settle(state, at.pack, len);
+            let entry = Entry {
+                size: len,
+                resident: RangeSet::full(len),
+                retention,
+                last_use: now,
+                digest: None,
+                kind: Kind::Content,
+                unsynced: 0,
+                durable: RangeSet::full(len),
+                generation,
+                packed: Some(at),
+            };
+            let stored = entry.stored();
+            state.entries.insert(*key, entry);
+            drop(guard);
+            stored
+        };
+        // One commit for everything a version stores, as [`Self::install`] makes it, and where
+        // its bytes are.
+        let state = postcard::to_allocvec(&stored).map_err(db_error)?;
+        let mut writes = Vec::with_capacity(4);
+        if !chunks.is_empty() {
+            writes.push(Write::Chunks(*key, Cow::Borrowed(chunks)));
+        }
+        if let Some(manifest) = manifest {
+            writes.push(Write::Inline(vec![(*key, Cow::Borrowed(manifest))]));
+        }
+        writes.push(Write::Packed(*key, Some((at.pack, at.base))));
+        writes.push(Write::Entries(vec![(*key, Cow::Owned(state))]));
+        self.commit_write(&Write::Batch(writes)).map(drop)
+    }
+
+    /// [`Self::adopt_version_bytes`] into a file of the entry's own.
+    fn adopt_entry_bytes(
         &self,
         key: &AreaKey,
         bytes: &[u8],
@@ -1403,59 +1904,7 @@ impl FileArea {
         )
     }
 
-    /// Makes `key` a complete entry holding the file at `path` as it already stands, linked in
-    /// (no second write) when both are on one filesystem. The caller's file is left as it was:
-    /// it still reads the same bytes, which are now the entry's too. `chunks` are indexed as by
-    /// [`Self::ensure`], so a peer is served their ranges of this entry, and `manifest`, the
-    /// encoded manifest those chunks are named by, is stored inline in the same commit.
-    ///
-    /// A store syncing on a window leaves the entry to the barrier, as [`Self::adopt_bytes`]
-    /// does, so a version a close answered for costs one write and the window's one sync rather
-    /// than a write, a copy and an fsync of each piece.
-    ///
-    /// # Errors
-    /// The file could not be linked in (another filesystem is `EXDEV`), or the entry could not be
-    /// stored. The caller's file is untouched unless the link succeeded.
-    pub fn adopt_version_file(
-        &self,
-        key: &AreaKey,
-        path: &Path,
-        len: u64,
-        retention: Retention,
-        chunks: &[([u8; 32], u64, u32)],
-        manifest: &[u8],
-    ) -> io::Result<()> {
-        let windowed = self.durable && !self.sync_writes.load(Ordering::Relaxed);
-        let staging = self.staging_path(key);
-        std::fs::hard_link(path, &staging)?;
-        let target = match OpenOptions::new().read(true).write(true).open(&staging) {
-            Ok(target) => target,
-            Err(error) => {
-                let _ = std::fs::remove_file(&staging);
-                return Err(error);
-            }
-        };
-        if !windowed && let Err(error) = self.sync(&target) {
-            let _ = std::fs::remove_file(&staging);
-            return Err(error);
-        }
-        self.install(
-            key,
-            &staging,
-            target,
-            len,
-            retention,
-            &Shape {
-                kind: Kind::Content,
-                digest: None,
-                chunks,
-                manifest: Some(manifest),
-            },
-            !windowed,
-        )
-    }
-
-    /// Make the entry files written since the last sync durable: the data half of a window
+    /// Make the entry files and packs written since the last sync durable: the data half of a window
     /// barrier, run before the index that names them is made durable and before the mount
     /// syncs the journals that name the tree, so a name a barrier makes durable never points
     /// at bytes that are not. Costs the writes since the last barrier, not the store's size.
@@ -1476,15 +1925,19 @@ impl FileArea {
             self.written.lock_recover().clear();
             return Ok(false);
         }
-        if self.written.lock_recover().is_empty() {
+        if !self.has_unsynced_data() {
             return Ok(false);
         }
         // Persists take this lock, so a record committed after the drain below is one the next
         // barrier covers, never one this barrier makes durable without its bytes. A fetch that
         // fills an entry writes its bytes before it persists, so a range it lands while this
         // fsyncs is either in the bytes below or in a record that waits for the next barrier.
-        let _commit = self.commit.lock_recover();
+        let commit = self.commit.lock_recover();
         let pending = std::mem::take(&mut *self.written.lock_recover());
+        if let Err(error) = self.sync_packs() {
+            self.written.lock_recover().extend(pending);
+            return Err(error);
+        }
         // A window of a copy closes one small entry per file, and syncing them one after another
         // makes the window cost their count. The filesystem batches the fsyncs of a group into one
         // commit anyway, so a few syncers take the same window in a fraction of the time.
@@ -1506,14 +1959,15 @@ impl FileArea {
                             if self.entry(key).is_none() {
                                 continue;
                             }
-                            match self.file(key).and_then(|file| self.sync(&file)).map_err(
-                                |error| {
+                            match self
+                                .backing(key)
+                                .and_then(|(file, _)| self.sync(&file))
+                                .map_err(|error| {
                                     io::Error::new(
                                         error.kind(),
                                         format!("{}: {error}", self.path_of(key).display()),
                                     )
-                                },
-                            ) {
+                                }) {
                                 Ok(()) => {}
                                 Err(error) => {
                                     unsynced.push(*key);
@@ -1549,13 +2003,63 @@ impl FileArea {
             return Err(error);
         }
         // The bytes are on the disk before any record naming them is made durable.
-        self.sync_db()?;
+        let dead = self.take_dead_packs();
+        if let Err(error) = self.sync_index() {
+            self.lock().dead_packs.extend(dead);
+            return Err(error);
+        }
+        drop(commit);
+        self.remove_dead_packs(dead);
+        self.compact_packs()?;
         Ok(true)
+    }
+
+    /// Sync the packs appended to since the last barrier, one sync each however many versions
+    /// they took, and the name of a pack created since. What could not be synced waits for the
+    /// next barrier.
+    fn sync_packs(&self) -> io::Result<()> {
+        let (packs, new_pack) = {
+            let mut state = self.lock();
+            let ids = std::mem::take(&mut state.unsynced_packs);
+            let packs: Vec<(u64, Arc<File>)> = ids
+                .into_iter()
+                .filter_map(|id| Some((id, Arc::clone(&state.packs.get(&id)?.file))))
+                .collect();
+            let new_pack = std::mem::take(&mut state.packs_dir_unsynced);
+            drop(state);
+            (packs, new_pack)
+        };
+        let synced = packs
+            .iter()
+            .try_for_each(|(id, file)| {
+                file.sync_data().map_err(|error| {
+                    io::Error::new(error.kind(), format!("pack {id:016x}: {error}"))
+                })
+            })
+            .and_then(|()| {
+                if new_pack {
+                    tilo_files::native::atomic::sync_directory(&self.packs)
+                } else {
+                    Ok(())
+                }
+            });
+        if synced.is_err() {
+            let mut state = self.lock();
+            for (id, _) in packs {
+                state.note_unsynced(id);
+            }
+            state.packs_dir_unsynced |= new_pack;
+        }
+        synced
     }
 
     /// Whether a written entry file waits for the next barrier ([`Self::sync_written`]).
     pub fn has_unsynced_data(&self) -> bool {
-        !self.written.lock_recover().is_empty()
+        if !self.written.lock_recover().is_empty() {
+            return true;
+        }
+        let state = self.lock();
+        !state.unsynced_packs.is_empty() || state.packs_dir_unsynced
     }
 
     /// Makes `key` a complete entry by moving the file at `path` in (a copy when it lives on another
@@ -1728,6 +2232,7 @@ impl FileArea {
                     unsynced: 0,
                     durable: RangeSet::full(len),
                     generation,
+                    packed: None,
                 },
             );
             state.hold_open(*key, Arc::new(file));
@@ -1827,10 +2332,10 @@ impl FileArea {
             ));
         }
         self.touch(key);
-        let source = self.file(key)?;
+        let (source, base) = self.backing(key)?;
         copy_range(
             &source,
-            range.start,
+            base.saturating_add(range.start),
             dest,
             range.start,
             range.end.saturating_sub(range.start),
@@ -1868,7 +2373,7 @@ impl FileArea {
     /// Drops the bytes of a [`Retention::Fetchable`] entry and keeps the entry, its size and its origin:
     /// reading it again fetches them.
     pub fn drop_bytes(&self, key: &AreaKey) -> io::Result<()> {
-        let size = {
+        let (size, packed) = {
             let mut state = self.lock();
             let generation = state.next_generation();
             let Some(entry) = state.entries.get_mut(key) else {
@@ -1879,32 +2384,51 @@ impl FileArea {
             entry.unsynced = 0;
             entry.generation = generation;
             let size = entry.size;
+            let packed = entry.packed.take();
             state.handles.remove(key);
-            size
+            drop(state);
+            (size, packed)
         };
         // A sparse file of the entry's size: its blocks are freed, and the entry still loads after a
-        // restart.
+        // restart. A packed entry's bytes go from its pack, and the file is its own.
         let file = OpenOptions::new()
+            .create(true)
             .write(true)
             .truncate(true)
             .open(self.path_of(key))?;
         file.set_len(size)?;
+        if let Some(at) = packed {
+            {
+                let _commit = self.commit.lock_recover();
+                self.commit_write(&Write::Packed(*key, None))?;
+            }
+            self.lock().release(at, size);
+        }
         self.persist(key)
     }
 
     pub fn remove(&self, key: &AreaKey) -> io::Result<()> {
-        {
+        let packed = {
             let mut state = self.lock();
-            if let Some(entry) = state.entries.remove(key)
-                && let Some(digest) = entry.digest
+            let entry = state.entries.remove(key);
+            if let Some(digest) = entry.as_ref().and_then(|entry| entry.digest)
                 && state.digests.get(&digest) == Some(key)
             {
                 state.digests.remove(&digest);
             }
             state.handles.remove(key);
-        }
-        let _ = std::fs::remove_file(self.path_of(key));
-        self.unpersist(key)
+            drop(state);
+            entry.and_then(|entry| Some((entry.packed?, entry.size)))
+        };
+        let Some((at, size)) = packed else {
+            let _ = std::fs::remove_file(self.path_of(key));
+            return self.unpersist(key);
+        };
+        // A packed entry's bytes stay in its pack, which the others in it keep; it goes once
+        // none is left, after a barrier made this removal durable.
+        let unpersisted = self.unpersist(key);
+        self.lock().release(at, size);
+        unpersisted
     }
 
     /// Drops cached entries until their resident bytes fit the budget: first those an always-on device
@@ -2020,7 +2544,7 @@ impl FileArea {
                 .collect()
         };
         for key in &unsynced {
-            if let Ok(file) = self.file(key) {
+            if let Ok((file, _)) = self.backing(key) {
                 self.sync(&file)?;
             }
         }
@@ -2032,14 +2556,22 @@ impl FileArea {
                 }
             }
         }
+        let dead = self.take_dead_packs();
         let _commit = self.commit.lock_recover();
         let mut states = Vec::with_capacity(stored_before_sync.len());
         for (key, stored) in stored_before_sync {
             let bytes = postcard::to_allocvec(&stored).map_err(db_error)?;
             states.push((key, Cow::Owned(bytes)));
         }
-        self.commit_at(&Write::Entries(states), true)?;
-        self.checkpoint_all()
+        let flushed = self
+            .commit_at(&Write::Entries(states), true)
+            .and_then(|_| self.checkpoint_all());
+        if flushed.is_err() {
+            self.lock().dead_packs.extend(dead);
+            return flushed;
+        }
+        self.remove_dead_packs(dead);
+        Ok(())
     }
 }
 
@@ -2238,9 +2770,230 @@ mod tests {
                 std::fs::copy(from.join(name), to.join(name)).unwrap();
             }
         }
-        for file in std::fs::read_dir(data_dir(from)).unwrap() {
-            let file = file.unwrap();
-            std::fs::copy(file.path(), data_dir(to).join(file.file_name())).unwrap();
+        for dir in ["data", "packs"] {
+            std::fs::create_dir_all(to.join(dir)).unwrap();
+            for file in std::fs::read_dir(from.join(dir)).unwrap() {
+                let file = file.unwrap();
+                std::fs::copy(file.path(), to.join(dir).join(file.file_name())).unwrap();
+            }
+        }
+    }
+
+    /// Versions as a copy of small files closes them: 1 KiB to about 60 KiB, each unlike the
+    /// others, keyed apart from their one chunk.
+    fn versions(count: usize) -> Vec<(AreaKey, Vec<u8>)> {
+        (0..count)
+            .map(|n| {
+                let len = n.wrapping_mul(7919).checked_rem(60 * 1024).unwrap();
+                let mut bytes = vec![0_u8; len.saturating_add(1024)];
+                blake3::Hasher::new()
+                    .update(&(n as u64).to_le_bytes())
+                    .finalize_xof()
+                    .fill(&mut bytes);
+                let key = *blake3::hash(&[b"version".as_slice(), &bytes].concat()).as_bytes();
+                (key, bytes)
+            })
+            .collect()
+    }
+
+    fn adopt_version(area: &FileArea, (key, bytes): &(AreaKey, Vec<u8>)) {
+        let chunk = *blake3::hash(bytes).as_bytes();
+        let len = u32::try_from(bytes.len()).unwrap();
+        area.adopt_version_bytes(
+            key,
+            bytes,
+            Retention::LocalOnly,
+            &[(chunk, 0, len)],
+            Some(b"a manifest"),
+        )
+        .unwrap();
+    }
+
+    /// Every version reads back whole, and its chunk is found in it and hashes to its name.
+    fn reads_back(area: &FileArea, versions: &[(AreaKey, Vec<u8>)]) {
+        for (key, bytes) in versions {
+            assert_eq!(&area.read_at(key, 0, bytes.len() as u64).unwrap(), bytes);
+            let chunk = blake3::hash(bytes);
+            let at = area.find_chunk(chunk.as_bytes()).unwrap();
+            assert_eq!(at.key, *key);
+            let (file, base) = area.backing(&at.key).unwrap();
+            let mut read = vec![0; at.len as usize];
+            file.read_exact_at(&mut read, base.saturating_add(at.offset))
+                .unwrap();
+            assert_eq!(
+                blake3::hash(&read),
+                chunk,
+                "the chunk is served from where it is"
+            );
+        }
+    }
+
+    fn files_in(dir: &Path) -> Vec<(String, u64)> {
+        let mut files: Vec<(String, u64)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|file| {
+                let file = file.unwrap();
+                let len = file.metadata().unwrap().len();
+                (file.file_name().into_string().unwrap(), len)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// A copy's versions are appended to a pack, not a file each, and a process killed before
+    /// any checkpoint or barrier keeps every one of them, beside an entry in a file of its own
+    /// as every version was stored before packs.
+    #[test]
+    fn packed_versions_outlive_a_kill_beside_entries_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        area.adopt_bytes(
+            &key(1),
+            &[3; 5000],
+            Retention::LocalOnly,
+            &[([4; 32], 0, 5000)],
+        )
+        .unwrap();
+        let versions = versions(1000);
+        for version in &versions {
+            adopt_version(&area, version);
+        }
+        assert!(
+            area.has_unsynced_data(),
+            "the window leaves its pack to the barrier"
+        );
+        assert_eq!(
+            files_in(&data_dir(&live)).len(),
+            1,
+            "only the entry of its own has a file"
+        );
+        let packs = files_in(&live.join("packs"));
+        let bytes: u64 = versions.iter().map(|(_, b)| b.len() as u64).sum();
+        assert_eq!(
+            packs.iter().map(|(_, len)| len).sum::<u64>(),
+            bytes,
+            "{} packs hold the versions, nothing beside them",
+            packs.len()
+        );
+        assert!(
+            std::fs::metadata(live.join("area.log")).unwrap().len() > 0,
+            "no checkpoint ran: the log holds the versions' records"
+        );
+
+        let killed = dir.path().join("killed");
+        left_by_a_kill(&live, &killed);
+        let reopened = FileArea::open(&killed, u64::MAX).unwrap();
+        reads_back(&reopened, &versions);
+        assert_eq!(reopened.read_at(&key(1), 0, 5000).unwrap(), vec![3; 5000]);
+        assert_eq!(reopened.find_chunk(&[4; 32]).unwrap().key, key(1));
+
+        assert!(area.sync_written().unwrap());
+        assert!(!area.has_unsynced_data(), "the barrier synced the pack");
+        reads_back(&area, &versions);
+    }
+
+    /// Half a pack's versions removed, the pack is compacted: the rest are copied into a new
+    /// pack and read the same, and the old pack goes at the next barrier.
+    #[test]
+    fn a_pack_half_removed_is_compacted_and_its_versions_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        let versions = versions(1000);
+        for version in &versions {
+            adopt_version(&area, version);
+        }
+        area.sync_written().unwrap();
+        let (kept, gone): (Vec<_>, Vec<_>) = versions
+            .iter()
+            .cloned()
+            .enumerate()
+            .partition(|(n, _)| n % 2 == 0);
+        let kept: Vec<_> = kept.into_iter().map(|(_, version)| version).collect();
+        for (_, (key, _)) in &gone {
+            area.remove(key).unwrap();
+        }
+        reads_back(&area, &kept);
+        let before = files_in(&live.join("packs"));
+        assert_eq!(area.compact_packs().unwrap(), kept.len());
+        reads_back(&area, &kept);
+        area.sync_db().unwrap();
+        let after = files_in(&live.join("packs"));
+        assert!(
+            before.iter().all(|pack| !after.contains(pack)),
+            "the compacted pack went at the barrier: {before:?} then {after:?}"
+        );
+        assert_eq!(
+            after.iter().map(|(_, len)| len).sum::<u64>(),
+            kept.iter().map(|(_, b)| b.len() as u64).sum::<u64>(),
+            "the packs hold what is live"
+        );
+        for (_, (key, _)) in &gone {
+            assert!(area.entry(key).is_none());
+        }
+
+        drop(area);
+        let reopened = FileArea::open(&live, u64::MAX).unwrap();
+        reads_back(&reopened, &kept);
+        for (_, (key, _)) in &gone {
+            assert!(reopened.entry(key).is_none());
+        }
+    }
+
+    /// The budget takes cached versions out of a pack one by one: the versions beside them stay
+    /// readable, a pinned one stays, and a fetchable one keeps its entry without its bytes.
+    #[test]
+    fn evicting_versions_from_a_pack_keeps_the_others_in_it_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        let versions = versions(100);
+        for version in &versions {
+            adopt_version(&area, version);
+        }
+        let cached: Vec<_> = versions.iter().step_by(2).cloned().collect();
+        let kept: Vec<_> = versions.iter().skip(1).step_by(2).cloned().collect();
+        for (key, _) in &cached {
+            area.set_retention(key, Retention::Cached).unwrap();
+        }
+        let (pinned, fetchable) = (&cached[0], &cached[1]);
+        area.keep_offline(&pinned.0, true).unwrap();
+        area.set_retention(&fetchable.0, Retention::Fetchable)
+            .unwrap();
+        area.set_budget(0);
+        let evicted: u64 = cached[1..].iter().map(|(_, b)| b.len() as u64).sum();
+        assert_eq!(area.evict_to_budget(&[]), evicted);
+        for (key, _) in &cached[2..] {
+            assert!(area.entry(key).is_none());
+        }
+        let entry = area.entry(&fetchable.0).unwrap();
+        assert_eq!((entry.resident, entry.size), (0, fetchable.1.len() as u64));
+        reads_back(&area, &kept);
+        reads_back(&area, std::slice::from_ref(pinned));
+        area.sync_written().unwrap();
+        area.sync_db().unwrap();
+        assert_eq!(
+            files_in(&live.join("packs")).len(),
+            1,
+            "the pack stays while versions are live in it"
+        );
+
+        drop(area);
+        let reopened = FileArea::open(&live, u64::MAX).unwrap();
+        reads_back(&reopened, &kept);
+        reads_back(&reopened, std::slice::from_ref(pinned));
+        assert_eq!(
+            reopened.entry(&pinned.0).unwrap().retention,
+            Retention::Pinned
+        );
+        assert_eq!(reopened.entry(&fetchable.0).unwrap().resident, 0);
+        for (key, _) in &cached[2..] {
+            assert!(reopened.entry(key).is_none());
         }
     }
 

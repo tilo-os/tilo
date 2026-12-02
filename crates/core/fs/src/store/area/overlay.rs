@@ -22,8 +22,8 @@ use tilo_files::native::FileAt as _;
 
 use super::commit_log::Write;
 use super::{
-    AreaKey, CHUNKS, ChunkLocation, ENTRIES, INLINE, MEMBERS, ORIGINS, OUTBOARDS, REFERENCE_TAGS,
-    db_error,
+    AreaKey, CHUNKS, ChunkLocation, ENTRIES, INLINE, MEMBERS, ORIGINS, OUTBOARDS, PACKED,
+    REFERENCE_TAGS, db_error,
 };
 
 /// An entry's chunk index: each chunk's hash, offset and length.
@@ -50,6 +50,8 @@ pub(super) struct Overlay {
     pub(super) references: HashMap<String, AreaKey>,
     pub(super) origins: HashMap<AreaKey, Option<String>>,
     pub(super) entries: HashMap<AreaKey, Option<Bytes>>,
+    /// Where in which pack each entry's bytes are; `None` is an entry in a file of its own.
+    pub(super) packed: HashMap<AreaKey, Option<(u64, u64)>>,
     /// The chunk index of each entry whose index was written or removed here: for those keys
     /// this, not the database, says where their chunks are.
     pub(super) members: HashMap<AreaKey, Option<Members>>,
@@ -125,6 +127,10 @@ impl Overlay {
                 self.outboards.insert(*key, None);
                 self.origins.insert(*key, None);
                 self.set_members(*key, None);
+                self.packed.insert(*key, None);
+            }
+            Write::Packed(key, at) => {
+                self.packed.insert(*key, *at);
             }
             Write::Batch(writes) => {
                 for write in writes {
@@ -168,6 +174,7 @@ impl Overlay {
             && self.references.is_empty()
             && self.origins.is_empty()
             && self.entries.is_empty()
+            && self.packed.is_empty()
             && self.members.is_empty()
     }
 
@@ -209,6 +216,14 @@ impl Overlay {
         for (key, state) in &self.entries {
             match state {
                 Some(state) => drop(table.insert(*key, state.as_ref()).map_err(db_error)?),
+                None => drop(table.remove(*key).map_err(db_error)?),
+            }
+        }
+        drop(table);
+        let mut table = txn.open_table(PACKED).map_err(db_error)?;
+        for (key, at) in &self.packed {
+            match at {
+                Some(at) => drop(table.insert(*key, *at).map_err(db_error)?),
                 None => drop(table.remove(*key).map_err(db_error)?),
             }
         }

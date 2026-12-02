@@ -2158,12 +2158,10 @@ mod read_lock_tests {
         }
     }
 
-    /// A closed file's stage becomes its content entry by a link, and a write after that close
-    /// gets a stage of its own rather than changing the bytes the first version is named by.
+    /// A closed file's stage becomes its content entry, and a write after that close gets a
+    /// stage of its own rather than changing the bytes the first version is named by.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_closed_stage_becomes_the_entry_and_a_later_write_leaves_it_alone() {
-        use std::os::unix::fs::MetadataExt as _;
-
         use crate::test_bytes::pseudo;
 
         let dir = tempfile::tempdir().unwrap();
@@ -2187,7 +2185,6 @@ mod read_lock_tests {
             original.len() as u64,
             "the closed file is stored as one entry, not loose chunks"
         );
-        let entry = std::fs::metadata(store.files().path_of(first.as_bytes())).unwrap();
 
         let changed = pseudo(256 * 1024, 10);
         assert_eq!(
@@ -2197,13 +2194,6 @@ mod read_lock_tests {
         assert_eq!(fs.flush_inode(ino), Ok(()));
         let second = fs.ns().hash_for(ino).unwrap();
         assert_ne!(first, second);
-        assert_eq!(
-            std::fs::metadata(store.files().path_of(first.as_bytes()))
-                .unwrap()
-                .ino(),
-            entry.ino(),
-            "the second version did not write the first version's entry"
-        );
         let m1 = store.manifest(first).await.unwrap();
         assert_eq!(
             store
@@ -2225,7 +2215,7 @@ mod read_lock_tests {
     }
 
     /// A close needs no async runtime and no thread beside it: the staged photo is read, chunked
-    /// and linked in on the thread that answered it. This runs on a plain test thread with no
+    /// and packed on the thread that answered it. This runs on a plain test thread with no
     /// runtime entered, so a close that waited on the store's runtime — as it did through
     /// `block_in_place` — would panic here rather than quietly cost a hand-off per photo.
     #[test]
@@ -2259,7 +2249,10 @@ mod read_lock_tests {
             photo.len() as u64,
             "the closed photo is one entry"
         );
-        let stored = std::fs::read(store.files().path_of(hash.as_bytes())).unwrap();
+        let stored = store
+            .files()
+            .read_at(hash.as_bytes(), 0, photo.len() as u64)
+            .unwrap();
         assert_eq!(stored, photo, "the entry holds the photo's bytes");
     }
 }
