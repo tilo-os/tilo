@@ -89,7 +89,7 @@ pub type ByConnection = Rc<dyn Fn(&str) -> bool>;
 
 /// A window an app keeper shows, by what names it across a restart of the desktop: the keeper's
 /// process and the window's tag, unique within that keeper.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeptWindow {
     pub keeper: u32,
     pub tag: String,
@@ -243,13 +243,32 @@ type AppNames = Rc<RefCell<Option<Rc<dyn Fn(&str) -> String>>>>;
 /// when it maps (`None` until the desktop makes it), whether it takes focus
 /// there, the one window it is held for, when that is known (a kept app's
 /// window after a restart of the desktop) rather than any next window of the
-/// app, and the item that window opens on.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// app, the item that window opens on, and the launch it is held for.
+#[derive(Clone, Debug)]
 struct HeldTab {
     tab: Option<TabId>,
     background: bool,
     window: Option<KeptWindow>,
     shows: String,
+    launch: LaunchId,
+}
+
+/// One launch, told from every other this process started, the same app's included: what the
+/// person's keys wait for while its window is on its way ([`DesktopPolicy::awaited_launch`]).
+type LaunchId = u64;
+
+impl HeldTab {
+    /// A place held for a launch started now, with an id of its own.
+    fn for_new_launch() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self {
+            tab: None,
+            background: false,
+            window: None,
+            shows: String::new(),
+            launch: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
 }
 
 /// The tabs held for each app's coming windows, oldest first: an app's next
@@ -461,7 +480,7 @@ impl TileSource for Windows {
                 .or_default()
                 .push(HeldTab {
                     tab: Some(tab),
-                    ..HeldTab::default()
+                    ..HeldTab::for_new_launch()
                 });
             self.launches.borrow_mut().push(LaunchAsk {
                 app: asked.to_owned(),
@@ -507,7 +526,7 @@ impl TileSource for Windows {
             .or_default()
             .push(HeldTab {
                 tab: Some(tab.id),
-                ..HeldTab::default()
+                ..HeldTab::for_new_launch()
             });
         self.launches.borrow_mut().push(LaunchAsk {
             app: app_id.clone(),
@@ -1642,10 +1661,9 @@ impl DesktopPolicy {
         // control thread — can have that pass happen before this returns. A launch the shell
         // carries out with no place held makes no tab, and no window ever comes for it.
         let held = HeldTab {
-            tab: None,
             background,
-            window: None,
             shows: shows.to_owned(),
+            ..HeldTab::for_new_launch()
         };
         self.held
             .borrow_mut()
@@ -1755,7 +1773,7 @@ impl DesktopPolicy {
                 tab: Some(tab),
                 background,
                 window,
-                ..HeldTab::default()
+                ..HeldTab::for_new_launch()
             });
         true
     }
@@ -2108,8 +2126,11 @@ impl DesktopPolicy {
         self.awaited_launch().is_some()
     }
 
-    /// The launches the keys wait for ([`Self::awaits_launched_window`]), named as one: the name
-    /// stays while the same launches are on their way and changes with another one.
+    /// The launch the keys wait for ([`Self::awaits_launched_window`]): the one whose place is in
+    /// front of the person, else the oldest whose place the desktop has not made yet. A launch
+    /// keeps its id as its place is made, and another launch starting meanwhile doesn't take
+    /// over from it: a newer launch's keys don't wait while an older one the keys gave up on
+    /// still has no place, until the desktop makes the newer one's place (its next pass).
     #[must_use]
     pub fn awaited_launch(&self) -> Option<u64> {
         if !self.starts_windows {
@@ -2126,27 +2147,27 @@ impl DesktopPolicy {
         // keys typed there go on to whatever the person does next.
         let crashed = self.crashed.borrow();
         let held = self.held.borrow();
-        let mut awaited = held
-            .iter()
-            .flat_map(|(app, held)| held.iter().map(move |held| (app, held)))
-            .filter(|(_, held)| {
-                !held.background
-                    && !held.tab.is_some_and(|tab| {
-                        crashed.contains_key(&tab) || self.set_aside.contains(&tab)
-                    })
-                    && match (held.tab, active) {
-                        (Some(tab), Some((front, _))) => tab == front,
-                        (Some(_), None) => false,
-                        (None, _) => true,
-                    }
-            })
-            .peekable();
-        awaited.peek()?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        for launch in awaited {
-            std::hash::Hash::hash(&launch, &mut hasher);
+        let mut in_front = None;
+        let mut oldest: Option<LaunchId> = None;
+        for held in held.values().flatten().filter(|held| {
+            !held.background
+                && !held
+                    .tab
+                    .is_some_and(|tab| crashed.contains_key(&tab) || self.set_aside.contains(&tab))
+                && match (held.tab, active) {
+                    (Some(tab), Some((front, _))) => tab == front,
+                    (Some(_), None) => false,
+                    (None, _) => true,
+                }
+        }) {
+            if held.tab.is_some() {
+                in_front =
+                    Some(in_front.map_or(held.launch, |front: LaunchId| front.min(held.launch)));
+            } else {
+                oldest = Some(oldest.map_or(held.launch, |oldest| oldest.min(held.launch)));
+            }
         }
-        Some(std::hash::Hasher::finish(&hasher))
+        in_front.or(oldest)
     }
 
     fn newest_dialog_of(&self, window: u64) -> Option<u64> {
@@ -2524,7 +2545,7 @@ fn ask_again(
     if !queue.iter().any(|record| record.tab == Some(tab)) {
         queue.push(HeldTab {
             tab: Some(tab),
-            ..HeldTab::default()
+            ..HeldTab::for_new_launch()
         });
     }
     drop(held);

@@ -1635,26 +1635,85 @@ fn the_keyboard_waits_for_the_window_a_launch_in_front_of_the_person_brings() {
     assert!(policy.hold_open("so.tilo.files", false, None));
     settle(&mut policy);
     assert!(policy.awaits_launched_window());
-    let first = policy.awaited_launch();
-    settle(&mut policy);
-    assert_eq!(
-        policy.awaited_launch(),
-        first,
-        "the same launch keeps its name while it is on its way"
-    );
     // It started nothing: its place goes, and the keys with it.
     policy.release_held("so.tilo.files");
     settle(&mut policy);
     assert!(!policy.awaits_launched_window());
+}
 
-    // The same app started again is another launch: keys that gave up on the first wait for it.
-    assert!(policy.hold_open("so.tilo.files", false, None));
+/// The keys wait for one launch at a time, named by an id it gets as it starts: keys that gave
+/// up on a launch tell it from the next one, the same app's included, and from it nothing else.
+#[test]
+fn the_launch_the_keys_wait_for_keeps_its_id() {
+    let mut policy = mount();
+
+    // The desktop making the launch's place doesn't make it another launch.
+    assert!(policy.hold_open("so.tilo.notes", false, None));
+    let notes = policy
+        .awaited_launch()
+        .expect("the keys wait for the launch");
     settle(&mut policy);
-    assert!(policy.awaited_launch().is_some());
-    assert_ne!(
+    assert_eq!(
         policy.awaited_launch(),
-        first,
-        "another launch of the same app is named apart"
+        Some(notes),
+        "the launch keeps its id once its place is made"
+    );
+}
+
+/// Another app starting in front of the person while the keys wait for a launch, as an agent's
+/// launch does, doesn't take over from it.
+#[test]
+fn another_launch_on_its_way_leaves_the_one_in_front_waited_for() {
+    let mut policy = mount();
+    assert!(policy.hold_open("so.tilo.notes", false, None));
+    settle(&mut policy);
+    let notes = policy
+        .awaited_launch()
+        .expect("the keys wait for the launch");
+    assert!(policy.hold_open("so.tilo.files", false, None));
+    assert_eq!(
+        policy.awaited_launch(),
+        Some(notes),
+        "another launch on its way leaves the one in front waited for"
+    );
+}
+
+/// Of launches on their way with no place made yet, the keys wait for the oldest.
+#[test]
+fn the_keys_wait_for_the_oldest_launch_with_no_place_yet() {
+    let mut policy = mount();
+    assert!(policy.hold_open("so.tilo.notes", false, None));
+    let notes = policy
+        .awaited_launch()
+        .expect("the keys wait for the launch");
+    // Newer launches of apps named before and after it: neither takes over.
+    assert!(policy.hold_open("so.tilo.files", false, None));
+    assert!(policy.hold_open("so.tilo.writer", false, None));
+    assert_eq!(
+        policy.awaited_launch(),
+        Some(notes),
+        "the oldest launch is the one waited for"
+    );
+}
+
+/// Two launches of the same app, one started after the other went, are two waits, though
+/// neither has a place made yet.
+#[test]
+fn a_launch_of_the_same_app_after_one_that_went_is_another_wait() {
+    let mut policy = mount();
+    assert!(policy.hold_open("so.tilo.notes", false, None));
+    let first = policy
+        .awaited_launch()
+        .expect("the keys wait for the launch");
+    policy.release_held("so.tilo.notes");
+    assert!(!policy.awaits_launched_window(), "the first launch went");
+    assert!(policy.hold_open("so.tilo.notes", false, None));
+    let second = policy
+        .awaited_launch()
+        .expect("the keys wait for the next launch");
+    assert_ne!(
+        second, first,
+        "the next launch of the same app is another wait"
     );
 }
 
