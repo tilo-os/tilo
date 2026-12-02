@@ -15,6 +15,26 @@ pub const APP_UNANSWERED: crate::time::Duration = crate::time::Duration::from_se
 /// on early: a slow app is waited for.
 pub const HELD_INPUT_CEILING: crate::time::Duration = crate::time::Duration::from_secs(5 * 60);
 
+thread_local! {
+    static WAITED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the input the window handles now waited in the window's queue for what the window was
+/// about to show (its content, the answer to a press): a letter that waited was typed for what
+/// came, while one typed after it came was typed at what the person sees.
+#[must_use]
+pub fn input_waited() -> bool {
+    WAITED.with(std::cell::Cell::get)
+}
+
+/// Run `handle` on input that waited ([`input_waited`]).
+pub fn handle_waited_input<R>(handle: impl FnOnce() -> R) -> R {
+    let before = WAITED.with(|waited| waited.replace(true));
+    let handled = handle();
+    WAITED.with(|waited| waited.set(before));
+    handled
+}
+
 /// The kind of interaction most recently used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InputModality {

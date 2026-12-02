@@ -2776,12 +2776,9 @@ impl AppWindow {
     /// instance moved to another process, and the window that shows it from there sends it
     /// ([`Self::take_over_typing`]).
     pub fn hand_on_typing(&mut self) -> UnsentTyping {
-        UnsentTyping(
-            std::mem::take(&mut self.typed)
-                .into_iter()
-                .filter(|typed| typed.sent.is_none())
-                .collect(),
-        )
+        // What was sent left the queue as it went: everything still in it is unsent, a field's
+        // letters the app echoed meanwhile included.
+        UnsentTyping(std::mem::take(&mut self.typed))
     }
 
     /// Send what the person typed into the fields of the window that showed this instance before
@@ -2845,6 +2842,13 @@ impl AppWindow {
         self.fired > 0 && !self.presses_unanswered() && self.answered_at.is_some()
     }
 
+    /// Whether letters typed now with no field holding the keyboard wait for the field the
+    /// keyboard reaches next: the field a window's first view opens, or the field a press's
+    /// answer opens.
+    fn keeps_typing_ahead(&self) -> bool {
+        self.fired == 0 || self.unplaced_typing_kept()
+    }
+
     /// The keyboard stands in the field the window asked it into: nothing waits for it any more,
     /// wherever the person moves it next.
     fn note_focus_landed(&mut self) {
@@ -2857,20 +2861,104 @@ impl AppWindow {
         }
     }
 
+    /// The letters typed for what the app's last answer opened, which no field took, and what
+    /// else waits: kept apart, this answer's typing from the rest.
+    fn take_unplaced_typing(
+        &mut self,
+    ) -> (
+        std::collections::VecDeque<Typed>,
+        std::collections::VecDeque<Typed>,
+    ) {
+        let took = self.took;
+        std::mem::take(&mut self.typed)
+            .into_iter()
+            .partition(|typed| typed.key.is_none() && typed.after <= took)
+    }
+
+    /// Letters kept for the field the app's answer puts the keyboard in had no such field: the
+    /// person put the keyboard somewhere themselves, or they waited longer than they can be
+    /// thought to still mean them. The window says they had nowhere to go, never typing them
+    /// where nobody typed them.
+    fn give_up_unplaced_typing(&mut self) {
+        let (unplaced, kept) = self.take_unplaced_typing();
+        self.typed = kept;
+        for typed in unplaced {
+            self.say_unplaced(&typed);
+        }
+    }
+
+    /// Letters kept for the field the keyboard reaches next, typed into the field that has it
+    /// now, as the person typed them: the letters were typed before it, and the key that opened
+    /// it was typed after them, so they do not wait for a key after that one.
+    fn type_unplaced_typing(&mut self, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        let (unplaced, kept) = self.take_unplaced_typing();
+        self.typed = kept;
+        if unplaced.is_empty() {
+            return;
+        }
+        // The letters are typed as the person typed them, with no key held: Control held for
+        // this input is no part of them. What this input does is judged on its own: the letters
+        // typed before it say nothing of whether the field takes it.
+        static NO_MODIFIERS: std::sync::LazyLock<ui::winit::event::Modifiers> =
+            std::sync::LazyLock::new(ui::winit::event::Modifiers::default);
+        let (handled, modifiers) = (*ctx.handled, ctx.modifiers);
+        // The letters are typed as if before this input: whether it has been taken says
+        // nothing of whether the field they go in takes them.
+        *ctx.handled = false;
+        ctx.modifiers = &NO_MODIFIERS;
+        for typed in unplaced {
+            // Typed as the key press that typed them: what a field calls for them names the
+            // person's press of that key, not this input's.
+            let newest = tilo_ui_base::press::current();
+            if let Some(press) = typed.press {
+                tilo_ui_base::press::note(press);
+            }
+            for letter in typed.held.texts().1.chars() {
+                let key = ui::synthetic_input::char_key(&letter.to_string());
+                self.body.handle_event(&key, ctx);
+            }
+            match newest {
+                Some(newest) => tilo_ui_base::press::note(newest),
+                None => tilo_ui_base::press::unhandled(),
+            }
+        }
+        (*ctx.handled, ctx.modifiers) = (handled, modifiers);
+    }
+
+    /// A key the person typed while ahead of the app put the keyboard in a field: the letters
+    /// kept before it go in now, never waiting for the next key they type.
+    fn settle_unplaced_into_focus(&mut self, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        if !tilo_ui_base::interaction::input_waited()
+            || self.focused_field().is_none()
+            || !self.keeps_typing_ahead()
+        {
+            return;
+        }
+        self.type_unplaced_typing(ctx);
+    }
+
+    /// Say that what `typed` holds reached no field.
+    fn say_unplaced(&mut self, typed: &Typed) {
+        let typed_text = typed.held.texts().1;
+        if !typed_text.is_empty() {
+            let words = Words::Plain(t_args(
+                "tilolang-typing-unplaced",
+                &[("typed", typed_text.as_str().into())],
+            ));
+            self.notice(&words, wire::NoticeKind::Info, false);
+        }
+    }
+
     /// Letters typed for what the app's last answer opened, which no field took, waited longer
     /// than the person can be thought to still mean them: they are let go, never typed into a
     /// field the keyboard reaches much later, and the window says so. Whether any were.
     fn let_go_of_unplaced_typing(&mut self, now: tilo_process_services::time::Instant) -> bool {
-        if self.unplaced_typing_due().is_none_or(|due| now < due) {
+        if self.unplaced_typing_due().is_none_or(|due| now < due)
+            || !self.typed.iter().any(|typed| typed.key.is_none())
+        {
             return false;
         }
-        let took = self.took;
-        self.typed
-            .retain(|typed| !(typed.key.is_none() && typed.after <= took));
-        self.say_notice(
-            &tilo_ui_base::i18n::widget_format("held-input-not-delivered-unnamed", &[]),
-            wire::NoticeKind::Error,
-        );
+        self.give_up_unplaced_typing();
         true
     }
 
@@ -3726,6 +3814,26 @@ impl AppWindow {
         true
     }
 
+    /// Hold `text`, typed before what waits for the keyboard to land in `field` already, for that
+    /// field: it goes in ahead of what was typed after it.
+    fn hold_before_landing(&mut self, field: &str, text: &str) {
+        let waiting = self
+            .typed
+            .iter_mut()
+            .rev()
+            .find(|typed| typed.waits_focus && typed.key.as_deref() == Some(field));
+        let Some(typed) = waiting else {
+            self.hold_for_landing(field, text);
+            return;
+        };
+        match &mut typed.held {
+            Held::Text { base, now } => now.insert_str(base.len(), text),
+            Held::Rich { base, now, .. } => {
+                *now = rich_spliced_at(now, rich_text_of(base).len(), 0, text);
+            }
+        }
+    }
+
     /// Hold the text the person typed while the keyboard was on its way to `field`, the field a
     /// press opened, showing it there as they type: it goes when the keyboard arrives.
     fn hold_for_landing(&mut self, field: &str, text: &str) {
@@ -3905,7 +4013,8 @@ impl AppWindow {
         // field the keyboard reaches next, in the order they typed it, unless they point first or
         // it waits longer than an app may leave a press unanswered. A key the view declares is
         // its own press.
-        if self.unplaced_typing_kept()
+        if tilo_ui_base::interaction::input_waited()
+            && self.keeps_typing_ahead()
             && self.pointed_after != Some(self.fired)
             && self.focused_control().is_none()
             && !takes_typing(self.body.as_ref())
@@ -4104,9 +4213,10 @@ impl AppWindow {
                 kept.push_back(typed);
                 continue;
             }
-            // The page its press showed has not drawn its field yet: the words wait for it, and
-            // go there when it stands.
-            if typed.key.is_none() && self.landing.is_none() && self.focused_field().is_none() {
+            // Letters kept for the field the app's answer puts the keyboard in go only there (the
+            // field a press opened, or the one the answer asks for): a field the keyboard is in
+            // otherwise is no answer's, and may be one the person chose.
+            if typed.key.is_none() && self.landing.is_none() {
                 kept.push_back(typed);
                 continue;
             }
@@ -4157,21 +4267,14 @@ impl AppWindow {
 
     /// Send what the person typed while a press was running into the field it went into, against
     /// what the field shows now: what they typed keeps its place from the field's end. Typed while
-    /// no field had the keyboard, and the press opened no field: it goes to the field the keyboard
-    /// is in now, at its end; with none, the window says where it went.
+    /// no field had the keyboard: it goes to the field the press opened, the keyboard on its way
+    /// there; with none, the window says it went nowhere.
     fn send_typed_now(&mut self, mut typed: Typed) {
         if typed.key.is_none() {
             // The field the press showed takes it: the page beside a list, or the page after the
             // window's own, named while the keyboard goes there.
-            let Some(field) = self.landing.clone().or_else(|| self.focused_field()) else {
-                let typed_text = typed.held.texts().1;
-                if !typed_text.is_empty() {
-                    let words = Words::Plain(t_args(
-                        "tilolang-typing-unplaced",
-                        &[("typed", typed_text.as_str().into())],
-                    ));
-                    self.notice(&words, wire::NoticeKind::Info, false);
-                }
+            let Some(field) = self.landing.clone() else {
+                self.say_unplaced(&typed);
                 return;
             };
             typed.sent = self.bound.borrow().get(&field).cloned();
@@ -6029,37 +6132,19 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // the one this event moves it to.
         self.take_events();
         self.note_focus_landed();
-        // What the person typed after a press before any field held the keyboard is typed into
-        // the one that holds it now, as they typed it, before what this input types there.
-        let keep = self.unplaced_typing_kept();
-        if !keep || self.focused_field().is_some() {
-            let took = self.took;
-            let (unplaced, kept) = std::mem::take(&mut self.typed)
-                .into_iter()
-                .partition::<std::collections::VecDeque<_>, _>(|typed| {
-                typed.key.is_none() && typed.after <= took
-            });
-            self.typed = kept;
-            // What this input does is judged on its own: the letters typed into the field before
-            // it say nothing of whether the field takes it.
-            let handled = *ctx.handled;
-            for typed in unplaced.into_iter().filter(|_| keep) {
-                // Typed as the key press that typed them: what a field calls for them names the
-                // person's press of that key, not this input's.
-                let newest = tilo_ui_base::press::current();
-                if let Some(press) = typed.press {
-                    tilo_ui_base::press::note(press);
-                }
-                for letter in typed.held.texts().1.chars() {
-                    let key = ui::synthetic_input::char_key(&letter.to_string());
-                    self.body.handle_event(&key, ctx);
-                }
-                match newest {
-                    Some(newest) => tilo_ui_base::press::note(newest),
-                    None => tilo_ui_base::press::unhandled(),
-                }
+        // Letters kept for what the app's answer opens go to the field the answer puts the
+        // keyboard in ([`Self::take_focus_request`]), or to the one input typed with them before
+        // the answer put it in (a Tab that waited behind them): they are typed there as the
+        // person typed them, before what this input types. Once they are kept no longer, or the
+        // person put the keyboard in a field after the answer, they had nowhere to go.
+        if !self.keeps_typing_ahead() {
+            self.give_up_unplaced_typing();
+        } else if self.focused_field().is_some() {
+            if tilo_ui_base::interaction::input_waited() {
+                self.type_unplaced_typing(ctx);
+            } else {
+                self.give_up_unplaced_typing();
             }
-            *ctx.handled = handled;
         }
         // What the controls report from here until the flush this turn ends with is this input's:
         // a call it makes names the press the window is handling.
@@ -6071,8 +6156,15 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
             self.focus_request = None;
             self.focus_asked = None;
             // Letters kept for the field the keyboard reached next are not the field's the person
-            // points to.
-            self.typed.retain(|typed| typed.key.is_some());
+            // points to: the window says they had nowhere to go.
+            let (unplaced, kept) =
+                std::mem::take(&mut self.typed)
+                    .into_iter()
+                    .partition::<std::collections::VecDeque<_>, _>(|typed| typed.key.is_none());
+            self.typed = kept;
+            for typed in unplaced {
+                self.say_unplaced(&typed);
+            }
             // A drag this window gave the desktop ended somewhere else: what is dropped here
             // later comes from another app, even the same files.
             ui::widget::drag_bus::forget_offer();
@@ -6129,6 +6221,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         if typing && !command {
             self.body.handle_event(event, ctx);
             self.end_press_once(event);
+            self.settle_unplaced_into_focus(ctx);
             if *ctx.handled {
                 return;
             }
@@ -6138,6 +6231,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
                 self.body.handle_event(event, ctx);
                 self.end_press_once(event);
             }
+            self.settle_unplaced_into_focus(ctx);
             // A file dropped where nothing of the app's own took it is the window's: it is kept,
             // and the app's view hears of it as the `File` its process reads, so a document
             // dropped anywhere on an app that takes one is not lost.
@@ -6214,6 +6308,22 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         if let Some(field) = &request {
             self.landing = None;
             self.focus_asked = (!field.is_empty()).then(|| field.clone());
+            // Letters kept since the app's last answer, which no field took, are the field's the
+            // app puts the keyboard in now: they go there as the keyboard lands, in the order
+            // they were typed, as if typed after it.
+            if !field.is_empty() && self.keeps_typing_ahead() {
+                let takes_text = self.form.as_ref().is_some_and(|form| form.has_field(field))
+                    || matches!(
+                        self.bound.borrow().get(field.as_str()),
+                        Some(Value::Text(_) | Value::Rich(_))
+                    );
+                if takes_text {
+                    let (unplaced, kept) = self.take_unplaced_typing();
+                    self.typed = kept;
+                    let text: String = unplaced.iter().map(|typed| typed.held.texts().1).collect();
+                    self.hold_before_landing(field, &text);
+                }
+            }
             self.send_typed();
         }
         request

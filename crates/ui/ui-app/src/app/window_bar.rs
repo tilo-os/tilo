@@ -191,8 +191,9 @@ impl App {
 
     #[cfg(any(feature = "native", test))]
     /// What the person did in the window's bar, after the input with the serial `after_input`
-    /// (the shell's): run at once when the window handled that input and nothing waits, else
-    /// once it has, in its place behind what waits ([`super::held_input`]).
+    /// (the shell's): run at once when the window handled that input and nothing waits, else it
+    /// waits with what the window holds, where a ready bar action runs ahead of what waits for
+    /// the app ([`super::held_input`]).
     pub(crate) fn receive_bar_event(&mut self, event: ToolbarEvent, after_input: Option<u32>) {
         // The bar is the window's own chrome: what the person does there waits only for the
         // input the shell sent before it, and for what they did in the bar before, never for
@@ -200,13 +201,13 @@ impl App {
         // a press on the app: it goes behind what the person typed before it, so Send sends the
         // words typed before it.
         let after = after_input.filter(|serial| !self.floating.window_bar.handled(*serial));
-        if after.is_some()
-            || self.input.held.holds_bar_event()
-            || (super::held_input::for_app(&event) && self.input.held.holds_person_input())
-        {
+        if after.is_some() || !self.input.held.is_empty() {
             self.input
                 .held
                 .hold(super::held_input::Held::Bar(after, event));
+            // A ready bar action is the window's, so it runs now, ahead of what waits for the app;
+            // the app's own part waits in its turn.
+            self.give_held(None);
             return;
         }
         self.run_bar_event(&event);

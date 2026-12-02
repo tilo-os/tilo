@@ -8106,6 +8106,131 @@ fn a_letter_tab_and_a_letter_with_no_field_focused_keep_their_order() {
     );
 }
 
+/// Letters kept for the field the app's answer puts the keyboard in stay out of a field the person
+/// moved the keyboard to, whatever the app sends next.
+#[test]
+fn kept_letters_stay_out_of_a_field_the_person_chose_when_the_app_sends_more() {
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.type_text("a");
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..2 {
+        let _ = harness.poll_frame();
+    }
+    for _ in 0..3 {
+        harness.key("Tab");
+        let _ = harness.poll_frame();
+        if drawn_window(&mut harness)
+            .focused_field()
+            .is_some_and(|field| field.ends_with("title"))
+        {
+            break;
+        }
+    }
+    assert!(
+        drawn_window(&mut harness)
+            .focused_field()
+            .is_some_and(|field| field.ends_with("title")),
+        "Tab reaches the title"
+    );
+    // The app sends more, the keyboard in the title the person put it in.
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..2 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    let words = typed_words(&sent(&mut app));
+    assert!(
+        !drawn_window(&mut harness)
+            .bound_value("title")
+            .is_some_and(|title| title == Value::text("a")),
+        "the kept letter stays out of the title: {words:?}"
+    );
+    assert!(
+        words.is_empty(),
+        "nothing is typed for the person: {words:?}"
+    );
+}
+
+/// A letter typed before Tab, both typed while a press the app has not answered waits, is typed
+/// into the field Tab reaches as Tab lands: it never waits for the key after Tab.
+#[test]
+fn a_letter_typed_before_tab_goes_into_the_field_tab_reaches() {
+    let mut shown = a_note_and_add();
+    let ToUi::Open { tree, .. } = &mut shown[0] else {
+        panic!("the fixture opens its page first")
+    };
+    // The note's fields come first, so Tab from nowhere reaches its title.
+    tree.children.rotate_left(1);
+    let (mut app, mut harness) = drawn(&shown);
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    harness.type_text("a");
+    harness.key("Tab");
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        typed_words(&sent(&mut app)),
+        [],
+        "nothing goes before the answer"
+    );
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_eq!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("a")),
+        "the letter before Tab goes into the title as Tab reaches it: {:?}",
+        typed_words(&sent(&mut app))
+    );
+}
+
+/// A letter typed once the app's answer is there was typed at what the person saw: nothing keeps
+/// it for a field a later press opens.
+#[test]
+fn a_letter_typed_after_the_answer_is_kept_for_no_field() {
+    let (mut app, mut harness) = drawn(&a_note_and_add());
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "the press goes to the app");
+    send(&mut app, &[ToUi::Took { fired: 1 }]);
+    drawn_window(&mut harness).receive();
+    for _ in 0..2 {
+        let _ = harness.poll_frame();
+    }
+    harness.type_text("a");
+    drawn_window(&mut harness).act(UiEvent::Press("add".to_owned()));
+    drawn_window(&mut harness).flush();
+    assert_eq!(fired(&mut app).len(), 1, "Add is pressed again");
+    send(
+        &mut app,
+        &[
+            ToUi::Took { fired: 2 },
+            ToUi::Focus {
+                key: Some("title".to_owned()),
+            },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    for _ in 0..4 {
+        let _ = harness.poll_frame();
+    }
+    drawn_window(&mut harness).flush();
+    assert_ne!(
+        drawn_window(&mut harness).bound_value("title"),
+        Some(Value::text("a")),
+        "a letter typed after the answer is not the title's: {:?}",
+        typed_words(&sent(&mut app))
+    );
+}
+
 /// A key a view declares is its own press, whatever was typed before it: after the app answered a
 /// press and put the keyboard nowhere, a one-letter shortcut presses its control again rather than
 /// being kept for a field.

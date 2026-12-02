@@ -3245,6 +3245,9 @@ mod motion_source_tests;
 #[cfg(all(test, feature = "native"))]
 mod held_input_tests;
 
+#[cfg(all(test, feature = "native"))]
+mod held_input_sequence_tests;
+
 #[cfg(all(test, feature = "native", unix))]
 mod press_after_input_tests;
 

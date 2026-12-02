@@ -47,9 +47,10 @@ use tilo_ui_base::{widget::Widget, widget::capability::capability};
 /// One thing the window holds.
 #[derive(Debug)]
 pub(crate) enum Held {
-    /// Input the person gave, with the modifiers held as they gave it and the serial of the press
-    /// it makes ([`press_of`]).
-    Input(WindowEvent, Modifiers, Option<u32>),
+    /// Input the person gave, with the modifiers held as they gave it, the serial of the press
+    /// it makes ([`press_of`]), and whether what the person did in the bar went on ahead of it
+    /// (a search the bar opened): it is the app's, never the chrome's.
+    Input(WindowEvent, Modifiers, Option<u32>, bool),
     /// A press, move or release of the pointer, or a finger's touch, and where it was made.
     Gesture(Gesture),
     /// A press the shell made in the window.
@@ -76,6 +77,8 @@ pub(crate) struct Gesture {
     stroke: Option<u64>,
     /// The host made it of a finger's touch.
     synthesized_touch: bool,
+    /// What the person did in the bar went on ahead of it: it waits while the chrome has them.
+    overtaken: bool,
 }
 
 /// A press of a button or a finger that waited, and what became of it: what follows it (the
@@ -320,6 +323,38 @@ impl HeldInput {
         })
     }
 
+    /// Where the release of the key `event` presses waits, while `event` is a key press: a key
+    /// let go of goes with its press, never held down behind what was typed after it.
+    fn release_of(&self, event: &WindowEvent) -> Option<usize> {
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return None;
+        };
+        if key.state != ElementState::Pressed || key.repeat {
+            return None;
+        }
+        let id = Self::key_of(event);
+        self.queue.iter().position(|held| {
+            matches!(held, Held::Input(release @ WindowEvent::KeyboardInput { event: up, .. }, ..)
+                if up.state == ElementState::Released && Self::key_of(release) == id)
+        })
+    }
+
+    /// Whether `event` lets go of a key whose press does not wait: its press went on (or was
+    /// never held), so the release goes with it, now, whatever the window waits for.
+    fn release_without_waiting_press(&self, event: &WindowEvent) -> bool {
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return false;
+        };
+        if key.state != ElementState::Released {
+            return false;
+        }
+        let id = Self::key_of(event);
+        !self.queue.iter().any(|held| {
+            matches!(held, Held::Input(press @ WindowEvent::KeyboardInput { event: down, .. }, ..)
+                if !down.repeat && down.state == ElementState::Pressed && Self::key_of(press) == id)
+        })
+    }
+
     /// Whether `event` repeats a key held down whose press, or an earlier repeat, still waits: a
     /// key held while the window waits repeats once when it goes on, not in a burst.
     fn repeats_waiting(&self, event: &WindowEvent) -> bool {
@@ -360,9 +395,29 @@ impl HeldInput {
         self.keys.remove(held).1
     }
 
-    /// Whether something done in the window's bar waits, so the next one waits behind it.
-    pub(crate) fn holds_bar_event(&self) -> bool {
-        self.queue.iter().any(|held| matches!(held, Held::Bar(..)))
+    /// Whether anything but what was done in the bar waits.
+    #[cfg(test)]
+    pub(crate) fn holds_more_than_bar_events(&self) -> bool {
+        self.queue.iter().any(|held| !matches!(held, Held::Bar(..)))
+    }
+
+    /// A key `event` lets go of: the repeats it made while held, still waiting behind the
+    /// window's work, would press it again with nothing to let it go.
+    fn let_go_of_repeats(&mut self, event: &WindowEvent) {
+        let WindowEvent::KeyboardInput { event: key, .. } = event else {
+            return;
+        };
+        if key.state != ElementState::Released {
+            return;
+        }
+        let id = Self::key_of(event);
+        self.queue.retain(|held| match held {
+            Held::Input(repeat @ WindowEvent::KeyboardInput { event, .. }, ..) => {
+                !(event.repeat && Self::key_of(repeat) == id)
+            }
+            _ => true,
+        });
+        self.shells = self.queue.iter().filter(|held| from_shell(held)).count();
     }
 
     /// A frame is owed to look at what waits, at `now`: what came due by then wakes nothing more.
@@ -399,6 +454,19 @@ impl HeldInput {
         let held = self.queue.pop_front()?;
         self.shells -= usize::from(from_shell(&held));
         Some(held)
+    }
+
+    /// Take the bar event at `place`: what the person did in the bar came from the shell, so the
+    /// count of what waits from the shell follows it out.
+    fn take_bar(&mut self, place: usize) -> Option<crate::window_toolbar::ToolbarEvent> {
+        if !matches!(self.queue.get(place), Some(Held::Bar(..))) {
+            return None;
+        }
+        let Some(Held::Bar(_, event)) = self.queue.remove(place) else {
+            return None;
+        };
+        self.shells = self.shells.saturating_sub(1);
+        Some(event)
     }
 
     /// Note when the queue begins to hold, if it held nothing.
@@ -596,6 +664,7 @@ impl super::App {
         if !held {
             let event = self.follow_stroke(event);
             self.note_pointer(&event);
+            self.input.held.let_go_of_repeats(&event);
             return Some(event);
         }
         let modifiers = self.input.modifiers;
@@ -603,7 +672,7 @@ impl super::App {
             Ok(gesture) => Held::Gesture(gesture),
             Err(event) => {
                 let press = self.input.held.key_press(&event);
-                Held::Input(event, modifiers, press)
+                Held::Input(event, modifiers, press, false)
             }
         };
         self.input.held.hold_at(place, held);
@@ -669,6 +738,7 @@ impl super::App {
             press,
             stroke,
             synthesized_touch,
+            overtaken: false,
         })
     }
 
@@ -767,6 +837,11 @@ impl super::App {
         if self.chrome_takes_input() {
             return false;
         }
+        // A key let go whose press went on goes with it: what follows the person's holding of
+        // the key never sees it down for longer than they held it.
+        if self.input.held.release_without_waiting_press(event) {
+            return false;
+        }
         if place > 0 || self.press_awaits_answer() {
             return true;
         }
@@ -842,7 +917,19 @@ impl super::App {
     /// Whether what waits first in the queue waits on: the person's `input` by the rule a key
     /// made now is held by, as the window answers it now ([`Widget::keeps_input`]); anything else
     /// while the window awaits anything.
-    fn still_waits(&mut self, input: Option<&(WindowEvent, Modifiers)>) -> bool {
+    fn still_waits(&mut self, input: Option<&(WindowEvent, Modifiers)>, overtaken: bool) -> bool {
+        // A key let go whose press went on goes with it, whatever the window still waits for:
+        // nothing of the person's is left held down behind the window's work.
+        if let Some((event, _)) = input
+            && self.input.held.release_without_waiting_press(event)
+        {
+            return false;
+        }
+        // What the bar went on ahead of is the app's, never the chrome's: it waits while the
+        // chrome has the person (the search the bar opened).
+        if overtaken && self.chrome_takes_input() {
+            return true;
+        }
         if self.input.held.awaits_content(self.root_widget.as_ref()) || self.press_awaits_answer() {
             return true;
         }
@@ -897,13 +984,15 @@ impl super::App {
             || self.input.held.giving
             || !self.input.held.awaits_content(self.root_widget.as_ref())
         {
+            self.input.held.let_go_of_repeats(&event);
             return false;
         }
         let place = self.input_place();
         let press = self.input.held.key_press(&event);
-        self.input
-            .held
-            .hold_at(place, Held::Input(event, self.input.modifiers, press));
+        self.input.held.hold_at(
+            place,
+            Held::Input(event, self.input.modifiers, press, false),
+        );
         true
     }
 
@@ -954,16 +1043,17 @@ impl super::App {
             // The serial of the shell's input it comes after, and whether it waits for what the
             // window is about to show: the person's input and the shell's presses do, what the
             // bar and an assistive technology ask of the chrome does not.
-            let (after, for_content) = match next {
-                Held::Input(..) | Held::Gesture(_) => (None, true),
+            let (after, for_content, overtaken) = match next {
+                Held::Input(.., overtaken) => (None, true, *overtaken),
+                Held::Gesture(gesture) => (None, true, gesture.overtaken),
                 #[cfg(feature = "native")]
-                Held::Press(press) => (press.after, true),
+                Held::Press(press) => (press.after, true, false),
                 #[cfg(feature = "native")]
-                Held::Action(action) => (action.after, false),
-                Held::Bar(after, event) => (*after, for_app(event)),
+                Held::Action(action) => (action.after, false, false),
+                Held::Bar(after, event) => (*after, for_app(event), false),
             };
             let input = match next {
-                Held::Input(event, modifiers, _)
+                Held::Input(event, modifiers, ..)
                 | Held::Gesture(Gesture {
                     event, modifiers, ..
                 }) => Some((event.clone(), *modifiers)),
@@ -971,15 +1061,26 @@ impl super::App {
             };
             if after.is_some_and(|serial| !self.floating.window_bar.handled(serial))
                 || (input.is_some() && surface.is_none())
-                || (for_content && self.still_waits(input.as_ref()))
+                || (for_content && self.still_waits(input.as_ref(), overtaken))
             {
                 break;
             }
             match self.input.held.pop_front() {
                 // Input waits above for a surface to go to.
-                Some(Held::Input(event, modifiers, press)) => {
+                Some(Held::Input(event, modifiers, press, _)) => {
                     if let Some(surface) = surface {
+                        // A key let go of whose press goes on goes with it, wherever the release
+                        // waits: nothing of the person's is held down behind what was typed
+                        // after it.
+                        let release = self.input.held.release_of(&event);
                         self.give_input(surface, event, modifiers, press, false);
+                        if let Some(at) = release
+                            && let Some(Held::Input(up, modifiers, press, _)) =
+                                self.input.held.queue.remove(at)
+                        {
+                            self.input.held.let_go_of_repeats(&up);
+                            self.give_input(surface, up, modifiers, press, false);
+                        }
                     }
                 }
                 Some(Held::Gesture(gesture)) => {
@@ -1010,6 +1111,9 @@ impl super::App {
             // What waits behind it waits from now on.
             self.input.held.since = Some(tilo_process_services::time::now());
         }
+        // What the person did in the bar is the window's: a ready bar action runs ahead of what
+        // waits for the app, in its place in the bar, stopping at the first that waits.
+        self.run_bar_events_behind_app_answer();
         self.input.held.settle();
         self.input.held.looked = Some(tilo_process_services::time::now());
         // Once a click has gone, and no press it made is still held down, the pointer is back where
@@ -1035,6 +1139,42 @@ impl super::App {
             );
         }
         gave
+    }
+
+    /// What the person did in the window's bar behind what waits for the app goes on now, as its
+    /// chrome: the bar is the window's, never the app's, and waits only for the input the shell
+    /// sent before it to be read, and for what they did in the bar before. The app's own part of
+    /// it (its actions, its location field) waits in its turn behind what the person did before it.
+    fn run_bar_events_behind_app_answer(&mut self) {
+        while let Some(at) = self
+            .input
+            .held
+            .queue
+            .iter()
+            .position(|held| matches!(held, Held::Bar(..)))
+        {
+            let Some(Held::Bar(after, event)) = self.input.held.queue.get(at) else {
+                break;
+            };
+            if for_app(event)
+                || after.is_some_and(|serial| !self.floating.window_bar.handled(serial))
+            {
+                break;
+            }
+            // What waits ahead of it is the app's: whatever the bar opens now, it stays the
+            // app's, and waits while the chrome has the person.
+            for held in self.input.held.queue.range_mut(..at) {
+                match held {
+                    Held::Input(.., overtaken) => *overtaken = true,
+                    Held::Gesture(gesture) => gesture.overtaken = true,
+                    _ => {}
+                }
+            }
+            let Some(event) = self.input.held.take_bar(at) else {
+                break;
+            };
+            self.run_bar_event(&event);
+        }
     }
 
     /// Give the window the rest of the press `stroke`, which went on (its drag, its release), now:
@@ -1145,7 +1285,11 @@ impl super::App {
             newest
         });
         self.input.held.giving = true;
-        self.surface_input(surface, event, synthesized_touch);
+        // What the queue hands on waited for what the window was about to show: a letter typed
+        // for the field an answer opens is its, never one the person typed at what they saw.
+        tilo_ui_base::interaction::handle_waited_input(|| {
+            self.surface_input(surface, event, synthesized_touch);
+        });
         self.input.held.giving = false;
         match newest {
             Some(Some(newest)) => tilo_ui_base::press::note(newest),
