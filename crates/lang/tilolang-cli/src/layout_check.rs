@@ -1644,6 +1644,28 @@ fn read_reports(dir: &Path) -> Result<Vec<Report>, String> {
 /// it could not lay out, each with the reason it gave.
 type Ran = (Vec<Found>, Vec<Shown>, Vec<(usize, String)>);
 
+/// The apps of `per_app` whose scenes need a view opened with `shown` shown, or none: an app
+/// whose scenes need none now needs none later, as what the layouts show only grows.
+fn apps_with_opens(
+    apps: &[App],
+    scenes: &[Scene],
+    per_app: &[Vec<usize>],
+    shown: &Shown,
+) -> Vec<usize> {
+    per_app
+        .iter()
+        .enumerate()
+        .filter(|(_, indices)| {
+            indices.iter().any(|&index| {
+                scenes
+                    .get(index)
+                    .is_some_and(|scene| scene.needs_opens(apps, shown))
+            })
+        })
+        .map(|(app, _)| app)
+        .collect()
+}
+
 /// The views the scenarios' reports did not show, opened on the scenario whose resources they
 /// take, with what every layout before them showed: the coverage a run of every scenario in one
 /// pass has, read once over the reports of the runs that checked them one by one.
@@ -1661,12 +1683,9 @@ fn run_coverage(
     }
     let results: Vec<Mutex<Option<Result<Opened, String>>>> =
         per_app.iter().map(|_| Mutex::new(None)).collect();
-    let busy: Vec<usize> = per_app
-        .iter()
-        .enumerate()
-        .filter(|(_, indices)| !indices.is_empty())
-        .map(|(app, _)| app)
-        .collect();
+    // A worker pays for a font system of its own, and an app whose scenes need no view opened has
+    // none to open: only an app with one starts a worker.
+    let busy = apps_with_opens(apps, scenes, &per_app, seen);
     let failures: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
     let chain = |app: usize| -> Result<Opened, String> {
         let Some(indices) = per_app.get(app) else {
@@ -1756,12 +1775,9 @@ fn run_opens(
     }
     let results: Vec<Mutex<Option<Result<Opened, String>>>> =
         per_app.iter().map(|_| Mutex::new(None)).collect();
-    let busy: Vec<usize> = per_app
-        .iter()
-        .enumerate()
-        .filter(|(_, indices)| !indices.is_empty())
-        .map(|(app, _)| app)
-        .collect();
+    // As `run_coverage`: a scene's own frames only add to what is shown, so a scene that needs no
+    // view opened with nothing shown needs none with them either.
+    let busy = apps_with_opens(apps, scenes, &per_app, &Shown::new());
     // A scene whose views could not be opened is that scene's finding: the app's other scenes
     // are opened and read as they stand.
     let failures: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
