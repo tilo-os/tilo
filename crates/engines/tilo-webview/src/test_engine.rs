@@ -71,6 +71,11 @@ struct Inner {
     marks_page_end: bool,
     /// Addresses that fail to load, and the network error each fails with.
     failing: std::collections::HashMap<String, String>,
+    /// Whether a navigation's outcome waits until the test releases it, as a page that has
+    /// not committed its navigation.
+    hold_navigation_outcomes: bool,
+    /// The outcomes held, in the order their navigations were asked.
+    held_navigation_outcomes: Vec<WebViewEvent>,
     composition: bool,
     text_field: Option<super::TextField>,
     /// The texts released for one site this engine was written, in order.
@@ -334,6 +339,27 @@ impl TestEngine {
     /// history, and an owned navigation's outcome carries the error.
     pub fn fail_address(&self, uri: impl Into<String>, error: impl Into<String>) {
         self.lock_inner().failing.insert(uri.into(), error.into());
+    }
+
+    /// Hold every navigation's outcome until the test releases it, so a test decides when a
+    /// navigation commits.
+    pub fn hold_navigation_outcomes(&self) {
+        self.lock_inner().hold_navigation_outcomes = true;
+    }
+
+    /// Release the outcome of the navigation asked as `request_id`: the page committed it.
+    pub fn release_navigation(&self, request_id: u32) {
+        let mut inner = self.lock_inner();
+        if let Some(index) = inner
+            .held_navigation_outcomes
+            .iter()
+            .position(|event| {
+                matches!(event, WebViewEvent::NavigationOutcome { request_id: id, .. } if *id == request_id)
+            })
+        {
+            let event = inner.held_navigation_outcomes.remove(index);
+            inner.events.push(event);
+        }
     }
 
     /// Deliver `event` on the next drain, as the engine would on its own (a page
@@ -744,11 +770,16 @@ impl WebViewEngine for TestEngine {
         let error = self.navigate_locked(&mut inner, command).err();
         let uri = inner.history.get(inner.index).cloned().unwrap_or_default();
         let error = error.or_else(|| inner.failing.get(&uri).cloned());
-        inner.events.push(WebViewEvent::NavigationOutcome {
+        let outcome = WebViewEvent::NavigationOutcome {
             request_id,
             uri,
             error,
-        });
+        };
+        if inner.hold_navigation_outcomes {
+            inner.held_navigation_outcomes.push(outcome);
+        } else {
+            inner.events.push(outcome);
+        }
         Ok(())
     }
     fn set_visible(&self, visible: bool) {

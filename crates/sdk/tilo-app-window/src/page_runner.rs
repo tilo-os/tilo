@@ -115,6 +115,10 @@ pub enum Asked {
 ///
 /// # Errors
 /// The request is no JSON the page reads, or the window keeps no page.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per page request, each its own action"
+)]
 pub fn ask(
     page: &Page,
     request: &str,
@@ -220,6 +224,12 @@ pub fn ask(
         codec::Ask::PanelClose => {
             if_session(page, PageSession::close_panel);
             Ok(Asked::Answered(codec::accepted()))
+        }
+        // A navigation answers when the page commits it, not when the engine was handed it: an
+        // action that reads the page next reads the page it went to.
+        codec::Ask::Command(WebViewCommand::Navigate(url)) => {
+            let _ = engine_of(page);
+            session_of(page, |session| session.navigate(url)).map(Asked::Waiting)
         }
         codec::Ask::Command(command) => {
             engine_of(page).send(command);
@@ -519,6 +529,7 @@ pub fn prompts_waiting(page: &Page) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_webview::{WebViewEvent, test_engine::TestEngine};
 
     /// A window opened for an agent starts its page on a profile of its own, which holds none of
     /// the person's cookies, and opens none of the sign-ins they brought when the app asks: it
@@ -660,6 +671,105 @@ mod tests {
         assert!(
             read_package(|_| None, &file).is_err(),
             "a package this device does not hold is missing"
+        );
+    }
+
+    /// The navigation `page` asked for as `request`, waited on: the action the window holds
+    /// until the page commits it, so the app's next action acts on the page it went to.
+    fn navigation(page: &Page, request: &str) -> u32 {
+        match ask(page, request, None) {
+            Ok(Asked::Waiting(action)) => action,
+            Ok(Asked::Answered(answer)) => panic!(
+                "a navigation answers only once the page commits it, not at once with {answer}"
+            ),
+            Err(why) => panic!("a navigation could not be asked: {why}"),
+        }
+    }
+
+    /// A navigation answers when the page commits it, never when the engine was handed it: an
+    /// app that reads the page straight after going somewhere reads the page it went to, so no
+    /// read can run against a document the navigation already tore down.
+    #[test]
+    fn a_navigation_answers_when_the_page_commits_it() {
+        let engine = TestEngine::new();
+        engine.hold_navigation_outcomes();
+        let shared: SharedEngine = engine.clone();
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new(shared))));
+
+        let action = navigation(&page, r#"{"op":"navigate","url":"https://second.test/"}"#);
+        assert!(
+            answers(&page).is_empty(),
+            "the app was answered before its page committed the navigation"
+        );
+        assert!(
+            page.borrow().as_ref().expect("kept").waiting_for(action),
+            "the navigation gave up waiting for its page"
+        );
+
+        // The page commits: whose document is here now, and the answer the app waited on.
+        engine.release_navigation(action);
+        let answered = answers(&page);
+        assert_eq!(answered.len(), 1, "one navigation answers once");
+        let (answered_action, answer) = &answered[0];
+        assert_eq!(*answered_action, action);
+        let answer: serde_json::Value = serde_json::from_str(answer).expect("JSON");
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer["url"], "https://second.test/", "{answer}");
+    }
+
+    /// A navigation the engine cannot carry out answers the person with what went wrong instead
+    /// of leaving the action waiting for good.
+    #[test]
+    fn a_navigation_that_fails_answers_with_what_went_wrong() {
+        let engine = TestEngine::new();
+        engine.fail_address("https://gone.test/", "The site could not be reached");
+        let shared: SharedEngine = engine;
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new(shared))));
+
+        let action = navigation(&page, r#"{"op":"navigate","url":"https://gone.test/"}"#);
+        let answered = answers(&page);
+        assert_eq!(answered.len(), 1, "a failed navigation answers");
+        assert_eq!(answered[0].0, action);
+        let answer: serde_json::Value = serde_json::from_str(&answered[0].1).expect("JSON");
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(
+            answer["message"], "The site could not be reached",
+            "{answer}"
+        );
+    }
+
+    /// A navigation to another place in the document the page is on commits no load: it answers
+    /// at once, and a read after it reads that same document.
+    #[test]
+    fn a_navigation_within_the_shown_document_waits_on_no_load() {
+        let engine = TestEngine::new();
+        let shared: SharedEngine = engine.clone();
+        let page: Page = Rc::new(RefCell::new(Some(PageSession::new(shared))));
+        engine.push_event(WebViewEvent::UriChanged("https://page.test/one".to_owned()));
+        // The window reads the page's events each frame, so it knows the address it shows.
+        let _ = answers(&page);
+
+        let action = navigation(
+            &page,
+            r#"{"op":"navigate","url":"https://page.test/one#two"}"#,
+        );
+        let answered = answers(&page);
+        assert_eq!(
+            answered.len(),
+            1,
+            "a same-document navigation waits on no load"
+        );
+        assert_eq!(answered[0].0, action);
+        let answer: serde_json::Value = serde_json::from_str(&answered[0].1).expect("JSON");
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert!(
+            engine.commands().iter().any(|command| {
+                matches!(
+                    command,
+                    WebViewCommand::Navigate(url) if url.as_str() == "https://page.test/one#two"
+                )
+            }),
+            "the page was sent to the new place in its own document"
         );
     }
 }

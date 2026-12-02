@@ -29,7 +29,8 @@ use logins::VaultAnswer;
 
 use tilo_webview::{
     CredentialAction, CredentialRequest, ExtensionSidePanelChange, FileChooser, FillInto,
-    PageActor, PageFailure, PageReply, PageRequest, SharedEngine, WebViewCommand, WebViewEvent,
+    NavigationCommand, PageActor, PageFailure, PageNavigation, PageReply, PageRequest,
+    PageResourceNote, SharedEngine, WebViewCommand, WebViewEvent,
 };
 
 /// The most sign-ins loaded out of sight at once: the pages of an extension's sign-in a private
@@ -67,6 +68,12 @@ pub struct PageSession {
     next: u32,
     /// The actions whose answers have not come.
     waiting: BTreeSet<u32>,
+    /// The navigations whose answers have not come, by the address each goes to: a load's
+    /// failure names its address, never the action that asked for it.
+    navigating: HashMap<u32, String>,
+    /// The address the page showed last: a navigation within the document it is on commits
+    /// no new document, so it has nothing to wait for.
+    shown: String,
     /// The answers that came and wait to be carried to whoever asked.
     answers: Vec<(u32, Result<PageReply, PageFailure>)>,
     /// The engine's other events, in the order they came, for the view to show.
@@ -143,6 +150,8 @@ impl PageSession {
             engine,
             next: 0,
             waiting: BTreeSet::new(),
+            navigating: HashMap::new(),
+            shown: String::new(),
             answers: Vec::new(),
             events: VecDeque::new(),
             asks: Asks::default(),
@@ -219,9 +228,63 @@ impl PageSession {
     /// action behind this one.
     pub fn cancel(&mut self, action: u32) {
         if self.waiting.remove(&action) {
-            self.engine
-                .send(WebViewCommand::CancelPage { request_id: action });
+            if self.navigating.remove(&action).is_some() {
+                self.engine
+                    .send(WebViewCommand::CancelScopedNavigation { request_id: action });
+            } else {
+                self.engine
+                    .send(WebViewCommand::CancelPage { request_id: action });
+            }
         }
+    }
+
+    /// Navigate the page to `url` and answer its id: the answer comes in [`Self::poll`] and
+    /// [`Self::answers`] once the page commits the navigation, or once the engine says why it
+    /// did not. An action that reads the page next therefore reads the page it went to, never
+    /// the one it left or a page still on its way.
+    pub fn navigate(&mut self, url: String) -> u32 {
+        let request_id = self.next.wrapping_add(1);
+        self.next = request_id;
+        self.waiting.insert(request_id);
+        // A navigation to another place in the document the page is on commits nothing: there
+        // is no load to wait for, and a read after it reads that same document.
+        if self.shown != url && without_fragment(&self.shown) == without_fragment(&url) {
+            self.engine.send(WebViewCommand::Navigate(url.clone()));
+            self.waiting.remove(&request_id);
+            self.answers.push((request_id, Ok(navigation_reply(url))));
+            return request_id;
+        }
+        self.navigating.insert(request_id, url.clone());
+        if let Err(why) = self
+            .engine
+            .navigate_owned(request_id, NavigationCommand::Navigate { url: url.clone() })
+        {
+            // The engine refused the navigation outright: answer now, so nobody waits on a
+            // navigation that never started, and say it where the page would be, as a failed
+            // unowned navigation does.
+            self.waiting.remove(&request_id);
+            self.navigating.remove(&request_id);
+            self.events.push_back(WebViewEvent::LoadFailed {
+                uri: url,
+                error: why.clone(),
+            });
+            self.answers
+                .push((request_id, Err(PageFailure::new("refused", why))));
+        }
+        request_id
+    }
+
+    /// Answer the navigation `request_id` as it ended, when the app still waits on it.
+    fn navigation_answered(&mut self, request_id: u32, uri: String, error: Option<&String>) {
+        if !self.waiting.remove(&request_id) {
+            return;
+        }
+        self.navigating.remove(&request_id);
+        let answer = match error {
+            None => Ok(navigation_reply(uri)),
+            Some(why) => Err(PageFailure::new("refused", why.clone())),
+        };
+        self.answers.push((request_id, answer));
     }
 
     /// Take what the engine reported: the answers to the actions asked, and the page's other
@@ -442,6 +505,30 @@ impl PageSession {
                 WebViewEvent::FullscreenChanged(on) if self.asks.fullscreen != *on => {
                     self.notes.push(codec::fullscreen_note(*on));
                 }
+                // A navigation the app asked for ended: the action that asked for it is
+                // answered, so what it does next acts on the page it went to.
+                WebViewEvent::NavigationOutcome {
+                    request_id,
+                    uri,
+                    error,
+                } => {
+                    self.navigation_answered(*request_id, uri.clone(), error.as_ref());
+                }
+                // A load the engine could not start names its address, never the action that
+                // asked for it: the one navigation waiting on that address ends as it did.
+                WebViewEvent::LoadFailed { uri, error } => {
+                    let failed = self
+                        .navigating
+                        .iter()
+                        .find(|(_, address)| address.as_str() == uri.as_str())
+                        .map(|(request_id, _)| *request_id);
+                    if let Some(request_id) = failed {
+                        self.navigation_answered(request_id, uri.clone(), Some(error));
+                    }
+                }
+                // The address the page shows: a navigation to another place in this document
+                // has nothing to commit, and is answered without waiting for a load.
+                WebViewEvent::UriChanged(uri) => self.shown.clone_from(uri),
                 _ => {}
             }
             self.asks.apply(&event);
@@ -1087,6 +1174,25 @@ impl Drop for PageSession {
             tilo_webview::chromium::release_private_root(&root);
         }
     }
+}
+
+/// What a page that went to `uri` answers the action that sent it there.
+fn navigation_reply(uri: String) -> PageReply {
+    PageReply {
+        url: uri,
+        message: String::new(),
+        outline: None,
+        data: None,
+        image: None,
+        navigation: PageNavigation::Started,
+        loading: false,
+        record: PageResourceNote::default(),
+    }
+}
+
+/// `url` without its fragment: two addresses that differ only in it name the same document.
+fn without_fragment(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(address, _)| address)
 }
 
 #[cfg(test)]
