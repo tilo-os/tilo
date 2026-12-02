@@ -495,7 +495,6 @@ impl Default for Metrics {
 #[derive(Clone, Debug, Default)]
 struct ColumnFit {
     capable: Vec<bool>,
-    compact_now: Vec<bool>,
     full: Vec<Option<f64>>,
     compact: bool,
     /// The index of the first action that belongs in the menu: the row shows its everyday actions
@@ -2824,9 +2823,7 @@ impl NavShell {
         let mut gave = false;
         for (part, header) in fit.iter_mut().zip(self.headers.iter_mut()) {
             let fitted = fit_of(header);
-            gave |= part.capable != fitted.capable
-                || part.compact_now != fitted.compact_now
-                || part.primary != fitted.primary;
+            gave |= part.capable != fitted.capable || part.primary != fitted.primary;
             if part.full.len() != fitted.capable.len() {
                 part.full = vec![None; fitted.capable.len()];
                 part.compact = false;
@@ -2849,15 +2846,15 @@ impl NavShell {
                     continue;
                 }
                 let want = part.compact && !(part.words_labelled && Some(i) == part.words);
-                if part.compact_now.get(i).copied() == Some(want) {
-                    continue;
-                }
-                if let Some(button) = button_of_mut(&mut **action) {
+                // The host rebuilds a view's actions whenever the view changes, and a rebuilt
+                // action is a fresh button with its label back: what the row wants is compared
+                // with the button as it stands now on every layout, never with what it set on a
+                // button a rebuild has replaced.
+                if let Some(button) = button_of_mut(&mut **action)
+                    && button.is_shown_compact() != want
+                {
                     button.set_compact_toolbar_presentation(want);
                     gave = true;
-                    if let Some(now) = part.compact_now.get_mut(i) {
-                        *now = want;
-                    }
                 }
             }
         }
@@ -3984,11 +3981,10 @@ impl Widget for NavShell {
 }
 
 /// What a header's actions can do as they stand now: which give up their label when the row is
-/// short, which have already done so, where the row's menu begins, the one action the row never
-/// gives up, and the controls it hosts among them.
+/// short, where the row's menu begins, the one action the row never gives up, and the controls it
+/// hosts among them.
 struct HeaderFit {
     capable: Vec<bool>,
-    compact_now: Vec<bool>,
     menu_from: Option<usize>,
     /// The app's own primary action, which keeps its words longest.
     words: Option<usize>,
@@ -4021,7 +4017,6 @@ fn action_in_menu(
 /// never gives up.
 fn keep_fitted(part: &mut ColumnFit, fitted: HeaderFit) {
     part.capable = fitted.capable;
-    part.compact_now = fitted.compact_now;
     part.menu_from = fitted.menu_from;
     part.words = fitted.words;
     part.primary = fitted.primary;
@@ -4033,11 +4028,6 @@ fn fit_of(header: &Header) -> HeaderFit {
         .actions
         .iter()
         .map(|action| button_of(&**action).is_some_and(Button::shrinks_to_icon))
-        .collect();
-    let compact_now: Vec<bool> = header
-        .actions
-        .iter()
-        .map(|action| button_of(&**action).is_some_and(Button::is_shown_compact))
         .collect();
     let menu_from = header
         .actions
@@ -4067,7 +4057,6 @@ fn fit_of(header: &Header) -> HeaderFit {
         .collect();
     HeaderFit {
         capable,
-        compact_now,
         menu_from,
         words,
         primary,

@@ -1971,3 +1971,39 @@ fn an_app_s_menu_rows_keep_the_window_its_one_more() {
         "the window keeps one More for the app's rows: {more:?}"
     );
 }
+
+/// The host rebuilds a view's actions whenever the view changes, and a rebuilt action is a fresh
+/// button with its label back. The row still has no room for the label, so the fresh action must be
+/// folded to its icon again: the row compares the button's presentation with what it wants on every
+/// layout, never a remembered one.
+#[test]
+fn a_rebuilt_action_stays_compact() {
+    fn save() -> Element {
+        Box::new(
+            Button::new("save", "Save this request to the shared collection")
+                .with_icon(tilo_ui_base::icons::Icon::Plus),
+        )
+    }
+    let shell = NavShell::new()
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header("Request", vec![save()]);
+    let mut h = harness(shell, 320, 700, Theme::dark());
+    settle(&mut h, 320, 700);
+    let compact = rect_named(&h, "save").expect("the action stands");
+    assert!(
+        compact.width() < 64.0,
+        "a narrow row folds the action to its icon: {compact:?}"
+    );
+    {
+        let mut shell = h.root_mut::<NavShell>();
+        let views = tilo_ui_base::component::Described::part_views(&mut *shell, "actions")
+            .expect("the header takes its actions");
+        views.replace(0, save());
+    }
+    settle(&mut h, 320, 700);
+    let rebuilt = rect_named(&h, "save").expect("the rebuilt action stands");
+    assert!(
+        rebuilt.width() < 64.0,
+        "a rebuilt action is folded to its icon again: {rebuilt:?}"
+    );
+}

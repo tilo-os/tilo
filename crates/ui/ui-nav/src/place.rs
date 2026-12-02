@@ -261,14 +261,18 @@ fn place_header(
     fit.tabs = tabs;
     if fit.capable.len() != items.len() {
         fit.capable.resize(items.len(), false);
-        fit.compact_now.resize(items.len(), false);
         fit.full.resize(items.len(), None);
     }
     let mut full = Vec::with_capacity(items.len());
     let mut compact = Vec::with_capacity(items.len());
     for (i, (index, w, _)) in items.iter().enumerate() {
         let capable = fit.capable.get(i).copied().unwrap_or(false);
-        let now = fit.compact_now.get(i).copied().unwrap_or(false);
+        // Whether the button stands folded now, as it is, not as an earlier layout left it: the
+        // host may have rebuilt the view's action since.
+        let now = ctx
+            .widget(*index)
+            .and_then(super::button_of)
+            .is_some_and(|button| button.is_shown_compact());
         if capable && now {
             full.push(fit.full.get(i).copied().flatten().unwrap_or(*w));
             compact.push(*w);
