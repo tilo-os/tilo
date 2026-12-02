@@ -74,7 +74,10 @@ pub mod person_telling;
 pub mod press_arguments;
 pub mod press_points;
 mod vault;
-pub use vault::{VAULT_ITEM_KIND, VAULT_SECRET_ANSWERS, item_param, takes_item};
+pub use vault::{
+    ItemRef, VAULT_FIND, VAULT_ITEM_KIND, VAULT_KEEP, VAULT_PROVIDER, VAULT_RELEASE,
+    VAULT_RESOURCE, VAULT_SECRET_ANSWERS, item_param, takes_item, vault_target,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub mod probe;
 mod providers;
@@ -440,6 +443,14 @@ pub const SERVER_ACCOUNT_PROVIDER: &str = "tilo.server";
 
 /// The provider that answers a workspace's events under.
 pub const WORKSPACE_EVENTS_PROVIDER: &str = "tilo.events";
+
+/// The provider a person's session answers its own actions under: the same name its API
+/// publishes them as, so a catalogue that names a session action names it here too.
+pub const SESSION_ACTIONS_PROVIDER: &str = "so.tilo.session";
+
+/// The provider a person's session serves the workspace's activity under: the feed and the
+/// notices their windows show.
+pub const WORKSPACE_ACTIVITY_PROVIDER: &str = "tilo.activity";
 
 /// The provider a moderation turn reaches a person's recorded changes under.
 pub const MODERATION_PROVIDER: &str = "tilo.moderation";

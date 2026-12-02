@@ -45,7 +45,6 @@ settings-model = { package = "tilo-settings-model", version = "0.1.0", path = ".
 # closed: the rows a palette and the device's search both read.
 tilo-search = { version = "0.1.0", path = "../../platform/search", optional = true }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false, optional = true }
-fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../../core/fleet-catalogue" }
 
 [features]
 # Directory watches: the identity and dictionary directories.
@@ -55,6 +54,9 @@ model = ["dep:tilo-resource"]
 search = ["dep:tilo-search", "dep:tilo-resource", "dep:tilo-ui-base"]
 
 [dev-dependencies]
+# The parameters the search names are the ones Settings' committed surface declares: a test holds
+# the two together, and the store itself reaches no fleet catalogue.
+fleet-catalogue = { package = "tilo-fleet-catalogue", path = "../../core/fleet-catalogue" }
 tilo-files = { path = "../../platform/tilo-files", features = ["test-support"] }
 # Thread-scoped wall-clock scopes for the tests that place a row in time.
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }

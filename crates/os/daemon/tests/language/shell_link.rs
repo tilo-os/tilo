@@ -179,7 +179,11 @@ fn request(provider: &str, resource: &str, action: &str, echo: &str) -> InvokeRe
 fn shell_of(host: &host::Host) -> ShellClient {
     let link = host.daemon().shell_link().unwrap();
     link.set_nonblocking(true).unwrap();
-    ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0
+    ShellClient::open(
+        tokio::net::UnixStream::from_std(link).unwrap(),
+        tilo_action_calls::serve,
+    )
+    .0
 }
 
 /// How the call `id` ends at the daemon's dispatch, as the person follows it.
@@ -735,7 +739,10 @@ fn started_shell(
     let link = std::os::unix::net::UnixStream::from(link);
     link.set_nonblocking(true).unwrap();
     let _inside = runtime.enter();
-    let (shell, _) = ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap());
+    let (shell, _) = ShellClient::open(
+        tokio::net::UnixStream::from_std(link).unwrap(),
+        tilo_action_calls::serve,
+    );
     (session, socket, shell)
 }
 

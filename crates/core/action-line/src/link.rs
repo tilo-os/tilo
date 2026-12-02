@@ -1,7 +1,8 @@
 //! One connection that asks and answers: both ends of a local socket call the providers the
 //! other end serves, over the line wire, through one router. Each end is a [`LineClient`] of the
-//! other's providers and serves its own as [`crate::serve_lines_with`] serves a connection, so a
-//! call either way is the same frame an app's connection carries, admitted the same way.
+//! other's providers and answers its own through the dispatcher whoever opened it hands in
+//! ([`Link::answering`]), so a call either way is the same frame an app's connection carries,
+//! admitted the same way. Serving a whole connection as one provider is `tilo-action-line-serve`'s.
 //!
 //! Open descriptors travel on the same connection ([`Link::hand`]): each end numbers what it hands
 //! in order from zero, the descriptors ride with the bytes written after them, and a frame names
@@ -23,15 +24,15 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
+use crate::LineClient;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags,
 };
-use tilo_action_line::LineClient;
 use tilo_actions::outcome::{ActionOutput, InvocationId};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, Completer, MAX_REMOTE_ACTION_FRAME_BYTES, Pending,
-    ReceiptStatus, RemoteActionFrame, RemoteActionMessage, UpdateMark, pending, refuse,
+    ReceiptStatus, RemoteActionFrame, RemoteActionMessage, Serve, UpdateMark, pending, refuse,
 };
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
@@ -116,14 +117,16 @@ struct Calls<H> {
     made: Mutex<std::collections::HashMap<InvocationId, (H, Caller)>>,
     order: Mutex<VecDeque<InvocationId>>,
     running: Mutex<std::collections::HashSet<InvocationId>>,
+    serve: Serve,
 }
 
-impl<H> Default for Calls<H> {
-    fn default() -> Self {
+impl<H> Calls<H> {
+    fn new(serve: Serve) -> Self {
         Self {
             made: Mutex::default(),
             order: Mutex::default(),
             running: Mutex::default(),
+            serve,
         }
     }
 }
@@ -165,7 +168,8 @@ impl<H: ActionProvider + Clone + Send + Sync + 'static> Calls<H> {
         }
         let message = frame.message;
         let unanswered = refuse(&message, ActionCallError::Unanswered);
-        let Some(answer) = tilo_action_calls::serve(&provider, &caller, message) else {
+        let asking: Arc<dyn ActionProvider + Send + Sync> = Arc::new(provider);
+        let Some(answer) = (self.serve)(&asking, &caller, message) else {
             return match unanswered {
                 Some(unanswered) => Pending::ready(unanswered),
                 None => pending().1,
@@ -239,8 +243,9 @@ impl Link {
     pub fn open<H: ActionProvider + Clone + Send + Sync + 'static>(
         stream: UnixStream,
         tree: Tree<H>,
+        serve: Serve,
     ) -> io::Result<Self> {
-        let calls = Arc::new(Calls::<H>::default());
+        let calls = Arc::new(Calls::<H>::new(serve));
         let ended = Arc::clone(&calls);
         let tree = Mutex::new(tree);
         Self::answering(
@@ -277,7 +282,7 @@ impl Link {
                     Err(error) => {
                         write_answer(
                             &outbound,
-                            tilo_action_line::line_refusal("parse_error", &error.to_string()),
+                            crate::line_refusal("parse_error", &error.to_string()),
                         );
                         continue;
                     }
@@ -677,10 +682,8 @@ fn answer_line(answer: RemoteActionMessage, too_large: Option<RemoteActionMessag
     match RemoteActionFrame::new(answer).encode() {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(error) => {
-            let refused = too_large.map(tilo_action_line::frame_line);
-            refused.unwrap_or_else(|| {
-                tilo_action_line::line_refusal("unavailable", &error.to_string())
-            })
+            let refused = too_large.map(crate::frame_line);
+            refused.unwrap_or_else(|| crate::line_refusal("unavailable", &error.to_string()))
         }
     }
 }

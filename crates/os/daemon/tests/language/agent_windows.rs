@@ -302,8 +302,10 @@ fn a_view_an_agent_opens_stands_on_the_layout_the_persons_shell_reads() {
         // does.
         let link = host.daemon().shell_link().unwrap();
         link.set_nonblocking(true).unwrap();
-        let (shell, _) =
-            runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap());
+        let (shell, _) = runtime_collab::ShellClient::open(
+            tokio::net::UnixStream::from_std(link).unwrap(),
+            tilo_action_calls::serve,
+        );
         let deadline = Instant::now() + READ_BOUND;
         let (apps, opened_by) = loop {
             let message = RemoteActionMessage::ResourceRead {

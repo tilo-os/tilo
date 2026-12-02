@@ -184,7 +184,11 @@ fn the_workspace_a_shell_starts_with_after_the_first_sign_in_answers_at_once() {
         link.set_nonblocking(true).unwrap();
         let shell = {
             let _inside = runtime.enter();
-            runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0
+            runtime_collab::ShellClient::open(
+                tokio::net::UnixStream::from_std(link).unwrap(),
+                tilo_action_calls::serve,
+            )
+            .0
         };
         founds_and_answers(&runtime, &shell);
         drop(shell);

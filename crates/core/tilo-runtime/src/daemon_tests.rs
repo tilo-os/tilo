@@ -2352,7 +2352,7 @@ fn a_session_started_with_a_link_starts_a_nested_shell_with_its_own_link_and_win
             .unwrap();
         runtime.block_on(async {
             let link = tokio::net::UnixStream::from_std(link).unwrap();
-            let (shell, _) = runtime_collab::ShellClient::open(link);
+            let (shell, _) = runtime_collab::ShellClient::open(link, tilo_action_calls::serve);
             let answer = shell
                 .call(runtime_collab::wire::shell::ShellCall::Workspaces)
                 .await;
@@ -2471,8 +2471,10 @@ fn a_session_started_with_a_link_starts_a_nested_shell_with_its_own_link_and_win
         .unwrap();
     runtime.block_on(async {
         parent.set_nonblocking(true).unwrap();
-        let (shell, _) =
-            runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(parent).unwrap());
+        let (shell, _) = runtime_collab::ShellClient::open(
+            tokio::net::UnixStream::from_std(parent).unwrap(),
+            tilo_action_calls::serve,
+        );
         let answer = shell
             .call(runtime_collab::wire::shell::ShellCall::Workspaces)
             .await;

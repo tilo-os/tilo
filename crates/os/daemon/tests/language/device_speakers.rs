@@ -57,6 +57,7 @@ async fn record(host: &Host, invoke: &tilo_resource::Invoke<Devices>) {
     let (_, _, shell) = tilo_session_client::daemon_documents::on_daemon(
         Ok(runtime_collab::ShellClient::open(
             tokio::net::UnixStream::from_std(stream).expect("a socket"),
+            tilo_action_calls::serve,
         )
         .0),
         tokio::runtime::Handle::current(),
@@ -95,6 +96,7 @@ async fn link(host: &Host) -> tokio::net::UnixStream {
         .expect("the link is made nonblocking");
     let shell = runtime_collab::ShellClient::open(
         tokio::net::UnixStream::from_std(stream).expect("a socket"),
+        tilo_action_calls::serve,
     )
     .0;
     shell

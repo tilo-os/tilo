@@ -46,6 +46,7 @@ fn end<H: ActionProvider + Clone + Send + Sync + 'static>(
     Link::open(
         stream,
         Box::new(move |_| Ok((provider.clone(), caller.clone()))),
+        tilo_action_calls::serve,
     )
     .unwrap()
 }
@@ -103,6 +104,7 @@ fn a_refused_call_is_refused_through_the_connection() {
             }),
             _ => Ok((Arc::clone(&provider), Caller::local_person("ada"))),
         }),
+        tilo_action_calls::serve,
     )
     .unwrap();
     let session = end(session, named("session"), Caller::local_system());
@@ -359,6 +361,7 @@ fn a_call_in_flight_when_the_daemon_restarts_is_refused_or_asked_once_more() {
         Link::open(
             stream,
             Box::new(|_| Ok((named("session"), Caller::local_system()))),
+            tilo_action_calls::serve,
         )
     };
     let first = open(daemon.dial().unwrap()).unwrap();
@@ -470,6 +473,7 @@ fn a_slow_call_holds_up_no_call_after_it() {
                 )),
             }
         }),
+        tilo_action_calls::serve,
     )
     .unwrap();
     let daemon = end(daemon, named("daemon"), Caller::local_person("ada"));

@@ -1122,7 +1122,7 @@ fn link(
             let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
             opening.extend_from_slice(&secret);
             link.write_all(&opening).await.expect("the link opens");
-            runtime_collab::ShellClient::open(link).0
+            runtime_collab::ShellClient::open(link, tilo_action_calls::serve).0
         })
         .expect("the runtime runs")
 }

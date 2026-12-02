@@ -594,7 +594,7 @@ mod tests {
         let shell = runtime.block_on(async {
             let link = tokio::net::UnixStream::from_std(link).expect("the link on the runtime");
             DaemonShell::new(
-                Ok(runtime_collab::ShellClient::open(link).0),
+                Ok(runtime_collab::ShellClient::open(link, tilo_action_calls::serve).0),
                 tokio::runtime::Handle::current(),
             )
         });

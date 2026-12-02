@@ -45,7 +45,7 @@ pub fn inherited_link(
     let _entered = runtime.enter();
     let link = tokio::net::UnixStream::from_std(link)
         .map_err(|error| format!("the link the device's daemon handed this desktop: {error}"))?;
-    Ok(ShellClient::open(link))
+    Ok(ShellClient::open(link, tilo_action_calls::serve))
 }
 
 /// What asking the daemon for a link with a one-use secret answered: the shell's link, or that

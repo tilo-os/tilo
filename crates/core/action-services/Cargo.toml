@@ -15,8 +15,6 @@ path = "src/lib.rs"
 
 [dependencies]
 tilo-actions = { version = "0.1.0", path = "../actions" }
-# The schema a reference to a vault item is read by.
-tilo-resource = { version = "0.1.0", path = "../tilo-resource" }
 tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 # The stores a workspace keeps beside its records: what each of their actions writes and which
 # answer a secret.

@@ -495,9 +495,11 @@ async fn device_serving(
     });
     let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
     opening.extend_from_slice(&secret);
-    let shell =
-        runtime_collab::ShellClient::open(Endpoint::connect(&daemon_socket, &opening).await.stream)
-            .0;
+    let shell = runtime_collab::ShellClient::open(
+        Endpoint::connect(&daemon_socket, &opening).await.stream,
+        tilo_action_calls::serve,
+    )
+    .0;
     let seat_socket = dir.path().join("seat.sock");
     let seat = seat::AppSocket::bind(&seat_socket).unwrap();
     Device {
@@ -819,7 +821,11 @@ async fn a_shells_hand_over_secret_admits_its_seats_account_alone() {
         async move {
             let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
             opening.extend_from_slice(&secret);
-            runtime_collab::ShellClient::open(Endpoint::connect(&socket, &opening).await.stream).0
+            runtime_collab::ShellClient::open(
+                Endpoint::connect(&socket, &opening).await.stream,
+                tilo_action_calls::serve,
+            )
+            .0
         }
     };
     let refused = linked(device.links.make(caller))
@@ -1765,6 +1771,7 @@ async fn own_shell(host: &Device) -> (runtime_collab::ShellClient, tilo_user_ide
         Endpoint::connect(&host.daemon_socket, &opening)
             .await
             .stream,
+        tilo_action_calls::serve,
     )
     .0;
     (shell, own)

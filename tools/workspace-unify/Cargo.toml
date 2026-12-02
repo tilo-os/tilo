@@ -2342,7 +2342,6 @@ doc = false
 "tilo-face" = { path = "../../crates/platform/tilo-face", default-features = false, features = [] }
 "tilo-failure" = { path = "../../crates/platform/tilo-failure", default-features = false, features = [] }
 "tilo-files" = { path = "../../crates/platform/tilo-files", default-features = false, features = ["json", "test-support", "watch"] }
-"tilo-fleet-catalogue" = { path = "../../crates/core/fleet-catalogue", default-features = false, features = [] }
 "tilo-font-catalog" = { path = "../../crates/platform/font-catalog", default-features = false, features = [] }
 "tilo-formats" = { path = "../../crates/ui/tilo-formats", default-features = false, features = ["model"] }
 "tilo-headless-schema" = { path = "../../crates/platform/headless-schema", default-features = false, features = [] }
@@ -5540,7 +5539,6 @@ doc = false
 "tilo-face" = { path = "../../crates/platform/tilo-face", default-features = false, features = [] }
 "tilo-failure" = { path = "../../crates/platform/tilo-failure", default-features = false, features = [] }
 "tilo-files" = { path = "../../crates/platform/tilo-files", default-features = false, features = ["json", "watch"] }
-"tilo-fleet-catalogue" = { path = "../../crates/core/fleet-catalogue", default-features = false, features = [] }
 "tilo-font-catalog" = { path = "../../crates/platform/font-catalog", default-features = false, features = [] }
 "tilo-formats" = { path = "../../crates/ui/tilo-formats", default-features = false, features = [] }
 "tilo-fs-content" = { path = "../../crates/core/fs-content", default-features = false, features = [] }

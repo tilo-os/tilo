@@ -75,6 +75,7 @@ pub mod realtime;
 pub mod receipt;
 pub mod record_id;
 pub mod redaction;
+pub mod refusal;
 pub mod role;
 pub mod scope;
 pub mod signer;
@@ -131,7 +132,7 @@ pub use document_transfer::{
     MAX_DOCUMENT_TRANSFER_BYTES, Transfers,
 };
 pub use identity::{AttestationId, AvatarBytes};
-pub use member::{Member, Person};
+pub use member::{Member, MemberList, Person};
 pub use mls_governance::{
     JoinMaterial, Joining, MAX_COMMIT_DEVICES, MLS_ACCESS_VERSION, MLS_GOVERNANCE_VERSION,
     MlsAccessRequestV1, MlsGovernanceAction, MlsGovernanceError, MlsGovernanceFrame,
@@ -164,6 +165,7 @@ pub use redaction::{
     MAX_REDACTION_REASON_BYTES, OpId, RedactRequest, RedactedMarker, RedactionError,
     encode_redact_payload, hash_target_op, parse_redact_payload,
 };
+pub use refusal::{RefusalReason, WriteRefusal};
 pub use role::{ArtifactKind, OpKind, Role};
 pub use stamp::Stamp;
 pub use tilo_member_types::{MemberId, PersonId, PersonIdError};

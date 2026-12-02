@@ -87,7 +87,7 @@ async fn shell_on_a_joined_workspace(
     let mut opening = SHELL_MAGIC.to_vec();
     opening.extend_from_slice(&secret);
     link.write_all(&opening).await.unwrap();
-    let (shell, _) = runtime_collab::ShellClient::open(link);
+    let (shell, _) = runtime_collab::ShellClient::open(link, tilo_action_calls::serve);
     (serving, member, created, member_cert, shell, dispatch)
 }
 

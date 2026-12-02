@@ -450,8 +450,10 @@ impl Computer {
     fn of(daemon: &Daemon, workspace: &str) -> Self {
         let link = daemon.shell_link().unwrap();
         link.set_nonblocking(true).unwrap();
-        let (shell, _) =
-            runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap());
+        let (shell, _) = runtime_collab::ShellClient::open(
+            tokio::net::UnixStream::from_std(link).unwrap(),
+            tilo_action_calls::serve,
+        );
         Self {
             shell,
             workspace: workspace.to_owned(),

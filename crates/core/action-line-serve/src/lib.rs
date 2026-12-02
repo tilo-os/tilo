@@ -93,8 +93,6 @@ pub(crate) const LOOK_SLACK: Duration = Duration::from_secs(2);
 
 #[cfg(not(target_arch = "wasm32"))]
 mod lines;
-#[cfg(unix)]
-pub mod link;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod shells;
 #[cfg(not(target_arch = "wasm32"))]

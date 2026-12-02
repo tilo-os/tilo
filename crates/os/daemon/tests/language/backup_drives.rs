@@ -95,7 +95,11 @@ fn session_drives(plugged: Arc<Mutex<Option<PathBuf>>>) -> Arc<TestProvider> {
 fn shell_of(host: &host::Host) -> ShellClient {
     let link = host.daemon().shell_link().unwrap();
     link.set_nonblocking(true).unwrap();
-    ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0
+    ShellClient::open(
+        tokio::net::UnixStream::from_std(link).unwrap(),
+        tilo_action_calls::serve,
+    )
+    .0
 }
 
 /// The plan, as the workspace holds it now.

@@ -22,8 +22,6 @@ mod workspace_text;
 
 pub use join_error::{JoinError, invitation_workspace, names_its_person, system_time};
 
-use std::collections::BTreeMap;
-
 use base64::Engine as _;
 pub use collab_types::WorkspaceId;
 use ed25519_dalek::Verifier as _;
@@ -114,51 +112,9 @@ pub struct DocumentRow {
     pub heads: Vec<String>,
 }
 
-/// A workspace's member list, and the devices each member holds now.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemberList {
-    pub members: Vec<Member>,
-    /// The device keys of each member, by the member whose root certified them.
-    #[serde(with = "devices_by_member")]
-    pub devices: BTreeMap<MemberId, Vec<[u8; 32]>>,
-}
-
-/// A member is no JSON object key, and the daemon publishes a reading that holds this list as
-/// JSON: the devices travel as pairs of member and keys, which postcard writes as it writes the
-/// map.
-mod devices_by_member {
-    use std::collections::BTreeMap;
-
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    use super::MemberId;
-
-    pub(super) fn serialize<S: Serializer>(
-        devices: &BTreeMap<MemberId, Vec<[u8; 32]>>,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(devices)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<BTreeMap<MemberId, Vec<[u8; 32]>>, D::Error> {
-        Ok(Vec::<(MemberId, Vec<[u8; 32]>)>::deserialize(deserializer)?
-            .into_iter()
-            .collect())
-    }
-}
-
-impl MemberList {
-    /// The member whose device `device` is.
-    #[must_use]
-    pub fn member_of(&self, device: &[u8; 32]) -> Option<&Member> {
-        self.devices
-            .iter()
-            .find(|(_, devices)| devices.contains(device))
-            .and_then(|(id, _)| self.members.iter().find(|member| &member.id == id))
-    }
-}
+/// A workspace's member list and the devices each member holds are the collaboration types'
+/// (`collab_types::MemberList`).
+pub use collab_types::MemberList;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransportHint {

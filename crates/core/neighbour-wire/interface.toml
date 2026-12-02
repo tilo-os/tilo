@@ -37,6 +37,7 @@ sources = [
     "crates/core/actions/src/framework.rs",
     "crates/core/actions/src/contract.rs",
     "crates/core/actions/src/entry.rs",
+    "crates/core/collab-types/src/refusal.rs",
     "crates/core/collab-types/src/role.rs",
     "crates/core/action-policy/src/grant.rs",
     "crates/core/collab-types/src/workspace_id.rs",

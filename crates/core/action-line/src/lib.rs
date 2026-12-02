@@ -3,12 +3,17 @@
 //! channel each read a line and write the line that answers it.
 //!
 //! This is the caller's side: [`LineClient`], the one client of the line wire, the connection a
-//! launcher hands the programs it starts, and how a frame is written as a line. Answering a line
-//! as a provider is `tilo-action-line-serve`'s, which only the hosts that answer depend on.
+//! launcher hands the programs it starts, and how a frame is written as a line. [`link`] is one
+//! connection that asks and answers both ways, its answers decided by whoever opens it.
+//! Answering a line as a provider is `tilo-action-line-serve`'s, which only the hosts that answer
+//! depend on.
 
 use serde_json::json;
 
 use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+
+#[cfg(unix)]
+pub mod link;
 
 /// `message` as the line a socket writes.
 #[must_use]

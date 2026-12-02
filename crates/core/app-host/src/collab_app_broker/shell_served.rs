@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-use tilo_action_line_serve::link::Link;
+use tilo_action_line::link::Link;
 use tilo_action_services::session_actions;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Admitted, Caller, CataloguePage, CatalogueQuery, Completer,
@@ -607,7 +607,7 @@ mod tests {
     async fn a_program_another_seat_handed_over_never_reaches_this_seats_providers() {
         let providers = Providers::default();
         let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
-        let link = tilo_action_line_serve::link::Link::answering(
+        let link = tilo_action_line::link::Link::answering(
             ours,
             std::sync::Arc::new(|_| tilo_actions::remote::pending().1),
             Box::new(|| {}),

@@ -442,6 +442,7 @@ async fn mcp_server(
         .expect("the link is made nonblocking");
     let client = runtime_collab::ShellClient::open(
         tokio::net::UnixStream::from_std(link).expect("a socket"),
+        tilo_action_calls::serve,
     )
     .0;
     let shell = DaemonShell::new(Ok(client), tokio::runtime::Handle::current());

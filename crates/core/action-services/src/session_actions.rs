@@ -19,7 +19,7 @@
 
 /// The provider the session answers its own actions under: the same name its own API
 /// publishes them as, so a catalogue that names a session action names it here too.
-pub const PROVIDER: &str = "so.tilo.session";
+pub use tilo_actions::remote::SESSION_ACTIONS_PROVIDER as PROVIDER;
 
 /// The resource the session publishes inviting on: the links into a workspace, the invite sheet,
 /// and adding another device or an agent of the person's.

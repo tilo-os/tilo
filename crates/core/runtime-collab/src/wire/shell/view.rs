@@ -10,10 +10,9 @@
 
 use std::collections::BTreeMap;
 
-use collab_types::Role;
+use collab_types::{Member, MemberList, Role};
 use serde::{Deserialize, Serialize};
 use tilo_action_policy::WorkspacePolicy;
-use tilo_workspace_join::{Member, MemberList};
 
 /// What a workspace's calls allow: the rule of each channel, and the person of each member
 /// device (by device key).
@@ -106,7 +105,7 @@ pub enum Part {
     /// What its calls allow and whose each member device is, a [`CallGateReading`].
     CallGate,
     /// Where the devices keeping it are reached, as each signed it: a list of
-    /// [`tilo_workspace_join::TransportHint`].
+    /// `tilo_workspace_join::TransportHint`.
     Keeping,
     /// The apps the workspace runs, each its id and, where it names one it runs no version of
     /// yet, the reason: a list of pairs.
@@ -294,7 +293,7 @@ pub struct WorkspaceReading {
     #[serde(with = "labels_by_key")]
     pub device_labels: BTreeMap<[u8; 32], String>,
     /// What its record refuses to take of this device, kept until the person sees why.
-    pub write_refusals: Vec<neighbour_wire::WriteRefusal>,
+    pub write_refusals: Vec<collab_types::WriteRefusal>,
     /// The records whose stored history the device refused when it opened the workspace, with
     /// why: not read until a device of the workspace sends their history again
     /// (the quarantined records).

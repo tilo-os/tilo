@@ -1,5 +1,5 @@
 //! A person's shell's link to the daemon ([`runtime_collab::wire::shell`]), served as one
-//! action-wire connection both ways (`tilo_action_line_serve::link`): the shell's own calls are
+//! action-wire connection both ways (`tilo_action_line::link`): the shell's own calls are
 //! actions of [`SHELL_ACTIONS`], answered from the dispatch's [`ShellServices`] as the person it
 //! admitted; every other frame it sends is asked of the device's one dispatch; and the providers
 //! it serves there are called back on the same connection.
@@ -14,7 +14,7 @@ use tilo_person_services::PersonServices;
 use runtime_collab::wire::shell::{
     SHELL_ACTIONS, SHELL_MAGIC, ShellCall, ShellMemberChange, ShellReply,
 };
-use tilo_action_line_serve::link::{Answers, Link};
+use tilo_action_line::link::{Answers, Link};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, Caller, Completer, InvocationReceipt, InvokeArgument, ReceiptStatus,

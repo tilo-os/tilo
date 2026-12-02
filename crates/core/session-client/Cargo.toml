@@ -133,7 +133,7 @@ tempfile.workspace = true
 # The host a test asks through the page's entry, as a session's device answers it.
 tilo-actions = { path = "../actions", features = ["test-support"] }
 # The daemon's end of a shell link a test stands up itself.
-tilo-action-line-serve = { path = "../action-line-serve" }
+tilo-action-line = { path = "../action-line" }
 # A test that must hold the wall clock of its whole process (and the
 # helper threads reading it) takes the process to itself.
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }

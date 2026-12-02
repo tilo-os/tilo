@@ -18,7 +18,24 @@
 
 use std::borrow::Cow;
 
-use fleet_catalogue::parameters::settings::{open_pane, show_setting};
+/// Settings' `open_pane`, and the parameter it names the page by: its committed surface
+/// (`apps/tl/settings`) declares both, and the test below holds these to what it declares.
+pub mod open_pane {
+    use tilo_actions::{ActionParam, ParamType};
+
+    /// The page `open_pane` shows, by its slug.
+    pub static PAGE: ActionParam = ActionParam::optional("page", ParamType::Text, "");
+}
+
+/// Settings' `show_setting`, and the parameter it names the setting by: its committed surface
+/// (`apps/tl/settings`) declares both, and the test below holds these to what it declares.
+pub mod show_setting {
+    use tilo_actions::{ActionParam, ParamType};
+
+    /// The setting `show_setting` shows, by its id.
+    pub static SETTING: ActionParam = ActionParam::required("setting", ParamType::Text, "");
+}
+
 use tilo_resource::search_index::{FOUND_SETTINGS, Found};
 use tilo_search::{FieldWeight, ListIndex, MAX_PROVIDER_SCORE, MatchTier, provider_score};
 
@@ -375,6 +392,20 @@ pub struct Opening<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The parameters these name are the ones Settings' committed surface declares: a rename
+    /// there fails here rather than leaving an argument that goes nowhere.
+    #[test]
+    fn the_parameters_are_the_ones_settings_declares() {
+        assert_eq!(
+            open_pane::PAGE,
+            fleet_catalogue::parameters::settings::open_pane::PAGE
+        );
+        assert_eq!(
+            show_setting::SETTING,
+            fleet_catalogue::parameters::settings::show_setting::SETTING
+        );
+    }
 
     /// The device's search finds a page and a setting as the actions that show them, told the
     /// anchor they name: the same rows a palette lists.

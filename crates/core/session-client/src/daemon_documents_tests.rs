@@ -138,7 +138,7 @@ impl Daemon {
         let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
         opening.extend_from_slice(&secret);
         link.write_all(&opening).await.unwrap();
-        runtime_collab::ShellClient::open(link).0
+        runtime_collab::ShellClient::open(link, tilo_action_calls::serve).0
     }
 }
 
@@ -463,7 +463,7 @@ fn pressing_shell(
 ) -> (
     DaemonShell,
     std::sync::mpsc::Receiver<u32>,
-    tilo_action_line_serve::link::Link,
+    tilo_action_line::link::Link,
 ) {
     use runtime_collab::wire::shell::{ShellCall, ShellReply, call_of, reply_value};
     use tilo_actions::remote::{
@@ -474,7 +474,7 @@ fn pressing_shell(
     let (arrived, presses) = std::sync::mpsc::channel();
     let arrived = Mutex::new(arrived);
     let stalled = Mutex::new(None);
-    let daemon_answers: tilo_action_line_serve::link::Answers =
+    let daemon_answers: tilo_action_line::link::Answers =
         Arc::new(move |frame: RemoteActionFrame| {
             let (done, reply) = tilo_actions::remote::pending();
             let RemoteActionMessage::Invoke(request) = frame.message else {
@@ -517,11 +517,14 @@ fn pressing_shell(
             reply
         });
     let daemon =
-        tilo_action_line_serve::link::Link::answering(far, daemon_answers, Box::new(|| {}))
-            .unwrap();
+        tilo_action_line::link::Link::answering(far, daemon_answers, Box::new(|| {})).unwrap();
     let near = runtime.block_on(async move {
         near.set_nonblocking(true).unwrap();
-        runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(near).unwrap()).0
+        runtime_collab::ShellClient::open(
+            tokio::net::UnixStream::from_std(near).unwrap(),
+            tilo_action_calls::serve,
+        )
+        .0
     });
     let shell = DaemonShell::new(Ok(near), runtime.handle().clone());
     (shell, presses, daemon)
@@ -592,7 +595,7 @@ fn a_link_is_taken_once() {
             let mut opening = runtime_collab::wire::shell::SHELL_MAGIC.to_vec();
             opening.extend_from_slice(&secret);
             link.write_all(&opening).await.unwrap();
-            runtime_collab::ShellClient::open(link).0
+            runtime_collab::ShellClient::open(link, tilo_action_calls::serve).0
         })
     };
     let first = DaemonShell::new(Ok(open(secret)), runtime.handle().clone());
@@ -639,7 +642,7 @@ fn an_ask_on_the_thread_that_carries_the_link_is_refused_and_the_link_keeps_answ
         opening.extend_from_slice(&secret);
         link.write_all(&opening).await.unwrap();
         opened
-            .send(runtime_collab::ShellClient::open(link).0)
+            .send(runtime_collab::ShellClient::open(link, tilo_action_calls::serve).0)
             .unwrap();
     });
     let shell = DaemonShell::new(Ok(link.recv().unwrap()), handle.clone());

@@ -18,7 +18,7 @@ const RUNNING: Duration = Duration::from_millis(50);
 /// A daemon at the other end of the link: it takes every call up, finishes it [`RUNNING`] later,
 /// and holds a wait for a call until it finished.
 fn daemon(link: std::os::unix::net::UnixStream) {
-    let answers: tilo_action_line_serve::link::Answers = Arc::new(|frame: RemoteActionFrame| {
+    let answers: tilo_action_line::link::Answers = Arc::new(|frame: RemoteActionFrame| {
         let (answered, answer) = tilo_actions::remote::pending();
         match frame.message {
             RemoteActionMessage::Invoke(request) => {
@@ -54,8 +54,7 @@ fn daemon(link: std::os::unix::net::UnixStream) {
         }
         answer
     });
-    let daemon =
-        tilo_action_line_serve::link::Link::answering(link, answers, Box::new(|| {})).unwrap();
+    let daemon = tilo_action_line::link::Link::answering(link, answers, Box::new(|| {})).unwrap();
     // The daemon's end stands as long as the test runs.
     std::mem::forget(daemon);
 }
@@ -73,7 +72,11 @@ fn dispatch() -> crate::ShellDispatch {
     let shell = {
         let _entered = handle.enter();
         near.set_nonblocking(true).unwrap();
-        ShellClient::open(tokio::net::UnixStream::from_std(near).unwrap()).0
+        ShellClient::open(
+            tokio::net::UnixStream::from_std(near).unwrap(),
+            tilo_action_calls::serve,
+        )
+        .0
     };
     shell.dispatch()
 }

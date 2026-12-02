@@ -25,7 +25,11 @@ const TITLE: &str = "Zanzibar itinerary";
 fn palette(host: &host::Host) -> DaemonSearch {
     let link = host.daemon().shell_link().unwrap();
     link.set_nonblocking(true).unwrap();
-    let link = ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0;
+    let link = ShellClient::open(
+        tokio::net::UnixStream::from_std(link).unwrap(),
+        tilo_action_calls::serve,
+    )
+    .0;
     DaemonSearch(DaemonShell::new(
         Ok(link),
         tokio::runtime::Handle::current(),
@@ -503,7 +507,11 @@ fn the_home_folder_is_asked_with_the_callers_grant_and_a_caller_without_one_find
         );
         let link = host.daemon().shell_link().unwrap();
         link.set_nonblocking(true).unwrap();
-        let shell = ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0;
+        let shell = ShellClient::open(
+            tokio::net::UnixStream::from_std(link).unwrap(),
+            tilo_action_calls::serve,
+        )
+        .0;
         let page = CataloguePage::from_rows("1".into(), Vec::new(), &CatalogueQuery::default());
         let _served = shell
             .provide(tilo_app_host::seat::PROVIDER, &page, Arc::clone(&seat) as _)

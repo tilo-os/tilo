@@ -1,5 +1,5 @@
 //! The person's shell's link to its daemon ([`crate::wire::shell`]): one action-wire connection
-//! both ways (`tilo_action_line_serve::link`). The shell asks the daemon's own actions of it
+//! both ways (`tilo_action_line::link`). The shell asks the daemon's own actions of it
 //! ([`ShellClient::call`]) and every other action through the device's one dispatch
 //! ([`ShellDispatch`]); the daemon calls the providers the shell serves ([`ShellClient::provide`])
 //! on the same connection, naming the caller it admitted each call for. Descriptors travel on it
@@ -11,11 +11,11 @@ use std::os::fd::OwnedFd;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use runtime_portal::NotAvailable;
-use tilo_action_line_serve::link::{Again, Link, LinkStatus, Relink};
+use tilo_action_line::link::{Again, Link, LinkStatus, Relink};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, InvocationReceipt, InvocationState,
-    InvokeRequest, Pending, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
+    InvokeRequest, Pending, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget, Serve,
 };
 use tilo_lock::MutexRecover as _;
 
@@ -45,6 +45,9 @@ struct Shell {
     runtime: tokio::runtime::Handle,
     /// Each new link's count: what a follower watches to read its subscriptions again.
     generation: tokio::sync::watch::Sender<u64>,
+    /// How this process answers a call one of the providers it serves is asked, which the host
+    /// that runs it hands in: the shell links none of the machinery that answers calls.
+    serve: Serve,
 }
 
 /// A provider this shell serves, kept so it is offered again on a new link.
@@ -136,6 +139,7 @@ fn open(
     stream: std::os::unix::net::UnixStream,
     served: &Arc<Mutex<HashMap<String, Served>>>,
     runtime: &tokio::runtime::Handle,
+    serve: Serve,
 ) -> std::io::Result<Link> {
     let served = Arc::clone(served);
     let runtime = runtime.clone();
@@ -170,6 +174,7 @@ fn open(
                 caller.carried(),
             ))
         }),
+        serve,
     )
 }
 
@@ -254,7 +259,9 @@ impl ActionProvider for Answering {
 
 impl ShellClient {
     /// Open the shell's connection over `link`, the shell link the daemon made and handed this
-    /// process, and what resolves once it ended.
+    /// process, and what resolves once it ended. `serve` answers a call one of the providers this
+    /// shell serves is asked, as the host that runs it answers calls (`tilo_action_calls::serve`):
+    /// this crate links none of that machinery itself.
     ///
     /// # Panics
     /// Outside a tokio runtime: the shell's waits run on the one it is opened on.
@@ -263,18 +270,18 @@ impl ShellClient {
         clippy::expect_used,
         reason = "a process with no descriptors left for a socket pair has no shell to run"
     )]
-    pub fn open(link: tokio::net::UnixStream) -> (Self, ConnectionEnd) {
+    pub fn open(link: tokio::net::UnixStream, serve: Serve) -> (Self, ConnectionEnd) {
         let served = Arc::default();
         let runtime = tokio::runtime::Handle::current();
         let stream = link
             .into_std()
-            .and_then(|stream| open(stream, &served, &runtime))
+            .and_then(|stream| open(stream, &served, &runtime, serve))
             .unwrap_or_else(|error| {
                 // A link that cannot be carried is one that ended: every ask hears so.
                 tracing::warn!(%error, "the shell link the daemon handed does not open");
                 let (ours, _theirs) = std::os::unix::net::UnixStream::pair()
                     .expect("a socket pair is always available");
-                open(ours, &served, &runtime).expect("a fresh socket pair opens")
+                open(ours, &served, &runtime, serve).expect("a fresh socket pair opens")
             });
         let closed = stream.closed();
         let shell = Self(Arc::new(Shell {
@@ -283,6 +290,7 @@ impl ShellClient {
             served,
             runtime,
             generation: tokio::sync::watch::channel(0).0,
+            serve,
         }));
         (
             shell,
@@ -303,10 +311,11 @@ impl ShellClient {
     ) {
         let served = Arc::clone(&self.0.served);
         let runtime = self.0.runtime.clone();
+        let serve = self.0.serve;
         let kept = Relink::keep(
             self.0.first.clone(),
             Box::new(move || request_link(&socket)),
-            Box::new(move |stream| open(stream, &served, &runtime)),
+            Box::new(move |stream| open(stream, &served, &runtime, serve)),
         );
         let relink = match kept {
             Ok(relink) => relink,

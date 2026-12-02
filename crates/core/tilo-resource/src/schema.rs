@@ -115,6 +115,21 @@ impl JsonSchema for tilo_member_types::MemberId {
     }
 }
 
+/// A reference to an item of the workspace's vault (`vault.item:<id>`): the address of a
+/// resource of that kind, which a parameter of it takes as a secret by reference.
+impl JsonSchema for tilo_actions::remote::ItemRef {
+    fn json_schema() -> Value {
+        json!({
+            "type": "string",
+            tilo_actions::params::RESOURCE_KIND_ANNOTATION: tilo_actions::remote::VAULT_ITEM_KIND,
+        })
+    }
+
+    fn field_type(_: &mut crate::TypeSet) -> crate::FieldType {
+        crate::FieldType::Resource(tilo_actions::remote::VAULT_ITEM_KIND.to_owned())
+    }
+}
+
 /// Who made a change, as serde writes it: `{"member": {"person": "<id>"}}`
 /// (or `agent` or `bot`), `{"automation": "<id>"}`, `{"app": "<id>"}` or
 /// `{"visitor": "<key>"}`.

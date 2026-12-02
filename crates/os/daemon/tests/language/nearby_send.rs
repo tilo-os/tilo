@@ -98,7 +98,11 @@ fn shell(host: &Host) -> DaemonShell {
     // runtime takes it only once it is nonblocking.
     link.set_nonblocking(true)
         .expect("the link is made nonblocking");
-    let client = ShellClient::open(tokio::net::UnixStream::from_std(link).expect("a socket")).0;
+    let client = ShellClient::open(
+        tokio::net::UnixStream::from_std(link).expect("a socket"),
+        tilo_action_calls::serve,
+    )
+    .0;
     DaemonShell::new(Ok(client), tokio::runtime::Handle::current())
 }
 

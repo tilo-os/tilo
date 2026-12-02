@@ -105,7 +105,7 @@ fn the_host_opens_a_window_in_the_machine_and_reads_it_through_the_dispatch() {
     link.set_nonblocking(true).unwrap();
     let dispatch = runtime.block_on(async {
         let link = tokio::net::UnixStream::from_std(link).unwrap();
-        let (shell, _) = runtime_collab::ShellClient::open(link);
+        let (shell, _) = runtime_collab::ShellClient::open(link, tilo_action_calls::serve);
         shell.dispatch()
     });
     let shell: &(dyn ActionProvider + Send + Sync) = &dispatch;

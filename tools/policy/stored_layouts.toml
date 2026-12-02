@@ -748,7 +748,7 @@ types = [
 [[layout]]
 format = "peer store frames"
 version = 17
-digest = "b011ac91faeab63b"
+digest = "53d22ab73a659e1a"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 17 is version 16's layout, whose messages may be a write asked to be made again ([`NeighbourMsg::WriteRemakeWanted`]), which this build appends, so a build of version 16 refuses a frame that carries one and a store of version 16 is relabelled and keeps its segments; version 16 is version 15's layout, a piece's bytes written as one byte string rather than a sequence, which changes no byte a frame holds)"""
 types = [
   "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
@@ -799,7 +799,7 @@ types = [
 [[layout]]
 format = "peer durable state"
 version = 28
-digest = "625e883c4d9ae33c"
+digest = "b6a8ca12e6747294"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 28 is version 27's layout, whose waiting writes may be a write asked to be made again ([`NeighbourMsg::WriteRemakeWanted`]), which this build appends, so a build of version 27 refuses a state that carries one and a state version 27 wrote reads the same here; version 27 is version 26's layout, whose document's bytes and its coverage snapshot are read as one byte string rather than a sequence, which changes no byte it holds; version 26 is version 25's layout, whose piece's bytes are written as one byte string rather than a sequence, which changes no byte it holds)"""
 types = [
   "tilo-peer-state/src/state/durable.rs:Durable",

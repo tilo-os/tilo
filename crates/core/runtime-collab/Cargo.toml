@@ -28,7 +28,7 @@ client = ["dep:runtime-portal", "dep:tokio", "dep:ed25519-dalek", "wire-frame/to
 settings-host = ["client", "dep:settings-store"]
 # The person's shell's one connection to its daemon (`ShellClient`): the desktop's, never an app's,
 # so the app runtime carries none of it.
-shell = ["client", "dep:tilo-action-line", "dep:tilo-action-line-serve"]
+shell = ["client", "dep:tilo-action-line"]
 # Explicit root-only kernel/certificate qualification fixtures.
 native-retained-qualification = ["client"]
 
@@ -51,17 +51,13 @@ ed25519-dalek = { workspace = true, optional = true }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 uuid.workspace = true
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
-tilo-workspace-join = { version = "0.1.0", path = "../workspace-join" }
 # The workspace policy and the shortcuts its people saved, as a reading carries them.
 tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
 tilo-automation = { version = "0.1.0", path = "../automation" }
 tilo-capabilities = { version = "0.1.0", path = "../capabilities" }
-# A write refusal a device keeps about another's write, beside the message that names it.
-neighbour-wire = { package = "tilo-neighbour-wire", version = "0.1.0", path = "../neighbour-wire" }
 # The typed action vocabulary the exported surface and directory rows hold;
 # only this crate's codec turns it into wire text.
 tilo-actions = { version = "0.1.0", path = "../actions", features = ["answer-reads"] }
-tilo-action-services = { version = "0.1.0", path = "../action-services" }
 tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 # Where content a record references has got to, as collaboration events say.
 tilo-content = { version = "0.1.0", path = "../content", default-features = false }
@@ -106,7 +102,6 @@ tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
 # The shell's one connection to its daemon: actions asked and answered both ways on it, with the
 # descriptors its calls name.
 tilo-action-line = { version = "0.1.0", path = "../action-line", optional = true }
-tilo-action-line-serve = { version = "0.1.0", path = "../action-line-serve", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

@@ -9,7 +9,7 @@
 //! restart leaves no dead desktop. A process the daemon admitted no link for, whatever account it
 //! runs as, is not the shell.
 //!
-//! The link is the action wire both ways (`tilo_action_line_serve::link`): each end calls the
+//! The link is the action wire both ways (`tilo_action_line::link`): each end calls the
 //! providers the other serves with the frames an app's connection carries, and descriptors travel
 //! on it beside them. The shell asks:
 //!
@@ -736,7 +736,7 @@ pub struct SpokenFor {
 }
 
 /// What the name of every provider a shell serves begins with, besides the session's own actions
-/// ([`tilo_action_services::session_actions::PROVIDER`]).
+/// ([`tilo_actions::remote::SESSION_ACTIONS_PROVIDER`]).
 pub const SHELL_PROVIDERS: &str = "session.";
 
 /// The provider a shell serves its session's services as (the apps it runs and their records, the
@@ -754,14 +754,13 @@ pub const SESSION_SERVICES: &str = "session.services";
 /// exception: a section holds no secret, and the person's programs and agents call its actions
 /// as Settings' window does, by the workspace's grants.
 pub const SEAT_PROVIDERS: &[(&str, &str)] = {
-    use tilo_action_services::workspace_activity;
     use tilo_actions::remote::{
-        MACHINES_PROVIDER, MODELS_PROVIDER, SERVER_ACCOUNT_PROVIDER, WORKSPACE_EVENTS_PROVIDER,
-        settings_resources,
+        MACHINES_PROVIDER, MODELS_PROVIDER, SERVER_ACCOUNT_PROVIDER, WORKSPACE_ACTIVITY_PROVIDER,
+        WORKSPACE_EVENTS_PROVIDER, settings_resources,
     };
     const SETTINGS: &str = settings_resources::APP;
     &[
-        (workspace_activity::PROVIDER, tilo_app_id::apps::ACTIVITY),
+        (WORKSPACE_ACTIVITY_PROVIDER, tilo_app_id::apps::ACTIVITY),
         (MACHINES_PROVIDER, "so.tilo.imager"),
         (MODELS_PROVIDER, SETTINGS),
         (SERVER_ACCOUNT_PROVIDER, SETTINGS),
@@ -822,7 +821,7 @@ pub fn person_app(provider: &str) -> Option<&'static str> {
 /// [`PERSON_PROVIDERS`] or the [`DEVICE_PROVIDERS`], never one the device or an app answers.
 #[must_use]
 pub fn serves(provider: &str) -> bool {
-    provider == tilo_action_services::session_actions::PROVIDER
+    provider == tilo_actions::remote::SESSION_ACTIONS_PROVIDER
         || seat_app(provider).is_some()
         || person_app(provider).is_some()
         || device_app(provider).is_some()

@@ -10,7 +10,7 @@ use tilo_actions::remote::RemoteActionTarget;
 use tilo_actions::remote::person_telling::Told;
 
 /// The provider the session serves workspace activity under.
-pub const PROVIDER: &str = "tilo.activity";
+pub use tilo_actions::remote::WORKSPACE_ACTIVITY_PROVIDER as PROVIDER;
 /// The application whose window shows it, and whose grants reach it.
 pub use tilo_app_id::apps::ACTIVITY as APP_ID;
 /// The resource workspace activity actions act on.
