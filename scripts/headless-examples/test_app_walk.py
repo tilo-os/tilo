@@ -391,7 +391,10 @@ class TheAsksAWalkReads(unittest.TestCase):
 
     def test_the_answer_a_walk_gives_is_the_first_question_a_yes_answers(self):
         chooser = {"id": "f", "asked": {"files": {}}}
-        sending = {"id": "s", "asked": {"words": "Send the request?"}}
+        # The wire writes every asked record with `files`, null where the person
+        # picks none: a yes it answers is the one whose files hold no choice.
+        sending = {"id": "s", "asked": {"words": "Send the request?", "files": None}}
+        self.assertIsNotNone(walk.answerable_ask([sending]))
         self.assertEqual(walk.answerable_ask([chooser, sending]), sending)
         self.assertIsNone(walk.answerable_ask([chooser]),
                           "a file chooser's answer names what was chosen")

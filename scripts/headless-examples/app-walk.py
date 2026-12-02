@@ -185,8 +185,11 @@ def asked_rows(reading) -> list:
 def answerable_ask(questions) -> dict | None:
     """The first call waiting for the person's yes that takes their yes alone: a
     file chooser's `asked` names files, whatever roots it offers, and its answer
-    names what was chosen (`choose`); every other answer is the yes itself."""
-    return next((q for q in questions or [] if "files" not in (q.get("asked") or {})),
+    names what was chosen (`choose`); every other answer is the yes itself.
+
+    Every asked record the wire carries writes `files` — `null` where the person
+    picks none — so a value, not the key, is what makes a chooser."""
+    return next((q for q in questions or [] if (q.get("asked") or {}).get("files") is None),
                 None)
 
 
