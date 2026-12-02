@@ -161,7 +161,8 @@ async fn site_make(
     ));
     let made = crate::workspaces::at_root::made_id(invocation);
     let place = client.make_place(&made).unwrap();
-    let context = crate::workspaces::at_root::make_context(client.device_cert(), &place).unwrap();
+    let context =
+        crate::workspaces::at_root::make_context(client.device_cert(), Some(&place)).unwrap();
     (request, context)
 }
 
@@ -544,7 +545,7 @@ async fn a_make_run_again_after_a_restart_makes_one_workspace() {
         }
         // Placed at the device that keeps the root, which founded the person's own workspace.
         let place = desk_workspaces.make_place(&made).unwrap();
-        let context = crate::workspaces::at_root::make_context(&site_cert, &place).unwrap();
+        let context = crate::workspaces::at_root::make_context(&site_cert, Some(&place)).unwrap();
         let store = desk_workspaces.asked_store().unwrap();
         let at_root = crate::workspaces::at_root::AtRoot::new(
             &store,

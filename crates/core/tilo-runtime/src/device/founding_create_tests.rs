@@ -262,8 +262,8 @@ async fn a_workspace_asked_for_on_a_device_that_founds_none_is_made_on_the_one_t
     )
     .await
     .expect("the founding device makes the workspace");
-    assert_eq!(made["workspace"]["id"], id, "{made}");
-    assert_eq!(made["workspace"]["name"], "Applicant: Jane Doe", "{made}");
+    assert_eq!(made["workspace"], id, "{made}");
+    assert_eq!(made["name"], "Applicant: Jane Doe", "{made}");
     assert!(
         opens(&devices.first, &id).await,
         "the founding device keeps the workspace it made"
@@ -458,7 +458,7 @@ async fn a_workspace_a_device_off_tilo_os_asks_for_waits_for_the_persons_yes_on_
         .await
         .expect("the desk's ask ends")
         .expect("the founding device makes the workspace once the person says yes");
-    assert_eq!(made["workspace"]["id"], id, "{made}");
+    assert_eq!(made["workspace"], id, "{made}");
     assert!(opens(&devices.first, &id).await, "{made}");
     opened(
         &devices.second,

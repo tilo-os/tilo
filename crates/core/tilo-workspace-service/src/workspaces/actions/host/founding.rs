@@ -72,15 +72,23 @@ impl Workspaces {
             || crate::workspaces::at_root::made_id(request.invocation),
             str::to_owned,
         );
-        let place = self.make_place(&id).map_err(ActionCallError::refused)?;
-        let context = crate::workspaces::at_root::make_context(here, &place)
+        // Where the workspace will live: this host's address where it keeps workspaces of
+        // people's own, and nowhere where it keeps none: the root's device founds it, and the
+        // person's devices take it in from their list.
+        let place = if self.keeps_own_workspaces() {
+            Some(self.make_place(&id).map_err(ActionCallError::refused)?)
+        } else {
+            None
+        };
+        let context = crate::workspaces::at_root::make_context(here, place.as_ref())
             .map_err(ActionCallError::refused)?;
         let own = tilo_server_protocol::servers::person_workspace_id(&person);
         let asking =
             Caller::authenticated(person, device.device_public_key).in_workspace(own.clone());
         let facts = crate::workspaces::at_root::make_question(&name, &device.device_label);
-        let facts = crate::workspaces::at_root::make_facts(facts, Some(device), request, &place)
-            .map_err(ActionCallError::refused)?;
+        let facts =
+            crate::workspaces::at_root::make_facts(facts, Some(device), request, place.as_ref())
+                .map_err(ActionCallError::refused)?;
         let ended = self
             .ask_at_root(
                 &own,

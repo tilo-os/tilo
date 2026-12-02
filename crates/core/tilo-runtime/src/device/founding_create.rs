@@ -105,7 +105,8 @@ pub(crate) async fn ask(
         .id
         .map_or_else(|| at_root::made_id(invocation), |id| id.to_string());
     // The make itself waits at the person's root, as every make does: this device signs the
-    // call it asks there, and its site's address for the workspace beside it.
+    // call it asks there, and, where it keeps workspaces of people's own, its address for the
+    // workspace beside it.
     let mut arguments = serde_json::Map::new();
     arguments.insert("name".into(), Value::String(creating.name.clone()));
     if !creating.labels.is_empty()
@@ -138,14 +139,24 @@ pub(crate) async fn ask(
         .await
         .map_err(|error| NotFounded::Refused(error.to_string()))?,
     ));
-    let place = workspaces
-        .copies()
-        .make_place(&made)
-        .map_err(NotFounded::Refused)?;
-    let context = at_root::make_context(&own, &place).map_err(NotFounded::Refused)?;
+    // Where the workspace will live: this device's address for it where this device keeps
+    // workspaces of people's own, and nowhere where it keeps none. A computer's daemon keeps
+    // copies of their workspaces but hosts none: the founding device makes the workspace, and
+    // every device of theirs takes it in from the person's list, as one made there is.
+    let place = if workspaces.copies().keeps_own_workspaces() {
+        Some(
+            workspaces
+                .copies()
+                .make_place(&made)
+                .map_err(NotFounded::Refused)?,
+        )
+    } else {
+        None
+    };
+    let context = at_root::make_context(&own, place.as_ref()).map_err(NotFounded::Refused)?;
     let facts = at_root::make_question(&creating.name, &own.device_label);
-    let facts =
-        at_root::make_facts(facts, Some(&own), &request, &place).map_err(NotFounded::Refused)?;
+    let facts = at_root::make_facts(facts, Some(&own), &request, place.as_ref())
+        .map_err(NotFounded::Refused)?;
     // Asked as this device, never signed as the person: the root's device decides it by the
     // person's grants for this device, and the person answers there what they leave to them.
     let asking =
@@ -180,9 +191,14 @@ pub(crate) async fn ask(
     };
     // The root's device answers what it keeps; this device takes the workspace in by itself as
     // its copy of the person's list names it, so it says what this one holds now.
-    if let Some(answered) = made.get_mut("workspace").and_then(Value::as_object_mut) {
-        let held = match answered.get("id").and_then(Value::as_str) {
-            Some(id) => workspaces.copies().state(id).await.is_some(),
+    if let Value::Object(answered) = &mut made {
+        let id = answered
+            .get("workspace_id")
+            .or_else(|| answered.get("workspace"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let held = match id {
+            Some(id) => workspaces.copies().state(&id).await.is_some(),
             None => false,
         };
         answered.insert("kept_here".to_owned(), Value::Bool(held));

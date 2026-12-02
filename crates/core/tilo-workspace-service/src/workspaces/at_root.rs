@@ -329,16 +329,17 @@ async fn chosen_site(
 }
 
 /// `facts` as the person is asked a make kept for their root, asked under `certificate` and
-/// placed at `place`: the agent named as its person named its key, where the workspace will
-/// live, and, for a new workspace, the choice to let the agent work in it, which they may leave
-/// unpicked. Entering a workspace already made is the yes itself.
+/// placed at `place` where the host that kept it keeps workspaces: the agent named as its person
+/// named its key, where the workspace will live, and, for a new workspace, the choice to let the
+/// agent work in it, which they may leave unpicked. A host that keeps none places nothing: the
+/// workspace is made on the device that keeps the root, as one asked there is. Entering a
+/// workspace already made is the yes itself.
 fn asked_at_root(
     mut facts: AskedFacts,
     certificate: Option<&DeviceCert>,
     request: &InvokeRequest,
-    place: &Place,
+    place: Option<&Place>,
 ) -> Result<AskedFacts, String> {
-    let site = place.site(&made_or_named(request))?;
     let label = certificate.map(|certificate| certificate.device_label.clone());
     let agent = match (&mut facts.by, label) {
         (tilo_actions::remote::asked::AskedBy::Agent(named), Some(label)) => {
@@ -348,7 +349,11 @@ fn asked_at_root(
         (tilo_actions::remote::asked::AskedBy::Agent(named), None) => named.name.clone(),
         (_, label) => label.unwrap_or_else(|| "the agent".to_owned()),
     };
-    facts.facts.extend(site_facts(&site));
+    if let Some(place) = place {
+        facts
+            .facts
+            .extend(site_facts(&place.site(&made_or_named(request))?));
+    }
     if !Asked::of(request).is_some_and(|asked| asked.enters()) {
         facts.choices = vec![let_work(&agent)];
         facts.many = true;
@@ -365,7 +370,7 @@ pub fn make_facts(
     facts: AskedFacts,
     certificate: Option<&DeviceCert>,
     request: &InvokeRequest,
-    place: &Place,
+    place: Option<&Place>,
 ) -> Result<AskedFacts, String> {
     asked_at_root(facts, certificate, request, place)
 }
@@ -384,10 +389,10 @@ struct MakeContext {
 /// The context a host that keeps a make for the person's root keeps beside its record: the
 /// certificate the key that asked proved itself with, and the site, its address signed for the
 /// workspace it asks for.
-pub fn make_context(certificate: &DeviceCert, place: &Place) -> Result<Value, String> {
+pub fn make_context(certificate: &DeviceCert, place: Option<&Place>) -> Result<Value, String> {
     serde_json::to_value(MakeContext {
         certificate: certificate.clone(),
-        place: Some(place.clone()),
+        place: place.cloned(),
     })
     .map_err(|error| error.to_string())
 }
@@ -559,16 +564,25 @@ impl Workspaces {
         if let Some(kept) = self.kept_again(&workspace, certificate, request) {
             return Some(Ok((kept.at, kept.facts)));
         }
-        let place = match self.make_place(&made_or_named(request)) {
-            Ok(place) => place,
-            Err(why) => return Some(Err(why)),
+        // Where the workspace will live: this host's address for it where this host keeps
+        // workspaces of people's own, and nowhere where it keeps none: the workspace is founded
+        // on the device that keeps the root, and every device of theirs takes it in from the
+        // person's list, as one made there is. A device that keeps no workspaces has none to
+        // name, and signs nothing.
+        let place = if self.keeps_own_workspaces() {
+            match self.make_place(&made_or_named(request)) {
+                Ok(place) => Some(place),
+                Err(why) => return Some(Err(why)),
+            }
+        } else {
+            None
         };
-        let facts = match asked_at_root(facts, certificate, request, &place) {
+        let facts = match asked_at_root(facts, certificate, request, place.as_ref()) {
             Ok(facts) => facts,
             Err(why) => return Some(Err(why)),
         };
         let context = certificate
-            .and_then(|certificate| make_context(certificate, &place).ok())
+            .and_then(|certificate| make_context(certificate, place.as_ref()).ok())
             .unwrap_or(Value::Null);
         let beside: Arc<dyn AskedDispatch> = Arc::new(KeptBeside(context));
         let records = store.writes_for(AT_ROOT, Arc::downgrade(&beside));
@@ -923,9 +937,6 @@ impl AtRoot {
         let answered = approval.and_then(|approval| self.store.kept_ask(&approval.record));
         let MakeContext { place, .. } = serde_json::from_value(context.clone())
             .map_err(|_| refused("the key that asked is not kept with the question"))?;
-        let place = place.ok_or_else(|| {
-            refused("the question named nowhere for the workspace to live: ask again")
-        })?;
         // A new workspace's id is the invocation's: a make run again after this device
         // started again finds the one it founded, never founds a second.
         let workspace = asked
@@ -933,11 +944,18 @@ impl AtRoot {
             .clone()
             .unwrap_or_else(|| made_id(request.invocation));
         // The site is what its address, signed for this workspace, says, and nothing beside it:
-        // what the person was shown, what their yes lists and where the workspace is placed.
-        let site = place.site(&workspace).map_err(|why| refused(&why))?;
+        // what the person was shown, what their yes lists and where the workspace is placed. A
+        // host that keeps no workspaces of people's own named none, and the workspace is made
+        // here, where the person's root is.
+        let site = place
+            .as_ref()
+            .map(|place| place.site(&workspace))
+            .transpose()
+            .map_err(|why| refused(&why))?;
         // Placed only where the question the person answered named it.
-        if let Some(answered) = &answered
-            && !site_facts(&site)
+        if let Some(site) = &site
+            && let Some(answered) = &answered
+            && !site_facts(site)
                 .iter()
                 .all(|fact| answered.facts.facts.contains(fact))
         {
@@ -966,16 +984,25 @@ impl AtRoot {
             // founded there. The person's yes at this device is their choice of the site the
             // question named: it is listed among their servers first, as this device's change,
             // and then the site is checked as one of theirs, which their own listing makes it.
-            if approved
-                && site.device_certificate.device_public_key != this_device
-                && let Err(why) =
-                    servers::list(&workspaces, &site.device_certificate, &site.endpoint_addr).await
-            {
-                return failed(invocation, &why);
-            }
-            let placed_at = match chosen_site(&workspaces, person, &site).await {
-                Ok((at, address)) => (at != this_device).then_some((at, address)),
-                Err(why) => return failed(invocation, &why),
+            let placed_at = match &site {
+                Some(site) => {
+                    if approved
+                        && site.device_certificate.device_public_key != this_device
+                        && let Err(why) = servers::list(
+                            &workspaces,
+                            &site.device_certificate,
+                            &site.endpoint_addr,
+                        )
+                        .await
+                    {
+                        return failed(invocation, &why);
+                    }
+                    match chosen_site(&workspaces, person, site).await {
+                        Ok((at, address)) => (at != this_device).then_some((at, address)),
+                        Err(why) => return failed(invocation, &why),
+                    }
+                }
+                None => None,
             };
             let labels = asked.labels.as_ref().filter(|labels| !labels.is_empty());
             let (summary, placed, labelled) = match workspaces.summary(&workspace).await {
