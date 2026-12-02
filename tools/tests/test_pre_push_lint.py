@@ -860,6 +860,8 @@ class PrePushLintTests(unittest.TestCase):
         # an app cannot move what it compiles: the checks that judge the app are t's app checks,
         # and the packages that list the app as a read are not linted for it.
         self.with_t()
+        self.write("tools/policy/steps.toml",
+                   '[[step]]\nname = "catalogue-coverage"\nrun = "true"\n')
         self.write("apps/tl/fixture/app.tl", 'app so.tilo.fixture "Fixture"\n')
         self.commit("feat: an app's source")
         result = self.push(t_scope="app-surfaces sdk-policy", t_scope_status=0)
@@ -1945,7 +1947,8 @@ class AppReadGateTests(unittest.TestCase):
     Its tests read the app at run time, so a change to the app cannot move what the package
     compiles. Only a package that embeds the app compiles it, and the push lints that one."""
 
-    def selection(self, *files: str, source: str = "pub fn answer() -> u32 { 42 }\n"):
+    def selection(self, *files: str, source: str = "pub fn answer() -> u32 { 42 }\n",
+                  build: str | None = None):
         module = pre_push_lint()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1956,6 +1959,8 @@ class AppReadGateTests(unittest.TestCase):
             (root / "native/src").mkdir(parents=True)
             (root / "native/Cargo.toml").write_text(CRATE.format(name="fixture-native"))
             (root / "native/src/lib.rs").write_text(source)
+            if build is not None:
+                (root / "native/build.rs").write_text(build)
             (root / "apps/tl/fixture").mkdir(parents=True)
             (root / "apps/tl/fixture/app.tl").write_text('app so.tilo.fixture "Fixture"\n')
             metadata = {"packages": [{
@@ -1976,6 +1981,13 @@ class AppReadGateTests(unittest.TestCase):
         selection = self.selection(
             "apps/tl/fixture/app.tl",
             source='const APP: &str = include_str!("../../apps/tl/fixture/app.tl");\n')
+        self.assertEqual(selection.native, ["fixture-native"])
+
+    def test_an_app_source_lints_the_package_whose_build_watches_the_apps(self):
+        selection = self.selection(
+            "apps/tl/fixture/app.tl",
+            build='fn main() {\n    '
+                  'println!("cargo::rerun-if-changed=../../../apps/tl");\n}\n')
         self.assertEqual(selection.native, ["fixture-native"])
 
     def test_a_rust_file_no_package_owns_still_lints_its_reader(self):

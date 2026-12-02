@@ -786,9 +786,9 @@ def reads_app(directory: Path, units: set[Path]) -> bool:
     """Whether a package's own sources compile one of these apps.
 
     A package compiles an app it embeds: one of its files names the app's path in
-    `include_str!`/`include_bytes!`, or its build script reads the app by name or reads every
-    app under `apps/tl`. A package whose tests read the app at run time compiles nothing of it,
-    whatever its suite lists as inputs.
+    `include_str!`/`include_bytes!`, or its build script reads the apps directory (watching it
+    reruns the build for every app's file) or the app by name. A package whose tests read the
+    app at run time compiles nothing of it, whatever its suite lists as inputs.
     """
     needles = tuple(f"{unit.as_posix()}/" for unit in units)
     names = tuple(unit.name for unit in units)
@@ -801,10 +801,14 @@ def reads_app(directory: Path, units: set[Path]) -> bool:
             text = script.read_text(errors="replace")
         except OSError:
             text = ""
-        if "apps/tl" in text or any(f'"{name}"' in text for name in names):
+        # A script that names the apps directory (also where it joins `apps` and `tl`) watches
+        # it, and reruns for every app's file; one that lists apps names them.
+        watches_apps = any(marker in text for marker in
+                           ("apps/tl", 'join("tl")', "join('tl')"))
+        if watches_apps or any(f'"{name}"' in text for name in names):
             return True
     for source in directory.rglob("*.rs"):
-        if source == script:
+        if source == script or "target" in source.relative_to(directory).parts:
             continue
         try:
             text = source.read_text(errors="replace")
