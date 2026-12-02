@@ -159,8 +159,12 @@ test "$(wc -l < "$stage/etc/tilo/runtime-bundle-trusted-publishers.txt")" = 2
 # An absent or malformed independently committed pin must fail, rather than
 # silently shipping only the baked key and breaking Store updates again.
 pin_repo=$work/pin-repo
-mkdir -p "$pin_repo/dist/rpm" "$pin_repo/os"
+mkdir -p "$pin_repo/dist/rpm" "$pin_repo/os" "$pin_repo/tools/apps"
 cp "$repo_root/dist/rpm/stage-app-store.sh" "$pin_repo/dist/rpm/"
+# The staging script reads the collection's install order from the tree it runs
+# in, so the pin fixture carries that tool too: otherwise it stops before the
+# pin it is here to judge and its message never reaches the test.
+cp "$repo_root/tools/apps/tapp_install_order.py" "$pin_repo/tools/apps/"
 printf 'not-a-public-key\n' > "$pin_repo/os/registry-runtime-publisher.hex"
 if "$pin_repo/dist/rpm/stage-app-store.sh" "$release" "$release/bin" "$work/bad-pin" \
     >"$work/bad-pin.log" 2>&1; then
