@@ -355,6 +355,17 @@ impl ServedWrites {
 /// device it syncs with ([`member_of`]).
 pub(super) const MEMBER: &str = "member";
 
+/// The extension of the marker beside a member copy's workspace saying the copy caught up with
+/// the device serving it at least once ([`Workspaces::caught_up_once`]): kept across a restart,
+/// so a copy that starts with no link up answers from what it holds.
+const CAUGHT_UP: &str = "caught-up";
+
+/// [`CAUGHT_UP`]'s marker for the copy of `workspace` kept in `dir`.
+fn caught_up_marker(dir: &Path, workspace: &str) -> PathBuf {
+    dir.join(format!("{workspace}.workspace"))
+        .with_extension(CAUGHT_UP)
+}
+
 /// How long one workspace's member copy is waited for as the device takes it in
 /// ([`Workspaces::hold_as_members`]).
 const HOLD_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
@@ -1425,6 +1436,9 @@ impl Workspaces {
                 *hosted.peer.lock() = peer;
                 hosted
             } else {
+                // A copy taken in afresh has caught up with nothing yet, whatever a copy of the
+                // same workspace held here before said.
+                let _ = std::fs::remove_file(path.with_extension(CAUGHT_UP));
                 HostedWorkspace::adopt_member(
                     path.clone(),
                     name.clone(),
@@ -1624,6 +1638,13 @@ impl Workspaces {
             .is_some_and(|caught_up| *caught_up.borrow())
     }
 
+    /// Whether `workspace`'s member copy caught up with the device serving it at least once, here
+    /// or before a restart: until it has, what it reads as none is never the workspace's answer.
+    #[must_use]
+    pub fn caught_up_once(&self, workspace: WorkspaceId) -> bool {
+        caught_up_marker(&self.inner.dir, &workspace.to_string()).exists()
+    }
+
     /// [`Self::member_caught_up`]'s watch, one per member copy while its link lasts: false until
     /// the link caught up, the copy's reader took in every frame the link told it by then, and no
     /// replay of the workspace runs.
@@ -1650,6 +1671,8 @@ impl Workspaces {
         let caught_up = said.subscribe();
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
+            // Whether this copy's marker of having caught up once is kept.
+            let mut kept_once = false;
             loop {
                 link.mark_unchanged();
                 moved.mark_unchanged();
@@ -1677,6 +1700,26 @@ impl Workspaces {
                 } else {
                     false
                 };
+                if now && !kept_once {
+                    let Some(inner) = weak.upgrade() else {
+                        return;
+                    };
+                    let at = caught_up_marker(&inner.dir, &name);
+                    drop(inner);
+                    let kept = tokio::task::spawn_blocking(move || {
+                        tilo_files::native::atomic::write(&at, b"")
+                    })
+                    .await;
+                    match kept {
+                        Ok(Ok(())) => kept_once = true,
+                        Ok(Err(error)) => {
+                            tracing::warn!(workspace = %name, %error, "that a member copy caught up was not kept");
+                        }
+                        Err(error) => {
+                            tracing::warn!(workspace = %name, %error, "that a member copy caught up was not kept");
+                        }
+                    }
+                }
                 said.send_if_modified(|was| std::mem::replace(was, now) != now);
                 let gone = tokio::select! {
                     changed = link.changed() => changed.is_err(),

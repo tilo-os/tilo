@@ -3276,9 +3276,9 @@ impl Workspaces {
     /// the key service or a link, nor for the index of the record to be brought up to date.
     ///
     /// A member copy still catching up with the device serving the workspace holds only part of
-    /// what the workspace does, so a resource it reads as none may be one on its way: while its
-    /// link is up, that answer waits until the copy caught up ([`Self::member_caught_up`]) and is
-    /// read again then. An app
+    /// what the workspace does, so a resource it reads as none may be one on its way: that answer
+    /// waits until the copy caught up ([`Self::member_caught_up`]) and is read again then, unless
+    /// the copy caught up once before and has no link up now ([`Self::waited_to_catch_up`]). An app
     /// that took the early none for the workspace's answer would make a record the workspace
     /// holds already (a root a person's other device made), a second first change of it that
     /// every change written on the first then waits behind. Every other answer is given now.
@@ -3299,19 +3299,29 @@ impl Workspaces {
     }
 
     /// Wait until `workspace`'s member copy caught up, while it is catching up: whether it
-    /// waited. A copy with no link up to the device serving the workspace (a phone on a plane) is
-    /// not catching up, and answers from what it holds at once; a link that ends while the copy
-    /// catches up ends the wait as well.
+    /// waited. A copy that never caught up (one just joined) waits for its first catch-up, link
+    /// or no link, as joining needs the device serving it anyway. A copy that caught up once
+    /// ([`Self::caught_up_once`]) and has no link up to that device (a phone on a plane) is not
+    /// catching up, and answers from what it holds at once; a link that ends while it catches up
+    /// ends the wait as well.
     async fn waited_to_catch_up(&self, workspace: &str) -> bool {
         let Some(workspace) = collab_types::WorkspaceId::parse(workspace) else {
             return false;
         };
-        let (Ok(mut up), Some(mut caught_up)) =
-            (self.member_up(workspace), self.member_caught_up(workspace))
-        else {
+        let Some(mut caught_up) = self.member_caught_up(workspace) else {
             return false;
         };
-        if !*up.borrow_and_update() || *caught_up.borrow_and_update() {
+        if *caught_up.borrow_and_update() {
+            return false;
+        }
+        if !self.caught_up_once(workspace) {
+            drop(caught_up.wait_for(|caught_up| *caught_up).await);
+            return true;
+        }
+        let Ok(mut up) = self.member_up(workspace) else {
+            return false;
+        };
+        if !*up.borrow_and_update() {
             return false;
         }
         tokio::select! {
