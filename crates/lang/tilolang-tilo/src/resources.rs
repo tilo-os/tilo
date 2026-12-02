@@ -2781,8 +2781,18 @@ impl ResourceStore {
             }
             Err(error) => {
                 let mut cache = self.inner.cache.borrow_mut();
-                for id in local.keys() {
-                    cache.remove(id);
+                // A write the store has not answered yet is sent and on its way, and the store
+                // takes it before anything asked after it: what it wrote is read from here
+                // meanwhile, so the next change writes into the items it made rather than asking
+                // the store for items it has not taken yet. One the store refused holds nothing.
+                if matches!(error, StoreError::Pending(_)) {
+                    for (id, held) in local {
+                        cache.insert(id, held);
+                    }
+                } else {
+                    for id in local.keys() {
+                        cache.remove(id);
+                    }
                 }
                 // What the workspace said, in its own words: the store's own name for a refusal
                 // is plumbing, and the window's bar says this to the person.
