@@ -1823,6 +1823,11 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
     another."""
     target = control(session, selector)
     if target is None:
+        # A control the window has not drawn yet: a person waits for it, a moment before the
+        # step's own waits give up.
+        target = until_shown(f"the control {selector!r} to be offered",
+                             lambda: control(session, selector), PRESS_WITHIN)
+    if target is None:
         raise Failed(f"no control named {selector!r} is offered")
     identity = target.get("identity") or ""
     # A pointer press where the control is drawn, as the person's own: an assistive activation
@@ -1852,6 +1857,11 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
     if ID_SEP in identity and len(session.targets(identities=[identity])) == 1:
         return session.click_doing(identity, verb)
     raise Failed(f"the control {selector!r} is neither named nor does an action")
+
+
+#: How long a press waits for the control it names to be drawn: a window that has just opened,
+#: or changed what it shows, offers it a frame or two later.
+PRESS_WITHIN = 10.0
 
 
 def hover(session: Session, selector: str, deadline: float = 20.0) -> dict:
