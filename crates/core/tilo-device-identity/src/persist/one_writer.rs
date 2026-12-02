@@ -252,10 +252,20 @@ fn record_lock_owner(paths: &IdentityPaths, path: &Path) -> io::Result<()> {
         // read: not writing beside the key is the point.
         return Ok(());
     };
-    if let Some(parent) = record.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    make_record_dir(&record)?;
     write_record(&record, std::process::id().to_string().as_bytes())
+}
+
+/// Make the directory the record at `record` is kept in, and every directory above it this
+/// process makes, this account's own and private (0700). It sits under the login's runtime
+/// directory, where the daemon's sockets require every directory this account made there to be
+/// private: an ordinary `create_dir_all` would leave `tilo` open to the group and every other
+/// unit, and the daemon would refuse the account's own sockets directory.
+fn make_record_dir(record: &Path) -> io::Result<()> {
+    match record.parent() {
+        Some(parent) => tilo_files::native::private::directory(parent).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// Replace the record at `record` with `pid`: the record's name says where a key is kept, and a
@@ -284,9 +294,7 @@ fn platform_store_lock(
 ) -> Result<advisory_lock::FileLock, PersistError> {
     let lock_path =
         lock_record_path(paths, path).unwrap_or_else(|| path.with_file_name("keypair.lock"));
-    if let Some(parent) = lock_path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+    make_record_dir(&lock_path)?;
     match advisory_lock::FileLock::try_open(&lock_path, advisory_lock::LockMode::Exclusive) {
         Ok(lock) => {
             lock.resource_owner()?;
@@ -723,6 +731,33 @@ mod tests {
             taken_device_key(&paths).is_err(),
             "the removed key never answers for a key put in its place, which was not taken"
         );
+    }
+
+    /// The login's runtime directory is where the daemon keeps its sockets, private to this
+    /// account: a record made below `tilo` there must leave every directory it made private, or
+    /// the daemon refuses its own sockets directory and never starts.
+    #[test]
+    fn recording_the_lock_owner_leaves_the_runtimes_tilo_private_for_the_daemon() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let runtime = tempfile::tempdir().unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("XDG_RUNTIME_DIR", runtime.path())
+            .remove("RUNTIME_DIRECTORY");
+        let root = tempfile::tempdir().unwrap();
+        let paths = device_key_under(root.path(), false)
+            .with_lock_records(runtime.path().join("tilo").join("device-key-records"));
+        let taken = take_device_key(&paths).expect("the key is taken");
+        let tilo = runtime.path().join("tilo");
+        let mode = fs::metadata(&tilo).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            mode, 0o700,
+            "the record's directory is this account's own private directory"
+        );
+        // The check the daemon makes as it starts: the sockets directory below the account's
+        // own runtime tree must be private.
+        crate::login::daemon::profile_sockets(&paths.device_dir, Path::new("/profile/state"))
+            .expect("the daemon's sockets directory is private after a take");
+        drop(taken);
     }
 
     /// A key the platform's secret store keeps has no key file to lock, and an app with no
