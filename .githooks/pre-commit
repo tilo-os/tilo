@@ -79,16 +79,14 @@ note() { printf '  %s\n' "$*" >&2; }
 # compiler for minutes there before it could format a `.tl` file. Prints the binary's path, or
 # nothing: another tree's tilolang crates are another compiler, and the tree builds its own.
 kept_tilolang() {
-  local out sha dir
+  local dir
   [ -x "$root/dist/dev/kept-builds.sh" ] || return 1
   command -v t >/dev/null 2>&1 || return 1
-  out=$(TILO_KEPT_WAIT=60 "$root/dist/dev/kept-builds.sh" kept session-cli 2>/dev/null) || return 1
-  sha=${out%% *}
-  [ -n "$sha" ] && [ "$sha" != "$out" ] || return 1
-  git -C "$root" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
-  git -C "$root" diff --cached --quiet "$sha" -- 'crates/lang/tilolang*' || return 1
   dir=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/kept-builds/session-cli
-  TILO_KEPT_WAIT=60 "$root/dist/dev/kept-builds.sh" fetch session-cli "$dir" >/dev/null 2>&1 || return 1
+  # --index: the compiler this commit stages must be the one its tilolang crates are
+  # (dist/dev/kept-builds.sh decides, the comparison its other callers use).
+  TILO_KEPT_INDEX="$full_index" TILO_KEPT_WAIT=60 \
+    "$root/dist/dev/kept-builds.sh" fetch --index session-cli "$dir" >/dev/null 2>&1 || return 1
   [ -x "$dir/target/session-pieces/cli/tilolang" ] || return 1
   printf '%s\n' "$dir/target/session-pieces/cli/tilolang"
 }

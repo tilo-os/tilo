@@ -1,4 +1,5 @@
-"""Main's kept builds: the newest commit a check passed at, its run, and that run's artifacts."""
+"""Main's kept builds: the newest commit a check passed at, and its run's artifacts, for a tree
+whose inputs for the check are that commit's."""
 import os
 import subprocess
 import tempfile
@@ -7,15 +8,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# A fake `t`: the board's coverage, a run whose answer is kept, and its outputs. The first commit
-# has no verdict for `c`, this checkout's own commit passed it (a kept head the helper can read).
+# A fake `t`: the board's coverage (T_FAKE_SHA passed `c`, nothing else has a verdict), a run whose
+# answer is kept, and its outputs.
 FAKE_T = r"""#!/bin/bash
 printf '%s\n' "$*" >> "$T_CALLS"
 case $1 in
     main)
-        at=$(git rev-parse HEAD 2>/dev/null) || at=$(printf 'a%.0s' {1..40})
-        printf '{"repo":"tilo","warm":[],"commits":[{"sha":"%s","checks":{"c":null}},{"sha":"%s","checks":{"c":true}}]}\n' \
-            "$at" "$at"
+        printf '{"repo":"tilo","warm":[],"commits":[{"sha":"%s","checks":{"session-tilolang":true}}]}\n' "$T_FAKE_SHA"
         ;;
     test)
         printf '%s\n' '{"run":"rkept"}'
@@ -37,11 +36,19 @@ esac
 
 
 class KeptBuildsTests(unittest.TestCase):
-    def run_helper(self, *args: str) -> subprocess.CompletedProcess:
+    def run_helper(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", "dist/dev/kept-builds.sh", *args],
-            cwd=ROOT, env=self.environment, capture_output=True, text=True, check=False,
+            cwd=ROOT, env=(env or self.environment), capture_output=True, text=True, check=False,
         )
+
+    def git(self, *args: str) -> str:
+        done = subprocess.run(
+            ["git", "-C", str(self.tree), "-c", "user.name=test", "-c", "user.email=test@example.com",
+             *args],
+            capture_output=True, text=True, check=True,
+        )
+        return done.stdout.strip()
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -51,44 +58,76 @@ class KeptBuildsTests(unittest.TestCase):
         (bin_dir / "t").write_text(FAKE_T)
         (bin_dir / "t").chmod(0o755)
         self.calls = work / "calls"
+        # The tree a kept build is judged against: two commits, the compiler's crate changed in
+        # the second. A `t` job's copy of a checkout has no git, so the test brings its own.
+        self.tree = work / "tree"
+        self.tree.mkdir()
+        self.git("init", "-q")
+        (self.tree / "crates/lang/tilolang").mkdir(parents=True)
+        (self.tree / "crates/lang/tilolang/x.rs").write_text("one\n")
+        (self.tree / "crates/ui").mkdir(parents=True)
+        (self.tree / "crates/ui/y.rs").write_text("ui\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "the kept head")
+        self.kept = self.git("rev-parse", "HEAD")
+        (self.tree / "crates/lang/tilolang/x.rs").write_text("two\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "another compiler")
+        self.changed = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", self.kept)
         self.environment = dict(os.environ)
         self.environment.update({
             "PATH": f"{bin_dir}:{self.environment['PATH']}",
             "HOME": str(work),
             "XDG_CACHE_HOME": str(work / "cache"),
             "T_CALLS": str(self.calls),
+            "T_FAKE_SHA": self.kept,
+            "TILO_KEPT_TREE": str(self.tree),
         })
 
     def tearDown(self):
         self.directory.cleanup()
 
-    def checkout_commit(self) -> str:
-        """This checkout's commit, or a fixed one where the tree has no git (a t job's copy)."""
-        at = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-        return at.stdout.strip() if at.returncode == 0 else "a" * 40
-
     def test_the_newest_commit_a_check_passed_at_names_the_run_its_artifacts_come_from(self):
-        at = self.checkout_commit()
-        head = self.run_helper("head", "c")
+        head = self.run_helper("head", "session-tilolang")
         self.assertEqual(head.returncode, 0, head.stderr)
-        self.assertEqual(head.stdout.strip(), at)
+        self.assertEqual(head.stdout.strip(), self.kept)
 
-        kept = self.run_helper("kept", "c")
+        kept = self.run_helper("kept", "session-tilolang")
         self.assertEqual(kept.returncode, 0, kept.stderr)
-        self.assertEqual(kept.stdout.strip(), f"{at} rkept")
+        self.assertEqual(kept.stdout.strip(), f"{self.kept} rkept")
 
         out = Path(self.directory.name) / "out"
-        fetched = self.run_helper("fetch", "c", str(out))
+        fetched = self.run_helper("fetch", "session-tilolang", str(out))
         self.assertEqual(fetched.returncode, 0, fetched.stderr)
         self.assertEqual((out / "target/out/f").read_text(), "kept\n")
 
         # The coverage is asked once for this repo, not again for each of its checks.
         asked = self.calls.read_text().splitlines()
-        self.assertEqual([line for line in asked if line.startswith("main ")].__len__(), 1, asked)
+        self.assertEqual([line for line in asked if line.startswith("main ")], ["main --repo tilo --coverage=200 --json"], asked)
         # A run of the kept answer, never a build of this checkout's state: one for `kept`, one
         # for the `fetch` that asks it again.
         self.assertEqual([line for line in asked if line.startswith("test ")],
-                         [f"test --rev {at} c --detach --json"] * 2, asked)
+                         [f"test --rev {self.kept} session-tilolang --detach --json"] * 2, asked)
+
+    def test_a_tree_that_changes_the_pieces_inputs_gets_its_own_build(self):
+        self.git("checkout", "-q", self.changed)
+        self.assertEqual(self.run_helper("kept", "session-tilolang").returncode, 1)
+        self.assertEqual(self.run_helper("fetch", "session-tilolang", self.directory.name + "/none").returncode, 1)
+        # The working tree is judged; a commit stages that too: the hook's `--index` sees what
+        # this commit would carry.
+        self.git("checkout", "-q", self.kept)
+        # The commit's index carries another compiler while the working tree is the kept
+        # commit's: the hook's comparison is the staged one, and the working tree's still passes.
+        blob = subprocess.run(["git", "-C", str(self.tree), "hash-object", "-w", "--stdin"],
+                              input="staged\n", capture_output=True, text=True, check=True).stdout.strip()
+        self.git("update-index", "--cacheinfo", f"100644,{blob},crates/lang/tilolang/x.rs")
+        self.assertEqual(self.run_helper("kept", "--index", "session-tilolang").returncode, 1)
+        self.assertEqual(self.run_helper("kept", "session-tilolang").returncode, 0)
+
+    def test_taking_no_kept_build_is_a_wait_of_zero(self):
+        env = dict(self.environment, TILO_KEPT_WAIT="0")
+        self.assertEqual(self.run_helper("kept", "c", env=env).returncode, 1)
 
     def test_a_check_no_recent_commit_of_main_passed_at_has_no_kept_build(self):
         self.assertEqual(self.run_helper("head", "never").returncode, 1)

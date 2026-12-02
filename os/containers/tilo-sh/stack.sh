@@ -1725,16 +1725,12 @@ find_caddy() {
 }
 
 # t's `tilo-sh-programs` build of these programs at the newest commit of main that passed it,
-# when every source they are built from is that commit's (dist/dev/kept-builds.sh, the helper the
-# development session takes its pieces through). Prints its directory, or nothing: a tree whose
-# program sources differ from the kept commit builds its own. Main keeps it `warm` for this.
+# when the sources they are built from are that commit's (dist/dev/kept-builds.sh checks that
+# against the tree, and the development session's pieces the same way). Prints its directory, or
+# nothing: a tree whose program sources differ from the kept commit builds its own. Main keeps it
+# `warm` for this.
 kept_programs() {
-  local out sha dir
-  out=$("$repo/dist/dev/kept-builds.sh" kept tilo-sh-programs 2>/dev/null) || return 1
-  sha=${out%% *}
-  [ -n "$sha" ] && [ "$sha" != "$out" ] || return 1
-  git -C "$repo" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
-  git -C "$repo" diff --quiet "$sha" -- crates Cargo.toml Cargo.lock .cargo vendor ':!*.md' || return 1
+  local dir
   dir=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/kept-builds/tilo-sh-programs
   TILO_KEPT_WAIT=60 "$repo/dist/dev/kept-builds.sh" fetch tilo-sh-programs "$dir" >/dev/null 2>&1 || return 1
   [ -x "$dir/target/publish/tilo-sh-programs/tilo-api" ] || return 1
