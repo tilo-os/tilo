@@ -630,6 +630,10 @@ fn a_comment_is_about_its_task_so_the_page_does_not_list_it_as_made_from_it() {
 /// action, never the comment its declaration explains to whoever writes the app. The history is the
 /// one a window of Tasks shows of the task under its bar's History; the task's page draws none.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one scenario drives the history of a whole step"
+)]
 fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration() {
     let (ada, _bo, task, _said, _asked) = ada_and_bo_after_a_comment();
     let history_title =
@@ -729,7 +733,7 @@ fn a_history_entry_says_what_was_done_in_the_apps_words_not_in_its_declaration()
         }
     }
 }"#;
-    let mut reviewed = ada
+    let reviewed = ada
         .host
         .runtime()
         .open_written_view(&viewer, source, &viewer, vec![Value::resource(&task)])
