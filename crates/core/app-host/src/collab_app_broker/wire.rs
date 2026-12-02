@@ -1893,13 +1893,15 @@ impl WireConnection {
         let before = tilo_clock::now().saturating_duration_since(started);
         tokio::task::spawn_local(super::load::named(super::load::Running::Wire, async move {
             let began = tilo_clock::now();
-            let result = super::load::timed(kind, before, answer).await;
+            let result = super::load::timed(kind.clone(), before, answer).await;
             let took = tilo_clock::now().saturating_duration_since(began);
             // A wait for what changes answers when it changes, however long that takes.
             if took >= SLOW_CALL && !matches!(asked, "changed" | "workspace") {
+                // Which command it was ([`kind_of`]): the service a slow command waited on.
                 tracing::info!(
                     id,
                     asked,
+                    %kind,
                     took_ms = took.as_millis(),
                     "the broker took long over a call"
                 );
