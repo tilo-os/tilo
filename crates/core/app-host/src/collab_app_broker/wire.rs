@@ -215,6 +215,21 @@ pub(super) type Answer<T> = std::pin::Pin<Box<dyn Future<Output = Result<T, Brok
 
 type Answering = std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>, String>>>>;
 
+/// Whether `message` only asks: what it is answered changes nothing the connection's later calls
+/// depend on, so it may be answered on another thread, beside them.
+fn asks_only(message: &tilo_actions::remote::RemoteActionMessage) -> bool {
+    use tilo_actions::remote::RemoteActionMessage;
+    matches!(
+        message,
+        RemoteActionMessage::CatalogueRequest { .. }
+            | RemoteActionMessage::ShownActionsRequest { .. }
+            | RemoteActionMessage::ResourceRead { .. }
+            | RemoteActionMessage::ChangesRequest { .. }
+            | RemoteActionMessage::ChangedRequest { .. }
+            | RemoteActionMessage::SurfaceRequest { .. }
+    )
+}
+
 /// What `request` asks, as the broker's slow calls name it.
 fn asked_of(request: &Operation) -> &'static str {
     match request {
@@ -956,12 +971,34 @@ impl JoinedChannel {
                 }
                 _ => None,
             };
-            let answer = tilo_action_calls::serve(&provider, &caller, request.message);
-            // Awaited on this local set, which is also where an application's
-            // directory answers; the connection's other calls keep flowing.
-            let answer = match answer {
-                Some(answer) => answer.await,
-                None => None,
+            // A question (a catalogue, the actions shown, a record's reading) is answered off
+            // this thread: deciding one reads stores and asks other apps, and every app and
+            // shell of the device stood behind it here. A call, its observation and its cancel
+            // stay here, in the order the connection sent them.
+            let answer = if asks_only(&request.message) {
+                let message = request.message;
+                let (provider, caller) = (provider.clone(), caller.clone());
+                crate::off_loop::off_loop(move || {
+                    tilo_action_calls::serve(&provider, &caller, message).map_or_else(
+                        || {
+                            tilo_actions::remote::Pending::ready(Err(
+                                tilo_actions::remote::ActionCallError::Unavailable {
+                                    reason: "the action provider dropped the request".into(),
+                                },
+                            ))
+                        },
+                        |answer| answer.map(Ok),
+                    )
+                })
+                .await
+                .and_then(Result::ok)
+            } else {
+                // Awaited on this local set, which is also where an application's
+                // directory answers; the connection's other calls keep flowing.
+                match tilo_action_calls::serve(&provider, &caller, request.message) {
+                    Some(answer) => answer.await,
+                    None => None,
+                }
             }
             .ok_or_else(|| BrokerError::failed("the action provider dropped the request".into()))?;
             Ok(match asking {

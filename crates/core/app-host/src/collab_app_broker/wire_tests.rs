@@ -243,6 +243,10 @@ impl crate::services::ResourceServices for KeptRecord {
     fn command(&self, decided: crate::services::Decided) -> crate::services::ResourceAnswer {
         use collab_types::store::wire::{Bytes, Command, Reply};
         let (context, command) = decided.into_parts();
+        // A count of the workspace's records names none of them: none is kept of any kind.
+        if let Command::Count { .. } = command {
+            return Box::pin(std::future::ready(Ok(Reply::Count(0))));
+        }
         assert_eq!(
             context.record(),
             Some("meeting-notes"),
@@ -1166,6 +1170,148 @@ async fn an_apps_own_connection_is_never_answered_as_another_app() {
                 device.actions.load(Ordering::Relaxed),
                 0,
                 "the device's published action answers no app's connection on its own"
+            );
+        })
+        .await;
+}
+
+/// The device's one reader, slow to answer a reading: a reading it takes holds the thread that
+/// asked until the test lets it go, as one that waits for another app or the network does.
+struct SlowReading {
+    taken: mpsc::UnboundedSender<()>,
+    let_go: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl tilo_actions::remote::ResourceReads for SlowReading {
+    fn may_read<'a>(
+        &'a self,
+        _: &'a tilo_actions::remote::Caller,
+        _: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn may_write<'a>(
+        &'a self,
+        _: &'a tilo_actions::remote::Caller,
+        _: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn answer_read(
+        self: Arc<Self>,
+        _: &tilo_actions::remote::Caller,
+        correlation: u64,
+        _: tilo_actions::remote::ResourceReadRequest,
+    ) -> tilo_actions::remote::ReadingAnswer {
+        let _ = self.taken.send(());
+        let let_go = self
+            .let_go
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(5));
+        Box::pin(std::future::ready(
+            tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                correlation,
+                result: let_go.map(|()| "let go".to_owned()).map_err(|_| {
+                    tilo_actions::remote::ActionCallError::Unavailable {
+                        reason: "nobody let the reading go".into(),
+                    }
+                }),
+            },
+        ))
+    }
+}
+
+/// An app's reading that holds its reader leaves the broker answering everything else: another
+/// window's count of the store is answered while the reading still waits, and the reading is let
+/// go only after it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_slow_reading_leaves_the_store_answering_every_other_call() {
+    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage, ResourceReadRequest};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let kept = Arc::new(KeptRecord::default());
+            let workspace = Workspace::serving(&[9], {
+                let kept = Arc::clone(&kept) as Arc<dyn crate::services::ResourceServices>;
+                move |services| ProcessServices {
+                    resources: Some(kept),
+                    ..services
+                }
+            });
+            let (taken, mut reading_taken) = mpsc::unbounded_channel();
+            let (let_go, held) = std::sync::mpsc::channel();
+            workspace.state.serve_records(Arc::new(SlowReading {
+                taken,
+                let_go: Mutex::new(held),
+            }));
+            let mut reading = workspace.endpoint(9);
+            let mut counting = workspace.endpoint(9);
+
+            let read = RemoteActionMessage::ResourceRead {
+                correlation: 1,
+                on_behalf_of: None,
+                read: ResourceReadRequest {
+                    workspace: workspace.route.cluster_id.clone(),
+                    app: "so.tilo.notes".to_owned(),
+                    record: "meeting-notes".to_owned(),
+                    joined: false,
+                    after: None,
+                    wait_ms: None,
+                    answer: tilo_actions::remote::ReadAnswer::Reading,
+                },
+            };
+            let channel = reading.channel.clone();
+            let asked = reading
+                .send(Operation::Command {
+                    record: channel,
+                    service: Service::RemoteAction,
+                    body: RemoteActionFrame::new(read).encode().unwrap(),
+                    on_behalf_of: Vec::new(),
+                })
+                .await;
+            tilo_test_env::within("the reader takes the reading", reading_taken.recv())
+                .await
+                .expect("the reader is asked");
+
+            let counted_from = std::time::Instant::now();
+            let counted = counting
+                .record(&collab_types::store::wire::Command::Count {
+                    kind: "note".to_owned(),
+                    filters: Vec::new(),
+                })
+                .await;
+            let took = counted_from.elapsed();
+            assert!(
+                matches!(counted, Ok(collab_types::store::wire::Reply::Count(0))),
+                "the store counts: {counted:?}"
+            );
+            eprintln!("a count beside the held reading took {took:?}");
+            assert!(
+                took < std::time::Duration::from_millis(100),
+                "a count waits for no reading: {took:?}"
+            );
+
+            let_go.send(()).unwrap();
+            let HostFrame::Reply {
+                id,
+                result: Ok(Reply::Answer(bytes)),
+            } = reading.frame().await
+            else {
+                panic!("the reading is answered");
+            };
+            assert_eq!(id, asked);
+            let RemoteActionMessage::ResourceReading { result, .. } =
+                RemoteActionFrame::decode(&bytes).unwrap().message
+            else {
+                panic!("a reading answers a reading");
+            };
+            assert_eq!(
+                result.as_deref(),
+                Ok("let go"),
+                "the reading waited until the count was answered"
             );
         })
         .await;
