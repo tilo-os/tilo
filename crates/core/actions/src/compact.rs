@@ -129,13 +129,23 @@ fn word_index(text: &str) -> Option<u64> {
         .copied()
 }
 
+mod writer;
+
 /// The message form of `value`.
 #[must_use]
 pub fn encode(value: &Value) -> String {
-    let mut writer = Writer::default();
-    writer.value(value);
+    encode_from(value).unwrap_or_default()
+}
+
+/// The message form of the JSON value `value` serializes to: what [`encode`] writes of
+/// `serde_json::to_value(value)`, written as `value` serializes, with no JSON value built on the
+/// way. `None` where `to_value` fails: a map keyed by what no JSON object is keyed by, or a
+/// number out of JSON's range.
+pub fn encode_from<T: serde::Serialize + ?Sized>(value: &T) -> Option<String> {
+    let mut writer = writer::Writer::default();
+    value.serialize(&mut writer).ok()?;
     // Every byte written is below 0x80 but those copied from strings.
-    String::from_utf8(writer.out).unwrap_or_default()
+    String::from_utf8(writer.out).ok()
 }
 
 /// The JSON text of the value `text` was written from; `None` when it is
@@ -162,93 +172,6 @@ pub(crate) fn json_of(text: &str) -> Option<Vec<u8>> {
     (reader.at == reader.bytes.len()).then_some(reader.out)
 }
 
-#[derive(Default)]
-struct Writer<'a> {
-    out: Vec<u8>,
-    strings: HashMap<&'a str, u64>,
-}
-
-impl<'a> Writer<'a> {
-    fn number(&mut self, mut n: u64) {
-        while n >= 0x40 {
-            self.out.push(0x40 | low_bits(n));
-            n >>= 6;
-        }
-        self.out.push(low_bits(n));
-    }
-
-    fn value(&mut self, value: &'a Value) {
-        match value {
-            Value::Null => self.out.push(b'n'),
-            Value::Bool(false) => self.out.push(b'f'),
-            Value::Bool(true) => self.out.push(b't'),
-            Value::Number(number) => {
-                if let Some(n) = number.as_u64() {
-                    self.out.push(b'u');
-                    self.number(n);
-                } else if let Some(n) = number.as_i64() {
-                    self.out.push(b'i');
-                    self.number(!n.cast_unsigned());
-                } else {
-                    let text = number.to_string();
-                    self.out.push(b'd');
-                    self.number(text.len() as u64);
-                    self.out.extend_from_slice(text.as_bytes());
-                }
-            }
-            Value::String(text) => self.string(text),
-            Value::Array(items) => {
-                self.out.push(b'[');
-                self.number(items.len() as u64);
-                for item in items {
-                    self.value(item);
-                }
-            }
-            Value::Object(fields) => {
-                self.out.push(b'{');
-                self.number(fields.len() as u64);
-                for (key, value) in fields {
-                    self.string(key);
-                    self.value(value);
-                }
-            }
-        }
-    }
-
-    fn string(&mut self, text: &'a str) {
-        if let Some(word) = word_index(text) {
-            self.out.push(b'k');
-            self.number(word);
-            return;
-        }
-        if let Some(&earlier) = self.strings.get(text) {
-            self.out.push(b'r');
-            self.number(earlier);
-            return;
-        }
-        if let Some(bits) = uuid_bits(text) {
-            self.out.push(b'U');
-            self.digits(bits);
-        } else if let Some(bits) = hex_bits(text) {
-            self.out.push(b'H');
-            self.digits(bits);
-        } else {
-            self.out.push(b's');
-            self.number(text.len() as u64);
-            self.out.extend_from_slice(text.as_bytes());
-        }
-        let id = self.strings.len() as u64;
-        self.strings.insert(text, id);
-    }
-
-    fn digits(&mut self, mut bits: u128) {
-        for _ in 0..DIGITS {
-            self.out.push(b'0'.wrapping_add(low_bits(bits)));
-            bits >>= 6;
-        }
-    }
-}
-
 fn low_bits(n: impl Into<u128>) -> u8 {
     u8::try_from(n.into() & 0x3f).unwrap_or_default()
 }
@@ -256,16 +179,44 @@ fn low_bits(n: impl Into<u128>) -> u8 {
 /// How many six-bit digits hold 128 bits.
 const DIGITS: usize = 22;
 
-/// The bits of a lowercase hyphenated UUID, which it is written back as.
+/// The bits of a lowercase hyphenated UUID, which it is written back as: 32 lowercase hex
+/// digits, with a hyphen after the 8th, 12th, 16th and 20th.
 fn uuid_bits(text: &str) -> Option<u128> {
-    let uuid = uuid::Uuid::try_parse(text).ok()?;
-    (text.len() == 36 && uuid.hyphenated().to_string() == text).then(|| uuid.as_u128())
+    let bytes = text.as_bytes();
+    if bytes.len() != 36 {
+        return None;
+    }
+    let mut bits = 0_u128;
+    for (at, &byte) in bytes.iter().enumerate() {
+        if matches!(at, 8 | 13 | 18 | 23) {
+            if byte != b'-' {
+                return None;
+            }
+        } else {
+            bits = (bits << 4) | u128::from(lower_hex(byte)?);
+        }
+    }
+    Some(bits)
 }
 
 /// The bits of 32 lowercase hex digits.
 fn hex_bits(text: &str) -> Option<u128> {
-    let uuid = uuid::Uuid::try_parse(text).ok()?;
-    (text.len() == 32 && uuid.simple().to_string() == text).then(|| uuid.as_u128())
+    let bytes = text.as_bytes();
+    if bytes.len() != 32 {
+        return None;
+    }
+    bytes.iter().try_fold(0_u128, |bits, &byte| {
+        Some((bits << 4) | u128::from(lower_hex(byte)?))
+    })
+}
+
+/// What a lowercase hex digit stands for.
+fn lower_hex(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => byte.checked_sub(b'0'),
+        b'a'..=b'f' => byte.checked_sub(b'a').map(|digit| digit.wrapping_add(10)),
+        _ => None,
+    }
 }
 
 /// Deepest nesting a message is read to.
@@ -567,6 +518,77 @@ mod tests {
                 encode(&serde_json::json!("3637f0e9bb384e6baa8092a0224f4267")).len(),
                 23
             );
+        }
+
+        phase written_as_it_serializes_is_written_as_its_value;
+        {
+            /// Bytes, serialized as bytes rather than as a sequence.
+            struct Bytes(Vec<u8>);
+            impl serde::Serialize for Bytes {
+                fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+                    to.serialize_bytes(&self.0)
+                }
+            }
+            #[derive(serde::Serialize)]
+            enum Kind {
+                Unit,
+                Newtype(u8),
+                Tuple(i32, String),
+                Struct { at: f32, ids: Vec<u128> },
+            }
+            #[derive(serde::Serialize)]
+            struct Typed {
+                #[serde(rename = "by")]
+                name: String,
+                again: &'static str,
+                none: Option<u8>,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                skipped: Option<u8>,
+                kinds: Vec<Kind>,
+                by_number: std::collections::BTreeMap<i64, char>,
+                by_flag: std::collections::BTreeMap<bool, Option<()>>,
+                bytes: Bytes,
+                raw: Box<serde_json::value::RawValue>,
+                floats: (f64, f64, f32),
+                tuple: ((), u64, i128),
+                #[serde(flatten)]
+                flat: std::collections::BTreeMap<String, Value>,
+            }
+            let typed = Typed {
+                name: "00000000-0000-4000-8000-000000000001".to_owned(),
+                again: "00000000-0000-4000-8000-000000000001",
+                none: None,
+                skipped: None,
+                kinds: vec![
+                    Kind::Unit,
+                    Kind::Newtype(7),
+                    Kind::Tuple(-3, "edit".to_owned()),
+                    Kind::Struct {
+                        at: 0.1,
+                        ids: vec![0, u128::from(u64::MAX)],
+                    },
+                ],
+                by_number: [(-1, 'x'), (64, 'ß')].into(),
+                by_flag: [(true, Some(()))].into(),
+                bytes: Bytes(vec![0, 63, 64, 255]),
+                raw: serde_json::value::RawValue::from_string(
+                    r#"{"did": "edit", "z": [1, 2.5, "3637f0e9bb384e6baa8092a0224f4267"], "a": {}}"#
+                        .to_owned(),
+                )
+                .unwrap(),
+                floats: (f64::NAN, 1e300, -2.5),
+                tuple: ((), u64::MAX, i128::from(i64::MIN)),
+                flat: [("flat".to_owned(), serde_json::json!({"k": [true, null]}))].into(),
+            };
+            let value = serde_json::to_value(&typed).unwrap();
+            assert_eq!(encode_from(&typed), Some(encode(&value)));
+            round_trip(&value);
+            // What a JSON value cannot hold has no message either.
+            assert!(serde_json::to_value(u128::MAX).is_err());
+            assert_eq!(encode_from(&u128::MAX), None);
+            let keyed_by_list = std::collections::BTreeMap::from([(vec![1_u8], 1_u8)]);
+            assert!(serde_json::to_value(&keyed_by_list).is_err());
+            assert_eq!(encode_from(&keyed_by_list), None);
         }
 
         phase what_is_not_one_whole_value_is_refused;

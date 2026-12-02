@@ -541,9 +541,8 @@ impl ActionContext {
         if self.is_persisted_empty() {
             return None;
         }
-        serde_json::to_value(wire::Entry::of(self))
-            .ok()
-            .map(|entry| format!("{CHANGE_MESSAGE_PREFIX}{}", crate::compact::encode(&entry)))
+        crate::compact::encode_from(&wire::Entry::of(self))
+            .map(|entry| format!("{CHANGE_MESSAGE_PREFIX}{entry}"))
     }
 
     /// Read an entry from a change message, through the one reader of change labels
@@ -717,9 +716,9 @@ impl ContinuedAction {
         // receiver decides each of its changes as. A person's own keystrokes
         // carry nothing more.
         if let Some(invoker) = &entry.invoker {
-            let tree = serde_json::to_value(&invoker.acting).ok()?;
+            let tree = crate::compact::encode_from(&invoker.acting)?;
             token.push(INVOKER_MARK);
-            token.push_str(&hex::encode(crate::compact::encode(&tree)));
+            token.push_str(&hex::encode(tree));
         }
         Some(token)
     }
@@ -852,9 +851,13 @@ const INVOKER_MARK: char = '~';
 /// The gesture `gesture` as a continuation writes it: its [`crate::compact`]
 /// form.
 fn gesture_token(gesture: crate::ActionId) -> String {
-    crate::compact::encode(&serde_json::Value::String(
-        gesture.0.hyphenated().to_string(),
-    ))
+    crate::compact::encode_from(
+        &*gesture
+            .0
+            .hyphenated()
+            .encode_lower(&mut uuid::Uuid::encode_buffer()),
+    )
+    .unwrap_or_default()
 }
 
 /// The gesture a continuation's token writes.
