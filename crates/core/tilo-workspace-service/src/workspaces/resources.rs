@@ -2481,6 +2481,7 @@ impl HostedWorkspace {
                 snapshot: founding,
                 sealed: Some(&keys),
                 commit: action,
+                running_version: true,
                 now: tilo_clock::wall(),
             },
         )
@@ -2498,11 +2499,6 @@ impl HostedWorkspace {
         let envelopes = envelopes
             .into_iter()
             .map(|mut envelope| {
-                // The write names the version of the app the workspace runs, as a change of its
-                // record names it: a change that names none — as a record this device writes on
-                // its own would — is held in a workspace that runs a version, and waits for a
-                // version nobody ever names.
-                envelope.surface = peer.running_surface(app);
                 if envelope.encryption.is_some() {
                     peer.name_record_kinds((app, &write.doc), &mut envelope, &kinds);
                 }

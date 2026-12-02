@@ -208,9 +208,18 @@ impl StatePeer {
         drafted: u64,
         now: SystemTime,
     ) -> Result<SignedOp, String> {
-        self.draft_checked_write(route, readers, frame, (seal, None), author, drafted, now)
-            .map(|(op, _)| op)
-            .map_err(|refusal| refusal.to_string())
+        let surface = self.signed_surface(route.0);
+        self.draft_checked_write(
+            route,
+            readers,
+            frame,
+            (seal, None),
+            (author, surface),
+            drafted,
+            now,
+        )
+        .map(|(op, _)| op)
+        .map_err(|refusal| refusal.to_string())
     }
 
     /// [`Self::draft_write`], telling a sealed write the workspace's rules refuse
@@ -236,7 +245,7 @@ impl StatePeer {
             Option<&mut super::SealCheckpoint<'_>>,
             Option<&automerge::AutoCommit>,
         ),
-        author: [u8; 32],
+        (author, surface): ([u8; 32], Option<[u8; 32]>),
         drafted: u64,
         now: SystemTime,
     ) -> Result<(SignedOp, bool), DraftRefusal> {
@@ -263,7 +272,6 @@ impl StatePeer {
             .ok_or_else(|| DraftRefusal::Refused("sequence exhausted".into()))?;
         let artifact = collab_types::document_artifact_id(app, &self.core.workspace, record);
         let attestation = collab_types::document_attestation_id(app, &self.core.workspace, record);
-        let surface = self.signed_surface(app);
         // A record this state holds is never started again, in the clear or sealed: an empty
         // whole write of it is a second founding.
         if self.second_founding(document.is_some(), mutation.as_ref(), author.as_bytes()) {

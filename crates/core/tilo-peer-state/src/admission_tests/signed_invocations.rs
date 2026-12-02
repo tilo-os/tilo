@@ -1393,6 +1393,7 @@ fn upkeep(
             snapshot: false,
             sealed: Some(&KEYS),
             commit: None,
+            running_version: false,
             now,
         },
     )?;

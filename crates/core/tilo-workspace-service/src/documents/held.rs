@@ -292,6 +292,7 @@ impl DeviceWrites for HeldDocuments {
                     snapshot,
                     sealed: sealed.as_ref(),
                     commit: None,
+                    running_version: false,
                     now: tilo_clock::wall(),
                 },
             )

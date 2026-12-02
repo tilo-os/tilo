@@ -44,6 +44,7 @@ fn drafted_of(
             snapshot: founding,
             sealed: Some(keys),
             commit: None,
+            running_version: false,
             now: f.now,
         },
     )
@@ -273,5 +274,69 @@ fn a_founding_other_than_the_one_kept_is_opened_and_decided() {
         decided_over_record(&f, &keys, record, "by"),
         (Some("first".into()), 1),
         "the founding that landed is opened and decided"
+    );
+}
+
+#[test]
+fn a_write_naming_the_version_the_workspace_runs_is_decided_where_it_is_drafted() {
+    let (mut f, keys) = opened_record();
+    // The workspace runs a version of the app this device signs no writes under.
+    let running = [9_u8; 32];
+    let owner = f.owner.clone();
+    f.replica
+        .write_versions_map_as_before(
+            &crate::InstalledApp {
+                release: crate::workspace_membership::AppRelease {
+                    app: APP.into(),
+                    version: "2.0.0".into(),
+                    surface: hex::encode(running),
+                    package: hex::encode([1_u8; 32]),
+                    publisher: hex::encode([2_u8; 32]),
+                    file: None,
+                    dev: false,
+                    pinned: false,
+                    payload: crate::workspace_membership::AppPayload::Tapp,
+                    pending: None,
+                },
+                installed_by: hex::encode(owner.verifying_key().to_bytes()),
+                installed_at_ns: 1,
+            },
+            &owner,
+            f.now,
+        )
+        .unwrap();
+    assert_eq!(f.replica.signed_surface(APP), None);
+    let mut author = Author::new(&f.replica);
+    let changes = changed(&mut author, "own", "under the running version");
+    let (mut envelopes, _) = draft_local_write(
+        &f.replica,
+        WORKSPACE,
+        &device(&f),
+        LocalWrite {
+            app: APP,
+            document: RECORD,
+            readers: None,
+            changes: &changes,
+            founding: false,
+            snapshot: false,
+            sealed: Some(&keys),
+            commit: None,
+            running_version: true,
+            now: f.now,
+        },
+    )
+    .expect("the device drafts its write");
+    let mut own = envelopes.pop().expect("one frame");
+    assert_eq!(
+        own.surface,
+        Some(running),
+        "the write names the running version"
+    );
+    collab_types::sign_op(&mut own, &owner).unwrap();
+    admit(&mut f.replica, &owner, message(own), f.now);
+    assert_eq!(
+        decided_over(&f, &keys, "own"),
+        (Some("under the running version".into()), 0),
+        "decided under the version it names where it was drafted, it is never opened again"
     );
 }

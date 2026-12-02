@@ -158,6 +158,7 @@ impl Workspaces {
                     snapshot,
                     sealed,
                     commit: commit.as_ref(),
+                    running_version: false,
                     now,
                 },
             )?;

@@ -43,6 +43,10 @@ pub struct LocalWrite<'a> {
     /// The action it is one part of, when that action wrote more than one record: carried inside
     /// the signed write, so every device takes the action's parts together.
     pub commit: Option<&'a collab_types::WorkspaceCommit>,
+    /// The write names the version of its app the workspace runs, as every write of a record of
+    /// its store does, rather than the one this device signs its writes under: it is decided
+    /// here under the version it names.
+    pub running_version: bool,
     /// When the device makes it.
     pub now: SystemTime,
 }
@@ -60,6 +64,7 @@ impl LocalWrite<'_> {
             snapshot: self.snapshot,
             sealed: self.sealed.cloned(),
             commit: self.commit.cloned(),
+            running_version: self.running_version,
             now: self.now,
         }
     }
@@ -77,6 +82,7 @@ struct OwnedWrite {
     snapshot: bool,
     sealed: Option<key_group::ContentKeys>,
     commit: Option<collab_types::WorkspaceCommit>,
+    running_version: bool,
     now: SystemTime,
 }
 
@@ -91,6 +97,7 @@ impl OwnedWrite {
             snapshot: self.snapshot,
             sealed: self.sealed.as_ref(),
             commit: self.commit.as_ref(),
+            running_version: self.running_version,
             now: self.now,
         }
     }
@@ -119,6 +126,7 @@ pub fn draft_local_write(
         snapshot,
         sealed,
         commit,
+        running_version,
         now,
     } = write;
     if founding && peer.holds_document(app, document) {
@@ -140,6 +148,11 @@ pub fn draft_local_write(
         check_named((app, document), changes)?;
     }
     let author = peer.write_access(device, (app, document), now)?;
+    let surface = if running_version {
+        peer.running_surface(app)
+    } else {
+        peer.signed_surface(app)
+    };
     let artifact = document_artifact_id(app, workspace, document);
     let mutation = if snapshot {
         DocumentMutation::Snapshot(changes.to_vec())
@@ -182,7 +195,7 @@ pub fn draft_local_write(
                         seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
                         base,
                     ),
-                    *device,
+                    (*device, surface),
                     drafted,
                     now,
                 )

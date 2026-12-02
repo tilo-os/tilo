@@ -123,7 +123,7 @@ fn sealed_write(
                 seal.as_mut().map(|seal| seal as &mut SealCheckpoint<'_>),
                 None,
             ),
-            device,
+            (device, writer.signed_surface(APP)),
             earlier,
             now,
         )

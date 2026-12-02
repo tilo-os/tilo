@@ -53,6 +53,7 @@ fn write(
             snapshot: false,
             sealed: Some(keys),
             commit: None,
+            running_version: false,
             now,
         },
     )

@@ -127,6 +127,7 @@ fn a_draft_opens_only_what_the_history_took_in_since() {
                     snapshot: false,
                     sealed: Some(&keys),
                     commit: None,
+                    running_version: false,
                     now,
                 },
             )

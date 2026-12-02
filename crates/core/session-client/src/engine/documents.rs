@@ -83,6 +83,7 @@ impl DeviceWrites for EngineWrites {
                 snapshot,
                 sealed: sealed.as_ref(),
                 commit: None,
+                running_version: false,
                 now: crate::clock::system_time(tilo_clock::unix_now_ns()),
             },
         )
