@@ -589,8 +589,10 @@ class Run:
         try:
             a.vm.vm_cmd("start", a.name, timeout=900)
         except VmError:
+            self.boot_analysis(a)
             self.boot_journal(a)
             raise
+        self.boot_analysis(a)
         self.running.add("a")
         self.log_server(a)
         self.make_person(a, res)
@@ -599,6 +601,20 @@ class Run:
         res.facts["identity"] = status
         if not (status.get("this_device") or {}).get("device"):
             raise Failed(f"A's person has no certified device after its first login: {status}")
+
+    def boot_analysis(self, box: Box) -> None:
+        """Where `box`'s boot went until its daemon started, into the log: systemd's own account
+        of it, the units that took longest, and the chain the daemon waited on."""
+        try:
+            text = box.vm.root_exec(
+                "systemd-analyze; systemd-analyze blame --no-pager | head -n 25; "
+                "systemd-analyze critical-chain --no-pager tilo-runtime.service",
+                timeout=120, check=False)
+        except VmError as exc:
+            text = f"systemd-analyze failed: {exc}"
+        print(f"--- {box.name}: its boot ---", flush=True)
+        for line in text.splitlines():
+            print("  " + line[:300], flush=True)
 
     def boot_journal(self, box: Box) -> None:
         """What `box`'s daemon and its account's session said this boot, into the log, for a box

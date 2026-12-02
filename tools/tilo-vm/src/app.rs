@@ -76,6 +76,40 @@ struct ForeignRect {
 /// endpoint, the answer printed as it came.
 const GUEST_STATUS: &str = r#"import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect("/run/tilo-runtime/native.sock"); s.sendall(b'{"jsonrpc": "2.0", "id": 1, "method": "tilo/peer"}\n'); print(s.makefile().readline().strip())"#;
 
+/// The marks a new device's daemon leaves in its journal as it joins, in order, each with the
+/// step that ends at it: the guest's boot up to its daemon, the daemon's own start up to its
+/// native endpoint, and spending the ticket that makes it one of the person's devices.
+const JOIN_MARKS: [(&str, &str); 3] = [
+    ("guest boot", "Starting tilo-runtime.service"),
+    (
+        "daemon start",
+        "answering this device's actions on its native endpoint",
+    ),
+    ("ticket", "one of the person's devices now"),
+];
+
+/// Each join step's seconds, from a `short-monotonic` journal of the daemon: a step whose mark
+/// is missing ends the list, since the ones after it did not happen this boot.
+fn join_steps(journal: &str) -> Vec<(&'static str, f64)> {
+    let at = |mark: &str| {
+        journal
+            .lines()
+            .find(|line| line.contains(mark))
+            .and_then(|line| {
+                let stamp = line.trim_start().strip_prefix('[')?.split(']').next()?;
+                stamp.trim().parse::<f64>().ok()
+            })
+    };
+    let mut steps = Vec::new();
+    let mut since = 0.0;
+    for (step, mark) in JOIN_MARKS {
+        let Some(when) = at(mark) else { break };
+        steps.push((step, when - since));
+        since = when;
+    }
+    steps
+}
+
 impl ForeignRect {
     fn center_x(self) -> f64 {
         self.x + self.w / 2.0
@@ -673,11 +707,31 @@ impl App {
         let status: Value = serde_json::from_str(said.trim()).ok()?;
         let status = status.get("result")?;
         Some(format!(
-            "; the guest's daemon holds workspaces {} (complete: {}, failed: {})",
+            "; the guest's daemon holds workspaces {} (complete: {}, failed: {}, not in: {})",
             status.get("workspaces").unwrap_or(&Value::Null),
             status.get("workspaces_complete").unwrap_or(&Value::Null),
             status.get("failed").unwrap_or(&Value::Null),
+            status.get("not_in").unwrap_or(&Value::Null),
         ))
+    }
+
+    /// The steps a new device's join took, read from its daemon's journal this boot: each one's
+    /// seconds, into the receipt, so a slow join says which step was slow.
+    fn record_join_steps(&mut self, vm: &Resolved) -> String {
+        let words = ["journalctl -b --no-pager -o short-monotonic -u tilo-runtime".to_owned()];
+        let journal = self.endpoint(vm).ok().and_then(|endpoint| {
+            let line = sshkey::ssh_command(&endpoint, vm.entry.key.as_deref(), &words, false);
+            self.runner.output(&line).ok()
+        });
+        let steps = join_steps(&journal.map(|output| output.stdout).unwrap_or_default());
+        for (step, seconds) in &steps {
+            self.receipt.record(step, *seconds);
+        }
+        steps
+            .iter()
+            .map(|(step, seconds)| format!("{step} {seconds:.0}s"))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     /// Why a device that started gave no answer within its wait: the last refusal it gave, and
@@ -688,7 +742,7 @@ impl App {
         vm: &Resolved,
         adapter: &dyn Hypervisor,
         last_refusal: Option<String>,
-        joined: Option<Duration>,
+        joined: Option<&(Duration, String)>,
     ) -> CliError {
         let holds = self.guest_holds(vm).unwrap_or_default();
         let said = self.guest_said(vm).unwrap_or_default();
@@ -702,7 +756,7 @@ impl App {
         });
         let after = joined.map_or_else(
             || "of starting".to_owned(),
-            |took| format!("of joining, which took {}s", took.as_secs()),
+            |(took, steps)| format!("of joining, which took {}s ({steps})", took.as_secs()),
         );
         CliError::Unreachable {
             vm: vm.name.clone(),
@@ -2550,7 +2604,7 @@ impl App {
             vm = self.finish_joining(&vm, joining)?;
             let took = joining_started.elapsed();
             self.receipt.record("join", took.as_secs_f64());
-            joined = Some(took);
+            joined = Some((took, self.record_join_steps(&vm)));
         }
         drop(joining);
         let started = Instant::now();
@@ -2586,7 +2640,7 @@ impl App {
         }
         self.receipt.record("boot", started.elapsed().as_secs_f64());
         let Some(remote) = remote else {
-            return Err(self.never_answered(&vm, adapter.as_ref(), last_refusal, joined));
+            return Err(self.never_answered(&vm, adapter.as_ref(), last_refusal, joined.as_ref()));
         };
         self.warnings.extend(self.receipt.slow());
         let seconds = started.elapsed().as_secs_f64();
@@ -2608,15 +2662,17 @@ impl App {
                 format!(
                     "VM {} is up; its device answered after {seconds:.0}s{}",
                     vm.name,
-                    joined.map_or_else(String::new, |took| format!(
-                        ", once it joined in {:.0}s",
-                        took.as_secs_f64()
-                    ))
+                    joined
+                        .as_ref()
+                        .map_or_else(String::new, |(took, steps)| format!(
+                            ", once it joined in {:.0}s ({steps})",
+                            took.as_secs_f64()
+                        ))
                 ),
                 json!({
                     "vm": vm.name,
                     "boot_seconds": seconds,
-                    "join_seconds": joined.map(|took| took.as_secs_f64()),
+                    "join_seconds": joined.as_ref().map(|(took, _)| took.as_secs_f64()),
                     "accounts": accounts.len(),
                 }),
             )
@@ -6154,6 +6210,26 @@ mod host_layer_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A join's steps come from its daemon's journal marks, each from the one before; a boot
+    /// that never spent its ticket lists the steps it did reach.
+    #[test]
+    fn a_join_is_told_step_by_step_from_the_daemons_journal() {
+        let journal = "\
+[  186.312994] fedora systemd[1]: Starting tilo-runtime.service - This device's Tilo daemon...
+[  224.711868] fedora tilo-runtime[1238]: INFO tilo_runtime::daemon: answering this device's actions on its native endpoint
+[  232.031815] fedora tilo-runtime[1238]: INFO package_actions::compiled: an installed package's modules are compiled
+[  254.538728] fedora tilo-runtime[1238]: INFO this computer is one of the person's devices now, with the ticket it was handed
+";
+        let steps = super::join_steps(journal);
+        let names: Vec<_> = steps.iter().map(|(step, _)| *step).collect();
+        assert_eq!(names, ["guest boot", "daemon start", "ticket"]);
+        let seconds: Vec<_> = steps.iter().map(|(_, s)| s.round()).collect();
+        assert_eq!(seconds, [186.0, 38.0, 30.0]);
+        let unspent = journal.lines().take(3).collect::<Vec<_>>().join("\n");
+        assert_eq!(super::join_steps(&unspent).len(), 2);
+        assert!(super::join_steps("").is_empty());
+    }
 
     mod input_commands;
 
