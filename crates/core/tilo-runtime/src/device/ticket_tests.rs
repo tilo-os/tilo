@@ -1889,13 +1889,18 @@ async fn a_logged_in_issuers_server_ticket_leaves_the_entry_on_the_host() {
         }
     })
     .await;
-    // Its key alone: where the login reached it is the login's own endpoint, gone once it
-    // logged in. The server says where it answers once it runs.
+    // Where the login reached it: the device that admits a server knows where it answers from
+    // the connection the ticket came over, so the entry names that address beside its key.
     let dialled: iroh::EndpointAddr =
         serde_json::from_str(&entry.endpoint).expect("the entry names the server");
+    assert_eq!(
+        hex::encode(dialled.id.as_bytes()),
+        hex::encode(desk_key.verifying_key().to_bytes()),
+        "the entry names the server's own key: {dialled:?}"
+    );
     assert!(
-        dialled.addrs.is_empty(),
-        "entered by its key alone: {dialled:?}"
+        dialled.ip_addrs().next().is_some(),
+        "entered where the login reached it: {dialled:?}"
     );
     entered.close();
     let _ = router.shutdown().await;
