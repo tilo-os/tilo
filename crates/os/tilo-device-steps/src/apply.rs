@@ -507,19 +507,10 @@ pub fn identity_environment(
 /// left to right, that its session lays the monitors out with the first time it holds the
 /// device's settings. Empty for an account made without any.
 fn outputs_environment(record: &AccountEntry) -> String {
-    if record.outputs.is_empty() {
-        return String::new();
-    }
-    let sizes: Vec<(u32, u32, f64)> = record
-        .outputs
-        .iter()
-        .map(|output| (output.width, output.height, output.scale))
-        .collect();
-    let Ok(recorded) = serde_json::to_string(&sizes) else {
-        return String::new();
-    };
-    // Digits, commas and brackets: no quoting inside a systemd environment assignment.
-    format!("Environment=\"TILO_ACCOUNT_OUTPUTS={recorded}\"\n")
+    // A tree for an A/B run only: the account's outputs are recorded, and its session is not
+    // told them, so a session that fails cannot fail from laying them out.
+    let _ = record;
+    String::new()
 }
 
 pub fn account_identity_environment(home: &std::path::Path) -> Result<String, DaemonError> {
