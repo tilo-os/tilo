@@ -213,19 +213,27 @@ fn place_header(
                     && !super::link_action(action)
             });
             let (w, h) = measure(ctx, index, Some(avail))?;
-            // A strip the app hosts folds its own commands into its own menu: the row weighs it by
-            // the least it stands in, its most important command beside its menu's chip, so the
-            // row's own buttons (a File menu) keep their place beside a strip longer than the row,
-            // and the strip takes the room they leave it below.
-            let w = match ctx.widget(index).and_then(super::hosted_toolbar) {
-                Some(toolbar) if w > 0.0 => w.min(toolbar.least_length()),
-                _ => w,
-            };
             // A row weighs an action it has no face for by nothing: one measured before its
             // label's metrics arrive answers nothing, and folding it on that width is a press
             // no person can make and no reader can name. Such an action stands as the row's
             // own square until its face comes, rather than waiting in the menu.
             unread.push(w <= 0.0);
+            // A strip the app hosts folds its own commands into its own menu: the row weighs it by
+            // the least it stands in, its most important command beside its menu's chip, with what
+            // a wrapper around it (its padding) takes, so the row's own buttons (a File menu) keep
+            // their place beside a strip longer than the row, and the strip takes the room they
+            // leave it below. A strip with no command to fold weighs what it measures.
+            let least = ctx
+                .widget(index)
+                .and_then(super::hosted_toolbar)
+                .and_then(|toolbar| Some((toolbar.least_length()?, toolbar.length())));
+            let w = match least {
+                Some((least, inner)) if w > 0.0 => {
+                    let (whole, _) = measure(ctx, index, None)?;
+                    w.min(least + (whole - inner).max(0.0))
+                }
+                _ => w,
+            };
             // A control the row cannot fold (a File menu) stands at least the row's own square: a
             // bound narrower than its button would cut the button the row stands, and a press
             // would land on the column behind it.

@@ -797,7 +797,7 @@ impl Toolbar {
         super::give_way(
             self.items.len(),
             axis_total,
-            self.axis(self.chip_extent) + f64::from(self.gap),
+            self.chip_room(),
             |hidden| self.used(hidden),
             |index| self.command(index).map(|command| command.priority),
             |index| self.joined_group(index),
@@ -806,13 +806,14 @@ impl Toolbar {
 
     /// The least length along its axis the strip stands in and still draws a command: every
     /// command but its most important (with those joined to it) waits in its menu, whose chip
-    /// stands beside them. A strip whose commands all fit in less is that long. A row that hosts
-    /// the strip weighs it by this, and gives it whatever room its other buttons leave, where
-    /// [`Self::fit`] folds the rest by the same rule.
+    /// stands beside them. `None` where no command gives way (all of them stand in less, or the
+    /// strip holds none): the strip is as long as it measures. A row that hosts the strip weighs
+    /// it by this, and gives it whatever room its other buttons leave, where [`Self::fit`] folds
+    /// the rest by the same rule and the same sum, so a strip given exactly this draws that
+    /// command.
     #[must_use]
-    pub fn least_length(&self) -> f64 {
+    pub fn least_length(&self) -> Option<f64> {
         let mut hidden = vec![false; self.items.len()];
-        let whole = self.used(&hidden);
         let priority = |index: usize| self.command(index).map(|command| command.priority);
         while let Some(index) = super::overflow_button::next_to_give_way(&hidden, priority) {
             let group = self.joined_group(index);
@@ -831,10 +832,22 @@ impl Toolbar {
             }
         }
         if !hidden.contains(&true) {
-            return whole;
+            return None;
         }
-        let least = self.used(&hidden) + f64::from(self.gap) + self.axis(self.chip_extent);
-        least.min(whole)
+        let least = super::overflow_button::with_button(self.used(&hidden), self.chip_room());
+        (!super::overflow_button::fits_in(self.used(&vec![false; self.items.len()]), least))
+            .then_some(least)
+    }
+
+    /// The length along its axis the strip measures, every item standing.
+    #[must_use]
+    pub fn length(&self) -> f64 {
+        self.axis(self.intrinsic)
+    }
+
+    /// The room the overflow chip takes beside the commands before it.
+    fn chip_room(&self) -> f64 {
+        self.axis(self.chip_extent) + f64::from(self.gap)
     }
 
     fn joined_group(&self, index: usize) -> Vec<usize> {
@@ -3192,6 +3205,67 @@ mod command_state_tests {
         assert!(
             !Widget::adjust_layout_style(&mut toolbar, &mut taffy, node, &mut text),
             "the row's style is settled with its elements' sizes before the solve"
+        );
+    }
+
+    /// A strip with no command to fold (separators and a spacer alone) has no least length: a
+    /// row that hosts it weighs it at what it measures, never at nothing, which would read as a
+    /// strip not measured yet.
+    #[test]
+    fn a_strip_with_no_command_has_no_least_length() {
+        let mut text = TextRenderer::new();
+        let theme = Theme::dark();
+        let mut toolbar = Toolbar::new(Orientation::Horizontal)
+            .push_separator()
+            .push_spacer()
+            .push_separator();
+        toolbar.lay_out_in(Rect::new(0.0, 0.0, 400.0, 40.0), &mut text, &theme);
+        assert_eq!(toolbar.least_length(), None);
+        let mut toolbar = Toolbar::new(Orientation::Horizontal).push_button("Bold", || {});
+        toolbar.lay_out_in(Rect::new(0.0, 0.0, 400.0, 40.0), &mut text, &theme);
+        assert_eq!(
+            toolbar.least_length(),
+            None,
+            "a strip whose one command stands has nothing to fold"
+        );
+    }
+
+    /// A strip given exactly its least length, carried back in the single precision a laid-out
+    /// rect holds, draws its most important command beside its menu: the length a row reserves
+    /// and the length the strip folds to agree to the last bit, at any size of target.
+    #[test]
+    fn a_strip_given_its_least_length_draws_its_first_command() {
+        let mut text = TextRenderer::new();
+        let mut between = 0;
+        for target in [32.1_f32, 32.3, 33.7, 35.3, 37.9, 40.1, 44.7, 47.3] {
+            let mut theme = Theme::dark();
+            theme.tokens.metrics.min_pointer_target = target;
+            // A command that says its words is a whole number of points wide, its menu's chip as
+            // wide as the target: their sum falls between two single-precision lengths.
+            let mut toolbar = Toolbar::new(Orientation::Horizontal)
+                .push_button("A heading of the first level", || {})
+                .with_priority(3)
+                .push_icon(Icon::Send, "Italic", || {})
+                .with_priority(2)
+                .push_icon(Icon::Eye, "Underline", || {})
+                .with_priority(1);
+            toolbar.lay_out_in(Rect::new(0.0, 0.0, 800.0, 48.0), &mut text, &theme);
+            let least = toolbar
+                .least_length()
+                .expect("a strip of three commands folds");
+            let carried = f64::from(f32_of_f64(least));
+            if carried < least {
+                between += 1;
+            }
+            toolbar.lay_out_in(Rect::new(0.0, 0.0, carried, 48.0), &mut text, &theme);
+            assert!(
+                toolbar.is_shown(0) && toolbar.has_overflow(),
+                "at {target} a strip given its least length {least} ({carried}) draws its first command"
+            );
+        }
+        assert!(
+            between > 0,
+            "some target's least length is one a rect carries a hair shorter"
         );
     }
 }

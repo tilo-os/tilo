@@ -27,13 +27,12 @@ pub(crate) fn give_way(
     group: impl Fn(usize) -> Vec<usize>,
 ) -> Vec<bool> {
     let mut hidden = vec![false; count];
-    if used(&hidden) <= width {
+    if fits_in(used(&hidden), width) {
         return hidden;
     }
-    let budget = (width - button).max(0.0);
     // Each pass hides at least one more item, so this ends.
     loop {
-        if used(&hidden) <= budget {
+        if fits_in(with_button(used(&hidden), button), width) {
             break;
         }
         let Some(index) = next_to_give_way(&hidden, &priority) else {
@@ -46,6 +45,19 @@ pub(crate) fn give_way(
         }
     }
     hidden
+}
+
+/// What a row's shown items take with its overflow button beside them: the one sum a row that
+/// reserves room for a strip and the strip that folds in it both make.
+pub(crate) fn with_button(used: f64, button: f64) -> f64 {
+    used + button
+}
+
+/// Whether what a row's items take fits the length it was given, in the single precision a
+/// laid-out rect carries: a length reserved for exactly what the items take still holds them
+/// once the layout hands it back.
+pub(crate) fn fits_in(needs: f64, length: f64) -> bool {
+    tilo_ui_base::num::f32_of_f64(needs) <= tilo_ui_base::num::f32_of_f64(length)
 }
 
 /// The item that gives way next among those `hidden` still shows: the least important, and of

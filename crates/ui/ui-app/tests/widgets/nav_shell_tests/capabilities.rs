@@ -1373,6 +1373,73 @@ fn a_hosted_toolbar_longer_than_the_row_leaves_the_row_its_own_menus() {
     }
 }
 
+/// Wherever the row keeps its File menu beside a hosted toolbar, the toolbar still draws a
+/// command: the row reserves the strip's least length with what a wrapper around it takes (its
+/// padding), so the strip it places never gets less than it needs to draw one.
+#[test]
+fn a_row_that_keeps_its_menu_leaves_a_padded_strip_a_command() {
+    let theme = Theme::light();
+    for padding in [0.0_f32, 24.0] {
+        let mut last = None;
+        for width in (240u32..=720).step_by(4) {
+            let mut toolbar = tilo_ui_app::widget::toolbar::Toolbar::new(
+                tilo_ui_app::widget::toolbar::Orientation::Horizontal,
+            );
+            for index in 0..12 {
+                toolbar = toolbar
+                    .push_button(&format!("Command {index}"), || {})
+                    .with_priority(12 - index);
+            }
+            let strip: Element = Box::new(
+                tilo_ui_app::widget::Container::new()
+                    .hug()
+                    .with_padding(padding)
+                    .with_child(Box::new(toolbar)),
+            );
+            let shell = NavShell::new()
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header(
+                    "A document",
+                    vec![strip, labelled("file", "File", Icon::FileText)],
+                );
+            let mut h = harness(shell, width, 700, theme.clone());
+            settle(&mut h, width, 700);
+            let shell = h.root::<NavShell>();
+            let file_stands = !shell.test_part_hidden(Part::Action(Column::Content, 1))
+                && part_rect(&h, Part::Action(Column::Content, 1)).width() > 0.0;
+            if !file_stands {
+                continue;
+            }
+            let mut toolbar = None;
+            let part = shell
+                .test_part(Part::Action(Column::Content, 0))
+                .expect("the strip is a part of the row");
+            let mut find = |widget: &dyn Widget| {
+                if let Some(found) = widget
+                    .as_any()
+                    .and_then(|any| any.downcast_ref::<tilo_ui_app::widget::toolbar::Toolbar>())
+                {
+                    toolbar = Some((0..12).filter(|i| found.item_rect(*i).is_some()).count());
+                }
+            };
+            find(part);
+            for child in part.children() {
+                find(child);
+            }
+            let drawn = toolbar.expect("the row hosts the toolbar");
+            assert!(
+                drawn > 0,
+                "at {width} with {padding} of padding the File menu stands and the strip draws no command"
+            );
+            last = Some(width);
+        }
+        assert!(
+            last.is_some(),
+            "with {padding} of padding some width stands the File menu"
+        );
+    }
+}
+
 // The row's menu keeps its room beside the primary action: where the two cannot stand
 // together the primary takes the line under the row. Nothing the row stands is covered by
 // the menu's own button, which is what a press by name would land on instead.
