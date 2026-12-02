@@ -236,24 +236,22 @@ mod tests {
     const ASKED: i64 = 1_700_000_000_000_000_000;
 
     fn desk() -> String {
-        "11".repeat(32)
+        crate::workspaces::fixtures::person_device_key(0x11)
     }
 
     fn laptop() -> String {
-        "22".repeat(32)
+        crate::workspaces::fixtures::person_device_key(0x22)
     }
 
     /// A record that keeps the desktop and the laptop.
     fn record() -> Replica<Devices, AppNamed> {
         let mut record = Replica::<Devices>::new().in_app("so.tilo.model", "Model");
-        for key in [desk(), laptop()] {
+        for seed in [0x11, 0x22] {
             record
-                .apply(Devices::KEEP_FACT.with((
-                    key,
-                    "00".to_owned(),
-                    "seen".to_owned(),
-                    "00".to_owned(),
-                )))
+                .apply(
+                    Devices::keeping(&crate::workspaces::fixtures::person_device(seed))
+                        .expect("a device certificate encodes"),
+                )
                 .expect("the record keeps the device");
         }
         record

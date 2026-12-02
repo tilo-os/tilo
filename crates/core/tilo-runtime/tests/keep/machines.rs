@@ -957,7 +957,12 @@ async fn a_new_device_reads_the_wifi_and_devices_its_person_kept() {
     person_workspace::apply(
         laptop_host.host.workspaces(),
         DEVICES,
-        Devices::KEEP_FACT.with((key.clone(), "00".into(), "about".into(), "0c".into())),
+        Devices::KEEP_FACT.with((
+            key.clone(),
+            hex::encode(postcard::to_allocvec(&laptop.cert).unwrap()),
+            "about".into(),
+            "0c".into(),
+        )),
     )
     .await
     .unwrap();

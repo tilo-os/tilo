@@ -30,12 +30,13 @@ use super::wire::{Carried, What};
 
 const START: i64 = 1_700_000_000_000;
 
+/// The laptop's key, which sorts before the phone's, as the devices are stepped in key order.
 fn laptop() -> String {
-    "22".repeat(32)
+    tilo_workspace_service::workspaces::fixtures::person_device_key(0x33)
 }
 
 fn phone() -> String {
-    "33".repeat(32)
+    tilo_workspace_service::workspaces::fixtures::person_device_key(0x22)
 }
 
 fn calls() -> Front {
@@ -217,15 +218,9 @@ struct Pair {
 impl Pair {
     fn new() -> Self {
         let mut record = Replica::<Devices>::new().in_app("so.tilo.model", "Model");
-        for key in [laptop(), phone()] {
-            record
-                .apply(Devices::KEEP_FACT.with((
-                    key,
-                    "00".to_owned(),
-                    "seen".to_owned(),
-                    "00".to_owned(),
-                )))
-                .unwrap();
+        for seed in [0x33, 0x22] {
+            let cert = tilo_workspace_service::workspaces::fixtures::person_device(seed);
+            record.apply(Devices::keeping(&cert).unwrap()).unwrap();
         }
         let devices = [laptop(), phone()]
             .into_iter()

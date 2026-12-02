@@ -2694,6 +2694,23 @@ pub fn persons_root() -> SigningKey {
     SigningKey::from_bytes(&[1; 32])
 }
 
+/// A device of a person, its key seeded `seed`, as their root certified it: what a record of
+/// their devices keeps for it. Every such device is of the one person whose root is `[0x50; 32]`.
+#[must_use]
+pub fn person_device(seed: u8) -> DeviceCert {
+    member_cert(
+        &SigningKey::from_bytes(&[0x50; 32]),
+        &SigningKey::from_bytes(&[seed; 32]),
+        "Device",
+    )
+}
+
+/// The key of [`person_device`]'s device, in hex.
+#[must_use]
+pub fn person_device_key(seed: u8) -> String {
+    hex::encode(person_device(seed).device_public_key)
+}
+
 /// `device` as a caller presents itself.
 pub fn caller(device: &DeviceCert) -> tilo_actions::remote::Caller {
     tilo_actions::remote::Caller::authenticated(device.user_public_key, device.device_public_key)

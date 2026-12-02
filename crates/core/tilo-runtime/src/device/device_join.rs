@@ -88,17 +88,22 @@ mod tests {
 
     use super::*;
 
-    fn certificate(key: [u8; 32]) -> DeviceCert {
-        DeviceCert {
-            user_public_key: [1; 32],
-            device_public_key: key,
+    fn certificate(seed: u8) -> DeviceCert {
+        let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let mut cert = DeviceCert {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+                .verifying_key()
+                .to_bytes(),
             device_label: "a tablet".to_owned(),
             capabilities: DeviceCapabilities::member(),
             issued_at_ns: 1,
             expires_at_ns: None,
             signature: [0; 64],
             issuer: None,
-        }
+        };
+        tilo_user_identity::sign_device_cert(&mut cert, &root).expect("the root signs");
+        cert
     }
 
     /// The ask names this device until its certificate is kept, with the name the person gave it:
@@ -106,7 +111,7 @@ mod tests {
     /// away with the name it holds.
     #[test]
     fn the_ask_names_this_device_until_its_certificate_is_kept() {
-        let cert = certificate([2; 32]);
+        let cert = certificate(2);
         let key = hex::encode(cert.device_public_key);
         let mut record = tilo_resource::Replica::<Devices>::new().in_app("so.tilo.model", "Model");
         record
@@ -123,12 +128,15 @@ mod tests {
             "the ask names this device"
         );
         assert_eq!(
-            asked_in(&state, &certificate([3; 32])),
+            asked_in(&state, &certificate(3)),
             None,
             "another device's ask is none of this device's"
         );
         record
-            .apply(Devices::KEEP_NEARBY_DEVICE.with((key.clone(), "00".to_owned())))
+            .apply(Devices::KEEP_NEARBY_DEVICE.with((
+                key.clone(),
+                hex::encode(postcard::to_allocvec(&cert).expect("a certificate encodes")),
+            )))
             .expect("this device keeps its certificate");
         let state = record.state().expect("the record reads");
         assert_eq!(

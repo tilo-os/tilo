@@ -63,18 +63,22 @@ impl Workspaces {
     }
 
     /// Mark the device `entry` names taken back in its person's record, where
-    /// this host holds it and the record holds that device of theirs: the
-    /// root-signed entry is kept in the entry of the device it names, and every
-    /// list of their devices shows it revoked.
+    /// this host holds it and the record keeps an entry under that key, whatever
+    /// certificate the entry holds: the root-signed entry is kept in it, and
+    /// every list of their devices shows it revoked.
     pub(super) async fn mark_revoked(&self, entry: &RevocationEntry) {
         let person = entry.user_public_key;
         let key = hex::encode(entry.revoked_device_public_key);
         let devices = self.devices_of(&person).await;
-        let held = devices
-            .listed(&person)
-            .into_iter()
-            .any(|listed| listed.key == key && !listed.device.revoked(&listed.cert));
-        if !held {
+        let kept = devices
+            .devices
+            .get(&tilo_resource::Id::from_raw(key))
+            .is_some();
+        let marked = devices
+            .revocations(&person)
+            .iter()
+            .any(|held| held.revoked_device_public_key == entry.revoked_device_public_key);
+        if !kept || marked {
             return;
         }
         if let Err(error) = devices::revoke(self, &person, entry).await {

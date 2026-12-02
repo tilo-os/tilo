@@ -174,10 +174,12 @@ pub(crate) async fn certify_key_in(
     tracing::debug!(key = %hex::encode(key), "the person's devices are read for an agent's key");
     let devices = person_workspace::devices::of(copies, &person).await;
     tracing::debug!(key = %hex::encode(key), "the person's devices are read");
-    let listed = devices.listed(&person);
-    if listed
+    // The record's revocations say the key was taken back even when its entry is listed no
+    // more, such as one holding a certificate its root never signed.
+    if devices
+        .revocations(&person)
         .iter()
-        .any(|listed| listed.cert.device_public_key == key && listed.device.revoked(&listed.cert))
+        .any(|entry| entry.revoked_device_public_key == key)
     {
         return Ok(KeyCertified {
             identity,
@@ -186,6 +188,7 @@ pub(crate) async fn certify_key_in(
             revoked: true,
         });
     }
+    let listed = devices.listed(&person);
     let now = tilo_clock::unix_now_ns();
     let lasting = listed
         .iter()

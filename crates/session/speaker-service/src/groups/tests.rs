@@ -15,12 +15,17 @@ use tilo_workspace_service::workspaces::person_workspace::devices::Devices;
 const LEFT: SpeakerRole = SpeakerRole::Stereo(StereoSide::Left);
 const RIGHT: SpeakerRole = SpeakerRole::Stereo(StereoSide::Right);
 
-/// The 32 bytes in hex that name `device` in the record of the person's devices.
-fn key(device: &str) -> String {
-    let mut raw = [0; 32];
+/// The signing key of `device`, one of the person's devices.
+fn signing(device: &str) -> ed25519_dalek::SigningKey {
+    let mut seed = [0; 32];
     let bytes = device.as_bytes();
-    raw[..bytes.len()].copy_from_slice(bytes);
-    hex::encode(raw)
+    seed[..bytes.len()].copy_from_slice(bytes);
+    ed25519_dalek::SigningKey::from_bytes(&seed)
+}
+
+/// The key in hex that names `device` in the record of the person's devices.
+fn key(device: &str) -> String {
+    hex::encode(signing(device).verifying_key().to_bytes())
 }
 
 fn id(value: &str) -> DeviceId {
@@ -56,8 +61,20 @@ impl World {
     /// `device` joins the person's devices, offering one output and one microphone.
     fn device(&mut self, device: &str, audio_group: bool) {
         let local = id(device);
+        let root = ed25519_dalek::SigningKey::from_bytes(&[0x50; 32]);
+        let mut cert = tilo_user_identity::DeviceCert {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: signing(device).verifying_key().to_bytes(),
+            device_label: device.to_owned(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: 1,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut cert, &root).expect("the root signs");
         self.record
-            .apply(Devices::KEEP_DEVICE.with((key(device), "00".to_owned())))
+            .apply(Devices::keeping(&cert).expect("a certificate encodes"))
             .expect("the device is kept");
         let endpoints = vec![
             tilo_workspace_service::workspaces::person_workspace::speaker::SpeakerEndpoint {

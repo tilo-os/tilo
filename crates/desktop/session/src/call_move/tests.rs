@@ -13,6 +13,7 @@ use tilo_native_media::{
 };
 use tilo_resource::{AppNamed, Replica};
 use tilo_service::{AskReceiver, AskSender, asks::Answer};
+use tilo_workspace_service::workspaces::fixtures::person_device;
 use tilo_workspace_service::workspaces::person_workspace::devices::Devices;
 
 use super::{CallMoves, Effect, Here, KIND};
@@ -225,8 +226,9 @@ impl Device {
 /// devices keeps both.
 async fn laptop_in_a_call(phone_stuck: bool) -> (Replica<Devices, AppNamed>, Device, Device) {
     let (mut laptop, phone) = (
-        Device::new([1; 32], false),
-        Device::new([2; 32], phone_stuck),
+        // The laptop's key sorts before the phone's, as the devices are stepped in key order.
+        Device::new(person_device(2).device_public_key, false),
+        Device::new(person_device(1).device_public_key, phone_stuck),
     );
     laptop.step(Command::Join {
         channel_id: PLACE.to_owned(),
@@ -235,9 +237,9 @@ async fn laptop_in_a_call(phone_stuck: bool) -> (Replica<Devices, AppNamed>, Dev
     laptop.live().await;
     laptop.step(Command::SetCamera { on: true });
     let mut record = Replica::<Devices>::new().in_app("so.tilo.model", "Model");
-    for key in [&laptop.key, &phone.key] {
+    for seed in [2, 1] {
         record
-            .apply(Devices::KEEP_DEVICE.with((key.clone(), "00".to_owned())))
+            .apply(Devices::keeping(&person_device(seed)).unwrap())
             .unwrap();
     }
     (record, laptop, phone)
