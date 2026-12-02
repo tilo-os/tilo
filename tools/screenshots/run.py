@@ -860,7 +860,7 @@ def install_tapps(state: Path, tapps: list[Path], publisher: str) -> None:
 
 
 def run_plan(plan: Plan, state: Path, journals: dict, out: Path, logs: Path, size: str,
-             viewport: tuple[int, int]) -> list[dict]:
+             viewport: tuple[int, int], publishers: list[str]) -> list[dict]:
     """Every situation of `plan` at `size`, one session each: a session of its own means no
     picture shows another situation's data, and a scenario fills the session the situation
     names."""
@@ -872,7 +872,8 @@ def run_plan(plan: Plan, state: Path, journals: dict, out: Path, logs: Path, siz
         env = session_env(plan, situation.scenario, viewport, journals[plan.app])
         try:
             session.start(apps="", fresh=True, out=logs / plan.app,
-                          tag=f"{plan.app}-{situation.name}-{size}", env=env)
+                          tag=f"{plan.app}-{situation.name}-{size}", env=env,
+                          app_publishers=publishers)
             outcome = run_situation(session, plan, situation, size, app_dir, viewport)
             try:
                 written(app_dir, session, plan)
@@ -937,13 +938,14 @@ def write_reports(out: Path, plan: Plan, app_dir: Path, outcomes: list[dict]) ->
 
 
 def run_size(size: str, viewport: tuple[int, int], plans: list[Plan], state: Path,
-             journals: dict, out: Path, logs: Path) -> list[dict]:
+             journals: dict, out: Path, logs: Path,
+             publishers: list[str]) -> list[dict]:
     """Every plan's situations at `size`, one session at a time on the state prepared for it."""
     outcomes = []
     for plan in plans:
         if size not in [name for name, _ in viewports(plan)]:
             continue
-        outcomes.extend(run_plan(plan, state, journals, out, logs, size, viewport))
+        outcomes.extend(run_plan(plan, state, journals, out, logs, size, viewport, publishers))
     return outcomes
 
 
@@ -1008,11 +1010,17 @@ def photograph(args, entries, plans, services, work: Path) -> int:
         print(f"FAIL: {error}", flush=True)
         return 1
     logs = args.out / "logs"
+    # Every state's packages are the first state's, signed by its key (prepare_states). A session
+    # start writes its state's list of system app publishers afresh, so a state other than the
+    # first is told that key each time: without it its device daemon refuses to record Settings as
+    # the default app, founds no person, and the session ends before it opens anything.
+    base = next(iter(states.values()))
+    publishers = [real_apps.app_publisher(base)]
     outcomes: list[dict] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(args.jobs, len(states))) as pool:
         futures = [
             pool.submit(run_size, size, viewport, plans, prepared[size][0],
-                        prepared[size][1], args.out, logs)
+                        prepared[size][1], args.out, logs, publishers)
             for size, viewport in sizes.items()
         ]
         for future in concurrent.futures.as_completed(futures):
