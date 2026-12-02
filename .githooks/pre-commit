@@ -73,11 +73,11 @@ fi
 note() { printf '  %s\n' "$*" >&2; }
 
 # Main's kept tilolang compiler: the `session-cli` check's `tilolang`, at the newest commit of
-# main that passed it (dist/dev/kept-builds.sh, which the development session and the local
-# tilo.sh stack take their programs through), when the tilolang crates this commit stages are
-# that commit's. A commit after a rebase finds a stamp from another tree and used to build the
-# compiler for minutes there before it could format a `.tl` file. Prints the binary's path, or
-# nothing: another tree's tilolang crates are another compiler, and the tree builds its own.
+# main that passed it whose tilolang crates this commit stages (dist/dev/kept-builds.sh, which
+# the development session and the local tilo.sh stack take their programs through). A commit
+# after a rebase finds a stamp from another tree and used to build the compiler for minutes
+# there before it could format a `.tl` file. Prints the binary's path, or nothing: another tree's
+# tilolang crates are another compiler, and the tree builds its own.
 kept_tilolang() {
   local dir
   [ -x "$root/dist/dev/kept-builds.sh" ] || return 1

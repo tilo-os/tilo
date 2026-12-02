@@ -1,5 +1,6 @@
 """Main's kept builds: the newest commit a check passed at, and its run's artifacts, for a tree
 whose inputs for the check are that commit's."""
+import json
 import os
 import subprocess
 import tempfile
@@ -14,7 +15,11 @@ FAKE_T = r"""#!/bin/bash
 printf '%s\n' "$*" >> "$T_CALLS"
 case $1 in
     main)
-        printf '{"repo":"tilo","warm":[],"commits":[{"sha":"%s","checks":{"session-tilolang":true}}]}\n' "$T_FAKE_SHA"
+        if [ -n "${T_FAKE_COVERAGE:-}" ]; then
+            cat "$T_FAKE_COVERAGE"
+        else
+            printf '{"repo":"tilo","warm":[],"commits":[{"sha":"%s","checks":{"session-tilolang":true}}]}\n' "$T_FAKE_SHA"
+        fi
         ;;
     test)
         printf '%s\n' '{"run":"rkept"}'
@@ -64,9 +69,13 @@ class KeptBuildsTests(unittest.TestCase):
         self.tree.mkdir()
         self.git("init", "-q")
         (self.tree / "crates/lang/tilolang").mkdir(parents=True)
-        (self.tree / "crates/lang/tilolang/x.rs").write_text("one\n")
+        (self.tree / "crates/lang/tilolang/x.rs").write_text("zero\n")
         (self.tree / "crates/ui").mkdir(parents=True)
         (self.tree / "crates/ui/y.rs").write_text("ui\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "an older compiler")
+        self.older = self.git("rev-parse", "HEAD")
+        (self.tree / "crates/lang/tilolang/x.rs").write_text("one\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "the kept head")
         self.kept = self.git("rev-parse", "HEAD")
@@ -109,6 +118,33 @@ class KeptBuildsTests(unittest.TestCase):
         # for the `fetch` that asks it again.
         self.assertEqual([line for line in asked if line.startswith("test ")],
                          [f"test --rev {self.kept} session-tilolang --detach --json"] * 2, asked)
+
+    def test_a_tree_on_an_older_head_takes_that_head_s_kept_build(self):
+        coverage = Path(self.directory.name) / "coverage.json"
+        coverage.write_text(json.dumps({"commits": [
+            {"sha": self.kept, "checks": {"session-tilolang": True}},
+            {"sha": self.older, "checks": {"session-tilolang": True}},
+        ]}))
+        env = dict(self.environment, T_FAKE_COVERAGE=str(coverage))
+        # The newest head main passed at has the other compiler; this tree is the older head's.
+        self.git("checkout", "-q", self.older)
+        kept = self.run_helper("kept", "session-tilolang", env=env)
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(kept.stdout.strip(), f"{self.older} rkept")
+        # The newest head it passed at is still what `head` means.
+        self.assertEqual(self.run_helper("head", "session-tilolang", env=env).stdout.strip(), self.kept)
+
+    def test_a_compiler_differing_only_in_its_tests_is_the_kept_build(self):
+        self.git("checkout", "-q", self.kept)
+        tests = self.tree / "crates/lang/tilolang/tests"
+        tests.mkdir()
+        (tests / "t.rs").write_text("a test\n")
+        self.git("add", "-A")
+        # `cargo build --bin` compiles no test, so the kept run's compiler is this tree's.
+        kept = self.run_helper("kept", "--index", "session-tilolang")
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(kept.stdout.strip(), f"{self.kept} rkept")
+        self.assertEqual(self.run_helper("kept", "session-tilolang").returncode, 0)
 
     def test_a_tree_that_changes_the_pieces_inputs_gets_its_own_build(self):
         self.git("checkout", "-q", self.changed)

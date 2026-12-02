@@ -5,15 +5,17 @@
 # `on = ["idle:..."]`), so a checkout whose sources are a head main built takes them as they are.
 # Main moves faster than an interval build: its newest head is usually past the newest head main
 # built these at, and building there compiles everything above the crates main moved since. These
-# commands find, for a check, the newest commit of main it passed at and that run's artifacts,
-# and take them only when this tree's copies of the check's inputs are that commit's: a piece
-# built from other sources is another program (a kept tilolang compiler that predates the tree's
-# std refused it, 2026-12-03), so a tree that changed them builds its own.
+# commands find, for a check, the newest commit of main it passed at whose copies of the check's
+# inputs this tree's are, and that run's artifacts. A piece built from other sources is another
+# program (a kept tilolang compiler that predates the tree's std refused it, 2026-12-03), so a
+# tree that changed them builds its own. The search is over every commit the check passed at, not
+# only the newest: a tree branched from an older head of main whose compiler crates main has since
+# moved is that older head's, and a kept build there is seconds against a full compile here.
 #
 #   dist/dev/kept-builds.sh head CHECK       the newest commit of main CHECK passed at
-#   dist/dev/kept-builds.sh kept CHECK       that commit and the run t answers for CHECK there,
-#                                            one line: `<commit> <run>`, when this tree's inputs
-#                                            are the commit's
+#   dist/dev/kept-builds.sh kept CHECK       the newest commit CHECK passed at whose inputs are
+#                                            this tree's, and the run t answers for it there, one
+#                                            line: `<commit> <run>`
 #   dist/dev/kept-builds.sh fetch CHECK DIR  the kept run's artifacts of CHECK into DIR, as `t
 #                                            outputs --run` lists them
 #
@@ -52,10 +54,18 @@ repo_name() {
 # when this tree's copies are its commit's. A compiler's kind is decided by its own crates (the
 # tilolang compiler and its std, not the toolkit it happens to be built beside); a program's by
 # every crate it links. A check whose inputs this does not know takes no kept build.
+#
+# A compiler's tests, benches and examples are no part of it: `cargo build --bin` compiles none of
+# them, and a package's lib does not read them. A tree whose crates/lang differs only there is the
+# kept run's compiler, and comparing them rebuilt it for a test-only edit: commits that add a test
+# under `crates/lang/` beside an app's change each cost a full compile of the binary.
 check_inputs() {
     case $1 in
         session-cli | session-tilolang | app-open-tilolang)
-            printf '%s\n' crates/lang Cargo.toml Cargo.lock .cargo vendor ;;
+            printf '%s\n' crates/lang Cargo.toml Cargo.lock .cargo vendor \
+                ':(exclude)crates/lang/*/tests/**' \
+                ':(exclude)crates/lang/*/benches/**' \
+                ':(exclude)crates/lang/*/examples/**' ;;
         chromium-engine)
             printf '%s\n' scripts/browser crates/engines/chromium-host crates/engines/chromium-blocker ;;
         nested-session-fonts)
@@ -102,9 +112,9 @@ coverage_json() {
     printf '%s\n' "$file"
 }
 
-# The newest commit of main `check` has a passing verdict at, from that coverage; nothing where
-# the last `COVERAGE` commits have none for it.
-head() {
+# Every commit of main, newest first, `check` has a passing verdict at, from that coverage;
+# nothing where the last `COVERAGE` commits have none for it.
+passing() {
     local check=$1 file
     file=$(coverage_json) || return 1
     python3 - "$file" "$check" <<'PY'
@@ -113,33 +123,48 @@ try:
     commits = json.load(open(sys.argv[1])).get("commits", [])
 except Exception:
     raise SystemExit(1)
+found = False
 for commit in commits:
     if commit.get("checks", {}).get(sys.argv[2]) is True:
         print(commit["sha"])
-        raise SystemExit(0)
-raise SystemExit(1)
+        found = True
+raise SystemExit(0 if found else 1)
 PY
 }
 
-# A run of `check` at `commit` whose answer is t's kept one: `t test --rev` asks at that commit
-# and the cache answers, so the run it starts names the artifacts `t outputs --run` reads. Only
-# when this tree's inputs for it are that commit's.
+# The newest commit of main `check` has a passing verdict at, from that coverage; nothing where
+# the last `COVERAGE` commits have none for it.
+head() {
+    local commit
+    while IFS= read -r commit; do
+        printf '%s\n' "$commit"
+        return 0
+    done < <(passing "$1")
+    return 1
+}
+
+# A run of `check` at a commit whose answer is t's kept one: `t test --rev` asks at that commit
+# and the cache answers, so the run it starts names the artifacts `t outputs --run` reads. The
+# newest commit of main it passed at whose inputs are this tree's: older heads are passed over
+# until one is, since a tree branched from an older head is that head's compiler.
 kept() {
     local check=$1 index=$2 commit run
     ((WAIT != 0)) || return 1
-    commit=$(head "$check") || return 1
     # The commit must be here for `t test --rev` to name it. A copy of the tree with no git (a t
     # job's) has no history to read, and takes nothing: it cannot say the inputs are the commit's.
     git -C "$tree" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
-    git -C "$tree" cat-file -e "$commit^{commit}" 2>/dev/null \
-        || git -C "$tree" fetch --quiet origin "$commit" 2>/dev/null || return 1
-    inputs_match "$commit" "$check" "$index" || return 1
-    run=$(cd "$repo_root" && t test --rev "$commit" "$check" --detach --json 2>/dev/null \
-        | python3 -c 'import json, sys
+    while IFS= read -r commit; do
+        git -C "$tree" cat-file -e "$commit^{commit}" 2>/dev/null || continue
+        inputs_match "$commit" "$check" "$index" || continue
+        run=$(cd "$repo_root" && t test --rev "$commit" "$check" --detach --json 2>/dev/null \
+            | python3 -c 'import json, sys
 try: print(json.load(sys.stdin).get("run", ""))
-except Exception: print("")' 2>/dev/null) || return 1
-    [[ -n $run ]] || return 1
-    printf '%s %s\n' "$commit" "$run"
+except Exception: print("")' 2>/dev/null) || continue
+        [[ -n $run ]] || continue
+        printf '%s %s\n' "$commit" "$run"
+        return 0
+    done < <(passing "$check")
+    return 1
 }
 
 # The kept run's artifacts of `check` into `dir`, as `t outputs` writes them and lists them.
