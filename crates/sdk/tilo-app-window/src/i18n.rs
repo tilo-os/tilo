@@ -194,6 +194,7 @@ mod tests {
             "tilolang-suggested-by",
             "tilolang-ask-always",
             "tilolang-ask-denied",
+            "tilolang-ask-nobody",
             "tilolang-ask-needs-approval",
             "tilolang-invocation-pending",
             "tilolang-invocation-done",

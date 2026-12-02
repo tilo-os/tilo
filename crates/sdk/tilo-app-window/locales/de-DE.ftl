@@ -20,6 +20,7 @@ tilolang-suggestion-says = { $name } schlägt vor:
 tilolang-suggested-by = vorgeschlagen von { $name }
 tilolang-ask-always = Immer erlauben
 tilolang-ask-denied = Du darfst diese Änderung hier nicht vornehmen. Bitte eine Person, die den Arbeitsbereich verwaltet, um Zugriff.
+tilolang-ask-nobody = Das braucht deine Zustimmung. Melde dich an, um es zu erlauben.
 # A change the person turned off themselves, in Settings' Permissions, which they can turn back
 # on there: the control beside it opens that page.
 tilolang-ask-denied-own = Du hast das in den Berechtigungen ausgeschaltet.

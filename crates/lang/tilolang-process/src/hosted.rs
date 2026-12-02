@@ -3459,6 +3459,7 @@ impl Hosted {
                     WindowLink {
                         presses: Rc::clone(&self.presses),
                         manager: self.connection.shared_manager(),
+                        local: self.connection.is_local(),
                     },
                 ),
                 platform: Rc::clone(&self.platform),
@@ -3484,6 +3485,7 @@ impl Hosted {
                     WindowLink {
                         presses: Rc::clone(&self.presses),
                         manager: self.connection.shared_manager(),
+                        local: self.connection.is_local(),
                     },
                 )),
                 None => host.runtime().set_foreign_invoker(apis),
@@ -5718,6 +5720,7 @@ impl Hosted {
         let link = WindowLink {
             presses: Rc::clone(&self.presses),
             manager: self.connection.shared_manager(),
+            local: self.connection.is_local(),
         };
         link.send(app, request)
             .map_err(|error| Refused::new("action_unavailable", error))?;
@@ -6130,8 +6133,8 @@ impl Hosted {
         // here: it goes through the dispatch as the app's own call, which asks them first, and
         // runs when the broker delivers it back once they said yes. A call the window serves
         // (a page reader's) is that call's already. An instance with no broker (a disabled
-        // manager: the app's own document on this device alone) has nowhere to ask, and nothing
-        // outside the app is in reach of the call: the app's code writes that store itself.
+        // manager: the app's own document on this device alone) has nowhere to send it: it runs
+        // below as its caller's call, which no one admitted, so what asks does not run.
         if by == InvokedBy::Unproven
             && !self.connection.is_local()
             && self.store.serving().is_none()
@@ -6166,7 +6169,20 @@ impl Hosted {
                 tilo_actions::remote::InvokeArgument::from_slot(argument.as_deref()),
             );
         }
-        let ran = self.invoke(&address, argument.as_deref(), &invoker, None);
+        // A press the window proved is the person's act, as a press in the app's view is: what
+        // its action confirms on a press waits for their yes, and what its code calls runs as
+        // theirs ([`tilolang_tilo::page::answering`]). Only the compositor's serial proves a
+        // press: a call with none on a window with no workspace is its caller's, decided as one
+        // nobody admitted ([`tilolang_tilo::page::unadmitted`]).
+        let ran = if serial.is_none() && self.connection.is_local() {
+            tilolang_tilo::page::unadmitted(|| {
+                self.invoke(&address, argument.as_deref(), &invoker, None)
+            })
+        } else {
+            tilolang_tilo::page::answering((None, serial.is_some()), || {
+                self.invoke(&address, argument.as_deref(), &invoker, None)
+            })
+        };
         // What the press wrote before its action waits on an answer stands on screen while it
         // waits: the views hear those fields now, and a run that fails tells them again as it
         // takes the writes back.
@@ -6569,9 +6585,16 @@ struct WindowLink {
     presses: Rc<RefCell<Presses>>,
     /// The instance's connection, to send the call on.
     manager: Rc<RefCell<collaboration::CollaborationManager>>,
+    /// The connection has no broker: a window with no workspace, whose asked calls reach no
+    /// dispatch to keep them.
+    local: bool,
 }
 
 impl CallLink for WindowLink {
+    fn asks_reach_a_person(&self) -> bool {
+        !self.local
+    }
+
     fn send(
         &self,
         app: &str,
@@ -6679,6 +6702,10 @@ impl Apis {
 }
 
 impl Invoker for Apis {
+    fn asks_reach_a_person(&self) -> bool {
+        self.calls.asks_reach_a_person()
+    }
+
     fn invoke(&self, invocation: &Invocation) -> Invoked {
         if let Some(answer) = self.answered_here(invocation) {
             return answer;

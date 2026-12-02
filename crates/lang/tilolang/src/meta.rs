@@ -1048,17 +1048,29 @@ pub struct ShownCall {
 /// secret, which the person never reads.
 pub const SHOWN_AS: [&str; 4] = ["text", "addresses", "long", "secret"];
 
+/// What a person's own press of an action of `class` waits for, destructive or not and leaving the
+/// system or not: what leaves always confirms, and the rest as its kind confirms
+/// ([`tilo_action_types::ActionKind::confirms`]). The one reading of an action's declaration a press
+/// is decided by.
+#[must_use]
+pub fn confirms(class: EffectClass, destructive: bool, leaves: bool) -> Confirms {
+    if leaves {
+        Confirms::Always
+    } else {
+        tilo_action_types::ActionKind::from(class).confirms(destructive)
+    }
+}
+
 impl ActionMeta {
     /// What a person's own press of it waits for: the one reading of its declaration that the
     /// runtime decides a press by, and its published contract and catalogue offer say.
     #[must_use]
     pub fn confirms(&self) -> Confirms {
-        if self.leaves {
-            Confirms::Always
-        } else {
-            tilo_action_types::ActionKind::from(self.class)
-                .confirms(self.role.as_deref() == Some("destructive"))
-        }
+        confirms(
+            self.class,
+            self.role.as_deref() == Some("destructive"),
+            self.leaves,
+        )
     }
 
     /// Whether it is a `migration action`: never offered, run once by the platform on each resource

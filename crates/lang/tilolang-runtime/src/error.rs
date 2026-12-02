@@ -32,6 +32,10 @@ pub enum RuntimeError {
     ViewFailed(Box<ViewFailure>),
     #[error("run {0} waits on nothing")]
     NotPending(String),
+    /// The call waits for the person's yes, and nothing here can ask them: the host sends its
+    /// calls nowhere that keeps an asked record (a window with no workspace). It did not run.
+    #[error("This needs your OK. Sign in to allow it.")]
+    NobodyToAsk,
 }
 
 /// A view call that could not be shown: its package did not load, or its view failed when it

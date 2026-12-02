@@ -65,6 +65,8 @@ mod history_undo;
 mod language;
 #[path = "hosted/later_builds.rs"]
 mod later_builds;
+#[path = "hosted/local_asks.rs"]
+mod local_asks;
 #[path = "hosted/members.rs"]
 mod members;
 #[path = "hosted/narrow.rs"]

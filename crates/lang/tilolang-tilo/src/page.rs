@@ -34,6 +34,9 @@ thread_local! {
     /// Whether the call being run on this thread is one the person made with a press the host
     /// attested, while it runs.
     static PRESSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the call being run on this thread is one nobody admitted: no dispatch asked for
+    /// it and no press of the person's proves it, so it is decided as its caller's.
+    static UNADMITTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The secrets the host holds for the app's code, each under its token, until a call or an
     /// engine takes it: each is taken once.
     static HELD: RefCell<std::collections::HashMap<String, String>> =
@@ -270,6 +273,21 @@ pub fn answering<R>(
     APPROVED.with(|slot| slot.replace(before));
     PRESSED.with(|slot| slot.set(was_pressed));
     ran
+}
+
+/// Run `run` as a call nobody admitted: one no press of the person's proves, on a window whose
+/// calls reach no dispatch to ask them first (a window with no workspace). The call is decided
+/// as its caller's, so what asks waits for the person's yes rather than running as theirs.
+pub fn unadmitted<R>(run: impl FnOnce() -> R) -> R {
+    let was = UNADMITTED.with(|slot| slot.replace(true));
+    let ran = answering((None, false), run);
+    UNADMITTED.with(|slot| slot.set(was));
+    ran
+}
+
+/// Whether this thread runs a call nobody admitted ([`unadmitted`]).
+pub(crate) fn is_unadmitted() -> bool {
+    UNADMITTED.with(std::cell::Cell::get)
 }
 
 /// Whether this thread runs a call the person made with a press the host attested

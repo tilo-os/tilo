@@ -1095,14 +1095,16 @@ impl Core {
             else {
                 return Ok(false);
             };
-            let settled = crate::registry::settling_action(&pkg, field)
-                .and_then(|action| pkg.action(&action).map(|meta| (action, meta.class)));
+            let settled = crate::registry::settling_action(&pkg, field).and_then(|action| {
+                pkg.action(&action)
+                    .map(|meta| (action, meta.class, crate::authority::Contract::of(meta)))
+            });
             let reference = Value::Ref(crate::value::RefValue {
                 target: Rc::new(target.clone()),
                 author: Some(author.clone()),
             });
             match settled {
-                Some((action, class)) => crate::authority::ActionInfo {
+                Some((action, class, contract)) => crate::authority::ActionInfo {
                     action,
                     app: crate::ids::AppId::from(pkg.meta.app.as_str()),
                     class,
@@ -1110,6 +1112,7 @@ impl Core {
                     module: pkg.hash.clone(),
                     target: crate::exec::target_of(&pkg.meta, Some(&reference)),
                     admitted: false,
+                    contract,
                 },
                 None => crate::authority::ActionInfo {
                     action: "$edit".into(),
@@ -1119,6 +1122,7 @@ impl Core {
                     module: pkg.hash.clone(),
                     target: None,
                     admitted: false,
+                    contract: crate::authority::Contract::default(),
                 },
             }
         };

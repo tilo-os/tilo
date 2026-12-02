@@ -3038,6 +3038,9 @@ impl Instance {
                 Ok(())
             }
             Ok(InvokeOutcome::Denied) => Err(Words::phrase("tilolang-ask-denied")),
+            Err(crate::runtime::RuntimeError::NobodyToAsk) => {
+                Err(Words::phrase("tilolang-ask-nobody"))
+            }
             Err(error) => Err(Words::Plain(error.to_string())),
         }
     }

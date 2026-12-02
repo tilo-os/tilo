@@ -1120,7 +1120,8 @@ impl HostInner {
     /// what its own code calls runs on that yes. One they made with a press the host attested
     /// (a palette's row, a menu's item, a shortcut's key) is their act, as a press in the app's
     /// window is: what its own code calls runs, though a rule that asks them first still waits
-    /// for their yes. Any other asks again for what asks.
+    /// for their yes. One nobody admitted ([`crate::page::unadmitted`]) is decided as its
+    /// caller's. Any other asks again for what asks.
     fn run_admitted(
         &self,
         invoker: &Actor,
@@ -1128,7 +1129,10 @@ impl HostInner {
         action: (&str, Vec<Value>),
         from: Option<&ResourceRef>,
     ) -> Result<InvokeOutcome, RuntimeError> {
-        if crate::page::approved() {
+        if crate::page::is_unadmitted() {
+            self.runtime
+                .invoke_unproven_through(invoker, through, action, from)
+        } else if crate::page::approved() {
             self.runtime
                 .invoke_approved_through(invoker, through, action, from)
         } else if crate::page::pressed() {

@@ -2258,6 +2258,7 @@ impl ViewInstance {
                 module: pkg.hash.clone(),
                 target: None,
                 admitted: false,
+                contract: crate::authority::Contract::default(),
             },
         );
         match decision {

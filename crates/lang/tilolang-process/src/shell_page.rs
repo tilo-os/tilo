@@ -1148,6 +1148,10 @@ struct Taking<I, L> {
 }
 
 impl<I: Invoker, L: CallLink> Invoker for Taking<I, L> {
+    fn asks_reach_a_person(&self) -> bool {
+        self.others.asks_reach_a_person()
+    }
+
     fn invoke(&self, invocation: &Invocation) -> Invoked {
         match taken(invocation) {
             // Sent while the press that asked for it is served, so the dispatch decides it as

@@ -769,6 +769,28 @@ impl Session {
         Self::open(app, person, Window::in_harness)
     }
 
+    /// `person` at a harness window of the app `app` on a device with no workspace: its records
+    /// in a store of the device's own and its connection to no broker, as a capture or a phone
+    /// nobody signed in to runs it.
+    pub(crate) fn local(app: &str, person: &str) -> Self {
+        let route = RouteSpec::app(app, uuid::Uuid::new_v4());
+        let spec = Spec::new(app, route.cluster_id.to_string(), 1, person).in_language("en-US");
+        let store = tilolang_tilo::resources::ResourceStore::new(Rc::new(
+            tilolang_tilo::resources::LocalPort::in_memory().named(app.to_owned()),
+        ));
+        let mut session = Self::assemble(
+            tilolang_process::connection::Connection::local(route),
+            Vec::new(),
+            spec,
+            (Inbox::default(), Sent::default()),
+            Some(store),
+            None,
+            Window::in_harness,
+        );
+        session.settle();
+        session
+    }
+
     /// `person` at a harness window of the app `app`, at a desktop that speaks `language`
     /// (`de-DE`): the language their session names for every window.
     fn in_language(app: &str, person: &str, language: &'static str) -> Self {

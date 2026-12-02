@@ -24,8 +24,9 @@ pub enum Invocation {
         name: String,
         args: Vec<(String, Value)>,
         class: EffectClass,
-        /// It destroys something (`destructive action`).
-        destructive: bool,
+        /// What its signed contract says of it, as the call was decided by
+        /// ([`crate::authority::ActionInfo::contract`]).
+        contract: crate::authority::Contract,
         /// The module of the code that invokes it: the view's or the block's author, so the
         /// app it goes to can record whose code asked. `None` for an invocation no code of
         /// this runtime made.
@@ -117,13 +118,7 @@ impl Invocation {
     /// Whether it destroys something.
     #[must_use]
     pub fn destroys(&self) -> bool {
-        matches!(
-            self,
-            Self::Action {
-                destructive: true,
-                ..
-            }
-        )
+        matches!(self, Self::Action { contract, .. } if contract.destructive)
     }
 }
 
@@ -145,6 +140,13 @@ pub enum Invoked {
 /// Where a runtime sends the changes a program makes.
 pub trait Invoker {
     fn invoke(&self, invocation: &Invocation) -> Invoked;
+
+    /// Whether a call sent asking the person ([`Invocation::Action::asks`]) reaches something
+    /// that asks them: a dispatch that keeps it as their asked record, which the system's
+    /// confirm draws. A host whose calls reach none says so, and such a call does not run.
+    fn asks_reach_a_person(&self) -> bool {
+        true
+    }
 
     /// Calls the action `address` names (`so.tilo.notes/notes/n1#find`) with `arguments` on
     /// the device's dispatch, which walks the address as an agent's call does: what it

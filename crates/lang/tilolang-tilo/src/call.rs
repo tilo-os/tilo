@@ -756,7 +756,7 @@ mod tests {
                 .map(|(name, value)| (name.to_owned(), value))
                 .collect(),
             class: EffectClass::Read,
-            destructive: false,
+            contract: tilolang_runtime::authority::Contract::default(),
             author: None,
             target: None,
             from: None,
@@ -777,7 +777,7 @@ mod tests {
                 name: "resolve".to_owned(),
                 args: vec![("resolution".to_owned(), Value::text("approve"))],
                 class: EffectClass::Undoable,
-                destructive: false,
+                contract: tilolang_runtime::authority::Contract::default(),
                 author: None,
                 target: tilolang_runtime::value::ResourceRef::parse_id("studio/share-1", ty),
                 from: None,

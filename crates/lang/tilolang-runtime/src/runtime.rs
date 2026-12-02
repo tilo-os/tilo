@@ -1081,6 +1081,27 @@ impl Runtime {
             .invoke_admitted((actor, app), &action, from, Admission::Answered)
     }
 
+    /// [`Runtime::invoke_admitted_through`] of a call nobody admitted: no dispatch asked for it
+    /// and no press of the person's proves it (a program's or an assistive technology's act on
+    /// the window). It is decided as the call the app's own code makes for `actor`, so what code
+    /// may not do by itself (reaching outside) waits for their yes.
+    ///
+    /// # Errors
+    ///
+    /// As [`Runtime::invoke_action`].
+    pub fn invoke_unproven_through(
+        &self,
+        actor: &Actor,
+        app: Option<crate::Through<'_>>,
+        action: impl Into<ActionRef>,
+        from: Option<&crate::value::ResourceRef>,
+    ) -> Result<InvokeOutcome, RuntimeError> {
+        let action = action.into();
+        let from = from.or(action.from.as_ref());
+        self.core
+            .invoke_admitted((actor, app), &action, from, Admission::Unproven)
+    }
+
     /// [`Runtime::invoke_admitted_through`] of a call the dispatch admitted again on the person's
     /// yes on the system's confirm, to the call as it was shown to them: the run is the one they
     /// answered, so what its own code goes on to call does not ask them again.
@@ -1374,6 +1395,7 @@ impl Runtime {
             module: package.hash.clone(),
             target: None,
             admitted: false,
+            contract: crate::authority::Contract::default(),
         };
         let decided =
             self.core

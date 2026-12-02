@@ -400,7 +400,15 @@ pub(super) fn described(
         .tags
         .iter()
         .any(|tag| tag == tilo_actions::ARGUMENT_RISK_TAG);
-    facts.destructive = kind == tilo_actions::ActionKind::Outside && takes_away;
+    // What the card names as beyond Undo: that, a destructive step whose change loses what Undo
+    // does not bring back, and anything that leaves the system for good (a message sent to
+    // people outside it), which nothing takes back either.
+    let irreversible = contract
+        .tags
+        .iter()
+        .any(|tag| tag == tilo_actions::IRREVERSIBLE_TAG);
+    facts.destructive = (takes_away && (kind == tilo_actions::ActionKind::Outside || irreversible))
+        || contract.leaves();
     facts.name.clone_from(&descriptor.action_label);
     facts.verb = descriptor.action_label;
     facts.on = Some(descriptor.resource_label.clone()).filter(|label| !label.is_empty());
@@ -420,6 +428,11 @@ mod tests {
 
     /// What the person is asked of an action that reaches past the workspace with `risk`.
     fn asked_of_outside(risk: RiskLevel) -> AskedFacts {
+        asked_of(ActionKind::Outside, risk, &[])
+    }
+
+    /// What the person is asked of an action of `kind` with `risk`, its contract tagged `tags`.
+    fn asked_of(kind: ActionKind, risk: RiskLevel, tags: &[&str]) -> AskedFacts {
         let descriptor = tilo_actions::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
@@ -434,8 +447,9 @@ mod tests {
             locus: tilo_actions::ExecutionLocus::default(),
             kind: tilo_actions::OperationKind::Effect,
             contract: tilo_actions::ActionContract {
-                kind: ActionKind::Outside,
+                kind,
                 risk,
+                tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
                 ..tilo_actions::ActionContract::default()
             },
             input: tilo_actions::InputSpec::None,
@@ -457,6 +471,35 @@ mod tests {
         assert!(!asked_of_outside(RiskLevel::Low).destructive);
         assert!(asked_of_outside(RiskLevel::Destructive).destructive);
         assert!(asked_of_outside(RiskLevel::Privileged).destructive);
+    }
+
+    /// The card of what nothing takes back says so: a destructive step whose change loses what
+    /// Undo does not bring back, and a step that leaves the system for good, though it takes
+    /// nothing away. An undoable destructive step is no warning: Undo brings it back.
+    #[test]
+    fn the_card_names_what_nothing_takes_back() {
+        assert!(
+            asked_of(
+                ActionKind::Undoable,
+                RiskLevel::Destructive,
+                &[tilo_actions::IRREVERSIBLE_TAG]
+            )
+            .destructive,
+            "an irreversible step says Undo can't bring it back"
+        );
+        assert!(
+            asked_of(
+                ActionKind::Outside,
+                RiskLevel::Low,
+                &[tilo_actions::LEAVES_TAG]
+            )
+            .destructive,
+            "a step that leaves the system says Undo can't bring it back"
+        );
+        assert!(
+            !asked_of(ActionKind::Undoable, RiskLevel::Destructive, &[]).destructive,
+            "what Undo brings back is no warning"
+        );
     }
 
     /// A record nothing in the catalogue names is still said in words the person reads, and one

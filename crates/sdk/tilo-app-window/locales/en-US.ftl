@@ -24,6 +24,9 @@ tilolang-suggestion-says = { $name } suggests:
 tilolang-suggested-by = suggested by { $name }
 tilolang-ask-always = Always allow
 tilolang-ask-denied = You don't have permission to make this change here. Ask a workspace owner for access.
+# A change that waits for the person's OK in a window with nothing to ask them through (a
+# device nobody has signed in to yet): it does not run before they sign in.
+tilolang-ask-nobody = This needs your OK. Sign in to allow it.
 # A change the person turned off themselves, in Settings' Permissions, which they can turn back
 # on there: the control beside it opens that page.
 tilolang-ask-denied-own = You turned this off in Permissions.

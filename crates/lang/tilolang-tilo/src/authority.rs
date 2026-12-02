@@ -134,21 +134,27 @@ impl TiloAuthority {
             .and_then(MemberId::person_id)
             .unwrap_or_default()
             .to_owned();
-        // The private store is the person's own: it holds the app's records and those of the
-        // packages it is made with, by grant. Another app's records and another workspace's
-        // nodes no grant here names; the app's outside reach is its launch's decision.
+        // The private store is the person's own, as a workspace is its owner's: they hold the
+        // Owner role over it, and the role holds the app's records and those of the packages it
+        // is made with. Another app's records and another workspace's nodes no grant here names.
+        // Ownership is the role's, never a grant naming the person: the code they run is held
+        // to what code may do by itself, as in a workspace, so it asks before reaching outside.
         let mut policy = tilo_action_policy::WorkspacePolicy::unowned(
             NO_WORKSPACE,
             &Grantee::person(person.clone()),
         );
         policy.grants.clear();
+        policy.members.insert(
+            person.clone(),
+            tilo_action_policy::RoleAssignment::from(tilo_action_policy::Role::Owner),
+        );
+        let owners = Grantee::role(tilo_action_policy::Role::Owner);
         for app in apps {
             policy.grants.push(Grant {
                 id: tilo_action_policy::GrantId::new(format!("local-store:{app}")),
-                grantee: Grantee::person(person.clone()),
+                grantee: owners.clone(),
                 node: TreePath::workspace(NO_WORKSPACE).app(app.clone()),
-                // The person owns the store's records as a workspace's owner does: every kind
-                // on this app's node, so the window answers as their own workspace would.
+                // Every kind on this app's node, as a workspace's owner holds it.
                 kinds: tilo_action_types::KindSet::ALL,
                 answer: Answer::Allow,
                 lifetime: tilo_action_types::Lifetime::UntilRevoked,
@@ -157,6 +163,15 @@ impl TiloAuthority {
         }
         let access = MemberAccess::person(policy, person);
         *self.local.borrow_mut() = Some(LocalWindow { access, handed });
+    }
+
+    /// The private store's access of a window on a device with no workspace
+    /// ([`Self::as_local_window`]).
+    fn local_access(&self) -> Option<MemberAccess> {
+        self.local
+            .borrow()
+            .as_ref()
+            .map(|window| window.access.clone())
     }
 
     /// What this window says of `action` for the person to see: what its device answered, or,
@@ -188,14 +203,14 @@ impl TiloAuthority {
         {
             return decision.verdict.clone();
         }
-        // The app's network and its outside reach are the launch's decision, and one that
-        // decided none did not grant them.
+        // The app's network and the capabilities it reaches outside through are the launch's
+        // decision, as a workspace owner's window holds them after its launch, and one that
+        // decided none did not grant them. An action that reaches outside is the store's
+        // policy, as a workspace's: its code asks first.
         if action.networked().is_some() {
             return ActionVerdict::Refused(Refusal::unnamed(NETWORK_REFUSED));
         }
-        if action.reached().is_some()
-            || action.kind_needed == tilo_action_types::ActionKind::Outside
-        {
+        if action.reached().is_some() {
             return ActionVerdict::Refused(Refusal::unnamed(REACH_REFUSED));
         }
         // The store's policy decides the question at the node it names, in the workspace the
@@ -449,8 +464,9 @@ impl Authority for TiloAuthority {
         }
         drop(state);
         let Some(access) = (self.access)() else {
-            // A window on a device with no workspace answers its outside reach by the one rule
-            // its window shows: the launch decided none, so nothing it queued goes out.
+            // A window on a device with no workspace reaches outside only through what its
+            // launch decided, as a workspace owner's window does after its launch: one that
+            // decided none reaches nothing, in the words its window shows.
             if self.local.borrow().is_some() {
                 return Some(
                     match self
@@ -617,20 +633,7 @@ impl TiloAuthority {
     ) -> (Answer, DeviceSays, Option<Refusal>) {
         // A window on a device with no workspace reads its private store's policy as its
         // access: the same grants a joined window's device decides through.
-        let access = self
-            .local
-            .borrow()
-            .as_ref()
-            .map(|window| window.access.clone())
-            .or_else(|| (self.access)());
-        // A window on a device with no workspace reaches outside only as its launch decided,
-        // and it decided none: an outside call is refused, in the words its window shows.
-        if self.local.borrow().is_some()
-            && !action.admitted
-            && action.class == tilolang_runtime::meta::EffectClass::Outside
-        {
-            return (Answer::Deny, DeviceSays::Nothing, Some(Refusal::Unnamed));
-        }
+        let access = self.local_access().or_else(|| (self.access)());
         let state = self.state.borrow();
         let workspace = access
             .as_ref()
@@ -902,6 +905,7 @@ mod tests {
             module: module(),
             target: None,
             admitted: false,
+            contract: tilolang_runtime::authority::Contract::default(),
         }
     }
 
@@ -987,8 +991,9 @@ mod tests {
 
         // A window on a device with no workspace decides through the same policy a joined
         // window's device uses, over its private store: the app and the packages it is made with
-        // are the person's own records, their network and outside reach are the launch's
-        // decision, and another app's records and another workspace's nodes no grant names.
+        // are the person's own records, held by the Owner role as a workspace's owner holds
+        // them; their network and outside capabilities are the launch's decision, and another
+        // app's records and another workspace's nodes no grant names.
         phase a_local_window_decides_its_private_store;
         {
             use tilo_actions::shown::{
@@ -1027,7 +1032,7 @@ mod tests {
             assert_eq!(
                 why(ShownAction::reach(APP, "smtp.send")),
                 REACH_REFUSED,
-                "an outside capability of the app's is by grant"
+                "an outside capability of the app's is the launch's decision, and it decided none"
             );
             let elsewhere = ShownAction {
                 workspace: Some("another".to_owned()),
@@ -1056,8 +1061,47 @@ mod tests {
             );
             assert_eq!(
                 authority.decide(&me, &[module()], &info(EffectClass::Outside, true)),
-                Decision::Deny,
-                "the outside is the launch's decision, and it decided none"
+                Decision::Ask,
+                "the app's code asks before reaching outside, as in a workspace"
+            );
+        }
+
+        // A window on a device with no workspace answers what its person's code calls as their
+        // own workspace answers its owner: the Owner role holds the store, so the code they run
+        // holds what code may do by itself, and reaching outside asks in both.
+        phase a_local_window_answers_as_its_owners_workspace;
+        {
+            let me = Actor::from(MemberId::person(PERSON));
+            let agent = Actor::from(MemberId::agent("helper", PERSON));
+            let workspace = authority(Vec::new());
+            let local = TiloAuthority::new(me.clone(), || None);
+            local.load_trusted_app(&module(), APP);
+            local.as_local_window([APP.to_owned()], Vec::new());
+            for authority in [&workspace, &local] {
+                authority.admit_agent(&agent, Some(PERSON));
+            }
+            // The person and the agent acting for them; through the app's code, and with no code
+            // in the chain at all (a call made of the action itself).
+            for invoker in [&me, &agent] {
+                for chain in [vec![module()], Vec::new()] {
+                    for class in [EffectClass::Read, EffectClass::Undoable, EffectClass::Outside] {
+                        for own in [true, false] {
+                            let call = info(class, own);
+                            assert_eq!(
+                                local.decide(invoker, &chain, &call),
+                                workspace.decide(invoker, &chain, &call),
+                                "{class:?} (own: {own}) by {invoker:?} through {} answers as in \
+                                 the owner's workspace",
+                                if chain.is_empty() { "no code" } else { "the app's code" }
+                            );
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                local.decide(&me, &[module()], &info(EffectClass::Outside, true)),
+                Decision::Ask,
+                "reaching outside asks"
             );
         }
     }
@@ -1270,6 +1314,44 @@ mod tests {
         );
     }
 
+    /// A window on a device with no workspace reaches outside only through what its launch
+    /// decided, as a workspace owner's window does after its launch: a launch that decided none
+    /// reaches nothing, and one that decided a capability reaches that one alone.
+    #[test]
+    fn a_local_window_reaches_only_what_its_launch_decided() {
+        use tilo_actions::shown::{ActionDecision, ActionVerdict, ShownAction};
+        let authority = TiloAuthority::new(Actor::from(MemberId::person(PERSON)), || None);
+        authority.state.borrow_mut().outside.insert(
+            APP.to_owned(),
+            ["imap.search".to_owned(), "smtp.send".to_owned()]
+                .into_iter()
+                .collect(),
+        );
+        authority.as_local_window([APP.to_owned()], Vec::new());
+        assert_eq!(
+            authority.may_reach(APP, "smtp.send").map(|r| r.allows()),
+            Some(false),
+            "a launch that decided none reaches nothing"
+        );
+        authority.as_local_window(
+            [APP.to_owned()],
+            vec![ActionDecision {
+                action: ShownAction::reach(APP, "smtp.send"),
+                verdict: ActionVerdict::Allowed,
+            }],
+        );
+        assert_eq!(
+            authority.may_reach(APP, "smtp.send").map(|r| r.allows()),
+            Some(true),
+            "what the launch decided goes"
+        );
+        assert_eq!(
+            authority.may_reach(APP, "imap.search").map(|r| r.allows()),
+            Some(false),
+            "a capability the launch did not decide stays"
+        );
+    }
+
     /// A decided ask neither waits nor refuses silently: until a real ask path exists it is a
     /// refusal in words, naming the capability the person must OK.
     #[test]
@@ -1303,6 +1385,7 @@ mod tests {
             module: tasks.clone(),
             target: None,
             admitted: false,
+            contract: tilolang_runtime::authority::Contract::default(),
         };
         let renamed = |grants: Vec<Grant>| {
             let authority = authority(grants);

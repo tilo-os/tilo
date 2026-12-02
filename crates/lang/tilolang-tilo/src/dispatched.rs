@@ -25,6 +25,13 @@ pub trait CallLink {
     /// # Errors
     /// Why the call reached no dispatch.
     fn send(&self, app: &str, request: InvokeRequest) -> Result<(), String>;
+
+    /// Whether a call sent asking ([`InvokeRequest::asks`]) reaches someone who can be asked:
+    /// a dispatch that keeps it as the person's asked record. A window with no workspace has
+    /// none to send it to.
+    fn asks_reach_a_person(&self) -> bool {
+        true
+    }
 }
 
 /// The calls a runtime sends through the dispatch, by the id each went out under: what the
@@ -55,6 +62,10 @@ impl<L> Dispatched<L> {
 }
 
 impl<L: CallLink> Invoker for Dispatched<L> {
+    fn asks_reach_a_person(&self) -> bool {
+        self.link.asks_reach_a_person()
+    }
+
     fn invoke(&self, invocation: &Invocation) -> Invoked {
         let call = match self.callees.call(invocation) {
             Ok(call) => call,

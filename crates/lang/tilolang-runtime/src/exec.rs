@@ -143,6 +143,33 @@ pub struct ExecCtx {
     pub gesture: Option<String>,
 }
 
+/// The one decision of a call: what the policy answers of it, whether the person's device has
+/// yet to say, and the action as its contract declares it, read together once. Every path a call
+/// takes (a person's press, one action over many items, a step of a run, a suggestion) decides it
+/// here.
+struct Decided {
+    /// The authority's answer.
+    policy: Decision,
+    /// The person's device has not said yet what they may do of it ([`Authority::undecided`]).
+    undecided: bool,
+    /// What the authority was asked, the action's contract with it.
+    info: ActionInfo,
+}
+
+impl Decided {
+    /// Whether a person's own press of it, with Shift held when `shift`, waits for their yes
+    /// whatever the policy decides: what leaves the system always does, and what its app marks
+    /// destructive and Undo cannot take back does unless they held Shift (its contract,
+    /// [`ActionInfo::confirms`], which its published contract and its catalogue offer say). The
+    /// policy decides whether they may; this is that they mean to. Only a person's press: an
+    /// agent's or an automation's call is decided by its grants alone.
+    ///
+    /// This is the one place a press's confirmation is decided, for every app alike.
+    fn press_confirms(&self, shift: bool) -> bool {
+        self.info.confirms().on_press(shift)
+    }
+}
+
 impl ExecCtx {
     /// The journal of a run of `aref` for this invocation, belonging to `invocation`, before it
     /// did anything.
@@ -522,19 +549,28 @@ impl Core {
 
     // ----- authority ---------------------------------------------------------------------
 
-    fn decide(&self, ctx: &ExecCtx, aref: &ActionRef) -> Result<Decision, RuntimeError> {
+    fn decide(&self, ctx: &ExecCtx, aref: &ActionRef) -> Result<Decided, RuntimeError> {
         self.decide_delivered(ctx, aref, false)
-            .map(|(decision, _)| decision)
     }
 
-    /// [`Self::decide`] of a call that `admitted` says the dispatch delivered, admitted for its
-    /// invoker on their device, and whether it waits on that device ([`Authority::undecided`]).
-    fn decide_delivered(
-        &self,
-        ctx: &ExecCtx,
-        aref: &ActionRef,
-        admitted: bool,
-    ) -> Result<(Decision, bool), RuntimeError> {
+    /// What the authority is asked of `aref`: the action as its package declares it, its
+    /// contract with it, written by the module that declares it unless `aref`'s author is
+    /// another, and delivered admitted when `admitted`. The one reading of a call's declaration
+    /// every decision of it reads.
+    /// The code an [`Admission::Unproven`] call of `action` is made by: the package of the action
+    /// itself stands in its chain, so what code may do by itself bounds it.
+    fn push_unproven(&self, chain: &mut Vec<ModuleHash>, action: &str, admission: Admission) {
+        if admission == Admission::Unproven {
+            let own = self
+                .registry
+                .borrow()
+                .action_package(action)
+                .map(|pkg| pkg.hash.clone());
+            push_chain(chain, own.as_ref());
+        }
+    }
+
+    fn info(&self, aref: &ActionRef, admitted: bool) -> Result<ActionInfo, RuntimeError> {
         let pkg = self
             .registry
             .borrow()
@@ -543,7 +579,7 @@ impl Core {
         let meta = pkg
             .action(&aref.action)
             .ok_or_else(|| RuntimeError::NotFound(format!("action {}", aref.action)))?;
-        let info = ActionInfo {
+        Ok(ActionInfo {
             action: aref.action.clone(),
             app: AppId::from(pkg.meta.app.as_str()),
             class: meta.class,
@@ -551,53 +587,50 @@ impl Core {
             module: pkg.hash.clone(),
             target: target_of(&pkg.meta, aref.args.first()),
             admitted,
-        };
-        Ok((
-            self.authority.decide(&ctx.invoker, &ctx.chain, &info),
-            self.authority.undecided(&ctx.invoker, &ctx.chain, &info),
-        ))
+            contract: crate::authority::Contract::of(meta),
+        })
     }
 
-    /// Whether a rule of the invoker's or the workspace's asks first before `aref` runs, apart
-    /// from the code that led to it ([`crate::Authority::asks_first`]).
-    fn rule_asks(&self, invoker: &Actor, aref: &ActionRef) -> Result<bool, RuntimeError> {
-        let pkg = self
-            .registry
-            .borrow()
-            .action_package(&aref.action)
-            .ok_or_else(|| RuntimeError::NotFound(format!("action {}", aref.action)))?;
-        let meta = pkg
-            .action(&aref.action)
-            .ok_or_else(|| RuntimeError::NotFound(format!("action {}", aref.action)))?;
+    /// [`Self::decide`] of a call that `admitted` says the dispatch delivered, admitted for its
+    /// invoker on their device: the policy's answer and what the action's contract asks, read
+    /// together once ([`Decided`]).
+    fn decide_delivered(
+        &self,
+        ctx: &ExecCtx,
+        aref: &ActionRef,
+        admitted: bool,
+    ) -> Result<Decided, RuntimeError> {
+        let info = self.info(aref, admitted)?;
+        Ok(Decided {
+            policy: self.authority.decide(&ctx.invoker, &ctx.chain, &info),
+            undecided: self.authority.undecided(&ctx.invoker, &ctx.chain, &info),
+            info,
+        })
+    }
+
+    /// Whether a rule of the invoker's or the workspace's asks first before the call `info`
+    /// names runs, apart from the code that led to it ([`crate::Authority::asks_first`]).
+    fn rule_asks(&self, invoker: &Actor, info: &ActionInfo) -> bool {
         let info = ActionInfo {
-            action: aref.action.clone(),
-            app: AppId::from(pkg.meta.app.as_str()),
-            class: meta.class,
             own: true,
-            module: pkg.hash.clone(),
-            target: target_of(&pkg.meta, aref.args.first()),
             admitted: false,
+            ..info.clone()
         };
-        Ok(self.authority.asks_first(invoker, &info))
+        self.authority.asks_first(invoker, &info)
     }
 
     /// Whether `admission` answers the ask the authority made of `invoker`'s call `aref`: the
     /// dispatch's always. A person's press answers it unless the action confirms on that press
     /// ([`Self::press_confirms`]); a rule that asks them first waits for their yes too, unless
     /// they held Shift.
-    fn press_answers(
-        &self,
-        admission: Admission,
-        invoker: &Actor,
-        aref: &ActionRef,
-    ) -> Result<bool, RuntimeError> {
-        Ok(match admission {
-            Admission::Not => false,
+    fn press_answers(&self, admission: Admission, invoker: &Actor, decided: &Decided) -> bool {
+        match admission {
+            Admission::Not | Admission::Unproven => false,
             Admission::Answered | Admission::Approved => true,
             Admission::Pressed { shift } => {
-                !self.press_confirms(aref, shift) && (shift || !self.rule_asks(invoker, aref)?)
+                !decided.press_confirms(shift) && (shift || !self.rule_asks(invoker, &decided.info))
             }
-        })
+        }
     }
 
     /// Whether `aref`, a call the run of the person's own press makes, waits for their yes as
@@ -605,11 +638,11 @@ impl Core {
     /// outermost destructive call it reaches: one an earlier call of the run was confirmed for
     /// already does not ask again, and what a call they confirmed calls in turn runs on that
     /// yes. What always confirms asks each time.
-    fn step_confirms(&self, journal: &Journal, aref: &ActionRef) -> bool {
+    fn step_confirms(&self, journal: &Journal, info: &ActionInfo) -> bool {
         let Some(press) = journal.pressed else {
             return false;
         };
-        match self.confirms_of(&aref.action) {
+        match Some(info.confirms()) {
             Some(Confirms::Always) => true,
             Some(Confirms::UnlessShift) if !press.shift => !journal.entries.iter().any(|entry| {
                 matches!(entry, JournalEntry::Invoked { action, .. }
@@ -619,20 +652,9 @@ impl Core {
         }
     }
 
-    /// What a person's press of `action` waits for, as its package declares it.
+    /// What a person's press of `action` waits for, by its contract ([`ActionInfo::confirms`]).
     fn confirms_of(&self, action: &str) -> Option<Confirms> {
-        let pkg = self.registry.borrow().action_package(action)?;
-        pkg.action(action).map(ActionMeta::confirms)
-    }
-
-    /// Whether `action` leaves the system for good, itself or through an own action it calls:
-    /// what nothing brings back, and what a person's yes to another action never covers.
-    fn leaves(&self, action: &str) -> bool {
-        self.registry
-            .borrow()
-            .action_package(action)
-            .and_then(|pkg| pkg.action(action).map(|meta| meta.leaves))
-            .unwrap_or(false)
+        self.info_of(action).map(|info| info.confirms())
     }
 
     /// Whether the yes that carried `journal` answers the call of `action`: `action` is one the
@@ -650,19 +672,6 @@ impl Core {
             (Some(top), Some(call)) => top == call,
             _ => false,
         }
-    }
-
-    /// Whether a person's own press of `aref`, with Shift held when `shift`, waits for their yes
-    /// whatever the policy decides: what leaves the system always does, and what its app marks
-    /// destructive and Undo cannot take back does unless they held Shift ([`ActionMeta::confirms`],
-    /// which its contract and its catalogue offer publish). The policy decides whether they may;
-    /// this is that they mean to. Only a person's press: an agent's or an automation's call is
-    /// decided by its grants alone.
-    ///
-    /// This is the one place a press's confirmation is decided, for every app alike.
-    fn press_confirms(&self, aref: &ActionRef, shift: bool) -> bool {
-        self.confirms_of(&aref.action)
-            .is_some_and(|confirms| confirms.on_press(shift))
     }
 
     pub(crate) fn decide_with(&self, ctx: &ExecCtx, info: &ActionInfo) -> Decision {
@@ -1237,7 +1246,7 @@ impl Core {
         gesture: Option<&str>,
         admission: Admission,
     ) -> Result<InvokeOutcome, RuntimeError> {
-        let admitted = admission != Admission::Not;
+        let admitted = admission.admitted();
         let [Value::List(items)] = aref.args.as_slice() else {
             return Err(RuntimeError::BadArgs(
                 "`many` takes a list of actions".into(),
@@ -1279,6 +1288,7 @@ impl Core {
         }
         let mut chain = Vec::new();
         push_chain(&mut chain, first.author.as_ref());
+        self.push_unproven(&mut chain, &first.action, admission);
         let ctx = ExecCtx {
             invoker: invoker.clone(),
             app: app.map(|through| through.app.to_owned()),
@@ -1290,7 +1300,12 @@ impl Core {
             at: None,
             gesture: gesture.map(str::to_owned),
         };
-        match self.decide(&ctx, first)? {
+        let decided = self.decide(&ctx, first)?;
+        match decided.policy {
+            // What confirms on a person's own press confirms over many items as over one.
+            Decision::Allow if matches!(admission, Admission::Pressed { shift } if decided.press_confirms(shift)) => {
+                self.wait_on_person(aref)
+            }
             Decision::Allow => {
                 self.run_many(&ctx, &refs)?;
                 Ok(InvokeOutcome::Done(Value::Unit))
@@ -1299,7 +1314,7 @@ impl Core {
             // The choice is the person's own press, or a call the dispatch admitted for them:
             // that answers what the action asks first, as one action's press does, and the
             // many runs as the one change it is.
-            Decision::Ask if admitted && self.press_answers(admission, invoker, first)? => {
+            Decision::Ask if admitted && self.press_answers(admission, invoker, &decided) => {
                 let ctx = ExecCtx {
                     approved_by: Some(invoker.clone()),
                     ..ctx
@@ -1566,7 +1581,7 @@ impl Core {
         gesture: Option<&str>,
         admission: Admission,
     ) -> Result<InvokeOutcome, RuntimeError> {
-        let admitted = admission != Admission::Not;
+        let admitted = admission.admitted();
         // One action over many items is one change: its references are the change's own.
         if aref.action == MANY_ACTION {
             return self.invoke_many(identity, (invoker, app), aref, from, gesture, admission);
@@ -1586,6 +1601,7 @@ impl Core {
         }
         let mut chain = Vec::new();
         push_chain(&mut chain, aref.author.as_ref());
+        self.push_unproven(&mut chain, &aref.action, admission);
         let ctx = ExecCtx {
             invoker: invoker.clone(),
             app: app.map(|through| through.app.to_owned()),
@@ -1606,10 +1622,10 @@ impl Core {
                 .map(|pkg| pkg.hash.clone());
             ctx.chain.iter().all(|m| own.as_ref() == Some(m))
         };
-        let (decision, undecided) = self.decide_delivered(&ctx, aref, admitted)?;
+        let decided = self.decide_delivered(&ctx, aref, admitted)?;
         // The person's device has not said yet what they may do of it: their device decides it,
         // as it decides what reaches it from anywhere.
-        if undecided {
+        if decided.undecided {
             return self.decided_on_the_device(aref);
         }
         // A person's own press, attested where it was made, or their yes on the system's confirm
@@ -1632,13 +1648,11 @@ impl Core {
             Admission::Pressed { shift } if person => Some(Press { shift }),
             _ => None,
         };
-        match decision {
+        match decided.policy {
             // What confirms on a person's own press does so even where the policy allows it:
             // the policy says they may, the yes says they mean to. A requirement that refuses
             // them is said first: nobody is asked to confirm what would be refused once they did.
-            Decision::Allow
-                if pressed.is_some_and(|press| self.press_confirms(aref, press.shift)) =>
-            {
+            Decision::Allow if pressed.is_some_and(|press| decided.press_confirms(press.shift)) => {
                 match self.unmet(aref, invoker) {
                     Ok(Some(reason)) | Err(HostFail::Trap(reason)) => {
                         Err(RuntimeError::Trap(reason))
@@ -1652,7 +1666,7 @@ impl Core {
             // pressed it, which answers what its code asks but not a rule that asks them first:
             // the yes is for this call, and for what it calls on the way only when the person made
             // the call themselves.
-            Decision::Ask if admitted && self.press_answers(admission, invoker, aref)? => {
+            Decision::Ask if admitted && self.press_answers(admission, invoker, &decided) => {
                 let ctx = ExecCtx {
                     approved_by: Some(invoker.clone()),
                     ..ctx
@@ -1691,7 +1705,7 @@ impl Core {
             at: None,
             gesture: None,
         };
-        match self.decide(&ctx, aref)? {
+        match self.decide(&ctx, aref)?.policy {
             Decision::Deny => Ok(InvokeOutcome::Denied),
             _ if self.invoker.borrow().is_none() => Ok(InvokeOutcome::Asked(String::new())),
             Decision::Allow | Decision::Ask => self.wait_on_person(aref),
@@ -1807,7 +1821,7 @@ impl Core {
             name: aref.action.clone(),
             args,
             class: crate::meta::EffectClass::Undoable,
-            destructive: false,
+            contract: crate::authority::Contract::default(),
             author: aref.author.clone(),
             target: Some(ResourceRef::clone(&target.target)),
             from: aref.from.clone(),
@@ -2377,11 +2391,12 @@ impl Core {
         {
             self.sent_step(run, journal, &aref, false)
         } else {
-            let d = if step.seed {
-                Decision::Allow
-            } else {
-                self.decide(&ctx, &aref)?
-            };
+            // A scenario's seed runs as the world it sets up, asking nobody.
+            if step.seed {
+                return self.run_step(run, journal, &ctx, &aref);
+            }
+            let decided = self.decide(&ctx, &aref)?;
+            let d = decided.policy;
             // A person allowed this run, or made it themselves, and what it reaches it reaches
             // through the calls its own code makes: an action that calls an outside one is
             // outside for that call, so it was asked about as a whole. The call that would ask
@@ -2392,8 +2407,8 @@ impl Core {
             // first: a call such a rule names waits for their yes, as it would pressed alone.
             let ruled = match journal.pressed {
                 Some(press) if d == Decision::Ask => {
-                    self.step_confirms(journal, &aref)
-                        || (!press.shift && self.rule_asks(&ctx.invoker, &aref)?)
+                    self.step_confirms(journal, &decided.info)
+                        || (!press.shift && self.rule_asks(&ctx.invoker, &decided.info))
                 }
                 _ => false,
             };
@@ -2408,13 +2423,12 @@ impl Core {
                 });
             // A call that confirms, made in a run the person pressed, waits for their yes even
             // where the policy allows it, as it would pressed alone.
-            let confirms = !step.seed && self.step_confirms(journal, &aref);
+            let confirms = self.step_confirms(journal, &decided.info);
             // What leaves the system asks in a run the person's yes carried for another app:
             // their yes for filing a job is no yes to a letter another app sends, while the app
             // they answered answers for what its own code reaches, its own sends included.
-            let outside = !step.seed
-                && journal.asked
-                && self.leaves(&aref.action)
+            let outside = journal.asked
+                && decided.info.contract.leaves
                 && !self.yes_covers(journal, &aref.action);
             match d {
                 Decision::Ask if allowed.is_some() && !outside => {
@@ -2493,6 +2507,15 @@ impl Core {
                 action: aref.action.clone(),
                 reason: "nobody here can be asked".to_owned(),
             })));
+        }
+        if asks
+            && self
+                .invoker
+                .borrow()
+                .as_ref()
+                .is_some_and(|invoker| !invoker.asks_reach_a_person())
+        {
+            return Err(RuntimeError::NobodyToAsk);
         }
         let mut invocation = self.invocation_of(aref)?;
         if let crate::delegate::Invocation::Action {
@@ -3144,7 +3167,7 @@ impl Core {
                 })
                 .collect(),
             class: meta.class,
-            destructive: meta.role.as_deref() == Some("destructive"),
+            contract: crate::authority::Contract::of(meta),
             author: aref.author.clone(),
             // The resource an action is on is its first parameter, when that is of one of its
             // package's own types (`focus(window: Window)`); a resource it takes otherwise
@@ -4306,4 +4329,17 @@ pub(crate) enum Admission {
     Approved,
     /// The person pressed it in their app's window, with Shift held or not.
     Pressed { shift: bool },
+    /// Nobody admitted it and no press of the person's proves it: a call a program or an
+    /// assistive technology made on their window, which reaches no dispatch to ask them first.
+    /// It is the call of the app's own code, decided as code that may by itself do only what
+    /// code may: what reaches outside asks.
+    Unproven,
+}
+
+impl Admission {
+    /// Whether the call was admitted before it got here: by the dispatch, on the person's yes,
+    /// or by their press.
+    fn admitted(self) -> bool {
+        !matches!(self, Self::Not | Self::Unproven)
+    }
 }

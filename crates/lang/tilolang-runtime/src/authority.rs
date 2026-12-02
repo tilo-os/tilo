@@ -7,7 +7,7 @@
 //! them in its one policy (`tilolang_tilo::authority::TiloAuthority`, over `tilo_action_policy`).
 
 use crate::ids::{ActionId, Actor, AppId, MemberId, ModuleHash};
-use crate::meta::EffectClass;
+use crate::meta::{ActionMeta, EffectClass};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -47,6 +47,50 @@ pub struct ActionInfo {
     /// device says of them was said there. A call made in the process itself (a press in the
     /// window, what code calls on the way) was not.
     pub admitted: bool,
+    /// What the action's signed contract says a call of it asks of the person, apart from any
+    /// grant: the policy decides whether they may, this whether they mean to.
+    pub contract: Contract,
+}
+
+/// What an action's signed contract says of a call of it, as the package declares it: whether it
+/// destroys something and whether it leaves the system for good. Read once from the action's
+/// declaration ([`Contract::of`]) and carried with every call of it, so the decision of a call and
+/// the invocation the dispatch is sent read the same declaration, and its published contract says
+/// the same ([`ActionMeta::confirms`]).
+///
+/// A tilolang action declares nothing privileged: no flag stands for it here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Contract {
+    /// It destroys something (`destructive action`).
+    pub destructive: bool,
+    /// It leaves the workspace, itself or through an own action it calls: it hands data to
+    /// another party or service (it shares, sends, mails, uploads or publishes). Nothing brings
+    /// that back, so even the person's own press of it asks first, and their yes to another
+    /// action never covers it. Reaching the person's own device (a copy to its clipboard, an
+    /// export to its disk) does not leave: their proven press of that is their yes, though an
+    /// agent's or an unproven call of it still asks. Where such a copy goes on its own
+    /// afterwards (a clipboard that syncs elsewhere) is not this action's leaving.
+    pub leaves: bool,
+}
+
+impl Contract {
+    /// What `meta` declares.
+    #[must_use]
+    pub fn of(meta: &ActionMeta) -> Self {
+        Self {
+            destructive: meta.role.as_deref() == Some("destructive"),
+            leaves: meta.leaves,
+        }
+    }
+}
+
+impl ActionInfo {
+    /// What a person's own press of the action waits for, by its contract: the reading its
+    /// published contract and catalogue offer say ([`ActionMeta::confirms`]).
+    #[must_use]
+    pub fn confirms(&self) -> tilolang::types::Confirms {
+        tilolang::meta::confirms(self.class, self.contract.destructive, self.contract.leaves)
+    }
 }
 
 /// A resource an action is invoked on, as the policy names it.

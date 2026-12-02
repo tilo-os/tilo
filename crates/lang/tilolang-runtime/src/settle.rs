@@ -456,15 +456,16 @@ impl Core {
     pub(crate) fn info_of(&self, action: &str) -> Option<ActionInfo> {
         let reg = self.registry.borrow();
         let pkg = reg.action_package(action)?;
-        let class = pkg.action(action)?.class;
+        let meta = pkg.action(action)?;
         Some(ActionInfo {
             action: action.to_owned(),
             app: AppId::from(pkg.meta.app.as_str()),
-            class,
+            class: meta.class,
             own: true,
             module: pkg.hash.clone(),
             target: None,
             admitted: false,
+            contract: crate::authority::Contract::of(meta),
         })
     }
 
