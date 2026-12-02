@@ -48,8 +48,7 @@ Options:
                       the desktop, identity and apps survive restarts there
   --fresh             forget workspaces and open windows; keep identity and apps
   --reset-identity    discard the throwaway identity and its workspaces and
-                      mint a new one; --prepare-only ignores it, and a failed
-                      build leaves it reset
+                      mint a new one (see dist/dev/nested-session.sh --help)
   --no-build          run the last build (target/nested-session) as it is
   --software          render on the CPU (lavapipe) and never open the GPU
   --ready FILE        write the session's control socket, runtime and state
@@ -100,8 +99,7 @@ Options:
                       anywhere in the worktree reaches it)
   --fresh             forget workspaces and open windows; keep identity and apps
   --reset-identity    discard the throwaway identity and its workspaces and
-                      mint a new one; --prepare-only ignores it, and a failed
-                      build leaves it reset
+                      mint a new one (see dist/dev/nested-session.sh --help)
   --no-build          run the last build (target/nested-session) as it is
   --gpu               render on this machine's GPU instead of the CPU
   --ready FILE        write {control, runtime, state, bin} to FILE as JSON once
@@ -540,29 +538,63 @@ fn reach(options: &Options, ready: &str, took: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, Options, drawn_window, script};
-    use std::path::{Path, PathBuf};
+    use super::{Mode, Options, READY_FILE, RESTART_FILE, drawn_window, run};
+    use std::time::{Duration, Instant};
+
+    /// A stand-in session: it answers, then stays up until the runner's restart kills it; its
+    /// second start answers and ends, recording the arguments it was given.
+    const RESTARTED: &str = r#"state=; ready=; last=
+for arg in "$@"; do
+    [[ $last == --state ]] && state=$arg
+    [[ $last == --ready ]] && ready=$arg
+    last=$arg
+done
+n=$(ls "$state"/args.* 2>/dev/null | wc -l)
+printf '%s\n' "$*" > "$state/args.$((n + 1))"
+printf '{"control":"","runtime":"","state":"%s","bin":""}\n' "$state" > "$ready"
+[[ $n -ge 1 ]] && exit 0
+sleep 30
+"#;
 
     #[test]
-    fn a_restart_keeps_the_person_the_first_start_reset_to() {
+    fn a_restart_does_not_take_the_first_start_s_one_shot_flags() {
+        let root = std::env::temp_dir().join(format!("tilo-local-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("dist/dev")).unwrap();
+        std::fs::write(root.join("dist/dev/nested-session.sh"), RESTARTED).unwrap();
+        let state = root.join("state");
         let options = Options {
             mode: Mode::Headless,
-            state: PathBuf::new(),
+            state: state.clone(),
             build: false,
             check: false,
             ready: None,
             apps: None,
-            script: vec!["--reset-identity".into(), "--apps".into(), "notes".into()],
+            script: vec!["--reset-identity".to_owned()],
             session: Vec::new(),
         };
-        let has = |first: bool, flag: &str| {
-            script(Path::new(""), &options, Path::new(""), false, first)
-                .get_args()
-                .any(|arg| arg == flag)
-        };
-        assert!(has(true, "--reset-identity"));
-        assert!(!has(false, "--reset-identity"));
-        assert!(has(false, "notes"));
+        let repo = root.clone();
+        let runner = std::thread::spawn(move || run(&repo, &options));
+        // The restart `swap` asks for, once the first start has answered.
+        let ready = state.join(READY_FILE);
+        let began = Instant::now();
+        while !ready.is_file() {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "the first start never answered"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::write(state.join(RESTART_FILE), "nested-session-bus").unwrap();
+        assert_eq!(
+            runner.join().unwrap().unwrap(),
+            std::process::ExitCode::SUCCESS
+        );
+        let first = std::fs::read_to_string(state.join("args.1")).unwrap();
+        let restart = std::fs::read_to_string(state.join("args.2")).unwrap();
+        assert!(first.contains("--reset-identity"));
+        assert!(!restart.contains("--reset-identity"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

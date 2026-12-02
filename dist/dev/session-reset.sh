@@ -1,12 +1,12 @@
-# Sourced by `dist/dev/nested-session.sh` with `--reset-identity`: what the old person's session
-# kept below its state directory goes with them; the package stores, logs and fonts are the
-# session's and stay.
+# Sourced by `dist/dev/nested-session.sh` with `--reset-identity`: the old person's trees below
+# the state directory go; the package stores, logs and fonts are the session's and stay.
 
-# `discard_person_in STATE [MOUNTINFO]`: check every path below STATE, then remove it: a refusal
-# leaves the state as it was, and a process or mount of the state refuses the reset.
+# `discard_person_in STATE [MOUNTINFO]`: check every path below STATE, then remove it.
 discard_person_in() {
-    local state pattern path parent mountinfo live status lock lockfd held nullglob=0
+    local state pattern path parent mountinfo live status device lock lockfd held nullglob=0
     local -a doomed=() mounts=()
+    # Bytes, not characters: under a UTF-8 locale `read` can merge mountinfo fields.
+    local LC_ALL=C
     state=$(realpath -m -- "$1")
     shopt -q nullglob && nullglob=1
     shopt -s nullglob
@@ -59,11 +59,7 @@ discard_person_in() {
     fi
     while read -r _ _ _ _ target rest; do
         [[ -n $target ]] || continue
-        target=${target//\\040/ }
-        target=${target//\\011/$'\t'}
-        target=${target//\\012/$'\n'}
-        target=${target//\\134/\\}
-        mounts+=("$target")
+        printf -v target %b "${target//\\/\\0}"; mounts+=("$target")
     done < "$mountinfo"
     for path in "${doomed[@]}"; do
         for target in ${mounts[@]+"${mounts[@]}"}; do
@@ -73,22 +69,36 @@ discard_person_in() {
             fi
         done
     done
-    # The device daemon's own lock (`DaemonPlace::lock`), held for as long as it serves: it is
-    # seen even when the daemon's key is gone, and holding it keeps a daemon from starting while
-    # the store is removed.
-    lock=$state/state/tilo/device/holder.lock
-    if [[ -e $lock ]]; then
-        command -v flock >/dev/null \
-            || { echo "session-reset: refusing: flock is needed to check this device's daemon" >&2; return 1; }
-        exec {lockfd}<"$lock" \
-            || { echo "session-reset: refusing: cannot open $lock" >&2; return 1; }
-        if ! flock -n "$lockfd"; then
-            held=$(head -c 32 "$lock" 2>/dev/null | tr -d -c '0-9')
-            exec {lockfd}<&-
-            echo "session-reset: refusing: this device's daemon still holds $lock${held:+ (pid $held)}" >&2
-            return 1
-        fi
+    # The device daemon's own lock (`DaemonPlace::lock`): made here when absent, so two starts
+    # of a brand-new state meet on one inode, and held while the store goes. A link there is
+    # never written through: the daemon refuses one too.
+    device=$state/state/tilo/device
+    lock=$device/holder.lock
+    if [[ -L $device || -L $lock ]]; then
+        echo "session-reset: refusing: $lock is a link" >&2
+        return 1
     fi
-    rm -rf --one-file-system -- "${doomed[@]}"
-    [[ -z ${lockfd:-} ]] || exec {lockfd}<&-
+    command -v flock >/dev/null \
+        || { echo "session-reset: refusing: flock is needed to check this device's daemon" >&2; return 1; }
+    (umask 077; mkdir -p -- "$(dirname -- "$lock")" && : >>"$lock") \
+        || { echo "session-reset: refusing: cannot make the device's lock" >&2; return 1; }
+    exec {lockfd}<"$lock" \
+        || { echo "session-reset: refusing: cannot open $lock" >&2; return 1; }
+    status=0
+    flock -n "$lockfd" || status=$?
+    if [[ $status -ne 0 ]]; then
+        exec {lockfd}<&-
+        [[ $status -ne 1 ]] \
+            && { echo "session-reset: refusing: could not check $lock (flock exit $status)" >&2; return 1; }
+        held=$(head -c 32 "$lock" 2>/dev/null | tr -d -c '0-9')
+        echo "session-reset: refusing: this device's daemon still holds $lock${held:+ (pid $held)}" >&2
+        return 1
+    fi
+    status=0
+    rm -rf --one-file-system -- "${doomed[@]}" || status=$?
+    exec {lockfd}<&-
+    if [[ $status -ne 0 ]]; then
+        echo "session-reset: refusing: some of the person's trees could not be removed" >&2
+        return 1
+    fi
 }

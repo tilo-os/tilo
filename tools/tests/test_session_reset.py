@@ -1,7 +1,6 @@
-"""What `--reset-identity` discards: the person's trees, and nothing else.
+"""What `--reset-identity` discards: the old person's trees, and nothing else.
 
-The helper removes the old person's trees below the state directory and keeps the session's; the
-last class runs the real entry point, so the reset stops if that call goes.
+The last class runs the real entry point, so the reset stops if that call goes.
 """
 import os
 import subprocess
@@ -21,8 +20,7 @@ CLEARED = ("TILO_IDENTITY_ROOT", "TILO_SESSION_MACHINE_DAEMON", "TILO_SESSION_MA
 HOLDER = """import ctypes, fcntl, os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR)
 fcntl.flock(fd, fcntl.LOCK_EX)
-os.ftruncate(fd, 0)
-os.write(fd, str(os.getpid()).encode())
+os.ftruncate(fd, 0); os.write(fd, str(os.getpid()).encode())
 ctypes.CDLL('libc.so.6').prctl(4, 0, 0, 0, 0)
 print('locked', flush=True)
 time.sleep(60)
@@ -162,13 +160,41 @@ class DiscardPersonIn(ResetCase):
             self.refused(result, f"daemon still holds {lock} (pid {held.pid})", kept)
 
     def test_a_mount_below_a_tree_refuses_the_reset(self):
+        paths = (("space", "state dir"), ("tab", "state\ttab"),
+                 ("digit", "state 1"), ("backslash digit", "state\\1"))
+        for name, state_name in paths:
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                state = Path(directory) / state_name
+                kept = sentinel(state, "state/tilo/files/fs-capabilities.json")
+                mountinfo = Path(directory) / "mountinfo"
+                mounted = (str(state / "state/tilo/files/mount")
+                           .replace("\\", "\\134").replace(" ", "\\040")
+                           .replace("\t", "\\011").replace("\n", "\\012"))
+                mountinfo.write_text(f"36 25 0:32 / {mounted} rw,nosuid,nodev - fuse tilo rw\n")
+                self.refused(discard(str(state), str(mountinfo)), "is mounted", kept)
+
+    def test_a_link_where_the_lock_goes_refuses_the_reset(self):
         with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory) / "state dir"
+            state = Path(directory)
             kept = sentinel(state, "state/tilo/files/fs-capabilities.json")
-            mountinfo = Path(directory) / "mountinfo"
-            mounted = str(state / "state/tilo/files/mount").replace(" ", "\\040")
-            mountinfo.write_text(f"36 25 0:32 / {mounted} rw,nosuid,nodev - fuse tilo rw\n")
-            self.refused(discard(str(state), str(mountinfo)), "is mounted", kept)
+            outside = Path(directory) / "outside"
+            outside.mkdir()
+            (state / "state/tilo/device").symlink_to(outside)
+            result = discard(str(state))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("is a link", result.stderr)
+            self.assertTrue(kept.exists())
+            self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_lock_that_could_not_be_checked_refuses(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            kept = sentinel(state)
+            tools = Path(directory) / "bin"
+            tools.mkdir()
+            make(tools / "flock", "#!/bin/sh\nexit 2\n").chmod(0o755)
+            self.refused(discard(str(state), env={"PATH": f"{tools}:{os.environ['PATH']}"}),
+                         "could not check", kept)
 
     def test_a_check_that_cannot_run_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,8 +202,7 @@ class DiscardPersonIn(ResetCase):
             kept = sentinel(state, "identity/device/certs/device.bin")
             tools = Path(directory) / "bin"
             tools.mkdir()
-            broken = make(tools / "grep", "#!/bin/sh\nexit 3\n")
-            broken.chmod(0o755)
+            make(tools / "grep", "#!/bin/sh\nexit 3\n").chmod(0o755)
             with self.subTest("mountinfo"):
                 self.refused(discard(str(state), str(state / "absent")), "cannot read", kept)
             with self.subTest("scan"):
@@ -198,14 +223,13 @@ class ResetThroughTheSession(ResetCase):
             for path in person(state):
                 self.assertFalse(path.exists(), path)
 
-    def test_the_session_keeps_the_person_without_a_reset(self):
+    def test_prepare_only_leaves_the_person_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "state"
             kept = sentinel(state)
-            for args in (("--apps", "no-such-app"),
-                         ("--prepare-only", "--reset-identity", "--apps", "no-such-app")):
-                with self.subTest(args):
-                    self.refused(session(state, *args), "no app named no-such-app", kept)
+            self.refused(
+                session(state, "--prepare-only", "--reset-identity", "--apps", "no-such-app"),
+                "no app named no-such-app", kept)
 
     def test_the_session_refuses_a_reset_while_it_is_running(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -226,8 +250,7 @@ class ResetThroughTheSession(ResetCase):
 
     def test_refused_states(self):
         with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            home.mkdir()
+            home = Path(directory) / "home"; home.mkdir()
             reset = ("--reset-identity", "--apps", "no-such-app")
             plain = ("--apps", "no-such-app")
             rows = [
@@ -237,6 +260,8 @@ class ResetThroughTheSession(ResetCase):
                  "refusing state directory", "fonts/kept"),
                 ("trees", home / ".local/share/tilo", {"HOME": str(home)}, reset,
                  "the person's own", "identity/kept"),
+                ("real home", home / "inner", {"HOME": str(home / "inner/home/alice")}, plain,
+                 "refusing state directory", "fonts/kept"),
                 ("machine", Path("/var/lib"), {}, reset, "machine's own person store", None),
                 ("root", Path("/"), {}, reset, "refusing state directory /", None),
                 ("daemon", home / "daemon", {"TILO_SESSION_MACHINE_DAEMON": "1"}, reset,

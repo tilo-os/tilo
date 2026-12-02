@@ -196,7 +196,8 @@ for base in ${HOME:+"$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$
     base=$(realpath -m "$base")
     # A caller naming the trees the session re-exports (a CI seat does) is the session's own.
     case $base in
-        "$state"/config|"$state"/data|"$state"/state|"$state"/cache|"$state"/home|"$state"/home/*) continue ;;
+        "$state"/config|"$state"/data|"$state"/state|"$state"/cache) continue ;;
+        "$state"/home/.config|"$state"/home/.local/share|"$state"/home/.local/state|"$state"/home/.cache) continue ;;
     esac
     [[ $base != "$state" && $base != "$state"/* ]] \
         || die "refusing state directory $state: it holds the caller's $base"
