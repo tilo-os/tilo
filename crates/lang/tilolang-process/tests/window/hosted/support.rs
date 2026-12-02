@@ -34,6 +34,8 @@ const HANDMADE: &str = "so.tilo.lang.handmade";
 /// The card with one control over a device the app keeps no resource of: an action of another
 /// app, decided where that app publishes the device's catalogue.
 const SOUND: &str = "so.tilo.lang.sound";
+/// The backup page whose one line carries sizes, as the person reads them.
+const SIZES: &str = "so.tilo.lang.sizes";
 /// The authenticator whose view shows a rotating code: a capture or a stream leaves it out.
 const SECRET: &str = "t.totp";
 const VIEWPORT: (u32, u32) = (1280, 800);

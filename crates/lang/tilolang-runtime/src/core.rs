@@ -66,20 +66,20 @@ use Imp::{
     RichRelinked, RichReplaced, RichResolved, RichStyleCopied, RichStyleLook, RichStyleNames,
     RichStyleRemoved, RichStyleSet, RichTableEdited, RichTime, RowKey, RowOpen, RunChanges, SeenBy,
     SetAdd, SetRemove, Sha256, SheetEdit, SheetEntry, SheetFile, SheetNumbers, SheetOfFile,
-    SheetRanges, SheetRecords, SheetValues, Single, SomeB, SomeF, SomeH, SomeI, SortLit, SpaceF,
-    SpaceI, Speakers, SpellLanguages, Spots, StageReading, StateAt, StateGet, StateShown, Steps,
-    StrCmp, StrConcat, StrContains, StrEndsWith, StrEq, StrFind, StrJoin, StrLen, StrLit, StrLower,
-    StrMatches, StrMisspelled, StrReplace, StrSlice, StrSplit, StrStartsWith, StrSuggestions,
-    StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode, StrUrlEncode, StrWords, Suggest, Take,
-    TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall, TimeOfDay, TimeParse, TimeShift,
-    TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext, ToolDocumentApps, ToolOpenLink,
-    ToolOpenWith, ToolTerminal, TryCall, TryInvoke, TupleGetF, TupleGetH, TupleGetI, TupleNew,
-    TupleSetF, TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor, UiBind, UiBindBegin,
-    UiBindState, UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB, UiPropF, UiPropH,
-    UiPropI, UiPropPic, Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq, VaultCode,
-    VersionChange, VersionEnd, VersionGap, Versions, WallClock, WebBody, WebDurationMs, WebGet,
-    WebHeaders, WebOk, WebPost, WebPostBytes, WebStatus, WebStatusText, WebText, WindowState,
-    Withdraw, Word, Zones,
+    SheetRanges, SheetRecords, SheetValues, Single, SizeOf, SizeText, SomeB, SomeF, SomeH, SomeI,
+    SortLit, SpaceF, SpaceI, Speakers, SpellLanguages, Spots, StageReading, StateAt, StateGet,
+    StateShown, Steps, StrCmp, StrConcat, StrContains, StrEndsWith, StrEq, StrFind, StrJoin,
+    StrLen, StrLit, StrLower, StrMatches, StrMisspelled, StrReplace, StrSlice, StrSplit,
+    StrStartsWith, StrSuggestions, StrToFloat, StrToInt, StrTrim, StrUpper, StrUrlDecode,
+    StrUrlEncode, StrWords, Suggest, Take, TextBytes, TimeClock, TimeDay, TimeDayIn, TimeFromWall,
+    TimeOfDay, TimeParse, TimeShift, TimeSpan, TimeWall, Today, ToolContainerShell, ToolContext,
+    ToolDocumentApps, ToolOpenLink, ToolOpenWith, ToolTerminal, TryCall, TryInvoke, TupleGetF,
+    TupleGetH, TupleGetI, TupleNew, TupleSetF, TupleSetH, TupleSetI, UiAction, UiActions, UiAnchor,
+    UiBind, UiBindBegin, UiBindState, UiBindStateAt, UiChild, UiChoose, UiNode, UiOn, UiPropB,
+    UiPropF, UiPropH, UiPropI, UiPropPic, Unreadable, Unseen, UnwrapF, UnwrapH, UnwrapI, ValueEq,
+    VaultCode, VersionChange, VersionEnd, VersionGap, Versions, WallClock, WebBody, WebDurationMs,
+    WebGet, WebHeaders, WebOk, WebPost, WebPostBytes, WebStatus, WebStatusText, WebText,
+    WindowState, Withdraw, Word, Zones,
 };
 
 pub type HResult<T> = Result<T, HostFail>;
@@ -187,6 +187,38 @@ pub trait ShownHost {
     fn clock(&self, hour: u32, minute: u32) -> String {
         format!("{hour:02}:{minute:02}")
     }
+
+    /// A byte count as the person reads a size: `999 B`, `38.4 MB`, or in mebibytes (`1,024 MiB`)
+    /// when `binary`, the unit a host's limits are set in. The SI units disks are sold by
+    /// otherwise. The source formats until the host says.
+    fn size(&self, bytes: u64, binary: bool) -> String {
+        source_size(bytes, binary)
+    }
+
+    /// Two byte counts of one thing as the person reads them: what has been done of what is to
+    /// do (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`), joined in the reader's words. The source
+    /// words until the host says.
+    fn size_of(&self, part: u64, whole: u64) -> String {
+        source_size_of(part, whole)
+    }
+}
+
+/// A byte count in the source formats (English, a full stop): what an import says where the host
+/// knows no person's formats.
+pub fn source_size(bytes: u64, binary: bool) -> String {
+    let formats = tilo_formats::RegionFormats::default();
+    if binary {
+        tilo_formats::mebibytes(bytes, formats, "en")
+    } else {
+        tilo_formats::size(bytes, formats, "en")
+    }
+}
+
+/// Two byte counts of one thing in the source formats and words: what an import says where the
+/// host knows no person's formats or words (`2.2 MB of 3.6 MB`).
+pub fn source_size_of(part: u64, whole: u64) -> String {
+    let formats = tilo_formats::RegionFormats::default();
+    tilo_formats::size_of_source(part, whole, formats, "en")
 }
 
 /// The host's answer for the person's zone name, asked each time a rule is read.
@@ -202,6 +234,14 @@ pub type SentenceBy = dyn Fn(&str, &str) -> String;
 /// Bytes a file's content was read into, while they are held, with where the store keeps them:
 /// their address, and the sealed reference that opens them when they are sealed.
 pub(crate) type ReadContent = (Weak<Vec<u8>>, String, Option<String>);
+
+/// How a byte count reads as a size (`bytes`, and whether it is memory's IEC units), as a plain
+/// function (`Runtime::set_size_by`).
+pub type SizeBy = dyn Fn(u64, bool) -> String;
+
+/// How two byte counts of one thing read as sizes (`part`, `whole`), as a plain function
+/// (`Runtime::set_size_of_by`).
+pub type SizeOfBy = dyn Fn(u64, u64) -> String;
 
 pub struct Core {
     me: Weak<Core>,
@@ -284,6 +324,14 @@ pub struct Core {
     /// How a day or a time of day named in a sentence reads, in the person's formats
     /// (`Runtime::set_sentence_by`).
     pub sentence_by: RefCell<Option<Box<SentenceBy>>>,
+    /// How a byte count reads as a size, from a plain function a caller has
+    /// (`Runtime::set_size_by`): what a host that knows the person's formats but runs no
+    /// [`ShownHost`] says. Until it is set, [`Self::shown`], then the source formats.
+    pub size_by: RefCell<Option<Box<SizeBy>>>,
+    /// How two byte counts of one thing read as sizes, from a plain function a caller has
+    /// (`Runtime::set_size_of_by`): what a host that knows the person's formats and words but
+    /// runs no [`ShownHost`] says. Until it is set, [`Self::shown`], then the source words.
+    pub size_of_by: RefCell<Option<Box<SizeOfBy>>>,
     /// The device this host runs as (`Runtime::set_device`): whose resource each root a device
     /// keeps its own (`device root readings: Readings`) is, at `devices/<device>/…`. `None` for a
     /// host that is a device of its own, which keeps them under `devices/local`.
@@ -645,6 +693,8 @@ impl Core {
             shown: RefCell::new(None),
             shown_by: RefCell::new(None),
             sentence_by: RefCell::new(None),
+            size_by: RefCell::new(None),
+            size_of_by: RefCell::new(None),
             device: RefCell::new(None),
             members: RefCell::new(crate::members::Members::default()),
             members_root: RefCell::new(None),
@@ -831,6 +881,33 @@ impl Core {
             .map_or_else(|| crate::store::EPOCH.to_owned(), |clock| clock())
     }
 
+    /// A byte count as the person reads a size: the host's one size formatting, on the person's
+    /// formats and language, or a function the caller set where the host runs no
+    /// [`ShownHost`]. The source formats where neither says. `binary` reads the count in
+    /// mebibytes, the unit a host's limits are set in.
+    pub(crate) fn size_text(&self, bytes: u64, binary: bool) -> String {
+        if let Some(size) = self.size_by.borrow().as_ref() {
+            return size(bytes, binary);
+        }
+        self.shown.borrow().as_ref().map_or_else(
+            || source_size(bytes, binary),
+            |host| host.size(bytes, binary),
+        )
+    }
+
+    /// Two byte counts of one thing as the person reads them: the host's one size formatting and
+    /// words, or a function the caller set where the host runs no [`ShownHost`]. The source words
+    /// where neither says.
+    pub(crate) fn size_of_text(&self, part: u64, whole: u64) -> String {
+        if let Some(size_of) = self.size_of_by.borrow().as_ref() {
+            return size_of(part, whole);
+        }
+        self.shown.borrow().as_ref().map_or_else(
+            || source_size_of(part, whole),
+            |host| host.size_of(part, whole),
+        )
+    }
+
     /// The time of day `hour`:`minute` as the person reads a clock: the host's style, or a
     /// 24-hour clock where it names none (`ShownHost::clock`).
     pub(crate) fn clock_text(&self, hour: u32, minute: u32) -> String {
@@ -845,6 +922,10 @@ impl Core {
 impl Core {
     fn dispatch(&self, imp: Imp, mem: &[u8], a: &Args<'_>) -> HResult<Option<Wasm>> {
         match imp {
+            // A byte count as the person reads a size, through the toolkit's one formatter.
+            SizeText => self.size_import(a),
+            // Two byte counts of one thing, joined in the person's words.
+            SizeOf => self.size_of_import(a),
             StrLit | StrConcat | StrEq | StrLen | StrWords | IntToStr | StrToInt | StrToFloat
             | FloatToStr | StrCmp | StrFind | StrSlice | StrReplace | StrUrlEncode
             | StrUrlDecode | StrTrim | StrLower | StrUpper | StrStartsWith | StrEndsWith

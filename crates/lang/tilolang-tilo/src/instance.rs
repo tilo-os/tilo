@@ -327,6 +327,14 @@ impl crate::runtime::ShownHost for PlatformShown {
     fn clock(&self, hour: u32, minute: u32) -> String {
         self.0.clock(hour, minute)
     }
+
+    fn size(&self, bytes: u64, binary: bool) -> String {
+        self.0.size(bytes, binary)
+    }
+
+    fn size_of(&self, part: u64, whole: u64) -> String {
+        self.0.size_of(part, whole)
+    }
 }
 
 /// Where an edit the window made applies: the level's own view showing the item, the level's view

@@ -103,7 +103,9 @@ pub use authority::{ActionInfo, Authority, Decision, Refusal};
 pub use blob::{BlobHost, FileRequest, FileValue, SaveRequest};
 pub use canvas::CanvasHost;
 pub use catalogue::{Signature, SignatureKind, catalogue};
-pub use core::{Delivery, ModelHost, NameHost, OutsideSink, ShownHost};
+pub use core::{
+    Delivery, ModelHost, NameHost, OutsideSink, ShownHost, source_size, source_size_of,
+};
 pub use cost::{Costs, Reads, Unit, UnitCost, UnitKind, assert_costs};
 pub use engine::{
     DEFAULT_LIMITS, EngineConfig, EngineKind, EngineLimits, EngineProfile, Translation, configure,

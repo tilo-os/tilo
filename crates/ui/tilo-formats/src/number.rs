@@ -1,0 +1,219 @@
+//! Numbers as a person reads them: digit grouping, the decimal mark, and byte sizes in the units
+//! disks and memory are sold by.
+//!
+//! Every count, size and amount is written here through [`RegionFormats::separators`], so a
+//! German person reads `1.234,5` and `38,4 MB`, an English one `1,234.5` and `38.4 MB`, and a
+//! person who chose a number style reads it whatever their language. The toolkit re-exports this
+//! (`ui::format`), and a tilolang host formats a `std.size` through it, so a window's own sizes
+//! and an app's say the same thing.
+
+use crate::{RegionFormats, Word, Words};
+
+/// The **count** style: a whole count with digit grouping (`12,345`).
+#[must_use]
+pub fn count(n: u64, formats: RegionFormats, language: &str) -> String {
+    let (group, _) = formats.separators(language);
+    group_digits(&n.to_string(), group)
+}
+
+/// A number with `digits` digits after the decimal mark, grouped and marked by the person's
+/// number style (`1,234.5`, `1.234,5`). A negative value keeps its sign; `-0.0` and a value that
+/// rounds to zero read without one.
+#[must_use]
+pub fn decimal(value: f64, digits: usize, formats: RegionFormats, language: &str) -> String {
+    let (group, mark) = formats.separators(language);
+    let text = format!("{:.digits$}", value.abs());
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    let mut out = String::with_capacity(text.len().saturating_add(4));
+    if value.is_sign_negative() && text.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
+        out.push('-');
+    }
+    out.push_str(&group_digits(whole, group));
+    if !fraction.is_empty() {
+        out.push(mark);
+        out.push_str(fraction);
+    }
+    out
+}
+
+/// The **size** style: bytes stored or transferred, in SI decimal units (`999 B`, `1 kB`,
+/// `1.5 MB`, `38,4 MB` in German).
+#[must_use]
+pub fn size(bytes: u64, formats: RegionFormats, language: &str) -> String {
+    const UNITS: [&str; 7] = ["B", "kB", "MB", "GB", "TB", "PB", "EB"];
+    scaled(bytes, 1000.0, &UNITS, formats, language)
+}
+
+/// The **memory** style: bytes of memory, in IEC binary units (`1,023 B`, `1 KiB`, `5 MiB`).
+#[must_use]
+pub fn memory(bytes: u64, formats: RegionFormats, language: &str) -> String {
+    const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    scaled(bytes, 1024.0, &UNITS, formats, language)
+}
+
+/// The **mebibyte** style: a byte count in mebibytes, never rescaled (`1024 MiB`, `0.5 MiB`).
+/// What a host keeps is set and spoken in mebibytes, so a limit and the field that edits it read
+/// in the same unit.
+#[must_use]
+pub fn mebibytes(bytes: u64, formats: RegionFormats, language: &str) -> String {
+    const MIB: f64 = 1_048_576.0;
+    let value = as_float(bytes) / MIB;
+    format!(
+        "{} MiB",
+        decimal(value, fractional_digits(value), formats, language)
+    )
+}
+
+/// How many fractional digits a scaled number shows: one, unless it reads as a whole number at
+/// that precision (`1.5 MB`, but `2 MB`, never `2.0 MB`).
+#[must_use]
+pub fn fractional_digits(value: f64) -> usize {
+    usize::from(!format!("{value:.1}").ends_with(".0"))
+}
+
+/// Divide by `base` until below one step; whole bytes print with no decimal, larger units with
+/// one.
+fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language: &str) -> String {
+    let mut value = as_float(n);
+    let mut unit = 0;
+    while value >= base && unit < units.len().saturating_sub(1) {
+        value /= base;
+        unit = unit.saturating_add(1);
+    }
+    let name = units.get(unit).copied().unwrap_or_default();
+    if unit == 0 {
+        format!("{} {name}", count(n, formats, language))
+    } else {
+        format!(
+            "{} {name}",
+            decimal(value, fractional_digits(value), formats, language)
+        )
+    }
+}
+
+/// A byte count as a float: display only, where precision beyond f64's mantissa is unobservable
+/// at the scale a person reads.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "a byte count out past 2^53 is not a number a person reads; the rounding is display"
+)]
+fn as_float(n: u64) -> f64 {
+    n as f64
+}
+
+/// Two sizes of one thing as a person reads them: what has been done of what is to do
+/// (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`). The joining words are the catalogue's
+/// (`size-of`), so every language says the relation its own way.
+#[must_use]
+pub fn size_of(
+    part: u64,
+    whole: u64,
+    formats: RegionFormats,
+    language: &str,
+    words: &dyn Words,
+) -> String {
+    let part = size(part, formats, language);
+    let whole = size(whole, formats, language);
+    words.word(
+        "size-of",
+        &[("part", Word::Text(part)), ("whole", Word::Text(whole))],
+    )
+}
+
+/// Two sizes of one thing in the catalogues' source language, for a host whose catalogue holds
+/// no message for it: `2.2 MB of 3.6 MB`.
+#[must_use]
+pub fn size_of_source(part: u64, whole: u64, formats: RegionFormats, language: &str) -> String {
+    format!(
+        "{} of {}",
+        size(part, formats, language),
+        size(whole, formats, language)
+    )
+}
+
+/// Group `digits` in threes with `separator` (`12,345`, `1.234.567`).
+#[must_use]
+pub fn group_digits(digits: &str, separator: &str) -> String {
+    let len = digits.len();
+    let mut out =
+        String::with_capacity(len.saturating_add((len / 3).saturating_mul(separator.len())));
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && len.saturating_sub(index).is_multiple_of(3) {
+            out.push_str(separator);
+        }
+        out.push(digit);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{NumberStyle, RegionFormats};
+
+    fn english() -> RegionFormats {
+        RegionFormats::default()
+    }
+
+    #[test]
+    fn a_size_reads_in_the_languages_numbers() {
+        assert_eq!(size(999, english(), "en-US"), "999 B");
+        assert_eq!(size(1000, english(), "en-US"), "1 kB");
+        assert_eq!(size(1_500_000, english(), "en-US"), "1.5 MB");
+        assert_eq!(size(38_400_000, english(), "de-DE"), "38,4 MB");
+        assert_eq!(size(83_900_000_000, english(), "de-DE"), "83,9 GB");
+        assert_eq!(size(1_500_000_000_000_000, english(), "en-US"), "1.5 PB");
+        let comma = RegionFormats {
+            number: Some(NumberStyle::DecimalComma),
+            ..RegionFormats::default()
+        };
+        assert_eq!(size(1_500_000, comma, "en-US"), "1,5 MB");
+    }
+
+    #[test]
+    fn two_sizes_of_one_thing_read_in_the_languages_words() {
+        struct Joining(&'static str);
+
+        impl crate::Words for Joining {
+            fn word(&self, key: &str, args: &[(&str, crate::Word)]) -> String {
+                assert_eq!(key, "size-of");
+                let said = |name: &str| match args.iter().find(|(key, _)| *key == name) {
+                    Some((_, crate::Word::Text(text))) => text.clone(),
+                    other => panic!("{name}: {other:?}"),
+                };
+                format!("{} {} {}", said("part"), self.0, said("whole"))
+            }
+        }
+
+        assert_eq!(
+            size_of(2_202_009, 3_565_158, english(), "en-US", &Joining("of")),
+            "2.2 MB of 3.6 MB"
+        );
+        assert_eq!(
+            size_of(2_202_009, 3_565_158, english(), "de-DE", &Joining("von")),
+            "2,2 MB von 3,6 MB"
+        );
+        assert_eq!(
+            size_of_source(38_400_000, 92_200_000, english(), "en-US"),
+            "38.4 MB of 92.2 MB"
+        );
+    }
+
+    #[test]
+    fn memory_reads_in_its_own_units() {
+        assert_eq!(memory(1023, english(), "en-US"), "1,023 B");
+        assert_eq!(memory(1024, english(), "en-US"), "1 KiB");
+        assert_eq!(memory(5 * 1024 * 1024, english(), "en-US"), "5 MiB");
+        assert_eq!(memory(26_843_545_600, english(), "de-DE"), "25 GiB");
+    }
+
+    #[test]
+    fn mebibytes_keep_their_unit_and_group_as_the_person_reads() {
+        assert_eq!(mebibytes(1_073_741_824, english(), "en-US"), "1,024 MiB");
+        assert_eq!(mebibytes(1_073_741_824, english(), "de-DE"), "1.024 MiB");
+        assert_eq!(mebibytes(524_288, english(), "en-US"), "0.5 MiB");
+        assert_eq!(mebibytes(524_288, english(), "de-DE"), "0,5 MiB");
+        assert_eq!(mebibytes(26_214_400, english(), "en-US"), "25 MiB");
+        assert_eq!(mebibytes(0, english(), "de-DE"), "0 MiB");
+    }
+}

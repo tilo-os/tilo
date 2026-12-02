@@ -3,6 +3,8 @@
 
 use super::*;
 
+use tilo_formats::{NumberStyle, RegionFormats};
+
 /// A person whose desktop speaks German reads every hosted window's words in German: the instance
 /// runs in a host whose own process speaks the source language (a host is sandboxed with only the
 /// locale its launcher happened to carry, and cannot read the person's settings), and the language
@@ -116,6 +118,79 @@ fn the_stores_places_keep_their_glyph_in_german() {
             .as_deref(),
         Some("package"),
         "the place keeps its glyph's own name: {all:?}"
+    );
+}
+
+/// A size an app shows reads in the person's number style, through the toolkit's one size
+/// formatter: a German window reads `38,4 MB` where an English one reads `38.4 MB`. A language or
+/// number style chosen while the window is open redraws the size where it stands, as every other
+/// thing the person reads is redrawn.
+#[test]
+fn a_size_reads_in_the_persons_number_style() {
+    let mut german = Session::in_language(SIZES, "ada", "de-DE");
+    let shown = german.shown();
+    assert!(
+        shown.iter().any(|text| text == "38,4 MB / 92,2 MB"),
+        "a German window reads its sizes with a comma: {shown:?}"
+    );
+
+    // A window open in English follows the person's language when they pick German, without
+    // opening again: the size is read in the view's own frame, past the standard library's call.
+    let mut open = Session::in_language(SIZES, "ada", "en-US");
+    let shown = open.shown();
+    assert!(
+        shown.iter().any(|text| text == "38.4 MB / 92.2 MB"),
+        "an English window reads its sizes with a full stop: {shown:?}"
+    );
+    let language = tilolang_process::Locale {
+        formats: open.host.formats().get(),
+        language: "de-DE".to_owned(),
+        zone: None,
+    };
+    assert!(
+        open.host.set_locale(&language),
+        "another language is a change"
+    );
+    open.settle();
+    let shown = open.shown();
+    assert!(
+        shown.iter().any(|text| text == "38,4 MB / 92,2 MB"),
+        "a language chosen while the window is open redraws its sizes: {shown:?}"
+    );
+
+    // A number style chosen on its own moves the size back, whatever the language says.
+    assert!(
+        open.host.set_formats(RegionFormats {
+            number: Some(NumberStyle::DecimalPoint),
+            ..open.host.formats().get()
+        }),
+        "another number style is a change"
+    );
+    open.settle();
+    let shown = open.shown();
+    assert!(
+        shown.iter().any(|text| text == "38.4 MB / 92.2 MB"),
+        "a number style chosen while the window is open redraws its sizes: {shown:?}"
+    );
+}
+
+/// Two sizes of one thing read joined in the reader's words: a German window reads `38,4 MB von
+/// 92,2 MB` where an English one reads `38.4 MB of 92.2 MB`. The joining words are the toolkit's
+/// own (`size-of`), so every language says the relation its way.
+#[test]
+fn two_sizes_of_one_thing_read_in_the_persons_language() {
+    let mut german = Session::in_language(SIZES, "ada", "de-DE");
+    let shown = german.shown();
+    assert!(
+        shown.iter().any(|text| text == "38,4 MB von 92,2 MB"),
+        "a German window joins the sizes in German: {shown:?}"
+    );
+
+    let mut english = Session::in_language(SIZES, "ada", "en-US");
+    let shown = english.shown();
+    assert!(
+        shown.iter().any(|text| text == "38.4 MB of 92.2 MB"),
+        "an English window joins the sizes in English: {shown:?}"
     );
 }
 

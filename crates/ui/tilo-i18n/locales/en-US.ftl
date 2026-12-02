@@ -438,6 +438,9 @@ relative-ahead-years = { $count ->
        *[other] in { $count } years
     }
 
+# Two sizes of one thing: what has been done of what is to do ("2.2 MB of 3.6 MB").
+size-of = { $part } of { $whole }
+
 # Dates, times and numbers (ui::format). Months are 1 = January … 12 =
 # December; weekdays are 1 = Monday … 7 = Sunday.
 format-month-short = { $month ->

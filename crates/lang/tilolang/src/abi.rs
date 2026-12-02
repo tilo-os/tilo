@@ -721,4 +721,14 @@ imports! {
     Quoted = "quoted" ([H] -> [H]);
 
     Abort = "abort" ([H] -> []);
+
+    // A byte count as the person reads a size, through the toolkit's one formatter (`999 B`,
+    // `38.4 MB`, or `1,024 MiB` when `binary`): the standard library's own, which `std.size` and
+    // `std.mib` call.
+    SizeText = "size_text" ([I64, I32] -> [H]);
+
+    // Two byte counts of one thing as the person reads them, joined in their language's words
+    // (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`): the standard library's own, which
+    // `std.size_of` calls.
+    SizeOf = "size_of" ([I64, I64] -> [H]);
 }

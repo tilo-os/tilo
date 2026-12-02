@@ -13,6 +13,7 @@ mod currency;
 mod dates;
 pub mod duration;
 pub mod natural;
+mod number;
 mod region;
 mod relative;
 mod shown;
@@ -32,6 +33,10 @@ pub use dates::{
     month_day_year, month_heading, month_heading_short, month_name, month_short, near_day,
     sentence_date, sentence_moment, time, time_with_millis, time_with_seconds, timestamp, week,
     weekday_name, weekday_short,
+};
+pub use number::{
+    count, decimal, fractional_digits, group_digits, mebibytes, memory, size, size_of,
+    size_of_source,
 };
 pub use region::{DateStyle, FirstDayOfWeek, NumberStyle, RegionFormats};
 pub use relative::{Ago, ago, ago_bucket, ago_source};

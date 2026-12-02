@@ -155,6 +155,27 @@ impl Core {
         self.ret_h(Value::Text(format!("{open}{text}{close}")))
     }
 
+    /// A byte count as the person reads a size (`Imp::SizeText`), in SI units or, for a `binary`
+    /// count, IEC memory units: the toolkit's one size formatter, on the person's formats and
+    /// language. A view reads it, so it runs again when the person picks another number style or
+    /// language.
+    pub(crate) fn size_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        self.read_person();
+        let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
+        let binary = a.h(1)? != 0;
+        self.ret_text(self.size_text(bytes, binary))
+    }
+
+    /// Two byte counts of one thing as the person reads them (`Imp::SizeOf`): what has been done
+    /// of what is to do, through the toolkit's one size formatter and the reader's words. A view
+    /// reads it, so it runs again when the person picks another number style or language.
+    pub(crate) fn size_of_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+        self.read_person();
+        let part = u64::try_from(a.long(0)?).unwrap_or(0);
+        let whole = u64::try_from(a.long(1)?).unwrap_or(0);
+        self.ret_text(self.size_of_text(part, whole))
+    }
+
     fn ago_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
         let seconds = a.long(0)?;
         let bucket = tilo_formats::ago_bucket(seconds);

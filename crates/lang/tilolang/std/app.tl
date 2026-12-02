@@ -2129,7 +2129,7 @@ template view file_picker(
                                 ui.ListRow(
                                     title: e.name,
                                     icon: if e.folder { .folder } else { .file },
-                                    meta: if e.folder { "Folder" } else { picker_size(e.size) },
+                                    meta: if e.folder { "Folder" } else { size(e.size) },
                                 ) {
                                     on activate: if e.folder {
                                         set(at_recent, false).then(set(chosen, [])).then(go(e.path))
@@ -2311,45 +2311,28 @@ fn picker_place_icon(path: Text, home: Text) -> Text {
     } else if name == "Videos" { "video" } else if name == "Desktop" { "monitor" } else { "folder" }
 }
 
-/// A file's size, as a person reads it.
 /// A size in bytes as a person reads it, in the decimal units disks are sold by: `999 B`,
-/// `1.5 kB`, `84.2 GB`. A whole unit keeps no decimal (`1 kB`), and a tenth rounds towards the
-/// nearest: what a file takes, what a folder holds, what a disk has left.
+/// `1.5 kB`, `84.2 GB`, and `38,4 MB` where the person reads a comma. A whole unit keeps no
+/// decimal (`1 kB`), and a tenth rounds towards the nearest: what a file takes, what a folder
+/// holds, what a disk has left. The host writes it, on the person's formats and language, through
+/// the same formatter the toolkit's own sizes use.
 fn size(bytes: Int) -> Text {
-    let n = if bytes < 0 { 0 } else { bytes }
-    if n < 1000 {
-        "{n} B"
-    } else if n < 1000000 {
-        tenths(n, 1000, "kB")
-    } else if n < 1000000000 {
-        tenths(n, 1000000, "MB")
-    } else if n < 1000000000000 {
-        tenths(n, 1000000000, "GB")
-    } else { tenths(n, 1000000000000, "TB") }
+    std.size_text(bytes, false)
 }
 
-/// `n` in units of `unit`, to a tenth when it is not whole: `1.5 kB`, `1 kB`.
-fn tenths(n: Int, unit: Int, said: Text) -> Text {
-    let parts = (n * 10 + unit / 2) / unit
-    let whole = parts / 10
-    let rest = parts - whole * 10
-    if rest == 0 { "{whole} {said}" } else { "{whole}.{rest} {said}" }
-}
-
-/// A size in bytes as a limit set in mebibytes reads it: `25 MiB`, `1.5 MiB`. What a host keeps
-/// is set and kept in mebibytes, so a limit and a refusal past it read in the same unit.
+/// A size in bytes as a limit set in mebibytes reads it: `25 MiB`, `1.5 MiB`, and `1.024 MiB`
+/// where the person groups thousands. What a host keeps is set and spoken in mebibytes, so a
+/// limit, the field that edits it and a refusal past it read in the same unit, and a tenth reads
+/// the person's way (`1,5 MiB`).
 fn mib(bytes: Int) -> Text {
-    tenths(bytes, 1048576, "MiB")
+    std.size_text(bytes, true)
 }
 
-fn picker_size(bytes: Int) -> Text {
-    if bytes < 1000 {
-        "{bytes} bytes"
-    } else if bytes < 1000000 {
-        "{(bytes + 500) / 1000} KB"
-    } else if bytes < 1000000000 {
-        "{(bytes + 500000) / 1000000} MB"
-    } else { "{(bytes + 500000000) / 1000000000} GB" }
+/// Two sizes of one thing as the person reads them: what has been done of what is to do, a
+/// container's memory of its limit (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`). The joining words
+/// follow the reader's language.
+fn size_of(part: Int, whole: Int) -> Text {
+    std.size_of_text(part, whole)
 }
 
 /// Reads a JSON document's own shape.

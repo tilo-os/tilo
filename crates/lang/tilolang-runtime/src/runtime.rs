@@ -1837,6 +1837,23 @@ impl Runtime {
         *self.core.sentence_by.borrow_mut() = Some(Box::new(read));
     }
 
+    /// How a byte count reads as a size (`std.size`), from a plain function a caller already has:
+    /// `read` answers `(bytes, binary)` in the person's formats, `binary` for the IEC units
+    /// memory is kept in. A host that knows the person's formats but runs no
+    /// [`crate::core::ShownHost`] says a size by it. Until it is set, the host's
+    /// [`crate::core::ShownHost`], then the source formats.
+    pub fn set_size_by(&self, read: impl Fn(u64, bool) -> String + 'static) {
+        *self.core.size_by.borrow_mut() = Some(Box::new(read));
+    }
+
+    /// How two byte counts of one thing read as sizes (`std.size_of`), from a plain function a
+    /// caller already has: `read` answers `(part, whole)` in the person's formats and words. A
+    /// host that knows the person's formats but runs no [`crate::core::ShownHost`] says it by
+    /// this. Until it is set, the host's [`crate::core::ShownHost`], then the source words.
+    pub fn set_size_of_by(&self, read: impl Fn(u64, u64) -> String + 'static) {
+        *self.core.size_of_by.borrow_mut() = Some(Box::new(read));
+    }
+
     /// What `now` reads: the current time as ISO-8601 UTC text, `YYYY-MM-DDTHH:MM:SSZ`. The
     /// runtime reads it once per outermost invocation, so the actions one invocation runs see
     /// one time. Until it is set, `now` is `1970-01-01T00:00:00Z`.

@@ -316,6 +316,39 @@ pub trait Platform {
             .format_hm(hour, minute, locale.format_words())
     }
 
+    /// A byte count as the person reads a size: `999 B`, `38.4 MB`, or in mebibytes (`1,024 MiB`)
+    /// when `binary`, the unit a host's limits are set in. Written in the person's region formats
+    /// and language, through the toolkit's one size formatter. The source formats unless the
+    /// platform knows the person's.
+    fn size(&self, bytes: u64, binary: bool) -> String {
+        let Some(locale) = self.locale() else {
+            return tilolang_runtime::source_size(bytes, binary);
+        };
+        let (formats, language) = (locale.formats(), locale.language());
+        if binary {
+            tilo_formats::mebibytes(bytes, formats, &language)
+        } else {
+            tilo_formats::size(bytes, formats, &language)
+        }
+    }
+
+    /// Two byte counts of one thing as the person reads them: what has been done of what is to do
+    /// (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`), joined in their language's words through the
+    /// toolkit's one formatter. The source formats and words unless the platform knows the
+    /// person's.
+    fn size_of(&self, part: u64, whole: u64) -> String {
+        let Some(locale) = self.locale() else {
+            return tilolang_runtime::source_size_of(part, whole);
+        };
+        tilo_formats::size_of(
+            part,
+            whole,
+            locale.formats(),
+            &locale.language(),
+            locale.format_words(),
+        )
+    }
+
     /// The answer to a `web.get` or `web.post` the instance's code makes: this device's
     /// network, which runs each request once, and the platform's limits for it. A platform that
     /// reaches no services answers [`WebReply::failed`], saying so; so does one whose device is

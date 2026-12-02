@@ -1063,6 +1063,32 @@ impl Platform for HostPlatform {
         Some(self)
     }
 
+    /// A byte count as the person reads a size: the window's language, so a size reads in the
+    /// language its words do, and the person's number style over it. `binary` reads it in
+    /// mebibytes, the unit a host's limits are set in. The toolkit's one size formatter draws
+    /// both.
+    fn size(&self, bytes: u64, binary: bool) -> String {
+        let formats = self.formats.get();
+        let language = self.phrases.locale();
+        if binary {
+            tilo_formats::mebibytes(bytes, formats, &language)
+        } else {
+            tilo_formats::size(bytes, formats, &language)
+        }
+    }
+
+    /// Two byte counts of one thing as the window reads them: the window's language joins them
+    /// (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`) over the person's number style.
+    fn size_of(&self, part: u64, whole: u64) -> String {
+        tilo_formats::size_of(
+            part,
+            whole,
+            self.formats.get(),
+            &self.phrases.locale(),
+            self.phrases.as_ref(),
+        )
+    }
+
     fn phrase(&self, id: &str, args: &[(String, String)]) -> String {
         self.phrases.say(id, args)
     }

@@ -67,18 +67,14 @@ impl Formats {
     /// The group separator and decimal mark: the person's number style, or
     /// their language's convention until they choose one.
     fn separators(self) -> (&'static str, char) {
-        match self.region.number {
-            Some(NumberStyle::DecimalPoint) => (",", '.'),
-            Some(NumberStyle::DecimalComma) => (".", ','),
-            None => language_separators(&crate::i18n::I18nManager::window_locale()),
-        }
+        self.region
+            .separators(&crate::i18n::I18nManager::window_locale())
     }
 
     /// The **count** style: a whole count with digit grouping (`12,345`).
     #[must_use]
     pub fn count(&self, n: u64) -> String {
-        let (group, _) = self.separators();
-        group_digits(&n.to_string(), group)
+        tilo_formats::count(n, self.region, &crate::i18n::I18nManager::window_locale())
     }
 
     /// The **money** style: an amount in millionths of the currency, in the
@@ -92,7 +88,7 @@ impl Formats {
         let cents = micros / 10_000;
         let (units, hundredths) = (cents / 100, cents % 100);
         let mut out = String::from("$");
-        out.push_str(&group_digits(&units.to_string(), group));
+        out.push_str(&tilo_formats::group_digits(&units.to_string(), group));
         if hundredths != 0 {
             out.push(mark);
             out.push_str(&format!("{hundredths:02}"));
@@ -113,36 +109,46 @@ impl Formats {
     /// person's separators (`1,234.5`, `1.234,5`).
     #[must_use]
     pub fn decimal(&self, value: f64, digits: usize) -> String {
-        let (group, mark) = self.separators();
-        let text = format!("{:.digits$}", value.abs());
-        let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-        let mut out = String::with_capacity(text.len().saturating_add(4));
-        // `-0.0` and values that round to zero read without a sign.
-        if value.is_sign_negative() && text.bytes().any(|b| (b'1'..=b'9').contains(&b)) {
-            out.push('-');
-        }
-        out.push_str(&group_digits(whole, group));
-        if !fraction.is_empty() {
-            out.push(mark);
-            out.push_str(fraction);
-        }
-        out
+        tilo_formats::decimal(
+            value,
+            digits,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+        )
     }
 
     /// The **size** style: bytes stored or transferred, in SI decimal units
     /// (`999 B`, `1 kB`, `1.5 MB`).
     #[must_use]
     pub fn size(&self, n: u64) -> String {
-        const UNITS: [&str; 7] = ["B", "kB", "MB", "GB", "TB", "PB", "EB"];
-        self.scaled(n, 1000.0, &UNITS)
+        tilo_formats::size(n, self.region, &crate::i18n::I18nManager::window_locale())
+    }
+
+    /// Two sizes of one thing: what has been done of what is to do (`2.2 MB of 3.6 MB`,
+    /// `2,2 MB von 3,6 MB`).
+    #[must_use]
+    pub fn size_of(&self, part: u64, whole: u64) -> String {
+        tilo_formats::size_of(
+            part,
+            whole,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+            words(),
+        )
     }
 
     /// The **memory** style: bytes of memory, in IEC binary units
     /// (`1,023 B`, `1 KiB`, `5 MiB`).
     #[must_use]
     pub fn memory(&self, n: u64) -> String {
-        const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-        self.scaled(n, 1024.0, &UNITS)
+        tilo_formats::memory(n, self.region, &crate::i18n::I18nManager::window_locale())
+    }
+
+    /// The **mebibyte** style: a byte count in mebibytes, never rescaled (`1024 MiB`,
+    /// `0.5 MiB`), the unit a host's limits are set and spoken in.
+    #[must_use]
+    pub fn mebibytes(&self, n: u64) -> String {
+        tilo_formats::mebibytes(n, self.region, &crate::i18n::I18nManager::window_locale())
     }
 
     /// A signed amount of memory with `digits` fractional digits, for chart
@@ -171,26 +177,13 @@ impl Formats {
             value /= 1000.0;
             unit = unit.saturating_add(1);
         }
-        let digits = if unit > 0 { tenths(value) } else { 0 };
+        let digits = if unit > 0 {
+            tilo_formats::fractional_digits(value)
+        } else {
+            0
+        };
         let unit = UNITS.get(unit).copied().unwrap_or_default();
         format!("{} {unit}", self.decimal(value, digits))
-    }
-
-    /// Divide by `base` until below one step; whole bytes print with no
-    /// decimal, larger units with one.
-    fn scaled(self, n: u64, base: f64, units: &[&str; 7]) -> String {
-        let mut value = crate::num::f64_of_u64(n);
-        let mut unit = 0;
-        while value >= base && unit < units.len().saturating_sub(1) {
-            value /= base;
-            unit = unit.saturating_add(1);
-        }
-        let name = units.get(unit).copied().unwrap_or_default();
-        if unit == 0 {
-            format!("{} {name}", self.count(n))
-        } else {
-            format!("{} {name}", self.decimal(value, tenths(value)))
-        }
     }
 
     /// The **duration** style: an elapsed or remaining time in words, its
@@ -364,40 +357,6 @@ impl Formats {
     pub fn week(&self) -> [Weekday; 7] {
         tilo_formats::week(self.region)
     }
-}
-
-/// How many fractional digits a scaled size shows: one, unless it reads as a
-/// whole number at that precision (`1.5 MB`, but `2 MB`, never `2.0 MB`).
-fn tenths(value: f64) -> usize {
-    usize::from(!format!("{value:.1}").ends_with(".0"))
-}
-
-fn language_separators(locale: &str) -> (&'static str, char) {
-    let language = locale
-        .split(['-', '_'])
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match language.as_str() {
-        "de" | "es" | "it" | "nl" | "pt" | "da" | "id" | "tr" | "el" => (".", ','),
-        "fr" | "sv" | "nb" | "nn" | "no" | "fi" | "cs" | "sk" | "pl" | "ru" | "uk" | "hu" => {
-            ("\u{202f}", ',')
-        }
-        _ => (",", '.'),
-    }
-}
-
-fn group_digits(digits: &str, separator: &str) -> String {
-    let len = digits.len();
-    let mut out =
-        String::with_capacity(len.saturating_add((len / 3).saturating_mul(separator.len())));
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && len.saturating_sub(index).is_multiple_of(3) {
-            out.push_str(separator);
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// A moment the formatters can show: an instant, a date and time in a zone, a local [`DateTime`] or
@@ -703,6 +662,17 @@ pub fn size(n: u64) -> String {
     Formats::current().size(n)
 }
 
+/// Two sizes of one thing: `2.2 MB of 3.6 MB`. See [`Formats::size_of`].
+///
+/// ```
+/// use tilo_ui_base::format::size_of;
+/// assert_eq!(size_of(2_202_009, 3_565_158), "2.2 MB of 3.6 MB");
+/// ```
+#[must_use]
+pub fn size_of(part: u64, whole: u64) -> String {
+    Formats::current().size_of(part, whole)
+}
+
 /// The **memory** style: `5 MiB`. See [`Formats::memory`].
 ///
 /// ```
@@ -714,6 +684,18 @@ pub fn size(n: u64) -> String {
 #[must_use]
 pub fn memory(n: u64) -> String {
     Formats::current().memory(n)
+}
+
+/// The **mebibyte** style: `1024 MiB`. See [`Formats::mebibytes`].
+///
+/// ```
+/// use tilo_ui_base::format::mebibytes;
+/// assert_eq!(mebibytes(1_073_741_824), "1,024 MiB");
+/// assert_eq!(mebibytes(524_288), "0.5 MiB");
+/// ```
+#[must_use]
+pub fn mebibytes(n: u64) -> String {
+    Formats::current().mebibytes(n)
 }
 
 /// A transfer rate: `6.7 MB/s`. See [`Formats::rate`].

@@ -27,7 +27,7 @@ shell-ui = 41
 
 # App ↔ runtime: every service under [runtime] below
 # (crates/core/runtime-interface/interface.toml).
-runtime = 72
+runtime = 73
 
 # App ↔ messaging service: the person's messaging accounts for Messages, on
 # the messaging service only that app is handed

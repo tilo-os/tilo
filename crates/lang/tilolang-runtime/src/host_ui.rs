@@ -188,9 +188,10 @@ impl Core {
             self.person_shown.set(true);
             return;
         };
-        if let Ok(top) = frames.top_mut()
-            && let FrameKind::View(vs) = &mut top.kind
-        {
+        // Past the frames of pure code and of calls into another package's `fn`: a `std.size`
+        // reads a size from inside the standard library's frame, and the view that called it is
+        // the one that runs again when the person's formats or language move.
+        if let Some(vs) = frames.view_mut() {
             f(vs);
         }
     }

@@ -7,7 +7,7 @@
 # broker, shell-owned tools), one range for all of them: the image serves
 # every version from `oldest` to `version`.
 name = "runtime"
-version = 72
+version = 73
 version_const = "crates/core/runtime-interface/src/lib.rs:RUNTIME_INTERFACE_VERSION"
 oldest_const = "crates/core/runtime-interface/src/lib.rs:OLDEST_RUNTIME_INTERFACE_VERSION"
 encoding = "postcard"
@@ -903,6 +903,8 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::sheet_records" = "ii -> i"
 "IMPORTS::sheet_values" = "i -> i"
 "IMPORTS::single" = "i -> i"
+"IMPORTS::size_of" = "ll -> i"
+"IMPORTS::size_text" = "li -> i"
 "IMPORTS::some_b" = "i -> i"
 "IMPORTS::some_f" = "f -> i"
 "IMPORTS::some_h" = "i -> i"

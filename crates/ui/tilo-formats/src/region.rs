@@ -145,6 +145,18 @@ pub struct RegionFormats {
 }
 
 impl RegionFormats {
+    /// The group separator and the decimal mark: the number style the person chose, or the
+    /// convention the language `language` writes numbers in until they choose one (`1.234,5` in
+    /// German, `1,234.5` in English). The one answer every number, size and amount reads by.
+    #[must_use]
+    pub fn separators(self, language: &str) -> (&'static str, char) {
+        match self.number {
+            Some(NumberStyle::DecimalPoint) => (",", '.'),
+            Some(NumberStyle::DecimalComma) => (".", ','),
+            None => language_separators(language),
+        }
+    }
+
     /// Read the `locale` settings section: a missing or unreadable key keeps its default, key by
     /// key.
     #[must_use]
@@ -192,6 +204,23 @@ impl RegionFormats {
     }
 }
 
+/// The group separator and decimal mark a language writes numbers with, a region tag or a bare
+/// language: `de-DE` and `de` both read a comma as the decimal mark.
+fn language_separators(language: &str) -> (&'static str, char) {
+    let language = language
+        .split(['-', '_'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match language.as_str() {
+        "de" | "es" | "it" | "nl" | "pt" | "da" | "id" | "tr" | "el" => (".", ','),
+        "fr" | "sv" | "nb" | "nn" | "no" | "fi" | "cs" | "sk" | "pl" | "ru" | "uk" | "hu" => {
+            ("\u{202f}", ',')
+        }
+        _ => (",", '.'),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +239,23 @@ mod tests {
         assert_eq!(RegionFormats::from_section(section), formats);
         let unchosen = RegionFormats::default();
         assert_eq!(RegionFormats::from_section(unchosen.to_section()), unchosen);
+    }
+
+    #[test]
+    fn a_number_style_chosen_says_its_marks_over_the_languages_own() {
+        let unchosen = RegionFormats::default();
+        assert_eq!(unchosen.separators("de-DE"), (".", ','));
+        assert_eq!(unchosen.separators("en-US"), (",", '.'));
+        assert_eq!(unchosen.separators("fr"), ("\u{202f}", ','));
+        let point = RegionFormats {
+            number: Some(NumberStyle::DecimalPoint),
+            ..RegionFormats::default()
+        };
+        assert_eq!(point.separators("de-DE"), (",", '.'));
+        let comma = RegionFormats {
+            number: Some(NumberStyle::DecimalComma),
+            ..RegionFormats::default()
+        };
+        assert_eq!(comma.separators("en-US"), (".", ','));
     }
 }

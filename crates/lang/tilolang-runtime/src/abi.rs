@@ -533,6 +533,12 @@ imports! {
     (Quoted, "quoted", "i", "i"),
     // The agent a member is: its own id, or empty for anyone who is not one.
     (ActorAgent, "actor_agent", "i", "i"),
+    // A byte count as the person reads a size, through the toolkit's one formatter (`1,024 MiB`
+    // when `binary`): the standard library's own, which `std.size` and `std.mib` call.
+    (SizeText, "size_text", "li", "i"),
+    // Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, joined in their
+    // language's words): the standard library's own, which `std.size_of` calls.
+    (SizeOf, "size_of", "ll", "i"),
 }
 
 /// The import with this table index.
