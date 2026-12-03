@@ -175,9 +175,13 @@ type ChosenPicture {
     path: Text
 }
 
-/// What an import asks of the device: the pictures to read.
+/// What an import asks of the device: the pictures to read, or the folder the person chose for
+/// the device to walk.
 type ImportAsk {
     files: List<ChosenPicture>
+    /// The folder the person chose, by the reference their choice answers: the device walks what
+    /// it holds itself, so a folder of thousands of pictures never reaches the window.
+    folder: Text = ""
 }
 
 /// A picture the device read: what the library keeps of it.
@@ -194,12 +198,22 @@ type ReadPicture {
 /// An import's record, as its job says it: `running`, `done` or `stopped`, how many pictures it
 /// has of how many, and, once it ends, what it read and what it could not.
 type ImportRecord {
-    job: Text
     state: Text
     found: Int
     done: Int
+    /// The pictures it has read so far, of any move: the library's progress is these, never a
+    /// sum of the batches it was handed.
+    read: Int = 0
     photos: List<ReadPicture>
     issues: List<Unread>
+    /// The folder the import walked, when it walked one; empty for the pictures chosen alone.
+    folder: Text = ""
+    /// What the walk left in the folder: files of another kind, files it could not read, and
+    /// files larger than the device keeps one, so a folder of nothing the person can see says
+    /// what it held.
+    skipped: Int = 0
+    unreadable: Int = 0
+    too_large: Int = 0
 }
 
 /// One person's face scan on this library: whether they let the device look for faces in the
@@ -332,11 +346,10 @@ fn base_name(path: Text) -> Text {
     path.split("/").last() ?? path
 }
 
-/// Imports the pictures a person drops on the window or picks a folder of, as a job on this
-/// device: it reads each picture, when and where it was taken and its preview, saying how far it
-/// has got as it goes, and can be stopped. A file that is no picture is left alone and said so.
-/// Picking the same folder again brings what the files say to the photos already there, rather
-/// than making a second copy of each.
+/// Imports the pictures a person drops on the window, as a job on this device: it reads each
+/// picture, when and where it was taken and its preview, saying how far it has got as it goes,
+/// and can be stopped. A file that is no picture is left alone and said so. Picking the same
+/// picture again brings what it says to the photo already there, rather than a second copy.
 action import_folder(lib: Library, files: List<File>) uses image (
     icon: .folder,
     label: "Import folder",
@@ -350,15 +363,43 @@ action import_folder(lib: Library, files: List<File>) uses image (
         .map(f -> "{base_name(f.name)} is not a picture")
 }
 
-/// Starts the device reading the pictures `ask` names, stopping an import still under way first.
-/// When the job ends, `imported` brings what it read into the library, as the one who started it.
+/// Imports the pictures in the folder the person chose: the device walks the folder through
+/// their choice on its own thread, so a folder of any size imports with progress and can be
+/// stopped without holding the window.
+action import_folder_at(lib: Library, folder: Text) uses image (
+    icon: .folder,
+    label: "Import folder",
+    did: "imported photos",
+) {
+    start_import(lib, json.encode(ImportAsk(files: [], folder: folder)), 0)
+}
+
+/// What came of the person choosing a picture or a folder: a chooser that refused is kept as the
+/// last import's problem, so the window says why nothing arrived instead of nothing happening at
+/// all. A person who closed the chooser without choosing asked for nothing, and is told nothing.
+action chooser_answered(lib: Library, chosen: host.Chosen) (icon: .triangle_alert) {
+    if chosen.refused != "" {
+        lib.import_job = ""
+        lib.import_found = 0
+        lib.import_issues = [chosen.refused]
+    }
+}
+
+/// Starts the device reading what `ask` names, stopping an import still under way first. As it
+/// moves, `imported_batch` brings the pictures it has read so far; `imported` ends it, as the
+/// one who started it.
 action start_import(lib: Library, ask: Text, found: Int) {
     if lib.import_job != "" { engine.cancel(lib.import_job) }
     lib.import_found = found
     lib.import_done = 0
     lib.import_issues = []
     lib.import_stopped = false
-    match engine.start("import", ask, done: j -> imported(lib, j)) {
+    match engine.start(
+        "import",
+        ask,
+        done: j -> imported(lib, j),
+        progress: j -> imported_batch(lib, j),
+    ) {
         .err(why) => {
             lib.import_job = ""
             lib.import_issues = ["The import could not start: {why}"]
@@ -369,9 +410,54 @@ action start_import(lib: Library, ask: Text, found: Int) {
     }
 }
 
-/// An import's end: each picture it read becomes a photo, or brings what it says to the photo the
-/// same picture already made, and what it could not read is kept to try again. What the person set
-/// on a photo (its time, its place) is theirs, so reading it again never overwrites it.
+/// The pictures an import read, in the library: each becomes a photo, or brings what it says to
+/// the photo the same picture already made. What the person set on a photo (its time, its place)
+/// is theirs, so reading it again never overwrites it.
+action add_photos(lib: Library, photos: List<ReadPicture>) {
+    for read in photos {
+        let photo = if let held = lib.photos.find(p -> p.picture == read.picture) {
+            held
+        } else {
+            lib.photos.insert(Photo(name: read.name, picture: read.picture, folder: read.folder))
+        }
+        if photo.folder == "" {
+            photo.folder = read.folder
+        }
+        if read.thumb != "" {
+            photo.thumb = read.thumb
+        }
+        // The device read these bytes from its own store: here they are.
+        photo.picture_state = "here"
+        if photo.captured_at == "" {
+            photo.captured_at = read.captured_at
+        }
+        if photo.latitude == 0.0 and photo.longitude == 0.0 {
+            photo.latitude = read.latitude
+            photo.longitude = read.longitude
+        }
+    }
+}
+
+/// A move of the import under way: the pictures it has read since the last, and how far it has
+/// got, brought into the library as they come so a folder of thousands fills as it is read.
+action imported_batch(lib: Library, j: host.Job) (did: "added photos") {
+    match json.decode<ImportRecord>(j.detail) {
+        .err(why) => {
+            lib.import_issues = [why]
+            lib.import_job = ""
+        }
+        .ok(record) => {
+            add_photos(lib, record.photos)
+            lib.import_done = record.read
+            if record.folder != "" {
+                lib.import_found = record.found
+            }
+        }
+    }
+}
+
+/// An import's end: what it read is already in the library, and what it could not read is kept
+/// to try again. A folder it walked that held no picture says what it left instead.
 action imported(lib: Library, j: host.Job) (did: "added photos") {
     match json.decode<ImportRecord>(j.detail) {
         .err(why) => {
@@ -379,45 +465,36 @@ action imported(lib: Library, j: host.Job) (did: "added photos") {
             lib.import_job = ""
         }
         .ok(record) => {
-            for read in record.photos {
-                let photo = if let held = lib.photos.find(p -> p.picture == read.picture) {
-                    held
-                } else {
-                    lib.photos.insert(
-                        Photo(name: read.name, picture: read.picture, folder: read.folder),
-                    )
-                }
-                if photo.folder == "" {
-                    photo.folder = read.folder
-                }
-                if read.thumb != "" {
-                    photo.thumb = read.thumb
-                }
-                // The device read these bytes from its own store: here they are.
-                photo.picture_state = "here"
-                if photo.captured_at == "" {
-                    photo.captured_at = read.captured_at
-                }
-                if photo.latitude == 0.0 and photo.longitude == 0.0 {
-                    photo.latitude = read.latitude
-                    photo.longitude = read.longitude
-                }
-            }
+            add_photos(lib, record.photos)
             for u in lib.unread {
                 lib.unread.remove(u)
             }
             for issue in record.issues.filter(i -> i.retry) {
                 lib.unread.insert(issue)
             }
-            lib.import_done = record.photos.len()
+            lib.import_done = record.read
+            if record.folder != "" {
+                lib.import_found = record.found
+            }
             lib.import_issues = [lib.import_issues, record.issues.map(i -> "{i.name}: {i.why}")]
                 .flat_map(x -> x)
+            if record.found == 0 and record.folder != "" and lib.import_issues.is_empty() {
+                lib.import_issues = skipped_message(record)
+            }
             lib.import_stopped = record.state == "stopped"
             if j.id == lib.import_job {
                 lib.import_job = ""
             }
         }
     }
+}
+
+/// Why a folder the person chose became no photo: what it held that the import left.
+fn skipped_message(record: ImportRecord) -> List<Text> {
+    let too_large = if record.too_large > 0 { ", {record.too_large} too large" } else { "" }
+    return [
+        "No pictures in {base_name(record.folder)}: {record.skipped} skipped, {record.unreadable} unreadable{too_large}",
+    ]
 }
 
 /// Stops the import under way: it ends after the picture it is reading, and what it read so far
@@ -1668,12 +1745,14 @@ view library(lib: Library) {
                     on press: file.choose(
                         import_photo(lib),
                         accept: ["image/png", "image/jpeg", "image/webp"],
+                        then: chosen -> chooser_answered(lib, chosen),
                     )
                 }
                 ui.Button("Import folder", icon: .folder) {
                     on press: file.choose_folder(
-                        import_folder(lib),
+                        import_folder_at(lib),
                         accept: ["image/png", "image/jpeg", "image/webp"],
+                        then: chosen -> chooser_answered(lib, chosen),
                     )
                 }
                 ui.Button("New album", icon: .folder_plus) {
@@ -1772,9 +1851,11 @@ view library(lib: Library) {
                 // thousand pictures says at once how many of them the library has.
                 if lib.import_job != "" {
                     import_progress(lib)
-                } else if lib.import_found > 0 {
+                } else if lib.import_found > 0 or not lib.import_issues.is_empty() {
                     ui.Banner(
-                        if lib.import_stopped {
+                        if lib.import_found == 0 {
+                            "Nothing could be imported"
+                        } else if lib.import_stopped {
                             "Import stopped: {lib.import_done} of {lib.import_found} imported"
                         } else {
                             "Imported {lib.import_done} of {lib.import_found}"
@@ -1913,25 +1994,30 @@ view library(lib: Library) {
 /// The import under way, as its job's record says it now: how many pictures it has read of how
 /// many, what it could not, and a way to stop it.
 view import_progress(lib: Library) {
-    let record = if let j = engine.job(lib.import_job) {
-        json.decode<ImportRecord>(j.detail)
-    } else { .err("not started") }
     row(gap: .related, align: .center) {
-        match record {
-            .ok(now) => {
-                ui.ProgressBar(
-                    value: if now.found > 0 {
-                        now.done.to_float() / now.found.to_float()
-                    } else { 0.0 },
-                    label: "Importing {now.done} of {now.found}",
-                    fill,
-                )
-                if not now.issues.is_empty() {
-                    ui.Text("{now.issues.len()} could not be read", role: .caption, secondary: true)
+        // The record is the import's own words: one this window cannot read is a fault, and
+        // the person is told they can stop it rather than shown a story of progress.
+        if let j = engine.job(lib.import_job) {
+            match json.decode<ImportRecord>(j.detail) {
+                .ok(now) => {
+                    ui.ProgressBar(
+                        value: if now.found > 0 {
+                            now.done.to_float() / now.found.to_float()
+                        } else { 0.0 },
+                        label: "Importing {now.done} of {now.found}",
+                        fill,
+                    )
+                    if not now.issues.is_empty() {
+                        ui.Text(
+                            "{now.issues.len()} could not be read",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
                 }
-            }
-            .err(_) => {
-                ui.ProgressBar(label: "Importing {lib.import_found} pictures", fill)
+                .err(_) => {
+                    ui.Text("This import could not be read. Stop it and try again.", role: .caption)
+                }
             }
         }
         ui.Button("Stop", icon: .square) {

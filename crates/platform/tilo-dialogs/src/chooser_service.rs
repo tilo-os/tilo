@@ -700,10 +700,17 @@ fn open_beneath(root: &Path, relative: &Path, write: bool) -> Result<File, &'sta
     let count = parts.len();
     for (at, part) in parts.into_iter().enumerate() {
         let last = at.saturating_add(1) == count;
+        // A pipe or a device opens without blocking, so it is told from a file and refused
+        // rather than waited on: only a regular file or a folder is beneath a chosen folder.
         let flags = if last && write {
-            libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW | libc::O_CLOEXEC
+            libc::O_WRONLY
+                | libc::O_CREAT
+                | libc::O_TRUNC
+                | libc::O_NOFOLLOW
+                | libc::O_CLOEXEC
+                | libc::O_NONBLOCK
         } else if last {
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK
         } else {
             libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
         };
@@ -717,7 +724,11 @@ fn open_beneath(root: &Path, relative: &Path, write: bool) -> Result<File, &'sta
         current = unsafe { OwnedFd::from_raw_fd(fd) };
     }
     let file = File::from(current);
-    if write && !file.metadata().map_err(|_| NOT_CHOSEN)?.is_file() {
+    let meta = file.metadata().map_err(|_| NOT_CHOSEN)?;
+    if write && !meta.is_file() {
+        return Err(NOT_CHOSEN);
+    }
+    if !meta.is_file() && !meta.is_dir() {
         return Err(NOT_CHOSEN);
     }
     Ok(file)

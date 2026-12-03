@@ -951,7 +951,7 @@ impl HostPlatform {
         };
         #[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
         crate::print_centre_engine::register(store);
-        crate::photos_engine::register(store, self.previews());
+        crate::photos_engine::register(store, self.previews(), self.chooser.clone());
         // A terminal's pictures and transcripts are kept in this app's store, as its window's
         // own content; what wakes the window when the grid changed is the toolbox's, set when
         // the session is handed to it.
@@ -4098,7 +4098,9 @@ impl Hosted {
                 .failed(crate::files::NO_CONTENT_STORE.to_owned());
             return;
         };
-        let max = u64::try_from(tilolang_tilo::runtime::blob::MAX_CHOSEN).unwrap_or(u64::MAX);
+        // As large as the store keeps one item: a workspace file's chunks joined are the file
+        // the person opened, and its size is the store's to hold, never a value's bound.
+        let max = u64::try_from(content.max_item_bytes()).unwrap_or(u64::MAX);
         let bytes = content.read(&file.hash).and_then(|read| {
             ui_core::content::manifest::whole(read, max, |chunk| {
                 let mut address = String::with_capacity(64);

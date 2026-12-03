@@ -38,8 +38,21 @@ struct Chosen {
 
 #[derive(Debug, Deserialize)]
 struct Ask {
+    #[serde(default)]
     files: Vec<Chosen>,
+    /// The folder the person chose, by the reference their choice answers: the job walks what it
+    /// holds, so a folder of thousands of pictures never reaches one frame or the window's
+    /// thread.
+    #[serde(default)]
+    folder: String,
 }
+
+/// The pictures an import reads: what Photos' Import folder and Open ask for.
+const ACCEPT: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+
+/// How many pictures one move of the job's record carries: the app inserts them as they come,
+/// and the record stays small however large the folder is.
+const BATCH: usize = 64;
 
 /// A job running or ended: whether it was asked to stop.
 struct Job {
@@ -69,6 +82,7 @@ pub type Previews = Arc<thumbnail::ThumbnailService>;
 pub fn start(
     store: ContentStore,
     previews: Option<Previews>,
+    chooser: Option<Arc<dyn tilo_dialogs::FilePicker>>,
     op: &str,
     input: &str,
     push: Arc<dyn Push>,
@@ -92,7 +106,8 @@ pub fn start(
             import(
                 &store,
                 previews.as_ref(),
-                &ask.files,
+                chooser.as_deref(),
+                &ask,
                 &job,
                 &slot,
                 push.as_ref(),
@@ -119,54 +134,291 @@ pub fn cancel(job: &str) -> bool {
         })
 }
 
-/// The job's work: each picture read in turn, its record pushed after each.
+/// The job's work: each picture read in turn, its record pushed as it moves and when it ends.
+/// A folder is walked by this job on its own thread, through the person's choice: each batch of
+/// pictures is the move's `photos`, which the app inserts as it goes, and the end carries the
+/// counters and what could not be read, never every picture at once.
 fn import(
     store: &ContentStore,
     previews: Option<&Previews>,
-    files: &[Chosen],
+    chooser: Option<&dyn tilo_dialogs::FilePicker>,
+    ask: &Ask,
     job: &Job,
     slot: &str,
     push: &dyn Push,
 ) {
-    let mut photos = Vec::new();
-    let mut issues = Vec::new();
+    push.state(
+        slot,
+        &record(
+            "running",
+            base_name(&ask.folder),
+            0,
+            0,
+            0,
+            &[],
+            &[],
+            0,
+            0,
+            0,
+        ),
+    );
+    if ask.folder.is_empty() {
+        import_files(store, previews, ask, job, slot, push);
+    } else {
+        import_folder(store, previews, chooser, ask, job, slot, push);
+    }
+}
+
+/// A chosen folder's import: the job walks it on its own thread through the person's choice, each
+/// batch of pictures is the move's `photos`, and the end carries the counters and what could not
+/// be read, never every picture at once.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one folder import: its walk through the choice, its batches and its end"
+)]
+fn import_folder(
+    store: &ContentStore,
+    previews: Option<&Previews>,
+    chooser: Option<&dyn tilo_dialogs::FilePicker>,
+    ask: &Ask,
+    job: &Job,
+    slot: &str,
+    push: &dyn Push,
+) {
+    let mut issues: Vec<serde_json::Value> = Vec::new();
     let mut seen = HashSet::new();
+    let mut read_count = 0usize;
+    let mut found = 0usize;
     let mut done = 0usize;
-    let record =
-        |state: &str, done: usize, photos: &[serde_json::Value], issues: &[serde_json::Value]| {
-            json!({
-                "state": state,
-                "found": files.len(),
-                "done": done,
-                "photos": photos,
-                "issues": issues,
-            })
-            .to_string()
-        };
-    push.state(slot, &record("running", 0, &[], &[]));
-    for file in files {
-        if job.stop.load(Ordering::SeqCst) {
-            push.ended(slot, &record("stopped", done, &photos, &issues));
+    let mut skipped = 0usize;
+    let mut unreadable = 0usize;
+    let mut too_large = 0usize;
+    let folder_name = base_name(&ask.folder).to_owned();
+    let Some(chooser) = chooser else {
+        issues.push(issue("", "", "No chooser answers here", false));
+        push.ended(
+            slot,
+            &record("done", &folder_name, 0, 0, 0, &[], &issues, 0, 0, 0),
+        );
+        return;
+    };
+    let reference = std::path::Path::new(&ask.folder);
+    let folder = match crate::files::reopen_folder(chooser, reference) {
+        Ok(opened) => opened.into_file().into_std(),
+        Err(why) => {
+            issues.push(issue(&folder_name, "", &why, false));
+            push.ended(
+                slot,
+                &record("done", &folder_name, 0, 0, 0, &[], &issues, 0, 0, 0),
+            );
             return;
         }
+    };
+    let accept: Vec<String> = ACCEPT.iter().map(|media| (*media).to_owned()).collect();
+    let mut batch: Vec<serde_json::Value> = Vec::new();
+    let walked = crate::files::walk_granted(
+        chooser,
+        reference,
+        folder,
+        &accept,
+        store.max_item_bytes(),
+        |name, bytes| {
+            if job.stop.load(Ordering::SeqCst) {
+                return Ok(false);
+            }
+            let Ok(hash) = store.put(&bytes) else {
+                unreadable = unreadable.saturating_add(1);
+                return Ok(true);
+            };
+            found = found.saturating_add(1);
+            done = done.saturating_add(1);
+            let chosen = Chosen {
+                name: name.clone(),
+                url: format!("tilo-blob://{hash}"),
+                path: name,
+            };
+            if seen.insert(chosen.url.clone()) {
+                match read(store, previews, &chosen) {
+                    Ok(photo) => {
+                        read_count = read_count.saturating_add(1);
+                        batch.push(photo);
+                    }
+                    Err((why, retry)) => {
+                        issues.push(issue(&chosen.name, &chosen.url, &why, retry));
+                    }
+                }
+            }
+            if batch.len() >= BATCH {
+                push.state(
+                    slot,
+                    &record(
+                        "running",
+                        &folder_name,
+                        read_count,
+                        found,
+                        done,
+                        &batch,
+                        &issues,
+                        skipped,
+                        unreadable,
+                        too_large,
+                    ),
+                );
+                batch.clear();
+            }
+            Ok(true)
+        },
+    );
+    match walked {
+        Ok(counts) => {
+            skipped = skipped.saturating_add(counts.skipped);
+            unreadable = unreadable.saturating_add(counts.unreadable);
+            too_large = too_large.saturating_add(counts.too_large);
+        }
+        Err(why) => issues.push(issue(&folder_name, "", &why, false)),
+    }
+    push.state(
+        slot,
+        &record(
+            "running",
+            &folder_name,
+            read_count,
+            found,
+            done,
+            &batch,
+            &issues,
+            skipped,
+            unreadable,
+            too_large,
+        ),
+    );
+    batch.clear();
+    let state = if job.stop.load(Ordering::SeqCst) {
+        "stopped"
+    } else {
+        "done"
+    };
+    push.ended(
+        slot,
+        &record(
+            state,
+            &folder_name,
+            read_count,
+            found,
+            done,
+            &[],
+            &issues,
+            skipped,
+            unreadable,
+            too_large,
+        ),
+    );
+}
+
+/// The pictures chosen alone (a drop, or Open), each read in turn with the move's `photos` as it
+/// goes.
+fn import_files(
+    store: &ContentStore,
+    previews: Option<&Previews>,
+    ask: &Ask,
+    job: &Job,
+    slot: &str,
+    push: &dyn Push,
+) {
+    let mut issues: Vec<serde_json::Value> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut read_count = 0usize;
+    let mut found = 0usize;
+    let mut done = 0usize;
+    let mut batch: Vec<serde_json::Value> = Vec::new();
+    for file in &ask.files {
+        if job.stop.load(Ordering::SeqCst) {
+            push.ended(
+                slot,
+                &record(
+                    "stopped", "", read_count, found, done, &batch, &issues, 0, 0, 0,
+                ),
+            );
+            return;
+        }
+        found = found.saturating_add(1);
         done = done.saturating_add(1);
         if !seen.insert(file.url.clone()) {
             // The same bytes chosen twice are one photo.
             continue;
         }
         match read(store, previews, file) {
-            Ok(photo) => photos.push(photo),
-            Err((why, retry)) => issues.push(json!({
-                "name": file.name,
-                "picture": file.url,
-                "path": file.path,
-                "why": why,
-                "retry": retry,
-            })),
+            Ok(photo) => {
+                read_count = read_count.saturating_add(1);
+                batch.push(photo);
+            }
+            Err((why, retry)) => issues.push(issue(&file.name, &file.url, &why, retry)),
         }
-        push.state(slot, &record("running", done, &[], &issues));
+        if batch.len() >= BATCH {
+            push.state(
+                slot,
+                &record(
+                    "running", "", read_count, found, done, &batch, &issues, 0, 0, 0,
+                ),
+            );
+            batch.clear();
+        }
     }
-    push.ended(slot, &record("done", done, &photos, &issues));
+    push.state(
+        slot,
+        &record(
+            "running", "", read_count, found, done, &batch, &issues, 0, 0, 0,
+        ),
+    );
+    push.ended(
+        slot,
+        &record("done", "", read_count, found, done, &[], &issues, 0, 0, 0),
+    );
+}
+
+/// A job's record as the app reads it: how it stands, how many pictures it has of how many, the
+/// pictures this move carries (what the app inserts as it goes), what it could not read, and
+/// what it left for the person to know why nothing came of a folder.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one record of one move: its state, counters, pictures and what it left"
+)]
+fn record(
+    state: &str,
+    folder: &str,
+    read: usize,
+    found: usize,
+    done: usize,
+    photos: &[serde_json::Value],
+    issues: &[serde_json::Value],
+    skipped: usize,
+    unreadable: usize,
+    too_large: usize,
+) -> String {
+    json!({
+        "state": state,
+        "folder": folder,
+        "read": read,
+        "found": found,
+        "done": done,
+        "photos": photos,
+        "issues": issues,
+        "skipped": skipped,
+        "unreadable": unreadable,
+        "too_large": too_large,
+    })
+    .to_string()
+}
+
+/// One file the import could not read, as the app's list says it.
+fn issue(name: &str, picture: &str, why: &str, retry: bool) -> serde_json::Value {
+    json!({
+        "name": base_name(name),
+        "picture": picture,
+        "path": name,
+        "why": why,
+        "retry": retry,
+    })
 }
 
 /// One picture read: what the library keeps of it, or why it could not be, with whether trying
@@ -245,17 +497,26 @@ fn media_of(name: &str) -> &'static str {
 struct Engine {
     store: ContentStore,
     previews: Option<Previews>,
+    /// The person's chooser, through which a folder import reads what they chose: the session
+    /// opens each file under their grant, and the app reads the descriptor it answers.
+    chooser: Option<Arc<dyn tilo_dialogs::FilePicker>>,
     /// The import each running job is, by the job's path: what a stop reaches.
     imports: Mutex<BTreeMap<String, String>>,
 }
 
-/// Register Photos' engine over the app's content store `store` and the device's preview cache.
-pub fn register(store: &ContentStore, previews: Option<Previews>) {
+/// Register Photos' engine over the app's content store `store`, the device's preview cache and
+/// the person's chooser: an import of a folder walks it through the chooser itself.
+pub fn register(
+    store: &ContentStore,
+    previews: Option<Previews>,
+    chooser: Option<Arc<dyn tilo_dialogs::FilePicker>>,
+) {
     tilolang_engine::register(
         APP,
         Arc::new(Engine {
             store: store.clone(),
             previews,
+            chooser,
             imports: Mutex::new(BTreeMap::new()),
         }),
     );
@@ -285,6 +546,7 @@ impl tilolang_engine::Provider for Engine {
         let said = start(
             self.store.clone(),
             self.previews.clone(),
+            self.chooser.clone(),
             op,
             input,
             Arc::new(Moves(moved)),
@@ -372,6 +634,22 @@ mod tests {
         }
     }
 
+    /// The pictures the job pushed as it moved: each move's `photos`, in order.
+    fn moved(said: &Said) -> Vec<serde_json::Value> {
+        let mut photos = Vec::new();
+        for state in said.states.lock().unwrap().iter() {
+            let record: serde_json::Value = serde_json::from_str(state).unwrap();
+            if let Some(moved) = record["photos"].as_array() {
+                photos.extend(moved.iter().cloned());
+            }
+        }
+        photos
+    }
+
+    fn ended_record(said: &Said) -> serde_json::Value {
+        serde_json::from_str(said.ended.lock().unwrap().as_deref().unwrap()).unwrap()
+    }
+
     #[test]
     fn an_import_reads_each_picture_once_and_says_what_it_could_not() {
         let store = ContentStore::memory();
@@ -382,22 +660,28 @@ mod tests {
             url: format!("tilo-blob://{hash}"),
             path: path.to_owned(),
         };
-        let files = vec![
-            chosen("beach.png", &picture, "Trip/beach.png"),
-            chosen("again.png", &picture, "Trip/again.png"),
-            chosen("notes.png", &text, "Trip/notes.png"),
-        ];
+        let ask = Ask {
+            files: vec![
+                chosen("beach.png", &picture, "Trip/beach.png"),
+                chosen("again.png", &picture, "Trip/again.png"),
+                chosen("notes.png", &text, "Trip/notes.png"),
+            ],
+            folder: String::new(),
+        };
         let said = Said::default();
         let job = Job {
             stop: AtomicBool::new(false),
         };
-        import(&store, None, &files, &job, "photos-test", &said);
-        let ended: serde_json::Value =
-            serde_json::from_str(said.ended.lock().unwrap().as_deref().unwrap()).unwrap();
+        import(&store, None, None, &ask, &job, "photos-test", &said);
+        let ended = ended_record(&said);
         assert_eq!(ended["state"], "done");
         assert_eq!(ended["found"], 3);
         assert_eq!(ended["done"], 3);
-        let photos = ended["photos"].as_array().unwrap();
+        assert!(
+            ended["photos"].as_array().is_some_and(Vec::is_empty),
+            "the pictures arrive in the moves, not all at the end"
+        );
+        let photos = moved(&said);
         assert_eq!(
             photos.len(),
             1,
@@ -409,7 +693,7 @@ mod tests {
         assert_eq!(issues[0]["name"], "notes.png");
         assert_eq!(issues[0]["retry"], false);
         assert!(
-            said.states.lock().unwrap().len() >= 3,
+            said.states.lock().unwrap().len() >= 2,
             "it said how far it got as it went"
         );
     }
@@ -418,19 +702,151 @@ mod tests {
     fn a_stopped_import_ends_with_what_it_read() {
         let store = ContentStore::memory();
         let picture = store.put(&picture()).unwrap();
-        let files = vec![Chosen {
-            name: "beach.png".to_owned(),
-            url: format!("tilo-blob://{picture}"),
-            path: String::new(),
-        }];
+        let ask = Ask {
+            files: vec![Chosen {
+                name: "beach.png".to_owned(),
+                url: format!("tilo-blob://{picture}"),
+                path: String::new(),
+            }],
+            folder: String::new(),
+        };
         let said = Said::default();
         let job = Job {
             stop: AtomicBool::new(true),
         };
-        import(&store, None, &files, &job, "photos-test", &said);
-        let ended: serde_json::Value =
-            serde_json::from_str(said.ended.lock().unwrap().as_deref().unwrap()).unwrap();
+        import(&store, None, None, &ask, &job, "photos-test", &said);
+        let ended = ended_record(&said);
         assert_eq!(ended["state"], "stopped");
         assert_eq!(ended["done"], 0);
+    }
+
+    /// The person's chooser for the folder `folder`, under the grant their choice is: a path at
+    /// or under it opens; one that climbs, and anything that is not a file or folder, does not.
+    #[cfg(unix)]
+    struct Granted {
+        folder: std::path::PathBuf,
+    }
+
+    #[cfg(unix)]
+    fn unanswered<T>() -> std::sync::mpsc::Receiver<T> {
+        std::sync::mpsc::channel().1
+    }
+
+    #[cfg(unix)]
+    impl tilo_dialogs::FilePicker for Granted {
+        fn pick(
+            &self,
+            _: tilo_dialogs::portal::PickRequest,
+        ) -> tilo_dialogs::portal::PortalChannel {
+            unanswered()
+        }
+
+        fn pick_multiple(
+            &self,
+            _: tilo_dialogs::portal::PickRequest,
+        ) -> tilo_dialogs::portal::MultiChannel {
+            unanswered()
+        }
+
+        fn launch(
+            &self,
+            _: tilo_dialogs::portal::LaunchRequest,
+        ) -> tilo_dialogs::portal::LaunchChannel {
+            unanswered()
+        }
+
+        fn open_handle(
+            &self,
+            _: tilo_dialogs::portal::PickRequest,
+        ) -> tilo_dialogs::portal::OpenFileChannel {
+            unanswered()
+        }
+
+        fn reopen(
+            &self,
+            reference: &std::path::Path,
+            _write: bool,
+        ) -> tilo_dialogs::portal::OpenFileChannel {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let answer = if reference.strip_prefix(&self.folder).is_ok_and(|rest| {
+                rest.components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+            }) {
+                match std::fs::File::open(reference) {
+                    Ok(file) => tilo_dialogs::portal::OpenFileOutcome::Opened(
+                        tilo_dialogs::portal::OpenedFile::at(file, reference),
+                    ),
+                    Err(error) => tilo_dialogs::portal::OpenFileOutcome::Failed(error.to_string()),
+                }
+            } else {
+                tilo_dialogs::portal::OpenFileOutcome::Failed("not chosen".to_owned())
+            };
+            let _ = sender.send(answer);
+            receiver
+        }
+    }
+
+    /// A folder is walked by the job's own thread through the person's choice: its pictures
+    /// arrive in batches as they are read, and what it leaves — a note, a pipe, a link pointing
+    /// out, a name that is not text, a file the store cannot hold — is counted, never opened and
+    /// never aborting the import.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_import_walks_through_the_choice_and_batches_what_it_reads() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let album = tempfile::tempdir().unwrap().path().join("album");
+        std::fs::create_dir_all(&album).unwrap();
+        let picture = picture();
+        std::fs::write(album.join("one.png"), &picture).unwrap();
+        std::fs::write(album.join("notes.txt"), b"not a picture").unwrap();
+        let pipe = std::ffi::CString::new(album.join("pipe.png").to_str().unwrap()).unwrap();
+        // SAFETY: a path in a temporary folder, made as a pipe for the walk to leave.
+        unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) };
+        std::os::unix::fs::symlink("/etc/passwd", album.join("link.png")).unwrap();
+        std::fs::write(
+            album.join(std::ffi::OsString::from_vec(vec![0xff, 0xfe])),
+            &picture,
+        )
+        .unwrap();
+        let large = album.join("large.png");
+        std::fs::write(&large, vec![7_u8; 4096]).unwrap();
+
+        let limits = tilo_content::ContentLimits {
+            max_item_bytes: picture.len().saturating_add(8),
+            ..tilo_content::ContentLimits::default()
+        };
+        let store = ContentStore::new(tilo_content::MemoryBackend::new(limits));
+        let ask = Ask {
+            files: Vec::new(),
+            folder: album.parent().unwrap().display().to_string(),
+        };
+        let said = Said::default();
+        let job = Job {
+            stop: AtomicBool::new(false),
+        };
+        let chooser = Granted {
+            folder: album.parent().unwrap().to_path_buf(),
+        };
+        import(
+            &store,
+            None,
+            Some(&chooser),
+            &ask,
+            &job,
+            "photos-test",
+            &said,
+        );
+        let ended = ended_record(&said);
+        assert_eq!(ended["state"], "done");
+        assert_eq!(ended["found"], 1, "the one picture is what was read");
+        assert_eq!(ended["done"], 1);
+        assert_eq!(
+            ended["skipped"], 3,
+            "a note, a pipe and a link pointing out"
+        );
+        assert_eq!(ended["unreadable"], 1, "a name that is not text");
+        assert_eq!(ended["too_large"], 1, "a file the store cannot hold");
+        assert_eq!(moved(&said).len(), 1, "the picture arrived in a move");
     }
 }

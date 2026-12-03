@@ -884,7 +884,9 @@ pub enum ChosenKind {
 /// One entry of a chosen folder, as the folder's own descriptor answers it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChosenEntry {
-    pub name: String,
+    /// The name as the folder holds it, whatever bytes it is: one that is not text is the
+    /// caller's to report, never one to drop.
+    pub name: std::ffi::OsString,
     pub kind: ChosenKind,
     /// Its size in bytes.
     pub size: u64,
@@ -893,13 +895,15 @@ pub struct ChosenEntry {
 }
 
 /// The entries of the folder open at `fd`, read through the descriptor alone: nothing beneath it
-/// is opened, and a link is told as one, never followed. A name that is not text, or an entry
-/// gone between reading the folder and asking about it, is left out.
+/// is opened, and a link is told as one, never followed. An entry gone between reading the
+/// folder and asking about it is left out.
 ///
 /// # Errors
 /// The descriptor is no folder that can be read.
 #[cfg(unix)]
 pub fn chosen_folder_entries(fd: std::os::fd::RawFd) -> Result<Vec<ChosenEntry>, String> {
+    use std::os::unix::ffi::OsStringExt as _;
+
     struct Dir(*mut libc::DIR);
     impl Drop for Dir {
         fn drop(&mut self) {
@@ -920,13 +924,23 @@ pub fn chosen_folder_entries(fd: std::os::fd::RawFd) -> Result<Vec<ChosenEntry>,
         unsafe { libc::close(dup) };
         return Err("the chosen folder can't be read".to_owned());
     }
+    // SAFETY: `raw` is the stream `fdopendir` made, and rewinding it reads the folder from its
+    // first entry whatever the descriptor it came from had already read.
+    unsafe { libc::rewinddir(raw) };
     let dir = Dir(raw);
     let mut entries = Vec::new();
     loop {
+        // errno tells a stream's end from its failure; `readdir` leaves it set on failure only.
+        // SAFETY: the location is this thread's errno, which the call below reads and writes.
+        unsafe { *libc::__errno_location() = 0 };
         // SAFETY: `readdir` reads the stream; the entry it answers is valid until the next call,
         // and is copied out before one.
         let entry = unsafe { libc::readdir(dir.0) };
         if entry.is_null() {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error().unwrap_or(0) != 0 {
+                return Err(format!("the chosen folder can't be read: {error}"));
+            }
             break;
         }
         // SAFETY: `d_name` is a NUL-terminated name inside the entry.
@@ -934,13 +948,20 @@ pub fn chosen_folder_entries(fd: std::os::fd::RawFd) -> Result<Vec<ChosenEntry>,
         if matches!(name.to_bytes(), b"." | b"..") {
             continue;
         }
-        let Ok(text) = name.to_str() else {
+        let bytes = name.to_bytes().to_vec();
+        let Ok(raw_name) = std::ffi::CString::new(bytes.clone()) else {
             continue;
         };
         // SAFETY: `fstatat` writes the buffer it is given, for the name at `fd`.
         let mut stat = unsafe { std::mem::zeroed::<libc::stat>() };
-        let asked =
-            unsafe { libc::fstatat(fd, name.as_ptr(), &raw mut stat, libc::AT_SYMLINK_NOFOLLOW) };
+        let asked = unsafe {
+            libc::fstatat(
+                fd,
+                raw_name.as_ptr(),
+                &raw mut stat,
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
         if asked != 0 {
             continue;
         }
@@ -950,7 +971,7 @@ pub fn chosen_folder_entries(fd: std::os::fd::RawFd) -> Result<Vec<ChosenEntry>,
             _ => ChosenKind::Other,
         };
         entries.push(ChosenEntry {
-            name: text.to_owned(),
+            name: std::ffi::OsString::from_vec(bytes),
             kind,
             size: u64::try_from(stat.st_size).unwrap_or(0),
             modified: stat.st_mtime,
@@ -960,34 +981,44 @@ pub fn chosen_folder_entries(fd: std::os::fd::RawFd) -> Result<Vec<ChosenEntry>,
 }
 
 /// The files under a chosen folder, walked through the folder's own descriptor: what an app's
-/// folder chooser hands on, never a host path. Each is named by where it stands in the folder,
-/// symlinks and pipes are skipped, and the walk stops with an error once more than `limit` bytes
-/// would be read.
+/// folder chooser hands on, never a host path. Each is named by where it stands in the folder and
+/// handed to `each` as it is read, so a folder of many files is read one file at a time and a
+/// whole folder of pictures is not held in memory at once. Symlinks and pipes are skipped; a file
+/// larger than `max_file` stops the walk with an error. How many files a folder holds is its
+/// own, never a count the walk stops at: a person's folder of photographs is as large as they
+/// kept it.
+///
+/// # Errors
+///
+/// The folder or one of its files cannot be read, a file is larger than `max_file`, or `each`
+/// refuses what it is handed.
 #[cfg(unix)]
-pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub fn walk_chosen_folder(
+    folder: &File,
+    max_file: usize,
+    mut each: impl FnMut(String, Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
     use std::os::fd::{AsRawFd as _, FromRawFd as _};
 
-    /// The most files one folder choice hands over.
-    const MAX_FILES: usize = 10_000;
+    type Each<'a> = dyn FnMut(String, Vec<u8>) -> Result<(), String> + 'a;
 
     fn walk(
         fd: std::os::fd::RawFd,
         prefix: &str,
-        limit: &mut usize,
-        out: &mut Vec<(String, Vec<u8>)>,
+        max_file: usize,
+        each: &mut Each<'_>,
     ) -> Result<(), String> {
         for entry in chosen_folder_entries(fd)? {
-            let Ok(cname) = std::ffi::CString::new(entry.name.as_str()) else {
+            use std::os::unix::ffi::OsStrExt as _;
+            let Ok(cname) = std::ffi::CString::new(entry.name.as_bytes()) else {
                 continue;
             };
+            let name = entry.name.to_string_lossy().into_owned();
             let relative = if prefix.is_empty() {
-                entry.name.clone()
+                name
             } else {
-                format!("{prefix}/{}", entry.name)
+                format!("{prefix}/{name}")
             };
-            if out.len() >= MAX_FILES {
-                return Err("the chosen folder holds too many files".to_owned());
-            }
             match entry.kind {
                 ChosenKind::Folder => {
                     // SAFETY: opening a name inside the chosen folder, never following a link out.
@@ -1001,7 +1032,7 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
                     if sub < 0 {
                         continue;
                     }
-                    let walked = walk(sub, &relative, limit, out);
+                    let walked = walk(sub, &relative, max_file, &mut *each);
                     // SAFETY: the descriptor was opened by this walk and nothing else holds it.
                     unsafe { libc::close(sub) };
                     walked?;
@@ -1027,7 +1058,7 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
                         continue;
                     }
                     let size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-                    if size > *limit {
+                    if size > max_file {
                         return Err(
                             "Those files are too large for the app to read. Choose fewer or smaller files."
                                 .to_owned(),
@@ -1037,8 +1068,7 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
                     if std::io::Read::read_to_end(&mut file, &mut bytes).is_err() {
                         continue;
                     }
-                    *limit = limit.saturating_sub(bytes.len());
-                    out.push((relative, bytes));
+                    each(relative, bytes)?;
                 }
                 ChosenKind::Other => {}
             }
@@ -1046,28 +1076,24 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
         Ok(())
     }
 
-    let mut limit = limit;
-    let mut out = Vec::new();
-    walk(folder.as_raw_fd(), "", &mut limit, &mut out)?;
-    Ok(out)
+    walk(folder.as_raw_fd(), "", max_file, &mut each)?;
+    Ok(())
 }
 
 /// [`walk_chosen_folder`] on Windows: the folder the handle is open on, walked by its final
 /// path. Links and junctions are skipped, never followed out of the folder.
 #[cfg(windows)]
-pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub fn walk_chosen_folder(
+    folder: &File,
+    max_file: usize,
+    mut each: impl FnMut(String, Vec<u8>) -> Result<(), String>,
+) -> Result<(), String> {
     use std::os::windows::io::AsRawHandle as _;
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
 
-    /// The most files one folder choice hands over.
-    const MAX_FILES: usize = 10_000;
+    type Each<'a> = dyn FnMut(String, Vec<u8>) -> Result<(), String> + 'a;
 
-    fn walk(
-        dir: &Path,
-        prefix: &str,
-        limit: &mut usize,
-        out: &mut Vec<(String, Vec<u8>)>,
-    ) -> Result<(), String> {
+    fn walk(dir: &Path, prefix: &str, max_file: usize, each: &mut Each<'_>) -> Result<(), String> {
         let entries =
             std::fs::read_dir(dir).map_err(|_| "the chosen folder can't be read".to_owned())?;
         for entry in entries.flatten() {
@@ -1077,9 +1103,6 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
             } else {
                 format!("{prefix}/{name}")
             };
-            if out.len() >= MAX_FILES {
-                return Err("the chosen folder holds too many files".to_owned());
-            }
             // The entry itself, never what a link or junction points at.
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -1088,7 +1111,7 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
                 continue;
             }
             if kind.is_dir() {
-                walk(&entry.path(), &relative, limit, out)?;
+                walk(&entry.path(), &relative, max_file, &mut *each)?;
             } else if kind.is_file() {
                 let Ok(mut file) = File::open(entry.path()) else {
                     continue;
@@ -1097,7 +1120,7 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
                     continue;
                 };
                 let size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-                if size > *limit {
+                if size > max_file {
                     return Err(
                         "Those files are too large for the app to read. Choose fewer or smaller files."
                             .to_owned(),
@@ -1107,8 +1130,7 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
                 if std::io::Read::read_to_end(&mut file, &mut bytes).is_err() {
                     continue;
                 }
-                *limit = limit.saturating_sub(bytes.len());
-                out.push((relative, bytes));
+                each(relative, bytes)?;
             }
         }
         Ok(())
@@ -1131,10 +1153,8 @@ pub fn walk_chosen_folder(folder: &File, limit: usize) -> Result<Vec<(String, Ve
     wide.truncate(length);
     let path =
         PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&wide));
-    let mut limit = limit;
-    let mut out = Vec::new();
-    walk(&path, "", &mut limit, &mut out)?;
-    Ok(out)
+    walk(&path, "", max_file, &mut each)?;
+    Ok(())
 }
 
 /// The chosen folder `path`, kept open for reading: what a host hands an app that walks a folder

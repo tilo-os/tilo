@@ -2931,6 +2931,299 @@ fn a_question_asked_in_a_window_stands_over_the_windows() {
     );
 }
 
+/// A question a program below the shell raises — an app's file chooser — stands over the front
+/// window of the app that asked, though no press names that window: the person's file chooser is
+/// in front of the window they were using, never drawn behind another app's window.
+#[test]
+fn a_program_s_question_stands_over_the_window_of_the_app_that_asked() {
+    use tilo_actions::remote::asked::{
+        Asked, AskedBy, AskedFacts, FilesAsked, FilesMode, Offer, RecordRef,
+    };
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link, _wells) = showing_one_window();
+    let windows = serde_json::json!([{
+        "key": "p1",
+        "title": "Terminal",
+        "origin_app": "Terminal",
+        "app_key": "so.tilo.terminal",
+        "strip": "s1",
+        "workspace": "Home",
+        "workspace_key": "1",
+        "recency": 1,
+    }]);
+    super::tests_support::publish_windows(&link, &windows);
+    for _ in 0..4 {
+        part.prepare_frame();
+    }
+    assert!(part.below_windows(), "nothing is asked yet");
+
+    let person = match part.instance.host().expect("the shell runs").viewer() {
+        tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
+        other => panic!("the shell looks as its person, not {other:?}"),
+    };
+    // The question a file chooser raises: the session asks it for the app, so no press names the
+    // window, and its facts say which app asked.
+    let asked = Asked {
+        record: RecordRef {
+            workspace: "w1".to_owned(),
+            record: "invocations/2".to_owned(),
+            device: None,
+        },
+        workspace: "w1".to_owned(),
+        workspace_name: "Home".to_owned(),
+        app: "so.tilo.terminal".to_owned(),
+        action: "tilo.session.asks#answer".to_owned(),
+        asked_at_ms: 1,
+        pressed: None,
+        offers: vec![Offer::Approve, Offer::Decline],
+        facts: AskedFacts {
+            name: "Choose a folder for Import folder".to_owned(),
+            files: Some(FilesAsked {
+                mode: FilesMode::Folder,
+                many: false,
+                types: Vec::new(),
+                name: None,
+                folder: Some("/home/ada".to_owned()),
+            }),
+            ..AskedFacts::by(AskedBy::Program {
+                name: "Terminal".to_owned(),
+                app_id: Some("so.tilo.terminal".to_owned()),
+            })
+        },
+    };
+    let waiting = tilo_action_services::workspace_invocations::Invocation {
+        id: Some("2".to_owned()),
+        status: tilo_action_services::workspace_invocations::InvocationStatus::Waiting,
+        started_ms: 1,
+        person: Some(person),
+        asked: Some(Box::new(asked)),
+        ..Default::default()
+    };
+    link.publish_reading(
+        tilolang_tilo::runtime::foreign::LISTING,
+        "tilo.invocations#Invocation",
+        serde_json::json!({ "items": [waiting] }),
+    );
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(
+        part.control_bounds("Choose a folder for Import folder")
+            .is_some(),
+        "the question stands in the asking app's window: {:?}",
+        Published::accessible_labels(&mut part)
+    );
+    assert!(
+        !part.below_windows(),
+        "the question stands over the window of the app that asked"
+    );
+}
+
+/// A program's question whose call runs on another device is answered there: it stands with the
+/// banners on this one, never over a window here, whichever app's code asked it.
+#[test]
+fn a_program_s_question_asked_on_another_device_stands_with_the_banners() {
+    use tilo_actions::remote::asked::{
+        Asked, AskedBy, AskedFacts, FilesAsked, FilesMode, Offer, RecordRef,
+    };
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link, _wells) = showing_one_window();
+    let windows = serde_json::json!([{
+        "key": "p1",
+        "title": "Terminal",
+        "origin_app": "Terminal",
+        "app_key": "so.tilo.terminal",
+        "strip": "s1",
+        "workspace": "Home",
+        "workspace_key": "1",
+        "recency": 1,
+    }]);
+    super::tests_support::publish_windows(&link, &windows);
+    // This device, as the person's devices name it: the local one.
+    link.publish_reading(
+        "session:devices",
+        "so.tilo.device#Devices",
+        serde_json::json!({ "devices": [{ "id": "laptop", "local": true }] }),
+    );
+    for _ in 0..4 {
+        part.prepare_frame();
+    }
+    let person = match part.instance.host().expect("the shell runs").viewer() {
+        tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
+        other => panic!("the shell looks as its person, not {other:?}"),
+    };
+    // The same question, asked for an app on the person's other device: it is answered there.
+    let asked = Asked {
+        record: RecordRef {
+            workspace: "w1".to_owned(),
+            record: "invocations/2".to_owned(),
+            device: Some("phone".to_owned()),
+        },
+        workspace: "w1".to_owned(),
+        workspace_name: "Home".to_owned(),
+        app: "so.tilo.terminal".to_owned(),
+        action: "tilo.session.asks#answer".to_owned(),
+        asked_at_ms: 1,
+        pressed: None,
+        offers: vec![Offer::Approve, Offer::Decline],
+        facts: AskedFacts {
+            name: "Choose a folder for Import folder".to_owned(),
+            files: Some(FilesAsked {
+                mode: FilesMode::Folder,
+                many: false,
+                types: Vec::new(),
+                name: None,
+                folder: Some("/home/ada".to_owned()),
+            }),
+            ..AskedFacts::by(AskedBy::Program {
+                name: "Terminal".to_owned(),
+                app_id: Some("so.tilo.terminal".to_owned()),
+            })
+        },
+    };
+    let waiting = tilo_action_services::workspace_invocations::Invocation {
+        id: Some("2".to_owned()),
+        status: tilo_action_services::workspace_invocations::InvocationStatus::Waiting,
+        started_ms: 1,
+        person: Some(person),
+        asked: Some(Box::new(asked)),
+        ..Default::default()
+    };
+    link.publish_reading(
+        tilolang_tilo::runtime::foreign::LISTING,
+        "tilo.invocations#Invocation",
+        serde_json::json!({ "items": [waiting] }),
+    );
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(
+        part.below_windows(),
+        "the question is answered on the other device, so it stands with the banners here"
+    );
+    assert!(
+        part.control_bounds("Choose a folder for Import folder")
+            .is_none(),
+        "and it is not drawn over this device's window: {:?}",
+        Published::accessible_labels(&mut part)
+    );
+}
+
+/// A file question's card says the folder the person chose: pressing its "Choose folder" answers
+/// the asked record with the folder the session shows, so the app that asked is handed the
+/// folder it walks.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card end to end: the question, the folder the session reads, and the answer"
+)]
+#[test]
+fn a_chosen_folder_answers_the_file_question_with_the_folder() {
+    use tilo_actions::remote::asked::{
+        Asked, AskedBy, AskedFacts, FilesAsked, FilesMode, Offer, RecordRef,
+    };
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link, _wells) = showing_one_window();
+    let windows = serde_json::json!([{
+        "key": "p1",
+        "title": "Photos",
+        "origin_app": "Photos",
+        "app_key": "so.tilo.photos",
+        "strip": "s1",
+        "workspace": "Home",
+        "workspace_key": "1",
+        "recency": 1,
+    }]);
+    super::tests_support::publish_windows(&link, &windows);
+    for _ in 0..4 {
+        part.prepare_frame();
+    }
+    let person = match part.instance.host().expect("the shell runs").viewer() {
+        tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
+        other => panic!("the shell looks as its person, not {other:?}"),
+    };
+    let asked = Asked {
+        record: RecordRef {
+            workspace: "w1".to_owned(),
+            record: "3".to_owned(),
+            device: None,
+        },
+        workspace: "w1".to_owned(),
+        workspace_name: "Home".to_owned(),
+        app: "so.tilo.photos".to_owned(),
+        action: "tilo.session.asks#answer".to_owned(),
+        asked_at_ms: 1,
+        pressed: None,
+        offers: vec![Offer::Approve, Offer::Decline],
+        facts: AskedFacts {
+            name: "Choose a folder for Import folder".to_owned(),
+            files: Some(FilesAsked {
+                mode: FilesMode::Folder,
+                many: false,
+                types: Vec::new(),
+                name: None,
+                folder: Some("/home/ada".to_owned()),
+            }),
+            ..AskedFacts::by(AskedBy::Program {
+                name: "Photos".to_owned(),
+                app_id: Some("so.tilo.photos".to_owned()),
+            })
+        },
+    };
+    let waiting = tilo_action_services::workspace_invocations::Invocation {
+        id: Some("3".to_owned()),
+        status: tilo_action_services::workspace_invocations::InvocationStatus::Waiting,
+        started_ms: 1,
+        person: Some(person),
+        asked: Some(Box::new(asked)),
+        ..Default::default()
+    };
+    link.publish_reading(
+        tilolang_tilo::runtime::foreign::LISTING,
+        "tilo.invocations#Invocation",
+        serde_json::json!({ "items": [waiting] }),
+    );
+    // The folder the question opened in, as the session reads it for the card.
+    let (_, browse_ty) = tilolang_tilo::platform::platform_roots()
+        .into_iter()
+        .find(|(resource, _)| resource == "desktop:browse")
+        .expect("the shell reads the question's folder");
+    link.publish_reading(
+        "desktop:browse",
+        &browse_ty,
+        serde_json::json!({
+            "question": "w1/3",
+            "folder": "/home/ada",
+            "root": "/home/ada",
+            "home": "/home/ada",
+            "entries": [],
+            "places": [],
+            "notice": "",
+        }),
+    );
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(
+        part.control_bounds("Choose folder").is_some(),
+        "the card draws the folder the session reads: {:?}",
+        Published::accessible_labels(&mut part)
+    );
+
+    click(&mut part, "Choose folder");
+    let answers = link.take_answers();
+    let (workspace, address, arguments) = answers
+        .iter()
+        .find(|(_, address, _)| address.action == "resolve")
+        .unwrap_or_else(|| panic!("Choose folder answers the question: {answers:?}"));
+    assert_eq!(workspace, "w1", "the workspace the question waits in");
+    assert_eq!(address.resource, "3", "the record the question waits in");
+    assert_eq!(
+        arguments.get("files"),
+        Some(&serde_json::json!(["/home/ada"])),
+        "the person's choice is the folder the session showed: {arguments:?}"
+    );
+}
+
 /// The readout a key raises stands over the windows where the shell lays its pill out: the part
 /// draws under every window, so a window filling the screen would hide a pill drawn into it, and
 /// the pill is a part of its own the compositor stands above them.

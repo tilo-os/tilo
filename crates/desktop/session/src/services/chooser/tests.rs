@@ -425,6 +425,8 @@ impl tilo_dialogs::UriOpener for Elsewhere {
     }
 }
 
+/// A folder is walked with no count cap: ten thousand and one files, one past the count a
+/// walk used to stop at, is what a person's folder of photographs may hold.
 #[test]
 fn a_folder_choice_hands_a_descriptor_whose_files_walk_in_order() {
     let Rig {
@@ -437,7 +439,7 @@ fn a_folder_choice_hands_a_descriptor_whose_files_walk_in_order() {
     let library = directory.path().join("library");
     let album = library.join("album");
     std::fs::create_dir_all(&album).unwrap();
-    let count = 10_000;
+    let count = 10_001;
     for at in 0..count {
         std::fs::write(album.join(format!("f{at:05}.txt")), b"x").unwrap();
     }
@@ -455,10 +457,18 @@ fn a_folder_choice_hands_a_descriptor_whose_files_walk_in_order() {
     // The folder is a descriptor the app walks itself: every file inside it, by its path within
     // the folder, never the host path.
     let folder = folder.into_file().into_std();
-    let walked = tilo_dialogs::portal::walk_chosen_folder(&folder, 64 * 1024 * 1024)
-        .expect("the chosen folder walks");
+    let mut walked = Vec::new();
+    tilo_dialogs::portal::walk_chosen_folder(&folder, 64 * 1024 * 1024, |name, bytes| {
+        walked.push((name, bytes));
+        Ok(())
+    })
+    .expect("the chosen folder walks");
     drop(folder);
-    assert_eq!(walked.len(), count, "every file of the folder is reached");
+    assert_eq!(
+        walked.len(),
+        count,
+        "every file of the folder is reached, with no count cap"
+    );
     assert!(
         walked
             .iter()
@@ -607,6 +617,19 @@ impl FakeWorkspace {
             id,
             host: host.canonicalize().unwrap(),
             directory: false,
+        });
+        id
+    }
+
+    /// Give the folder at `host` its record in the tree, as the workspace gives a folder made
+    /// there.
+    fn place_folder(&self, host: &std::path::Path) -> fs_protocol::FileDocumentId {
+        let id = fs_protocol::FileDocumentId::new();
+        self.nodes.lock().unwrap().push(WorkspaceNode {
+            workspace: self.workspace.clone(),
+            id,
+            host: host.canonicalize().unwrap(),
+            directory: true,
         });
         id
     }
@@ -774,6 +797,105 @@ fn a_chosen_workspace_file_is_a_grant_on_its_node_and_reopen_reads_it() {
     assert_eq!(contents, "Spring planting");
     assert_eq!(reopened, reference);
     assert_eq!(name, "plan.txt");
+}
+
+/// A folder of a workspace's tree the person chooses is granted to the app on its node as a
+/// folder, and the descriptor hands over what the folder holds, so an app importing a folder
+/// reads every picture in it.
+#[test]
+fn a_chosen_workspace_folder_is_a_grant_on_its_node_and_hands_what_it_holds() {
+    let workspace = Arc::new(FakeWorkspace::new(FILES_WORKSPACE));
+    let rig = rig_with(Some(files(&workspace)));
+    let Rig {
+        directory,
+        questions,
+        link,
+        ..
+    } = rig;
+    let library = directory.path().join("library");
+    std::fs::create_dir_all(library.join("album")).unwrap();
+    std::fs::write(library.join("album/one.png"), b"one").unwrap();
+    std::fs::write(library.join("two.png"), b"two").unwrap();
+    let id = workspace.place_folder(&library);
+
+    let picking = link
+        .picker(tilo_dialogs::unavailable_picker())
+        .open_handle(PickRequest::directory("Import a folder", "Import"));
+    answer_with(&questions, &[&library]);
+    let OpenFileOutcome::Opened(folder) = picking.recv_timeout(answer()).unwrap() else {
+        panic!("the folder was not handed over");
+    };
+
+    let key = format!("chosen:{APP}:{}:read", id.0);
+    let held = workspace
+        .granted(&key)
+        .expect("the workspace keeps the app's grant on the folder's node");
+    assert_eq!(
+        held.node,
+        tilo_action_policy::TreePath::workspace(FILES_WORKSPACE)
+            .app(fs_protocol::tree::FILES_APP)
+            .kind(fs_protocol::tree::FOLDER_KIND)
+            .resource(id.0.to_string()),
+        "the grant names the folder's own record"
+    );
+
+    let folder = folder.into_file().into_std();
+    let mut walked = Vec::new();
+    tilo_dialogs::portal::walk_chosen_folder(&folder, 64 * 1024 * 1024, |name, bytes| {
+        walked.push((name, bytes));
+        Ok(())
+    })
+    .expect("the chosen folder walks");
+    walked.sort();
+    assert_eq!(
+        walked,
+        [
+            ("album/one.png".to_owned(), b"one".to_vec()),
+            ("two.png".to_owned(), b"two".to_vec()),
+        ],
+        "every file inside the folder is handed over, by its path within it"
+    );
+}
+
+/// A pipe inside a chosen folder is never opened: the session opens only a file or a folder
+/// under the person's choice, so an app's import is never made to wait on one.
+#[cfg(unix)]
+#[test]
+fn a_pipe_inside_a_chosen_folder_is_not_opened() {
+    let workspace = Arc::new(FakeWorkspace::new(FILES_WORKSPACE));
+    let rig = rig_with(Some(files(&workspace)));
+    let Rig {
+        directory,
+        questions,
+        link,
+        ..
+    } = rig;
+    let library = directory.path().join("library");
+    std::fs::create_dir_all(&library).unwrap();
+    let pipe = library.join("pipe.png");
+    let raw = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+    // SAFETY: a path in a temporary directory, made as a pipe for the reopen to refuse.
+    unsafe { libc::mkfifo(raw.as_ptr(), 0o644) };
+    workspace.place_folder(&library);
+
+    let picking = link
+        .picker(tilo_dialogs::unavailable_picker())
+        .open_handle(PickRequest::directory("Import a folder", "Import"));
+    answer_with(&questions, &[&library]);
+    let OpenFileOutcome::Opened(folder) = picking.recv_timeout(answer()).unwrap() else {
+        panic!("the folder was not handed over");
+    };
+    let reference = folder
+        .reference()
+        .expect("the folder answers a reference")
+        .to_path_buf();
+    let reopened = link
+        .picker(tilo_dialogs::unavailable_picker())
+        .reopen(&reference.join("pipe.png"), false);
+    match reopened.recv_timeout(answer()).expect("the reopen answers") {
+        OpenFileOutcome::Failed(_) => {}
+        other => panic!("a pipe under a chosen folder is refused, not opened: {other:?}"),
+    }
 }
 
 #[test]

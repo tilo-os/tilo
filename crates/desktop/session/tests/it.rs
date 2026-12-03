@@ -86,6 +86,8 @@ mod overlays;
 mod people_between_devices;
 #[path = "person_gains_a_server.rs"]
 mod person_gains_a_server;
+#[path = "photos_folder_import.rs"]
+mod photos_folder_import;
 #[path = "render_channel.rs"]
 mod render_channel;
 #[path = "rotation.rs"]

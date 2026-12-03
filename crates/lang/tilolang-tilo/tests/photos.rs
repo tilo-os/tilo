@@ -543,7 +543,7 @@ mod cases {
             // The window reads how far the job has got from its record, as the device pushes it.
             g.engine.moves(&g.rt, &job, "running",
                 &serde_json::json!({
-                    "job": job, "state": "running", "found": 2, "done": 1,
+                    "state": "running", "found": 2, "done": 1,
                     "photos": [], "issues": [],
                 }),
             );
@@ -559,7 +559,7 @@ mod cases {
             let (harbour, quay) = (&files[0].1, &files[1].1);
             g.engine.moves(&g.rt, &job, "done",
                 &serde_json::json!({
-                    "job": job, "state": "done", "found": 2, "done": 2,
+                    "state": "done", "found": 2, "done": 2, "read": 1,
                     "photos": [{
                         "name": "Harbour.png", "picture": harbour, "thumb": "",
                         "folder": "Trip", "captured_at": "2026:07:12 18:16:00",
@@ -624,7 +624,7 @@ mod cases {
             );
             g.engine.moves(&g.rt, &again, "cancelled",
                 &serde_json::json!({
-                    "job": again, "state": "stopped", "found": 1, "done": 0,
+                    "state": "stopped", "found": 1, "done": 0,
                     "photos": [], "issues": [],
                 }),
             );
@@ -2124,7 +2124,7 @@ mod cases {
             let (job, files) = g.last_import();
             g.engine.moves(&g.rt, &job, "done",
                 &serde_json::json!({
-                    "job": job, "state": "done", "found": 1, "done": 1,
+                    "state": "done", "found": 1, "done": 1,
                     "photos": [], "issues": [],
                 }),
             );

@@ -419,6 +419,7 @@ d-hfgcskel = Bibliothek
     .w-after-the-edits = Nach den Bearbeitungen
     .w-album-name = Albumname
     .w-analysis = Analyse
+    .w-nothing-could-be-imported = Es konnte nichts importiert werden
     .w-before = Vorher
     .w-before-the-edits = Vor den Bearbeitungen
     .w-choose-the-photos-for-this-album = Wähle die Fotos für dieses Album.
@@ -697,8 +698,6 @@ d-dnva5poj = Importeintrag
        *[other] Importeinträge
     }
 
-d-k33gw4xu = Auftrag
-
 d-hbuvlsle = Zustand
 
 d-l5ism53v = Gefunden
@@ -707,9 +706,13 @@ d-nbqjpo64 = Erledigt
 
 d-jrp3muui = Fotos
 
+d-vnkjqj6a = Gelesen
+    .doc = Die Bilder, die er bisher gelesen hat, in jedem Zug: Dies sind der Fortschritt der Bibliothek, nie eine Summe der Stapel, die er bekam.
+
 d-affxqykm = Probleme
 
 d-dnva5poj-filter-found = Gefunden
+d-dnva5poj-filter-read = Gelesen
 
 d-dnva5poj-filter-done = Erledigt
 
@@ -738,6 +741,11 @@ d-gnzspozv = Ordner importieren
     .did = hat Fotos importiert
 
 d-gnzspozv-files = Dateien
+
+d-kafoatm3 = Auswahl beantwortet
+    .doc = Was aus der Wahl eines Fotos oder Ordners wurde: Ein abgelehnter Dialog wird als Problem des letzten Imports behalten, damit das Fenster sagt, warum nichts ankam, statt dass einfach nichts geschieht.
+
+d-kafoatm3-chosen = Auswahl
 
 d-lkqkgzw2 = Import starten
     .doc = Lässt das Gerät die Bilder lesen, die `ask` nennt, und hält einen noch laufenden Import vorher an.
@@ -799,8 +807,8 @@ d-oaenkqwj = Nach Gesichtern suchen
 d-c5ramr5n = Importfortschritt
     .w-importing-of = { $done } von { $found } werden importiert
     .w-could-not-be-read = { $len } konnten nicht gelesen werden
-    .w-importing-pictures = { $import_found } Bilder werden importiert
     .w-stop = Anhalten
+    .w-this-import-could-not-be-read = Dieser Import konnte nicht gelesen werden. Beende ihn und versuche es erneut.
 
 d-ztmmdu2j = Gesichtserkennung
     .w-stop-people-scan = Personensuche stoppen
@@ -1021,3 +1029,39 @@ d-ctmfxc73 = Personen
 d-ebcqaeeb = Orte
 
 d-2dlr6qsm = Fotoanalyse
+
+d-ueuj3f6f = Ordner
+    .doc = Der Ordner, den die Person gewählt hat, anhand der Referenz ihrer Wahl: Das Gerät durchsucht ihn selbst, sodass ein Ordner mit Tausenden Bildern nie das Fenster erreicht.
+
+d-peenifzr = Ordner
+    .doc = Der Ordner, den die Person gewählt hat.
+
+d-22lirgqx = Übersprungen
+    .doc = Dateien anderer Art, Verknüpfungen und Leitungen: Die Person fragte nach Dateien der angenommenen Typen.
+
+d-4le6f6eh = Unlesbar
+
+d-6hjslsjy = Zu groß
+
+d-dnva5poj-filter-skipped = Übersprungen
+
+d-dnva5poj-filter-unreadable = Unlesbar
+
+d-dnva5poj-filter-too_large = Zu groß
+
+d-wbok7o5b = Ordner importieren
+    .doc = Importiert die Bilder in dem Ordner, den die Person gewählt hat: Das Gerät durchsucht den Ordner über ihre Wahl auf seinem eigenen Thread, sodass ein Ordner beliebiger Größe mit Fortschritt importiert und angehalten werden kann, ohne das Fenster zu blockieren.
+    .did = importierte Fotos
+
+d-wbok7o5b-folder = Ordner
+
+d-aqto34jz = Fotos hinzufügen
+    .doc = Die Bilder eines Imports, in der Bibliothek: Jedes wird zu einem Foto oder bringt, was es sagt, zu dem Foto, das dasselbe Bild bereits ergab.
+
+d-aqto34jz-photos = Fotos
+
+d-vdhhayem = Importierter Stapel
+    .doc = Ein Schritt des laufenden Imports: die Bilder, die er seit dem letzten gelesen hat, und wie weit er gekommen ist.
+    .did = hinzugefügte Fotos
+
+d-vdhhayem-j = J

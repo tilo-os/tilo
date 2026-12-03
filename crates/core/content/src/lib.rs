@@ -578,6 +578,13 @@ impl ContentStore {
         Self::new(MemoryBackend::default())
     }
 
+    /// The most one item this store keeps may be, as its backend allows: the bound a file a
+    /// person chose is read under, where a caller needs one, never a smaller bound of its own.
+    #[must_use]
+    pub fn max_item_bytes(&self) -> usize {
+        self.backend.max_item_bytes()
+    }
+
     #[cfg(feature = "dir")]
     pub fn in_dir(root: impl Into<PathBuf>) -> Self {
         Self::new(DirBackend::new(root))

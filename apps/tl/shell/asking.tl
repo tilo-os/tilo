@@ -8,10 +8,13 @@ use tilo.invocations as invocations
 /// its own.
 ///
 /// A question the person caused with a press here stands beside the control they pressed, where
-/// they are looking, never over it. Every other one stands with the banners, and all of them wait
-/// in the notification centre. An answer is the record's own `resolve`, as any caller would call
-/// it, so it is admitted, attributed and kept in history like every other action; a question
-/// answered on another device, or by someone else, leaves this view as its record stops waiting.
+/// they are looking, never over it. A question a program below the shell raises (an app's file
+/// chooser) stands over the front window of the app that asked, so it is in front of the window
+/// they are using rather than behind another app's. Every other one stands with the banners, and
+/// all of them wait in the notification centre. An answer is the record's own `resolve`, as any
+/// caller would call it, so it is admitted, attributed and kept in history like every other
+/// action; a question answered on another device, or by someone else, leaves this view as its
+/// record stops waiting.
 ///
 /// Every call that waits for the person looking, newest first.
 fn waiting() -> List<invocations.Invocation> {
@@ -25,13 +28,17 @@ fn asked_at(q: invocations.Invocation) -> Int {
     return q.asked?.asked_at_ms ?? q.started_ms
 }
 
-/// The questions a press in the window `w` on this device made, newest first.
+/// The questions that stand over the window `w` on this device, newest first: the ones a press
+/// in `w` made, and the ones a program raised while `w` is the front window of the app that
+/// asked, so a question from an app is drawn in front of the window the person was using.
 fn asked_in(w: device.Window) -> List<invocations.Invocation> {
     return waiting().filter(q -> pressed_in(q, w))
 }
 
-/// Whether the press that asked `q` was made in the window `w`: a window shown from another
-/// device by that device's id, a window of this device by this device's.
+/// Whether `q` stands over the window `w`: the press that asked it was made there (a window
+/// shown from another device by that device's id, a window of this device by this device's), or
+/// a program raised it and `w` is the front window here of the app whose code asked, so a
+/// question a program raises — an app's file chooser — is in front of the window that asked.
 fn pressed_in(q: invocations.Invocation, w: device.Window) -> Bool {
     if let p = q.asked?.pressed {
         if p.instance != w.key {
@@ -40,12 +47,30 @@ fn pressed_in(q: invocations.Invocation, w: device.Window) -> Bool {
         return p.device == w.device
             or not w.elsewhere and w.device == "" and p.device == this_device()
     }
+    if w.elsewhere or w.app_key == "" {
+        return false
+    }
+    // A question whose call runs on another device is answered there, whichever device's window
+    // asked it here: it stands with the banners on the one it waits on.
+    if not answered_here(q) {
+        return false
+    }
+    let asked_by = q.asked?.by?.program?.app_id ?? ""
+    if asked_by == "" or asked_by != w.app_key {
+        return false
+    }
+    let ours = device.windows.all
+        .filter(x -> not x.elsewhere and x.app_key == asked_by)
+        .sort_by(x -> x.recency)
+    if let front = ours.first() {
+        return front.key == w.key and front.device == w.device
+    }
     return false
 }
 
-/// The questions no window here stands for: an agent's, a device's, and a press made on another
-/// device or in a window that is gone. A press on the shell's own surfaces is not one of them: it
-/// stands beside the control it pressed (`asked_over_shell`). Newest first.
+/// The questions no window here stands for: an agent's, a device's, and one asked on another
+/// device or of an app whose window is gone. A press on the shell's own surfaces is not one of
+/// them: it stands beside the control it pressed (`asked_over_shell`). Newest first.
 fn asked_elsewhere() -> List<invocations.Invocation> {
     return waiting()
         .filter(q -> not on_screen(q))

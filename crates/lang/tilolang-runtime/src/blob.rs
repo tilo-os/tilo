@@ -30,18 +30,11 @@ use crate::value::Value;
 /// The scheme of the address a file's content reads at: `tilo-blob://<hash>`.
 pub const SCHEME: &str = tilo_content_types::BLOB_SCHEME;
 
-/// The most a file a person chooses may be, as the size a `File` value reads it
-/// (`tilo_content_types::MAX_FILE_BYTES`): what is larger is refused as a value, with the size
-/// it had. It is also the most a file an action holds may be made into (`File.of_text`,
-/// `File.of_bytes`, `File.at`): a file made here is one a person could choose.
+/// The most text or bytes an action may make into a file (`File.of_text`, `File.of_bytes`,
+/// `File.at`): a value a program writes into a `File`, bounded so one call cannot hand a window
+/// a disk's worth. A file a person chooses has no such bound: its size is the store's to hold,
+/// and it reaches the action by the descriptor or the content address the chooser answered.
 pub const MAX_CHOSEN: usize = tilo_content_types::MAX_FILE_BYTES;
-
-/// [`MAX_CHOSEN`] as a file's size reads it: what a chosen file's `size` is compared with.
-#[expect(
-    clippy::cast_possible_wrap,
-    reason = "a file's limit is a megabyte, far inside i64"
-)]
-pub const MAX_CHOSEN_BYTES: i64 = MAX_CHOSEN as i64;
 
 /// The most of a file an action reads as text at once (`.text()`, and one `file.chunk`): an
 /// importer reads a document, never a disk image, and reads a file of any size in pieces

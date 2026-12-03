@@ -2575,9 +2575,9 @@ impl ViewInstance {
 }
 
 /// The files the chooser answered, as the value the action takes next: every file of a
-/// `List<File>`, or the one a `File` takes. `None` when the person answered nothing. A file
-/// larger than one a person may choose, or of a media type the request does not accept, is
-/// refused with why.
+/// `List<File>`, or the one a `File` takes. `None` when the person answered nothing. A file of
+/// a media type the request does not accept is refused with why; how large it is is the store's
+/// to hold, never a bound of the value, so a camera's photograph is a file like any other.
 fn chosen_files_value(
     chosen: Vec<crate::blob::FileValue>,
     many: bool,
@@ -2587,14 +2587,6 @@ fn chosen_files_value(
         return Ok(None);
     }
     for file in &chosen {
-        if file.size > crate::blob::MAX_CHOSEN_BYTES {
-            return Err(RuntimeError::Package(format!(
-                "`{}` is {} bytes: more than the {MAX_CHOSEN} a file may be",
-                file.name,
-                file.size,
-                MAX_CHOSEN = crate::blob::MAX_CHOSEN_BYTES
-            )));
-        }
         if !crate::blob::accepts(accept, &file.media, &file.name) {
             return Err(RuntimeError::Package(format!(
                 "`{}` is a {}, and what is chosen here is {}",

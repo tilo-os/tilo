@@ -19,11 +19,16 @@ use crate::core::{Args, Core, HResult, trap};
 use crate::engine::Wasm;
 use crate::value::Value;
 
-/// The bounds one image operation works under: a file a person could choose, decoded to at most
-/// 8192 pixels a side and 128 MiB of pixels, which is what an editor holds while it applies an
-/// edit.
+/// The most a picture's encoded bytes may be: a camera's photograph, not the 1 MiB a file a
+/// program writes is bounded by, so a picture the person chose decodes however large the camera
+/// made it.
+const MAX_ENCODED_BYTES: usize = 128 * 1024 * 1024;
+
+/// The bounds one image operation works under: a picture a person could choose, decoded to at
+/// most 8192 pixels a side and 128 MiB of pixels, which is what an editor holds while it applies
+/// an edit.
 const LIMITS: AdmissionLimits = AdmissionLimits {
-    max_encoded_bytes: crate::blob::MAX_CHOSEN,
+    max_encoded_bytes: MAX_ENCODED_BYTES,
     max_rgba_bytes: 128 * 1024 * 1024,
     max_dimension: 8192,
 };

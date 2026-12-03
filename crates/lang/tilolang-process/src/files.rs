@@ -21,7 +21,7 @@ use tilo_dialogs::portal::{
     FileFilter, MultiOutcome, OpenFileOutcome, OpenedFile, PickRequest, SaveOutcome,
 };
 use tilolang_tilo::runtime::blob::{
-    FileRequest, FileValue, MAX_CHOSEN, SaveRequest, Saved, accepts, media_of_file,
+    FileRequest, FileValue, SaveRequest, Saved, accepts, media_of, media_of_file,
 };
 
 /// What a person asking for a file is told when the session opened no chooser for the app: the
@@ -75,21 +75,10 @@ pub fn choose(
         }
         pick
     };
-    let chosen: Vec<(String, Option<std::path::PathBuf>, Vec<u8>)> = if request.folder {
-        let pick =
-            named(PickRequest::directory(&request.title, "")).thread_name("tilolang-choose-folder");
-        match wait(&chooser.open_handle(pick))? {
-            OpenFileOutcome::Cancelled => return Ok(Vec::new()),
-            OpenFileOutcome::Failed(why) => return Err(why),
-            OpenFileOutcome::Opened(opened) => {
-                let folder = opened.into_file().into_std();
-                tilo_dialogs::portal::walk_chosen_folder(&folder, MAX_CHOSEN)?
-                    .into_iter()
-                    .map(|(path, bytes)| (path, None, bytes))
-                    .collect()
-            }
-        }
-    } else if request.multiple {
+    if request.folder {
+        return chosen_folder_files(store, chooser, request);
+    }
+    let chosen: Vec<(String, Option<std::path::PathBuf>, Vec<u8>)> = if request.multiple {
         let pick = named(PickRequest::open_multiple(&request.title, ""))
             .thread_name("tilolang-choose-files");
         let references = match wait(&chooser.pick_multiple(pick))? {
@@ -102,7 +91,9 @@ pub fn choose(
             match wait(&chooser.reopen(&reference, false))? {
                 OpenFileOutcome::Cancelled => {}
                 OpenFileOutcome::Failed(why) => return Err(why),
-                OpenFileOutcome::Opened(opened) => chosen.push(read_opened(opened)?),
+                OpenFileOutcome::Opened(opened) => {
+                    chosen.push(read_opened(opened, store.max_item_bytes())?);
+                }
             }
         }
         chosen
@@ -115,57 +106,316 @@ pub fn choose(
         match wait(&chooser.open_handle(pick))? {
             OpenFileOutcome::Cancelled => return Ok(Vec::new()),
             OpenFileOutcome::Failed(why) => return Err(why),
-            OpenFileOutcome::Opened(opened) => vec![read_opened(opened)?],
+            OpenFileOutcome::Opened(opened) => vec![read_opened(opened, store.max_item_bytes())?],
         }
     };
     let mut kept = Vec::with_capacity(chosen.len());
     for (path, reference, bytes) in chosen {
-        // Where the file stands in what the person chose: a path inside a folder they chose, or
-        // a file they chose itself. Never a host path, which a sandboxed app has no way to use.
-        let name = std::path::Path::new(&path)
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .map_or_else(|| path.clone(), str::to_owned);
-        let media = media_of_file(&name, &bytes);
-        if !accepts(&request.accept, &media, &name) {
-            // The chooser filters by type; a host that answers another file anyhow is answered
-            // for here, before anything is kept. Its size is no reason to refuse it: an app reads
-            // a file of any size in pieces (`file.chunk`).
-            return Err(format!("`{name}` is not a file this asks for"));
-        }
-        let hash = store
-            .put(&bytes)
-            .map_err(|error| format!("`{name}` could not be kept: {error}"))?;
-        // What reopens the file: the reference the chooser answered for a file the person chose
-        // alone, or where it stands inside the folder they chose. A file the chooser opened for
-        // writing is one the app saves back to; one it could only read is not.
-        let editable = request.edit && reference.is_some();
-        let place = reference.map_or(path, |reference| reference.to_string_lossy().into_owned());
-        kept.push(
-            FileValue::new(
-                name,
-                media,
-                i64::try_from(bytes.len()).unwrap_or(i64::MAX),
-                hash,
-            )
-            .with_path(place)
-            .with_editable(editable),
-        );
+        kept.push(keep_chosen(path, reference, &bytes, request, store)?);
     }
     Ok(kept)
 }
 
-/// The bytes of the file the chooser answered, read through the descriptor it opened, with what
-/// reopens the file and with its name.
+/// The folder the person chose, as the files the action takes: walked through their choice,
+/// with every file the request asks for and what the folder left counted.
+fn chosen_folder_files(
+    store: &ContentStore,
+    chooser: &dyn FilePicker,
+    request: &FileRequest,
+) -> Result<Vec<FileValue>, String> {
+    let mut pick = PickRequest::directory(&request.title, "").thread_name("tilolang-choose-folder");
+    if !request.accept.is_empty() {
+        let mut filter = FileFilter::new(&filter_name(&request.accept));
+        for media in &request.accept {
+            filter = filter.mimetype(media);
+        }
+        pick = pick.filter(filter);
+    }
+    let opened = match wait(&chooser.open_handle(pick))? {
+        OpenFileOutcome::Cancelled => return Ok(Vec::new()),
+        OpenFileOutcome::Failed(why) => return Err(why),
+        OpenFileOutcome::Opened(opened) => opened,
+    };
+    // The name of the folder in what the person chose: what opens a file inside it again.
+    let Some(reference) = opened.reference().map(std::path::Path::to_path_buf) else {
+        return Err("the folder you chose cannot be opened again here".to_owned());
+    };
+    let folder_name = opened.display_name().to_owned();
+    let folder = opened.into_file().into_std();
+    let mut kept = Vec::new();
+    #[cfg(unix)]
+    {
+        let walked = walk_granted(
+            chooser,
+            &reference,
+            folder,
+            &request.accept,
+            store.max_item_bytes(),
+            |relative, bytes| {
+                kept.push(keep_chosen(relative, None, &bytes, request, store)?);
+                Ok(true)
+            },
+        )?;
+        if kept.is_empty() {
+            return Err(no_pictures(&folder_name, &walked));
+        }
+        Ok(kept)
+    }
+    #[cfg(not(unix))]
+    {
+        tilo_dialogs::portal::walk_chosen_folder(
+            &folder,
+            store.max_item_bytes(),
+            |path, bytes| {
+                let name = chosen_name(&path);
+                let media = media_of_file(&name, &bytes);
+                if accepts(&request.accept, &media, &name) {
+                    kept.push(keep_chosen(path, None, &bytes, request, store)?);
+                }
+                Ok(())
+            },
+        )?;
+        if kept.is_empty() {
+            return Err(format!("No pictures in {folder_name}."));
+        }
+        Ok(kept)
+    }
+}
+
+/// How a walk of a chosen folder left the files it did not hand on: ones of a kind the request
+/// does not ask for, ones it could not name, open or read, and ones larger than the store keeps.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Walked {
+    /// The files it handed `each`.
+    pub kept: usize,
+    /// Files of another kind, links and pipes: the person asked for files of the accepted types.
+    pub skipped: usize,
+    /// A file whose name is not text, or that could not be opened or read.
+    pub unreadable: usize,
+    /// A file larger than the store keeps one.
+    pub too_large: usize,
+}
+
+/// Walk the chosen folder `root`, whose name in what the person chose is `reference`, handing
+/// `each` every file `accept` takes, one at a time: the folder's names, kinds and sizes come from
+/// its own descriptor, and each file and subfolder is opened by the session again
+/// ([`FilePicker::reopen`]) — a sandboxed app opens no name inside a folder it was handed, and
+/// the person's choice is the grant the session opens it under. A file is checked for its type
+/// and size before it is opened, so a folder holding something else — a video, a link, a pipe,
+/// a disk image — is walked and left, never read or waited on. `each` answers whether to go on:
+/// `false` stops the walk, as the person stopping an import does. Iterative, so a deep folder is
+/// walked without recursion.
+///
+/// # Errors
+///
+/// The folder itself cannot be read, or `each` says why it could not keep a file.
+#[cfg(unix)]
+pub(crate) fn walk_granted(
+    chooser: &dyn FilePicker,
+    reference: &std::path::Path,
+    root: std::fs::File,
+    accept: &[String],
+    max_file: usize,
+    mut each: impl FnMut(String, Vec<u8>) -> Result<bool, String>,
+) -> Result<Walked, String> {
+    use std::io::Read as _;
+    use std::os::fd::AsRawFd as _;
+
+    let mut walked = Walked::default();
+    let mut folders = vec![(root, String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        let mut entries = tilo_dialogs::portal::chosen_folder_entries(folder.as_raw_fd())
+            .map_err(|why| format!("the folder you chose cannot be read: {why}"))?;
+        entries.sort_by(|one, two| one.name.cmp(&two.name));
+        for entry in entries {
+            let Some(name) = entry.name.to_str().map(str::to_owned) else {
+                walked.unreadable = walked.unreadable.saturating_add(1);
+                continue;
+            };
+            let relative = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            match entry.kind {
+                tilo_dialogs::portal::ChosenKind::Folder => {
+                    let at = reference.join(&relative);
+                    match open_granted(chooser, &at) {
+                        Some(sub) => folders.push((sub.into_file().into_std(), relative)),
+                        None => walked.unreadable = walked.unreadable.saturating_add(1),
+                    }
+                }
+                tilo_dialogs::portal::ChosenKind::File => {
+                    // What it is, by its name, before it is opened: a video beside the pictures
+                    // is never read whole.
+                    let media = media_of(&name);
+                    if !accepts(accept, &media, &name) {
+                        walked.skipped = walked.skipped.saturating_add(1);
+                        continue;
+                    }
+                    let limit = u64::try_from(max_file).unwrap_or(u64::MAX);
+                    if entry.size > limit {
+                        walked.too_large = walked.too_large.saturating_add(1);
+                        continue;
+                    }
+                    let at = reference.join(&relative);
+                    let Some(opened) = open_granted(chooser, &at) else {
+                        walked.unreadable = walked.unreadable.saturating_add(1);
+                        continue;
+                    };
+                    let mut file = opened.into_file().into_std();
+                    let mut bytes = Vec::new();
+                    if (&mut file)
+                        .take(limit.saturating_add(1))
+                        .read_to_end(&mut bytes)
+                        .is_err()
+                    {
+                        walked.unreadable = walked.unreadable.saturating_add(1);
+                        continue;
+                    }
+                    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+                        walked.too_large = walked.too_large.saturating_add(1);
+                        continue;
+                    }
+                    // A name can lie about what it holds: what it is, checked by its content.
+                    let media = media_of_file(&name, &bytes);
+                    if !accepts(accept, &media, &name) {
+                        walked.skipped = walked.skipped.saturating_add(1);
+                        continue;
+                    }
+                    walked.kept = walked.kept.saturating_add(1);
+                    if !each(relative, bytes)? {
+                        return Ok(walked);
+                    }
+                }
+                tilo_dialogs::portal::ChosenKind::Other => {
+                    walked.skipped = walked.skipped.saturating_add(1);
+                }
+            }
+        }
+    }
+    Ok(walked)
+}
+
+/// The folder `reference` — what a `file.choose_folder` answered — opened again by the session
+/// under the person's choice: what an import job walks. The folder itself is the grant; every
+/// file in it is opened the same way, one at a time ([`walk_granted`]).
+pub(crate) fn reopen_folder(
+    chooser: &dyn FilePicker,
+    reference: &std::path::Path,
+) -> Result<OpenedFile, String> {
+    match wait(&chooser.reopen(reference, false))? {
+        OpenFileOutcome::Opened(opened) => Ok(opened),
+        OpenFileOutcome::Failed(why) => Err(why),
+        OpenFileOutcome::Cancelled => {
+            Err("The folder you chose could not be opened again here".to_owned())
+        }
+    }
+}
+
+/// The file or folder `at` names, opened by the session under the person's choice: `None` when
+/// the session did not open it, as one the choice does not reach or that is gone.
+#[cfg(unix)]
+fn open_granted(
+    chooser: &dyn FilePicker,
+    at: &std::path::Path,
+) -> Option<tilo_dialogs::portal::OpenedFile> {
+    match wait(&chooser.reopen(at, false)).ok()? {
+        OpenFileOutcome::Opened(opened) => Some(opened),
+        OpenFileOutcome::Failed(_) | OpenFileOutcome::Cancelled => None,
+    }
+}
+
+/// Why a chosen folder became no photo: what it held that the walk left, named for the person.
+#[cfg(unix)]
+fn no_pictures(folder: &str, walked: &Walked) -> String {
+    let folder = if folder.is_empty() {
+        "the folder you chose"
+    } else {
+        folder
+    };
+    let too_large = if walked.too_large > 0 {
+        format!(", {} too large", walked.too_large)
+    } else {
+        String::new()
+    };
+    format!(
+        "No pictures in {folder}: {} skipped, {} unreadable{too_large}",
+        walked.skipped, walked.unreadable
+    )
+}
+
+/// The file's own name, without the folders it stands in.
+fn chosen_name(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .map_or_else(|| path.to_owned(), str::to_owned)
+}
+
+/// One file the person chose, kept in the content store and read as the app's `File`: where it
+/// stands in what they chose, what it is called there, and what reopens it.
+///
+/// # Errors
+///
+/// A file of a type the request does not accept, or content the store could not keep.
+fn keep_chosen(
+    path: String,
+    reference: Option<std::path::PathBuf>,
+    bytes: &[u8],
+    request: &FileRequest,
+    store: &ContentStore,
+) -> Result<FileValue, String> {
+    // Where the file stands in what the person chose: a path inside a folder they chose, or a
+    // file they chose itself. Never a host path, which a sandboxed app has no way to use.
+    let name = chosen_name(&path);
+    let media = media_of_file(&name, bytes);
+    if !accepts(&request.accept, &media, &name) {
+        // The chooser filters by type; a host that answers another file anyhow is answered for
+        // here, before anything is kept. Its size is no reason to refuse it: an app reads a file
+        // of any size in pieces (`file.chunk`).
+        return Err(format!("`{name}` is not a file this asks for"));
+    }
+    let hash = store
+        .put(bytes)
+        .map_err(|error| format!("`{name}` could not be kept: {error}"))?;
+    // What reopens the file: the reference the chooser answered for a file the person chose
+    // alone, or where it stands inside the folder they chose. A file the chooser opened for
+    // writing is one the app saves back to; one it could only read is not.
+    let editable = request.edit && reference.is_some();
+    let place = reference.map_or(path, |reference| reference.to_string_lossy().into_owned());
+    Ok(FileValue::new(
+        name,
+        media,
+        i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+        hash,
+    )
+    .with_path(place)
+    .with_editable(editable))
+}
+
+/// The bytes of the file the chooser answered, read through the descriptor it opened, up to
+/// `max_file` as the store keeps one, with what reopens the file and with its name.
 fn read_opened(
     opened: OpenedFile,
+    max_file: usize,
 ) -> Result<(String, Option<std::path::PathBuf>, Vec<u8>), String> {
+    use std::io::Read as _;
+
     let name = opened.display_name().to_owned();
     let reference = opened.reference().map(std::path::Path::to_path_buf);
     let mut file = opened.into_file();
+    let limit = u64::try_from(max_file).unwrap_or(u64::MAX);
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut file, &mut bytes)
+    (&mut file)
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("`{name}` could not be read: {error}"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+        return Err(format!(
+            "`{name}` is larger than this device keeps one file"
+        ));
+    }
     Ok((name, reference, bytes))
 }
 
@@ -553,7 +803,7 @@ fn folder_entries(folder: &std::fs::File, path: &str) -> Result<Vec<(String, Fac
                     size: entry.size,
                     modified: entry.modified,
                 };
-                (entry.name, facts)
+                (entry.name.to_string_lossy().into_owned(), facts)
             })
             .collect(),
     )
@@ -2147,9 +2397,9 @@ mod tests {
         let store = ContentStore::memory();
         let kept = keep(&store, "note.md", "text/markdown", b"hello").expect("kept");
         assert_eq!(store.read(&kept.hash).as_deref(), Some(&b"hello"[..]));
-        // A record's value or an archive an action writes is larger than a file a person hands
-        // an app, and is kept whole.
-        let large = vec![7_u8; MAX_CHOSEN * 4];
+        // A record's value or an archive an action writes is larger than the text one value
+        // holds, and is kept whole.
+        let large = vec![7_u8; tilolang_tilo::runtime::blob::MAX_CHOSEN * 4];
         let kept = keep(&store, "output", "application/octet-stream", &large).expect("kept");
         assert_eq!(store.read(&kept.hash).map(|b| b.len()), Some(large.len()));
     }
