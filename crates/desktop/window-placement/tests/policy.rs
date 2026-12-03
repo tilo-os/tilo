@@ -626,6 +626,40 @@ fn a_window_taken_full_screen_covers_its_display() {
     );
 }
 
+/// A row the person scrolled is where they left it once a window maximized or full screen in it
+/// gives the display back.
+#[test]
+fn a_row_keeps_its_scroll_while_a_window_fills_the_display() {
+    let mut policy = mount();
+    for id in 1..=4 {
+        map(&mut policy, id, "a");
+    }
+    let pan = |policy: &DesktopPolicy| policy.handle().presentation().pan.expect("a pan");
+    assert!(
+        pan(&policy).offset > 0.5,
+        "the last one is shown: {:?}",
+        pan(&policy)
+    );
+    let strip = pan(&policy).strip;
+    let scrolled = ChromeEffect::Pan { strip, offset: 0.0 };
+    policy
+        .handle()
+        .dispatch(scrolled)
+        .expect("the row is scrolled back");
+    let group = group_of(&policy, policy.tab_of(4).expect("a tab")).to_string();
+    for (full_screen, on) in [(false, true), (false, false), (true, true), (true, false)] {
+        if full_screen {
+            assert!(policy.set_fullscreen(4, on));
+        } else {
+            let group = group.clone();
+            let maximize = ChromeEffect::Maximize { group, on };
+            policy.handle().dispatch(maximize).expect("maximized");
+        }
+        settle(&mut policy);
+        assert!(on || pan(&policy).offset < 0.5, "kept: {:?}", pan(&policy));
+    }
+}
+
 /// A program's own top-level window takes a tab whatever size it keeps: an X11 settings window
 /// that fixes its size names no parent, so it is no dialog. One that names the window it belongs
 /// to floats over it, its size aside.

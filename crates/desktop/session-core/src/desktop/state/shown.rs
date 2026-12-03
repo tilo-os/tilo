@@ -391,7 +391,12 @@ fn lay_out_section(
         floated,
     };
     // A window covering its display, or one the person maximised, is the one its display shows:
-    // the others on it are out of sight until it gives the display back.
+    // the others on it are out of sight until it gives the display back, and the row is kept
+    // scrolled where the person left it for when it does.
+    let key = (section.strip, section.display);
+    if let Some(pan) = shared.pans.get(&key) {
+        laid.pans.insert(key, *pan);
+    }
     let fullscreen = shared.tree.fullscreen_group();
     if let Some(group) = groups.iter().find(|group| Some(group.id) == fullscreen) {
         laid.shown.push(ShownTab {
@@ -432,7 +437,7 @@ fn lay_out_section(
         })
         .collect();
     let pan = pan_section(shared, section, &spans, reveal_asked);
-    laid.pans.insert((section.strip, section.display), pan);
+    laid.pans.insert(key, pan);
     if workspace.layout.kind == LayoutKind::Canvas {
         // A place of a canvas keeps the point the person put it at: its window stands there,
         // never at the run's.
