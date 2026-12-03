@@ -46,6 +46,9 @@ pub enum Refusal {
     Unavailable { reason: String },
     /// The call came from a caller this run was not admitted for.
     Stranger,
+    /// What admitted the run was withdrawn: its agent was paused or taken out. `why` is what
+    /// its client reads.
+    Withdrawn { why: String },
     /// The key the run acts under is one its person's root revoked: it acts no more, however
     /// long ago this run was admitted, since `revoked_ms`: the refusal says so, as a removed
     /// device when the key is a device's own (`device`).
@@ -75,6 +78,7 @@ impl Refusal {
                 "the caller's ownership could not be verified, so this call was not run: {reason}; nothing changed, retry the call"
             ),
             Self::Stranger => "the caller may not invoke this action".into(),
+            Self::Withdrawn { why } => why.clone(),
             Self::Revoked { .. } => tilo_actions::remote::ActionCallError::from(self.clone()).said(),
         }
     }
@@ -100,6 +104,7 @@ impl From<Refusal> for tilo_actions::remote::ActionCallError {
                 device: false,
             } => Self::KeyRevoked { revoked_ms },
             Refusal::Ended | Refusal::Stranger => Self::NotPermitted,
+            Refusal::Withdrawn { why } => Self::Refused { reason: why },
         }
     }
 }
@@ -230,8 +235,13 @@ impl SessionAdmission {
                 .held(&self.workspace.to_string())
                 .is_some_and(|reading| !reading.member)
         };
-        match (&self.pinned, self.current(workspaces)) {
-            (Pinned::Member { .. }, Pinned::Own) if hosted_here() => Refusal::Moved,
+        let withdrawn = self
+            .caller
+            .execution_lease()
+            .and_then(|lease| lease.ended_because().map(str::to_owned));
+        match (&self.pinned, self.current(workspaces), withdrawn) {
+            (_, _, Some(why)) => Refusal::Withdrawn { why },
+            (Pinned::Member { .. }, Pinned::Own, None) if hosted_here() => Refusal::Moved,
             _ => Refusal::Ended,
         }
     }
@@ -459,6 +469,16 @@ impl Workspaces {
 /// those of a member copy whose enrollment moved.
 pub(super) struct ExecutionPins {
     entries: Mutex<HashMap<uuid::Uuid, ExecutionEntry>>,
+    /// The runs of agents a device runs for its person under the person's admission, each its
+    /// own execution ([`DelegatedRun`]).
+    delegated: Mutex<HashMap<uuid::Uuid, DelegatedEntry>>,
+}
+
+struct DelegatedEntry {
+    workspace: WorkspaceId,
+    /// The agent the run is: what decides whether it ends.
+    agent: Caller,
+    lease: tilo_actions::remote::ExecutionLease,
 }
 
 struct ExecutionEntry {
@@ -471,6 +491,7 @@ impl ExecutionPins {
     pub(super) fn new() -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
+            delegated: Mutex::default(),
         }
     }
 
@@ -486,19 +507,40 @@ impl ExecutionPins {
         }
     }
 
-    /// End now every run admitted to `workspace` that `ends` gives words for, each with them:
-    /// what its client reads on its next call. How a run ends when what admitted it is withdrawn,
-    /// whatever withdrew it ([`super::Workspaces::end_runs_because`]): a run is never left to
-    /// find out on its own next call.
+    /// End now every run admitted to `workspace` (`None`: to any) whose caller `ends` gives words
+    /// for, each with them: what its client reads on its next call
+    /// ([`super::Workspaces::end_callers`]).
     pub(super) fn end_runs_because(
         &self,
-        workspace: WorkspaceId,
-        ends: &dyn Fn(&SessionAdmission) -> Option<String>,
+        workspace: Option<WorkspaceId>,
+        ends: super::EndsCaller<'_>,
     ) {
-        // Read with the registry released: a run that ends meanwhile unregisters itself.
-        for admission in self.admissions(workspace).unwrap_or_default() {
-            if let Some(why) = ends(&admission) {
+        let admissions = self
+            .entries
+            .lock_recover()
+            .values()
+            .filter(|entry| workspace.is_none_or(|workspace| entry.workspace == workspace))
+            .filter(|entry| entry.lease.is_live())
+            .filter_map(|entry| entry.admission.upgrade())
+            .collect::<Vec<_>>();
+        // Ended with the registry released: a run that ends unregisters itself.
+        for admission in admissions {
+            if let Some(why) = ends(admission.caller()) {
                 admission.caller().retire_execution_because(&why);
+            }
+        }
+        // An agent's run under its person's admission ends alone, by the agent it is: the
+        // person's admission, and their other work on the device, go on.
+        let delegated = self
+            .delegated
+            .lock_recover()
+            .values()
+            .filter(|entry| workspace.is_none_or(|workspace| entry.workspace == workspace))
+            .map(|entry| (entry.agent.clone(), entry.lease.clone()))
+            .collect::<Vec<_>>();
+        for (agent, lease) in delegated {
+            if let Some(why) = ends(&agent) {
+                lease.close_because(why);
             }
         }
     }
@@ -601,6 +643,71 @@ impl Drop for ExecutionPins {
             .values()
         {
             entry.lease.close();
+        }
+    }
+}
+
+/// The run of an agent a device of its person's runs, under its person's admission
+/// ([`super::Workspaces::delegated_run`]): an execution of its own, which ends alone when the
+/// agent may act no more ([`super::Workspaces::end_callers`]), while the person's run goes on.
+pub struct DelegatedRun {
+    id: uuid::Uuid,
+    lease: tilo_actions::remote::ExecutionLease,
+    pins: Weak<ExecutionPins>,
+}
+
+impl DelegatedRun {
+    /// Whether the agent's run goes on: refused, in the words whatever ended it gave, once it
+    /// ended.
+    ///
+    /// # Errors
+    /// The run ended.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if self.lease.is_live() {
+            return Ok(());
+        }
+        Err(self
+            .lease
+            .ended_because()
+            .map_or(Refusal::Ended, |why| Refusal::Withdrawn {
+                why: why.to_owned(),
+            }))
+    }
+
+    /// Ready once the agent's run ended.
+    pub fn ended(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        self.lease.closed()
+    }
+}
+
+impl Drop for DelegatedRun {
+    fn drop(&mut self) {
+        self.lease.close();
+        if let Some(pins) = self.pins.upgrade() {
+            pins.delegated.lock_recover().remove(&self.id);
+        }
+    }
+}
+
+impl Workspaces {
+    /// The run of `agent`, which a device of its person's runs under the person's run
+    /// `admission`: an execution of its own, ended by the agent it is alone.
+    #[must_use]
+    pub fn delegated_run(&self, admission: &SessionAdmission, agent: &Caller) -> DelegatedRun {
+        let lease = tilo_actions::remote::ExecutionLease::mint();
+        let id = uuid::Uuid::new_v4();
+        self.inner.executions.delegated.lock_recover().insert(
+            id,
+            DelegatedEntry {
+                workspace: admission.workspace,
+                agent: agent.clone(),
+                lease: lease.clone(),
+            },
+        );
+        DelegatedRun {
+            id,
+            lease,
+            pins: Arc::downgrade(&self.inner.executions),
         }
     }
 }

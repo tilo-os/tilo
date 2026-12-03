@@ -273,6 +273,17 @@ impl AppBrokerState {
                     .workspace()
                     .ok_or("an exact admitted workspace is required")?;
                 let person = super::person_id_for_root(certificate.user_public_key);
+                // A key a device made for an agent it runs signs that agent's calls on that
+                // device; it never enters a workspace as an agent of its own.
+                if certificate.capabilities.agent.is_some()
+                    && !tilo_member_types::is_key_agent(agent, &certificate.device_public_key)
+                {
+                    return Err(
+                        "this key was made by a device for an agent that device runs, \
+                                so it acts only through that device"
+                            .into(),
+                    );
+                }
                 if certificate.capabilities.agent.is_none()
                     || grant != Some(certificate)
                     || caller
@@ -517,6 +528,11 @@ impl AppBrokerState {
             .certificate
             .as_ref()
             .ok_or("original certificate unavailable")?;
+        // An agent's grant is never its person, whoever presents it: only a key its person made
+        // for their own programs acts as them ([`tilo_user_identity::DeviceCapabilities::own_key_in`]).
+        if certificate.capabilities.agent.is_some() && !certificate.capabilities.server_key {
+            return Err("an agent's key acts in its agent's own run, never as its person".into());
+        }
         if caller.acting().person_id() != Some(admission.admitted.actor_key.as_str())
             || caller.user_public_key() != Some(&certificate.user_public_key)
             || caller.device_public_key() != Some(&certificate.device_public_key)

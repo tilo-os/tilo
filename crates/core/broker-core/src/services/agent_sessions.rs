@@ -50,6 +50,20 @@ pub trait AgentRoster: Send + Sync {
         let _ = workspace;
         format!("the workspace keeps no active agent {agent}")
     }
+    /// That `agent` acts in `workspace`: [`Self::lists`] lists it, and otherwise why not, in the
+    /// words of [`Self::refusal`]. The one answer every admission of an agent asks.
+    ///
+    /// # Errors
+    /// The workspace does not list `agent` active for its person.
+    fn admits(&self, workspace: &str, agent: &tilo_member_types::MemberId) -> Result<(), String> {
+        if self.lists(workspace, agent) {
+            return Ok(());
+        }
+        Err(self.refusal(
+            workspace,
+            agent.as_agent().map_or_else(|| agent.id(), |(id, _)| id),
+        ))
+    }
     /// What `agent` may spend on the day its person counts: the limit its
     /// person set and what it spent of it. `None` where this host reads no
     /// such record, and then the agent works unmetered.

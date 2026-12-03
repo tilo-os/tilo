@@ -5924,6 +5924,7 @@ impl PersonDispatch {
                 provider,
                 admission,
                 agent: None,
+                delegated: None,
                 projection: Some(projection),
                 pressed,
                 own_shell,
@@ -6064,29 +6065,31 @@ impl Daemon {
         // its person.
         // The key signs each call of the agent's, as a device's agent's own key signs its
         // calls, so what it changes is the agent's own.
-        let provider: Arc<dyn ActionProvider + Send + Sync> =
-            match admission.caller().acting().agent_id() {
-                Some(agent) => {
-                    let signer =
-                        AgentSigner::held(workspace, key.cert().clone(), key.key().clone())
-                            .map_err(io::Error::other)?;
-                    let run = broker
-                        .certified_agent_run(
-                            &key_person(&admission),
-                            admission.presentation(),
-                            (agent, Some(admission.certificate())),
-                        )
-                        .map_err(io::Error::other)?;
-                    Arc::new(Signed::new(run, Some(signer)))
-                }
-                None => broker
-                    .certified_local_action_provider(
+        let provider: Arc<dyn ActionProvider + Send + Sync> = match admission
+            .caller()
+            .acting()
+            .agent_id()
+        {
+            Some(agent) => {
+                let signer = AgentSigner::held(workspace, key.cert().clone(), key.key().clone())
+                    .map_err(io::Error::other)?;
+                let run = broker
+                    .certified_agent_run(
                         admission.caller(),
-                        admission.presentation(),
-                        false,
+                        tilo_app_host::collab_broker::AgentsPerson::Key(admission.certificate()),
+                        (agent, Some(admission.certificate())),
                     )
-                    .map_err(io::Error::other)?,
-            };
+                    .map_err(io::Error::other)?;
+                Arc::new(Signed::new(run, Some(signer)))
+            }
+            None => broker
+                .certified_local_action_provider(
+                    admission.caller(),
+                    admission.presentation(),
+                    false,
+                )
+                .map_err(io::Error::other)?,
+        };
         admission
             .check(self.workspaces.copies())
             .map_err(io::Error::other)?;
@@ -6099,6 +6102,7 @@ impl Daemon {
                 policy_time: self.policy_origin.capture().map_err(io::Error::other)?,
                 provider,
                 agent: Some(admission.caller().clone()),
+                delegated: None,
                 admission,
                 projection: None,
                 pressed: None,
@@ -6143,23 +6147,6 @@ async fn list_key_agent(
                  and adding it to the workspace's agents was refused: {error}"
             )
         })
-}
-
-/// The person an agent's key `admission` admitted acts for: their root, at the key that carries
-/// the run, in its workspace and execution. The agent's run carries their admission; the
-/// agent's calls are still its own.
-fn key_person(admission: &tilo_workspace_service::workspaces::SessionAdmission) -> Caller {
-    let (cert, agent) = (admission.certificate(), admission.caller());
-    let person = Caller::authenticated(cert.user_public_key, cert.device_public_key)
-        .from_foreign_device(agent.is_foreign_device());
-    let person = match agent.workspace() {
-        Some(workspace) => person.in_workspace(workspace),
-        None => person,
-    };
-    match agent.execution_lease() {
-        Some(lease) => person.in_execution(lease),
-        None => person,
-    }
 }
 
 impl Daemon {
@@ -7416,6 +7403,9 @@ struct AdmittedRuntimeSession {
     admission: Arc<tilo_workspace_service::workspaces::SessionAdmission>,
     /// The agent this run is, under a key of its own: who its calls go as.
     agent: Option<Caller>,
+    /// The agent's own run, where a device of its person's runs it under their admission: it
+    /// ends alone once the agent may act no more, while the person's run goes on.
+    delegated: Option<tilo_workspace_service::workspaces::DelegatedRun>,
     projection: Option<Caller>,
     /// Where on the shell's screen the person pressed the call, when this dispatch serves their
     /// press: the device and the app are filled in where the call is kept.
@@ -7517,6 +7507,9 @@ impl AdmittedRuntimeSession {
         if let Some(revoked) = workspaces.copies().revoked(self.admission.certificate()) {
             tracing::warn!("a revoked key asked to act; this call is refused");
             return Err(revoked);
+        }
+        if let Some(delegated) = &self.delegated {
+            delegated.check()?;
         }
         self.admission.check(workspaces.copies())
     }
@@ -8177,11 +8170,13 @@ impl RuntimeActionProvider {
                 ),
             )
             .map_err(io::Error::other)?;
+        let own_run = self.workspaces.copies().delegated_run(&admission, &agent);
         let run = self.run_as(AdmittedRuntimeSession {
             policy_time: policy_time.clone(),
             provider: Arc::new(Signed::new(delegated, Some(signer))),
             admission,
             agent: Some(agent.clone()),
+            delegated: Some(own_run),
             projection: None,
             pressed: None,
             own_shell: false,
@@ -8259,6 +8254,7 @@ impl RuntimeActionProvider {
                 provider,
                 admission,
                 agent: caller.acting().is_agent().then(|| caller.clone()),
+                delegated: None,
                 projection: None,
                 pressed: None,
                 own_shell: false,

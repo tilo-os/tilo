@@ -535,10 +535,27 @@ impl HeldKey {
         if *key != self.cert.device_public_key {
             return Err("no key this program holds".to_owned());
         }
-        match self.revocation(&self.cert.user_public_key, key)? {
-            Some(_) => Err(REVOKED.to_owned()),
-            None => Ok((&self.cert, &self.key)),
+        // The one rule of what a revocation refuses, as every admission asks it: the key's own,
+        // or that of the key that issued it. A revocation that could not be read refuses too.
+        let unread = std::cell::RefCell::new(None);
+        let refused = tilo_user_identity::revocation::cert_refused(
+            &self.cert,
+            None,
+            |person, key| match self.revocation(person, key) {
+                Ok(entry) => entry.map(|entry| entry.revoked_at_ns),
+                Err(error) => {
+                    unread.borrow_mut().get_or_insert(error);
+                    Some(0)
+                }
+            },
+        );
+        if let Some(error) = unread.into_inner() {
+            return Err(error);
         }
+        if refused {
+            return Err(REVOKED.to_owned());
+        }
+        Ok((&self.cert, &self.key))
     }
 }
 

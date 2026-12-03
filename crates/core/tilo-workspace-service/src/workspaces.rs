@@ -114,7 +114,7 @@ pub use member::{AdmittedWrite, CONFINED_HOLDS_NONE, MemberDevice, MemberMateria
 pub mod remake;
 mod run_admission;
 pub mod still_arriving;
-pub use run_admission::{Refusal, SessionAdmission};
+pub use run_admission::{DelegatedRun, Refusal, SessionAdmission};
 mod carried;
 mod host_invitations;
 mod hosts;
@@ -1273,6 +1273,9 @@ struct WorkspacesInner {
     /// What hears of each device revoked here, by its person's and its own key
     /// ([`Workspaces::on_device_revoked`]).
     revoked: std::sync::RwLock<Vec<DeviceRevoked>>,
+    /// What ends its share of the calls of callers that may act no more
+    /// ([`Workspaces::on_callers_ended`]).
+    callers_ended: std::sync::RwLock<Vec<CallersEnded>>,
     host: WorkspaceServices,
     /// The registries a workspace made here starts with
     /// ([`crate::service::ServiceConfig::founding_registries`]).
@@ -1682,6 +1685,14 @@ pub type Register = fn(&Workspaces);
 /// What hears of a device revoked, by its person's key and its own ([`Workspaces::on_device_revoked`]).
 pub type DeviceRevoked = Arc<dyn Fn(&[u8; 32], &[u8; 32]) + Send + Sync>;
 
+/// Which callers may act no more ([`Workspaces::end_callers`]): the words each one's client
+/// reads, or `None` for a caller that acts on.
+pub type EndsCaller<'a> = &'a dyn Fn(&tilo_actions::remote::Caller) -> Option<String>;
+
+/// What ends its share of the calls of callers that may act no more, in one workspace or (`None`)
+/// in all of them ([`Workspaces::on_callers_ended`]).
+pub type CallersEnded = Arc<dyn Fn(Option<&str>, EndsCaller<'_>) + Send + Sync>;
+
 /// What a read of a record found ([`Workspaces::resource_document_after`]): it, or the news that
 /// it is on its way here.
 pub enum RecordRead {
@@ -1793,6 +1804,26 @@ impl Workspaces {
     /// ends ([`Self::end_key`]).
     pub fn on_device_revoked(&self, heard: DeviceRevoked) {
         self.inner.revoked.write_recover().push(heard);
+    }
+
+    /// End now everything that callers `ends` gives words for started in `workspace` (`None`: in
+    /// every workspace), each with them: what its client reads on its next look. The one way
+    /// what a caller started ends when it may act no more, whatever the reason: its runs here
+    /// end, and everything registered with [`Self::on_callers_ended`] ends its share (a broker's
+    /// jobs, live views, asks and tools).
+    pub fn end_callers(&self, workspace: Option<WorkspaceId>, ends: EndsCaller<'_>) {
+        self.inner.executions.end_runs_because(workspace, ends);
+        let workspace = workspace.map(|workspace| workspace.to_string());
+        let ended = self.inner.callers_ended.read_recover().clone();
+        for ended in ended {
+            ended(workspace.as_deref(), ends);
+        }
+    }
+
+    /// Hand `ended` the callers [`Self::end_callers`] ends from now on, to end what it keeps for
+    /// them beside the workspaces.
+    pub fn on_callers_ended(&self, ended: CallersEnded) {
+        self.inner.callers_ended.write_recover().push(ended);
     }
 
     /// End at once every live link the key `device` of the person `user` holds here, as its
@@ -2082,6 +2113,7 @@ impl Workspaces {
             inner: Arc::new(WorkspacesInner {
                 kept: std::sync::Mutex::default(),
                 revoked: std::sync::RwLock::default(),
+                callers_ended: std::sync::RwLock::default(),
                 founding_registries: host.founding_registries.clone(),
                 live: std::sync::OnceLock::new(),
                 frames_arriving: std::sync::Mutex::default(),

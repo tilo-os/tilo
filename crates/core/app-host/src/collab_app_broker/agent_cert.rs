@@ -44,9 +44,7 @@ impl AppBrokerState {
             .agents
             .as_deref()
             .ok_or("this host reads no workspace's agents")?
-            .lists(workspace, agent)
-            .then_some(())
-            .ok_or_else(|| format!("the workspace lists no agent {}", agent.id()))
+            .admits(workspace, agent)
     }
 
     /// The session `session` of `agent`, while it answers a turn in `workspace`: the workspace
@@ -174,9 +172,7 @@ pub(super) fn admit_listed_agent(
     // The agent the device's person runs: the record names it for them, not another person's
     // agent of the same id.
     let agent = tilo_member_types::MemberId::agent(agent_id, admitted.actor_key.clone());
-    if !roster.lists(workspace, &agent) {
-        return Err(roster.refusal(workspace, agent_id));
-    }
+    roster.admits(workspace, &agent)?;
     admitted.role = roles::agent_policy::role(admitted.role);
     admitted.agent_id = Some(agent_id.to_string());
     // A session one of its person's devices handed the agent is delegated; an agent acting on

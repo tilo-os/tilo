@@ -479,12 +479,10 @@ async fn retiring_an_agent_ends_its_keys_runs_as_the_record_changes() {
     )
     .await
     .expect("the person removes the reviewer");
-    tilo_test_env::within("the removed agent's key acts no more", async {
-        while runs[0].1.caller().execution_is_live() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    assert!(
+        !runs[0].1.caller().execution_is_live(),
+        "the removed agent's key acts no more once the removal answers"
+    );
     assert!(
         runs[1].1.caller().execution_is_live(),
         "another agent's key goes on"
@@ -541,12 +539,11 @@ async fn a_paused_agents_key_is_refused_until_it_works_again() {
     ask(workspaces, &workspace, &owner, state("pause-agent"))
         .await
         .expect("the person pauses the agent");
-    tilo_test_env::within("the paused agent's run ends", async {
-        while run.caller().execution_is_live() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    // Answered from the list as written, on any thread, from the moment the pause answers.
+    assert!(
+        !run.caller().execution_is_live(),
+        "the paused agent's run ended with the pause"
+    );
     let ended = run.caller().execution_ended_words();
     assert!(ended.contains("paused"), "the run says why: {ended}");
     for _ in 0..2 {
@@ -562,12 +559,11 @@ async fn a_paused_agents_key_is_refused_until_it_works_again() {
     ask(workspaces, &workspace, &owner, state("resume-agent"))
         .await
         .expect("the person lets the agent work again");
-    tilo_test_env::within("the agent works again", async {
-        while workspaces.key_agent_refusal(run.caller()).is_some() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    assert_eq!(
+        workspaces.key_agent_refusal(run.caller()),
+        None,
+        "the agent works again from the moment its person says so"
+    );
     let again = admit().await.expect("the key's next run is admitted");
     assert!(again.caller().execution_is_live(), "and runs");
     following.abort();

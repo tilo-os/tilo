@@ -231,7 +231,7 @@ impl Workspaces {
     /// workspace, as its client reads it: the workspace's record of its agents, as this device
     /// follows it ([`FollowedAgents`]), does not list its agent active for its person. `None`
     /// for a caller that is no agent's key, and for one whose agent the record lists. Refused,
-    /// never let through, while this device follows no list of agents.
+    /// never let through, on a device that follows no list of agents.
     #[cfg(feature = "apps")]
     pub(crate) fn key_agent_refusal(&self, caller: &Caller) -> Option<String> {
         use tilo_broker_core::services::AgentRoster as _;
@@ -243,10 +243,10 @@ impl Workspaces {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .upgrade();
         let Some(followed) = followed else {
+            // Only a device that runs agents follows its workspaces' agents, from its start:
+            // one that follows none never takes an agent's call.
             return Some(
-                "this device doesn't follow the workspace's agents yet, so no agent's key acts \
-                 here; try again in a moment"
-                    .into(),
+                "this device doesn't run agents, so no agent's key acts through it".into(),
             );
         };
         let (Some(workspace), Some(person)) =
@@ -255,19 +255,30 @@ impl Workspaces {
             return Some(followed.refusal("", agent));
         };
         let member = tilo_member_types::MemberId::agent(agent, person);
-        (!followed.lists(workspace, &member)).then(|| followed.refusal(workspace, agent))
+        followed.admits(workspace, &member).err()
     }
 
-    /// End now every run admitted to `workspace` that `ends` gives words for, each with them: the
-    /// words its client reads on its next call. The one way a run ends when what admitted it is
-    /// withdrawn, whatever withdrew it: an agent the workspace's list no longer names
-    /// ([`FollowedAgents::follow`]), or a key its person revoked.
-    pub fn end_runs_because(
-        &self,
-        workspace: WorkspaceId,
-        ends: &dyn Fn(&super::super::run_admission::SessionAdmission) -> Option<String>,
-    ) {
-        self.inner.executions.end_runs_because(workspace, ends);
+    /// Read `workspace`'s list of its agents again where this device's own write of `app`'s
+    /// record `record` was that list, before the write answers: the follower's next answer is
+    /// the list as written ([`FollowedAgents`]).
+    #[cfg(feature = "apps")]
+    pub(crate) async fn read_wrote_agents(&self, workspace: &str, app: &str, record: &str) {
+        let list = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+        if app != tilo_workspace_agent::OWNER
+            || (record != list
+                && tilo_resource_store::content_resource(record).is_none_or(|(_, id)| id != list))
+        {
+            return;
+        }
+        let followed = self
+            .inner
+            .followed_agents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade();
+        if let Some(followed) = followed {
+            followed.read(self, workspace.to_owned()).await;
+        }
     }
 
     /// The agents that work in `workspace`, as its list of its agents names them, each with the
@@ -645,6 +656,14 @@ pub(crate) fn key_agent(caller: &Caller) -> Option<&str> {
     tilo_member_types::is_key_agent(agent, caller.device_public_key()?).then_some(agent)
 }
 
+/// The agent a run is and the person it acts for, as the workspace's list must name them for it
+/// to go on: the agent's own caller, whichever key it acts under. `None` for a person's run.
+#[cfg(feature = "apps")]
+fn run_agent(caller: &Caller) -> Option<(&str, &str)> {
+    let agent = tilo_member_types::bare_agent_id(caller.acting().agent_id()?);
+    Some((agent, caller.acting().acted_for_person()?))
+}
+
 /// Why an agent the workspace's list does not name at all does not act there.
 #[cfg(feature = "apps")]
 fn unlisted(agent: &str) -> String {
@@ -734,6 +753,59 @@ impl FollowedAgents {
         }
     }
 
+    /// Read `workspace`'s list now and keep it, unless a read begun after this one kept it first;
+    /// the runs of every agent it does not name active end, each with why
+    /// ([`Workspaces::end_callers`]). A list that cannot be read names no agent until it reads,
+    /// and ends no run.
+    async fn read(&self, workspaces: &Workspaces, workspace: String) {
+        // Counted before the read: a write that begins while it reads leaves it behind.
+        let read_at = workspaces.agents_written(&workspace);
+        let read = workspaces.read_agents(&workspace).await;
+        let behind = |lists: &std::collections::HashMap<String, (u64, _)>| {
+            lists
+                .get(&workspace)
+                .is_some_and(|(kept_at, _)| *kept_at > read_at)
+        };
+        {
+            let mut lists = self
+                .lists
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if behind(&lists) {
+                return;
+            }
+            // Why an agent stopped is kept with the list that stops it, so a refusal never says
+            // less than the list it refuses by.
+            if let Some((_, stopped)) = &read {
+                self.stopped
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(workspace.clone(), stopped.clone());
+            }
+            let listed = read.as_ref().map(|(listed, _)| listed.clone());
+            lists.insert(workspace.clone(), (read_at, listed.unwrap_or_default()));
+        }
+        let Some((listed, stopped)) = read else {
+            return;
+        };
+        // Where the list's change lands here, whichever device wrote it, the runs of an agent it
+        // no longer names end with it: an agent paused or taken out makes no further call, and
+        // none waits for its next call to find it gone.
+        if let Some(id) = WorkspaceId::parse(&workspace) {
+            workspaces.end_callers(Some(id), &|caller| {
+                let (agent, person) = run_agent(caller)?;
+                let named = |listed: &tilo_broker_core::services::ListedAgent| {
+                    listed.id == agent && listed.acts_for == person
+                };
+                (!listed.iter().any(named)).then(|| {
+                    stopped
+                        .get(agent)
+                        .map_or_else(|| unlisted(agent), |stopped| stopped.words().to_owned())
+                })
+            });
+        }
+    }
+
     /// Read every workspace's list now, one again on each write to it, and every one again when
     /// a workspace comes to be held here or a write went by unread; until the workspaces or this
     /// are gone. Spawned on the runtime the workspaces run on.
@@ -770,45 +842,7 @@ impl FollowedAgents {
                 written.take().into_iter().collect::<Vec<_>>()
             };
             for workspace in read {
-                // Counted before the read: a write that begins while it reads leaves it behind.
-                let read_at = workspaces.agents_written(&workspace);
-                let Some((listed, stopped)) = workspaces.read_agents(&workspace).await else {
-                    followed
-                        .lists
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(workspace, (read_at, Vec::new()));
-                    continue;
-                };
-                // Where the list's change lands here, whichever device wrote it, the runs of an
-                // agent it no longer names end with it: a key acting as a retired agent makes no
-                // further call, and none waits for its next call to find it gone.
-                if let Some(id) = WorkspaceId::parse(&workspace) {
-                    workspaces.end_runs_because(id, &|admission| {
-                        let caller = admission.caller();
-                        let agent = tilo_member_types::bare_agent_id(caller.acting().agent_id()?);
-                        let person = caller.acting().acted_for_person();
-                        let named = |listed: &tilo_broker_core::services::ListedAgent| {
-                            listed.id == agent && Some(listed.acts_for.as_str()) == person
-                        };
-                        (!listed.iter().any(named)).then(|| {
-                            stopped.get(agent).map_or_else(
-                                || unlisted(agent),
-                                |stopped| stopped.words().to_owned(),
-                            )
-                        })
-                    });
-                }
-                followed
-                    .stopped
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(workspace.clone(), stopped);
-                followed
-                    .lists
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(workspace, (read_at, listed));
+                followed.read(&workspaces, workspace).await;
             }
             drop((workspaces, followed));
             every = false;

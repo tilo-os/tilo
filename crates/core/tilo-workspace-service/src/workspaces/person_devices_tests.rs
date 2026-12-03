@@ -1260,6 +1260,8 @@ async fn an_agent_retired_on_one_device_ends_its_keys_runs_on_the_other() {
         DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces),
     );
     let agent = tilo_member_types::key_agent_id(&agent_cert.device_public_key);
+    // What lands on the laptop is heard of as it lands, never looked for again and again.
+    let mut laptop_writes = laptop.workspaces().document_writes();
     super::super::fixtures::ask_agents(
         desk.workspaces(),
         &own,
@@ -1305,7 +1307,7 @@ async fn an_agent_retired_on_one_device_ends_its_keys_runs_on_the_other() {
     );
     tilo_test_env::within("the laptop reads the agent listed", async {
         while !listed(laptop.workspaces()).await {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            let _ = laptop_writes.recv().await;
         }
     })
     .await;
@@ -1326,22 +1328,14 @@ async fn an_agent_retired_on_one_device_ends_its_keys_runs_on_the_other() {
         !listed(laptop.workspaces()).await,
         "the laptop's list no longer names the agent"
     );
-    tilo_test_env::within("the desktop reads the agent taken out", async {
-        while listed(desk.workspaces()).await {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
-    let ended = tokio::time::timeout(Duration::from_secs(20), async {
-        while run.caller().execution_is_live() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    let lease = run
+        .caller()
+        .execution_lease()
+        .expect("the key's run is an execution");
+    tilo_test_env::within("the desktop ends the retired agent's run", lease.closed()).await;
     assert!(
-        ended.is_ok(),
-        "the desktop ends the retired agent's run; its roster names {:?}",
-        followed_agents(&followed, &own)
+        !listed(desk.workspaces()).await,
+        "the desktop ended the run as its list stopped naming the agent"
     );
     following.abort();
     drop(laptop);

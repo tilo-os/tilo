@@ -1110,13 +1110,12 @@ impl WorkspaceGrants for MemberListGrants {
 }
 
 /// The agents each workspace this device keeps names in its own record of its agents: whom the
-/// broker admits as an agent acting for its person there, read again each time it asks, whether
-/// or not a desktop session runs. What each spent is counted by the desktop session.
+/// broker admits as an agent acting for its person there, followed from its writes, whether or
+/// not a desktop session runs. What each spent is counted by the desktop session.
 pub(crate) struct RecordedAgents {
-    workspaces: std::sync::Weak<ServiceWorkspaces>,
     session: Arc<tilo_app_host::seat::SeatAgents>,
-    /// Each workspace's agents as its list was last read, followed from its writes: what the
-    /// app runtime's own thread is answered from, since it never waits on the workspaces.
+    /// Each workspace's agents as its list was last read, followed from its writes: what every
+    /// call is answered from, never waiting on the workspaces.
     followed: Arc<tilo_workspace_service::workspaces::FollowedAgents>,
 }
 
@@ -1128,27 +1127,16 @@ impl RecordedAgents {
     ) -> Self {
         let followed = tilo_workspace_service::workspaces::FollowedAgents::new(workspaces.copies());
         tilo_rt::part().spawn(Arc::clone(&followed).follow());
-        Self {
-            workspaces: Arc::downgrade(workspaces),
-            session,
-            followed,
-        }
+        Self { session, followed }
     }
 }
 
 impl tilo_app_host::services::AgentRoster for RecordedAgents {
     fn listed(&self, workspace: &str) -> Vec<tilo_app_host::services::ListedAgent> {
-        let Some(workspaces) = self.workspaces.upgrade() else {
-            return Vec::new();
-        };
-        // The app runtime's own thread never waits on the workspaces: it is answered from the
-        // list as last followed, which names nobody while a write of it is newer than the read.
-        // Any other thread reads the list as it stands.
-        if tilo_rt::part().is_runtime_thread() {
-            return self.followed.listed(workspace);
-        }
-        let workspace = workspace.to_owned();
-        block_on_owned(async move { workspaces.copies().listed_agents(&workspace).await })
+        // Every thread is answered from the list as last followed, which this device's own write
+        // of it reads again before it answers, and which names nobody while another device's
+        // write of it is newer than the read.
+        self.followed.listed(workspace)
     }
 
     fn spend(&self, workspace: &str, agent: &str) -> Option<runtime_collab::AgentSpend> {

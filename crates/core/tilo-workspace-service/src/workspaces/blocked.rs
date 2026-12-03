@@ -307,6 +307,9 @@ impl Workspaces {
         if self.reads_blocked(workspace, app, record) {
             self.refresh_blocked().await;
         }
+        // An agent paused, taken out or listed is answered as such from the call after the write.
+        #[cfg(feature = "apps")]
+        self.read_wrote_agents(workspace, app, record).await;
     }
 
     /// Read the blocked-keys record and the record of the operator's devices

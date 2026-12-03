@@ -216,6 +216,7 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
             provider: qualified,
             admission,
             agent: None,
+            delegated: None,
             projection: Some(owner.clone()),
             pressed: None,
             own_shell: false,
@@ -262,6 +263,7 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
                 provider: Arc::new(AsksFirst),
                 admission: Arc::clone(&session.admission),
                 agent: None,
+                delegated: None,
                 projection: Some(owner.clone()),
                 pressed: Some(runtime_collab::wire::shell::ShellPress {
                     instance: "p1".to_owned(),
@@ -364,6 +366,7 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
                 provider: Arc::clone(&session.provider),
                 admission: Arc::clone(&session.admission),
                 agent: None,
+                delegated: None,
                 projection: Some(Caller::local_person(actor.clone()).in_workspace(&workspace_id)),
                 pressed: None,
                 own_shell: false,
@@ -4529,10 +4532,10 @@ fn an_own_keys_run_is_the_agent_its_workspace_lists() {
     assert!(page.is_ok(), "the agent's run lists: {page:?}");
 
     take_out(&daemon, &workspace, &agent);
-    let deadline = Instant::now() + tilo_test_env::hang_bound();
-    while caller.execution_is_live() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    assert!(
+        !caller.execution_is_live(),
+        "the key's run ended as the removal answered"
+    );
     let ended = caller.execution_ended_words();
     assert!(
         ended.contains("taken out of the workspace"),
@@ -4546,6 +4549,66 @@ fn an_own_keys_run_is_the_agent_its_workspace_lists() {
         refused.contains("taken out of the workspace"),
         "the key's next run is refused in the same words: {refused}"
     );
+}
+
+const DEVICE_AGENT_OUT_TEST: &str =
+    "device::services::tests::an_agent_this_device_runs_ends_alone_once_taken_out";
+
+/// An agent this computer runs for its person, under their admission, ends alone once its person
+/// takes it out: its run is refused from then on, saying why, while the person's admission and
+/// their own run on this computer go on.
+#[test]
+fn an_agent_this_device_runs_ends_alone_once_taken_out() {
+    use tilo_actions::remote::{ActionProvider as _, CatalogueQuery};
+
+    let Some(root) = isolated_root(DEVICE_AGENT_OUT_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (run, agent) = the_devices_agent(&daemon, &workspace, "scout");
+    let lists = |provider: &RuntimeActionProvider, caller: &Caller| {
+        provider
+            .query(caller, CatalogueQuery::default())
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("answered in time")
+            .map(drop)
+    };
+    lists(&run, &agent).expect("the agent's run lists");
+    let (person_run, person) = {
+        let _runtime = tilo_rt::app().handle().enter();
+        daemon.connection_tree_in(Some(&workspace)).unwrap()
+    };
+    let person_lists = || {
+        let _runtime = tilo_rt::app().handle().enter();
+        person_run
+            .query(&person, CatalogueQuery::default())
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("answered in time")
+            .map(drop)
+    };
+    person_lists().expect("the person's own run lists");
+
+    let id = tilo_member_types::bare_agent_id(agent.acting().agent_id().unwrap()).to_owned();
+    take_out(&daemon, &workspace, &id);
+    let refused = format!(
+        "{:?}",
+        lists(&run, &agent).expect_err("the agent's run ended")
+    );
+    assert!(
+        refused.contains("taken out of the workspace"),
+        "the agent's run says why it ended: {refused}"
+    );
+    let admission = &run.session.as_ref().unwrap().admission;
+    assert!(
+        admission.caller().execution_is_live(),
+        "the person's admission the agent ran under goes on"
+    );
+    person_lists().expect("the person's own run on this computer goes on");
 }
 
 const HELD_KEY_RUN_TEST: &str =
@@ -4602,14 +4665,10 @@ fn a_keys_run_its_link_holds_is_refused_once_its_agent_is_taken_out() {
         &workspace,
         &tilo_member_types::key_agent_id(&cert.device_public_key),
     );
-    let deadline = Instant::now() + tilo_test_env::hang_bound();
-    let refused = loop {
-        match ask() {
-            Err(refused) => break format!("{refused:?}"),
-            Ok(()) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-            Ok(()) => panic!("the run the key's sessions held still answers"),
-        }
-    };
+    let refused = format!(
+        "{:?}",
+        ask().expect_err("the run the key's sessions held answers no more")
+    );
     assert!(
         refused.contains("taken out of the workspace"),
         "the held run is refused, saying why: {refused}"

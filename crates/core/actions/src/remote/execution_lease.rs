@@ -20,6 +20,8 @@ pub struct ExecutionLease {
     closed: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Why it was closed, in the words the run's caller reads, where whoever closed it said.
     why: std::sync::Arc<std::sync::OnceLock<String>>,
+    /// Who waits for it to close ([`Self::closed`]).
+    waiting: std::sync::Arc<std::sync::Mutex<Vec<std::task::Waker>>>,
 }
 impl PartialEq for ExecutionLease {
     fn eq(&self, other: &Self) -> bool {
@@ -43,6 +45,7 @@ impl ExecutionLease {
             minted: next(),
             closed: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             why: std::sync::Arc::default(),
+            waiting: std::sync::Arc::default(),
         }
     }
 
@@ -59,6 +62,40 @@ impl ExecutionLease {
             std::sync::atomic::Ordering::Acquire,
         );
         self.live.store(false, std::sync::atomic::Ordering::Release);
+        let waiting = std::mem::take(
+            &mut *self
+                .waiting
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for waker in waiting {
+            waker.wake();
+        }
+    }
+
+    /// Ready once this execution is closed, whoever closes it.
+    pub fn closed(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let lease = self.clone();
+        std::future::poll_fn(move |context| {
+            if !lease.is_live() {
+                return std::task::Poll::Ready(());
+            }
+            {
+                let mut waiting = lease
+                    .waiting
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !waiting.iter().any(|waker| waker.will_wake(context.waker())) {
+                    waiting.push(context.waker().clone());
+                }
+            }
+            // Closed between the look and the wait: its wakers were taken before this one.
+            if lease.is_live() {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
     }
 
     /// [`Self::close`], saying why in the words the run's caller reads on its next call: what
