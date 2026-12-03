@@ -835,7 +835,7 @@ async fn an_agent_held_to_one_workspace_makes_another_only_at_its_persons_root()
             .facts
             .iter()
             .any(|fact| fact.label == "Kept at"
-                && fact.value.starts_with("alice-home, at 127.0.0.1:")),
+                && fact.value.starts_with("alice-home, run by 127.0.0.1:")),
         "the question names where it will live: {:?}",
         question.facts
     );
