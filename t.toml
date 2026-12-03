@@ -2645,6 +2645,7 @@ env = { T_SHARDS = "{shard}" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/vm-acceptance/{shard}/report/**"]
+evidence = ["/target/vm-acceptance/{shard}/report/**"]
 git = true
 timeout_secs = 10800
 on = ["dispatch"]
@@ -2663,6 +2664,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/boot-assessment/**"]
+evidence = ["/target/boot-assessment/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -2679,6 +2681,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/boot-assessment-release/**"]
+evidence = ["/target/boot-assessment-release/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3140,6 +3143,7 @@ needs = ["os-dev-disk-x86_64", "tilo-vm-binary-x86_64", "vm-cohort-x86_64", "vm-
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/vm-acceptance/report/**"]
+evidence = ["/target/vm-acceptance/report/**"]
 cache = false
 git = true
 timeout_secs = 10800
@@ -3159,6 +3163,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/encrypted-install-tpm/**"]
+evidence = ["/target/encrypted-install-tpm/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3179,6 +3184,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/measured-boot/**"]
+evidence = ["/target/measured-boot/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3198,6 +3204,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/secureboot-enrolment/**"]
+evidence = ["/target/secureboot-enrolment/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3215,6 +3222,7 @@ needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "fo
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-branch/**"]
+evidence = ["/target/e2e-branch/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3234,6 +3242,7 @@ needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "fo
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-agents/report/**"]
+evidence = ["/target/e2e-agents/report/**"]
 cache = false
 git = true
 timeout_secs = 5400
@@ -3254,6 +3263,7 @@ needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "fo
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-ws-branch/report/**"]
+evidence = ["/target/e2e-ws-branch/report/**"]
 cache = false
 git = true
 timeout_secs = 5400
@@ -3271,6 +3281,7 @@ needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "fo
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-remote/**"]
+evidence = ["/target/e2e-remote/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3288,6 +3299,7 @@ needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "fo
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-remote-use/**"]
+evidence = ["/target/e2e-remote-use/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3305,6 +3317,7 @@ needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "fo
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-remote-programs/**"]
+evidence = ["/target/e2e-remote-programs/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -3380,6 +3393,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/signin-e2e/**"]
+evidence = ["/target/signin-e2e/**"]
 timeout_secs = 14400
 on = ["dispatch"]
 heavy = true
@@ -4839,6 +4853,7 @@ needs = ["desktop-package-amd64"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["target/host-session-e2e/**"]
+evidence = ["target/host-session-e2e/**"]
 git = true
 timeout_secs = 5400
 on = ["dispatch"]
@@ -6717,6 +6732,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/server-installer-smoke/**"]
+evidence = ["/target/server-installer-smoke/**"]
 timeout_secs = 3600
 # It boots the medium in a KVM guest of its own; a shrunken host leaves the
 # guest's installer with too little memory to come up.
@@ -7087,6 +7103,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/flow-scenarios/four-devices/**"]
+evidence = ["/target/flow-scenarios/four-devices/**"]
 cache = false
 git = true
 timeout_secs = 7200
@@ -7108,6 +7125,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/flow-scenarios/laptop-phone-server/**"]
+evidence = ["/target/flow-scenarios/laptop-phone-server/**"]
 cache = false
 git = true
 timeout_secs = 5400
@@ -7189,6 +7207,7 @@ env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/publish/os-dev-check/{arch}/**"]
+evidence = ["/target/publish/os-dev-check/{arch}/**"]
 git = true
 timeout_secs = 5400
 default = false
@@ -10047,6 +10066,7 @@ needs = ["image-vm-host", "image-hosted-guest"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/hosted-vm-measure/**"]
+evidence = ["/target/hosted-vm-measure/**"]
 timeout_secs = 3600
 default = false
 
