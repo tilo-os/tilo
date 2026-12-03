@@ -48,6 +48,6 @@ pub use schema::{
     WITHDRAW_COPY_ACTION, Writes, moves_record,
 };
 pub use store::{
-    CHANGED, CREATED, Live, RecordReader, Review, Source, Store, StoreError, UPDATED, Written,
-    Wrote, content_id, content_resource,
+    CHANGED, CREATED, CompiledDeclarations, Live, RecordReader, Review, Source, Store, StoreError,
+    UPDATED, Written, Wrote, content_id, content_resource,
 };

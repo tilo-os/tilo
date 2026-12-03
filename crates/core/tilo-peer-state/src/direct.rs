@@ -5949,7 +5949,7 @@ const CONTENT_STREAM: u8 = 2;
 const LINK_CONTENT: usize = 256;
 
 /// The content frames a reader holds before the links bringing them wait.
-const READER_CONTENT: usize = 256;
+const READER_CONTENT: usize = 32;
 
 /// Open a one-way stream on `transport` for what `kind` names
 /// ([`FRAMES_STREAM`]): the other device sorts its streams by that byte

@@ -1,7 +1,7 @@
 //! The tools this server offers an agent, as their definitions: what a
 //! listing of its tools answers.
 
-use super::{MAX_CALLS, Value, json};
+use super::{Value, json};
 
 /// The agent tools, built once.
 pub(crate) fn tool_definitions() -> &'static [Value] {
@@ -10,9 +10,9 @@ pub(crate) fn tool_definitions() -> &'static [Value] {
 }
 
 /// What `tilo_do` says of waiting where a call that names no wait is answered `pending`.
-const PENDING_BY_DEFAULT: &str = "past wait_ms (default 5000), `pending <id>` for tilo_status";
+const PENDING_BY_DEFAULT: &str = "past wait_ms (default 5000), `pending <id>`";
 /// What it says on a turn's own server, which holds such a call until its action has ended.
-const HELD_UNTIL_ENDED: &str = "a call is held until its action has ended, and answers `asked` at once where your person must allow it first; name wait_ms only for what is meant to keep going (a server started in a shell): past it, `pending <id>` for tilo_status";
+const HELD_UNTIL_ENDED: &str = "held until done (or `asked`); set wait_ms for long runs";
 
 /// `tools` as a server tells them that holds a call until its action has ended.
 pub(crate) fn held_until_ended(tools: &mut [Value]) {
@@ -30,7 +30,7 @@ pub(crate) fn held_until_ended(tools: &mut [Value]) {
 /// what its callers read, rather than the default it does not keep.
 pub(crate) fn holding_calls_for(tools: &mut [Value], wait: std::time::Duration) {
     let told_of_it = format!(
-        "past wait_ms (default {}), `pending <id>` for tilo_status",
+        "past wait_ms (default {}), `pending <id>`",
         wait.as_millis()
     );
     for tool in tools {
@@ -44,102 +44,101 @@ pub(crate) fn holding_calls_for(tools: &mut [Value], wait: std::time::Duration) 
 }
 
 fn tools() -> Vec<Value> {
-    let string = json!({"type":"string"});
-    let integer = json!({"type":"integer"});
-    let read = json!({"readOnlyHint":true,"openWorldHint":false});
-    let call = json!({
-        "type":"object",
-        "properties":{"path":string,"args":{"type":"object"}},
-        "required":["path"],
-        "additionalProperties":false
-    });
+    let s = json!({"type":"string"});
+    let i = json!({"type":"integer"});
+    let b = json!({"type":"boolean"});
+    let sa = json!({"type":"array","items":s});
+    let read = json!({"readOnlyHint":true});
+    let call = json!({"type":"object","properties":{"path":s,"args":{"type":"object"}},"required":["path"]});
     [
         (
             "tilo_ls",
-            "List what is in the workspace (`path` or `paths: [...]` up to 8). No path: the apps. `notes`: an app's resources, records and actions; `notes/Todo`: a note's children and actions; `notes/Todo#rename`: an action's parameters. A path is app[@window]/resource names (title, kind or key), stable across restarts; or `#12` kind: resources or actions; limit and cursor page.",
-            json!({"path":string,"paths":{"type":"array","minItems":1,"maxItems":8,"items":string},"kind":{"enum":["resources","actions"]},"limit":integer,"cursor":string}),
-            json!([]),
-            read.clone(),
+            "List apps (no path), resources/actions (`notes`, `notes/Todo`), or action params (`notes/Todo#rename`).",
+            json!({"path":s,"paths":sa,"kind":{"enum":["resources","actions"]},"limit":i,"cursor":s}),
+            &[][..],
+            Some(read.clone()),
         ),
         (
             "tilo_read",
-            "Read resource(s) as compact text (`path` or `paths: [...]` up to 8). `notes/Todo`: markdown, each block ending in the id (`^c01e`) block actions take; a long read ends with a cursor to pass back. `notes`: what the app publishes. The workspace's own records read the same way, by their app and path (`tilo.invocations/workspace`, `so.tilo.devices/devices`)",
-            json!({"path":string,"paths":{"type":"array","minItems":1,"maxItems":8,"items":string},"cursor":string,"max_chars":integer}),
-            json!([]),
-            read.clone(),
+            "Read resource(s) as text/markdown with block ids (`^id`). `paths`<=8.",
+            json!({"path":s,"paths":sa,"cursor":s,"max_chars":i}),
+            &[][..],
+            Some(read.clone()),
         ),
         (
             "tilo_do",
-            "Run an action: `{path: \"notes/Todo#append-paragraph\", args: {text: \"Buy milk\"}}`; several in order, stopping at a failure: `calls: [{path, args}, …]` (chain earlier step outputs via `$1.<field>`, `$prev.<field>`, `$1.path`). `notes#open` starts an app; `terminal#run` runs a shell `command`. Answers `ok` with the result or `failed: why`; past wait_ms (default 5000), `pending <id>` for tilo_status. An invocation_id never runs twice.",
-            json!({"path":string,"args":{"type":"object"},"calls":{"type":"array","minItems":1,"maxItems":MAX_CALLS,"items":call},"wait_ms":integer,"invocation_id":string}),
-            json!([]),
-            // Every hint is MCP's default: it may change anything, anywhere, and not idempotently.
-            json!({}),
+            "Run `path`+`args` or sequential `calls` (chain `$1.<field>`, `$prev.<field>`). `ok`/`failed`; past wait_ms (default 5000), `pending <id>`.",
+            json!({"path":s,"args":{"type":"object"},"calls":{"type":"array","items":call},"wait_ms":i,"invocation_id":s}),
+            &[][..],
+            None,
         ),
         (
             "tilo_link",
-            "A link a person opens to see what a path names (`notes/Todo`); only members open it. mode: app or desktop.",
-            json!({"path":string,"mode":{"enum":["app","desktop"]}}),
-            json!(["path"]),
-            read.clone(),
+            "Member link to `path` (mode: app|desktop).",
+            json!({"path":s,"mode":{"enum":["app","desktop"]}}),
+            &["path"][..],
+            Some(read.clone()),
         ),
         (
             "tilo_view",
-            "What a person's window shows for `path`: its labels, values and controls in reading order, each with its action. picture: the view as a PNG. Starts the app if needed.",
-            json!({"path":string,"picture":{"type":"boolean"},"scale":{"type":"number"}}),
-            json!(["path"]),
-            read.clone(),
+            "Read UI tree for `path` (controls+actions). `picture:true` adds PNG.",
+            json!({"path":s,"picture":b,"scale":{"type":"number"}}),
+            &["path"][..],
+            Some(read.clone()),
         ),
         (
             "tilo_find",
-            "Search what you may read here, best first: `{query: \"jam\"}`, app: \"notes\", read: 1..5 to read top hits inline. In query: in:here (this conversation), after:2026-11-10, before:…; no words needed then. Not the web or mail servers. Per hit: path, `path#action`, when said.",
-            json!({"query":string,"app":string,"limit":integer,"read":integer}),
-            json!(["query"]),
-            read,
+            "Search workspace (`read:1..5` inlines hits; filters: `in:here`, `after:`, `before:`).",
+            json!({"query":s,"app":s,"limit":i,"read":i}),
+            &["query"][..],
+            Some(read),
         ),
         (
             "tilo",
-            "Run a tilolang program as this task: `notes.notebook.notes.filter(.pinned)`. Lets and refs (n3) persist. A bulk or destructive program waits for your person's yes, and says where. `undo`, `undo task`, `history task` (across sessions).",
-            json!({"program":string}),
-            json!(["program"]),
-            json!({"readOnlyHint":false,"destructiveHint":true,"idempotentHint":false,"openWorldHint":false}),
+            "Run tilolang program (persistent lets/refs; `undo`, `undo task`, `history task`).",
+            json!({"program":s}),
+            &["program"][..],
+            Some(json!({"destructiveHint":true})),
         ),
         (
             "tilo_watch",
-            "Changes since cursor: a resource's changes (`path`) and their `what` (created, edited or removed), invocations starting and ending, who is in the workspace. Held until one comes, at most wait_ms (default 25000); pass back the cursor it answers.",
-            json!({"cursor":string,"path":string,"wait_ms":integer}),
-            json!([]),
-            json!({"readOnlyHint":true,"openWorldHint":false}),
+            "Long-poll changes since `cursor` (default wait_ms 25000).",
+            json!({"cursor":s,"path":s,"wait_ms":i}),
+            &[][..],
+            Some(json!({"readOnlyHint":true})),
         ),
         (
             "tilo_ask",
-            "Ask your person to pick one of your choices, and wait. Answers `answered: <choice>`, `declined`, or past wait_ms `pending <id>` for tilo_status. For their own words, ask in the conversation. Not to allow an action (tilo_do asks), nor for a secret (vault/vault#ask).",
-            json!({"question":string,"choices":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":tilo_actions::remote::MAX_ASK_CHOICES},"wait_ms":integer}),
-            json!(["question", "choices"]),
-            // Only what differs from MCP's defaults (writes, not idempotently).
-            json!({"destructiveHint":false,"openWorldHint":false}),
+            "Ask user to pick from `choices` (not approvals/secrets).",
+            json!({"question":s,"choices":sa,"wait_ms":i}),
+            &["question", "choices"][..],
+            Some(json!({"destructiveHint":false})),
         ),
         (
             "tilo_status",
-            "How an invocation went, or with no id this session's (cancel: stop it, undo: take its run back).",
-            json!({"invocation_id":string,"cancel":{"type":"boolean"},"undo":{"type":"boolean"}}),
-            json!([]),
-            json!({"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}),
+            "Check/cancel/undo invocation (omit id for session list).",
+            json!({"invocation_id":s,"cancel":b,"undo":b}),
+            &[][..],
+            Some(json!({"destructiveHint":false,"idempotentHint":true})),
         ),
     ]
     .into_iter()
     .map(|(name, description, properties, required, annotations)| {
-        json!({
-            "name": name,
-            "description": description,
-            "inputSchema": {
-                "type": "object",
-                "properties": properties,
-                "required": required,
-                "additionalProperties": false
-            },
-            "annotations": annotations
-        })
+        let mut schema = serde_json::Map::new();
+        schema.insert("type".into(), json!("object"));
+        schema.insert("properties".into(), properties);
+        if !required.is_empty() {
+            schema.insert("required".into(), json!(required));
+        }
+
+        let mut tool = serde_json::Map::new();
+        tool.insert("name".into(), json!(name));
+        tool.insert("description".into(), json!(description));
+        tool.insert("inputSchema".into(), Value::Object(schema));
+        if let Some(annotations) = annotations {
+            tool.insert("annotations".into(), annotations);
+        }
+        Value::Object(tool)
     })
     .collect()
 }

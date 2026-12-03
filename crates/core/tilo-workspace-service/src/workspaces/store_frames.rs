@@ -97,15 +97,17 @@ impl Backend for StoreFiles {
         let Some(workspace) = workspace_of(path) else {
             return self.disk.open_append(path);
         };
+        let full_path = self.root.join(path);
         let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.root.join(path))?;
+            .open(&full_path)?;
         let len = file.metadata()?.len();
+        drop(file);
         Ok(Box::new(Appending(Arc::new(Segment {
             workspace,
             path: path.to_string_lossy().into_owned(),
-            file,
+            full_path,
             logs: Arc::clone(&self.logs),
             appended: Mutex::new(Unwritten {
                 len,
@@ -152,7 +154,8 @@ struct Segment {
     workspace: String,
     /// Its path in the store, as a record of the log names it.
     path: String,
-    file: std::fs::File,
+    /// Absolute path on disk: opened only while writing/syncing so idle workspaces hold zero FDs.
+    full_path: PathBuf,
     logs: Logs,
     appended: Mutex<Unwritten>,
     /// Held while its file is written: what is written goes in the order it was appended.
@@ -188,14 +191,27 @@ impl Segment {
             return Ok(());
         }
         change_log::step("writing a segment of the store").map_err(std::io::Error::other)?;
-        (&self.file).write_all(&bytes)
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.full_path)?;
+        file.write_all(&bytes)
     }
 }
 
 impl KeptApart for Segment {
     fn keep(&self) -> std::io::Result<()> {
-        self.write_out()?;
-        self.file.sync_data()
+        let _writing = self.writing.lock_recover();
+        let bytes = std::mem::take(&mut self.appended.lock_recover().bytes);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.full_path)?;
+        if !bytes.is_empty() {
+            change_log::step("writing a segment of the store").map_err(std::io::Error::other)?;
+            file.write_all(&bytes)?;
+        }
+        file.sync_data()
     }
 }
 
@@ -286,13 +302,11 @@ impl Appender for Appending {
             (record, std::mem::replace(&mut appended.unsynced, false))
         };
         // Written before the log is flushed, so the store reads it back once it serves it.
-        let written = segment.write_out().and_then(|()| {
-            if unsynced {
-                segment.file.sync_data()
-            } else {
-                Ok(())
-            }
-        });
+        let written = if unsynced {
+            segment.keep()
+        } else {
+            segment.write_out()
+        };
         if let Err(error) = written {
             segment.appended.lock_recover().unsynced |= unsynced;
             return Err(error);

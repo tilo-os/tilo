@@ -261,6 +261,15 @@ pub struct Written {
 /// for one never kept.
 pub type Source = Box<dyn FnMut(&str) -> Option<Vec<u8>> + Send>;
 
+/// A compiled set of app schemas, type owners, and reader rules shared across workspaces running
+/// the same app surfaces: cloning costs three `Arc` bumps and zero heap allocations.
+#[derive(Clone)]
+pub struct CompiledDeclarations {
+    schema: Arc<Schema>,
+    types_by: Arc<BTreeMap<String, String>>,
+    rules: Arc<BTreeMap<String, tilo_actions::surface::ReaderRule>>,
+}
+
 /// The resource store. See the module docs.
 pub struct Store {
     /// The workspace whose resources this store keeps: what a record's derived founding and steps
@@ -281,9 +290,9 @@ pub struct Store {
     /// The surface kind that declared each type, as [`Store::declare`] took it: a type's newer
     /// version is only compared with the one the same surface declared, since two apps' types of
     /// one name are unrelated.
-    types_by: BTreeMap<String, String>,
+    types_by: Arc<BTreeMap<String, String>>,
     /// The reader rule of each kind whose type names its readers, as [`Store::declare`] took it.
-    rules: BTreeMap<String, tilo_actions::surface::ReaderRule>,
+    rules: Arc<BTreeMap<String, tilo_actions::surface::ReaderRule>>,
     /// The workspace's one read decision, for the reader fields the store places: given by the
     /// host that made this store, so an agent in a field is read as the person it acts for.
     reader: Option<std::sync::Arc<dyn RecordReader>>,
@@ -426,8 +435,8 @@ impl Store {
             watches: BTreeMap::new(),
             changed: BTreeSet::new(),
             schema: Arc::default(),
-            types_by: BTreeMap::new(),
-            rules: BTreeMap::new(),
+            types_by: Arc::default(),
+            rules: Arc::default(),
             reader: None,
             drafting: None,
             refused: HashMap::new(),
@@ -517,7 +526,7 @@ impl Store {
             // What a write is judged by: the types every app declared, the reader rules, and
             // the workspace's read decision.
             schema: Arc::clone(&self.schema),
-            rules: self.rules.clone(),
+            rules: Arc::clone(&self.rules),
             reader: self.reader.clone(),
             drafting: self.drafting.clone(),
             touches: std::sync::Arc::clone(&self.touches),
@@ -3698,7 +3707,7 @@ impl Store {
             .filter(|kind| !self.rules.contains_key(kind.as_str()))
             .cloned()
             .collect();
-        self.rules.extend(schema.readers);
+        Arc::make_mut(&mut self.rules).extend(schema.readers);
         // A kind may be declared by more than one app (the platform's own kinds ship with every
         // package): its owners are each of them, and the kind is judged against all a holder
         // knows.
@@ -3720,7 +3729,7 @@ impl Store {
             if was != ty.live {
                 live_kinds.push(ty.name.clone());
             }
-            self.types_by.insert(ty.name.clone(), schema.kind.clone());
+            Arc::make_mut(&mut self.types_by).insert(ty.name.clone(), schema.kind.clone());
             let held = Arc::make_mut(&mut self.schema);
             held.types.retain(|held| held.name != ty.name);
             held.types.push(ty);
@@ -3768,6 +3777,47 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Snapshot the store's compiled declarations (`Schema`, type owners, reader rules) for
+    /// sharing across workspaces that run the same app surfaces.
+    #[must_use]
+    pub fn compiled_declarations(&self) -> CompiledDeclarations {
+        CompiledDeclarations {
+            schema: Arc::clone(&self.schema),
+            types_by: Arc::clone(&self.types_by),
+            rules: Arc::clone(&self.rules),
+        }
+    }
+
+    /// Install a shared [`CompiledDeclarations`] snapshot, replacing the store's schema,
+    /// type owners, and reader rules in O(1) with zero per-workspace heap duplication.
+    pub fn install_compiled_declarations(&mut self, compiled: &CompiledDeclarations) {
+        self.schema = Arc::clone(&compiled.schema);
+        self.types_by = Arc::clone(&compiled.types_by);
+        self.rules = Arc::clone(&compiled.rules);
+        if self.index.documents().next().is_some() {
+            let ruled: Vec<String> = self.rules.keys().cloned().collect();
+            for kind in ruled {
+                for id in self.index.ids(&kind) {
+                    self.file_by_rule(&kind, &id);
+                }
+            }
+            let live_kinds: Vec<String> = self
+                .schema
+                .types
+                .iter()
+                .filter(|ty| ty.live.is_some())
+                .map(|ty| ty.name.clone())
+                .collect();
+            for kind in live_kinds {
+                let held: BTreeSet<String> = self.index.ids(&kind).into_iter().collect();
+                for id in held {
+                    self.follow_live(&kind, &id);
+                }
+                self.live_revision = self.live_revision.wrapping_add(1);
+            }
+        }
     }
 
     /// Whether `schema`'s types may replace the ones the store holds: a type whose version rises

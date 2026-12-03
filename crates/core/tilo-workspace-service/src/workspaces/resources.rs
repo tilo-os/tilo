@@ -60,7 +60,58 @@ const IDLE: Duration = Duration::from_secs(300);
 /// Clean documents kept in memory at most; older clean ones leave memory after compaction so
 /// bulk ingest (handing a large workspace over) stays bounded in RAM instead of pinning every
 /// document for [`IDLE`].
-const MAX_RESIDENT_DOCS: usize = 16;
+const MAX_RESIDENT_DOCS: usize = 4;
+
+/// Process-wide cache of compiled store declarations (`Schema`, type owners, reader rules),
+/// keyed by the surfaces instance, revision, and declared `(app, surface_hash)` sets.
+/// Lets thousands of hosted workspaces share one `Arc<Schema>` with zero per-workspace duplication.
+static COMPILED_SCHEMAS: std::sync::LazyLock<
+    std::sync::Mutex<
+        std::collections::HashMap<[u8; 32], tilo_resource_store::CompiledDeclarations>,
+    >,
+> = std::sync::LazyLock::new(Default::default);
+
+fn compiled_schema_key(
+    surfaces: &collab_types::app_surface::Surfaces,
+    named: u64,
+    declared: &BTreeMap<String, [u8; 32]>,
+    declared_ran: &BTreeSet<(String, [u8; 32])>,
+) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&(std::ptr::from_ref(surfaces) as usize).to_le_bytes());
+    hasher.update(&named.to_le_bytes());
+    hasher.update(&(declared.len() as u64).to_le_bytes());
+    for (app, hash) in declared {
+        hasher.update(&(app.len() as u64).to_le_bytes());
+        hasher.update(app.as_bytes());
+        hasher.update(hash);
+    }
+    hasher.update(&(declared_ran.len() as u64).to_le_bytes());
+    for (app, hash) in declared_ran {
+        hasher.update(&(app.len() as u64).to_le_bytes());
+        hasher.update(app.as_bytes());
+        hasher.update(hash);
+    }
+    *hasher.finalize().as_bytes()
+}
+
+fn lookup_compiled_schema(key: [u8; 32]) -> Option<tilo_resource_store::CompiledDeclarations> {
+    COMPILED_SCHEMAS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&key)
+        .cloned()
+}
+
+fn cache_compiled_schema(key: [u8; 32], compiled: tilo_resource_store::CompiledDeclarations) {
+    let mut cache = COMPILED_SCHEMAS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(key, compiled);
+}
 
 /// The longest name a file system gives one entry, less room for a partial write's suffix.
 const NAME: usize = 240;
@@ -1886,22 +1937,33 @@ impl HostedWorkspace {
             self.resources.looked = (named, heads);
             {
                 let mut store = self.resources.store_mut();
-                for (app, surface) in types {
-                    if let Err(error) = store.declare(Schema::of_app(&app, &surface)) {
-                        tracing::error!(%error, "the store keeps the type its surface declared before");
+                let cache_key = compiled_schema_key(
+                    surfaces,
+                    named,
+                    &self.resources.declared,
+                    &self.resources.declared_ran,
+                );
+                if let Some(compiled) = lookup_compiled_schema(cache_key) {
+                    store.install_compiled_declarations(&compiled);
+                } else {
+                    for (app, surface) in types {
+                        if let Err(error) = store.declare(Schema::of_app(&app, &surface)) {
+                            tracing::error!(%error, "the store keeps the type its surface declared before");
+                        }
                     }
-                }
-                // A kind an app imports is its own to write, as the join its signed surface
-                // declares (`reads`), though another app declares the kind.
-                let apps: std::collections::BTreeSet<String> = surfaces
-                    .resources()
-                    .into_iter()
-                    .map(|(app, _)| app)
-                    .collect();
-                for app in apps {
-                    for kind in surfaces.reads_of(&app) {
-                        store.declare_import(&app, &kind);
+                    // A kind an app imports is its own to write, as the join its signed surface
+                    // declares (`reads`), though another app declares the kind.
+                    let apps: std::collections::BTreeSet<String> = surfaces
+                        .resources()
+                        .into_iter()
+                        .map(|(app, _)| app)
+                        .collect();
+                    for app in apps {
+                        for kind in surfaces.reads_of(&app) {
+                            store.declare_import(&app, &kind);
+                        }
                     }
+                    cache_compiled_schema(cache_key, store.compiled_declarations());
                 }
             }
             // A type that says when it is live lists what the store held before it said so.

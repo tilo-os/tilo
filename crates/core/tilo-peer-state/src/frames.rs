@@ -25,11 +25,11 @@ pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Messages published while a link is writing; a link further behind than
 /// this ends, and the next connection catches up from the checkpoint.
-pub(crate) const OUTGOING: usize = 1024;
+pub(crate) const OUTGOING: usize = 64;
 
 /// Endings a link may fall behind before it reads the devices whose links
 /// ended from the state that keeps them, rather than from the channel.
-pub(crate) const ENDINGS: usize = 64;
+pub(crate) const ENDINGS: usize = 16;
 
 /// Application close code of a refused connection.
 pub(crate) const REFUSED: u32 = 1;

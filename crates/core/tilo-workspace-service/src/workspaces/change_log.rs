@@ -589,8 +589,9 @@ impl ChangeLog {
                 written: len,
                 unwritten: Vec::new(),
             });
-            log.segments.insert(log.segment);
-            log.unflushed_dir = true;
+            if log.segments.insert(log.segment) {
+                log.unflushed_dir = true;
+            }
         }
         step("appending to the change log")
             .map_err(|error| format!("the workspace's change was not logged: {error}"))?;
@@ -694,6 +695,13 @@ impl ChangeLog {
             return Err(format!("the workspace's change was not flushed: {error}"));
         }
         log.flushed = log.flushed.max(upto);
+        if log
+            .file
+            .as_ref()
+            .is_some_and(|segment| segment.unwritten.is_empty())
+        {
+            log.file = None;
+        }
         Ok(())
     }
 

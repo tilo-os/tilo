@@ -30,7 +30,9 @@ struct Worker {
 }
 
 static POOL: LazyLock<Vec<Worker>> = LazyLock::new(|| {
-    (0..WORKERS)
+    let workers =
+        std::thread::available_parallelism().map_or(WORKERS, |n| n.get().clamp(WORKERS, 32));
+    (0..workers)
         .filter_map(|_| {
             let (jobs, work) = std::sync::mpsc::channel::<Job>();
             std::thread::Builder::new()

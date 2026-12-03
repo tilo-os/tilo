@@ -122,7 +122,9 @@ pub(crate) struct ReadsThreads {
 impl ReadsThreads {
     /// Start the thread driving the runtime reads are spawned on.
     pub(crate) fn start() -> std::io::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
             .thread_name("tilo-ws-reads")
             // Every app's reads the index does not answer run here: a read of a store a write
             // holds waits for it on the runtime's blocking threads, and none of them reads a

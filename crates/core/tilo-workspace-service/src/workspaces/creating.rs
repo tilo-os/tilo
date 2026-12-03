@@ -13,7 +13,7 @@ use tilo_server_protocol::workspaces::{WorkspaceLabels, WorkspaceSummary};
 
 /// How many workspaces are made at once: each writes and syncs its files on
 /// the runtime's threads, and the rest of the host's traffic needs some free.
-const CREATING_AT_ONCE: usize = 4;
+const CREATING_AT_ONCE: usize = 16;
 
 /// Who waits for whom while workspaces are created: one identity at a time,
 /// and [`CREATING_AT_ONCE`] workspaces in all.

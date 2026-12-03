@@ -157,6 +157,9 @@ struct Declared {
     /// Whether this device applies its typed actions; a record whose app answers them is only
     /// read here.
     answers: bool,
+    /// Cached founded resource spec (computed once at registration instead of rebuilding an
+    /// `automerge::AutoCommit` on every catalogue query).
+    founded: Option<tilo_actions::ResourceSpec>,
 }
 
 /// Whether `record` is the workspace's files, which Files reads.
@@ -171,6 +174,20 @@ fn is_tree(_record: &crate::workspaces::system_records::SystemRecord) -> bool {
     false
 }
 
+fn compute_founded(
+    kind: &tilo_resource::ResourceKind,
+    answers: bool,
+) -> Option<tilo_actions::ResourceSpec> {
+    let read = tilo_resource::read::spec(None);
+    let name = kind.kind();
+    if !answers {
+        return Some(kind.unread(name).with_action(read));
+    }
+    let mut doc = automerge::AutoCommit::new();
+    kind.initialize(&mut doc).ok()?;
+    Some(kind.publish(name, &doc).ok()?.with_action(read))
+}
+
 impl Declared {
     /// The records the system keeps, from the one declaration of them
     /// ([`crate::workspaces::system_records`]), but the workspace's files.
@@ -180,6 +197,8 @@ impl Declared {
             .filter(|record| !is_tree(record))
             .map(|record| {
                 let kind = (record.kind)();
+                let kind = kind.hosted_by(record.app, kind.label());
+                let founded = compute_founded(&kind, record.answers);
                 Self {
                     answers: record.answers,
                     app: record.app,
@@ -187,8 +206,9 @@ impl Declared {
                         || collab_types::workspace_document_id(kind.kind()),
                         str::to_owned,
                     ),
-                    kind: kind.hosted_by(record.app, kind.label()),
+                    kind,
                     governed: record.governed,
+                    founded,
                 }
             })
             .collect()
@@ -207,15 +227,8 @@ impl Declared {
     /// The tree the record publishes when founded: its resource and the actions on it, which a
     /// call names before the record is read, with the read of what it holds. A record whose app
     /// answers its actions publishes its read alone here.
-    fn founded(&self) -> Option<tilo_actions::ResourceSpec> {
-        let read = tilo_resource::read::spec(None);
-        let kind = self.kind.kind();
-        if !self.answers {
-            return Some(self.kind.unread(kind).with_action(read));
-        }
-        let mut doc = automerge::AutoCommit::new();
-        self.kind.initialize(&mut doc).ok()?;
-        Some(self.kind.publish(kind, &doc).ok()?.with_action(read))
+    fn founded(&self) -> Option<&tilo_actions::ResourceSpec> {
+        self.founded.as_ref()
     }
 
     /// What the record holds in `caller`'s workspace, read by the workspace's record reader as
@@ -711,6 +724,7 @@ impl ActionProvider for ResourceActions {
         self.declared
             .as_deref()
             .and_then(Declared::founded)
+            .cloned()
             .into_iter()
             .collect()
     }
@@ -729,7 +743,8 @@ impl ActionProvider for ResourceActions {
                 &query,
             )));
         };
-        let mut page = CataloguePage::published(declared.provider(), &self.published(), &query);
+        let specs = declared.founded().map_or(&[][..], std::slice::from_ref);
+        let mut page = CataloguePage::published(declared.provider(), specs, &query);
         for row in &mut page.rows {
             declared.app.clone_into(&mut row.app_id);
         }

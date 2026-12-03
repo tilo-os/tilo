@@ -17,7 +17,10 @@ impl WritesThread {
     /// Start a thread driving a runtime of its own: what every write it carries runs on, and
     /// nothing else does.
     pub(crate) fn start() -> std::io::Result<Self> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 16));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .thread_name("tilo-ws-writes")
             .enable_all()
             .build()?;
         let handle = runtime.handle().clone();
