@@ -116,7 +116,7 @@ impl DeviceAccounts {
     async fn ask(&self, uid: u32, workspace: &str) -> Result<bool, String> {
         use tilo_fs_client::blobs::holds;
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
-        let mut stream = tokio::net::UnixStream::connect(&self.native)
+        let mut stream = tilo_socket::tokio::connect(&self.native)
             .await
             .map_err(|error| {
                 format!(
