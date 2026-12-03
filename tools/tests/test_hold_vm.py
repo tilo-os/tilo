@@ -28,13 +28,13 @@ class HoldVmTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("gives jobs no attach token", result.stderr)
 
-    def test_without_socat_the_check_goes_on_and_says_so(self):
+    def test_without_its_tools_the_check_goes_on_and_says_so(self):
         with tempfile.TemporaryDirectory() as empty:
             result = self.run_helper(
                 {"T_ATTACH_URL": "https://t.example", "T_ATTACH_TOKEN": "tok", "PATH": empty}, "a box", "600"
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("no socat", result.stderr)
+        self.assertIn("no python3", result.stderr)
 
     def test_it_fetches_the_agent_and_registers_a_shell_as_the_console(self):
         with tempfile.TemporaryDirectory() as d:
@@ -44,13 +44,16 @@ class HoldVmTests(unittest.TestCase):
             # Each tool records what the helper gave it: the relay socat would have served, the
             # agent curl would have fetched, and the agent itself.
             for name, body in {
-                "socat": f'printf "socat %s\\n" "$*" >> {calls}\nexec sleep 60\n',
                 "curl": (
                     f'printf "curl %s\\n" "$*" >> {calls}\n'
                     'while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift 2 ;; *) shift ;; esac; done\n'
                     ': > "$out"\n'
                 ),
-                "python3": f'printf "python3 %s\\n" "$*" >> {calls}\n',
+                # The shell server stays while the helper does; the agent call returns at once.
+                "python3": (
+                    f'printf "python3 %s\\n" "$*" >> {calls}\n'
+                    'case "$*" in *vm-shell.py*) exec sleep 60 ;; esac\n'
+                ),
             }.items():
                 tool = tools / name
                 tool.write_text("#!/bin/sh\n" + body)
@@ -71,10 +74,12 @@ class HoldVmTests(unittest.TestCase):
         agent = next(c for c in calls if c.startswith("curl "))
         self.assertIn("https://t.example/v1/attach-agent/agent.py", agent)
         self.assertIn("Bearer tok", agent)
-        run = next(c for c in calls if c.startswith("python3 "))
+        run = next(c for c in calls if c.startswith("python3 ") and "--label" in c)
         self.assertIn("--label a box, held --lifetime 600 --max 4200 --console unix:", run)
         self.assertTrue(run.endswith(" -- sleep 600"), run)
-        self.assertTrue(any(c.startswith("socat UNIX-LISTEN:") for c in calls), calls)
+        shell = next(c for c in calls if "vm-shell.py" in c)
+        self.assertIn("vm-shell.py unix:", shell)
+        self.assertIn("--console unix:", run)
 
 
 if __name__ == "__main__":
