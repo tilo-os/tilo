@@ -38,7 +38,7 @@
 # the development live medium applies it to its own root before its installer
 # starts: a program the installer runs from the medium reaches it without the
 # sealed medium being rebuilt. With --owner-layers, the owner's device applies
-# such a directory the same way (`tilo-vm --local apply-incoming`) before its
+# such a directory the same way (`tilo-device-step apply-incoming`) before its
 # session starts.
 #
 # Evidence: every stage is recorded under OUT/evidence; serials that may hold
@@ -296,7 +296,7 @@ if [ -n "$owner_layers" ]; then
     owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' install -m 0600 /var/tmp/$(basename "$layer") /var/lib/tilo-vm/incoming/ && rm -f /var/tmp/$(basename "$layer")" \
       || die "the owner device did not stage $(basename "$layer")"
   done
-  TILO_SSH_BOUND=600 owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' tilo-vm --local apply-incoming" \
+  TILO_SSH_BOUND=600 owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo/tilo-device-step apply-incoming --dir /var/lib/tilo-vm/incoming" \
     > "$evidence/02-owner-layers.txt" 2>&1 \
     || { cat "$evidence/02-owner-layers.txt" >&2; die 'the owner device did not apply its layers'; }
   cat "$evidence/02-owner-layers.txt" >&2
