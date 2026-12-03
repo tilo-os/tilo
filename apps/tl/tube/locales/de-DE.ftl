@@ -348,6 +348,7 @@ d-yf5l4ysw = Gesehen-Seite
 
 d-lhrpz5jd = Verlaufsliste
     .w-nothing-watched-yet = Noch nichts gesehen
+    .w-play-again = Erneut abspielen
 
 d-yh23kjna = Kanalseite
     .w-unsubscribe = Abonnement beenden

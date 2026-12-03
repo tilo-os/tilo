@@ -618,13 +618,54 @@ view mixtape(m: Mixtape) {
             if m.spotify != "" {
                 text("On Spotify", role: .caption, secondary: true)
             }
-            ui.TextInput(bind: typed, placeholder: "Playlist name", fill) {
-                on submit: rename_mixtape(m, typed)
+            row(gap: .tight, align: .center) {
+                ui.TextInput(bind: typed, placeholder: "Playlist name", fill) {
+                    on submit: rename_mixtape(m, typed)
+                }
+                ui.Button("Rename", icon: .check) {
+                    on press: rename_mixtape(m, typed)
+                }
             }
-            ui.TextInput(bind: about, placeholder: "What this playlist is for", lines: 2, fill) {
-                on submit: describe_mixtape(m, about)
+            row(gap: .tight, align: .center) {
+                ui.TextInput(
+                    bind: about,
+                    placeholder: "What this playlist is for",
+                    lines: 2,
+                    fill,
+                ) {
+                    on submit: describe_mixtape(m, about)
+                }
+                ui.Button("Save description", icon: .check) {
+                    on press: describe_mixtape(m, about)
+                }
             }
-            track_list(lib, songs, "Add songs to this playlist")
+            if songs.is_empty() {
+                ui.EmptyState("Add songs to this playlist", icon: .music)
+            } else {
+                ui.VirtualList(selection_follows_focus: true, in_column: false) {
+                    on activate(x: Track): play_song(x)
+                    for song in songs {
+                        ui.ListItem(item: song) {
+                            row(gap: .tight, align: .center) {
+                                ui.ListRow(
+                                    title: song.title,
+                                    secondary: song.artist,
+                                    meta: clock(song.seconds),
+                                    icon: .music,
+                                )
+                                ui.Button(
+                                    "Remove from playlist",
+                                    icon: .trash,
+                                    icon_only: true,
+                                    role: .plain,
+                                ) {
+                                    on press: mixtape_remove(m, song)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

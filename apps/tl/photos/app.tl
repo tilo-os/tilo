@@ -1758,6 +1758,9 @@ view library(lib: Library) {
                 ui.Button("New album", icon: .folder_plus) {
                     on press: start_album_draft(lib, "")
                 }
+                ui.Button("Refresh library", icon: .refresh) {
+                    on press: reindex(lib)
+                }
                 ui.Button("Select", icon: .check) {
                     on press: set(selecting, true)
                 }
@@ -2744,35 +2747,39 @@ view viewer(
 ) {
     stack(padding: .group, gap: .related, max: 72rem) {
         row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Zoom out", icon: .minus, icon_only: true) {
+            ui.Button("Zoom out", icon: .minus, icon_only: true, keys: ["-"]) {
                 on press: set(zoom, (zoom - 0.25).max(1.0))
             }
-            ui.Button("Zoom in", icon: .plus, icon_only: true) {
+            ui.Button("Zoom in", icon: .plus, icon_only: true, keys: ["+"]) {
                 on press: set(zoom, (zoom + 0.25).min(4.0))
             }
-            ui.Button("Actual size", icon: .maximize_2, icon_only: true) {
+            ui.Button("Actual size", icon: .maximize_2, icon_only: true, keys: ["0"]) {
                 on press: set(zoom, 1.0)
             }
             ui.Text("{zoom * 100.0}%", role: .caption, numeric: true)
-            ui.Button("Back", icon: .arrow_left) {
+            ui.Button("Back", icon: .arrow_left, keys: ["Escape"]) {
                 on press: set(viewing, "").then(set(cropping, false))
             }
-            ui.Button("Previous", icon: .chevron_left) {
+            ui.Button("Previous", icon: .chevron_left, keys: ["ArrowLeft"]) {
                 on press: set(viewing, previous_id(lib, p))
             }
-            ui.Button("Next", icon: .chevron_right) {
+            ui.Button("Next", icon: .chevron_right, keys: ["ArrowRight"]) {
                 on press: set(viewing, next_id(lib, p))
             }
-            ui.Button(if p.favorite { "Remove from favorites" } else { "Favorite" }, icon: .star) {
+            ui.Button(
+                if p.favorite { "Remove from favorites" } else { "Favorite" },
+                icon: .star,
+                keys: ["f"],
+            ) {
                 on press: toggle_favorite(p)
             }
-            ui.Button("Rotate left", icon: .rotate_ccw) {
+            ui.Button("Rotate left", icon: .rotate_ccw, keys: ["Shift+R"]) {
                 on press: rotate_left(p)
             }
-            ui.Button("Rotate right", icon: .rotate_cw) {
+            ui.Button("Rotate right", icon: .rotate_cw, keys: ["r"]) {
                 on press: rotate_right(p)
             }
-            ui.Button("Crop", icon: .crop) {
+            ui.Button("Crop", icon: .crop, keys: ["c"]) {
                 on press: set(cropping, true)
             }
             if p.edited != "" {
@@ -2789,8 +2796,11 @@ view viewer(
             ui.Button("Read the text", icon: .scan_line) {
                 on press: recognize_text(lib, p)
             }
-            ui.Button("Copy", icon: .copy) {
+            ui.Button("Copy", icon: .copy, keys: ["Ctrl+C"]) {
                 on press: copy_photo(lib, p)
+            }
+            ui.Button("Save", icon: .download, keys: ["Ctrl+S"]) {
+                on press: file.save(export_photo(p), name: p.name)
             }
             if p.edited != "" {
                 ui.Button("Reset edits", icon: .undo_2) {
@@ -2800,7 +2810,7 @@ view viewer(
             ui.Button("Share", icon: .screen_share) {
                 on press: copy_link(lib, p).then(set(shared, photo_link(p)))
             }
-            ui.Button("Remove", icon: .trash) {
+            ui.Button("Remove", icon: .trash, keys: ["Delete"]) {
                 on press: set(confirming, true)
             }
         }

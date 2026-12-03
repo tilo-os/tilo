@@ -4371,6 +4371,9 @@ view saved_page(w: Workbench, s: Shortcut) {
         ui.Button("Edit", icon: .pencil) {
             on press: open_shortcut(w, saved_json(s))
         }
+        ui.Button("Duplicate", icon: .copy) {
+            on press: duplicate_shortcut(w, saved_json(s))
+        }
         ui.Button("Delete", icon: .trash, role: .destructive) {
             on press: delete_saved(w, s)
         }

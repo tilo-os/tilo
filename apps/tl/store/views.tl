@@ -131,7 +131,8 @@ view catalogue(s: Store) {
 /// The bar's actions: read the sources, review a package, open the repositories and the trust
 /// page, and go back to the apps.
 view catalogue_actions(s: Store, page: State<Text>) {
-    ui.Button("Refresh apps", icon: .refresh, icon_only: true) {
+    ui.SearchButton()
+    ui.Button("Refresh apps", icon: .refresh, icon_only: true, keys: ["Ctrl+R"]) {
         on press: refresh(s)
     }
     if page == "apps" {
@@ -151,7 +152,7 @@ view catalogue_actions(s: Store, page: State<Text>) {
         on press: set(page, "trust")
     }
     if page != "apps" {
-        ui.Button("Back to apps", icon: .arrow_left) {
+        ui.Button("Back to apps", icon: .arrow_left, keys: ["Escape"]) {
             on press: set(page, "apps")
         }
     }

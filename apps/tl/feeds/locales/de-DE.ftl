@@ -533,6 +533,7 @@ d-3dhsfin6 = Bibliotheksmenü
     .w-library = Bibliothek
     .w-new-folder = Neuer Ordner…
     .w-import-opml = OPML importieren…
+    .w-export-opml = OPML exportieren…
 
 d-xudd2qzl = Orte
     .w-all-articles = Alle Artikel
@@ -595,5 +596,6 @@ d-zmnwlend = Lesemenü
     .w-light-paper = Helles Papier
     .w-sepia-paper = Sepiapapier
     .w-dark-paper = Dunkles Papier
+    .w-reset-text-size = Textgröße zurücksetzen
 
 d-wjiyczto-only = Nur

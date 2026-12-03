@@ -910,6 +910,9 @@ view library_menu(lib: Library) {
                 accept: [".opml", ".xml", "text/x-opml", "application/xml", "text/xml"],
             )
         }
+        ui.MenuItem("Export OPML…", icon: .download) {
+            on choose: file.save(export_opml(lib), name: "feeds.opml")
+        }
     }
 }
 
@@ -1142,6 +1145,7 @@ view article_page(a: Article) {
                             if a.starred { "Remove star" } else { "Star article" },
                             icon: .star,
                             role: .plain,
+                            keys: ["s"],
                         ) {
                             on press: star(a)
                         }
@@ -1149,6 +1153,7 @@ view article_page(a: Article) {
                             if a.read { "Mark as unread" } else { "Mark as read" },
                             icon: .mail,
                             role: .plain,
+                            keys: ["m"],
                         ) {
                             on press: set_read(a)
                         }
@@ -1202,6 +1207,9 @@ view reading_menu(reader: Reader) {
         }
         ui.MenuItem("Smaller text", icon: .a_arrow_down) {
             on choose: smaller_text(reader)
+        }
+        ui.MenuItem("Reset text size") {
+            on choose: set_scale(reader, 1.0)
         }
         ui.MenuItem("Serif", checked: reader.face == "serif") {
             on choose: set_face(reader, "serif")

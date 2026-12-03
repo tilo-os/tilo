@@ -447,6 +447,7 @@ d-hfgcskel = Bibliothek
     .w-hide-them-again = Hide them again
     .w-show-hidden-faces = Show hidden faces
     .w-show-again = Show again
+    .w-refresh-library = Bibliothek aktualisieren
 
 d-i4ssir2r = Personenzeile
     .w-photos = { $len } Fotos

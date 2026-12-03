@@ -623,6 +623,27 @@ d-vbu6ayw5 = Bild
     .w-duplicate-the-picked-marks = Duplicate the picked marks
     .w-ctrl-g-ctrl-shift-g = Ctrl+G, Ctrl+Shift+G
     .w-group-or-ungroup-the-picked-marks = Group or ungroup the picked marks
+    .w-duplicate-layer = Ebene duplizieren
+    .w-merge-down = Nach unten zusammenführen
+    .w-folder = Ordner
+    .w-set-folder = Ordner festlegen
+    .w-transform = Transformieren
+    .w-rotate-90-clockwise = 90° im Uhrzeigersinn drehen
+    .w-rotate-90-counter-clockwise = 90° gegen den Uhrzeigersinn drehen
+    .w-scale-up-125 = Auf 125 % vergrößern
+    .w-scale-down-80 = Auf 80 % verkleinern
+    .w-recolour-with-current-paint = Mit aktueller Farbe umfärben
+    .w-artwork = Kunstwerk
+    .w-update-artwork = Kunstwerk aktualisieren
+    .w-select-subject = Motiv auswählen
+    .w-invert-selection = Auswahl umkehren
+    .w-modify-selection = Auswahl ändern
+    .w-refine-edge = Kante verfeinern
+    .w-grow-by-4-px = Um 4 px erweitern
+    .w-shrink-by-4-px = Um 4 px verkleinern
+    .w-import-svg = SVG importieren…
+    .w-ctrl-shift-i = Strg+Umschalt+I
+    .w-invert-the-selection = Auswahl umkehren
 
 d-y5teghkv = Offen
     .doc = Ob die Hand noch auf ihm liegt: der Strich, den ein bewegter Zeiger verlängert.
@@ -2893,3 +2914,9 @@ d-p52gy4k2 = Ungroup picked~present
 d-orjoh3e2 = Export picture~present
 
 d-ue7hiwlb = Close pen~present
+
+d-cw4z523r = SVG-Datei importieren
+    .doc = Importiert eine SVG-Datei als neue Ebene in das Kunstwerk.
+    .did = importierte eine SVG-Datei
+
+d-cw4z523r-file = Datei

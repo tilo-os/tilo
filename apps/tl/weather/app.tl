@@ -1521,14 +1521,15 @@ view weather_window(w: Locations) {
     let place = shown_place(w, chosen)
     ui.NavShell(content_kind: .page, sidebar_title: "Weather", title: place?.name ?? "Weather") {
         actions: {
-            ui.Button("Add place", icon: .plus, role: .primary) {
+            ui.SearchButton()
+            ui.Button("Add place", icon: .plus, role: .primary, keys: ["+"]) {
                 on press: set(adding, true).then(begin_search(w))
             }
             // What stands on the place the window shows: its forecast read again, its place in
             // the window kept first, and its way out of the list. The bar keeps three in its row
             // and the rest in its More menu.
             if let shown = place {
-                ui.Button("Refresh", icon: .refresh) {
+                ui.Button("Refresh", icon: .refresh, keys: ["r", "Ctrl+R"]) {
                     on press: refresh(w, place: .some(shown))
                 }
                 ui.Button("Show first", icon: .pin) {

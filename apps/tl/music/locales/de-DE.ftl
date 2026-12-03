@@ -515,6 +515,9 @@ d-sum4fpxx = Eigene Playlist
     .w-on-spotify = Auf Spotify
     .w-playlist-name = Name der Playlist
     .w-what-this-playlist-is-for = Wofür diese Playlist ist
+    .w-rename = Umbenennen
+    .w-save-description = Beschreibung speichern
+    .w-remove-from-playlist = Aus Playlist entfernen
 
 d-wnohn7ep = Startseite
     .w-find-music = Find music

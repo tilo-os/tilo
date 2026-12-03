@@ -2049,7 +2049,12 @@ view history_list(yt: YouTube, in_column: Bool) {
     } else {
         std.list(entries, in_column: in_column) { (entry, at) ->
             ui.ListItem(item: entry, presence: at) {
-                watch_row(entry)
+                row(gap: .tight, align: .center) {
+                    watch_row(entry)
+                    ui.Button("Play again", icon: .play, icon_only: true, role: .plain) {
+                        on press: play_again(yt, entry)
+                    }
+                }
             }
         }
     }
@@ -2150,6 +2155,7 @@ view video_page(v: Video) {
         header: {
             button(like(v)) as like
             button(watch_later(v)) as later
+            button(copy_link(v)) as copy_link
         }
         // The player is the picture: 16:9, as wide as the page's column gives it, and the page
         // scrolls under it. The page is not a filling canvas (`fill: true`), which lays its own

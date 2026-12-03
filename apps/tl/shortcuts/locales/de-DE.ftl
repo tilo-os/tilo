@@ -1560,6 +1560,7 @@ d-26lxhboy = Seite des gespeicherten Kurzbefehls
     .w-steps = Schritte
     .w-refine-it = Ändern
     .w-say-what-the-last-run-should = Sag, was der letzte Lauf anders tun soll
+    .w-duplicate = Duplizieren
 
 d-nwwdtzgy = Blatt zum Speichern
     .w-save-this-shortcut = Diesen Kurzbefehl speichern?

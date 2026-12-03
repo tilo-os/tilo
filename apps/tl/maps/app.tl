@@ -2557,7 +2557,13 @@ view place_card(place: Place, chosen: State<Text>) {
                     }
                 }
             }
-            ui.Button("Close place details", icon: .x, icon_only: true, role: .plain) {
+            ui.Button(
+                "Close place details",
+                icon: .x,
+                icon_only: true,
+                role: .plain,
+                keys: ["Escape"],
+            ) {
                 on press: set(chosen, "")
             }
         }
@@ -2644,13 +2650,13 @@ view map_controls(
         ui.Button("Zoom out", icon: .minus, icon_only: true, keys: ["-", "_"]) {
             on press: zoom_map(a, -1.0)
         }
-        ui.Button("Use my location", icon: .locate_fixed, icon_only: true) {
+        ui.Button("Use my location", icon: .locate_fixed, icon_only: true, keys: ["l"]) {
             on press: locate(a)
         }
         ui.Button("What is nearby", icon: .compass, icon_only: true) {
             on press: find_nearby(a)
         }
-        ui.Button("Show traffic", icon: .route, icon_only: true, toggled: traffic) {
+        ui.Button("Show traffic", icon: .route, icon_only: true, toggled: traffic, keys: ["t"]) {
             on press: set(traffic, not traffic)
         }
         ui.Button(

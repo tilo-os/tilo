@@ -4166,6 +4166,21 @@ action import_svg(a: Artwork, markup: Text) -> Text (
     }
 }
 
+/// Imports an SVG file chosen from disk into the artwork as editable marks.
+action import_svg_file(a: Artwork, file: File) -> Text (
+    icon: .file_plus,
+    label: "Import SVG file",
+    did: "imported an SVG file",
+) {
+    match file.text() {
+        .ok(markup) => import_svg(a, markup),
+        .err(why) => {
+            a.notice = why
+            ""
+        }
+    }
+}
+
 /// An imported mark on `layer`, made of what the SVG said: a path for the shapes a path draws,
 /// and a stroke where the SVG holds brush strokes.
 fn drawn_mark(layer: Layer, row: json.Value) -> Option<Mark> {
@@ -4521,7 +4536,7 @@ view artwork(a: Artwork) {
         }
         row(gap: .none, fill) {
             if show_layers {
-                layers_rail(a, chosen, renaming)
+                layers_rail(a, chosen, renaming, colour)
             }
             stack(gap: .none, fill) {
                 ui.PaintSurface(
@@ -4784,6 +4799,7 @@ view help_sheet(open: State<Bool>) {
                 ui.KeyHint(["Ctrl+C, Ctrl+X, Ctrl+V"], "Copy, cut, paste marks")
                 ui.KeyHint(["Ctrl+D"], "Duplicate the picked marks")
                 ui.KeyHint(["Ctrl+G, Ctrl+Shift+G"], "Group or ungroup the picked marks")
+                ui.KeyHint(["Ctrl+Shift+I"], "Invert the selection")
                 ui.KeyHint(["Escape"], "Let the picks or the selection go")
                 ui.KeyHint(["Ctrl+N"], "New artwork")
                 ui.KeyHint(["Ctrl+O"], "Open an artwork")
@@ -4797,7 +4813,16 @@ view help_sheet(open: State<Bool>) {
 
 /// The layers, each with what makes it what it is: shown or hidden, locked, its opacity and how
 /// much of the ground shows through it, moved up or down the stack, duplicated, merged, removed.
-view layers_rail(a: Artwork, chosen: State<Option<Layer>>, renaming: State<Text>) {
+view layers_rail(
+    a: Artwork,
+    chosen: State<Option<Layer>>,
+    renaming: State<Text>,
+    colour: State<Text>,
+) {
+    state folder_name: Text = ""
+    state art_title: Text = ""
+    state art_width: Text = ""
+    state art_height: Text = ""
     stack(gap: .related, fill) {
         ui.Text("Layers", role: .heading)
         stack(gap: .group) {
@@ -4863,10 +4888,29 @@ view layers_rail(a: Artwork, chosen: State<Option<Layer>>, renaming: State<Text>
                     on press: clip_layer(a, layer)
                 }
             }
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Button("Duplicate layer", icon: .copy) {
+                    on press: duplicate_layer(a, layer)
+                }
+                if (a.layers.index_of(layer) ?? 0) > 0 {
+                    ui.Button("Merge down", icon: .layers) {
+                        on press: merge_layer_down(a, layer)
+                    }
+                }
+            }
             row(gap: .tight, align: .center) {
                 ui.TextInput(bind: renaming, placeholder: "Layer name")
                 ui.Button("Rename", icon: .pencil) {
                     on press: rename_layer(a, layer, renaming)
+                }
+            }
+            row(gap: .tight, align: .center) {
+                ui.TextInput(
+                    bind: folder_name,
+                    placeholder: if layer.group != "" { layer.group } else { "Folder" },
+                )
+                ui.Button("Set folder", icon: .folder) {
+                    on press: set_layer_group(layer, folder_name)
                 }
             }
             ui.Section("Adjust the layer") {
@@ -5029,6 +5073,25 @@ view layers_rail(a: Artwork, chosen: State<Option<Layer>>, renaming: State<Text>
                     on press: ungroup_picked(a)
                 }
             }
+            if let first_picked = a.picked.at(0) {
+                ui.MenuButton("Transform", icon: .rotate_cw) {
+                    ui.MenuItem("Rotate 90° clockwise") {
+                        on choose: rotate_mark(first_picked, a.width / 2.0, a.height / 2.0, 90.0)
+                    }
+                    ui.MenuItem("Rotate 90° counter-clockwise") {
+                        on choose: rotate_mark(first_picked, a.width / 2.0, a.height / 2.0, -90.0)
+                    }
+                    ui.MenuItem("Scale up (125%)") {
+                        on choose: scale_mark(first_picked, a.width / 2.0, a.height / 2.0, 1.25)
+                    }
+                    ui.MenuItem("Scale down (80%)") {
+                        on choose: scale_mark(first_picked, a.width / 2.0, a.height / 2.0, 0.8)
+                    }
+                    ui.MenuItem("Recolour with current paint") {
+                        on choose: recolour(a, first_picked, colour)
+                    }
+                }
+            }
             ui.Button(
                 "Delete the picked marks",
                 icon: .trash,
@@ -5117,6 +5180,22 @@ view layers_rail(a: Artwork, chosen: State<Option<Layer>>, renaming: State<Text>
         }
         ui.Button("Add layer", icon: .plus, role: .plain, size: .small) {
             on press: add_layer(a, "")
+        }
+        ui.Section("Artwork") {
+            ui.TextInput(bind: art_title, placeholder: a.title)
+            row(gap: .tight, align: .center) {
+                ui.TextInput(bind: art_width, placeholder: "{a.width.to_int()}")
+                ui.Text("×", role: .caption, secondary: true)
+                ui.TextInput(bind: art_height, placeholder: "{a.height.to_int()}")
+            }
+            ui.Button("Update artwork", icon: .check) {
+                on press: set_artwork(
+                    a,
+                    art_title,
+                    art_width.trim().to_float() ?? 0.0,
+                    art_height.trim().to_float() ?? 0.0,
+                )
+            }
         }
         if let p = last_picture(a) {
             picture_panel(p)
@@ -5466,13 +5545,36 @@ view well(
                 on press: set(pen, [])
             }
         }
-        if tool == "select" {
+        if tool == "select"
+            or tool == "marquee"
+            or tool == "oval"
+            or tool == "lasso"
+            or tool == "wand" {
+            if last_picture(a) != .none {
+                ui.Button("Select subject", icon: .sparkles) {
+                    on press: select_subject(a)
+                }
+            }
             ui.Button("Fill the selection", icon: .paint_bucket) {
                 on press: fill_selection(a, .none, colour)
             }
             if a.selection != .none {
                 ui.Button("Outline the selection", icon: .circle_dashed) {
                     on press: outline_selection(a, .none, colour, 2.0)
+                }
+                ui.Button("Invert selection", icon: .contrast, keys: ["Ctrl+Shift+I"]) {
+                    on press: invert_selection(a)
+                }
+                ui.MenuButton("Modify selection", icon: .sliders_horizontal) {
+                    ui.MenuItem("Refine edge") {
+                        on choose: refine_selection(a)
+                    }
+                    ui.MenuItem("Grow by 4 px") {
+                        on choose: grow_selection(a, 4.0)
+                    }
+                    ui.MenuItem("Shrink by 4 px") {
+                        on choose: grow_selection(a, -4.0)
+                    }
                 }
                 if let layer = chosen {
                     row(gap: .tight, align: .center, wrap: true) {
@@ -5495,6 +5597,9 @@ view well(
             }
         }
         ui.MenuButton("File", icon: .save) {
+            ui.MenuItem("Import SVG…", icon: .file_plus) {
+                on choose: file.choose(import_svg_file(a), accept: ["image/svg+xml", ".svg"])
+            }
             ui.MenuItem("Export…", icon: .download) {
                 on choose: set(exporting, true)
             }

@@ -961,15 +961,16 @@ view stopwatch_place(c: Clocks) {
                         ui.Button(
                             if c.stopwatch.since == .none { "Start" } else { "Pause" },
                             role: .primary,
+                            keys: ["Space"],
                         ) {
                             on press: if c.stopwatch.since == .none {
                                 start_stopwatch(c)
                             } else { pause_stopwatch(c) }
                         }
-                        ui.Button("Lap") {
+                        ui.Button("Lap", keys: ["l"]) {
                             on press: lap(c)
                         }
-                        ui.Button("Reset") {
+                        ui.Button("Reset", keys: ["r"]) {
                             on press: reset_stopwatch(c)
                         }
                     }
