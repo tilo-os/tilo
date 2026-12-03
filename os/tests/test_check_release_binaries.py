@@ -4,7 +4,8 @@ A development daemon lists its own device key beside the system's app publishers
 and the system Settings' grant in a development state rests on a release image
 never shipping one. Each binary carries the developer-override state it was
 built with as the token it prints in `--version`, and the composition step reads
-it from the bytes it lays in.
+it from the bytes it lays in. A binary carrying `TILO_TEST_PLATFORM`, the
+throwaway identity's test platform override, is refused too.
 """
 from pathlib import Path
 import subprocess
@@ -17,7 +18,7 @@ SCRIPT = REPO / 'os/scripts/check-release-binaries.sh'
 
 class ReleaseBinariesTests(unittest.TestCase):
     def exercise(self, runtime='dev-overrides=false', session=None, missing=None,
-                 runtime_dir=True, dev_seat='daemon-dev-seat=false'):
+                 runtime_dir=True, dev_seat='daemon-dev-seat=false', test_platform=None):
         if session is None:
             session = runtime
         with tempfile.TemporaryDirectory() as directory:
@@ -31,6 +32,8 @@ class ReleaseBinariesTests(unittest.TestCase):
                 text = f' 0.1.0 {token}'
                 if name == 'tilo-runtime' and dev_seat is not None:
                     text += f' {dev_seat}'
+                if name == test_platform:
+                    text += ' TILO_TEST_PLATFORM'
                 binary = compiled / name
                 binary.write_bytes(b'\x7fELF\x02\x01\x01\x00' + b'\x00' * 32
                                    + (text + '\n').encode())
@@ -53,6 +56,12 @@ class ReleaseBinariesTests(unittest.TestCase):
         result = self.exercise(session='dev-overrides=true')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('honours developer environment overrides', result.stderr)
+        self.assertIn('tilo-session', result.stderr)
+
+    def test_a_binary_carrying_the_test_platform_override_fails(self):
+        result = self.exercise(test_platform='tilo-session')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('honours the test platform override', result.stderr)
         self.assertIn('tilo-session', result.stderr)
 
     def test_a_daemon_with_the_dev_mode_fails(self):

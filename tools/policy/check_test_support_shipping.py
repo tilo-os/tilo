@@ -96,9 +96,12 @@ def feature_violations(
 
     A `[target.<cfg>]` table counts when `applies(cfg)` says it can, a dev-dependency never.
     With `forwarding`, a non-default feature forwarding a guarded one counts too, except the
-    guarded crate's own definition."""
+    guarded crate's own definition. Weak dependency syntax (`crate?/feature`) and a
+    `[workspace.dependencies]` entry count, since a member inherits either."""
     found: list[tuple[str, int, str]] = []
-    wanted = {f"{crate}/{feature}" for crate in guarded}
+    wanted = {f"{crate}/{feature}" for crate in guarded} | {
+        f"{crate}?/{feature}" for crate in guarded
+    }
     for path in manifests(root):
         text = path.read_text(encoding="utf-8")
         try:
@@ -127,6 +130,9 @@ def feature_violations(
             ("", kind, manifest.get(kind, {}))
             for kind in ("dependencies", "build-dependencies")
         ]
+        workspace = manifest.get("workspace", {})
+        if isinstance(workspace, dict):
+            tables.append(("", "workspace.dependencies", workspace.get("dependencies", {})))
         for cfg, target in manifest.get("target", {}).items():
             tables += [
                 (cfg, kind, target.get(kind, {}))

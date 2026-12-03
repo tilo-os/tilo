@@ -94,6 +94,67 @@ class ReleaseRecipeTests(unittest.TestCase):
                          [("crates/desktop/session/Cargo.toml", 8),
                           ("crates/desktop/session/Cargo.toml", 5)])
 
+    def test_a_shipped_crate_may_not_enable_the_sessions_dev_overrides(self):
+        found = self.check({
+            "crates/desktop/shell/Cargo.toml":
+                '[package]\nname = "shell"\n\n[dependencies]\n'
+                'tilo-session = { path = "../session", features = ["dev-overrides"] }\n',
+            "crates/desktop/other/Cargo.toml":
+                '[package]\nname = "other"\n\n[dev-dependencies]\n'
+                'tilo-session = { path = "../session", features = ["dev-overrides"] }\n',
+        }, manifest_violations)
+        self.assertEqual([(v.path, v.line) for v in found],
+                         [("crates/desktop/shell/Cargo.toml", 5)])
+
+    def test_a_shipped_crate_may_not_enable_the_throwaway_test_identity(self):
+        found = self.check({
+            "crates/desktop/shell/Cargo.toml":
+                '[package]\nname = "shell"\n\n[dependencies]\n'
+                'tilo-identity = { path = "../identity", features = ["throwaway-test-identity"] }\n'
+                '\n[features]\nthrowaway = ["tilo-identity/throwaway-test-identity"]\n',
+            "crates/desktop/other/Cargo.toml":
+                '[package]\nname = "other"\n\n[dev-dependencies]\n'
+                'tilo-identity = { path = "../identity", features = ["throwaway-test-identity"] }\n',
+            "tools/workspace-unify/Cargo.toml":
+                '[package]\nname = "workspace-unify"\n\n[dependencies]\n'
+                '"tilo-identity" = { path = "../identity", features = ["throwaway-test-identity"] }\n',
+        }, manifest_violations)
+        self.assertEqual([(v.path, v.line) for v in found],
+                         [("crates/desktop/shell/Cargo.toml", 5)])
+
+    def test_a_default_feature_may_not_enable_the_throwaway_test_identity(self):
+        found = self.check({
+            "crates/desktop/shared/Cargo.toml":
+                '[package]\nname = "shared"\n\n[dependencies]\n'
+                'tilo-identity = { path = "../identity" }\n'
+                '\n[features]\ndefault = ["tilo-identity?/throwaway-test-identity"]\n',
+        }, manifest_violations)
+        self.assertEqual([(v.path, v.line) for v in found],
+                         [("crates/desktop/shared/Cargo.toml", 8)])
+
+    def test_a_workspace_dependency_may_not_enable_the_throwaway_test_identity(self):
+        found = self.check({
+            "Cargo.toml":
+                '[workspace]\nmembers = []\n\n[workspace.dependencies]\n'
+                'tilo-identity = { path = "crates/core/tilo-identity",'
+                ' features = ["throwaway-test-identity"] }\n',
+        }, manifest_violations)
+        self.assertEqual([(v.path, v.line) for v in found], [("Cargo.toml", 5)])
+
+    def test_a_release_recipe_may_not_enable_the_throwaway_test_identity(self):
+        container = self.check({
+            "os/Containerfile":
+                "RUN cargo build --release --features tilo-identity/throwaway-test-identity\n",
+        }, lambda root: audit(root / "os", root))
+        self.assertEqual([(v.path, v.line, v.token) for v in container],
+                         [("os/Containerfile", 1, "throwaway-test-identity")])
+        recipe = self.check({
+            "dist/build-binaries.sh":
+                "cargo build --release --features tilo-identity/throwaway-test-identity\n",
+        })
+        self.assertEqual([(v.path, v.line) for v in recipe],
+                         [("dist/build-binaries.sh", 1)])
+
     def test_a_nix_or_arch_recipe_may_not_enable_dev_overrides(self):
         found = self.check({
             "dist/nix/package.nix": 'features = [ "dev-overrides" ];\n',

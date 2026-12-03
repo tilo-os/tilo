@@ -9,6 +9,11 @@
 # under development, which found records and attach surfaces an installed package never declared.
 # That mode is compiled out without the same gate, and no image may ship a daemon reporting it.
 #
+# `tilo-identity`'s `throwaway-test-identity` makes a build honour `TILO_TEST_PLATFORM` (a device
+# claiming Tilo OS) and mint throwaway identities. The dev-overrides features forward it, but a
+# build can enable the feature alone, which the developer-override token does not show, so the
+# string is read from the bytes too.
+#
 # Each binary prints the state it was built with in `--version` and carries the same token as
 # data, so this reads it from the bytes the image lays in rather than running them beside the
 # image, where the desktop's libraries are not. The compiled tree is what
@@ -29,6 +34,10 @@ for bin in tilo-runtime tilo-session; do
         printf '%s is missing, so nothing proves it honours no developer environment overrides\n' "$path" >&2
         exit 1
     }
+    if grep -a -q 'TILO_TEST_PLATFORM' "$path"; then
+        printf '%s honours the test platform override, which no image may ship\n' "$path" >&2
+        exit 1
+    fi
     if grep -a -q 'dev-overrides=true' "$path"; then
         printf '%s honours developer environment overrides, which no image may ship\n' "$path" >&2
         exit 1

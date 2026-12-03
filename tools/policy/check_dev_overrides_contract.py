@@ -5,7 +5,10 @@ The shell's `dev-overrides` feature makes a release binary honour a fixed
 lock-screen password (`TILO_LOCK_TEST_PASSWORD`), a replacement unlock helper
 and a socket that drives the session as the user (`TILO_TEST_CONTROL`).
 `dev-session` stamps the marker the host developer-session entry requires.
-Both exist for dev images only. `agent-control` binds a socket that drives a
+Both exist for dev images only. The `dev-overrides` features forward `tilo-identity`'s
+`throwaway-test-identity`, which makes a build honour the `TILO_TEST_PLATFORM` override and mint
+a throwaway identity; it is for dev images too, and no shipped build may enable it on its own.
+`agent-control` binds a socket that drives a
 headless session for hosted agent machines; it is not for the desktop or OS
 images either. `hosted-test-control` carries the shell's test hooks and a
 sampling heap allocator, for test builds alone. `--all-features` would turn
@@ -15,8 +18,9 @@ Every `os/Containerfile*` is a production build except the dev image
 (`os/Containerfile.dev`), which is the one place these features belong. No
 release recipe outside `os/` — the macOS app, the app packages, the Windows
 and distribution builds, the publishing scripts — may enable `dev-overrides`
-either, and no shipped crate may name it for the daemon. A crate no image packs
-may, and the one that unifies the workspace's features is exempt by name.
+or `throwaway-test-identity` either, and no shipped crate may name either for
+the daemon or the session. A crate no image packs may, and the one that unifies
+the workspace's features is exempt by name.
 
 The daemon's dev mode is a test entry point, not a flag: `--dev` does not
 exist, the mode is compiled out without the same gate, and `--version` reports
@@ -47,14 +51,19 @@ ROOT = Path(__file__).resolve().parents[2]
 OS_DIR = ROOT / "os"
 DEV_IMAGE_FILES = frozenset({"Containerfile.dev"})
 FORBIDDEN = re.compile(
-    r"(?<![\w-])(dev-overrides|dev-session|agent-control|hosted-test-control|--all-features)(?![\w-])"
+    r"(?<![\w-])(dev-overrides|dev-session|agent-control|hosted-test-control|"
+    r"throwaway-test-identity|--all-features)(?![\w-])"
 )
 # Trees outside os/, and the one script beside them, whose recipes build what ships.
 RELEASE_PATHS = (
     "dist/macos", "dist/apps", "tools/ci/windows", "dist/rpm", "dist/debian", "dist/arch",
     "dist/nix", "dist/build-binaries.sh", "tools/ci/publish",
 )
-DEV_OVERRIDE = re.compile(r"(?<![\w-])dev-overrides(?![\w-])")
+# A feature a shipped build's command line may not enable: the developer overrides, and the
+# identity crate's throwaway test identity that honours `TILO_TEST_PLATFORM`.
+RELEASE_FEATURE = re.compile(
+    r"(?<![\w-])(dev-overrides|throwaway-test-identity)(?![\w-])"
+)
 # A program only a check runs, never an artifact an image packs.
 RELEASE_EXEMPT = frozenset({"tools/ci/publish/tilo-sh-check-programs.sh"})
 # The Lounge's launcher carries the override only on its check arm; its release arm packs what a
@@ -68,9 +77,12 @@ RECIPE_SUFFIXES = frozenset({
     ".cpp", ".m", ".mm", ".in", ".conf", ".chman", ".txt", ".json", ".yml", ".yaml", ".mk",
     ".service", ".spec", ".nix",
 })
-# Crates whose dev-overrides feature changes what a shipped daemon does, and the tool that
-# unifies every workspace feature without being a crate any image packs.
-MANIFEST_GUARDED = ("tilo-runtime", "tilo-daemon")
+# Crates whose dev-overrides feature changes what a shipped daemon or session does, the identity
+# crate's throwaway test identity the dev-overrides features forward, and the tool that unifies
+# every workspace feature without being a crate any image packs.
+MANIFEST_GUARDED = ("tilo-runtime", "tilo-daemon", "tilo-session")
+THROWAWAY_GUARDED = ("tilo-identity",)
+THROWAWAY_FEATURE = "throwaway-test-identity"
 MANIFEST_EXEMPT = {
     "tools/workspace-unify/Cargo.toml":
         "it unifies every feature of the workspace for linting and is no packaged crate",
@@ -104,7 +116,8 @@ class Violation:
             "  socket that drives the session as the user; `dev-session` marks a binary as\n"
             "  loggable by the developer session entry; `agent-control` lets a local socket drive\n"
             "  the session; `hosted-test-control` carries test hooks and a sampling heap\n"
-            "  allocator. None may ship in a release build.\n"
+            "  allocator; `throwaway-test-identity` makes a binary honour `TILO_TEST_PLATFORM` and\n"
+            "  mint throwaway identities. None may ship in a release build.\n"
             "  Fix: remove the feature from this build. Dev-only binaries belong in a dev build,\n"
             "  such as os/Containerfile.dev or dist/dev, never in a release recipe."
         )
@@ -186,7 +199,7 @@ def release_recipe_violations(root: Path = ROOT) -> list[Violation]:
         for number, line in enumerate(text.splitlines(), 1):
             if line.lstrip().startswith("#") or line.strip() in exempt_lines:
                 continue
-            if match := DEV_OVERRIDE.search(line):
+            if match := RELEASE_FEATURE.search(line):
                 found.append(Violation(shown, number, match.group(0)))
     return sorted(found, key=lambda violation: (violation.path, violation.line))
 
@@ -203,18 +216,20 @@ class ManifestDev:
     def detail(self) -> str:
         return (
             "  Why: `dev-overrides` makes the daemon honour developer credentials and serve app\n"
-            "  builds under development; no crate any image packs may turn it on. Fix: keep it in\n"
-            "  a dev-dependency or a dev build's features."
+            "  builds under development, and the identity crate's throwaway-test-identity makes\n"
+            "  a build honour `TILO_TEST_PLATFORM`; no crate any image packs may turn either on.\n"
+            "  Fix: keep it in a dev-dependency or a dev build's features."
         )
 
 
 def manifest_violations(root: Path = ROOT) -> list[ManifestDev]:
-    """Every manifest that enables the guarded crates' dev overrides for a shipped build."""
+    """Every manifest that enables a guarded feature for a shipped build."""
+    enabled = feature_violations(
+        root, MANIFEST_GUARDED, "dev-overrides", forwarding=True
+    ) + feature_violations(root, THROWAWAY_GUARDED, THROWAWAY_FEATURE)
     return [
         ManifestDev(path, line, what)
-        for path, line, what in feature_violations(
-            root, MANIFEST_GUARDED, "dev-overrides", forwarding=True
-        )
+        for path, line, what in enabled
         if path not in MANIFEST_EXEMPT
     ]
 

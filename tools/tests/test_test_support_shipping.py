@@ -61,6 +61,33 @@ class TestSupportShippingTests(unittest.TestCase):
                 ],
             )
 
+    def test_a_weak_default_feature_and_a_workspace_dependency_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write(
+                root,
+                "Cargo.toml",
+                '[workspace]\nmembers = []\n\n[workspace.dependencies]\n'
+                'tilo-runtime = { path = "crates/core/tilo-runtime", features = ["test-support"] }\n',
+            )
+            write(
+                root,
+                "crates/desktop/shell/Cargo.toml",
+                '[package]\nname = "shell"\n\n[dependencies]\n'
+                'tilo-runtime = { path = "../tilo-runtime" }\n\n[features]\n'
+                'default = ["tilo-runtime?/test-support"]\n',
+            )
+            found = sorted((v.path, v.line, v.what) for v in audit(root))
+            self.assertEqual(
+                found,
+                [
+                    ("Cargo.toml", 5,
+                     "[workspace.dependencies] enables tilo-runtime's test-support"),
+                    ("crates/desktop/shell/Cargo.toml", 8,
+                     "`tilo-runtime?/test-support` is a default feature"),
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
