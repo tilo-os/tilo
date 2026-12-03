@@ -64,9 +64,10 @@ impl Written {
 }
 
 enum SealedChunk {
-    /// The last chunk, which writes still join: its writes as they are.
+    /// The last chunk, which writes still join: its writes as they are, each shared with every
+    /// copy of the log, so a write joining a chunk a copy also holds copies none of the others.
     Open {
-        ops: Vec<collab_types::SignedOp>,
+        ops: Vec<Arc<collab_types::SignedOp>>,
         /// The concatenated postcard encoding of `ops`, once asked for.
         encoded: OnceLock<Arc<[u8]>>,
         /// The length and digest of that encoding, once asked for: what a durable hash folds
@@ -102,7 +103,9 @@ impl Clone for SealedChunk {
 }
 
 /// The concatenated postcard encoding of `ops`.
-fn encode(ops: &[collab_types::SignedOp]) -> Result<Vec<u8>, String> {
+fn encode<'a>(
+    ops: impl IntoIterator<Item = &'a collab_types::SignedOp>,
+) -> Result<Vec<u8>, String> {
     let mut encoded = Vec::new();
     for op in ops {
         encoded = postcard::to_extend(op, encoded).map_err(err)?;
@@ -119,7 +122,7 @@ fn digest_of(bytes: &[u8]) -> StretchDigest {
 }
 
 impl SealedChunk {
-    fn open(ops: Vec<collab_types::SignedOp>) -> Self {
+    fn open(ops: Vec<Arc<collab_types::SignedOp>>) -> Self {
         Self::Open {
             ops,
             encoded: OnceLock::new(),
@@ -147,12 +150,12 @@ impl SealedChunk {
         };
         let encoded = match encoded.get() {
             Some(encoded) => Arc::clone(encoded),
-            None => Arc::from(encode(ops).ok()?),
+            None => Arc::from(encode(ops.iter().map(|op| &**op)).ok()?),
         };
         Some(Self::Settled {
             digest: digest.get().copied().unwrap_or_else(|| digest_of(&encoded)),
             encoded,
-            written: ops.iter().map(Written::of).collect(),
+            written: ops.iter().map(|op| Written::of(op)).collect(),
         })
     }
 
@@ -167,7 +170,7 @@ impl SealedChunk {
     /// What tells each write apart.
     fn written(&self) -> Box<dyn Iterator<Item = Written> + '_> {
         match self {
-            Self::Open { ops, .. } => Box::new(ops.iter().map(Written::of)),
+            Self::Open { ops, .. } => Box::new(ops.iter().map(|op| Written::of(op))),
             Self::Settled { written, .. } => Box::new(written.iter().copied()),
         }
     }
@@ -184,7 +187,7 @@ impl SealedChunk {
                 if let Some(encoded) = encoded.get() {
                     return Ok(Arc::clone(encoded));
                 }
-                let bytes = encode(ops)?;
+                let bytes = encode(ops.iter().map(|op| &**op))?;
                 let _ = digest.set(digest_of(&bytes));
                 Ok(Arc::clone(encoded.get_or_init(|| bytes.into())))
             }
@@ -199,7 +202,7 @@ impl SealedChunk {
                 if let Some(stretch) = digest.get() {
                     return Ok(*stretch);
                 }
-                let stretch = digest_of(&encode(ops)?);
+                let stretch = digest_of(&encode(ops.iter().map(|op| &**op))?);
                 let _ = digest.set(stretch);
                 Ok(stretch)
             }
@@ -209,7 +212,7 @@ impl SealedChunk {
 
 /// The writes of one chunk in order: borrowed from an open one, decoded from a settled one.
 enum ChunkOps<'a> {
-    Open(std::slice::Iter<'a, collab_types::SignedOp>),
+    Open(std::slice::Iter<'a, Arc<collab_types::SignedOp>>),
     Settled(&'a [u8]),
 }
 
@@ -223,7 +226,7 @@ impl<'a> Iterator for ChunkOps<'a> {
     )]
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            Self::Open(ops) => ops.next().map(Cow::Borrowed),
+            Self::Open(ops) => ops.next().map(|op| Cow::Borrowed(&**op)),
             Self::Settled(rest) => {
                 if rest.is_empty() {
                     return None;
@@ -311,7 +314,7 @@ impl SealedLog {
     /// The write admitted last.
     pub(crate) fn last(&self) -> Option<&collab_types::SignedOp> {
         match &**self.chunks.last()? {
-            SealedChunk::Open { ops, .. } => ops.last(),
+            SealedChunk::Open { ops, .. } => ops.last().map(|op| &**op),
             SealedChunk::Settled { .. } => None,
         }
     }
@@ -375,7 +378,7 @@ impl SealedLog {
             {
                 *encoded = OnceLock::new();
                 *digest = OnceLock::new();
-                ops.push(op);
+                ops.push(Arc::new(op));
                 return;
             }
             // The chunk is full: no write joins it again.
@@ -383,7 +386,8 @@ impl SealedLog {
                 *last = Arc::new(settled);
             }
         }
-        self.chunks.push(Arc::new(SealedChunk::open(vec![op])));
+        self.chunks
+            .push(Arc::new(SealedChunk::open(vec![Arc::new(op)])));
     }
     /// Writes one part of the runs a record keeps beside its sealed history holds.
     pub(in crate::state) const BESIDE_PART: usize = 64;
