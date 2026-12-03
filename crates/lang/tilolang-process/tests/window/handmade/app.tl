@@ -6,11 +6,12 @@ type Book {
     read: Bool = false
 }
 
-/// The workspace's books, and the pins its links name.
+/// The workspace's books, and two pins a press can open at once.
 type Shelf {
     books: Collection<Book>
     pins: Collection<Pin>
     first_pin: Pin
+    second_pin: Pin
 }
 
 /// A place a `shelf:` link names, and whether opening it wiped it.
@@ -104,7 +105,10 @@ view shelf(s: Shelf) {
             }
         }
         content: {
-            ui.EmptyState("No book selected", icon: .bookmark)
+            // Two opens in one step: both show, the last in front.
+            ui.Button("Open both pins") {
+                on press: open(s.first_pin).then(open(s.second_pin))
+            }
         }
     }
 }
@@ -142,10 +146,11 @@ scenario "two books" -> Book {
     first
 }
 
-/// A shelf whose first pin is named, so opening it shows it by name.
+/// A shelf whose two pins are named, so opening one shows it by name.
 scenario "two pins" {
     let s = root Shelf
     s.first_pin = Pin(name: "Beacon")
+    s.second_pin = Pin(name: "Compass")
 }
 
 /// A shelf whose one book is a signpost to its first pin.

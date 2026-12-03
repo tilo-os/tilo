@@ -1147,10 +1147,9 @@ impl Instance {
         queue.extend(anchors.into_iter().map(|anchor| (press, anchor)));
     }
 
-    /// Show what a step made for the window's `press` that caused it, as a press of the action
-    /// that made it does: it comes to the front as their input does, and takes the keyboard. A
-    /// step nobody pressed (a link handed over, an app opened on a file) is press 0, so what it
-    /// opens never runs as a press the person made before it.
+    /// Show what the person's own step made, as a press of the action that made it does: it
+    /// comes to the front as their input does, and takes the keyboard. `press` is the window's
+    /// press it answers, or 0 when no press of theirs made it.
     pub fn opens_what_it_made(&mut self, press: u64, anchor: String) {
         self.pressed_opens.push((press, anchor));
     }
@@ -2908,9 +2907,9 @@ impl Instance {
 
     /// Carry out one of the person's acts and say what followed it: its refusal in the bar
     /// (unless the store refused its write, which the save status says with its Retry), the save
-    /// it made, and what an action it ran made. The press the window numbered `message`, or 0
-    /// when it is none: what it opens and makes goes by that number, never by one kept from
-    /// before.
+    /// it made, and what an action it ran made.
+    /// The press the window numbered `message`, or 0 when it is none: what it opens and makes
+    /// goes by that number, never by one kept from before.
     fn carried(&mut self, message: ToApp) -> u64 {
         let mut ran: Option<Ran> = None;
         let fired = self.fired;
@@ -3121,7 +3120,8 @@ impl Instance {
         }
     }
 
-    /// Show the resource `resource` a component was activated for, in front of the window.
+    /// Show the resource `resource` a component was activated for, in front of the window. The
+    /// window numbers no press for it, as it numbers none for a reference it opens.
     fn show_now(&mut self, resource: &tilo_render_protocol::patch::ResourceRef) {
         if let Some(mut target) = wire::runtime_resource(resource) {
             if target.ty.is_empty()

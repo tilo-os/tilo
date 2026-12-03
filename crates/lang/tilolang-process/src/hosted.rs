@@ -3077,6 +3077,7 @@ impl Hosted {
     /// called it, since that place is what the call was for — setup's hand-off and a search
     /// hit's page run `open_pane` on a closed Settings. An unpressed primary action's new item
     /// (an agent's new task in a closed Tasks) opens no window.
+    /// `press` is the window's press that ran it, or `None` for a call the system delivered.
     fn show_answer(
         &mut self,
         address: &ActionAddress,
@@ -5630,8 +5631,9 @@ impl Hosted {
                         &made.target.id_string(),
                     );
                     match pressed {
-                        Some((press, false)) => self.instance.shows_what_it_made(press, made),
-                        Some((press, true)) => self.instance.opens_what_it_made(press, made),
+                        Some((press, primary)) => {
+                            self.instance.answer_made(primary, [made], Some(press));
+                        }
                         None => self.instance.opens_what_it_made(0, made),
                     }
                 }
@@ -6780,7 +6782,8 @@ impl Hosted {
             // The person pressed it at the window.
             Ok(Ran::Done(output)) => self.show_answer(&address, &output, true, Some(press)),
             // It calls another app and waits on the answer: the run goes on when it comes. A
-            // press answers nobody, so nothing is answered for it.
+            // press answers nobody, so nothing is answered for it; what it made shows as this
+            // press's then.
             Ok(Ran::Waits { on, run, .. }) => {
                 if let Some(run) = &run {
                     self.keep_press(run, Some((press, self.is_primary(&address))));
