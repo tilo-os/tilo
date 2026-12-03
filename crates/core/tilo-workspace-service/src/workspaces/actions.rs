@@ -1324,6 +1324,7 @@ impl Publisher {
             // (`workspace`), listed beside its apps; the others are reached
             // by name.
             browsable: self.provider == WORKSPACE_GOVERNANCE_PROVIDER,
+            live: false,
         }
     }
 }

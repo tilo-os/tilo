@@ -549,6 +549,7 @@ impl Notes {
                     workspace: "workspace".into(),
                     document_id: String::new(),
                     browsable: true,
+                    live: false,
                 })
                 .into_iter()
                 .collect();
@@ -561,6 +562,7 @@ impl Notes {
                     workspace: "workspace".into(),
                     document_id: "the-workspaces-notes".into(),
                     browsable: true,
+                    live: false,
                 });
             }
             return Pending::ready(Ok(CataloguePage {

@@ -77,6 +77,7 @@ impl ActionProvider for Host {
                         workspace: WORKSPACE.into(),
                         document_id: String::new(),
                         browsable: true,
+                        live: false,
                     });
                 }
             }

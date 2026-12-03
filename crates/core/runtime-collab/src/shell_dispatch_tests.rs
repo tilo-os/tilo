@@ -135,3 +135,179 @@ fn a_followed_call_is_answered_once_it_settles() {
         );
     }
 }
+
+/// The workspace the listing below is asked in.
+const LISTED_IN: &str = "workspace";
+
+/// One action of `app` on `resource`, as a listing offers it.
+fn offered(provider: &str, app: &str, resource: &str) -> tilo_actions::remote::CatalogueRow {
+    tilo_actions::remote::CatalogueRow::for_action(
+        provider,
+        app,
+        tilo_actions::ActionDescriptor {
+            did: None,
+            state: tilo_actions::ActionState::default(),
+            semantic_identity: None,
+            address: ActionAddress::new(resource, "open"),
+            resource_kind: format!("{app}.Item"),
+            resource_label: resource.to_owned(),
+            action_label: "Open".to_owned(),
+            keywords: Vec::new(),
+            icon: None,
+            description: None,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Document,
+            contract: tilo_actions::ActionContract::default(),
+            input: tilo_actions::InputSpec::None,
+            params: Vec::new(),
+            view: None,
+        },
+    )
+}
+
+/// A daemon whose listing in [`LISTED_IN`] names four publishers: Notes' window, opened on the app
+/// itself and so on no record; Tasks' window, opened on one of its records; Clocks, closed, by its
+/// installed surface; and a provider the device registered of its own. Each answers one row.
+fn listing(link: std::os::unix::net::UnixStream) {
+    use tilo_actions::remote::{CataloguePage, CatalogueProvider};
+    let installed = tilo_actions::remote::application_provider_token(LISTED_IN, "so.tilo.clocks");
+    let providers = vec![
+        CatalogueProvider {
+            provider: "3".to_owned(),
+            app_id: "so.tilo.notes".to_owned(),
+            workspace: LISTED_IN.to_owned(),
+            document_id: String::new(),
+            browsable: true,
+            live: true,
+        },
+        CatalogueProvider {
+            provider: "4".to_owned(),
+            app_id: "so.tilo.tasks".to_owned(),
+            workspace: LISTED_IN.to_owned(),
+            document_id: "tasks-record".to_owned(),
+            browsable: true,
+            live: true,
+        },
+        CatalogueProvider {
+            provider: installed,
+            app_id: "so.tilo.clocks".to_owned(),
+            workspace: LISTED_IN.to_owned(),
+            document_id: String::new(),
+            browsable: false,
+            live: false,
+        },
+        CatalogueProvider {
+            provider: "tilo.settings".to_owned(),
+            app_id: "so.tilo.settings".to_owned(),
+            workspace: LISTED_IN.to_owned(),
+            document_id: String::new(),
+            browsable: true,
+            live: false,
+        },
+    ];
+    let answers: tilo_action_line::link::Answers = Arc::new(move |frame: RemoteActionFrame| {
+        let (answered, answer) = tilo_actions::remote::pending();
+        let RemoteActionMessage::CatalogueRequest { correlation, query } = frame.message else {
+            panic!(
+                "the daemon is asked nothing but its listing: {:?}",
+                frame.message
+            );
+        };
+        let page = match query.provider.as_deref() {
+            None => CataloguePage {
+                providers: providers.clone(),
+                exhausted: true,
+                ..CataloguePage::default()
+            },
+            Some(asked) => {
+                let publisher = providers
+                    .iter()
+                    .find(|provider| provider.provider == asked)
+                    .unwrap_or_else(|| panic!("the listing names no provider {asked}"));
+                CataloguePage {
+                    rows: vec![offered(asked, &publisher.app_id, &format!("{asked}-item"))],
+                    exhausted: true,
+                    ..CataloguePage::default()
+                }
+            }
+        };
+        answered.complete(RemoteActionMessage::CatalogueResponse {
+            correlation,
+            result: Ok(page),
+        });
+        answer
+    });
+    let daemon = tilo_action_line::link::Link::answering(link, answers, Box::new(|| {})).unwrap();
+    // The daemon's end stands as long as the test runs.
+    std::mem::forget(daemon);
+}
+
+/// The shell lists every app's actions by the app, whether it runs or not: a window opened on the
+/// app itself names no record and is listed all the same, as one opened on a record is and as a
+/// closed app's installed surface is, each once, under the address its actions are called at. A
+/// provider the device registered of its own is no app's, and is not among them.
+#[test]
+fn an_apps_window_opened_on_no_record_lists_its_actions() {
+    let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
+    listing(far);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let handle = runtime.handle().clone();
+    std::thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
+    let dispatch = {
+        let _entered = handle.enter();
+        near.set_nonblocking(true).unwrap();
+        ShellClient::open(
+            tokio::net::UnixStream::from_std(near).unwrap(),
+            tilo_action_calls::serve,
+        )
+        .0
+        .dispatch()
+    };
+    let rows = dispatch
+        .app_actions(vec![LISTED_IN.to_owned()])
+        .wait_timeout(Duration::from_secs(30))
+        .ok()
+        .flatten()
+        .expect("the listing is answered")
+        .expect("the workspace lists its apps' actions");
+    let mut listed: Vec<(String, String, String)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.app_id.clone(),
+                row.provider.clone(),
+                row.action
+                    .as_ref()
+                    .map(|action| action.address.resource.clone())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    listed.sort();
+    let at = |app: &str| tilo_actions::remote::application_provider_token(LISTED_IN, app);
+    let installed = at("so.tilo.clocks");
+    assert_eq!(
+        listed,
+        vec![
+            (
+                "so.tilo.clocks".to_owned(),
+                installed.clone(),
+                format!("{installed}-item")
+            ),
+            (
+                "so.tilo.notes".to_owned(),
+                at("so.tilo.notes"),
+                "3-item".to_owned()
+            ),
+            (
+                "so.tilo.tasks".to_owned(),
+                at("so.tilo.tasks"),
+                "4-item".to_owned()
+            ),
+        ],
+        "each app's actions once, by its app, and none of the device's own provider"
+    );
+}

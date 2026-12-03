@@ -77,6 +77,7 @@ impl AppBrokerState {
                 workspace: root.cluster_id,
                 document_id: root.document_id,
                 browsable: true,
+                live: false,
             });
         }
         Ok(page)

@@ -95,6 +95,7 @@ impl ActionProvider for Broker {
                     workspace: self.workspace.clone(),
                     document_id: String::new(),
                     browsable: true,
+                    live: false,
                 }],
                 ..CataloguePage::default()
             },

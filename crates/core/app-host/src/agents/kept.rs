@@ -78,6 +78,7 @@ impl TurnProvider for TurnKept {
                 workspace: self.workspace.clone(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             })
             .collect()
     }

@@ -137,6 +137,7 @@ impl ActionProvider for Tracker {
             workspace: "workspace".into(),
             document_id: String::new(),
             browsable: true,
+            live: false,
         }];
         Pending::ready(Ok(page))
     }
@@ -302,6 +303,7 @@ impl ActionProvider for Device {
             workspace: "workspace".into(),
             document_id: String::new(),
             browsable: true,
+            live: false,
         }];
         Pending::ready(Ok(page))
     }

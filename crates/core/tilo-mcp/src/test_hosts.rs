@@ -158,6 +158,7 @@ impl ActionProvider for StubHost {
             workspace: self.workspace.clone().unwrap_or_else(|| "workspace".into()),
             document_id: self.record.clone().unwrap_or_default(),
             browsable: true,
+            live: false,
         }];
         if matches!(self.availability, CatalogueAvailability::Hidden)
             || self.exited.load(Ordering::SeqCst)

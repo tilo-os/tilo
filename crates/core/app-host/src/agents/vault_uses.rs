@@ -138,6 +138,7 @@ impl TurnProvider for TurnUses {
             workspace: self.workspace.clone(),
             document_id: String::new(),
             browsable: true,
+            live: false,
         }]
     }
 

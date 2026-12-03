@@ -45,6 +45,7 @@ pub fn provider(workspace: &str) -> CatalogueProvider {
         workspace: workspace.to_owned(),
         document_id: String::new(),
         browsable: true,
+        live: false,
     }
 }
 

@@ -110,6 +110,7 @@ impl TurnProvider for TurnAssistant {
                 workspace: self.workspace.clone(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             },
             CatalogueProvider {
                 provider: workspace_activity::PROVIDER.to_owned(),
@@ -117,6 +118,7 @@ impl TurnProvider for TurnAssistant {
                 workspace: self.workspace.clone(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             },
         ]
     }

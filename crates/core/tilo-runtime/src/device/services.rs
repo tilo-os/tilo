@@ -7888,6 +7888,7 @@ impl RuntimeActionProvider {
                                 workspace: workspace.clone(),
                                 document_id: String::new(),
                                 browsable: true,
+                                live: false,
                             });
                     }
                 }

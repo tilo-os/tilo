@@ -1092,6 +1092,7 @@ mod tests {
                 workspace: "workspace".into(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             })
             .collect();
         let page = certified_page(

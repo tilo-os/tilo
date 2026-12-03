@@ -2439,6 +2439,7 @@ mod tests {
                             workspace: "acme".into(),
                             document_id: String::new(),
                             browsable: true,
+                            live: false,
                         },
                         CatalogueProvider {
                             provider: "2".into(),
@@ -2446,6 +2447,7 @@ mod tests {
                             workspace: "acme".into(),
                             document_id: String::new(),
                             browsable: false,
+                            live: false,
                         },
                     ],
                     ..CataloguePage::default()
@@ -2604,6 +2606,7 @@ mod tests {
                         workspace: "acme".into(),
                         document_id: String::new(),
                         browsable: true,
+                        live: false,
                     }],
                     ..CataloguePage::default()
                 }));
@@ -2785,6 +2788,7 @@ mod tests {
                             workspace: "acme".into(),
                             document_id: String::new(),
                             browsable: true,
+                            live: false,
                         })
                         .to_vec(),
                     ..CataloguePage::default()
@@ -2956,6 +2960,7 @@ mod tests {
                             workspace: "acme".into(),
                             document_id: String::new(),
                             browsable: true,
+                            live: false,
                         })
                         .to_vec(),
                     ..CataloguePage::default()
@@ -3240,6 +3245,7 @@ mod tests {
                             workspace: "acme".into(),
                             document_id: String::new(),
                             browsable: true,
+                            live: false,
                         })
                         .to_vec(),
                     ..CataloguePage::default()

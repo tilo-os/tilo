@@ -2041,6 +2041,7 @@ impl ActionProvider for HostedBrowsers {
             workspace: String::new(),
             document_id: String::new(),
             browsable: false,
+            live: false,
         });
         if let Some(up) = self.open.lock_recover().get(&workspace_id) {
             page.providers.push(CatalogueProvider {
@@ -2049,6 +2050,7 @@ impl ActionProvider for HostedBrowsers {
                 workspace: up.workspace.clone(),
                 document_id: up.record.clone(),
                 browsable: true,
+                live: false,
             });
         }
         Pending::ready(Ok(page))

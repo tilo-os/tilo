@@ -198,6 +198,7 @@ impl Initiative {
             workspace: workspace_id.to_string(),
             document_id: String::new(),
             browsable: true,
+            live: false,
         })
     }
 

@@ -695,6 +695,7 @@ mod tests {
             workspace: workspace.into(),
             document_id: document.into(),
             browsable: false,
+            live: false,
         }
     }
 

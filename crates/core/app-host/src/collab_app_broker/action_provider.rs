@@ -1448,6 +1448,7 @@ impl AppBrokerState {
                     workspace: workspace_id.clone(),
                     document_id: surface.route.document_id.clone(),
                     browsable: roots.iter().any(|root| root.peer_id == surface.peer_id),
+                    live: true,
                 });
                 if !scope.wants_peer(surface.peer_id) || !scope.wants_app(&surface.app_id) {
                     continue;
@@ -1518,6 +1519,7 @@ impl AppBrokerState {
                     workspace: workspace_id.clone(),
                     document_id: root.document_id.clone(),
                     browsable: true,
+                    live: false,
                 });
             }
             if caller.workspace() == Some(workspace_id.as_str()) {
@@ -1531,6 +1533,7 @@ impl AppBrokerState {
                         workspace: workspace_id.clone(),
                         document_id: String::new(),
                         browsable: true,
+                        live: false,
                     });
                     if scope.wants(&registered.provider) && scope.wants_app(&registered.app) {
                         self.registered_rows(
@@ -2035,6 +2038,7 @@ impl AppBrokerState {
                 workspace: workspace_id.clone(),
                 document_id: surface.route.document_id.clone(),
                 browsable: false,
+                live: false,
             });
         }
         retained

@@ -613,6 +613,11 @@ pub struct CatalogueProvider {
     /// Whether it publishes a live directory worth browsing by parent.
     #[serde(default)]
     pub browsable: bool,
+    /// Whether it is an app's running instance (its window, or one running without a window),
+    /// publishing the surface it runs with: listed under the instance's peer, and named by its app
+    /// whether or not it was opened on a record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
 }
 
 /// What a provider a device registered publishes, read as a package code calls its actions by
@@ -1513,5 +1518,72 @@ mod stem_tests {
         for word in ["press", "ring", "thing", "id", "use", "scroll", "drag"] {
             assert_eq!(stem_word(word), word, "{word}");
         }
+    }
+}
+
+#[cfg(test)]
+mod provider_frame_tests {
+    use super::{CataloguePage, CatalogueProvider};
+    use crate::remote::{RemoteActionFrame, RemoteActionMessage};
+
+    /// The publishers of `page`, as a catalogue answer carries them from one end of the wire to the
+    /// other.
+    fn carried(page: CataloguePage) -> Vec<CatalogueProvider> {
+        let frame = RemoteActionFrame::new(RemoteActionMessage::CatalogueResponse {
+            correlation: 1,
+            result: Ok(page),
+        })
+        .encode()
+        .expect("the answer frames");
+        let RemoteActionMessage::CatalogueResponse { result, .. } =
+            RemoteActionFrame::decode(&frame)
+                .expect("the frame reads")
+                .message
+        else {
+            panic!("a catalogue answer reads as one");
+        };
+        result.expect("the answer is a page").providers
+    }
+
+    /// An app's running instance is told from every other publisher across the wire, a window opened
+    /// on no record among them, and a publisher a sender that never says so lists reads as no app's
+    /// instance.
+    #[test]
+    fn a_running_instance_is_told_apart_across_the_wire() {
+        let window = CatalogueProvider {
+            provider: "3".into(),
+            app_id: "so.tilo.notes".into(),
+            workspace: "workspace".into(),
+            document_id: String::new(),
+            browsable: true,
+            live: true,
+        };
+        let registered = CatalogueProvider {
+            provider: "tilo.settings".into(),
+            app_id: "so.tilo.settings".into(),
+            workspace: "workspace".into(),
+            document_id: String::new(),
+            browsable: true,
+            live: false,
+        };
+        let providers = vec![window, registered];
+        assert_eq!(
+            carried(CataloguePage {
+                providers: providers.clone(),
+                ..CataloguePage::default()
+            }),
+            providers
+        );
+        let unsaid: CatalogueProvider = serde_json::from_value(serde_json::json!({
+            "provider": "tilo.settings",
+            "app_id": "so.tilo.settings",
+            "workspace": "workspace",
+            "browsable": true,
+        }))
+        .expect("a publisher that does not say whether it runs reads");
+        assert!(
+            !unsaid.live,
+            "a publisher that does not say so is no running instance"
+        );
     }
 }

@@ -3873,6 +3873,7 @@ fn this_device_probe() -> Arc<tilo_actions::remote::TestProvider> {
                 workspace: caller.workspace().unwrap_or_default().to_owned(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             });
         }
         Ok(page)

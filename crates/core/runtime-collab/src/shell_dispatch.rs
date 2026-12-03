@@ -278,15 +278,14 @@ impl ShellDispatch {
         let mut rows = Vec::new();
         for provider in providers {
             // An app's rows are listed by the address its actions are called at, whether it
-            // is closed (its installed surface, offered under that provider) or open (the
-            // surface its window published, offered under the window's peer): a caller finds
-            // it by its app, and a call reaches the window running it.
+            // is closed (its installed surface, offered under that provider) or running (the
+            // surface its instance published, offered under the instance's peer, whether or not
+            // it was opened on a record): a caller finds it by its app, and a call reaches the
+            // instance running it.
             let (listed_in, app) =
                 match tilo_actions::remote::application_provider(&provider.provider) {
                     Some((listed_in, app)) => (listed_in.to_owned(), app.to_owned()),
-                    None if !provider.document_id.is_empty() => {
-                        (provider.workspace.clone(), provider.app_id.clone())
-                    }
+                    None if provider.live => (provider.workspace.clone(), provider.app_id.clone()),
                     // What a provider of the device's own publishes: no app's surface.
                     None => continue,
                 };

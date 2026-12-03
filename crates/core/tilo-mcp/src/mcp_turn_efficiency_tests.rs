@@ -236,6 +236,7 @@ impl ActionProvider for EfficiencyProvider {
                         workspace: "workspace".into(),
                         document_id: String::new(),
                         browsable: true,
+                        live: false,
                     });
                 }
                 page

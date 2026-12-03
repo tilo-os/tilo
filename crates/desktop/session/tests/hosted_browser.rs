@@ -63,6 +63,7 @@ fn daemon(workspace: &str) -> Arc<TestProvider> {
                         workspace: listed.clone(),
                         document_id: RECORD.into(),
                         browsable: false,
+                        live: false,
                     }],
                     ..CataloguePage::default()
                 })

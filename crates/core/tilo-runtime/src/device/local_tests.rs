@@ -635,6 +635,7 @@ fn catalogue(
                 workspace: caller.workspace().unwrap_or_default().to_owned(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             });
         }
         Ok(page)

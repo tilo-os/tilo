@@ -633,6 +633,7 @@ impl tilo_actions::remote::ActionProvider for PageHost {
                 workspace: "workspace".into(),
                 document_id: String::new(),
                 browsable: true,
+                live: false,
             }];
         }
         tilo_actions::remote::Pending::ready(Ok(page))

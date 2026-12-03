@@ -121,6 +121,7 @@ impl ActionProvider for Notes {
             workspace: "workspace".into(),
             document_id: "notebook".into(),
             browsable: true,
+            live: false,
         }];
         Pending::ready(Ok(page))
     }

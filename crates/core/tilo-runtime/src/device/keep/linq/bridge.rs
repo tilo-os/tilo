@@ -1912,6 +1912,7 @@ impl WorkspaceAnswers for LinqBridge {
                 workspace,
                 document_id: String::new(),
                 browsable: false,
+                live: false,
             };
             let rows = imessage_verbs(include_person_only)
                 .into_iter()
