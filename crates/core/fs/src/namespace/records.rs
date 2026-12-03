@@ -115,6 +115,28 @@ impl Namespace {
         self.doc.take_intents(chunk)
     }
 
+    /// Let go of the file actions [`Self::take_intents`] would answer, once every closed file is
+    /// written into its record: what a journal about to write the records' changes, which then
+    /// hold them, does instead of writing the actions.
+    pub fn let_go_of_intents(&mut self, chunk: Option<TreeChunk>) {
+        self.doc.write_closed();
+        drop(self.doc.take_intents(chunk));
+    }
+
+    /// Write up to `limit` files whose closes were answered into their records, in the order
+    /// they were closed: answers whether more wait. A close is kept by the journal the moment it
+    /// is answered; its record is written here, off the thread that closed it, or before
+    /// anything else reaches the records.
+    pub fn write_closed(&mut self, limit: usize) -> bool {
+        self.doc.write_closed_up_to(limit)
+    }
+
+    /// Whether a file whose close was answered waits to be written into its record.
+    #[cfg(test)]
+    pub(crate) fn holds_closed(&self) -> bool {
+        self.doc.holds_closed()
+    }
+
     /// Whether a record holds an edit no file action taken since its journal last took it makes
     /// again: one the journal keeps by writing the record's change out.
     #[must_use]
@@ -304,6 +326,8 @@ impl Namespace {
             // root founds it.
             if str_at_doc(&adopted, ROOT_DOCUMENT_ID_KEY).is_some() {
                 records.swap_remove(at);
+                // A closed file waiting for its record may list a chunk: it is listed again too.
+                self.doc.write_closed();
                 let listed = fs_protocol::tree::listed_chunks(&**self.doc.index());
                 self.doc.adopt_chunk(0, adopted)?;
                 for chunk in listed {

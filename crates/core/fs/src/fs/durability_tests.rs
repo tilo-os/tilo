@@ -702,3 +702,96 @@ async fn closes_kept_as_their_actions_outlive_a_kill_and_a_cut_journal() {
         }
     }
 }
+
+/// A copied file's close is answered before its record is written: right after it, a lookup and
+/// a stat give the size it was closed with and a read gives its bytes, a rename and a remove of
+/// it end as they do for any file, and a kill before the record is written loses none of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_file_reads_moves_and_outlives_a_kill_before_its_record_is_written() {
+    let mut fixture = Fixture::new();
+    let kept_at = fixture.dir.path().join("tree");
+    let (kept, _) = crate::kept_documents::KeptDocuments::open(&kept_at).unwrap();
+    kept.opened(
+        &mut fixture.namespace.lock().unwrap(),
+        std::collections::BTreeMap::new(),
+    )
+    .unwrap();
+    let kept = Arc::new(kept);
+    let pid = std::process::id();
+    let bytes_of = |name: &str| format!("the bytes of {name}, ").repeat(30);
+    {
+        let fs = fixture.mount(true).with_change_journal({
+            let kept = Arc::clone(&kept);
+            Arc::new(
+                move |namespace: &Mutex<Namespace>, held: Option<MutexGuard<'_, Namespace>>| {
+                    kept.journal(namespace, held)
+                },
+            )
+        });
+        let folder = fs
+            .mkdir_request(pid, crate::namespace::ROOT_INO, b"copied", 0o755)
+            .unwrap()
+            .ino
+            .0;
+        for name in ["kept", "renamed", "removed"] {
+            let (attr, fh) = fs
+                .create_request(pid, folder, name.as_bytes(), 0o644, libc::O_WRONLY)
+                .unwrap();
+            let ino = attr.ino.0;
+            fs.write_request(ino, fh, 0, bytes_of(name).as_bytes())
+                .unwrap();
+            assert_eq!(fs.flush_request(pid, ino), Ok(()));
+            assert_eq!(fs.release_request(ino, fh), Ok(()));
+        }
+        assert!(
+            fs.ns().holds_closed(),
+            "the closes were answered before their records were written"
+        );
+        for name in ["kept", "renamed", "removed"] {
+            let bytes = bytes_of(name);
+            let size = u64::try_from(bytes.len()).unwrap();
+            let (attr, _) = fs.lookup_entry(folder, name.as_bytes()).unwrap();
+            assert_eq!(attr.size, size, "{name}: a lookup");
+            let ino = attr.ino.0;
+            assert_eq!(
+                fs.attr_for_request(ino, None).unwrap().size,
+                size,
+                "{name}: a stat"
+            );
+            let fh = open_handle(&fs, ino, false);
+            let super::read::ReadPlan::Local(read) = fs.plan_read(ino, fh, 0, 1 << 20) else {
+                panic!("{name}: its bytes are local");
+            };
+            assert_eq!(read, bytes.as_bytes(), "{name}: a read");
+        }
+        assert!(fs.ns().holds_closed(), "reading wrote no record");
+        fs.rename_named(folder, b"renamed", folder, b"moved")
+            .unwrap();
+        fs.delete_named(folder, b"removed", false).unwrap();
+        assert!(fs.lookup_entry(folder, b"renamed").is_none());
+        assert!(fs.lookup_entry(folder, b"removed").is_none());
+        assert!(fs.lookup_entry(folder, b"moved").is_some());
+    }
+
+    // Killed: nothing saved the namespace; only what the journal kept is on disk.
+    fixture.namespace = Arc::new(Mutex::new(restarted(&kept_at)));
+    let fs = fixture.mount(true);
+    let folder = fs
+        .ns()
+        .lookup(crate::namespace::ROOT_INO, "copied")
+        .expect("the folder outlived the kill")
+        .ino
+        .0;
+    for (name, from) in [("kept", "kept"), ("moved", "renamed")] {
+        let ino = fs
+            .ns()
+            .lookup(folder, name)
+            .unwrap_or_else(|| panic!("{name} outlived the kill"))
+            .ino
+            .0;
+        assert_eq!(committed_bytes(&fs, ino).await, bytes_of(from).as_bytes());
+    }
+    for gone in ["renamed", "removed"] {
+        assert!(fs.ns().lookup(folder, gone).is_none(), "{gone}");
+    }
+}

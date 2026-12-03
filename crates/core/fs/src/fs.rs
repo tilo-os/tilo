@@ -92,6 +92,17 @@ pub type DurabilityHook = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
 /// the disk: what a power loss may take of what `close` answered for, never what `fsync` did.
 pub const SYNC_WINDOW: Duration = Duration::from_millis(200);
 
+/// How many closed files one hold of the namespace writes into their records
+/// ([`write_closed`]): a few milliseconds of writes, so a request waits at most that long.
+const CLOSED_PER_HOLD: usize = 64;
+
+/// Write the files whose closes `namespace` answered into their records, a few under each hold:
+/// a close answers once its file action is journaled, and its record is written here, on the
+/// window's thread, rather than on the thread that closed it ([`Namespace::write_closed`]).
+fn write_closed(namespace: &Mutex<Namespace>) {
+    while namespace.lock_recover().write_closed(CLOSED_PER_HOLD) {}
+}
+
 /// Keeps on disk what the namespace changed since it last did, the moment the mount changed
 /// it ([`QuickFS::with_change_journal`]), before the request that made it is answered. What a
 /// request was answered for then outlives the process, killed or not, however long the
@@ -1590,6 +1601,7 @@ impl QuickFS {
             Ok(())
         });
         let window = Arc::downgrade(&barrier);
+        let namespace = Arc::downgrade(&self.namespace);
         self.set_durability_hook(barrier);
         // The barrier has a thread of its own: in the runtime's blocking pool it queued behind
         // whatever filled the pool (the pushes a copy starts read there), and the area's log
@@ -1604,6 +1616,9 @@ impl QuickFS {
                     let Some(barrier) = window.upgrade() else {
                         break;
                     };
+                    if let Some(namespace) = namespace.upgrade() {
+                        write_closed(&namespace);
+                    }
                     if let Err(error) = barrier() {
                         eprintln!("the workspace's writes could not be synced: {error}");
                     }

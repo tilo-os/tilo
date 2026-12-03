@@ -369,13 +369,16 @@ impl KeptDocuments {
             return self.journal_changes(namespace);
         }
         let intents = locked.take_intents(None);
+        // Taken before the namespace is let go: a journal of changes, which takes the namespace
+        // and then this, writes after these intents, never before them. Taken when there are none
+        // too: a journal of changes that let go of the actions this step wrote, as its frames
+        // hold them, writes those frames under this hold, and the step is answered once they
+        // are written.
+        let mut kept = self.heads.lock_recover();
+        drop(locked);
         if intents.is_empty() {
             return Ok(());
         }
-        // Taken before the namespace is let go: a journal of changes, which takes the namespace
-        // and then this, writes after these intents, never before them.
-        let mut kept = self.heads.lock_recover();
-        drop(locked);
         self.append_intents(&mut kept, &intents)
     }
 
@@ -473,7 +476,7 @@ impl KeptDocuments {
             return self.journal_locked(namespace);
         }
         let mut kept = self.heads.lock_recover();
-        drop(namespace.take_intents(Some(chunk)));
+        namespace.let_go_of_intents(Some(chunk));
         let frames = Self::pending_of(namespace, &kept, chunk)
             .into_iter()
             .collect();
@@ -486,7 +489,7 @@ impl KeptDocuments {
     /// far, and the ones not journaled yet need no frame of their own.
     fn pending(namespace: &mut Namespace, kept: &Heads) -> Vec<Frame> {
         let _reads = tracing::trace_span!("journal.pending").entered();
-        drop(namespace.take_intents(None));
+        namespace.let_go_of_intents(None);
         let mut chunks = namespace.records();
         chunks.sort_by_key(|chunk| (*chunk == 0, *chunk));
         chunks
@@ -662,7 +665,7 @@ impl KeptDocuments {
             // What the document changed since its last frame goes into its journal first: the
             // journal set aside then holds every change up to the save. The frame holds the file
             // actions not journaled yet, which then need none of their own.
-            drop(namespace.take_intents(Some(chunk)));
+            namespace.let_go_of_intents(Some(chunk));
             let frame = Self::pending_of(&mut namespace, &kept, chunk);
             self.append(&mut kept, frame.into_iter().collect())?;
             saved.extend(self.save_if_due(&mut namespace, &mut kept, chunk)?);
@@ -1556,6 +1559,172 @@ mod tests {
         drop((kept, namespace));
         let (_, mut again) = open(dir.path());
         assert_eq!(again.document_heads(), heads);
+    }
+
+    /// The bytes `byte` names, as a version's hash.
+    fn version(byte: u8) -> iroh_blobs::Hash {
+        iroh_blobs::Hash::from([byte; 32])
+    }
+
+    /// The folder `copied`, made and journaled.
+    fn kept_folder(kept: &KeptDocuments, namespace: &Mutex<Namespace>) -> u64 {
+        let mut locked = namespace.lock_recover();
+        let folder = locked.create_dir(ROOT_INO, "copied", 1).unwrap();
+        kept.journal_locked(&mut locked).unwrap();
+        drop(locked);
+        folder
+    }
+
+    /// Make the file `name` in `folder` as a copy does, its create held open, and close it with
+    /// `size` bytes of `content`, answered as a mount answers a close: once the journal keeps it.
+    fn close_copied(
+        kept: &KeptDocuments,
+        namespace: &Mutex<Namespace>,
+        (folder, name): (u64, &str),
+        (content, size): (iroh_blobs::Hash, u64),
+    ) {
+        {
+            let mut locked = namespace.lock_recover();
+            let (ino, _) = locked
+                .create_file_with_mode(folder, name, 0o644, 2)
+                .unwrap();
+            let set = locked.set_content(ino, Some(&content), size, 3);
+            drop(locked);
+            assert!(set);
+        }
+        kept.journal(namespace, None).unwrap();
+        assert!(
+            namespace.lock_recover().holds_closed(),
+            "the close of {name} is answered before its record is written"
+        );
+    }
+
+    /// A close answered before its record is written, then a later action of the same record
+    /// saved as a change: that change says it covers every file action up to its own, which
+    /// comes after the close's, so a start writes none of them again. The close reaches its record
+    /// first, and a restart holds the closed file with its content and the later action.
+    #[test]
+    fn a_close_answered_before_its_record_is_written_outlives_a_later_change_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, namespace) = open(dir.path());
+        let namespace = Mutex::new(namespace);
+        let folder = kept_folder(&kept, &namespace);
+        close_copied(&kept, &namespace, (folder, "first"), (version(7), 5));
+        {
+            let mut locked = namespace.lock_recover();
+            locked.create_dir(folder, "later", 4).unwrap();
+            kept.journal_locked(&mut locked).unwrap();
+            drop(locked);
+        }
+        drop((kept, namespace));
+
+        let (_, mut again) = open(dir.path());
+        let folder = again.lookup(ROOT_INO, "copied").unwrap().ino.0;
+        let first = again
+            .lookup(folder, "first")
+            .expect("the close outlived a later change saved over it");
+        assert_eq!(first.size, 5);
+        assert_eq!(again.hash_for(first.ino.0), Some(version(7)));
+        assert!(again.lookup(folder, "later").is_some());
+    }
+
+    /// A process killed after a close was answered and before anything wrote its record: the
+    /// journal's action for it makes the same file, with its content, as the next start opens.
+    #[test]
+    fn a_close_answered_and_killed_before_its_record_is_written_comes_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, namespace) = open(dir.path());
+        let namespace = Mutex::new(namespace);
+        let folder = kept_folder(&kept, &namespace);
+        for (n, name) in ["a", "b", "c"].into_iter().enumerate() {
+            let byte = u8::try_from(n).unwrap() + 1;
+            close_copied(
+                &kept,
+                &namespace,
+                (folder, name),
+                (version(byte), u64::from(byte)),
+            );
+        }
+        // The nodes as the closes made them, read without writing any record.
+        let made: Vec<String> = {
+            let mut locked = namespace.lock_recover();
+            ["a", "b", "c"]
+                .into_iter()
+                .map(|name| {
+                    let ino = locked.lookup(folder, name).unwrap().ino.0;
+                    locked.id_for_ino(ino).unwrap().to_owned()
+                })
+                .collect()
+        };
+        assert!(namespace.lock_recover().holds_closed());
+        drop((kept, namespace));
+
+        let (_, mut again) = open(dir.path());
+        let folder = again.lookup(ROOT_INO, "copied").unwrap().ino.0;
+        for (n, name) in ["a", "b", "c"].into_iter().enumerate() {
+            let byte = u8::try_from(n).unwrap() + 1;
+            let file = again
+                .lookup(folder, name)
+                .unwrap_or_else(|| panic!("{name} outlived the kill"));
+            assert_eq!(file.size, u64::from(byte));
+            assert_eq!(again.hash_for(file.ino.0), Some(version(byte)));
+            assert_eq!(
+                again.id_for_ino(file.ino.0),
+                made.get(n).map(String::as_str),
+                "{name} is the node its close made"
+            );
+        }
+    }
+
+    /// A peer's records merged in while a closed file waits for its record: the file is written
+    /// first, the merge takes the peer's file in beside it, both outlive a restart, and the peer
+    /// gets the closed file from what this namespace sends.
+    #[test]
+    fn a_merge_while_a_close_waits_for_its_record_keeps_both_sides() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, namespace) = open(dir.path());
+        let namespace = Mutex::new(namespace);
+        let folder = kept_folder(&kept, &namespace);
+        let mut peer = Namespace::from_bytes("peer", &namespace.lock_recover().save()).unwrap();
+        close_copied(&kept, &namespace, (folder, "ours"), (version(1), 10));
+        let peer_folder = peer.lookup(ROOT_INO, "copied").unwrap().ino.0;
+        peer.create_file(peer_folder, "theirs", Some(&version(2)), 20, 5)
+            .unwrap();
+        let theirs: Vec<(TreeChunk, Vec<u8>)> = peer
+            .document_writes(&BTreeMap::new())
+            .into_iter()
+            .map(|write| (write.chunk, write.changes))
+            .collect();
+        {
+            let mut locked = namespace.lock_recover();
+            locked.take_documents(theirs).unwrap();
+            assert!(
+                !locked.holds_closed(),
+                "the merge wrote the closed file first"
+            );
+            for (name, size) in [("ours", 10), ("theirs", 20)] {
+                assert_eq!(locked.lookup(folder, name).unwrap().size, size, "{name}");
+            }
+            kept.journal_locked(&mut locked).unwrap();
+            let ours: Vec<(TreeChunk, Vec<u8>)> = locked
+                .document_writes(&BTreeMap::new())
+                .into_iter()
+                .map(|write| (write.chunk, write.changes))
+                .collect();
+            drop(locked);
+            peer.take_documents(ours).unwrap();
+        }
+        let sent = peer
+            .lookup(peer_folder, "ours")
+            .expect("the peer gets ours");
+        assert_eq!(peer.hash_for(sent.ino.0), Some(version(1)));
+        drop((kept, namespace));
+
+        let (_, mut again) = open(dir.path());
+        let folder = again.lookup(ROOT_INO, "copied").unwrap().ino.0;
+        for (name, size) in [("ours", 10), ("theirs", 20)] {
+            assert_eq!(again.lookup(folder, name).unwrap().size, size, "{name}");
+        }
     }
 
     /// A frame cut off as the process was killed while adding it costs that frame alone.

@@ -28,6 +28,8 @@ impl Namespace {
     pub fn kernel_changes_since(&mut self, heads: &[ChangeHash]) -> KernelChanges {
         let mut touched: BTreeSet<String> = BTreeSet::new();
         let mut before: HashMap<String, String> = HashMap::new();
+        // A closed file waiting for its record may make a chunk: it is listed with the others.
+        self.doc.write_closed();
         for chunk in self.doc.chunk_numbers() {
             let Some(nodes) = self.doc.chunk(chunk).map(|held| held.nodes.clone()) else {
                 continue;
