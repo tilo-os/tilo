@@ -8737,11 +8737,12 @@ arch = ["x86_64", "aarch64"]
 # that is still in the tree: the tilolang shell, a Rust app and
 # its tilolang port. One headless session per version on the session the nested-session check built,
 # every step snapshotted in the light theme and the marked ones in the dark, each step asserting what
-# a person must see and how long it may take (scripts/headless-examples/app-walk.py, the steps in
-# app-walks/WALK.json). The check holds what it found to the walk's baseline from main
-# (app-walks/baseline/WALK.json): a step walked there and not here, or walked twice as slowly, is
-# red, and a version the baseline did not have is held to the version a person got then, so a lane
-# that deletes the Rust shell or app proves the replacement lost nothing. `scripts/headless-examples/walk.sh WALK`
+# a person must see (scripts/headless-examples/app-walk.py, the steps in app-walks/WALK.json). Every
+# step's time is recorded in the walk's report as information, and never fails this check: an app's
+# speed is guarded by its own timed check (`app-walk-timing/{app}` below). The check holds what it
+# found to the walk's baseline from main (app-walks/baseline/WALK.json): a step walked there and not
+# here is red, and a version the baseline did not have is held to the version a person got then, so a
+# lane that deletes the Rust shell or app proves the replacement lost nothing. `scripts/headless-examples/walk.sh WALK`
 # runs it and brings back the page (walk.md, compare.md) with the baseline's shots beside this
 # tree's; inputs: `only=rust|tl` walks one version, `discover=1` keeps every step's controls.
 # The session runs as the seat's account, in a login's runtime directory, on a system bus of its
@@ -8841,6 +8842,31 @@ on = ["dispatch", "idle:120m", "stable"]
 dispatch_inputs = { only = "", discover = "", walk = "" }
 [check.matrix]
 walk = ["activity", "assistant", "browser", "calculator", "calendar", "camera", "canvas", "chat", "chip-design", "console", "contacts", "containers", "db-client", "diffmerge", "discord", "disk-usage", "disks", "docs", "ebook", "feeds", "files", "firewall", "gallery", "hex-editor", "logs", "mail", "messages", "monitor", "pdf-viewer", "photos", "poker", "print-centre", "publisher", "sheets", "slides", "snippets", "speed-test", "tasks", "terminal", "typst-editor", "weather", "windows"]
+
+# The timing guards of one app's walk, in a timed slot of its own: the steps through each guarded
+# step are walked as the ordinary walk walks them, and only the steps the walk marks `timed` are
+# held to the work their app's own processes did for them — never the wall clock, which on a shared
+# node is mostly the time those processes waited for a core (tools/ci/app-walk.sh `--timed`,
+# scripts/headless-examples/app-walk.py's `compare`). The baseline is the walk's own
+# (app-walks/baseline/WALK.json), recorded with the work each step did; `t test --against
+# origin/main app-walk-timing/docs` sets a change's work beside main's in one slot.
+[[check]]
+name = "app-walk-timing/{app}"
+run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk-timing/{app} apps --only-walk {app} --timed"
+# The walk's apps are built with the session build's own `tilolang`, and the runtime packages they
+# start (Bun) for its session, as the walks above.
+needs = ["font-seed", "nested-session", "runtime-package-bun-x86_64"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_RUNTIME_PACKAGES = "/target/os/x86_64/runtime-packages" }
+requires = ["arch=x86_64"]
+isolation = "vm"
+# The timed slot gives the job whole cores of one NUMA node and boots the walk's VM on them, so the
+# work a step did is the app's and not the node's. The slot sets the job's size; the run is a
+# one-to-three-minute walk plus the boot.
+timed = true
+timeout_secs = 900
+on = ["idle:120m"]
+[check.matrix]
+app = ["docs"]
 
 # The Disks walk's drive: a small GPT disk with one FAT32 partition, labelled WALKDISK, holding
 # one file. A micro-VM step attaches it as a second disk (`vm = { disks = [...] }`), so a walk

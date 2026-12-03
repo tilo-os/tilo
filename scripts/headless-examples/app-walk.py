@@ -1633,6 +1633,78 @@ def machine_sample() -> dict:
             "steal": times[7], "total": sum(times)}
 
 
+def app_work(roots: list[int], store: Path | None) -> tuple[int, int]:
+    """What the processes that run the walked app's own code have run and waited for a core, in
+    nanoseconds: every one under `roots` whose executable is a `tilolang-process` host (the
+    runtime every tilolang app's instance runs in) or stands in the session's app store (a Rust
+    app's own program). The session that composites the desktop, the launcher and the daemons are
+    the system's, and their work during a step grows with how long the step waited — a starved
+    node draws the same repaint more slowly, not more of it — so they are not the app's.
+    """
+    parent: dict[int, int] = {}
+    exe: dict[int, str] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat") as stat:
+                after = stat.read().rsplit(")", 1)[-1].split()
+            parent[int(entry)] = int(after[1])
+        except OSError:
+            continue
+        try:
+            exe[int(entry)] = os.readlink(f"/proc/{entry}/exe")
+        except OSError:
+            continue
+    children: dict[int, list[int]] = {}
+    for pid, ppid in parent.items():
+        children.setdefault(ppid, []).append(pid)
+    store_prefix = f"{store}/" if store is not None else None
+    ran = waited = 0
+    todo = list(roots)
+    seen: set[int] = set()
+    while todo:
+        pid = todo.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        todo.extend(children.get(pid, ()))
+        where = exe.get(pid, "")
+        if not (where.endswith("/tilolang-process")
+                or (store_prefix is not None and where.startswith(store_prefix))):
+            continue
+        try:
+            tasks = os.listdir(f"/proc/{pid}/task")
+        except OSError:
+            continue
+        for task in tasks:
+            try:
+                with open(f"/proc/{pid}/task/{task}/schedstat") as stat:
+                    fields = stat.read().split()
+            except OSError:
+                continue
+            ran += int(fields[0])
+            waited += int(fields[1])
+    return ran, waited
+
+
+def app_roots(session, daemon) -> list[int]:
+    """The processes whose trees a step's app work is read from: the session the walk started
+    (or the one it attached to, which its ready file names) and the machine's device daemon,
+    under which an app the walk restarts runs. A stand-in that names neither keeps the wall
+    clock alone."""
+    roots = []
+    proc = getattr(session, "proc", None)
+    if proc is not None:
+        roots.append(proc.pid)
+    elif getattr(session, "work_root", None) is not None:
+        roots.append(session.work_root)
+    daemon_proc = getattr(daemon, "proc", None)
+    if daemon_proc is not None:
+        roots.append(daemon_proc.pid)
+    return roots
+
+
 def machine_during(samples: list[dict], at: float) -> dict:
     """The machine beside an open at `at`: its load and cores at the ask before it, and the share
     of its CPU time its host took from that ask to the next sample."""
@@ -5263,7 +5335,8 @@ class Walk:
         self.step_epoch = time.time()
         self.step_index, self.step_id = index, step["id"]
         theme_waited_before = self.theme_waited_ms
-        record = {"id": step["id"], "said": step["said"], "ops": [], "found": []}
+        record = {"id": step["id"], "said": step["said"], "ops": [], "found": [],
+                  **({"timed": True} if step.get("timed") else {})}
         dark = step.get("dark", False)
         ops = step.get("ops") or []
         if isinstance(ops, dict):
@@ -5293,6 +5366,13 @@ class Walk:
             print(f"  {record['id']}: failed — {record['failed']} (0 ms)", file=sys.stderr)
             return record
         found_open = self.open_tabs()
+        # What the app's own processes do from here to its waits being met: the programs the
+        # session's store holds, and the tilolang hosts that run their instances. Read before the
+        # walk looks at the surface or shoots anything, so the walk's own work is never the
+        # app's. A walk whose session names no process tree keeps the wall clock alone.
+        roots = app_roots(self.session, getattr(self, "daemon", None))
+        store = getattr(self.session, "store", None)
+        work_began = app_work(roots, store) if roots else None
         try:
             for op in ops:
                 # Each op's own time, so a step over its budget says where the time went, and
@@ -5319,6 +5399,13 @@ class Walk:
                 pressed = first
             if pressed is not None:
                 record["content_ms"] = max(0, round((time.time() - pressed) * 1000))
+            if work_began is not None:
+                # The work beside the wait: what the step's processes ran, and what they waited
+                # for a core. A step whose wall clock grew because the node was busy keeps its
+                # work, and that is what `compare` holds it to.
+                ran, waited = app_work(roots, store)
+                record["work_ms"] = max(0, round((ran - work_began[0]) / 1_000_000))
+                record["waited_ms"] = max(0, round((waited - work_began[1]) / 1_000_000))
             if any("window_of" in op for op in record["ops"]):
                 self.hold_open(record, step.get("open_budget_ms"))
             # Whatever this step waited for, the window it leaves open says the app: a window
@@ -5463,6 +5550,8 @@ class Walk:
             notes.append(f"{record['content_ms']} ms to content")
         if "open_ms" in record:
             notes.append(f"{record['open_ms']} ms to first frame")
+        if "work_ms" in record:
+            notes.append(f"{record['work_ms']} ms of work")
         notes.append(f"{record['took_ms']} ms walked")
         said = ", ".join(notes)
         print(f"  {record['id']}: {'failed — ' + record['failed'] if 'failed' in record else 'walked'}"
@@ -6014,7 +6103,23 @@ def attached_session(given: Path) -> Session:
     session = Session(Path(said["state"]), ready=said)
     if said.get("store"):
         session.store = Path(said["store"])
+    if said.get("pid"):
+        # A step's work is read from the session's own tree, as a walk of one it started does.
+        session.work_root = int(said["pid"])
     return session
+
+
+def steps_through_last_timed(spec: dict) -> list[str]:
+    """The steps a walk must run to reach every guarded one, in order: its steps from the first
+    through the last the walk marks `timed`. The steps before a guarded step set the state it is
+    walked in and are not held to times of their own; a walk that marks none has nothing to time.
+    """
+    last = max((index for index, step in enumerate(spec["steps"]) if step.get("timed")),
+               default=None)
+    if last is None:
+        raise Failed(f"the walk {spec.get('app', '')} guards no step: mark the steps it holds to "
+                     "time with `\"timed\": true`")
+    return [step["id"] for step in spec["steps"][:last + 1]]
 
 
 def load_walk(name: str | None, path: str | None = None) -> tuple[Path, dict]:
@@ -6038,6 +6143,9 @@ BASELINES = WALKS / "baseline"
 # second more: below that, a shared build node's load moves it as much.
 SLOWER_FACTOR = 2.0
 SLOWER_MARGIN_MS = 1000
+# The work a step did is held the same way, but a busy node moves it far less than it moves the
+# wall clock: a step is slower when it did twice the work and WORK_MARGIN_MS more.
+WORK_MARGIN_MS = 150
 
 
 def unwalked(found: dict) -> list[dict]:
@@ -6057,7 +6165,8 @@ def rebaseline(found: dict, before: dict | None) -> dict:
     found, except that a step's time is the slowest main has shown for it. One
     run on a shared node can open an app in a second and the next in five, so a
     single quick run would make the next ordinary one read as slower; the
-    slowest of main's runs is what a change is held to."""
+    slowest of main's runs is what a change is held to. The work a step did is
+    kept the same way, though a busy node moves it far less than the wall clock."""
     if not before:
         return found
     merged = json.loads(json.dumps(found))
@@ -6066,7 +6175,9 @@ def rebaseline(found: dict, before: dict | None) -> dict:
         for step_id, step in (now.get("steps") or {}).items():
             old = (was.get("steps") or {}).get(step_id) or {}
             if step.get("walked") and old.get("walked"):
-                step["took_ms"] = max(step.get("took_ms") or 0, old.get("took_ms") or 0)
+                for key in ("took_ms", "work_ms", "waited_ms"):
+                    if key in step or key in old:
+                        step[key] = max(step.get(key) or 0, old.get(key) or 0)
     return merged
 
 
@@ -6086,9 +6197,12 @@ def summary(report: dict) -> dict:
                     step["id"]: {
                         "walked": "failed" not in step,
                         "took_ms": step.get("took_ms"),
-                        # What a person waited, and the walk's own shots: `compare` holds a
-                        # step to the first and never to the second.
-                        **{key: step[key] for key in ("measured_ms", "shots_ms", "theme_wait_ms")
+                        # What a person waited, what the step's processes ran and waited for a
+                        # core, and the walk's own shots: `compare` holds a step to its work and
+                        # never to the shots.
+                        **{key: step[key]
+                           for key in ("timed", "measured_ms", "work_ms", "waited_ms",
+                                       "shots_ms", "theme_wait_ms")
                            if key in step},
                         **({"failed": step["failed"]} if "failed" in step else {}),
                         **({"controls": step["controls"]} if "controls" in step else {}),
@@ -6146,16 +6260,25 @@ def narrow_summary(found: dict, only: list[str] | None) -> dict:
     return narrowed
 
 
-def compare(now: dict, before: dict) -> dict:
+def compare(now: dict, before: dict, timing: bool = False) -> dict:
     """What a person would miss in `now` that `before` had, both summaries.
 
     Each version walked now is held to the same version before; a version that
     did not exist before (the tilolang shell, the port that replaced a Rust app)
     is held to what a person got then — the baseline's live version. A step
-    walked before and not now is a regression, and so is one that became
-    noticeably slower. Controls drawn before and gone now are listed beside
-    them, for the person reading the shots; across two versions they are named
-    differently, so they are listed only between runs of the same version."""
+    walked before and not now is a regression. Controls drawn before and gone
+    now are listed beside them, for the person reading the shots; across two
+    versions they are named differently, so they are listed only between runs
+    of the same version.
+
+    A step's time is judged only for the walks that guard it (`timing`, the
+    `app-walk-timing` check), and only for the steps the walk marks `timed`:
+    an ordinary walk records every step's time as information and never fails
+    on one. A guarded step is held to the work the app's own processes did for
+    it, never to the wall clock around the walk's presses and looks: a shared
+    node's clock is mostly the time those processes waited for a core. A guard
+    whose work this run or the baseline did not measure fails rather than
+    passing unseen."""
     regressions: list[dict] = []
     gone: list[dict] = []
     elsewhere = moved()
@@ -6197,22 +6320,27 @@ def compare(now: dict, before: dict) -> dict:
             if not step.get("walked"):
                 regressions.append({**where, "why": f"walked before, now: {step.get('failed')}"})
                 continue
-            # What a person felt: an open step's press-to-content as the walk timed it
-            # (`measured_ms`). A record from before that measure holds its whole step, so the
-            # walk's shots and theme switches come out of it too: the same thing the new number
-            # is, though it still counts the walk's own look at the surface, which the person
-            # did not wait for. Those baselines need recording again.
-            took = (step.get("measured_ms")
-                    or (step.get("took_ms") or 0) - (step.get("shots_ms") or 0)
-                    - (step.get("theme_wait_ms") or 0))
-            took_before = (was.get("measured_ms")
-                           or (was.get("took_ms") or 0) - (was.get("shots_ms") or 0)
-                           - (was.get("theme_wait_ms") or 0))
-            slower = max(took_before * SLOWER_FACTOR, took_before + SLOWER_MARGIN_MS)
-            # Neither side holds the theme redraws the walk waits for: they are out of both
-            # numbers already, so they are never taken out a second time here.
-            if took > slower:
-                regressions.append({**where, "why": f"slower: {took} ms, was {took_before} ms"})
+            # A guarded step is held to the work the app's own processes did for it. The wall
+            # clock is not the guard: on a shared node it is mostly the time those processes
+            # waited for a core, and the walk's own presses and looks, neither of which is the
+            # app's work. A run that did not measure the work, or a baseline recorded before the
+            # walk kept it, fails the guard rather than passing unseen.
+            if timing and step.get("timed"):
+                if not (was.get("work_ms") or 0):
+                    regressions.append({**where, "why": "the baseline holds no work for this "
+                                        "guarded step: record the walk's baseline again"})
+                elif "work_ms" not in step:
+                    regressions.append({**where, "why": "the app's work for this guarded step "
+                                        "was not measured"})
+                else:
+                    took, took_before = step["work_ms"], was["work_ms"]
+                    slower = max(took_before * SLOWER_FACTOR, took_before + WORK_MARGIN_MS)
+                    if took > slower:
+                        said = f"slower: {took} ms of work, was {took_before} ms"
+                        if "measured_ms" in step or "measured_ms" in was:
+                            said += (f" (the step took {step.get('measured_ms') or 0} ms, was "
+                                     f"{was.get('measured_ms') or 0} ms)")
+                        regressions.append({**where, "why": said})
             if "catalogue" in was:
                 have = set(step.get("catalogue") or {})
                 for key in sorted(set(was["catalogue"]) - have):
@@ -6361,6 +6489,11 @@ def main() -> int:
                         help="walk only this step, by its id in the walk file (repeatable), after "
                              "the walk's setup: the steps the app-walk check's run names arrive "
                              "this way, and with --session one step's shot lands in seconds")
+    parser.add_argument("--timed", action="store_true",
+                        help="the timed check: walk the steps through each walk's last guarded "
+                             "one, and hold only the guarded steps to the work their app's "
+                             "processes did (never the wall clock). An ordinary walk records "
+                             "every step's time as information and fails on none of them")
     parser.add_argument("--discover", action="store_true",
                         help="keep every step's controls in walk.json, while writing a walk")
     parser.add_argument("--compare", nargs="?", const="", metavar="BASELINE",
@@ -6447,8 +6580,14 @@ def main() -> int:
         for path, spec in walked:
             if not [v for v in VARIANTS if v in spec and present(spec, v)]:
                 raise Failed(f"the walk names no version still in the tree: {path}")
+        if options.step and options.timed:
+            raise Failed("--timed walks the steps through each walk's last guarded one, and "
+                         "--step names its own: give one of them")
         if options.step:
             check_step_names(walked, options.step)
+        # The steps each walk named, for the baseline it is held to: a narrowed run is held only
+        # to the steps it walked.
+        walked_only_of: dict[str, list[str] | None] = {}
         reports = {path.stem: {
             "walk": path.stem, "file": str(path), "variants": {},
             "live": live_of(spec, [v for v in VARIANTS if v in spec and present(spec, v)]),
@@ -6510,7 +6649,10 @@ def main() -> int:
                     walk = Walk(spec, variant, out_of[path.stem], state,
                                 discover=options.discover, session=session, devices=devices,
                                 machine=machine)
-                    found = walk.walk(only=options.step)
+                    walked_only = (steps_through_last_timed(spec) if options.timed
+                                   else options.step)
+                    walked_only_of[path.stem] = walked_only
+                    found = walk.walk(only=walked_only)
                     if family:
                         found["session_start_ms"] = started
                     reports[path.stem]["variants"][variant] = found
@@ -6550,7 +6692,8 @@ def main() -> int:
                     raise Failed(f"no baseline at {at}")
                 if at.is_file():
                     comparison = compare(found, narrow_summary(json.loads(at.read_text()),
-                                                               options.step))
+                                                               walked_only_of.get(walk_name)),
+                                         timing=options.timed)
                     (where / "compare.json").write_text(json.dumps(comparison, indent=1) + "\n")
                     comparison_path = write_comparison(comparison, where)
                     for regression in comparison["regressions"]:

@@ -813,10 +813,16 @@ class ThePageItWrites(unittest.TestCase):
         self.assertIn("shots/tl/04-discard-asked.png", page)
 
 
-def found(*steps, live="rust", variant="rust"):
-    """A summary as the walk writes one: `steps` are (id, walked, took_ms[, controls])."""
+def found(*steps, live="rust", variant="rust", work=None, measured=None, timed=None):
+    """A summary as the walk writes one: `steps` are (id, walked, took_ms[, controls]),
+    `work` and `measured` map a step's id to what its processes ran and what a person
+    waited."""
+    work, measured, timed = work or {}, measured or {}, timed or set()
     return {"walk": "switcher", "live": live, "commit": "c0ffee", "versions": {variant: {
         "steps": {s[0]: {"walked": s[1], "took_ms": s[2],
+                         **({"work_ms": work[s[0]]} if s[0] in work else {}),
+                         **({"measured_ms": measured[s[0]]} if s[0] in measured else {}),
+                         **({"timed": True} if s[0] in timed else {}),
                          **({"controls": s[3]} if len(s) > 3 else {}),
                          **({} if s[1] else {"failed": "not on screen"})}
                   for s in steps}}}}
@@ -875,51 +881,60 @@ class HoldingAWalkToItsBaseline(unittest.TestCase):
         self.assertEqual([r["step"] for r in regressions], ["open-sheets"])
         self.assertIn("open-tl-sheets did not walk", regressions[0]["why"])
 
-    def test_a_step_noticeably_slower_is_a_regression_and_noise_is_not(self):
+    def test_an_ordinary_walk_fails_on_no_step_s_time(self):
+        """Every step's time is recorded as information; an app's speed is guarded by its own
+        timed check (`app-walk-timing/{app}`), not by the walk every lane runs."""
         before = found(("open", True, 800), ("alt-tab", True, 300))
-        noisy = found(("open", True, 1500), ("alt-tab", True, 900))
-        self.assertEqual(walk.compare(noisy, before)["regressions"], [])
-        slow = found(("open", True, 4000), ("alt-tab", True, 300))
-        self.assertEqual([r["step"] for r in walk.compare(slow, before)["regressions"]],
-                         ["open"])
+        slow = found(("open", True, 9000), ("alt-tab", True, 300),
+                     work={"open": 1200}, measured={"open": 9000})
+        self.assertEqual(walk.compare(slow, before)["regressions"], [])
+        self.assertEqual(walk.compare(slow, before, timing=True)["regressions"], [])
 
-    def test_the_walks_theme_redraws_are_out_of_both_sides_and_out_only_once(self):
-        # A step slower only by the redraw the walk waited for is not slower for a person; one
-        # slower beyond it is.
-        before = found(("signed-in", True, 900), ("open", True, 800))
-        now = found(("signed-in", True, 2400), ("open", True, 4000))
-        now["versions"]["rust"]["steps"]["signed-in"]["theme_wait_ms"] = 1200
-        now["versions"]["rust"]["steps"]["open"]["theme_wait_ms"] = 300
-        comparison = walk.compare(now, before)
-        self.assertEqual([r["step"] for r in comparison["regressions"]], ["open"])
-        self.assertIn("slower: 3700 ms, was 800 ms", comparison["regressions"][0]["why"])
-        # A baseline's own wait comes out of it too: the step is held to the rest of its time.
-        waited = found(("signed-in", True, 900))
-        waited["versions"]["rust"]["steps"]["signed-in"]["theme_wait_ms"] = 300
-        self.assertEqual(walk.compare(now, waited)["regressions"], [])
-        unwaited = found(("signed-in", True, 2400))
-        self.assertEqual([r["step"] for r in walk.compare(unwaited, waited)["regressions"]],
-                         ["signed-in"])
-        # A step measured to its content never held the redraw, so nothing is taken from it.
-        measured = found(("open", True, 2600))
-        measured["versions"]["rust"]["steps"]["open"].update(measured_ms=2000, theme_wait_ms=1200)
-        held = found(("open", True, 800))
-        held["versions"]["rust"]["steps"]["open"]["measured_ms"] = 800
-        self.assertEqual([r["step"] for r in walk.compare(measured, held)["regressions"]],
-                         ["open"])
+    def test_the_timed_check_holds_only_the_guarded_steps_and_only_their_work(self):
+        before = found(("bold", True, 1198), ("ruler", True, 400),
+                       work={"bold": 300, "ruler": 100}, timed={"bold"})
+        # The node made both steps wait, and the ruler's work grew; only the guarded step counts.
+        same = found(("bold", True, 3228), ("ruler", True, 4000),
+                     work={"bold": 320, "ruler": 900}, timed={"bold"})
+        self.assertEqual(walk.compare(same, before, timing=True)["regressions"], [])
+        # A guarded step that does twice the work and the margin more is slower for a person.
+        more = found(("bold", True, 3228), ("ruler", True, 400),
+                     work={"bold": 900, "ruler": 900}, timed={"bold"})
+        self.assertEqual(
+            [r["why"] for r in walk.compare(more, before, timing=True)["regressions"]],
+            ["slower: 900 ms of work, was 300 ms"])
 
-    def test_a_walked_step_is_held_to_its_wait_and_not_to_the_walks_shots(self):
-        # As the walk records it: Chat opened in under three seconds, then the walk spent seven
-        # more on its light and dark shots. The summary the check compares keeps both apart.
-        report = {"walk": "chat", "live": "tl", "commit": "c0ffee", "variants": {"tl": {
-            "steps": [{"id": "open", "took_ms": 10245, "measured_ms": 2893, "shots_ms": 7100,
-                       "theme_wait_ms": 0, "controls": ["Channels"]}]}}}
-        before = found(("open", True, 3413), live="tl", variant="tl")
-        self.assertEqual(walk.compare(walk.summary(report), before)["regressions"], [])
-        report["variants"]["tl"]["steps"][0]["measured_ms"] = 7500
-        self.assertEqual([r["why"] for r in
-                          walk.compare(walk.summary(report), before)["regressions"]],
-                         ["slower: 7500 ms, was 3413 ms"])
+    def test_a_guarded_step_whose_work_was_not_measured_fails(self):
+        """A guard that could not measure does not pass unseen."""
+        before = found(("bold", True, 1198), work={"bold": 300}, timed={"bold"})
+        missing_now = found(("bold", True, 3228), timed={"bold"})
+        self.assertEqual(
+            [r["why"] for r in walk.compare(missing_now, before, timing=True)["regressions"]],
+            ["the app's work for this guarded step was not measured"])
+        no_work_before = found(("bold", True, 1198), timed={"bold"})
+        measured = found(("bold", True, 3228), work={"bold": 320}, timed={"bold"})
+        self.assertEqual(
+            [r["why"] for r in walk.compare(measured, no_work_before, timing=True)["regressions"]],
+            ["the baseline holds no work for this guarded step: record the walk's baseline again"])
+
+    def test_the_summary_keeps_the_work_a_step_did_and_that_it_is_guarded(self):
+        report = {"walk": "docs", "live": "tl", "commit": "c0ffee", "variants": {"tl": {
+            "steps": [{"id": "bold", "took_ms": 4307, "measured_ms": 3228, "work_ms": 320,
+                       "waited_ms": 2810, "timed": True, "controls": ["Bold"]}]}}}
+        kept = walk.summary(report)["versions"]["tl"]["steps"]["bold"]
+        self.assertEqual((kept["work_ms"], kept["waited_ms"], kept["measured_ms"], kept["timed"]),
+                         (320, 2810, 3228, True))
+        before = found(("bold", True, 1198), work={"bold": 300}, timed={"bold"})
+        self.assertEqual(walk.compare(walk.summary(report), before, timing=True)["regressions"],
+                         [])
+
+    def test_a_walk_runs_through_its_last_guarded_step(self):
+        spec = {"app": "docs", "steps": [{"id": "open"}, {"id": "heading"},
+                                         {"id": "bold", "timed": True},
+                                         {"id": "restart-app"}]}
+        self.assertEqual(walk.steps_through_last_timed(spec), ["open", "heading", "bold"])
+        with self.assertRaises(walk.Failed):
+            walk.steps_through_last_timed({"app": "notes", "steps": [{"id": "open"}]})
 
     def test_the_replacement_is_held_to_what_a_person_got_on_main(self):
         """The tilolang shell, after the Rust one is deleted, is held to the
@@ -980,9 +995,14 @@ class ABaselineHoldsTheSlowestOfMainsRuns(unittest.TestCase):
                          {"open": (False, 30000), "alt-tab": (True, 400)})
 
     def test_a_real_slowdown_is_still_one(self):
-        kept = walk.rebaseline(found(("open", True, 1300)), found(("open", True, 1000)))
-        regressions = walk.compare(found(("open", True, 4000)), kept)["regressions"]
-        self.assertEqual([r["step"] for r in regressions], ["open"])
+        """The baseline keeps the slowest work main has shown, and a guarded step past twice it
+        and the margin more is a regression."""
+        kept = walk.rebaseline(found(("bold", True, 1300), work={"bold": 130}, timed={"bold"}),
+                               found(("bold", True, 1000), work={"bold": 100}, timed={"bold"}))
+        self.assertEqual(kept["versions"]["rust"]["steps"]["bold"]["work_ms"], 130)
+        regressions = walk.compare(found(("bold", True, 4000), work={"bold": 900}, timed={"bold"}),
+                                   kept, timing=True)["regressions"]
+        self.assertEqual([r["step"] for r in regressions], ["bold"])
 
 
 class HoldingTheCapabilitiesToMain(unittest.TestCase):

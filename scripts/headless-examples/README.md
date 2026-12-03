@@ -135,9 +135,19 @@ and `keep` holds a value from its answer for a later op on any device (`{revisio
 `has_file` finds a file a device was sent or synced in its own state.
 
 **The baseline** is `app-walks/baseline/<walk>.json`: per version, per step,
-whether main walked it, how long it took and the controls it drew, and the t run
-that keeps main's shots. `scripts/headless-examples/walk.sh WALK --write-baseline` on main writes it;
-a lane that fixes a step main could not walk refreshes it in the same push.
+whether main walked it, how long it took, the work its app's own processes did for
+it, and the controls it drew, and the t run that keeps main's shots.
+`scripts/headless-examples/walk.sh WALK --write-baseline` on main writes it; a lane
+that fixes a step main could not walk refreshes it in the same push.
+
+**Timing guards are a check of their own.** An ordinary walk records every step's
+time in its report and never fails on one: it runs on whatever shared node t gives
+it, where the wall clock mostly measures how long the step's processes waited for a
+core. A step the walk marks `"timed": true` is held to the work its app's own
+processes did for it by `app-walk-timing/<app>`, which walks the steps through the
+guarded one inside t's timed slot, a node with nothing beside it
+(`tools/ci/app-walk.sh --timed`). `t test --against origin/main
+app-walk-timing/docs` pairs a change's work with main's in one slot.
 
 `app-walk.py WALK --out DIR [--only rust|tl] [--compare [FILE]]` runs a walk
 without t, on a session build of this machine (`--build` makes one).

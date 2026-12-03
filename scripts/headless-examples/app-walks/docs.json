@@ -96,6 +96,7 @@
     {
       "id": "bold",
       "said": "Select the paragraph and make it bold",
+      "timed": true,
       "ops": [
         {
           "chord": [

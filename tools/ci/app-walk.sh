@@ -121,7 +121,9 @@ if [[ -n ${T_TESTS:-} ]]; then
         fi
     done <<< "$T_TESTS"
 fi
-# Each walk is held to its baseline from main where it has one.
+# Each walk is held to its baseline from main where it has one: an ordinary walk only on what
+# it found (a step that did not walk, a control that went), the timed check (`--timed`) also on
+# the work the guarded steps' apps did.
 args+=(--compare)
 python3 scripts/headless-examples/app-walk.py "$app" --out "$run/walk" --state "$states" \
     ${args[@]+"${args[@]}"} "$@" 2> >(stamped >&2)
