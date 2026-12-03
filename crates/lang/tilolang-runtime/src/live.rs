@@ -2406,6 +2406,20 @@ struct Builder<'a> {
     loops: Vec<Rc<LoopRows>>,
 }
 
+impl Builder<'_> {
+    /// Run the call `id` (keyed `key`) this boundary made before again. One that drew its content
+    /// and now waits on a reading on its way keeps what it drew, as a boundary run again on its
+    /// own does: the screen's view running again for a change of its own never trades a window
+    /// for the waiting state under the person's hand.
+    fn again(&mut self, id: BoundId, key: &str) -> Result<Vec<UiNode>, RuntimeError> {
+        let Some(tree) = self.live.render_again(self.core, id, true)? else {
+            self.live.reused.insert(key.to_owned());
+            return Ok(Vec::new());
+        };
+        Ok(vec![tree])
+    }
+}
+
 impl Boundaries for Builder<'_> {
     fn rows(&mut self, rows: LoopRows) {
         self.loops.push(Rc::new(rows));
@@ -2446,7 +2460,7 @@ impl Boundaries for Builder<'_> {
                     if !rendered && lazy {
                         return Ok(Vec::new());
                     }
-                    return Ok(vec![self.live.render(self.core, id)?]);
+                    return self.again(id, stub.key);
                 }
                 if rendered && !dirty {
                     // Unchanged: its subtree is kept as it is.
@@ -2456,7 +2470,7 @@ impl Boundaries for Builder<'_> {
                 if !rendered && lazy {
                     return Ok(Vec::new());
                 }
-                return Ok(vec![self.live.render(self.core, id)?]);
+                return self.again(id, stub.key);
             }
             // Another view or other arguments: a call of its own.
             self.old.remove(stub.key);

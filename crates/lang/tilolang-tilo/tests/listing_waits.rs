@@ -192,10 +192,12 @@ fn a_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
 
 /// The shell's app in small: a layout whose strips and places stand in collections, and a view
 /// that offers its start cards only when no strip of the workspace shows a place, as the shell's
-/// own does.
+/// own does. Its screen names the layout over that view, as the shell's screen holds the view of
+/// its strips beside its bar.
 const SHELL_LIKE: &str = r#"app test.strips "Strips"
 
 type Layout {
+    title: Text
     strips: Collection<Strip>
     places: Collection<Place>
 }
@@ -228,7 +230,14 @@ view layout(a: Layout) {
     }
 }
 
-default view layout for Layout
+view screen(a: Layout) {
+    stack {
+        text("Showing {a.title}")
+        layout(a)
+    }
+}
+
+default view screen for Layout
 "#;
 
 /// A host over a store that answers listings as on their way while it holds them (only the
@@ -364,5 +373,74 @@ fn a_view_that_showed_its_content_keeps_it_while_a_run_again_waits() {
             .any(|text| text == "A window stands"),
         "the window shows after the store answers: {:?}",
         shown(view.tree())
+    );
+}
+
+/// The screen runs again for a change of its own (the layout's new name) while the store re-reads
+/// the listings the view of its strips reads: that view, which showed the window, keeps showing it
+/// until the store answers, rather than the screen trading the window for the waiting state.
+#[test]
+fn a_call_that_showed_its_content_keeps_it_while_its_caller_runs_again() {
+    let (store, host) = shell_like(false);
+    let mut view = host
+        .open_main("test.strips")
+        .expect("the layout's view opens");
+    assert!(
+        shown(view.tree())
+            .iter()
+            .any(|text| text == "A window stands"),
+        "the window shows: {:?}",
+        shown(view.tree())
+    );
+
+    let package = host.package("test.strips").expect("the app is loaded");
+    let layout = package
+        .meta
+        .types
+        .iter()
+        .find(|ty| ty.name == "Layout")
+        .expect("the app declares its layout")
+        .clone();
+    let title = layout
+        .fields
+        .iter()
+        .find(|field| field.name == "title")
+        .expect("the layout has a name")
+        .id
+        .clone();
+    let root = host
+        .root_resource("test.strips", &layout.id)
+        .expect("the layout is made");
+    store.holding.set(true);
+    host.runtime()
+        .apply_origin(
+            "test",
+            vec![OriginWrite::Set {
+                target: root,
+                fields: vec![(title, Value::Text("Work".to_owned()))],
+            }],
+            Some("2026-01-01T00:00:02Z".to_owned()),
+        )
+        .expect("the layout's name is written");
+    host.store().moved();
+    view.poll_patches().expect("the screen runs again");
+    let renamed = shown(view.tree());
+    assert!(
+        renamed.iter().any(|text| text == "Showing Work"),
+        "the screen shows its new name: {renamed:?}"
+    );
+    assert!(
+        renamed.iter().any(|text| text == "A window stands"),
+        "the window stands while the store re-reads the layout: {renamed:?}"
+    );
+
+    store.holding.set(false);
+    host.runtime().store_answered();
+    view.poll_patches()
+        .expect("the view runs again once the store answers");
+    let answered = shown(view.tree());
+    assert!(
+        answered.iter().any(|text| text == "A window stands"),
+        "the window shows after the store answers: {answered:?}"
     );
 }
