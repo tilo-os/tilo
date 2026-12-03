@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc as _, ScalarValueRef, ValueRef};
 use neighbour_wire::NeighbourMsg;
-use neighbour_wire::content::{PIECE_BYTES, Packer, Piece};
+use neighbour_wire::content::{ANSWER_BYTES, PIECE_BYTES, Packer, Piece};
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::peer_handle;
 use tilo_server_protocol::WorkspaceId;
@@ -40,6 +40,23 @@ use super::Workspaces;
 const PUSH_PATIENCE_MS: u64 = 30_000;
 /// How often the pushes still going are looked at for one due again.
 const PUSH_LOOK_EVERY: Duration = Duration::from_secs(5);
+
+/// The bytes a push gathers before it goes: four frames' worth
+/// ([`ANSWER_BYTES`]). A frame is full at a megabyte, so this pays a push's
+/// fixed cost once per few full frames instead of ending on a partial one for
+/// every batch of versions that happened to be ready: what a push carries then
+/// follows how much is written, not how fast each read came back.
+const GATHER_BYTES: usize = 4 * ANSWER_BYTES;
+/// How long a push that gathered content waits for the next piece before it
+/// goes: content still being written joins the frames already gathered, and a
+/// version saved on its own waits only this quiet window.
+const GATHER_QUIET: Duration = Duration::from_millis(2);
+/// The longest a push gathers, from its first piece: however steadily content
+/// arrives, a push goes within this of starting, so a save that joins a busy
+/// push is held for a few milliseconds at most.
+const GATHER_LONGEST: Duration = Duration::from_millis(12);
+/// How often a gathering push looks for content that arrived meanwhile.
+const GATHER_LOOK: Duration = Duration::from_millis(1);
 
 /// The content this device pushed to its workspaces' hosts, and what its own
 /// records name.
@@ -110,6 +127,88 @@ fn unique(contents: Vec<(String, String)>) -> Vec<(String, String)> {
         .into_iter()
         .filter(|(_, hash)| named.insert(hash.clone()))
         .collect()
+}
+
+/// How far a push has gathered content, and when it last did: what decides
+/// whether another look is worth taking before the push goes
+/// ([`Gathering::more`]).
+struct Gathering {
+    /// When the push's first piece was read.
+    first: tilo_clock::time::Instant,
+    /// When content last arrived to go in this push.
+    last: tilo_clock::time::Instant,
+    /// The bytes read for this push so far.
+    packed: usize,
+}
+
+impl Gathering {
+    fn new() -> Self {
+        let now = tilo_clock::now();
+        Self {
+            first: now,
+            last: now,
+            packed: 0,
+        }
+    }
+
+    /// `bytes` more will go in this push.
+    fn packed(&mut self, bytes: usize) {
+        self.packed = self.packed.saturating_add(bytes);
+    }
+
+    /// The content read so far is in the frames: counting the read as activity,
+    /// so the quiet window that ends a push measures how long nothing has
+    /// been read or arrived, not how long the last read took.
+    fn read(&mut self) {
+        self.last = tilo_clock::now();
+    }
+
+    /// Content to push next, waiting while more is still arriving: what the
+    /// pushes queued meanwhile, or nothing when this push is done gathering.
+    /// A push takes up to [`GATHER_BYTES`], waits [`GATHER_QUIET`] after the
+    /// content it read, and gathers no longer than [`GATHER_LONGEST`] past its
+    /// first piece. Versions a folder wrote and has not handed over yet keep
+    /// it waiting through the quiet window, so a save that is on its way joins
+    /// the frames; a version saved on its own waits only the quiet window.
+    fn more(
+        &mut self,
+        waiting: &Workspaces,
+        workspace: &str,
+        key: PushedTo,
+    ) -> Vec<(String, String)> {
+        loop {
+            let more = waiting.take_waiting(key);
+            if !more.is_empty() {
+                self.last = tilo_clock::now();
+                return more;
+            }
+            if self.packed >= GATHER_BYTES || self.first.elapsed() >= GATHER_LONGEST {
+                return Vec::new();
+            }
+            // A quiet window: content still being written joins the frames gathered so far. A
+            // version saved on its own waits only this, and no longer than [`GATHER_LONGEST`].
+            // Versions a folder has written and not handed over yet are still on their way, so
+            // they keep a quiet push open until they reach it or the deadline passes.
+            let quiet = self.last.elapsed() >= GATHER_QUIET && !waiting.versions_waiting(workspace);
+            if quiet || !look_again() {
+                return Vec::new();
+            }
+        }
+    }
+}
+
+/// Wait one look for content that is on its way. Nothing waits on the page,
+/// where this path does not run: whether it waited.
+fn look_again() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::sleep(GATHER_LOOK);
+        true
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
 }
 
 #[derive(Default)]
@@ -266,6 +365,13 @@ impl Workspaces {
     /// the host while these are read is read after them, into the same frames:
     /// a frame goes out less than full only when nothing more waits to go, so
     /// how full frames are does not hang on when each push came.
+    ///
+    /// A push that has more on its way gathers it before it goes: until it
+    /// carries [`GATHER_BYTES`], or [`GATHER_QUIET`] passes with nothing new
+    /// and no versions waiting to be handed over, or [`GATHER_LONGEST`] passes
+    /// since its first piece. A version saved on its own waits only the quiet
+    /// window; a folder writing many versions hands them over as one push of
+    /// full frames instead of a push for each read that happened to finish.
     async fn send_now(
         &self,
         workspace: WorkspaceId,
@@ -310,6 +416,7 @@ impl Workspaces {
                 })
             };
             let gone = std::cell::Cell::new(false);
+            let mut gathering = Gathering::new();
             let mut packer = Packer::new(
                 peer_handle(&device),
                 peer_handle(&host),
@@ -330,12 +437,14 @@ impl Workspaces {
                         tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
                         continue;
                     };
+                    gathering.packed(bytes.len());
                     pack(&mut packer, (app, hash), &bytes);
                 }
                 if gone.get() {
                     break;
                 }
-                let more = waiting.take_waiting((workspace, host));
+                gathering.read();
+                let more = gathering.more(&waiting, &read_cluster, (workspace, host));
                 if more.is_empty() {
                     break;
                 }
@@ -365,6 +474,19 @@ impl Workspaces {
             .map(std::mem::take)
             .map(unique)
             .unwrap_or_default()
+    }
+
+    /// Whether a folder of `workspace` wrote versions it has not handed to the
+    /// pushes yet: more content is on its way to the host, and a push that is
+    /// already reading them gathers before it goes.
+    fn versions_waiting(&self, workspace: &str) -> bool {
+        let state = self.inner.content.pushes.state.lock_recover();
+        state.unpushed.get(workspace).is_some_and(|counts| {
+            counts
+                .iter()
+                .filter_map(std::sync::Weak::upgrade)
+                .any(|count| count.load(Ordering::Acquire) > 0)
+        })
     }
 
     /// Push again what is still going to the host of `workspace`: all of it
