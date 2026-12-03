@@ -108,7 +108,33 @@
       "icon": "file-plus"
     }
   ],
-  "commands": [],
+  "commands": [
+    {
+      "action": "new_document",
+      "label": "New Typst document",
+      "key": "Ctrl+n"
+    },
+    {
+      "action": "zoom_in",
+      "label": "Zoom in",
+      "key": "Ctrl+="
+    },
+    {
+      "action": "zoom_out",
+      "label": "Zoom out",
+      "key": "Ctrl+-"
+    },
+    {
+      "action": "save_file",
+      "label": "Save the document",
+      "key": "Ctrl+s"
+    },
+    {
+      "action": "export_pdf",
+      "label": "Export the PDF",
+      "key": "Ctrl+e"
+    }
+  ],
   "windows_personal": false,
   "window_documents": true,
   "listed": true,

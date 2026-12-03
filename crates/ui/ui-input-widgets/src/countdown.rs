@@ -9,7 +9,9 @@ use std::cell::Cell;
 
 use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::{component::Component, component::Described, component::Moment};
-use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
+use tilo_ui_base::{
+    widget::AppModel, widget::Decorator, widget::ModelPath, widget::Tone, widget::Widget,
+};
 use tilo_ui_controls::{
     widget::Column, widget::ProgressRing, widget::ProgressRingSize, widget::Text,
 };
@@ -72,16 +74,24 @@ pub struct Countdown {
     column: Column,
     at: i64,
     total: Option<f64>,
+    size: Option<ProgressRingSize>,
     /// When the next reading differs, in seconds since 1970; `None` once it has come to rest.
     changes_at: Cell<Option<i64>>,
 }
 
 impl Countdown {
-    fn new(at: i64, total: Option<f64>, label: Option<String>, key: &str) -> Self {
+    fn new(
+        at: i64,
+        total: Option<f64>,
+        label: Option<String>,
+        size: Option<ProgressRingSize>,
+        key: &str,
+    ) -> Self {
         let mut children: Vec<Box<dyn Widget>> = Vec::new();
         if total.is_some_and(|total| total > 0.0) {
             children.push(Box::new(
                 ProgressRing::new(1.0)
+                    .size(size.unwrap_or(ProgressRingSize::Regular))
                     .value(format_timecode(0))
                     .caption(label.unwrap_or_default()),
             ));
@@ -98,6 +108,7 @@ impl Countdown {
             column,
             at,
             total,
+            size,
             changes_at: Cell::new(None),
         };
         countdown.read(tilo_process_services::time::unix_now_i64());
@@ -110,6 +121,9 @@ impl Countdown {
         self.changes_at
             .set(reading.moving.then(|| now.saturating_add(SECOND)));
         let text = format_timecode(reading.secs);
+        let urgent = self.total.is_some_and(|total| total > 0.0 && total <= 60.0)
+            && reading.secs > 0
+            && reading.secs <= 5;
         let mut changed = false;
         let mut children = self.column.take_children();
         for child in &mut children {
@@ -119,6 +133,7 @@ impl Countdown {
             if let Some(ring) = any.downcast_mut::<ProgressRing>() {
                 if let Some(fraction) = reading.fraction {
                     ring.set(fraction, text.clone());
+                    ring.set_tone(urgent.then_some(Tone::Danger));
                     changed = true;
                 }
             } else if let Some(label) = any.downcast_mut::<Text>() {
@@ -186,13 +201,13 @@ impl Described for Countdown {
     type Props = CountdownProps;
 
     fn from_props(key: &str, props: CountdownProps) -> Self {
-        Self::new(props.at.0, props.total, props.label, key)
+        Self::new(props.at.0, props.total, props.label, props.size, key)
     }
 
     /// Another moment, another whole or another look builds it again: its ring is drawn from what
     /// it is, never patched from another countdown's.
     fn set_props(&mut self, props: CountdownProps) -> bool {
-        props.at.0 == self.at && props.total == self.total
+        props.at.0 == self.at && props.total == self.total && props.size == self.size
     }
 }
 

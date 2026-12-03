@@ -164,6 +164,7 @@ primary action open_typ(lib: Library, file: File) -> Document uses files (
 action new_document(lib: Library, name: Text = "Untitled.typ", source: Text = "") -> Document (
     icon: .file_plus,
     label: "New Typst document",
+    key: "Ctrl+N",
     did: "made a Typst document",
 ) {
     let made = lib.documents.insert(
@@ -943,12 +944,12 @@ action outline(d: Document) (icon: .list_tree, label: "Outline") {
 }
 
 /// Draws the pages a step wider.
-action zoom_in(d: Document) (icon: .zoom_in, label: "Zoom in") {
+action zoom_in(d: Document) (icon: .zoom_in, label: "Zoom in", key: "Ctrl+=") {
     d.shown_width = (width_for(d) + 120).clamp(240, 2400)
 }
 
 /// Draws the pages a step narrower.
-action zoom_out(d: Document) (icon: .zoom_out, label: "Zoom out") {
+action zoom_out(d: Document) (icon: .zoom_out, label: "Zoom out", key: "Ctrl+-") {
     d.shown_width = (width_for(d) - 120).clamp(240, 2400)
 }
 
@@ -992,6 +993,7 @@ action go_to(d: Document, line: Int, column: Int) {
 action save_file(d: Document) -> File (
     icon: .save,
     label: "Save the document",
+    key: "Ctrl+S",
     did: "saved a document",
 ) {
     d.written = d.source
@@ -1000,7 +1002,7 @@ action save_file(d: Document) -> File (
 
 /// The PDF the last typeset wrote, as the file a person saves. A source that moved past the last
 /// typeset is typeset first, so the file holds what the person reads as they export it.
-action export_pdf(d: Document) -> File (icon: .download, label: "Export the PDF") {
+action export_pdf(d: Document) -> File (icon: .download, label: "Export the PDF", key: "Ctrl+E") {
     if d.source != d.typeset { typeset(d) }
     if d.pdf != "" {
         File.at(pdf_name(d), d.pdf)

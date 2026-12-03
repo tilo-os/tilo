@@ -407,6 +407,11 @@
       "action": "new_request",
       "label": "New request",
       "key": "Ctrl+n"
+    },
+    {
+      "action": "start_send",
+      "label": "Send",
+      "key": "Ctrl+enter"
     }
   ],
   "windows_personal": false,

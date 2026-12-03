@@ -676,7 +676,7 @@ destructive action rollback_transaction(d: Database) (
 }
 
 /// Runs the statement in the editor, asking first when it changes data.
-action run(d: Database) {
+action run(d: Database) (icon: .play, label: "Run query", key: "Ctrl+Enter") {
     require session_is_connected(d) "Open a connection before running SQL"
     require not session_is_busy(d) "A query is already running"
     let s = ensure_session(d)
@@ -1487,7 +1487,7 @@ view navigator(d: Database, s: Session, listed: List<Connection>, tables: List<T
 /// The statement, the way to run it, and what it answered.
 view query_tab(d: Database, s: Session) {
     stack(gap: .related) {
-        row(gap: .related, align: .center) {
+        row(gap: .related, align: .center, wrap: true) {
             starter_queries(d)
             spacer
             if s.transaction {
@@ -1517,8 +1517,14 @@ view query_tab(d: Database, s: Session) {
             }
             result_menu(d, s)
         }
-        ui.TextInput(bind: d.sql, placeholder: "Write a SQL query", lines: 6) {
-        }
+        ui.CodeEditor(
+            bind: d.sql,
+            language: .sql,
+            gutter: true,
+            min_lines: 6,
+            max_lines: 18,
+            placeholder: "Write a SQL query",
+        )
         if s.status != "" {
             ui.Text(s.status, role: .caption, secondary: true)
         }

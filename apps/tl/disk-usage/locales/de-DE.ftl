@@ -232,6 +232,7 @@ d-atuiqpvv = Ortsseite
     .w-choose-a-folder = Ordner wählen
     .w-places = Orte
     .w-recent = Zuletzt gemessen
+    .w-open-disks = Laufwerke öffnen
 
 d-5ffhl3w4 = Messseite
     .w-measuring = Messe { $label }
@@ -242,11 +243,17 @@ d-5ffhl3w4 = Messseite
 d-ujlptksj = Problemseite
     .w-can-t-read-this-folder = Dieser Ordner lässt sich nicht lesen
     .w-choose-another-folder = Anderen Ordner wählen
+    .w-back = Zurück
+    .w-places = Orte
 
 d-j7nmhek2 = Messseite
     .w-folders = Ordner
     .w-this-folder-is-empty = Dieser Ordner ist leer
     .w-it-holds-no-files-and-no = Er enthält keine Dateien und keine Ordner.
+    .w-back = Zurück
+    .w-choose-a-folder = Ordner wählen
+    .w-open-disks = Laufwerke öffnen
+    .w-breakdown = Aufteilung
 
 d-egkyccty = Messzeile
 

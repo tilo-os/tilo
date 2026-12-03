@@ -554,6 +554,19 @@ impl ProgressRing {
         self
     }
 
+    /// Update the ring's tone live (for example, shifting a short countdown to danger in its
+    /// final seconds), or `None` to return to the default progress colour.
+    pub fn set_tone(&mut self, tone: Option<Tone>) {
+        let fill = match tone {
+            Some(tone) => RingFill::Tone(tone),
+            None => RingFill::Progress,
+        };
+        if self.fill != fill {
+            self.fill = fill;
+            self.dirty = true;
+        }
+    }
+
     /// Update the fill and readout (a ticking countdown).
     pub fn set(&mut self, frac: f64, value: impl Into<String>) {
         let at = if frac.is_finite() {

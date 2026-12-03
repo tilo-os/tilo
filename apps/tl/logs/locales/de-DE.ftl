@@ -130,6 +130,8 @@ d-ac3g3mvu = Journal aktualisieren
 
 d-equcewsy = Folgen
     .doc = Verfolgt neue Einträge, sobald sie kommen, oder hört damit auf.
+    .w-pause-live = Live pausieren
+    .w-follow-live = Live folgen
 
 d-equcewsy-on = An
 
@@ -186,6 +188,8 @@ d-yij3luub = Fenster
     .w-follow-live = Live folgen
     .w-refresh-journal = Journal aktualisieren
     .w-export-filtered-logs = Gefilterte Logs exportieren
+    .w-all-units = Alle Dienste
+    .w-all-boots = Alle Starts
 
 d-p3un3cpt = Nicht verfügbar
     .w-the-journal-is-not-available = Das Journal ist nicht verfügbar
@@ -233,3 +237,5 @@ d-j2hd2odo = Eintrag wählen
 d-j2hd2odo-key = Schlüssel
 
 d-kz4ajotr = Einen Eintrag wählen~present
+
+d-zm44yd25 = Live folgen umschalten

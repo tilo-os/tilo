@@ -178,6 +178,7 @@ default view tester for Workspace
 primary action new_request(w: Workspace) -> Request (
     icon: .plus,
     label: "New request",
+    key: "Ctrl+N",
     did: "started a request",
 ) {
     w.builder.name = ""
@@ -543,7 +544,12 @@ action send(w: Workspace) -> Text uses time (icon: .send, label: "Send", did: "s
 /// Starts what `send` sends as a job the person at the window can stop, and leaves its answer to
 /// `send_ended`, which the job runs when it ends. A person pressing Send must be able to stop waiting, which an action
 /// that waits for the answer cannot do; a caller that needs the answer in the call uses `send`.
-action start_send(w: Workspace) (icon: .send, label: "Send", did: "sent a request") {
+action start_send(w: Workspace) (
+    icon: .send,
+    label: "Send",
+    key: "Ctrl+Enter",
+    did: "sent a request",
+) {
     require not w.sending "A request is already on its way"
     require w.builder.url.trim() != "" "Enter a URL to send the request to"
     w.failure = ""

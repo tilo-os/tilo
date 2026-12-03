@@ -219,6 +219,7 @@ action walked_step(a: Analyzer, j: host.Job) -> Text uses files, time {
     if finished {
         a.walking = false
         a.job = ""
+        remember(a, path: a.folder, label: a.label)
     }
     json.encode(Walked(done: a.todo_at, total: a.todo.len(), finished: finished))
 }
@@ -270,7 +271,9 @@ action drill(a: Analyzer, m: Measure) uses files, time (icon: .folder, label: "M
         return
     }
     let rooted = a.root
-    analyze(a, path: m.path, label: m.name)
+    if a_place(rooted) {
+        analyze(a, path: m.path, label: m.name)
+    } else { measure_choice(a, path: m.path) }
     a.root = if rooted == "" { m.path } else { rooted }
 }
 
@@ -303,7 +306,9 @@ action back(a: Analyzer) uses files, time (icon: .arrow_left, label: "Go back") 
     }
     let rooted = a.root
     let path = parent_of(a.folder)
-    analyze(a, path: path, label: place_label(path))
+    if a_place(rooted) {
+        analyze(a, path: path, label: place_label(path))
+    } else { measure_choice(a, path: path) }
     a.root = rooted
 }
 
@@ -489,6 +494,9 @@ view places_page(a: Analyzer) {
                 ui.Button("Choose a folder", icon: .folder_open, role: .primary) {
                     on press: file.choose_folder(measure_choice(a))
                 } as choose_folder
+                ui.Button("Open Disks", icon: .hard_drive) {
+                    on press: open_disks()
+                }
             }
             ui.Section(title: "Places") {
                 // The rows stand in the section itself: a section lays out the rows it holds,
@@ -547,6 +555,14 @@ view measuring_page(a: Analyzer) {
 view trouble_page(a: Analyzer) {
     std.page(a) {
         content: {
+            row(gap: .tight, wrap: true) {
+                ui.Button("Back", icon: .arrow_left) {
+                    on press: back(a)
+                }
+                ui.Button("Places", icon: .home, role: .plain) {
+                    on press: home(a)
+                }
+            }
             ui.EmptyState(
                 "Can’t read this folder",
                 message: a.trouble,
@@ -554,7 +570,7 @@ view trouble_page(a: Analyzer) {
                 action: "Choose another folder",
                 error: true,
             ) {
-                on act: file.choose_folder(open_place(a))
+                on act: file.choose_folder(measure_choice(a))
             }
             if a.notice != "" {
                 ui.Text(a.notice, role: .caption, secondary: true)
@@ -569,11 +585,22 @@ view measured_page(a: Analyzer) {
     let shown = largest(a)
     std.page(a) {
         content: {
-            ui.Section(title: a.label) {
+            row(gap: .tight, wrap: true) {
+                ui.Button("Back", icon: .arrow_left) {
+                    on press: back(a)
+                }
+                ui.Button("Choose a folder", icon: .folder_open) {
+                    on press: file.choose_folder(measure_choice(a))
+                }
+                ui.Button("Open Disks", icon: .hard_drive, role: .plain) {
+                    on press: open_disks()
+                }
+            }
+            ui.Section(title: "Breakdown") {
                 stack(gap: .group) {
                     ui.PieChart(
                         shares(a),
-                        title: .some(a.label),
+                        title: .none,
                         ring: true,
                         total: .some(std.size(a.total, false)),
                         unit: .some(files_text(a.files)),

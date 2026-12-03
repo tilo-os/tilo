@@ -457,7 +457,7 @@ fn handed(p: PrintCentre) -> Bool {
 }
 
 /// Prints the chosen document on the chosen printer, with the form's settings.
-action send_to_printer(p: PrintCentre) {
+action send_to_printer(p: PrintCentre) (icon: .printer, label: "Print", key: "Ctrl+P") {
     let doc = document_of(p)
     let range = page_range_error(doc.pages)
     if doc.queue == "" {

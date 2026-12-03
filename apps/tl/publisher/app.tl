@@ -506,7 +506,7 @@ view key_section(p: Publisher) {
                 role: .caption,
                 secondary: true,
             )
-            row(gap: .related) {
+            row(gap: .related, wrap: true) {
                 ui.Button("Copy proof line", icon: .copy) {
                     on press: copy_proof(p)
                 }
@@ -620,12 +620,12 @@ view namespaces_section(p: Publisher) {
 
 /// The one thing to do with the claims: apply, or say that the registry is still answering.
 view apply_row(p: Publisher) {
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         ui.Button("Apply", icon: .send, role: .primary) {
             on press: apply_for_namespaces(p)
         }
         if p.job != "" {
-            ui.Text("Waiting for the registry…", role: .caption, secondary: true)
+            ui.Spinner(label: "Waiting for the registry…")
         }
     }
 }

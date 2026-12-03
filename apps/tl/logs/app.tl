@@ -267,7 +267,11 @@ action refresh(l: Logs) (icon: .rotate_cw, label: "Refresh journal") {
 }
 
 /// Follows new records as they arrive, or stops following them.
-action follow(l: Logs, on: Bool) (icon: .play) {
+action follow(l: Logs, on: Bool) (
+    icon: .play,
+    label: if l.following { "Pause live" } else { "Follow live" },
+    key: "Ctrl+L",
+) {
     l.following = on
     device.set_following(device.journal, on: on)
 }
@@ -334,8 +338,18 @@ view window(l: Logs) {
                         ],
                         caption: "Severity",
                     )
-                    ui.Dropdown(bind: l.unit, options: unit_options(now.entries), caption: "Unit")
-                    ui.Dropdown(bind: l.boot, options: boot_options(now.entries), caption: "Boot")
+                    ui.Dropdown(
+                        bind: l.unit,
+                        options: ["All units"] + unit_options(now.entries),
+                        values: [""] + unit_options(now.entries),
+                        caption: "Unit",
+                    )
+                    ui.Dropdown(
+                        bind: l.boot,
+                        options: ["All boots"] + boot_options(now.entries),
+                        values: [""] + boot_options(now.entries),
+                        caption: "Boot",
+                    )
                     ui.Button("Clear filters", icon: .x) {
                         on press: clear_filters(l)
                     }

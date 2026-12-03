@@ -243,7 +243,7 @@ mod cases {
 
         /// The editor's node: the field the SQL is typed into.
         fn editor(window: &ViewInstance) -> UiNode {
-            of_kind(window.tree(), "ui.TextInput")
+            of_kind(window.tree(), "ui.CodeEditor")
                 .into_iter()
                 .find(|node| {
                     node.props.get("placeholder").and_then(Value::as_text)

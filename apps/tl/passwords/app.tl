@@ -461,6 +461,7 @@ action add_new(v: Vault, ask: Text, says: Bool = false) -> Option<Item> (
 primary action new_item(v: Vault, title: Text = "") -> Option<Item> (
     icon: .plus,
     label: "New item",
+    key: "Ctrl+N",
     did: "added an item",
 ) {
     add_new(
