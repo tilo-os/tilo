@@ -1195,14 +1195,23 @@ impl Workspaces {
     /// The bytes of content `hash` of `app_id` this device keeps for `workspace`: an app's own
     /// code first, which never waits on a members' content store, then the members' content.
     /// Both are named by the same hash, so either answers the same bytes.
+    ///
+    /// The files of the workspace's folder are the exception, read from the members' content
+    /// first: the store that keeps them is this device's own, and a copy into the folder pushes
+    /// and answers thousands of them. Looked up as app code first, each opened two files that are
+    /// not there and read the installed packages' state, which took longer than the read.
     pub(super) fn read_kept(&self, workspace: &str, app_id: &str, hash: &str) -> Option<Vec<u8>> {
-        self.app_code(workspace, app_id, hash).or_else(|| {
+        let members = || {
             self.inner
                 .content
                 .get()
                 .iter()
                 .find_map(|source| source.read(workspace, app_id, hash))
-        })
+        };
+        if app_id == fs_protocol::tree::FILES_APP {
+            return members().or_else(|| self.app_code(workspace, app_id, hash));
+        }
+        self.app_code(workspace, app_id, hash).or_else(members)
     }
 
     /// The bytes of an app's own code this device keeps for `workspace`: the package file a
