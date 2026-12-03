@@ -68,7 +68,9 @@ case ${COSIGN_KEY_REF:-} in
     AWS_WEB_IDENTITY_TOKEN_FILE=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tilo-oidc.XXXXXX")
     chmod 0600 "$AWS_WEB_IDENTITY_TOKEN_FILE"
     trap 'rm -f "${AWS_WEB_IDENTITY_TOKEN_FILE:-}"' EXIT HUP INT TERM
-    curl --fail --silent --show-error \
+    # The token service answers 503 for the minute it restarts; ask again rather than fail
+    # an hour of build on it.
+    curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-delay 3 \
       --header "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
       "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${TILO_SIGNING_AUDIENCE:-tilo-release-signing}" \
       | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9._-]*\)".*/\1/p' \
