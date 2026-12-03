@@ -118,8 +118,9 @@ impl Write<'_> {
     }
 
     /// Encode the write onto `out`, noting in `inline_at` where in `out` each inline blob's
-    /// bytes are, in the order the write lists them.
-    fn encode(&self, out: &mut Vec<u8>, inline_at: &mut Vec<usize>) {
+    /// bytes are, and in `outboard_at` where each outboard's are, in the order the write lists
+    /// them.
+    fn encode(&self, out: &mut Vec<u8>, inline_at: &mut Vec<usize>, outboard_at: &mut Vec<usize>) {
         fn bytes(out: &mut Vec<u8>, bytes: &[u8]) {
             out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             out.extend_from_slice(bytes);
@@ -150,6 +151,7 @@ impl Write<'_> {
             Self::Outboard(key, data) => {
                 out.push(OUTBOARD);
                 out.extend_from_slice(key);
+                outboard_at.push(out.len().saturating_add(8));
                 bytes(out, data);
             }
             Self::Reference(tag, key) => {
@@ -192,7 +194,7 @@ impl Write<'_> {
                 out.push(BATCH);
                 out.extend_from_slice(&(writes.len() as u64).to_le_bytes());
                 for write in writes {
-                    write.encode(out, inline_at);
+                    write.encode(out, inline_at, outboard_at);
                 }
             }
         }
@@ -346,6 +348,13 @@ fn segments(dir: &Path) -> io::Result<Vec<Segment>> {
     }
     segments.sort_unstable_by_key(|segment| segment.n);
     Ok(segments)
+}
+
+/// Where in the log a commit's bytes landed, in the order the write lists them: each inline
+/// blob's bytes and each outboard's.
+pub(super) struct BytesInLog {
+    pub(super) inline: Vec<u64>,
+    pub(super) outboards: Vec<u64>,
 }
 
 /// A write the log holds.
@@ -640,18 +649,20 @@ fn read_frames(path: &Path, unsynced: bool) -> io::Result<Vec<Logged>> {
 
 impl CommitLog {
     /// Adds `write` to the log, in one `write` of the file, noting whether it `names_unsynced`
-    /// bytes. Where in the log each inline blob's bytes are, in the order the write lists them.
+    /// bytes. Where in the log each inline blob's bytes and each outboard's are, in the order the
+    /// write lists them.
     pub(super) fn append(
         &mut self,
         write: &Write<'_>,
         names_unsynced: bool,
-    ) -> io::Result<Vec<u64>> {
+    ) -> io::Result<BytesInLog> {
         // The writes are encoded once, straight after room for the frame's header, which is
         // filled in once their length and checksum are known: a blob's bytes are copied once.
         let mut frame = Vec::with_capacity(HEADER.saturating_add(write.encoded_len()));
         frame.resize(HEADER, 0);
         let mut inline_at = Vec::new();
-        write.encode(&mut frame, &mut inline_at);
+        let mut outboard_at = Vec::new();
+        write.encode(&mut frame, &mut inline_at, &mut outboard_at);
         let (header, writes) = frame.split_at_mut(HEADER);
         let len = u32::try_from(writes.len())
             .ok()
@@ -676,10 +687,11 @@ impl CommitLog {
         self.len = self.len.saturating_add(frame.len() as u64);
         self.held = self.held.saturating_add(frame.len() as u64);
         self.frames = self.frames.saturating_add(1);
-        Ok(inline_at
-            .into_iter()
-            .map(|at| base.saturating_add(at.saturating_sub(HEADER) as u64))
-            .collect())
+        let logged = |at: usize| base.saturating_add(at.saturating_sub(HEADER) as u64);
+        Ok(BytesInLog {
+            inline: inline_at.into_iter().map(logged).collect(),
+            outboards: outboard_at.into_iter().map(logged).collect(),
+        })
     }
 
     /// The directory the log's files are in.
@@ -819,6 +831,34 @@ mod tests {
         std::fs::write(dir.path().join("area.log"), &damaged).unwrap();
         let back = read(&CommitLog::open(dir.path()).unwrap());
         assert_eq!(back.len(), writes().len() - 1);
+    }
+
+    #[test]
+    fn a_commit_says_where_the_log_holds_its_bytes() {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = CommitLog::open(dir.path()).unwrap();
+        let blob = vec![7_u8; 70_000];
+        let outboard = vec![9_u8; 60_000];
+        let write = Write::Batch(vec![
+            Write::Inline(vec![([1; 32], Cow::Borrowed(blob.as_slice()))]),
+            Write::Outboard([2; 32], Cow::Borrowed(outboard.as_slice())),
+        ]);
+        let at = log.append(&write, false).unwrap();
+        let mut file = File::open(dir.path().join("area.log")).unwrap();
+        let mut read_at = |at: u64, len: usize| {
+            let mut bytes = vec![0; len];
+            file.seek(SeekFrom::Start(at)).unwrap();
+            file.read_exact(&mut bytes).unwrap();
+            bytes
+        };
+        assert_eq!((at.inline.len(), at.outboards.len()), (1, 1));
+        assert_eq!(read_at(at.inline[0], blob.len()), blob);
+        assert_eq!(
+            read_at(at.outboards[0], outboard.len()),
+            outboard,
+            "the outboard the overlay is told about is in the log"
+        );
     }
 
     #[test]

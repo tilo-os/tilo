@@ -8,9 +8,9 @@
 //! Reads look here before they read the database: what a layer says of a key, including that
 //! it is gone, is newer than what the database holds.
 //!
-//! An inline blob a layer holds is not kept in memory a second time: the layer notes where its
-//! bytes are in the log, and a read or the checkpoint reads them from there. A copy of a
-//! thousand files costs the process their keys, not their bytes.
+//! An inline blob or an outboard a layer holds is not kept in memory a second time: the layer
+//! notes where its bytes are in the log, and a read or the checkpoint reads them from there. A
+//! copy of a thousand files costs the process their keys, not their bytes.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -29,7 +29,7 @@ use super::{
 /// An entry's chunk index: each chunk's hash, offset and length.
 pub(super) type Members = Arc<[([u8; 32], u64, u32)]>;
 
-/// An inline blob's bytes as a layer holds them.
+/// An inline blob's or an outboard's bytes as a layer holds them.
 #[derive(Clone)]
 pub(super) enum Held {
     /// In a log, at this offset, this long.
@@ -43,10 +43,10 @@ pub(super) enum Held {
 /// they removed.
 #[derive(Default)]
 pub(super) struct Overlay {
-    /// The log this layer's commits are in, which its [`Held::Logged`] blobs are read from.
+    /// The log this layer's commits are in, which its [`Held::Logged`] bytes are read from.
     pub(super) log: Option<Arc<File>>,
     pub(super) inline: HashMap<AreaKey, Option<Held>>,
-    pub(super) outboards: HashMap<AreaKey, Option<Bytes>>,
+    pub(super) outboards: HashMap<AreaKey, Option<Held>>,
     pub(super) references: HashMap<String, AreaKey>,
     pub(super) origins: HashMap<AreaKey, Option<String>>,
     pub(super) entries: HashMap<AreaKey, Option<Bytes>>,
@@ -64,14 +64,23 @@ impl Held {
     ///
     /// # Errors
     /// The log could not be read.
-    pub(super) fn bytes(&self) -> io::Result<Bytes> {
+    pub(super) fn bytes(&self) -> io::Result<Vec<u8>> {
         match self {
-            Self::Bytes(bytes) => Ok(bytes.clone()),
+            Self::Bytes(bytes) => Ok(bytes.to_vec()),
             Self::Logged { log, at, len } => {
                 let mut bytes = vec![0; *len];
                 log.read_exact_at(&mut bytes, *at)?;
-                Ok(Bytes::from(bytes))
+                Ok(bytes)
             }
+        }
+    }
+
+    /// The bytes held, failing legibly rather than as a blob that is merely absent.
+    #[expect(clippy::panic, reason = "the log holds the only copy")]
+    pub(super) fn into_vec(self) -> Vec<u8> {
+        match self.bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => panic!("the area's log lost bytes it recorded: {error}"),
         }
     }
 }
@@ -85,13 +94,19 @@ impl Overlay {
         }
     }
 
-    /// Record what `write` changes, its inline blobs' bytes at `logged` in this layer's log, in
-    /// the order the write lists them, or copied when `logged` has no more.
-    pub(super) fn record(&mut self, write: &Write<'_>, logged: &mut impl Iterator<Item = u64>) {
+    /// Record what `write` changes, its inline blobs' and outboards' bytes at `inline_at` and
+    /// `outboard_at` in this layer's log, in the order the write lists them, or copied when the
+    /// iterators have no more.
+    pub(super) fn record(
+        &mut self,
+        write: &Write<'_>,
+        inline_at: &mut impl Iterator<Item = u64>,
+        outboard_at: &mut impl Iterator<Item = u64>,
+    ) {
         match write {
             Write::Inline(blobs) => {
                 for (key, bytes) in blobs {
-                    let held = match (&self.log, logged.next()) {
+                    let held = match (&self.log, inline_at.next()) {
                         (Some(log), Some(at)) => Held::Logged {
                             log: Arc::clone(log),
                             at,
@@ -106,8 +121,15 @@ impl Overlay {
                 self.inline.insert(*key, None);
             }
             Write::Outboard(key, data) => {
-                self.outboards
-                    .insert(*key, Some(Bytes::copy_from_slice(data)));
+                let held = match (&self.log, outboard_at.next()) {
+                    (Some(log), Some(at)) => Held::Logged {
+                        log: Arc::clone(log),
+                        at,
+                        len: data.len(),
+                    },
+                    _ => Held::Bytes(Bytes::copy_from_slice(data)),
+                };
+                self.outboards.insert(*key, Some(held));
             }
             Write::Reference(tag, key) => {
                 self.references.insert(tag.clone().into_owned(), *key);
@@ -134,7 +156,7 @@ impl Overlay {
             }
             Write::Batch(writes) => {
                 for write in writes {
-                    self.record(write, logged);
+                    self.record(write, inline_at, outboard_at);
                 }
             }
         }
@@ -185,16 +207,19 @@ impl Overlay {
             match held {
                 Some(held) => {
                     let bytes = held.bytes()?;
-                    drop(table.insert(*key, bytes.as_ref()).map_err(db_error)?);
+                    drop(table.insert(*key, bytes.as_slice()).map_err(db_error)?);
                 }
                 None => drop(table.remove(*key).map_err(db_error)?),
             }
         }
         drop(table);
         let mut table = txn.open_table(OUTBOARDS).map_err(db_error)?;
-        for (key, data) in &self.outboards {
-            match data {
-                Some(data) => drop(table.insert(*key, data.as_ref()).map_err(db_error)?),
+        for (key, held) in &self.outboards {
+            match held {
+                Some(held) => {
+                    let bytes = held.bytes()?;
+                    drop(table.insert(*key, bytes.as_slice()).map_err(db_error)?);
+                }
                 None => drop(table.remove(*key).map_err(db_error)?),
             }
         }

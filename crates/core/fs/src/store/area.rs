@@ -56,7 +56,7 @@ use serde::{Deserialize, Serialize};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
 use self::commit_log::{CommitLog, Logged, Write};
-use self::overlay::{Layers, Overlay};
+use self::overlay::{Held, Layers, Overlay};
 
 const ENTRIES: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("area_entries");
 /// Small blobs, keyed by their own hash, their bytes the value: manifests, the chunks of small
@@ -715,7 +715,7 @@ impl FileArea {
                 sync_named(&data, &packs, &writes)?;
                 let mut kept = Overlay::default();
                 for write in writes {
-                    kept.record(&write, &mut std::iter::empty());
+                    kept.record(&write, &mut std::iter::empty(), &mut std::iter::empty());
                 }
                 kept.checkpoint(&txn)?;
             }
@@ -918,7 +918,7 @@ impl FileArea {
             .any(|key| self.has_inline(key));
         let Some(kept) = log.as_mut() else {
             let mut overlay = Overlay::default();
-            overlay.record(write, &mut std::iter::empty());
+            overlay.record(write, &mut std::iter::empty(), &mut std::iter::empty());
             let mut txn = self.database()?.begin_write().map_err(db_error)?;
             txn.set_durability(redb::Durability::None)
                 .map_err(db_error)?;
@@ -930,10 +930,12 @@ impl FileArea {
             self.seal(kept)?;
         }
         let logged = kept.append(write, names_unsynced)?;
+        let mut inline_at = logged.inline.into_iter();
+        let mut outboard_at = logged.outboards.into_iter();
         self.overlay
             .write_recover()
             .current
-            .record(write, &mut logged.into_iter());
+            .record(write, &mut inline_at, &mut outboard_at);
         let due = kept.due(1);
         // A window's barrier checkpoints the log; one that falls far behind a writer is caught
         // up by the writer, so the overlay never holds more than a few checkpoints' worth.
@@ -1619,9 +1621,7 @@ impl FileArea {
             .read_recover()
             .find(|layer| layer.inline.get(key).cloned());
         if let Some(held) = said {
-            return held
-                .and_then(|held| held.bytes().ok())
-                .map(|bytes| bytes.to_vec());
+            return held.map(Held::into_vec);
         }
         let txn = self.database().ok()?.begin_read().ok()?;
         let table = txn.open_table(INLINE).ok()?;
@@ -1693,8 +1693,8 @@ impl FileArea {
             .overlay
             .read_recover()
             .find(|layer| layer.outboards.get(key).cloned());
-        if let Some(data) = said {
-            return data.map(|data| data.to_vec());
+        if let Some(held) = said {
+            return held.map(Held::into_vec);
         }
         let txn = self.database().ok()?.begin_read().ok()?;
         let table = txn.open_table(OUTBOARDS).ok()?;
