@@ -2469,7 +2469,14 @@ impl AppCheck<'_> {
         let Some(widest) = layouts().last().copied() else {
             return Ok(());
         };
+        // The pages behind the list show the views the package's own source draws; once every one
+        // of them has been laid out, a destination can show nothing the verdict has not read, and
+        // a list that holds thousands of rows (a window's tree of them) would otherwise lay out a
+        // window per row for nothing: the whole tree's report spent most of its run on that.
         let viewport = (widest.size.width, widest.size.height);
+        if !self.pages_unshown() {
+            return Ok(());
+        }
         let mut staged = self.stage_at(packages, unit, viewport)?;
         staged.lay_out(
             viewport,
@@ -2479,6 +2486,9 @@ impl AppCheck<'_> {
         )?;
         let choices = destinations(&staged.harness().inspection().root, viewport);
         for (label, at) in choices {
+            if !self.pages_unshown() {
+                break;
+            }
             let mut chosen = self.stage_at(packages, unit, viewport)?;
             chosen.lay_out(
                 viewport,
@@ -2499,6 +2509,19 @@ impl AppCheck<'_> {
             self.read(&mut chosen, &format!("{title}, then {label} chosen"))?;
         }
         Ok(())
+    }
+
+    /// Whether any view the package draws, or a view of another package its source calls, is
+    /// still unshown: what a page behind the window's list can lay out that no layout has read.
+    fn pages_unshown(&self) -> bool {
+        self.meta
+            .views
+            .iter()
+            .any(|view| !shows(&self.shown, &self.meta.app, &view.name))
+            || self
+                .sources
+                .called()
+                .any(|(app, name)| !shows(&self.shown, app, name))
     }
 
     /// Whether the window shows a view no layout has shown yet: a widget's, or one the app sent that
