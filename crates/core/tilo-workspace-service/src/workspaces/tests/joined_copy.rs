@@ -20,6 +20,7 @@ use crate::workspaces::fixtures::{
     test_host_holding_as_member,
 };
 use crate::workspaces::remake::Remade;
+use crate::workspaces::resources::Restored;
 use crate::workspaces::still_arriving::WaitingFor;
 
 /// The app and type of the person's own notes the tests write.
@@ -1400,6 +1401,116 @@ async fn a_joined_device_reads_a_record_that_came_before_its_version() {
         "the record that came first is read once its version arrived"
     );
     assert!(retains_document(desk.workspaces(), &workspace, &early).await);
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// A follower takes in a write of an app surface it has not declared: the record is kept and
+/// read by nothing, and once the surface's declaration arrives the replay takes the write in and
+/// the follower reads it. What the write came back as when it was taken in is said when it is
+/// not read, since a write the follower does not hold for good must stay behind its replay's
+/// cursor rather than be settled with no way back to it.
+#[tokio::test]
+async fn a_joined_device_reads_a_record_when_its_surface_is_declared_after() {
+    const LATER: &str = "tl.test.own.Later";
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, Arc::clone(&desk_keys)).await;
+
+    // The home device moves the app to a surface declaring LATER, and keeps that surface on its
+    // own store alone: the follower runs the version and has not been told the surface it names.
+    let later = surface_of(LATER);
+    let hash = blake3::hash(&later).to_hex();
+    home.workspaces()
+        .inner
+        .host
+        .surfaces
+        .register_package(APP, &later);
+    let mut release = crate::workspaces::fixtures::release(APP).expect("a release of the app");
+    release.surface = hash.to_string();
+    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, APP, release)
+        .await
+        .expect("the person moves to the version declaring the kind");
+    write_record_of(
+        home.workspaces(),
+        &workspace,
+        APP,
+        (LATER, "later"),
+        "later",
+    )
+    .await;
+    let document = document_of(home.workspaces(), &workspace, (LATER, "later")).await;
+
+    // The follower is handed the host's writes as a link hands them: the version that declares
+    // the kind, then the record, whose surface it neither runs nor keeps.
+    let home_id = WorkspaceId::parse(&workspace).expect("a workspace id");
+    let frames = home
+        .workspaces()
+        .workspace_documents()
+        .retained(home_id)
+        .await
+        .expect("the host's store keeps what it wrote");
+    for frame in &frames {
+        desk.workspaces()
+            .absorb_member_write(&workspace, frame.author, &frame.body)
+            .await
+            .expect("the follower takes the host's write in");
+    }
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (LATER, "later")).await,
+        "the follower reads no record of a kind its store has not declared"
+    );
+    let record = frames
+        .iter()
+        .find(|frame| {
+            matches!(
+                neighbour_wire::NeighbourMsg::decode(&frame.body),
+                Ok(neighbour_wire::NeighbourMsg::AppDocument { document_id, .. })
+                    if document_id == document
+            )
+        })
+        .expect("the host keeps a frame of the record");
+    let message = neighbour_wire::NeighbourMsg::decode(&record.body).expect("a frame");
+    let restored = {
+        let state = desk
+            .workspaces()
+            .workspace(&workspace)
+            .await
+            .expect("the follower's copy");
+        let mut hosted = state.lock().await;
+        desk.workspaces()
+            .replay_resource_write(&mut hosted, record.author, &message)
+            .await
+    };
+    assert!(
+        !matches!(restored, Restored::Taken | Restored::Held),
+        "a record whose app's surface the follower has not declared came back as {restored:?}: \
+         it was settled with no way back to it, so the replay after the surface cannot read it"
+    );
+    replayed(desk.workspaces(), &workspace).await;
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (LATER, "later")).await,
+        "the follower reads no record of a kind its store has not declared, after a replay too"
+    );
+
+    // The surface's declaration arrives on the follower: the write it kept must be read.
+    declare_app(&desk, APP, &later);
+    replayed(desk.workspaces(), &workspace).await;
+    let delivered = reads_record(desk.workspaces(), &workspace, (LATER, "later")).await;
+    assert!(
+        delivered,
+        "the follower reads no record after the surface its write names arrived: the write came \
+         back as {restored:?} when it was taken in, and a write the follower does not hold for \
+         good must stay behind the replay's cursor until it does; the follower's store names \
+         {:?} for the app and keeps the surface's bytes: {}",
+        desk.workspaces().inner.host.surfaces.hash_of(APP),
+        crate::surfaces::kept(APP, &hash).is_some(),
+    );
     desk.shutdown().await;
     home.shutdown().await;
 }
