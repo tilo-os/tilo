@@ -9,7 +9,9 @@
 #   tools/ci/app-walk.sh OUT WALK|FAMILY [app-walk.py args...]
 #
 # T_INPUT_ONLY (rust|tl) walks one version, T_INPUT_DISCOVER=1 keeps every step's controls,
-# T_INPUT_WALK one walk of the family.
+# T_INPUT_WALK one walk of the family, T_TESTS the steps a `t test ... --test STEP` run names
+# (one per line): the walk still starts its session and prepares what its steps need, then walks
+# only those, in the walk's order and with their whole patience.
 #
 # OUT gets the walk's page (walk.md), what it found (walk.json, summary.json), the comparison
 # (compare.md, compare.json), every snapshot and each session's log — what the `app-walk/WALK`
@@ -108,6 +110,17 @@ args=()
 # T_INPUT_WALK walks one of a family's walks alone, by its step file's name (`gallery` of the
 # apps family): what a run proving one app needs, without the family's others before it.
 [[ -n ${T_INPUT_WALK:-} ]] && args+=(--only-walk "$T_INPUT_WALK")
+# `t test app-walk/apps/files --test video` hands the steps it names in T_TESTS, one per line.
+# The walk walks its setup and those steps, each with its whole patience: no step of the walk
+# failed before them to cut it. A name no step has fails before the session starts, saying which
+# steps the walk has.
+if [[ -n ${T_TESTS:-} ]]; then
+    while IFS= read -r step; do
+        if [[ -n $step ]]; then
+            args+=(--step "$step")
+        fi
+    done <<< "$T_TESTS"
+fi
 # Each walk is held to its baseline from main where it has one.
 args+=(--compare)
 python3 scripts/headless-examples/app-walk.py "$app" --out "$run/walk" --state "$states" \

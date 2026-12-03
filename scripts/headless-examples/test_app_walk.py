@@ -249,6 +249,65 @@ class TheStepFiles(unittest.TestCase):
                     self.assert_named_both(path, step, op, inner, named)
 
 
+class TheStepsARunNames(unittest.TestCase):
+    """`t test app-walk/apps/files --test video` walks the walk's setup and only the steps the
+    run names, in the walk's order, each with its whole patience: a step run on its own is not
+    held to the five seconds a failed step before it would cut, so it can be compared between
+    main and a branch. A name no step has fails before a session starts, naming the steps there
+    are."""
+
+    SPEC = {"steps": [{"id": "open", "said": "open"}, {"id": "video", "said": "video"},
+                      {"id": "book", "said": "book"}]}
+
+    def test_a_run_walks_only_the_steps_it_names_in_the_walks_order(self):
+        self.assertEqual([step["id"] for _index, step in
+                          walk.steps_in_walk(self.SPEC, ["book", "open"])], ["open", "book"])
+
+    def test_a_run_that_names_no_step_walks_every_step(self):
+        self.assertEqual([step["id"] for _index, step in walk.steps_in_walk(self.SPEC)],
+                         ["open", "video", "book"])
+
+    def test_a_named_step_keeps_the_number_it_has_in_the_whole_walk(self):
+        self.assertEqual([index for index, _step in walk.steps_in_walk(self.SPEC, ["book"])], [3])
+
+    def test_a_name_no_step_has_fails_before_a_session_and_names_the_steps(self):
+        with self.assertRaises(walk.Failed) as failed:
+            walk.check_step_names([(HERE, self.SPEC)], ["vidio"])
+        said = str(failed.exception)
+        self.assertIn("'vidio'", said)
+        self.assertIn("book, open, video", said)
+
+    def test_the_named_step_keeps_its_whole_patience(self):
+        class Shots:
+            def mkdir(self, **_):
+                pass
+
+        walked = walk.Walk.__new__(walk.Walk)
+        walked.spec = self.SPEC
+        walked.variant = "tl"
+        walked.shots = Shots()
+        walked.shared = True
+        walked.v = {}
+        walked.steps = []
+        walked.discover = False
+        walked.session = None
+        walked.mail = None
+        walked.speed = None
+        walked.devices = None
+        walked.switch_shell_theme = lambda dark: None
+        walked.opens = lambda: {}
+        walked.stop_services = lambda: None
+        waited = []
+
+        def step(index, step):
+            waited.append((index, step["id"], walk.patience(30.0)))
+            walked.steps.append({"id": step["id"]})
+
+        walked.step = step
+        walk.Walk.walk(walked, only=["video"])
+        self.assertEqual(waited, [(2, "video", 30.0)])
+
+
 class ThePackagesAWalkInstalls(unittest.TestCase):
     """Every tilolang package a walk installs is in the tree, and the walk looks for the file
     `tilolang build` names it after: its app id's last part, not its directory. A walk that

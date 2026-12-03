@@ -8755,6 +8755,10 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "app-walk/{app}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/{app} {app} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
+# `t test app-walk/<app> --test <step>` walks only the steps the run names, after the walk's
+# setup and each with its whole patience (tools/ci/app-walk.sh reads T_TESTS): one step can be
+# compared between main and a branch without the steps before it failing.
+tests = "env"
 # The apps it walks are built from the tree with the session build's own `tilolang`, the one that
 # build's runtime runs, and the runtime packages they start (Bun) are built for it.
 needs = ["font-seed", "nested-session", "runtime-package-bun-x86_64"]
@@ -8804,6 +8808,7 @@ package = ["examples/rust-tally"]
 [[check]]
 name = "app-walk/rust-tally"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/rust-tally rust-tally"
+tests = "env"
 needs = ["font-seed", "nested-session", "package-build/examples/rust-tally"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_PACKAGES = "/target/package-build" }
 requires = ["arch=x86_64"]
@@ -8820,6 +8825,9 @@ on = ["dispatch", "idle:120m", "stable"]
 [[check]]
 name = "app-walk/apps/{walk}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/apps/{walk} apps --only-walk {walk} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
+# `t test app-walk/apps/<walk> --test <step>` walks only the steps the run names, after the
+# walk's setup and each with its whole patience (tools/ci/app-walk.sh reads T_TESTS).
+tests = "env"
 # The walk's apps are built with the session build's own `tilolang`, and the runtime packages they
 # start (Bun) for its session, as the family's above.
 needs = ["font-seed", "nested-session", "runtime-package-bun-x86_64"]

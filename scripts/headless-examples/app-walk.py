@@ -2374,6 +2374,24 @@ def start_devices(spec: dict, variant: str, session: Session, state: Path, out: 
     return devices
 
 
+def steps_in_walk(spec: dict, only: list[str] | None = None) -> list[tuple[int, dict]]:
+    """The steps a run walks, each with the number it has in the whole walk: every step in the
+    walk's order, or the steps `only` names, still in the walk's order."""
+    return [(index, step) for index, step in enumerate(spec["steps"], start=1)
+            if only is None or step["id"] in only]
+
+
+def check_step_names(walked: list[tuple[Path, dict]], names: list[str]) -> None:
+    """Fail before any session starts unless every step `names` exists in the walk(s): a run
+    narrowed to steps walks its setup and those steps, and a name no step has is its own
+    finding, said with the steps there are."""
+    ids = {step["id"] for _path, spec in walked for step in spec["steps"]}
+    unknown = [name for name in names if name not in ids]
+    if unknown:
+        raise Failed(f"no step {', '.join(map(repr, unknown))} in the walk: its steps are "
+                     f"{', '.join(sorted(ids))}")
+
+
 class Walk:
     """One version's walk: its session, its steps and what each one found."""
 
@@ -5492,9 +5510,8 @@ class Walk:
         # What a failed step should have typed, each text by that step.
         self.unmade: dict[str, str] = {}
         try:
-            for index, step in enumerate(spec["steps"], start=1):
-                if only is None or step["id"] in only:
-                    self.step(index, step)
+            for index, step in steps_in_walk(spec, only):
+                self.step(index, step)
         finally:
             patience_cut_by = None
             never_came.clear()
@@ -6328,8 +6345,9 @@ def main() -> int:
                              "directory holding one: `cargo headless`'s target/headless) instead "
                              "of starting one, and leave it running; one version, tl by default")
     parser.add_argument("--step", action="append", metavar="ID",
-                        help="walk only this step, by its id in the walk file (repeatable): with "
-                             "--session, one step's shot and walk.json in seconds")
+                        help="walk only this step, by its id in the walk file (repeatable), after "
+                             "the walk's setup: the steps the app-walk check's run names arrive "
+                             "this way, and with --session one step's shot lands in seconds")
     parser.add_argument("--discover", action="store_true",
                         help="keep every step's controls in walk.json, while writing a walk")
     parser.add_argument("--compare", nargs="?", const="", metavar="BASELINE",
@@ -6417,11 +6435,7 @@ def main() -> int:
             if not [v for v in VARIANTS if v in spec and present(spec, v)]:
                 raise Failed(f"the walk names no version still in the tree: {path}")
         if options.step:
-            ids = {step["id"] for _p, spec in walked for step in spec["steps"]}
-            unknown = [step for step in options.step if step not in ids]
-            if unknown:
-                raise Failed(f"no step {', '.join(map(repr, unknown))} in the walk: its steps are "
-                             f"{', '.join(sorted(ids))}")
+            check_step_names(walked, options.step)
         reports = {path.stem: {
             "walk": path.stem, "file": str(path), "variants": {},
             "live": live_of(spec, [v for v in VARIANTS if v in spec and present(spec, v)]),
