@@ -2250,6 +2250,14 @@ impl Instance {
         self.flush();
     }
 
+    /// Whether what `press` made still opens: a press the person moved on after (they put the
+    /// keyboard in a field or typed while it ran) leaves the page they moved on in. The window
+    /// numbers its presses from one, so a press numbered zero is no press of the window's — an
+    /// action a host or a scenario ran without one — and nothing moved on after it.
+    fn opens_over(&self, press: u64) -> bool {
+        press == 0 || press > self.moved_on_after
+    }
+
     /// Show what a person's press made, and what search hits or agents asked the window to
     /// show.
     fn take_open_requests(&mut self) -> bool {
@@ -2258,7 +2266,7 @@ impl Instance {
         let anchors: Vec<(crate::effects::OpenEffect, ui::Front, u64)> =
             std::mem::take(&mut self.pressed_opens)
                 .into_iter()
-                .filter(|(press, _)| *press > self.moved_on_after)
+                .filter(|(press, _)| self.opens_over(*press))
                 .map(|(press, anchor)| {
                     (
                         crate::effects::OpenEffect::Open { anchor },
@@ -2273,7 +2281,7 @@ impl Instance {
                 )
                 .collect();
         let mut shows = std::mem::take(&mut self.pressed_shows);
-        shows.retain(|(press, _)| *press > self.moved_on_after);
+        shows.retain(|(press, _)| self.opens_over(*press));
         if anchors.is_empty() && shows.is_empty() {
             return false;
         }
