@@ -415,7 +415,7 @@ name = "clippy-page"
 on = ["dispatch", "idle:30m", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "clippy"
-requires = ["arch=x86_64"]
+requires = ["arch=any"]
 args = ["--locked", "--target", "wasm32-unknown-unknown"]
 unify = "workspace-unify"
 wrapper = ["bash", "tools/ci/page-clippy.sh"]
