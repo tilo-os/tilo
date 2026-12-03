@@ -64,7 +64,7 @@ fn serve_about_readings(host: &Host) {
             "model": "Framework Laptop 13 (AMD)",
             "firmware": "03.03",
             "cpu": "AMD Ryzen 7 7840U",
-            "memory": "32 GB",
+            "memory_bytes": 34_359_738_368_u64,
             "components": [
                 { "kind": "graphics", "name": "AMD Radeon 780M", "state": "supported", "present": true },
                 { "kind": "fingerprint", "name": "Goodix reader", "state": "limited", "present": true },
@@ -173,7 +173,7 @@ fn the_about_pane_lists_problems_and_opens_one_to_its_record() {
     for word in [
         "Framework Laptop 13 (AMD)",
         "AMD Ryzen 7 7840U",
-        "32 GB",
+        "32 GiB",
         "03.03",
         "Graphics",
         "Supported",

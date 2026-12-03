@@ -382,6 +382,25 @@ macro_rules! declared_names {
             pub(crate) fn name(kind: &str, source: &str) -> String {
                 $crate::localized(kind, source, Some(&CATALOGUE))
             }
+
+            /// `source` under `key`, its placeables filled, in the language this process reads.
+            #[allow(
+                dead_code,
+                reason = "a crate reads only the words it has; one catalogue serves every reader"
+            )]
+            pub(crate) fn message(
+                key: &'static str,
+                source: &'static str,
+                arguments: Vec<(&'static str, $crate::Argument)>,
+            ) -> String {
+                $crate::Word {
+                    key,
+                    source,
+                    catalogue: Some(&CATALOGUE),
+                    arguments,
+                }
+                .read()
+            }
         }
     };
 }

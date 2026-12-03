@@ -1913,6 +1913,23 @@ impl SystemService {
                 Ok(self.start_storage(id, Some(StorageChange::SetPrefetch { on })))
             }
             tilo_system_resources::storage::StorageAction::SetCacheSize { bytes } => {
+                // The daemon keeps this floor; a call below it is refused here, with it named.
+                if let Some(bytes) = bytes
+                    && bytes < tilo_fs_client::storage::MIN_CACHE_BUDGET_BYTES
+                {
+                    return Err(ApiError::InvalidArguments(crate::i18n::message(
+                        "cache-size-minimum",
+                        "Fetched files may take at least { $minimum } of this disk.",
+                        vec![(
+                            "minimum",
+                            tilo_formats::sized_source(
+                                tilo_fs_client::storage::MIN_CACHE_BUDGET_BYTES,
+                                tilo_formats::Units::Binary,
+                            )
+                            .into(),
+                        )],
+                    )));
+                }
                 Ok(self.start_storage(id, Some(StorageChange::SetCacheSize { bytes })))
             }
             tilo_system_resources::storage::StorageAction::KeepFile {

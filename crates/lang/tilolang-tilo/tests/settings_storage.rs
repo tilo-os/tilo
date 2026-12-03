@@ -435,6 +435,20 @@ fn fetched_files_are_fetched_ahead_or_held_to_a_space_the_person_chooses() {
         Some(&Value::text("10 GB")),
         "the ten gigabytes the daemon holds fetched files to"
     );
+    // Which choice is checked is the bytes the daemon holds, never a rendered label: a translated
+    // or rounded label would mark the wrong item.
+    let chosen = node_with(&view, "ui.MenuItem", "label", "10 GB");
+    assert!(
+        matches!(chosen.props.get("checked"), Some(Value::Bool(true))),
+        "the space the daemon holds is checked: {:?}",
+        chosen.props.get("checked")
+    );
+    let automatic = node_with(&view, "ui.MenuItem", "label", "Automatic");
+    assert!(
+        matches!(automatic.props.get("checked"), Some(Value::Bool(false))),
+        "automatic is not checked while a size is chosen: {:?}",
+        automatic.props.get("checked")
+    );
     let bigger = node_with(&view, "ui.MenuItem", "label", "25 GB");
     view.fire(&bigger.key, "choose")
         .expect("the space is chosen");

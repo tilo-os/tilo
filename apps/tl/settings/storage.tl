@@ -102,17 +102,13 @@ view storage_pane() {
             }
             setting("Space for fetched files", "How much of this disk fetched files may take") {
                 ui.MenuButton(cache_size_label(policy.budget_bytes)) {
-                    ui.MenuItem(
-                        "Automatic",
-                        checked: cache_size_label(policy.budget_bytes) == "Automatic",
-                    ) {
+                    ui.MenuItem("Automatic", checked: policy.budget_bytes == .none) {
                         on choose: device.set_cache_size(device.storage, bytes: .none)
                     }
                     for bytes in cache_bytes() {
                         ui.MenuItem(
                             std.size(bytes, false),
-                            checked: cache_size_label(policy.budget_bytes)
-                                == std.size(bytes, false),
+                            checked: policy.budget_bytes == .some(bytes),
                         ) {
                             on choose: device.set_cache_size(device.storage, bytes: .some(bytes))
                         }

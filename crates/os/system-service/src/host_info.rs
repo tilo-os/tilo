@@ -105,13 +105,14 @@ pub fn facts_from(
         .and_then(|contents| parse_cpu_model(&contents))
         .or_else(|| soc_name(soc_dir))
         .unwrap_or_else(unknown);
-    let memory = std::fs::read_to_string(meminfo_path)
+    let memory_bytes = std::fs::read_to_string(meminfo_path)
         .ok()
         .and_then(|contents| parse_mem_total_kb(&contents))
-        .map_or_else(unknown, format_memory);
-    let missing = [&pretty_name, &uptime, &cpu, &memory]
+        .map_or(0, |kilobytes| kilobytes.saturating_mul(1024));
+    let missing = [&pretty_name, &uptime, &cpu]
         .iter()
-        .any(|fact| fact.as_str() == "unknown");
+        .any(|fact| fact.as_str() == "unknown")
+        || memory_bytes == 0;
     HostInfo {
         pretty_name,
         kernel: unknown(),
@@ -119,7 +120,7 @@ pub fn facts_from(
         hostname,
         arch: unknown(),
         cpu,
-        memory,
+        memory_bytes,
         unknown: missing,
         ..HostInfo::default()
     }
@@ -172,12 +173,6 @@ fn parse_mem_total_kb(contents: &str) -> Option<u64> {
         }
     }
     None
-}
-
-/// The memory in the toolkit's one spelling (`32 GiB` for a 32 GiB machine), as memory reads
-/// everywhere else.
-fn format_memory(kilobytes: u64) -> String {
-    tilo_formats::sized_source(kilobytes.saturating_mul(1024), tilo_formats::Units::Binary)
 }
 
 fn parse_uptime_seconds(contents: &str) -> Option<f64> {

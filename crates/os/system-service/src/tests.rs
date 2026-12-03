@@ -2123,6 +2123,18 @@ fn how_fetched_files_are_kept_is_tuned_and_one_file_freed() {
         "a refused size changes nothing"
     );
 
+    // Below what the daemon keeps is refused at the call, naming the minimum.
+    let below = Map::from_iter([(
+        "bytes".to_owned(),
+        json!(tilo_fs_client::storage::MIN_CACHE_BUDGET_BYTES - 1),
+    )]);
+    assert_eq!(
+        service.invoke(STORAGE, "set-cache-size", &below),
+        Err(ApiError::InvalidArguments(
+            "Fetched files may take at least 1 GiB of this disk.".into()
+        ))
+    );
+
     let file = Map::from_iter([
         ("workspace".to_owned(), json!("studio")),
         ("path".to_owned(), json!("/films/rough-cut.mov")),
@@ -2296,7 +2308,7 @@ fn the_host_resource_reads_the_devices_facts_and_refreshes_them() {
         hostname: "ada-laptop".into(),
         arch: "x86_64".into(),
         cpu: "AMD Ryzen 7".into(),
-        memory: "32 GB".into(),
+        memory_bytes: 32 << 30,
         model: "Framework Laptop 13 (AMD)".into(),
         firmware: "03.03".into(),
         components: vec![tilo_system_resources::host_info::HostComponent {
@@ -2313,7 +2325,7 @@ fn the_host_resource_reads_the_devices_facts_and_refreshes_them() {
     assert_eq!(host["hostname"], json!("ada-laptop"));
     assert_eq!(host["pretty_name"], json!("Tilo Linux 44"));
     assert_eq!(host["kernel"], json!("6.18.58"));
-    assert_eq!(host["memory"], json!("32 GB"));
+    assert_eq!(host["memory_bytes"], json!(32_u64 << 30));
     assert_eq!(host["model"], json!("Framework Laptop 13 (AMD)"));
     assert_eq!(host["components"][0]["kind"], json!("graphics"));
     assert_eq!(host["components"][0]["state"], json!("supported"));
@@ -2352,7 +2364,7 @@ fn a_fact_this_machine_cannot_read_is_unknown_and_said_so() {
     let facts =
         crate::host_info::facts_from(missing, missing, missing, &[missing, missing], missing);
     assert_eq!(facts.kernel, "unknown");
-    assert_eq!(facts.memory, "unknown");
+    assert_eq!(facts.memory_bytes, 0);
     assert_eq!(facts.cpu, "unknown");
     assert_eq!(facts.hostname, "this-device");
     assert!(facts.unknown, "the reading says a fact is missing");
@@ -2417,13 +2429,13 @@ fn the_windows_programs_resource_installs_and_refuses_without_the_grant() {
         available: true,
         state: WindowsState::NeedsInstall,
         summary: "Windows support is not installed.".into(),
-        size: Some("3.4 GB".into()),
+        size: Some(3_400_000_000),
         ..WindowsPrograms::default()
     };
     let mut service = service(&fake);
     let windows = service.read(WINDOWS_PROGRAMS).unwrap();
     assert_eq!(windows["state"], json!("needs-install"));
-    assert_eq!(windows["size"], json!("3.4 GB"));
+    assert_eq!(windows["size"], json!(3_400_000_000_u64));
     assert_eq!(
         service.invoke(WINDOWS_PROGRAMS, "install", &Map::new()),
         Ok(Started::Accepted)

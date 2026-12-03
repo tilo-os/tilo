@@ -64,9 +64,10 @@ pub struct WindowsPrograms {
     pub state: WindowsState,
     /// The state in words, the size an install takes included.
     pub summary: String,
-    /// How much space installing it takes, in words: `1.2 GB`.
+    /// How much space installing it takes, in bytes: what the window reads in the person's
+    /// number style and language.
     #[serde(default)]
-    pub size: Option<String>,
+    pub size: Option<u64>,
     /// Why the last attempt failed, when it did.
     #[serde(default)]
     pub problem: Option<String>,

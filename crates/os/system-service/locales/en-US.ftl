@@ -17,3 +17,7 @@ so-tilo-system-printers = Printers
 so-tilo-system-printers-job = Print jobs
 so-tilo-system-scanners = Scanners
 so-tilo-system-windows-apps = Windows apps
+
+## Why a cache size was refused.
+
+cache-size-minimum = Fetched files may take at least { $minimum } of this disk.

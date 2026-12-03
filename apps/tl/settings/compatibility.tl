@@ -102,7 +102,11 @@ view windows_support_section() {
         }
         if let size = windows.size {
             if windows.state == .needs-install or windows.state == .failed {
-                ui.Text("Installing it downloads {size}.", role: .caption, secondary: true)
+                ui.Text(
+                    "Installing it downloads {std.size(size, false)}.",
+                    role: .caption,
+                    secondary: true,
+                )
             }
         }
         if let progress = windows.progress {

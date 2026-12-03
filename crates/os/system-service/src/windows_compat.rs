@@ -41,10 +41,7 @@ pub fn reading() -> WindowsPrograms {
             } else {
                 WindowsState::NeedsInstall
             },
-            Some(tilo_formats::sized_source(
-                disclosure.download_bytes_rounded(),
-                tilo_formats::Units::Decimal,
-            )),
+            Some(disclosure.download_bytes_rounded()),
         ),
         Readiness::Installing(_) => (WindowsState::Installing, None),
         Readiness::WaitingForNetwork => (WindowsState::WaitingForNetwork, None),

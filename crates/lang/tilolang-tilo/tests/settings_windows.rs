@@ -135,7 +135,7 @@ fn the_windows_card_offers_the_install_the_retry_and_the_removal() {
             "available": true,
             "state": state,
             "summary": "…",
-            "size": "1.2 GB",
+            "size": 1_200_000_000,
             "problem": problem,
             "pending": [],
             "progress": null,

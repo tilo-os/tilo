@@ -810,7 +810,7 @@ fn windows_support_says_its_size_its_progress_and_why_it_failed() {
     let mut missing = support();
     missing["state"] = serde_json::json!("needs-install");
     missing["summary"] = serde_json::json!("This program needs it to open.");
-    missing["size"] = serde_json::json!("2.5 GB");
+    missing["size"] = serde_json::json!(2_500_000_000_u64);
     let app = installed(reading(vec![reader_app()], appliance(), None, missing));
     let window = shown_at(&app, "adobe-reader");
     assert!(

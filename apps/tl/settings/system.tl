@@ -708,8 +708,8 @@ view about_pane() {
             if host.cpu != "unknown" {
                 ui.Property("Processor", host.cpu)
             }
-            if host.memory != "unknown" {
-                ui.Property("Memory", host.memory)
+            if host.memory_bytes != 0 {
+                ui.Property("Memory", std.size(host.memory_bytes, true))
             }
             let firmware = host.firmware
             if firmware != "" {

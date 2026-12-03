@@ -17,3 +17,7 @@ so-tilo-system-printers = Drucker
 so-tilo-system-printers-job = Druckaufträge
 so-tilo-system-scanners = Scanner
 so-tilo-system-windows-apps = Windows-Apps
+
+## Why a cache size was refused.
+
+cache-size-minimum = Geholte Dateien dürfen mindestens { $minimum } auf dieser Platte belegen.

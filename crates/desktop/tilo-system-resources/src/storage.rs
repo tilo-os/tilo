@@ -307,8 +307,9 @@ pub enum StorageAction {
         keywords = "cache size, space for fetched files, cache-größe"
     )]
     SetCacheSize {
-        /// The space to keep in bytes; none is the share of the disk the daemon chooses.
-        #[param("The space to keep in bytes, or none for automatic")]
+        /// The space to keep in bytes, at least 1 GiB; none is the share of the disk the daemon
+        /// chooses.
+        #[param("The space to keep in bytes, at least 1 GiB, or none for automatic")]
         bytes: Option<u64>,
     },
     /// Keep one file of a workspace on this device, so it opens with no network, or stop keeping

@@ -25,8 +25,9 @@ pub struct HostInfo {
     pub arch: String,
     /// The processor's model, or the board's system on a chip.
     pub cpu: String,
-    /// The memory it has, in words: `32 GB`.
-    pub memory: String,
+    /// The memory it has, in bytes: what the window reads in the person's number style and
+    /// language; zero when the machine cannot say.
+    pub memory_bytes: u64,
     /// The computer's model, as its firmware names it: `Framework Laptop 13 (AMD)`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,

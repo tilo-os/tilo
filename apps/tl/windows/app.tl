@@ -277,7 +277,7 @@ fn support_progress(support: device.WindowsPrograms) -> Text {
 /// What installing Windows support asks of the person: what it is and how large the download is.
 fn support_offer(support: device.WindowsPrograms) -> Text {
     if let size = support.size {
-        std.say("{support.summary} It is a download of about {size}.")
+        std.say("{support.summary} It is a download of about {std.size(size, false)}.")
     } else { support.summary }
 }
 
