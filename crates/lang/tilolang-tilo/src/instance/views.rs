@@ -92,6 +92,7 @@ impl Instance {
             // now the root is there, as a scenario's is when the window was open already.
             if let Some(shown) = self.staged_shown.take() {
                 self.show_in_window(&shown, Some(ui::Front::Action), 0);
+                self.follow_opens(0);
             }
         }
     }

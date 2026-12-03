@@ -2337,6 +2337,8 @@ impl Instance {
                 self.staged_shown = Some(shown);
             } else {
                 self.show_in_window(&shown, Some(ui::Front::Action), 0);
+                // A page the view's answer for it asks (`on show` -> `open`) opens in this step.
+                self.follow_opens(0);
             }
         }
     }
