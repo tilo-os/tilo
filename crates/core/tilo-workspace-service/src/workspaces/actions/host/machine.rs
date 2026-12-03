@@ -164,6 +164,19 @@ async fn plan_machine(workspaces: &Workspaces, args: &Args) -> Result<Value, Act
     }
     let document: install_profile_model::plan::Plan = serde_json::from_str(&plan)
         .map_err(|_| ActionCallError::refused("a machine's plan is its own document"))?;
+    // Every server of the person takes part in their Servers workspace as a key holder, which
+    // no plan changes: a plan that asks it of one is told so, not kept and then passed over.
+    let admin = crate::workspaces::person_workspace::workspace_id(workspaces);
+    if document
+        .hosting
+        .iter()
+        .any(|holding| holding.workspace == admin)
+    {
+        return Err(ActionCallError::refused(
+            "every server of yours already takes part in your Servers workspace; plan it to hold \
+             another workspace",
+        ));
+    }
     let id = document.plan.clone();
     servers::apply(workspaces, Servers::PLAN_MACHINE.with((plan, label)))
         .await

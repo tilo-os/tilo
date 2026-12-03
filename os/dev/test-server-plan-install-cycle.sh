@@ -315,14 +315,12 @@ for attempt in $(seq 1 12); do
   TILO_SSH_BOUND=30 owner_cmd tilo machine list >/dev/null 2>&1 && break
   sleep 5
 done
-# The machine holds one of the person's own workspaces, as a store of its
-# ciphertext: the one their device keeps that is not their Servers workspace.
-owner_cmd tilo do 'account/workspaces#list' --json > "$evidence/03-workspaces.json" 2>&1 \
-  || { cat "$evidence/03-workspaces.json" >&2; die "the owner's workspaces could not be listed"; }
-held_workspace="$(jq -r '[.result.workspaces // [] | .[]
-    | select(.own and .kept_here and .name != "Servers")][0].id // empty' \
-  "$evidence/03-workspaces.json")"
-[ -n "$held_workspace" ] || die 'the owner keeps no workspace of their own for the machine to hold'
+# The machine holds a workspace the person made, as a store of its ciphertext. Their
+# Servers workspace is not one: every server of theirs takes part in it as a key holder.
+owner_cmd tilo do 'account/workspaces#create' name='Cycle store' --json > "$evidence/03-workspace.json" 2>&1 \
+  || { cat "$evidence/03-workspace.json" >&2; die "the owner could not make a workspace for the machine to hold"; }
+held_workspace="$(jq -r '.result.workspace.id // empty' "$evidence/03-workspace.json")"
+[ -n "$held_workspace" ] || { cat "$evidence/03-workspace.json" >&2; die "the owner's new workspace has no id"; }
 owner_cmd tilo machine add --os server --name "$server_name" \
   --disk serial:tilo-install-target --network dhcp --unlock owner-device \
   --updates stable --hold "$held_workspace:store" --token-file "$owner_root/machine.token" \
