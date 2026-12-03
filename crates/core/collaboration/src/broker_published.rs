@@ -49,6 +49,9 @@ impl SessionResource {
     /// Watch `resource` and wait for the reading it reads now. Blocking:
     /// call it off the frame thread, as [`Self::invoke`].
     ///
+    /// A service that answers nothing yet is waited on, not taken as none: a section this
+    /// device serves answers while the seat reads it, a moment after the watch begins.
+    ///
     /// # Errors
     ///
     /// No session is connected, it does not answer in time, or no service
@@ -56,20 +59,26 @@ impl SessionResource {
     pub fn open(resource: &str) -> Result<Self, String> {
         tilo_rt::off_ui_thread();
         let (watched, first) = Self::watch(resource, None)?;
-        match first.recv_timeout(PUBLISHED_OPEN_TIMEOUT) {
-            Ok(PublishedReading::Reading(reading)) => {
-                *watched
-                    .newest
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                    Some(PublishedReading::Reading(reading));
-                Ok(watched)
+        let deadline = crate::time::now() + PUBLISHED_OPEN_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(crate::time::now());
+            match first.recv_timeout(left) {
+                Ok(PublishedReading::Reading(reading)) => {
+                    *watched
+                        .newest
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some(PublishedReading::Reading(reading));
+                    return Ok(watched);
+                }
+                // No service has a reading of it yet: the watch stays on until one has, or the
+                // time a caller may wait runs out.
+                Ok(PublishedReading::Pending) => {}
+                Ok(PublishedReading::Failed(error)) => return Err(error),
+                // Nothing publishes it: a caller that opened it asked for a reading it can show,
+                // and this has none to give now.
+                Err(_) => return Err(format!("No service publishes {resource}.")),
             }
-            // Nothing publishes it yet: a caller that opened it asked for a reading it can show,
-            // and this has none to give now.
-            Ok(PublishedReading::Pending) => Err(format!("No service publishes {resource}.")),
-            Ok(PublishedReading::Failed(error)) => Err(error),
-            Err(_) => Err("The session did not answer.".to_string()),
         }
     }
 
