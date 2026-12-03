@@ -785,8 +785,15 @@ await_server_status() {
   # Where the plan stands: a server is listed only once its plan finished, so this names the
   # step the machine still waits at.
   owner_cmd tilo machine show "$plan_id" 2>&1 | tee "$out/machine-show-${2:-09-status}.txt" >&2 || true
-  [ ! -f "$server_dir/serial.log" ] \
-    || tr -d '\000' < "$server_dir/serial.log" | grep -viE 'recovery[ _-]?key' | tail -n 80 >&2 || true
+  if [ -f "$server_dir/serial.log" ]; then
+    # What the machine itself said of its plan and its servers' document, kept with the evidence:
+    # whether the plan reached it, what it waits on, and why it did not finish. Its last lines
+    # follow, as they are.
+    tr -d '\000' < "$server_dir/serial.log" | grep -viE 'recovery[ _-]?key' \
+      | grep -E 'device::keep|plan|install|configuration|ERROR' | grep -v 'device::packages' \
+      | tail -n 80 | tee "$evidence/server-plan-${2:-09-status}.txt" >&2 || true
+    tr -d '\000' < "$server_dir/serial.log" | grep -viE 'recovery[ _-]?key' | tail -n 40 >&2 || true
+  fi
   return 1
 }
 await_server_status '' 09-status || die 'the installed machine never came up unlocked'
