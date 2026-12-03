@@ -425,6 +425,11 @@ impl Service for SettingsService {
     }
 
     fn read(&self, resource: &str) -> Option<Value> {
+        // A view or a caller names a device's section with the device left open
+        // (`devices/{device}/settings/power`): it reads at this device's, where the section is
+        // published, as a view's own reading of it does.
+        let resource = ui::settings_device::on_this_device(resource);
+        let resource = resource.as_str();
         if resource == agent_models::RESOURCE {
             return self.agent_models.read(resource);
         }

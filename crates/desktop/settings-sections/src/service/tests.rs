@@ -262,6 +262,30 @@ fn a_device_sections_setter_is_resolved_for_a_view_that_names_no_device() {
     );
 }
 
+/// A read of a device's section named with the device left open (`devices/{device}/settings/…`)
+/// reads at this device's, where the section stands: a view's reading and an app's read get the
+/// session's own answer, not a copy the app keeps.
+#[test]
+fn a_device_sections_read_is_answered_for_a_view_that_names_no_device() {
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let _settings = crate::in_memory::scoped();
+    let mut service = own_person("ada");
+    let (resource, timer) = verb(&service.resources(), "power.lock_after").unwrap();
+    service
+        .invoke(&resource, &timer.id, &arguments(json!({ "value": 1 })))
+        .expect("the session keeps the change");
+    let view = resource.replacen(
+        DEVICE,
+        tilo_actions::remote::settings_resources::DEVICE_KEY,
+        1,
+    );
+    assert_eq!(view, "devices/{device}/settings/power");
+    let read = service
+        .read_for("so.tilo.settings", "", &view)
+        .expect("the session answers a view's device with its own");
+    assert_eq!(read["lock_minutes"], json!(1));
+}
+
 #[test]
 fn a_choice_names_each_value_and_says_which_it_holds() {
     let _home = tilo_test_env::TestHome::new().unwrap();
