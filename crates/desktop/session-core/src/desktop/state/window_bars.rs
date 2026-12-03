@@ -540,16 +540,13 @@ impl DesktopHandle {
     /// The controls the windows the shell shows offer by name and by what they do now, each with
     /// where it stands on the shell: where a test, a tool or an agent finds them. A window's
     /// controls are offered only while it is drawn, and its app's coordinates are offset by the
-    /// surface its client has drawn, so where a control is and where the person sees it agree.
+    /// place its surface has drawn, so where a control is and where the person sees it agree.
     ///
-    /// A control stands where the client has drawn its surface and nowhere past it: an app laid
-    /// out for more room than it has committed (its window grew, its frame has not come yet)
-    /// describes controls past the pixels it shows, and a press aimed at one would land on what
-    /// lies beneath the window. Such a control is kept by its name, standing nowhere, until the
-    /// client draws over its place — the frame the person can point at it — as a menu's items
-    /// stand nowhere while the menu is closed. A window the shell has placed somewhere its
-    /// client has not drawn yet is the same rule the other way: its controls stand on the pixels
-    /// it last drew, where a press aimed at them lands, not at the room the shell has given it.
+    /// Each control keeps the area its app gave it, even one a scroll holds past the window's
+    /// edge or one the app drew past the pixels its surface has committed: a reader of the
+    /// window finds a control where it stands and scrolls to it, and a press aimed at one lands
+    /// where the person sees it — never past the window's edge, where nothing of it is drawn. A
+    /// control that stands nowhere is the app's to leave out, which it does in what it offers.
     #[must_use]
     pub fn window_controls(&self) -> Vec<ui::window_targets::WindowControl> {
         let shared = self.shared.borrow();
@@ -567,17 +564,15 @@ impl DesktopHandle {
             // room the shell gave it.
             let (x0, y0) = drawn.map_or((content.x0, content.y0), |drawn| (drawn.x0, drawn.y0));
             for target in targets {
-                let rect = (
-                    x0 + target.rect[0],
-                    y0 + target.rect[1],
-                    target.rect[2] - target.rect[0],
-                    target.rect[3] - target.rect[1],
-                );
-                let rect = drawn.map_or(rect, |drawn| visible_rect(rect, drawn));
                 shown.push(ui::window_targets::WindowControl {
                     name: target.name.clone(),
                     identity: target.identity.clone(),
-                    rect,
+                    rect: (
+                        x0 + target.rect[0],
+                        y0 + target.rect[1],
+                        target.rect[2] - target.rect[0],
+                        target.rect[3] - target.rect[1],
+                    ),
                     level: target.level,
                     selected: target.selected,
                     pressable: target.pressable(),
@@ -750,21 +745,6 @@ impl DesktopHandle {
     /// by the tab whose window it was for and its connection.
     pub fn take_bar_events(&self) -> Vec<(u64, u64, ToolbarEvent)> {
         std::mem::take(&mut self.shared.borrow_mut().bars.events)
-    }
-}
-
-/// `rect` (x, y, width, height) clipped to `drawn`: where a control stands on the pixels its
-/// client has drawn. A control wholly past it stands nowhere, keeping its place but no area.
-fn visible_rect(rect: (f64, f64, f64, f64), drawn: ui::kurbo::Rect) -> (f64, f64, f64, f64) {
-    let (x, y, width, height) = rect;
-    let x0 = x.max(drawn.x0);
-    let y0 = y.max(drawn.y0);
-    let x1 = (x + width).min(drawn.x1);
-    let y1 = (y + height).min(drawn.y1);
-    if x1 > x0 && y1 > y0 {
-        (x0, y0, x1 - x0, y1 - y0)
-    } else {
-        (x, y, 0.0, 0.0)
     }
 }
 
@@ -1431,11 +1411,13 @@ mod tests {
         );
     }
 
-    /// A window offers the controls its client has drawn, and none of those its app laid out past
-    /// the room it has drawn: a press aimed at one of those would land on what lies beneath the
-    /// window rather than on the control.
+    /// A window offers every control its app describes, each where its app laid it out — even one
+    /// past the pixels the client has drawn so far: a page taller than its window holds controls
+    /// below the fold, which a person, a reader or a caller finds by name and scrolls to. A press
+    /// by name reaches the window's own control; a press aimed past the window's edge lands on
+    /// nothing, as a person sees nothing there.
     #[test]
-    fn a_window_offers_only_the_controls_its_client_has_drawn() {
+    fn a_window_offers_its_controls_where_its_app_laid_them_out() {
         let handle = shell();
         let target = |name: &str, rect: [f64; 4]| ui::window_targets::WindowTarget {
             role: "Button".to_owned(),
@@ -1461,8 +1443,8 @@ mod tests {
             7,
             ui::kurbo::Rect::new(0.0, 0.0, 800.0, 700.0),
         )]));
-        // The client laid out for the whole frame and has drawn half of it: the low control
-        // stands on no pixels the person can point at.
+        // The client laid out for the whole frame and has drawn half of it: the low control keeps
+        // the area its app gave it, so a caller finds it and scrolls to it.
         handle.place_drawn_contents(std::collections::HashMap::from([(
             7,
             ui::kurbo::Rect::new(0.0, 0.0, 800.0, 500.0),
@@ -1486,8 +1468,8 @@ mod tests {
         assert_eq!(offered[0].1, (10.0, 20.0, 100.0, 40.0), "the drawn control");
         assert_eq!(
             offered[1].1,
-            (10.0, 600.0, 0.0, 0.0),
-            "a control past the drawn surface stands nowhere: no pointer can land on it"
+            (10.0, 600.0, 100.0, 40.0),
+            "a control past the drawn surface keeps the area its app gave it"
         );
         // The frame comes: every control the app describes stands on pixels it shows.
         handle.place_drawn_contents(std::collections::HashMap::from([(
