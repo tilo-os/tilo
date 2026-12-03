@@ -564,6 +564,10 @@ async fn a_paused_agents_key_is_refused_until_it_works_again() {
         None,
         "the agent works again from the moment its person says so"
     );
+    assert!(
+        !run.caller().execution_is_live(),
+        "nothing resumes on its own: the run the pause ended stays ended"
+    );
     let again = admit().await.expect("the key's next run is admitted");
     assert!(again.caller().execution_is_live(), "and runs");
     following.abort();

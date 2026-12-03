@@ -274,7 +274,8 @@ impl AppBrokerState {
                     .ok_or("an exact admitted workspace is required")?;
                 let person = super::person_id_for_root(certificate.user_public_key);
                 // A key a device made for an agent it runs signs that agent's calls on that
-                // device; it never enters a workspace as an agent of its own.
+                // device; it never enters a workspace as an agent of its own. The check below
+                // refuses such a key too: this one only says why.
                 if certificate.capabilities.agent.is_some()
                     && !tilo_member_types::is_key_agent(agent, &certificate.device_public_key)
                 {
@@ -377,6 +378,7 @@ impl AppBrokerState {
         {
             return Err("caller is not the person its link verified".into());
         }
+        acts_as_person(certificate)?;
         let time = self
             .registered_policy_time()?
             .ok_or("original policy clock unavailable")?;
@@ -415,9 +417,21 @@ impl AppBrokerState {
             .registered_policy_time()?
             .ok_or("original policy clock unavailable")?;
         let route = super::CrdtRoute::cluster(workspace);
-        let admitted = self
+        let mut admitted = self
             .admit_certificate(&route, certificate, false)
             .map_err(|error| error.to_string())?;
+        // A press signed with an agent's key is that agent's, listed and capped as every
+        // agent's run is, never its person's.
+        if let Some(agent) = tilo_workspace_service::workspace_access::certified_agent(certificate)?
+        {
+            admitted.agent_grant = Some(certificate.clone());
+            let roster = self
+                .services
+                .agents
+                .as_deref()
+                .ok_or("this host reads no workspace's agents")?;
+            super::agent_cert::admit_listed_agent(roster, workspace, &mut admitted, &agent)?;
+        }
         let mut caller = admitted
             .certified_caller(workspace, false)
             .through_app(app.to_owned());
@@ -528,11 +542,7 @@ impl AppBrokerState {
             .certificate
             .as_ref()
             .ok_or("original certificate unavailable")?;
-        // An agent's grant is never its person, whoever presents it: only a key its person made
-        // for their own programs acts as them ([`tilo_user_identity::DeviceCapabilities::own_key_in`]).
-        if certificate.capabilities.agent.is_some() && !certificate.capabilities.server_key {
-            return Err("an agent's key acts in its agent's own run, never as its person".into());
-        }
+        acts_as_person(certificate)?;
         if caller.acting().person_id() != Some(admission.admitted.actor_key.as_str())
             || caller.user_public_key() != Some(&certificate.user_public_key)
             || caller.device_public_key() != Some(&certificate.device_public_key)
@@ -1213,5 +1223,16 @@ pub enum AgentsPerson<'a> {
 impl<'a> From<&'a [u8]> for AgentsPerson<'a> {
     fn from(presentation: &'a [u8]) -> Self {
         Self::Presented(presentation)
+    }
+}
+
+/// That `certificate` may act as its person: any key but one that acts as an agent
+/// ([`tilo_workspace_service::workspace_access::certified_agent`]), a key its person made for
+/// their own programs included when its grant names an agent. Such a key is never its person,
+/// whichever route presents it (a run's presentation, a page's evidence, a link).
+fn acts_as_person(certificate: &tilo_user_identity::DeviceCert) -> Result<(), String> {
+    match tilo_workspace_service::workspace_access::certified_agent(certificate)? {
+        None => Ok(()),
+        Some(_) => Err("an agent's key acts in its agent's own run, never as its person".into()),
     }
 }

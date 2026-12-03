@@ -834,8 +834,15 @@ impl Inner {
             tilo_clock::unix_now_ns(),
         )
         .map_err(|error| unavailable(format!("the act's signed call does not check: {error}")))?;
-        let person = tilo_member_types::MemberId::person(hex::encode(cert.user_public_key));
-        let stamp = collab_types::Stamp::by(&tilo_member_types::Actor::member(person));
+        // A press signed with an agent's key is that agent's, never its person's.
+        let person = hex::encode(cert.user_public_key);
+        let member = match tilo_workspace_service::workspace_access::certified_agent(&cert)
+            .map_err(unavailable)?
+        {
+            Some(agent) => tilo_member_types::MemberId::agent(agent, person),
+            None => tilo_member_types::MemberId::person(person),
+        };
+        let stamp = collab_types::Stamp::by(&tilo_member_types::Actor::member(member));
         Ok((stamp, cert, pressed))
     }
 

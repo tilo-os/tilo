@@ -4603,7 +4603,17 @@ fn an_agent_this_device_runs_ends_alone_once_taken_out() {
         refused.contains("taken out of the workspace"),
         "the agent's run says why it ended: {refused}"
     );
-    let admission = &run.session.as_ref().unwrap().admission;
+    let session = run.session.as_ref().unwrap();
+    let withdrawn = session
+        .delegated
+        .as_ref()
+        .expect("the agent holds a run of its own")
+        .check();
+    assert!(
+        matches!(&withdrawn, Err(tilo_workspace_service::workspaces::Refusal::Withdrawn { why }) if why.contains("taken out")),
+        "the agent's own run ended, saying why: {withdrawn:?}"
+    );
+    let admission = &session.admission;
     assert!(
         admission.caller().execution_is_live(),
         "the person's admission the agent ran under goes on"

@@ -664,6 +664,20 @@ fn run_agent(caller: &Caller) -> Option<(&str, &str)> {
     Some((agent, caller.acting().acted_for_person()?))
 }
 
+/// Why no agent acts while this device reads its workspace's list of agents again.
+#[cfg(feature = "apps")]
+const REREADING: &str =
+    "this device is reading the workspace's agents again after a change; try again in a moment";
+
+/// A workspace's agents, as its list names them.
+#[cfg(feature = "apps")]
+type AgentsList = Vec<tilo_broker_core::services::ListedAgent>;
+
+/// Why no agent acts while this device could not read its workspace's list of agents.
+#[cfg(feature = "apps")]
+const UNREAD: &str =
+    "this device couldn't read the workspace's agents, so no agent acts through it until it can";
+
 /// Why an agent the workspace's list does not name at all does not act there.
 #[cfg(feature = "apps")]
 fn unlisted(agent: &str) -> String {
@@ -677,10 +691,9 @@ fn unlisted(agent: &str) -> String {
 #[cfg(feature = "apps")]
 pub struct FollowedAgents {
     workspaces: super::super::WeakWorkspaces,
-    /// Each workspace's list as last read, with how many writes of it had begun then.
-    lists: std::sync::Mutex<
-        std::collections::HashMap<String, (u64, Vec<tilo_broker_core::services::ListedAgent>)>,
-    >,
+    /// Each workspace's list as last read, with how many writes of it had begun then: `None`
+    /// when it could not be read.
+    lists: std::sync::Mutex<std::collections::HashMap<String, (u64, Option<AgentsList>)>>,
     /// The agents each workspace's list names but not active, as last read: why one of them
     /// does not act ([`Stopped`]).
     stopped: std::sync::Mutex<
@@ -734,6 +747,20 @@ impl FollowedAgents {
         followed
     }
 
+    /// Whether a write of `workspace`'s list began since it was last read, or it was never read:
+    /// what it names is being read again.
+    fn behind(&self, workspace: &str) -> bool {
+        let Some(workspaces) = self.workspaces.upgrade() else {
+            return false;
+        };
+        let written = workspaces.agents_written(workspace);
+        self.lists
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(workspace)
+            .is_none_or(|(read_at, _)| *read_at != written)
+    }
+
     /// The agents `workspace`'s list names, as last read, when no write of it began since; none
     /// otherwise.
     #[must_use]
@@ -748,7 +775,7 @@ impl FollowedAgents {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(workspace)
         {
-            Some((read_at, listed)) if *read_at == written => listed.clone(),
+            Some((read_at, Some(listed))) if *read_at == written => listed.clone(),
             _ => Vec::new(),
         }
     }
@@ -783,7 +810,7 @@ impl FollowedAgents {
                     .insert(workspace.clone(), stopped.clone());
             }
             let listed = read.as_ref().map(|(listed, _)| listed.clone());
-            lists.insert(workspace.clone(), (read_at, listed.unwrap_or_default()));
+            lists.insert(workspace.clone(), (read_at, listed));
         }
         let Some((listed, stopped)) = read else {
             return;
@@ -874,6 +901,18 @@ impl tilo_broker_core::services::AgentRoster for FollowedAgents {
 
     fn refusal(&self, workspace: &str, agent: &str) -> String {
         let agent = tilo_member_types::bare_agent_id(agent);
+        if self.behind(workspace) {
+            return REREADING.to_owned();
+        }
+        let unread = self
+            .lists
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(workspace)
+            .is_some_and(|(_, listed)| listed.is_none());
+        if unread {
+            return UNREAD.to_owned();
+        }
         self.stopped
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

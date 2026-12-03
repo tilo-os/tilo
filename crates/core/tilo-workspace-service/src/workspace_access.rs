@@ -488,6 +488,28 @@ pub fn person_device(cert: &tilo_user_identity::DeviceCert) -> bool {
             .is_none_or(|issuer| issuer.capabilities.stand_in || issuer.is_root_signed_device())
 }
 
+/// The agent `cert` acts as, or `None` when it acts as its person. Any grant that names an
+/// agent acts as that agent, a key its person made for their own programs among them; a key
+/// made for an agent of its own acts as that agent (`grant-<key>`,
+/// [`tilo_member_types::key_agent_id`]). Only a key that names no agent, or one its person
+/// made for their own programs that names none, acts as the person.
+///
+/// # Errors
+/// The grant names its agent only by the hash of its id, which names no agent a run can be.
+pub fn certified_agent(cert: &tilo_user_identity::DeviceCert) -> Result<Option<String>, String> {
+    use tilo_user_identity::AgentScope;
+    match &cert.capabilities.agent {
+        Some(AgentScope::Agent(grant)) => Ok(Some(grant.agent.clone())),
+        Some(AgentScope::AgentHash { .. }) => {
+            Err("this key names its agent only by a hash, so it acts as no one here".into())
+        }
+        Some(_) if !cert.capabilities.server_key => Ok(Some(tilo_member_types::key_agent_id(
+            &cert.device_public_key,
+        ))),
+        _ => Ok(None),
+    }
+}
+
 /// Whether `cert` is a key its person's root itself granted to one of their
 /// agents in `workspace`, by name: it comes in by its own row as their further
 /// device does, the grant bounding what it does there, never as the person. A

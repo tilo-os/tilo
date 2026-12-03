@@ -2432,6 +2432,421 @@ mod identity_admin_tests {
     }
 }
 
+/// An agent's key acts with no more than its person holds now: its own run, admitted on the key
+/// ([`super::AgentsPerson::Key`]), is decided on every call by its person's role as it stands, so
+/// a right the person loses mid-run is the agent's no more on its next call.
+#[cfg(test)]
+mod agent_key_cap_tests {
+    use super::signed_test_support::Fixture;
+    use crate::test_support::{Grantee, Grants as _, KindSet};
+    use std::sync::Arc;
+    use tilo_actions::remote::{
+        ActionProvider as _, Admits, Admitted, Caller, InvokeRequest, Outcome, Pending,
+        RemoteActionTarget, admitted::top_level,
+    };
+    use tilo_workspace_service::workspaces::providers::{Providers, Reach};
+
+    const APP: &str = "so.example.notes";
+    const RESOURCE: &str = "notes:plan";
+
+    /// A notes provider with one undoable edit: what an editor may run and a viewer may not.
+    struct Notes;
+
+    impl Admits for Notes {
+        const PROVIDER: &'static str = APP;
+        const APP: &'static str = APP;
+
+        fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
+            top_level(vec![tilo_actions::ActionDescriptor {
+                did: None,
+                state: tilo_actions::ActionState::default(),
+                semantic_identity: None,
+                address: tilo_actions::ActionAddress::new(RESOURCE, "edit"),
+                resource_kind: "notes.note".into(),
+                resource_label: "Plan".into(),
+                action_label: "Edit".into(),
+                keywords: Vec::new(),
+                icon: None,
+                description: None,
+                locus: tilo_actions::ExecutionLocus::default(),
+                kind: tilo_actions::OperationKind::Document,
+                contract: tilo_actions::ActionContract {
+                    kind: tilo_actions::ActionKind::Undoable,
+                    ..tilo_actions::ActionContract::default()
+                },
+                input: tilo_actions::InputSpec::None,
+                params: Vec::new(),
+                view: None,
+            }])
+        }
+
+        fn start(
+            &self,
+            _caller: &Caller,
+            _request: &InvokeRequest,
+            _admitted: &Admitted,
+        ) -> Result<Pending<Outcome>, String> {
+            Ok(Pending::ready(Ok(tilo_actions::ActionOutput::default())))
+        }
+    }
+
+    fn edit() -> InvokeRequest {
+        InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: APP.into(),
+                address: tilo_actions::ActionAddress::new(RESOURCE, "edit"),
+            },
+            serde_json::Map::new(),
+        )
+    }
+
+    #[test]
+    fn a_key_agent_loses_a_right_its_person_loses_mid_run() {
+        let ada_root = ed25519_dalek::SigningKey::from_bytes(&[48; 32]);
+        let ada = super::super::person_id_for_root(ada_root.verifying_key().to_bytes());
+        let (_key, certificate) = tilo_workspace_service::workspaces::fixtures::device_cert(
+            &ada_root,
+            "Ada's backend",
+            tilo_user_identity::DeviceCapabilities::agent_grant(
+                tilo_user_identity::AgentScope::AllWorkspaces,
+            ),
+        );
+        let agent = tilo_member_types::key_agent_id(&certificate.device_public_key);
+        let providers = Providers::default();
+        providers.provide(
+            APP,
+            APP,
+            Reach::Devices,
+            Arc::new(Notes) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+        );
+        let f = Fixture::new(
+            crate::services::ProcessServices {
+                providers: Some(providers),
+                agents: Some(Arc::new(
+                    crate::test_support::KeptAgents::default()
+                        .listing(crate::test_support::FIXTURE_WORKSPACE, (&agent, &ada)),
+                )),
+                ..Default::default()
+            },
+            false,
+        );
+        {
+            let mut tree = f.tree.write();
+            let workspace = &mut tree.workspaces[0];
+            workspace
+                .policy
+                .add_member(ada.clone(), tilo_action_policy::Role::Editor);
+            workspace.allow(
+                Grantee::agent(agent.clone(), ada.clone()),
+                &crate::test_support::TreePath::root(),
+                KindSet::READ_UNDOABLE,
+            );
+            drop(tree);
+        }
+        // The key's caller, as the link that verified it names it: the agent, for Ada.
+        let caller = Caller::delegated_agent(
+            agent.clone(),
+            certificate.user_public_key,
+            certificate.device_public_key,
+        )
+        .in_workspace(&f.workspace)
+        .from_foreign_device(true)
+        .in_new_execution();
+        // A caller on another key than the certificate names is no run of it.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[61; 32]);
+        let stranger = Caller::delegated_agent(
+            agent.clone(),
+            certificate.user_public_key,
+            other.verifying_key().to_bytes(),
+        )
+        .in_workspace(&f.workspace)
+        .from_foreign_device(true)
+        .in_new_execution();
+        assert_eq!(
+            f.state
+                .certified_agent_run(
+                    &stranger,
+                    super::super::AgentsPerson::Key(&certificate),
+                    (&agent, Some(&certificate)),
+                )
+                .err()
+                .as_deref(),
+            Some("caller is not the agent its link verified"),
+            "a key that is not the certificate's is refused"
+        );
+        let run = f
+            .state
+            .certified_agent_run(
+                &caller,
+                super::super::AgentsPerson::Key(&certificate),
+                (&agent, Some(&certificate)),
+            )
+            .expect("the key's own run is admitted as its agent");
+        let call = || {
+            run.invoke(&caller, edit())
+                .wait_timeout(tilo_test_env::hang_bound())
+                .ok()
+                .flatten()
+                .expect("answered at once")
+        };
+        call().expect("an editor's agent edits the note");
+
+        f.tree.write().workspaces[0]
+            .policy
+            .add_member(ada, tilo_action_policy::Role::Viewer);
+        let refused = call().expect_err("a viewer's agent edits nothing");
+        assert!(
+            matches!(refused, tilo_actions::remote::ActionCallError::NotPermitted),
+            "refused as its person now is: {refused:?}"
+        );
+    }
+
+    /// A workspace's record that lists the agent `scout` for whoever runs it.
+    struct Scout;
+
+    impl crate::services::AgentRoster for Scout {
+        fn listed(&self, _: &str) -> Vec<crate::services::ListedAgent> {
+            Vec::new()
+        }
+
+        fn lists(&self, _: &str, agent: &tilo_member_types::MemberId) -> bool {
+            agent.as_agent().is_some_and(|(id, _)| id == "scout")
+        }
+    }
+
+    /// `Notes` as this device's provider of the app.
+    fn notes() -> Providers {
+        let providers = Providers::default();
+        providers.provide(
+            APP,
+            APP,
+            Reach::Devices,
+            Arc::new(Notes) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+        );
+        providers
+    }
+
+    /// `call` once, answered at once.
+    fn answered(
+        run: &Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
+        caller: &Caller,
+    ) -> Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>
+    {
+        run.invoke(caller, edit())
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("answered at once")
+    }
+
+    /// An agent the person's own device runs for them, on their admission, holds no more than
+    /// they hold now either: demoted mid-run, they take the agent's right with them.
+    #[test]
+    fn a_device_agent_loses_a_right_its_person_loses_mid_run() {
+        let services = crate::services::ProcessServices {
+            providers: Some(notes()),
+            ..Default::default()
+        };
+        let f = Fixture::new_certified(crate::services::ProcessServices {
+            agents: Some(Arc::new(Scout)),
+            ..services
+        });
+        let person = f.caller.acting().person_id().unwrap().to_owned();
+        {
+            let mut tree = f.tree.write();
+            let policy = &mut tree.workspaces[0].policy;
+            // Another person owns the workspace: this device's person is an editor there.
+            policy.set_owner(hex::encode([60; 32]));
+            policy.add_member(person.clone(), tilo_action_policy::Role::Editor);
+            tree.workspaces[0].allow(
+                Grantee::agent("scout", person.clone()),
+                &crate::test_support::TreePath::root(),
+                KindSet::READ_UNDOABLE,
+            );
+        }
+        let (key, certificate) = tilo_identity::trusted_device::current(&f.workspace).unwrap();
+        let presentation =
+            crate::collab_app_broker::tests::presentation(&f.workspace, &certificate, &key);
+        let run = f
+            .state
+            .certified_agent_run(&f.caller, presentation.as_slice(), ("scout", None))
+            .expect("the person's agent is admitted on their admission");
+        let agent = Caller::delegated_agent(
+            "scout",
+            certificate.user_public_key,
+            certificate.device_public_key,
+        )
+        .in_workspace(&f.workspace)
+        .in_new_execution();
+        answered(&run, &agent).expect("an editor's agent edits the note");
+
+        f.tree.write().workspaces[0]
+            .policy
+            .add_member(person, tilo_action_policy::Role::Viewer);
+        let refused = answered(&run, &agent).expect_err("a viewer's agent edits nothing");
+        assert!(
+            matches!(refused, tilo_actions::remote::ActionCallError::NotPermitted),
+            "refused as its person now is: {refused:?}"
+        );
+    }
+
+    /// A page opened with an agent's grant as its evidence acts as no person: the grant is the
+    /// agent's, and a call made with it is never its person's.
+    #[test]
+    fn a_view_opened_with_an_agents_grant_never_acts_as_its_person() {
+        let f = Fixture::new(crate::services::ProcessServices::default(), false);
+        let root = ed25519_dalek::SigningKey::from_bytes(&[49; 32]);
+        let person = super::super::person_id_for_root(root.verifying_key().to_bytes());
+        f.tree.write().workspaces[0]
+            .policy
+            .add_member(person, tilo_action_policy::Role::Editor);
+        let (_key, grant) = tilo_workspace_service::workspaces::fixtures::device_cert(
+            &root,
+            "Their backend",
+            tilo_user_identity::DeviceCapabilities::agent_grant(
+                tilo_user_identity::AgentScope::AllWorkspaces,
+            ),
+        );
+        let opened = Caller::authenticated(grant.user_public_key, grant.device_public_key)
+            .in_workspace(&f.workspace);
+        assert_eq!(
+            f.state
+                .certified_origin(&opened, &grant, false)
+                .err()
+                .as_deref(),
+            Some("an agent's key acts in its agent's own run, never as its person"),
+        );
+    }
+
+    /// A fixture whose workspace has Ada (root `[50; 32]`) as an editor and lists `agents` of
+    /// hers, with a key `capabilities` of hers certified for, on its own device key.
+    fn ada_with(
+        agents: &[&str],
+        capabilities: impl FnOnce([u8; 16]) -> tilo_user_identity::DeviceCapabilities,
+    ) -> (Fixture, String, tilo_user_identity::DeviceCert) {
+        let root = ed25519_dalek::SigningKey::from_bytes(&[50; 32]);
+        let ada = super::super::person_id_for_root(root.verifying_key().to_bytes());
+        let workspace = *uuid::Uuid::parse_str(crate::test_support::FIXTURE_WORKSPACE)
+            .unwrap()
+            .as_bytes();
+        let (_key, certificate) = tilo_workspace_service::workspaces::fixtures::device_cert(
+            &root,
+            "Ada's key",
+            capabilities(workspace),
+        );
+        let key_agent = tilo_member_types::key_agent_id(&certificate.device_public_key);
+        let listed = agents
+            .iter()
+            .map(|agent| {
+                if *agent == "key" {
+                    key_agent.as_str()
+                } else {
+                    agent
+                }
+            })
+            .fold(crate::test_support::KeptAgents::default(), |kept, agent| {
+                kept.listing(crate::test_support::FIXTURE_WORKSPACE, (agent, &ada))
+            });
+        let f = Fixture::new(
+            crate::services::ProcessServices {
+                agents: Some(Arc::new(listed)),
+                ..Default::default()
+            },
+            false,
+        );
+        f.tree.write().workspaces[0]
+            .policy
+            .add_member(ada.clone(), tilo_action_policy::Role::Editor);
+        (f, ada, certificate)
+    }
+
+    /// A press signed on a page with an agent's key is that agent's, acting for its person, never
+    /// the person's own; one whose agent the workspace does not list is refused.
+    #[test]
+    fn a_press_signed_with_an_agents_key_is_the_agents() {
+        let (f, ada, certificate) = ada_with(&["key"], |workspace| {
+            tilo_user_identity::DeviceCapabilities::agent_grant(
+                tilo_user_identity::AgentScope::Workspace(workspace),
+            )
+        });
+        let agent = tilo_member_types::key_agent_id(&certificate.device_public_key);
+        let (caller, _) = f
+            .state
+            .signed_press(&f.workspace, APP, (&certificate, None))
+            .expect("the agent's press is admitted");
+        assert_eq!(caller.acting().agent_id(), Some(agent.as_str()));
+        assert_eq!(caller.acting().acted_for_person(), Some(ada.as_str()));
+        assert_eq!(
+            caller.acting().person_id(),
+            None,
+            "never the person's own press"
+        );
+
+        let (unlisted, _, certificate) = ada_with(&[], |workspace| {
+            tilo_user_identity::DeviceCapabilities::agent_grant(
+                tilo_user_identity::AgentScope::Workspace(workspace),
+            )
+        });
+        assert!(
+            unlisted
+                .state
+                .signed_press(&unlisted.workspace, APP, (&certificate, None))
+                .is_err(),
+            "an agent the workspace does not list presses nothing"
+        );
+    }
+
+    /// A key its person made for their own programs whose grant names an agent is that agent on
+    /// every route: its press is the agent's, and it never stands as its person.
+    #[test]
+    fn a_server_key_naming_an_agent_is_the_agent() {
+        let (f, ada, certificate) = ada_with(&["scout"], |workspace| {
+            tilo_user_identity::DeviceCapabilities::own_key_grant(
+                tilo_user_identity::AgentScope::agent_in(workspace, "scout"),
+            )
+        });
+        let (caller, _) = f
+            .state
+            .signed_press(&f.workspace, APP, (&certificate, None))
+            .expect("the agent's press is admitted");
+        assert_eq!(caller.acting().agent_id(), Some("scout"));
+        assert_eq!(caller.acting().acted_for_person(), Some(ada.as_str()));
+        let opened =
+            Caller::authenticated(certificate.user_public_key, certificate.device_public_key)
+                .in_workspace(&f.workspace);
+        assert_eq!(
+            f.state
+                .certified_origin(&opened, &certificate, false)
+                .err()
+                .as_deref(),
+            Some("an agent's key acts in its agent's own run, never as its person"),
+        );
+    }
+
+    /// A key its person made for their own programs that names no agent acts as them: its press
+    /// and its link's run are theirs.
+    #[test]
+    fn a_plain_server_key_acts_as_its_person() {
+        let (f, ada, certificate) = ada_with(&[], |workspace| {
+            tilo_user_identity::DeviceCapabilities::own_key_grant(
+                tilo_user_identity::AgentScope::Workspace(workspace),
+            )
+        });
+        let (caller, _) = f
+            .state
+            .signed_press(&f.workspace, APP, (&certificate, None))
+            .expect("the person's press is admitted");
+        assert_eq!(caller.acting().person_id(), Some(ada.as_str()));
+        assert_eq!(caller.acting().agent_id(), None);
+        let opened =
+            Caller::authenticated(certificate.user_public_key, certificate.device_public_key)
+                .in_workspace(&f.workspace);
+        f.state
+            .certified_origin(&opened, &certificate, false)
+            .expect("the person's own key acts as them");
+    }
+}
+
 #[cfg(test)]
 mod settings_documents_tests {
     use super::super::AppBrokerState;

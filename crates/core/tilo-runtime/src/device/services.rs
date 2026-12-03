@@ -8155,6 +8155,9 @@ impl RuntimeActionProvider {
         })
         .map_err(|why| io::Error::other(format!("the agent can't act in this workspace: {why}")))?;
         self.grant_this_device(workspace, &agent);
+        // The agent's own run is registered before the roster is read, so the agent taken out
+        // while it is admitted ends it rather than slipping between the two.
+        let own_run = self.workspaces.copies().delegated_run(&admission, &agent);
         // Once listed, the agent's calls are a run of the person's admission, delegated to this
         // agent: what owns a host action they start, rechecked against the workspace's record of
         // its agents. The agent's signature on each call is checked too, but never stands in for
@@ -8170,7 +8173,7 @@ impl RuntimeActionProvider {
                 ),
             )
             .map_err(io::Error::other)?;
-        let own_run = self.workspaces.copies().delegated_run(&admission, &agent);
+        own_run.check().map_err(io::Error::other)?;
         let run = self.run_as(AdmittedRuntimeSession {
             policy_time: policy_time.clone(),
             provider: Arc::new(Signed::new(delegated, Some(signer))),
@@ -8244,6 +8247,11 @@ impl RuntimeActionProvider {
             None => self.broker.certified_key_run(&caller, key),
         }
         .map_err(io::Error::other)?;
+        // What changed while the run was admitted (the agent taken out, the member removed)
+        // refuses it before its first call, as a key's own run is.
+        admission
+            .check(self.workspaces.copies())
+            .map_err(io::Error::other)?;
         let run = Self {
             broker: self.broker.clone(),
             workspace: self.workspace.clone(),
