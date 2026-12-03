@@ -200,3 +200,18 @@ fn a_menu_opened_on_the_second_display_stands_at_the_press() {
         "at the press, on the display it landed on: {reading}"
     );
 }
+
+/// A secondary press on a window's bar asks the chrome for the window's menu, as the shell's bar
+/// does (`session.window_menu`): the ask is taken and answered as done, never refused as an
+/// action nobody publishes while the menu it asked for opens.
+#[test]
+fn the_chromes_window_menu_is_answered_as_done() {
+    let mut session = session_with(layout_tree());
+    session
+        .invoke(
+            "desktop:chrome",
+            "window-menu",
+            &args(&json!({ "tab": "20", "anchor": "66,74" })),
+        )
+        .expect("the chrome takes the ask for a window's menu");
+}

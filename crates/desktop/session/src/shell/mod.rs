@@ -2424,14 +2424,16 @@ impl ShellChrome {
                     .open(tilo_session_core::desktop::overlays::Overlay::Overview.name());
                 None
             }
+            // A window's menu is the shell's own: the ask names the window and the place its bar
+            // was pressed, and the session opens the menu it draws for that window on its next
+            // pass. The menu is asked for, so the verb ran: answered as unknown, the shell's
+            // secondary press drew the menu and was refused for it.
             Carried::Shell => {
-                // A window's menu is the shell's own: the ask names the window and the place its
-                // bar was pressed, and the session opens the menu it draws for that window on its
-                // next pass.
-                if let ChromeEffect::WindowMenu { tab, anchor } = &verb {
-                    self.ask_window_menu(tab.as_deref(), anchor.as_deref())?;
-                }
-                return Ok(None);
+                let ChromeEffect::WindowMenu { tab, anchor } = &verb else {
+                    return Ok(None);
+                };
+                self.ask_window_menu(tab.as_deref(), anchor.as_deref())?;
+                None
             }
         };
         Ok(Some(
