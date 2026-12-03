@@ -152,7 +152,8 @@ pub struct Facts {
     /// call is admitted ([`crate::meta::ActionMeta::calls_by_address`]).
     pub calls_by_address: bool,
     /// The body calls an action by address (`call`, `try_call`): that call is a call of another
-    /// action, so a run of it journals what it reads and may wait for the answer.
+    /// action, so a run of it journals what it reads and may wait for the answer. To merge into
+    /// `calls_by_address`.
     pub calls_at: bool,
     pub invokes: BTreeSet<ActionRef>,
     pub action_values: BTreeSet<ActionRef>,

@@ -32,6 +32,9 @@ pub(super) struct Presses {
     /// sent, by that call: the window's press waits for their answer, and the delivery their yes
     /// sends finishes it as a pressed call finishes.
     asked: HashMap<InvocationId, AskedPress>,
+    /// The presses the dispatch refused, with why, while their runs go on: a call one makes
+    /// from then on continues nothing, and is answered with that refusal rather than sent.
+    refused: HashMap<InvocationId, String>,
 }
 
 /// A press of the window's the person is asked about.
@@ -71,6 +74,24 @@ impl Held {
             Self::Window(request) | Self::Line(request) => request,
         }
     }
+
+    /// The call, to send it the way it goes.
+    pub(super) fn into_request(self) -> InvokeRequest {
+        match self {
+            Self::Window(request) | Self::Line(request) => request,
+        }
+    }
+}
+
+/// What becomes of a child call a press makes ([`Presses::hold`]).
+pub(super) enum Holding {
+    /// It goes now: what it continues is no press, or one the dispatch has.
+    Send(Box<Held>),
+    /// It waits for the dispatch to hand the press back.
+    Kept,
+    /// The dispatch refused the press, for this reason: the call continues nothing and never
+    /// goes.
+    Refused(String),
 }
 
 /// What the dispatch handing a press back comes to.
@@ -114,14 +135,18 @@ impl Presses {
     }
 
     /// The child call `call`, made while `served` runs: given back to send now, unless `served`
-    /// is a press the dispatch has not handed back, which keeps it until it does.
-    pub(super) fn hold(&mut self, served: InvocationId, call: Held) -> Option<Held> {
+    /// is a press the dispatch has not handed back, which keeps it until it does, or one it
+    /// refused, whose calls never go.
+    pub(super) fn hold(&mut self, served: InvocationId, call: Held) -> Holding {
+        if let Some(refusal) = self.refused.get(&served) {
+            return Holding::Refused(refusal.clone());
+        }
         match self.open.get_mut(&served) {
             Some(press) if press.delivered.is_none() => {
                 press.held.push(call);
-                None
+                Holding::Kept
             }
-            _ => Some(call),
+            _ => Holding::Send(Box::new(call)),
         }
     }
 
@@ -148,6 +173,7 @@ impl Presses {
         press: InvocationId,
         update: InvocationUpdate,
     ) -> Option<(u64, InvocationUpdate)> {
+        self.refused.remove(&press);
         let open = self.open.get_mut(&press)?;
         if let Some(id) = open.delivered {
             self.open.remove(&press);
@@ -157,9 +183,10 @@ impl Presses {
         None
     }
 
-    /// The dispatch refused `press`: the calls it made, which nothing continues. `None` when it
-    /// is no press waiting for the dispatch.
-    pub(super) fn refused(&mut self, press: InvocationId) -> Option<Vec<Held>> {
+    /// The dispatch refused `press`, saying `refusal`: the calls it made, which nothing
+    /// continues. A call its run makes from now on is answered with the refusal
+    /// ([`Self::hold`]) until the run ends. `None` when it is no press waiting for the dispatch.
+    pub(super) fn refused(&mut self, press: InvocationId, refusal: String) -> Option<Vec<Held>> {
         if self
             .open
             .get(&press)
@@ -167,6 +194,7 @@ impl Presses {
         {
             return None;
         }
+        self.refused.insert(press, refusal);
         self.open.remove(&press).map(|open| open.held)
     }
 

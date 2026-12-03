@@ -126,7 +126,7 @@ pub fn call(target: RemoteActionTarget, argument: Map<String, Value>) -> Result<
 ///
 /// # Errors
 /// As [`call`], and an address the walk does not resolve.
-pub fn ask(request: InvokeRequest) -> Result<Value, String> {
+pub(crate) fn ask(request: InvokeRequest) -> Result<Value, String> {
     let line = line().get().ok_or_else(|| NO_LINE.to_owned())?;
     // The daemon knows the caller by the line: the call names nobody.
     let caller = Caller::local_person("");

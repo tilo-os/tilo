@@ -5797,6 +5797,10 @@ impl ResourceStore {
                 Some(tilolang_runtime::run::Pending::Call { call, action }) => {
                     Some((call.clone(), run.clone(), action.clone()))
                 }
+                // A call by address names no declared action: the builtin that made it does.
+                Some(tilolang_runtime::run::Pending::Read { call_at }) => {
+                    Some((call_at.clone(), run.clone(), "call".to_owned()))
+                }
                 _ => None,
             })
             .collect()

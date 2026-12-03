@@ -5006,7 +5006,10 @@ impl Hosted {
     fn refused_press(&mut self, receipt: &tilo_actions::remote::InvocationReceipt) -> bool {
         use tilo_actions::remote::RemoteActionMessage;
         let Some((refusal, held)) = press_refusal(&receipt.status).and_then(|refusal| {
-            let held = self.presses.borrow_mut().refused(receipt.invocation)?;
+            let held = self
+                .presses
+                .borrow_mut()
+                .refused(receipt.invocation, refusal.clone())?;
             Some((refusal, held))
         }) else {
             return false;
@@ -5415,9 +5418,20 @@ impl Hosted {
             held = handed.held.len(),
             "the dispatch handed the person's press back"
         );
+        // A press that ended already has no run waiting on a call by address: its run stopped
+        // (a trap) after it made one, and the call is not made.
+        let ended = handed.ended.is_some();
         for held in handed.held {
             let request = match held {
                 presses::Held::Window(request) => request,
+                presses::Held::Line(request) if ended => {
+                    tracing::debug!(
+                        app = self.spec.app,
+                        call = %request.invocation.0,
+                        "a press that ended made a call by address, which is not made"
+                    );
+                    continue;
+                }
                 presses::Held::Line(request) => {
                     self.answer_line_call(request);
                     continue;
@@ -5442,12 +5456,14 @@ impl Hosted {
     }
 
     /// Ask the call by address `request`, which a press made before the dispatch had it, on the
-    /// daemon's line now, and go on with the run that waits on its answer.
+    /// daemon's line now, and go on with the run that waits on its answer: the press has not
+    /// ended, so its run waits on this call.
+    #[expect(
+        clippy::panic,
+        reason = "a press that has not ended made the call from a run waiting on it: a call with                   no such run is a broken host, not a refusal anyone can act on"
+    )]
     fn answer_line_call(&mut self, request: tilo_actions::remote::InvokeRequest) {
-        use tilolang_tilo::runtime::Value;
         let call = request.invocation.0.to_string();
-        // Only a run that waits on the answer makes such a call: one whose run already ended
-        // (it stopped on the way) has nobody to answer, and is not made.
         let Some(Child {
             run: Some(run),
             served,
@@ -5458,13 +5474,9 @@ impl Hosted {
             ..
         }) = self.children.borrow_mut().remove(&call)
         else {
-            tracing::warn!(app = self.spec.app, %call, "a press's call by address has no run waiting on it, so it is not made");
-            return;
+            panic!("the press's call by address {call} has no run waiting on it");
         };
-        let answer = match crate::daemon_line::ask(request) {
-            Ok(answer) => Invoked::Done(Value::Json(Box::new(answer))),
-            Err(refusal) => Invoked::Refused(refusal),
-        };
+        let answer = asked_on_the_line(request);
         self.resume(&run, served, (person, action, signed, caller), answer);
     }
 
@@ -6716,23 +6728,22 @@ impl CallLink for WindowLink {
         // dispatch knows what it continues.
         let provider = request.target.provider.clone();
         let request = match &served {
-            Some(served) => {
-                let keeping = self
-                    .presses
-                    .borrow_mut()
-                    .hold(served.invocation, presses::Held::Window(request))
-                    .map(|held| match held {
-                        presses::Held::Window(request) | presses::Held::Line(request) => request,
-                    });
-                if keeping.is_none() {
+            Some(served) => match self
+                .presses
+                .borrow_mut()
+                .hold(served.invocation, presses::Held::Window(request))
+            {
+                presses::Holding::Send(held) => Some((*held).into_request()),
+                presses::Holding::Kept => {
                     tracing::debug!(
                         press = %served.invocation.0,
                         %provider,
                         "a child call waits for the dispatch to hand the press back"
                     );
+                    None
                 }
-                keeping
-            }
+                presses::Holding::Refused(refusal) => return Err(refusal),
+            },
             None => Some(request),
         };
         if let Some(request) = request {
@@ -6834,7 +6845,6 @@ impl Invoker for Apis {
     /// call until it does, so the dispatch knows the press it continues: the run waits for it
     /// ([`Hosted::handed_back`]).
     fn call(&self, address: &str, arguments: &Json) -> Invoked {
-        use tilolang_tilo::runtime::Value;
         let Some(arguments) = arguments.as_object().cloned() else {
             return Invoked::Refused(
                 "`call` takes its arguments as one object, by name".to_owned(),
@@ -6851,16 +6861,14 @@ impl Invoker for Apis {
                     .borrow_mut()
                     .hold(served, presses::Held::Line(request))
                 {
-                    None => return Invoked::Pending(call),
-                    Some(presses::Held::Window(request) | presses::Held::Line(request)) => request,
+                    presses::Holding::Send(held) => (*held).into_request(),
+                    presses::Holding::Kept => return Invoked::Pending(call),
+                    presses::Holding::Refused(refusal) => return Invoked::Refused(refusal),
                 }
             }
             None => request,
         };
-        match crate::daemon_line::ask(request) {
-            Ok(answer) => Invoked::Done(Value::Json(Box::new(answer))),
-            Err(refusal) => Invoked::Refused(refusal),
-        }
+        asked_on_the_line(request)
     }
 
     /// What the window showing `address` keeps of its `state`, from the person's record: only
@@ -6869,6 +6877,15 @@ impl Invoker for Apis {
         let found = (self.shown_read)(address, state)?;
         self.shown_asked.borrow_mut().insert(address.to_owned());
         Ok(found)
+    }
+}
+
+/// What the daemon answers the call by address `request` on this process's line, as the run that
+/// made it reads it: its value, or why it did not run.
+fn asked_on_the_line(request: tilo_actions::remote::InvokeRequest) -> Invoked {
+    match crate::daemon_line::ask(request) {
+        Ok(answer) => Invoked::Done(tilolang_tilo::runtime::Value::Json(Box::new(answer))),
+        Err(refusal) => Invoked::Refused(refusal),
     }
 }
 
