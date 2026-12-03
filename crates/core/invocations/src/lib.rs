@@ -773,6 +773,13 @@ impl Invocations {
         self.readable(caller, recorded)
     }
 
+    /// Where `id`, which `caller` continues, runs: the provider and the caller it runs as.
+    /// `None` for a call `caller` owns no record of, and for one no device runs yet.
+    #[must_use]
+    pub fn route_of(&self, caller: &Caller, id: &InvocationId) -> Option<Route> {
+        self.get(caller, id)?.route
+    }
+
     /// `recorded` as `caller` reads it, decided and copied past the device's lock: whether
     /// `caller` continues the record's caller copies both callers to compare them without
     /// their names, and a read that did that under the lock would hold it against every call

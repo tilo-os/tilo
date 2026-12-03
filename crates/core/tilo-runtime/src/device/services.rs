@@ -9339,6 +9339,16 @@ impl ActionProvider for RuntimeActionProvider {
         if let Some(state) = self.invocations.observe(caller, id) {
             return Some(state);
         }
+        // Its record here is the caller's, but nothing has been heard of it yet: ask the provider
+        // it runs at now, as this answer, and keep what it says for the reads after. A follow
+        // that lands right after a call was handed on says nothing of how it stands, which is no
+        // reason to read as an invocation its caller does not own.
+        if let Some((provider, runs_as)) = self.invocations.route_of(caller, id)
+            && let Some(state) = provider.observe(&runs_as, id)
+        {
+            self.invocations.answered(state.clone());
+            return Some(state);
+        }
         if let Some(session) = &self.session {
             session.check(caller, &self.workspaces).ok()?;
             return session.provider.observe(session.acting(), id);
