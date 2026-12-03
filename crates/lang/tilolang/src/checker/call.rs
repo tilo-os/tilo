@@ -1958,7 +1958,7 @@ impl Checker<'_> {
         } else {
             (Imp::Call, Ty::Json)
         };
-        self.st.facts.calls_at = true;
+        self.st.facts.calls_by_address = true;
         Ex::host(imp, vec![resource, action, arguments], ty)
     }
 

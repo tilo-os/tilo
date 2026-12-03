@@ -176,7 +176,8 @@ fn call_action() -> ActionMeta {
         guard: false,
         applies: false,
         invokes: true,
-        calls_by_address: false,
+        // The address is the code's to build, so what the call changes is the named action's.
+        calls_by_address: true,
         outside: Vec::new(),
         notice: false,
         waits: false,

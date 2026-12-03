@@ -1026,6 +1026,10 @@ fn describe_action(a: &crate::meta::ActionMeta, app: &str, alias: &str) -> Strin
         "\nlabel: {:?}; {}",
         a.label,
         match a.class {
+            // What it calls by an address it builds may write.
+            crate::meta::EffectClass::Read if a.calls_by_address => {
+                "reads; what it calls may change things"
+            }
             crate::meta::EffectClass::Read => "reads only",
             crate::meta::EffectClass::Undoable => "an undoable change",
             crate::meta::EffectClass::Outside => "reaches outside: it asks the person first",
@@ -1034,7 +1038,7 @@ fn describe_action(a: &crate::meta::ActionMeta, app: &str, alias: &str) -> Strin
     if a.calls_by_address {
         out.push_str(
             "; it also calls actions by addresses it builds as it runs, each decided as the action \
-             it names, so what it changes depends on what it calls",
+             it names, so it may change whatever those change",
         );
     }
     let _ = write!(

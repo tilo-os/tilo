@@ -550,3 +550,87 @@ fn due_this_week_is_a_filter_and_the_words_a_program_reaches_for_first_are_taugh
         "{negated}"
     );
 }
+
+/// A reader whose `look` reads a note, then has whatever action the caller names act on the
+/// note, by an address the code builds as it runs.
+const READER: &str = r#"app so.tilo.lang.reader "Reader"
+
+type Note {
+    text: Text
+}
+
+root Note
+
+default view note for Note
+
+/// The note's window.
+view note(n: Note) {
+    ui.Text(n.text)
+}
+
+/// Rewrites the note.
+action write(n: Note, text: Text) {
+    n.text = text
+}
+
+/// Reads the note, then calls `verb` on it.
+action look(n: Note, verb: Text, arguments: json.Value) -> Text {
+    let seen = n.text
+    match try_call("so.tilo.lang.reader/notes/{n.id}", verb, arguments) {
+        .ok(answer) => "{seen}: {json.encode(answer)}",
+        .err(why) => why,
+    }
+}
+"#;
+
+/// An action that reads, then calls another by an address it builds, is published as one that
+/// calls by address, and an agent describing it is told it may change what those calls change:
+/// the call may name `write`, so it is never described as reading only.
+#[test]
+fn a_reading_action_that_calls_by_address_says_it_may_write() {
+    let apps = Rc::new(Apps::new(&[&[(READER, "")]]));
+    let meta = apps
+        .replica("so.tilo.lang.reader")
+        .host
+        .package("so.tilo.lang.reader")
+        .expect("the reader")
+        .meta;
+    let look = meta
+        .actions
+        .iter()
+        .find(|action| action.name == "look")
+        .expect("the reader declares look");
+    assert!(
+        look.calls_by_address,
+        "a call by a built address is one by address"
+    );
+    let verb = tilolang_tilo::surface::package_surfaces(&meta, &tilolang_runtime::SourceWords)
+        .into_iter()
+        .flat_map(|surface| surface.verbs)
+        .find(|verb| verb.id == look.id)
+        .expect("look is published");
+    assert!(
+        verb.tags
+            .iter()
+            .any(|tag| tag == tilo_actions::CALLS_BY_ADDRESS_TAG),
+        "its contract says it calls by address: {:?}",
+        verb.tags
+    );
+
+    let w = World { task: apps.task() };
+    let described = printed(&w.run("describe(reader.look)"));
+    assert!(
+        !described.contains("reads only"),
+        "what it calls may write, so it does not read only: {described}"
+    );
+    assert!(
+        described.contains("it may change whatever those change"),
+        "the agent is told it may change things: {described}"
+    );
+    // `actions.call` itself calls whatever address its caller builds.
+    let call = printed(&w.run("describe(actions.call)"));
+    assert!(
+        !call.contains("reads only") && call.contains("it may change whatever those change"),
+        "actions.call is described as the calls it makes: {call}"
+    );
+}
