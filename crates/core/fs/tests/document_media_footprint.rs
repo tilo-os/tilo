@@ -268,6 +268,7 @@ fn serve(dir: &Path, name: &str, backend: Arc<dyn BlobBackend>) -> PathBuf {
     runtime_fs::blobs::spawn_blob_server(
         UnixListener::bind(&socket).unwrap(),
         backend,
+        Arc::new(runtime_fs::blobs::DeviceAccounts::at(None)),
         tokio::runtime::Handle::current(),
     )
     .unwrap();

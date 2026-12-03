@@ -504,7 +504,9 @@ impl BlobBackend for DocumentMedia {
 ///
 /// The socket is group-connectable (`0660`); its directory decides who may
 /// reach it, and the launcher is the only thing that hands a connection to a
-/// sandboxed app.
+/// sandboxed app. Which workspaces a connection opens is decided by the account
+/// the kernel says is at its other end ([`runtime_fs::blobs::DeviceAccounts`]):
+/// another account opens only the workspaces the computer's daemon says it holds.
 ///
 /// # Errors
 ///
@@ -530,9 +532,15 @@ pub fn serve_socket(
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o660))?;
     }
+    // Which account holds which workspace is the computer's daemon's to say.
+    #[cfg(unix)]
+    let daemon = tilo_machine::daemon_native().ok();
+    #[cfg(not(unix))]
+    let daemon = None;
     let handle = runtime_fs::blobs::spawn_blob_server(
         listener,
         media as Arc<dyn BlobBackend>,
+        Arc::new(runtime_fs::blobs::DeviceAccounts::at(daemon)),
         tokio::runtime::Handle::current(),
     )?;
     println!("Document media socket at {}", socket.display());

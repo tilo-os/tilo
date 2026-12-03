@@ -629,6 +629,7 @@ impl DeviceHarness {
         runtime_fs::blobs::spawn_blob_server(
             std::os::unix::net::UnixListener::bind(&socket).unwrap(),
             Arc::clone(&observed) as Arc<dyn BlobBackend>,
+            Arc::new(runtime_fs::blobs::DeviceAccounts::at(None)),
             runtime.handle().clone(),
         )
         .unwrap();

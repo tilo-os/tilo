@@ -174,6 +174,7 @@ impl Harness {
         spawn_blob_server(
             listener,
             Arc::clone(&backend) as Arc<dyn BlobBackend>,
+            Arc::new(DeviceAccounts::at(None)),
             runtime.handle().clone(),
         )
         .unwrap();
@@ -807,5 +808,317 @@ tilo_test_env::scenario! {
         });
         await_abandoned(&harness.backend, 1);
         assert!(harness.backend.bytes.lock().unwrap().is_empty());
+    }
+}
+
+/// Ada's account, which holds `workspace-ada`: none a test runs as.
+const ADA: u32 = u32::MAX - 3;
+/// Bo's account, which holds `workspace-bo` and none of Ada's.
+const BO: u32 = u32::MAX - 2;
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it stands in for the kernel's answer, which can fail"
+)]
+fn as_ada(_: &tilo_socket::tokio::Stream) -> io::Result<Option<u32>> {
+    Ok(Some(ADA))
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "it stands in for the kernel's answer, which can fail"
+)]
+fn as_bo(_: &tilo_socket::tokio::Stream) -> io::Result<Option<u32>> {
+    Ok(Some(BO))
+}
+
+/// A stand-in for the computer's daemon at its native endpoint, answering `seats#holds` from the
+/// accounts' holdings it is given, and counting the asks.
+struct Daemon {
+    native: std::path::PathBuf,
+    held: Arc<Mutex<HashSet<(u32, String)>>>,
+    asked: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Daemon {
+    fn start(dir: &std::path::Path, held: &[(u32, &str)]) -> Self {
+        use std::io::{BufRead as _, Write as _};
+        let native = dir.join("native.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&native).unwrap();
+        let held = Arc::new(Mutex::new(
+            held.iter()
+                .map(|(uid, workspace)| (*uid, (*workspace).to_owned()))
+                .collect::<HashSet<_>>(),
+        ));
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (answering, counting) = (Arc::clone(&held), Arc::clone(&asked));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut line = String::new();
+                if io::BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let (uid, workspace) = asked_holds(&line);
+                counting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let holds = answering.lock().unwrap().contains(&(uid, workspace));
+                let _ = writeln!(stream, "{{\"holds\":{holds}}}");
+            }
+        });
+        Self {
+            native,
+            held,
+            asked,
+        }
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// The account and workspace a `seats#holds` line asks about.
+fn asked_holds(line: &str) -> (u32, String) {
+    let field = |name: &str| {
+        line.split_once(&format!("\"{name}\":"))
+            .unwrap_or_else(|| panic!("{line}"))
+            .1
+            .split([',', '}'])
+            .next()
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    assert_eq!(
+        field("native"),
+        tilo_fs_client::blobs::holds::HOLDS,
+        "{line}"
+    );
+    (field("uid").parse().unwrap(), field("workspace"))
+}
+
+/// One store served to two accounts, each on a socket of its own whose every connection the
+/// server reads as that account's, deciding what each opens by the production rule asking
+/// `daemon`'s endpoint.
+struct Accounts {
+    ada: std::path::PathBuf,
+    bo: std::path::PathBuf,
+    _runtime: tokio::runtime::Runtime,
+}
+
+impl Accounts {
+    fn serve(dir: &std::path::Path, daemon: &std::path::Path) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let backend: Arc<dyn BlobBackend> = Arc::new(MemoryBackend::default());
+        let access: Arc<dyn BlobAccess> = Arc::new(DeviceAccounts::at(Some(daemon.to_path_buf())));
+        let mut sockets = Vec::new();
+        for (name, peer_of) in [("ada.sock", as_ada as PeerOf), ("bo.sock", as_bo)] {
+            let socket = dir.join(name);
+            spawn_blob_server_seen_by(
+                tilo_socket::bind(&socket).unwrap(),
+                Arc::clone(&backend),
+                (Arc::clone(&access), peer_of),
+                runtime.handle().clone(),
+            )
+            .unwrap();
+            sockets.push(socket);
+        }
+        let bo = sockets.pop().unwrap();
+        let ada = sockets.pop().unwrap();
+        Self {
+            ada,
+            bo,
+            _runtime: runtime,
+        }
+    }
+}
+
+fn app_at(socket: &std::path::Path, workspace: &str, app: &str) -> BlobClient {
+    let mut stream = tilo_socket::connect(socket).unwrap();
+    write_handoff(
+        &mut stream,
+        &BlobActor::App(BlobScope::new(workspace, app).unwrap()),
+    )
+    .unwrap();
+    BlobClient::from_app_stream(stream).unwrap()
+}
+
+/// The session root of a raw framed peer at `socket`, which asks what `BlobClient` would not.
+fn raw_session(socket: &std::path::Path) -> Arc<Object> {
+    let mut stream = tilo_socket::connect(socket).unwrap();
+    write_handoff(&mut stream, &BlobActor::Session).unwrap();
+    Object::root(Connection::connect("test-raw-session", stream).unwrap())
+}
+
+fn want(workspace: &str, hash: &str) -> FsRequest {
+    FsRequest::SessionWant {
+        workspace: workspace.to_owned(),
+        app: "so.tilo.photos".to_owned(),
+        hash: hash.to_owned(),
+    }
+}
+
+fn refused(error: &impl std::fmt::Display, why: &str) {
+    let said = error.to_string();
+    assert!(said.contains(why), "refused for another reason: {said}");
+}
+
+const HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+tilo_test_env::scenario! {
+    fn an_account_opens_only_the_workspaces_the_daemon_says_it_holds;
+
+    phase the_holding_account_puts_a_picture_and_its_session_reads_it;
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::start(dir.path(), &[(ADA, "workspace-ada"), (BO, "workspace-bo")]);
+        let accounts = Accounts::serve(dir.path(), &daemon.native);
+        let stored = app_at(&accounts.ada, "workspace-ada", "so.tilo.photos")
+            .put(b"a picture", "image/png")
+            .unwrap();
+        let session = BlobClient::connect_session(&accounts.ada).unwrap();
+        assert_eq!(
+            session
+                .scope("workspace-ada", "so.tilo.photos")
+                .unwrap()
+                .read_all(&stored.hash)
+                .unwrap(),
+            ReadOutcome::Ready {
+                bytes: b"a picture".to_vec(),
+                total_len: 9,
+            }
+        );
+        // The app's handoff, its put, the session's scope and its read: each asked.
+        assert_eq!(daemon.asked(), 4);
+    }
+
+    phase another_account_claiming_an_app_in_a_workspace_it_does_not_hold_is_refused;
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::start(dir.path(), &[(ADA, "workspace-ada"), (BO, "workspace-bo")]);
+        let accounts = Accounts::serve(dir.path(), &daemon.native);
+        let stored = app_at(&accounts.ada, "workspace-ada", "so.tilo.photos")
+            .put(b"Ada's picture", "image/png")
+            .unwrap();
+        let claimed = app_at(&accounts.bo, "workspace-ada", "so.tilo.photos");
+        refused(
+            &claimed.read_all(&stored.hash).unwrap_err(),
+            "account 4294967293 holds no workspace workspace-ada on this computer",
+        );
+        // The refusal closed the connection: nothing more is answered on it.
+        assert!(matches!(
+            claimed.has(&stored.hash),
+            Err(BlobError::Disconnected(_))
+        ));
+        // Bo's own workspace is open to Bo.
+        assert!(app_at(&accounts.bo, "workspace-bo", "so.tilo.photos").put(b"Bo's", "").is_ok());
+    }
+
+    phase another_accounts_session_reaches_no_workspace_it_does_not_hold;
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::start(dir.path(), &[(ADA, "workspace-ada"), (BO, "workspace-bo")]);
+        let accounts = Accounts::serve(dir.path(), &daemon.native);
+        let session = BlobClient::connect_session(&accounts.bo).unwrap();
+        refused(
+            &session.scope("workspace-ada", "so.tilo.photos").unwrap_err(),
+            "account 4294967293 holds no workspace workspace-ada",
+        );
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let root = raw_session(&accounts.bo);
+            refused(
+                &root.call(want("workspace-ada", HASH)).await.unwrap_err(),
+                "account 4294967293 holds no workspace workspace-ada",
+            );
+            // The session goes on serving what Bo holds.
+            assert!(matches!(
+                root.call(want("workspace-bo", HASH)).await,
+                Ok(FsReply::Empty)
+            ));
+        });
+        assert!(session.scope("workspace-bo", "so.tilo.photos").is_ok());
+    }
+
+    phase with_no_daemon_answering_nothing_is_opened;
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::serve(dir.path(), &dir.path().join("nobody.sock"));
+        refused(
+            &app_at(&accounts.ada, "workspace-ada", "so.tilo.photos")
+                .put(b"bytes", "")
+                .unwrap_err(),
+            "whether account 4294967292 holds workspace workspace-ada could not be asked",
+        );
+        refused(
+            &BlobClient::connect_session(&accounts.ada)
+                .unwrap()
+                .scope("workspace-ada", "so.tilo.photos")
+                .unwrap_err(),
+            "could not be asked",
+        );
+    }
+
+    phase after_an_account_leaves_a_workspace_its_next_want_is_refused;
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::start(dir.path(), &[(ADA, "workspace-ada")]);
+        let accounts = Accounts::serve(dir.path(), &daemon.native);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let app = app_at(&accounts.ada, "workspace-ada", "so.tilo.photos");
+        let stored = app.put(b"before leaving", "").unwrap();
+        let scoped = BlobClient::connect_session(&accounts.ada)
+            .unwrap()
+            .scope("workspace-ada", "so.tilo.photos")
+            .unwrap();
+        assert!(scoped.has(&stored.hash).unwrap());
+        runtime.block_on(async {
+            let root = raw_session(&accounts.ada);
+            assert!(matches!(
+                root.call(want("workspace-ada", HASH)).await,
+                Ok(FsReply::Empty)
+            ));
+            daemon.held.lock().unwrap().clear();
+            refused(
+                &root.call(want("workspace-ada", HASH)).await.unwrap_err(),
+                "account 4294967292 holds no workspace workspace-ada",
+            );
+        });
+        // What it opened before reads and writes nothing more of the workspace.
+        refused(
+            &app.read_all(&stored.hash).unwrap_err(),
+            "account 4294967292 holds no workspace workspace-ada",
+        );
+        refused(&app.put(b"after leaving", "").unwrap_err(), "holds no workspace");
+        refused(&scoped.has(&stored.hash).unwrap_err(), "holds no workspace");
+    }
+
+    phase what_asking_adds_to_a_want;
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let daemon = Daemon::start(dir.path(), &[(ADA, "workspace-ada")]);
+        let accounts = Accounts::serve(dir.path(), &daemon.native);
+        let own = Harness::start();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            const WANTS: u32 = 200;
+            let timed = |socket: std::path::PathBuf, workspace: &'static str| async move {
+                let root = raw_session(&socket);
+                // The first call opens the connection's driver.
+                root.call(want(workspace, HASH)).await.unwrap();
+                let started = std::time::Instant::now();
+                for _ in 0..WANTS {
+                    root.call(want(workspace, HASH)).await.unwrap();
+                }
+                started.elapsed() / WANTS
+            };
+            let unasked = timed(own.socket.clone(), "workspace-1").await;
+            let asked = timed(accounts.ada.clone(), "workspace-ada").await;
+            eprintln!("one want: {unasked:?} for this server's own account, {asked:?} asking the daemon");
+        });
     }
 }

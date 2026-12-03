@@ -9,8 +9,11 @@ use tilo_fs_client::blobs::{
     BlobActor, BlobError, BlobRef, BlobScope, MAX_BLOB_BYTES, MAX_PUT_CHUNK, MAX_READ_CHUNK,
     PublicRead, ReadOutcome, UPLOAD_PIECE, UPLOAD_PIECES_IN_FLIGHT, read_handoff, valid_hash,
 };
-use tilo_fs_client::connection::{Capabilities, ServeObject, serve_connected};
+use tilo_fs_client::connection::{Capabilities, ServeObject, refuse_connected, serve_connected};
 use tilo_fs_client::wire::{FsReply, FsRequest};
+
+mod access;
+pub use access::{BlobAccess, DeviceAccounts, PeerOf, peer_account};
 
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -181,10 +184,23 @@ fn no_public_content() -> BlobError {
     BlobError::Refused("this device keeps no public content".into())
 }
 
-/// Serve `listener` on a thread of its own.
+/// Serve `listener` on a thread of its own, each connection opening the workspaces `access`
+/// lets the account at its other end open.
 pub fn spawn_blob_server(
     listener: tilo_socket::Listener,
     backend: Arc<dyn BlobBackend>,
+    access: Arc<dyn BlobAccess>,
+    runtime: tokio::runtime::Handle,
+) -> io::Result<std::thread::JoinHandle<()>> {
+    spawn_blob_server_seen_by(listener, backend, (access, peer_account), runtime)
+}
+
+/// [`spawn_blob_server`], each connection's account read by `peer_of`: the kernel's word in
+/// [`spawn_blob_server`], a test's stand-in for an account it cannot be.
+pub fn spawn_blob_server_seen_by(
+    listener: tilo_socket::Listener,
+    backend: Arc<dyn BlobBackend>,
+    (access, peer_of): (Arc<dyn BlobAccess>, PeerOf),
     runtime: tokio::runtime::Handle,
 ) -> io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
@@ -217,10 +233,21 @@ pub fn spawn_blob_server(
                             continue;
                         }
                     };
+                    // Read before a byte of the peer's: the account is the kernel's word, never
+                    // what the connection says of itself.
+                    let uid = match peer_of(&stream) {
+                        Ok(uid) => uid,
+                        Err(error) => {
+                            eprintln!("document media connection of an unknown account: {error}");
+                            continue;
+                        }
+                    };
+                    let caller = Caller::new(uid, &access);
                     let backend = Arc::clone(&backend);
                     let runtime = runtime.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = serve_connection(stream, backend, runtime).await {
+                        if let Err(error) = serve_connection(stream, caller, backend, runtime).await
+                        {
                             eprintln!("document media connection closed: {error}");
                         }
                     });
@@ -229,10 +256,59 @@ pub fn spawn_blob_server(
         })
 }
 
-/// Serve one accepted connection: read its handoff, then answer frames until
-/// the peer goes away.
-pub async fn serve_connection(
+/// The account a connection comes from, and what decides which workspaces it opens.
+#[derive(Clone)]
+struct Caller {
+    /// The kernel's word for it; `None` on a connection only this server's account can make.
+    uid: Option<u32>,
+    /// Whether it opens every workspace's media.
+    every: bool,
+    access: Arc<dyn BlobAccess>,
+    /// One ask at a time per connection: a connection that floods requests waits on its own.
+    asking: Arc<tokio::sync::Semaphore>,
+}
+
+impl Caller {
+    fn new(uid: Option<u32>, access: &Arc<dyn BlobAccess>) -> Self {
+        Self {
+            every: uid.is_none_or(|uid| access.every_workspace(uid)),
+            uid,
+            access: Arc::clone(access),
+            asking: Arc::new(tokio::sync::Semaphore::new(1)),
+        }
+    }
+
+    /// Whether this account may open `workspace`'s media, asked now: why not when it may not.
+    async fn may_open(&self, workspace: &str) -> Result<(), String> {
+        let Some(uid) = self.uid.filter(|_| !self.every) else {
+            return Ok(());
+        };
+        let holds = match self.asking.acquire().await {
+            Ok(_asking) => {
+                Arc::clone(&self.access)
+                    .holds(uid, workspace.to_owned())
+                    .await
+            }
+            Err(error) => Err(error.to_string()),
+        };
+        match holds {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!(
+                "account {uid} holds no workspace {workspace} on this computer, so its media is not open to it"
+            )),
+            Err(why) => Err(format!(
+                "whether account {uid} holds workspace {workspace} could not be asked, so its media is not open to it: {why}"
+            )),
+        }
+    }
+}
+
+/// Serve one accepted connection of `caller`'s: read its handoff, then answer frames until the
+/// peer goes away. An app's scope in a workspace the account may not open is refused with why,
+/// and the connection closed; each request on a scope asks again.
+async fn serve_connection(
     mut stream: tilo_socket::tokio::Stream,
+    caller: Caller,
     backend: Arc<dyn BlobBackend>,
     runtime: tokio::runtime::Handle,
 ) -> io::Result<()> {
@@ -240,12 +316,25 @@ pub async fn serve_connection(
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "handoff timed out"))??;
     let root: Arc<dyn ServeObject> = match actor {
-        BlobActor::App(scope) => Arc::new(ScopedBlobs {
-            scope,
+        BlobActor::App(scope) => {
+            if let Err(why) = caller.may_open(scope.workspace()).await {
+                // A peer that never asks is not waited for.
+                return tokio::time::timeout(HANDOFF_TIMEOUT, refuse_connected(stream, why))
+                    .await
+                    .unwrap_or(Ok(()));
+            }
+            Arc::new(ScopedBlobs {
+                scope,
+                caller,
+                backend,
+                runtime,
+            })
+        }
+        BlobActor::Session => Arc::new(SessionServer {
+            caller,
             backend,
             runtime,
         }),
-        BlobActor::Session => Arc::new(SessionServer { backend, runtime }),
     };
     serve_connected(stream, root).await
 }
@@ -270,6 +359,10 @@ fn checked_hash(hash: String) -> Result<String, String> {
 
 struct ScopedBlobs {
     scope: BlobScope,
+    /// Whose connection it is: asked again at each request, so an account that left the
+    /// workspace reads and writes nothing more of it through a scope it opened before. An upload
+    /// or a read already answered finishes.
+    caller: Caller,
     backend: Arc<dyn BlobBackend>,
     runtime: tokio::runtime::Handle,
 }
@@ -282,6 +375,7 @@ impl ServeObject for ScopedBlobs {
     ) -> Pin<Box<dyn Future<Output = Result<FsReply, String>> + Send + 'static>> {
         let capabilities = capabilities.clone();
         Box::pin(async move {
+            self.caller.may_open(self.scope.workspace()).await?;
             let scope = &self.scope;
             match request {
                 FsRequest::Put { bytes, mime } => {
@@ -556,6 +650,8 @@ impl ServeObject for Upload {
 }
 
 struct SessionServer {
+    /// Whose session it is: what decides which workspaces it opens.
+    caller: Caller,
     backend: Arc<dyn BlobBackend>,
     runtime: tokio::runtime::Handle,
 }
@@ -572,8 +668,10 @@ impl ServeObject for SessionServer {
                 FsRequest::SessionScope { workspace, app } => {
                     let scope =
                         BlobScope::new(workspace, app).map_err(|error| error.to_string())?;
+                    self.caller.may_open(scope.workspace()).await?;
                     let blobs = Arc::new(ScopedBlobs {
                         scope,
+                        caller: self.caller.clone(),
                         backend: Arc::clone(&self.backend),
                         runtime: self.runtime.clone(),
                     });
@@ -592,6 +690,7 @@ impl ServeObject for SessionServer {
                 } => {
                     let scope =
                         BlobScope::new(workspace, app).map_err(|error| error.to_string())?;
+                    self.caller.may_open(scope.workspace()).await?;
                     let hash = checked_hash(hash)?;
                     // Off this connection's own answer: what fetches the content comes back to
                     // the store this connection is served from, and would wait on itself here.

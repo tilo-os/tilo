@@ -313,6 +313,30 @@ impl Capabilities {
     }
 }
 
+/// Answer the peer's first call on `stream` with `why`, and close the connection: what a server
+/// says to a peer it serves nothing, which its client reads as the refusal it is rather than a
+/// connection that ended.
+///
+/// # Errors
+/// The peer's call could not be read, or the answer not written.
+pub async fn refuse_connected(stream: tilo_socket::tokio::Stream, why: String) -> io::Result<()> {
+    let (read, mut write) = tokio::io::split(stream);
+    let mut reader = FrameReader::new(read, FRAMING);
+    if let Some(Frame::Call { call, .. }) = reader.read_value_async::<Frame>().await? {
+        FRAMING
+            .write_value_async(
+                &mut write,
+                &Frame::Reply {
+                    call,
+                    reply: Err(why),
+                },
+            )
+            .await?;
+        tokio::io::AsyncWriteExt::flush(&mut write).await?;
+    }
+    tokio::io::AsyncWriteExt::shutdown(&mut write).await
+}
+
 /// Serve `root` to the peer on `stream` until it goes away. Calls are answered
 /// concurrently; every object the table holds is released when the connection
 /// ends.
