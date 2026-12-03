@@ -101,7 +101,7 @@ mod workspace_shortcuts;
 pub use imported_history::{IMPORTED_HISTORY_PREFIX, Imported, ImportedHistory};
 pub use shortcut_runs::{RunRefused, Taken, decides_invoked};
 mod keeping_devices;
-pub(crate) use keeping_devices::narrows_own_entry;
+pub(crate) use keeping_devices::resigns_own_entry;
 pub use keeping_devices::{WORKSPACE_KEEPING_DEVICES_KEY, holder_role, keeping_devices_of};
 pub(crate) mod change_hashes;
 pub(crate) mod seed;

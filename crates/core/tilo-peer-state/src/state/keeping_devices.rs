@@ -14,50 +14,129 @@ use crate::join::TransportHint;
 use automerge::transaction::Transactable as _;
 use automerge::{ObjType, ReadDoc as _, Value};
 use collab_types::signer::DeviceSigner;
+use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
 
 /// Key of the workspace's hosts in its governance: a map from each
 /// host's device key (hex) to its signed address (JSON).
 pub const WORKSPACE_KEEPING_DEVICES_KEY: &str = "keeping_devices_v1";
 
-/// The hosts `doc` names, ordered by device key. An entry this build cannot
-/// read, or one its host did not sign, is left out: whoever wrote the list,
-/// only a host's own signature names where it answers.
+/// Suffix of the key under which a host keeps its own word of where it answers now, beside the
+/// entry the workspace's administrators named it by ([`moved_key`]).
+const MOVED: &str = "/moved";
+
+/// The key of `device`'s own word of where it answers now, said of `entry`, the one the workspace
+/// names it by: an administrator who names it anew meanwhile, at any address, is not undone by it.
+fn moved_key(device: &[u8; 32], entry: &TransportHint) -> String {
+    let entry = blake3::hash(serde_json::to_string(entry).unwrap_or_default().as_bytes());
+    format!("{}{MOVED}/{}", hex::encode(device), entry.to_hex())
+}
+
+/// Take every word `device` said of where it answers out of `hosts`.
+fn unsay_moves(
+    doc: &mut automerge::AutoCommit,
+    hosts: &automerge::ObjId,
+    device: &[u8; 32],
+) -> Result<(), String> {
+    let said = format!("{}{MOVED}", hex::encode(device));
+    let words: Vec<String> = doc
+        .keys(hosts)
+        .filter(|key| key.starts_with(&said))
+        .collect();
+    words
+        .iter()
+        .try_for_each(|word| doc.delete(hosts, word.as_str()).map_err(err))
+}
+
+/// The hosts `doc` names, ordered by device key, each at the address it reads ([`named_hosts`]).
 #[must_use]
 pub fn keeping_devices_of(doc: &automerge::AutoCommit) -> Vec<TransportHint> {
+    named_hosts(doc)
+        .into_iter()
+        .map(|host| host.word.map_or(host.entry.0, |word| word.0))
+        .collect()
+}
+
+/// A host's signed address, and what it says when this build reads it.
+type Signed = (
+    TransportHint,
+    Option<tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1>,
+);
+
+/// A host as the workspace names it: the entry it was named by, and its own word of where it
+/// answers now when that word stands.
+struct NamedHost {
+    entry: Signed,
+    word: Option<Signed>,
+}
+
+/// The hosts `doc` names, ordered by device key. An entry this build cannot read, or one its host
+/// did not sign, is left out: whoever wrote the list, only a host's own signature names where it
+/// answers. A host's own word of where it answers now ([`moved_key`]) stands in for its entry
+/// while the entry stands and the word, signed by the same device, says no more than it
+/// ([`says_no_more`]): an administrator who takes the host out or names it anew while it moves
+/// is not undone by the move.
+fn named_hosts(doc: &automerge::AutoCommit) -> Vec<NamedHost> {
     let Ok(Some((Value::Object(ObjType::Map), hosts))) =
         doc.get(ROOT, WORKSPACE_KEEPING_DEVICES_KEY)
     else {
         return Vec::new();
     };
+    let signed = |key: &str, device: &[u8; 32]| -> Option<Signed> {
+        let (Value::Scalar(value), _) = doc.get(&hosts, key).ok()?? else {
+            return None;
+        };
+        let automerge::ScalarValue::Str(json) = value.as_ref() else {
+            return None;
+        };
+        let hint: TransportHint = serde_json::from_str(json).ok()?;
+        if hint.host.device_public_key != *device
+            || tilo_workspace_join::verify_transport_hint(&hint).is_err()
+        {
+            return None;
+        }
+        // Read as its certificate stood when it was issued: every device reads the same.
+        let said =
+            tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint_at(
+                &hint,
+                hint.host.issued_at_ns,
+            )
+            .ok();
+        Some((hint, said))
+    };
     doc.keys(&hosts)
-        .filter_map(|device| {
-            let (Value::Scalar(value), _) = doc.get(&hosts, device.as_str()).ok()?? else {
-                return None;
-            };
-            let automerge::ScalarValue::Str(json) = value.as_ref() else {
-                return None;
-            };
-            let hint: TransportHint = serde_json::from_str(json).ok()?;
-            (hex::encode(hint.host.device_public_key) == device
-                && tilo_workspace_join::verify_transport_hint(&hint).is_ok())
-            .then_some(hint)
+        .filter_map(|key| {
+            let mut device = [0; 32];
+            hex::decode_to_slice(&key, &mut device).ok()?;
+            let entry = signed(&key, &device)?;
+            let word = signed(&moved_key(&device, &entry.0), &device).filter(|word| {
+                entry
+                    .1
+                    .as_ref()
+                    .zip(word.1.as_ref())
+                    .is_some_and(|(entry, word)| says_no_more(entry, word))
+            });
+            Some(NamedHost { entry, word })
         })
         .collect()
 }
 
-/// Whether the change from `at` to `after` only narrows the address the device `author` signed
+/// Whether the change from `at` to `after` only signs anew the address the device `author` keeps
 /// for itself: the workspace's hosts and how many copies they keep read the same but for that
-/// device's own entry, which it signed again, saying no more than before. It may run none of the
-/// workspace's work, or none of its members', where it ran it; everything else it says of itself
-/// stays as it was. What a host may write whatever its person's role: an administrator naming a
-/// host is the workspace's trust in it, and it only takes back some of what it offered. Its
-/// certificate is judged at `at_ns`, the time of the write.
-pub(crate) fn narrows_own_entry(
+/// device's own word of where it answers now ([`moved_key`]), which stands. It may name where it
+/// answers now, and run none of the workspace's work, or none of its members', where it ran it;
+/// its role and everything else it says of itself stay as an administrator named them. What a
+/// host may write whatever its person's role: an administrator naming a host is the workspace's
+/// trust in it, and it only says where it moved or takes back some of what it offered.
+///
+/// It is judged where it was written, as every receiver judges it whatever else it holds: what an
+/// administrator wrote meanwhile prevails as the hosts are read ([`named_hosts`]). Its certificate
+/// is judged at `at_ns`, the time of the write, and the addresses must be ones a member's device
+/// may be sent to ([`reachable_entry`]).
+pub(crate) fn resigns_own_entry(
     (at, after): (&automerge::AutoCommit, &automerge::AutoCommit),
     author: &[u8; 32],
     at_ns: u64,
 ) -> bool {
-    use tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1;
     let copies = |doc: &automerge::AutoCommit| {
         doc.get(ROOT, super::COPY_POLICY_KEY)
             .ok()
@@ -81,28 +160,71 @@ pub(crate) fn narrows_own_entry(
                 _ => None,
             }
         };
-    let own = hex::encode(author);
-    let (Some(mut named), Some(mut written)) = (entries(at), entries(after)) else {
+    let host = |doc: &automerge::AutoCommit| {
+        named_hosts(doc)
+            .into_iter()
+            .find(|host| host.entry.0.host.device_public_key == *author)
+    };
+    let (Some(before), Some(mut named), Some(mut written)) =
+        (host(at), entries(at), entries(after))
+    else {
         return false;
     };
-    if named.remove(&own).is_none() || written.remove(&own).is_none() || named != written {
+    let own = moved_key(author, &before.entry.0);
+    named.remove(&own);
+    if written.remove(&own).is_none() || named != written {
         return false;
     }
-    let address = |doc: &automerge::AutoCommit| {
-        keeping_devices_of(doc)
-            .into_iter()
-            .find(|hint| hint.host.device_public_key == *author)
-            .and_then(|hint| WorkspaceDeviceHintV1::from_transport_hint_at(&hint, at_ns).ok())
-    };
-    let (Some(named), Some(written)) = (address(at), address(after)) else {
+    let Some((word, Some(said))) = host(after).and_then(|host| host.word) else {
         return false;
     };
+    tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint_at(
+        &word, at_ns,
+    )
+    .is_ok()
+        && !crate::workspace::saved_shortcut::workspace_revocations(at)
+            .is_revoked(&word.host.user_public_key, author)
+        && before
+            .entry
+            .1
+            .is_some_and(|entry| says_no_more(&entry, &said) && reachable_entry(&entry, &said))
+}
+
+/// Whether `written` is `named` but for where it answers, running no work `named` did not.
+fn says_no_more(
+    named: &tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1,
+    written: &tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1,
+) -> bool {
     let mut kept = written.clone();
     kept.runs_work = named.runs_work;
     kept.takes_members_work = named.takes_members_work;
-    kept == named
+    kept.endpoint_addr
+        .addrs
+        .clone_from(&named.endpoint_addr.addrs);
+    kept.packet_relay_url.clone_from(&named.packet_relay_url);
+    kept == *named
         && (named.runs_work || !written.runs_work)
         && (named.takes_members_work || !written.takes_members_work)
+}
+
+/// Whether every member's device may be sent where `entry` says its host answers, `named` saying
+/// where an administrator named it: there still, or at addresses its own device would sign
+/// ([`tilo_delivery_protocol::workspace_join::reachable`]), none unspecified, and its relay among
+/// them over https, or none. A dial proves the host's key in its QUIC handshake before anything
+/// is sent; a relay is spoken to before that, so it must prove its name.
+fn reachable_entry(named: &WorkspaceDeviceHintV1, entry: &WorkspaceDeviceHintV1) -> bool {
+    if (&entry.endpoint_addr, &entry.packet_relay_url)
+        == (&named.endpoint_addr, &named.packet_relay_url)
+    {
+        return true;
+    }
+    let addr = &entry.endpoint_addr;
+    let relays: Vec<String> = addr.relay_urls().map(ToString::to_string).collect();
+    let relay = &entry.packet_relay_url;
+    tilo_delivery_protocol::workspace_join::reachable(addr) == *addr
+        && addr.ip_addrs().all(|socket| !socket.ip().is_unspecified())
+        && relays.iter().all(|url| url.starts_with("https://"))
+        && (relays.contains(relay) || (relays.is_empty() && relay == "iroh:direct"))
 }
 
 /// How the holder whose signed address is `hint` holds the workspace, as the
@@ -199,14 +321,53 @@ impl PeerGovernanceMut<'_> {
             return Ok(false);
         }
         let json = serde_json::to_string(hint).map_err(|error| error.to_string())?;
+        let device = &hint.host.device_public_key;
         self.write(key, now, |doc| {
             let hosts = workspace_map(doc, WORKSPACE_KEEPING_DEVICES_KEY)?;
-            doc.put(
-                &hosts,
-                hex::encode(hint.host.device_public_key).as_str(),
-                json.as_str(),
-            )
-            .map_err(err)
+            // Named anew, the host's own word of where it moved since is the earlier naming's.
+            unsay_moves(doc, &hosts, device)?;
+            doc.put(&hosts, hex::encode(device).as_str(), json.as_str())
+                .map_err(err)
+        })
+    }
+
+    /// Say, as the host `hint` names and signed by its own device `key`, where it answers now:
+    /// its word beside its entry, read in the entry's place ([`keeping_devices_of`]). Returns
+    /// whether it changed the workspace.
+    ///
+    /// # Errors
+    /// Every member's device would refuse the word: no entry of its own is named, it says more
+    /// than that entry or names an address a member may not be sent to. Or the governance could
+    /// not be written.
+    pub fn author_own_address(
+        self,
+        hint: &TransportHint,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        tilo_workspace_join::verify_transport_hint(hint)?;
+        if self.peer.governance().keeping_devices().contains(hint) {
+            return Ok(false);
+        }
+        let json = serde_json::to_string(hint).map_err(|error| error.to_string())?;
+        let said = WorkspaceDeviceHintV1::from_transport_hint(hint).map_err(err)?;
+        let device = hint.host.device_public_key;
+        self.write(key, now, |doc| {
+            // Said only where every member takes it in: beside its own entry, saying no more.
+            let entry = named_hosts(doc)
+                .into_iter()
+                .find(|host| host.entry.0.host.device_public_key == device);
+            let takes = |named: &WorkspaceDeviceHintV1| {
+                says_no_more(named, &said) && reachable_entry(named, &said)
+            };
+            let entry = entry.map(|host| host.entry);
+            let Some((entry, _)) = entry.filter(|(_, named)| named.as_ref().is_some_and(takes))
+            else {
+                return Err("this host's address says more than the workspace names it by".into());
+            };
+            let hosts = workspace_map(doc, WORKSPACE_KEEPING_DEVICES_KEY)?;
+            doc.put(&hosts, moved_key(&device, &entry), json.as_str())
+                .map_err(err)
         })
     }
 
@@ -237,6 +398,7 @@ impl PeerGovernanceMut<'_> {
             };
             doc.delete(&hosts, hex::encode(device).as_str())
                 .map_err(err)?;
+            unsay_moves(doc, &hosts, device)?;
             if let Some((Value::Object(ObjType::Map), rows)) =
                 doc.get(ROOT, super::copies::HELD_COPIES_KEY).map_err(err)?
             {

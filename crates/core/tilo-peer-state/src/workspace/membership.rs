@@ -857,10 +857,10 @@ fn rows_permitted(
             if *row == GovernanceRow::Removals && this_device_cuts((at, after), before, &actor) {
                 continue;
             }
-            // A host signs its own address anew to take less than it offered, whatever its
-            // person's role: offering more is the administrators' to allow.
+            // A host signs its own address anew, where it answers now or to take less than it
+            // offered, whatever its person's role: offering more is the administrators' to allow.
             if *row == GovernanceRow::Hosts
-                && crate::state::narrows_own_entry(
+                && crate::state::resigns_own_entry(
                     (at, after),
                     &op.author.device_public_key,
                     op.at_ns,

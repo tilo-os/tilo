@@ -255,12 +255,12 @@ impl Workspaces {
     /// every member reads where the workspace is served from the replica it
     /// already holds. Naming it as it is named changes nothing. A host
     /// keeping another person's workspace, as neither its owner nor one of
-    /// its administrators, names no new address: its holders are that
-    /// person's to name, and the address it signed is the one they named. It
-    /// signs that address anew only to take less work than it says, as its
-    /// work setting changed. Nor does a host its owners have not named yet, other than the
-    /// device the workspace was founded on: whoever hands it the workspace
-    /// names it, in the role they chose for it.
+    /// its administrators, says only its own word beside the entry they named
+    /// it by: where it answers now, and less work than it says as its work
+    /// setting changed. Its role and the rest stay theirs to name. Nor does a
+    /// host its owners have not named yet, other than the device the
+    /// workspace was founded on: whoever hands it the workspace names it, in
+    /// the role they chose for it.
     pub(super) async fn name_own_host(&self, hosted: &mut HostedWorkspace) -> Result<(), String> {
         let addr = self.endpoint_addr();
         self.name_own_host_at(hosted, &addr).await
@@ -287,18 +287,24 @@ impl Workspaces {
         }
         let hint = if others {
             // A device signs its own address anew, as neither the workspace's owner nor one of
-            // its administrators, only to take less than it named: offering more is theirs to
-            // allow.
+            // its administrators, only where it answers now and to take less than it named:
+            // offering more is theirs to allow.
             let Some((named, wanted)) = self.own_address(hosted) else {
                 return Ok(());
             };
-            let mut narrowed = named.clone();
-            narrowed.runs_work &= wanted.runs_work;
-            narrowed.takes_members_work &= wanted.takes_members_work;
-            if narrowed == named {
+            let mut resigned = named.clone();
+            resigned.runs_work &= wanted.runs_work;
+            resigned.takes_members_work &= wanted.takes_members_work;
+            // Answering where it was named, it keeps the address as the administrators named it.
+            let at = tilo_delivery_protocol::workspace_join::reachable(addr);
+            if at != tilo_delivery_protocol::workspace_join::reachable(&named.endpoint_addr) {
+                resigned.packet_relay_url = relay_of(&at);
+                resigned.endpoint_addr = at;
+            }
+            if resigned == named {
                 return Ok(());
             }
-            narrowed
+            resigned
                 .transport_hint(&host.key)
                 .map_err(|error| error.to_string())?
         } else {
@@ -315,9 +321,12 @@ impl Workspaces {
             &host.key,
             now,
             |_, candidate| {
-                let named = candidate
-                    .governance_mut()
-                    .author_keeping_device(&hint, &host.key, now)?;
+                let governance = candidate.governance_mut();
+                let named = if others {
+                    governance.author_own_address(&hint, &host.key, now)?
+                } else {
+                    governance.author_keeping_device(&hint, &host.key, now)?
+                };
                 Ok((named, named))
             },
             |record, _| Ok(record.collaboration.clone()),
@@ -2037,10 +2046,7 @@ impl Workspaces {
         // An invitation is handed to whoever the link reaches, so what this
         // host answers at inside its own network stays out of it.
         let endpoint_addr = tilo_delivery_protocol::workspace_join::reachable(addr);
-        let packet_relay_url = endpoint_addr
-            .relay_urls()
-            .next()
-            .map_or_else(|| "iroh:direct".to_owned(), ToString::to_string);
+        let packet_relay_url = relay_of(&endpoint_addr);
         let claim = host.holder();
         let (runs_work, takes_members_work) = {
             let work = host.work.read_recover();
@@ -2215,4 +2221,11 @@ fn own_row_settled(
             .is_ok_and(|access| !access.member_user_roots.contains(&handed.user_public_key));
     drop(peer);
     settled
+}
+
+/// The relay a signed address names packets to go through: its first, or none.
+fn relay_of(addr: &EndpointAddr) -> String {
+    addr.relay_urls()
+        .next()
+        .map_or_else(|| "iroh:direct".to_owned(), ToString::to_string)
 }

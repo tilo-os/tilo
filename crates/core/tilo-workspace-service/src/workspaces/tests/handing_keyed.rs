@@ -352,19 +352,27 @@ async fn a_holder_that_comes_back_elsewhere_is_dialled_where_it_now_is() {
     }
 }
 
-/// Have `host` name itself in `workspace` at its address and a relay besides, as a holder does
-/// when its relay changes: the address the workspace names it at now.
+/// Have `host` name itself in `workspace` at a relay alone, as a holder does when its relay
+/// changes: the address the workspace names it at now, as its own copy reads at once.
 async fn name_elsewhere(host: &TestHost, workspace: &str) -> iroh_base::EndpointAddr {
-    let mut elsewhere = host.node_addr();
-    elsewhere.addrs.insert(iroh_base::TransportAddr::Relay(
-        "https://moved.relay.invalid".parse().unwrap(),
-    ));
+    let relay = "https://moved.relay.invalid".parse().unwrap();
+    let id = host.node_addr().id;
+    let elsewhere =
+        iroh_base::EndpointAddr::from_parts(id, [iroh_base::TransportAddr::Relay(relay)]);
     let held = host.workspaces().workspace(workspace).await.unwrap();
+    let mut held = held.lock().await;
     host.workspaces()
-        .name_own_host_at(&mut *held.lock().await, &elsewhere)
+        .name_own_host_at(&mut held, &elsewhere)
         .await
         .expect("the holder names its new address");
-    tilo_delivery_protocol::workspace_join::reachable(&elsewhere)
+    let read = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::from_transport_hint;
+    let named = held.peer().governance().keeping_devices();
+    let named: Vec<_> = named
+        .iter()
+        .filter_map(|hint| Some(read(hint).ok()?.endpoint_addr))
+        .collect();
+    assert!(named.contains(&elsewhere), "named at {named:?}");
+    elsewhere
 }
 
 /// The person's computer and their server hold the person's own workspace, linked. The holder
@@ -475,4 +483,43 @@ async fn a_holder_that_moves_keeps_its_live_link() {
         "the dial after the link ended went to the address the holder was named at last"
     );
     bounded("the other holder stopping", STARTS_WITHIN, stays.shutdown()).await;
+}
+
+/// A server keeping another person's workspace, whose own person edits it but neither owns nor
+/// administers it, names itself elsewhere: the owner's computer takes the address in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_keeping_another_persons_workspace_is_reached_where_it_moved() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let root = |seed| ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+    let (desk_key, desk_cert) = device_cert(&root(1), "computer", DeviceCapabilities::member());
+    let (key, cert) = device_cert(&root(2), "keeping server", DeviceCapabilities::member());
+    let (desk, _desk_keys) = bounded(
+        "the computer starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[0].path(), &desk_key, &desk_cert),
+    )
+    .await;
+    let shared = desk.workspaces().create("Shared").await.unwrap().workspace;
+    let (server, _server_keys) = bounded(
+        "the server starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[1].path(), &key, &cert),
+    )
+    .await;
+    let workspaces = desk.workspaces();
+    let pair = (key.clone(), cert.clone());
+    crate::workspaces::fixtures::admit_device_as(workspaces, &shared, &desk_cert, 7, pair).await;
+    let handed = workspaces.attach_server(
+        &shared,
+        cert.device_public_key,
+        server.node_addr(),
+        CopyRole::KeyHolder,
+    );
+    bounded("the computer handing it over", HANDED_WITHIN, handed)
+        .await
+        .expect("the server takes the workspace");
+    let named = name_elsewhere(&server, &shared).await;
+    dialled_at(workspaces, &shared, cert.device_public_key, &named).await;
+    bounded("the server stopping", STARTS_WITHIN, server.shutdown()).await;
+    bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
 }

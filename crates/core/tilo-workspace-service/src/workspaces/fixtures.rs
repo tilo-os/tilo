@@ -2484,6 +2484,17 @@ pub async fn admit_device(
     owner: &DeviceCert,
     seed: u8,
 ) -> (ed25519_dalek::SigningKey, DeviceCert) {
+    admit_device_as(workspaces, workspace, owner, seed, guest_device()).await
+}
+
+/// [`admit_device`] of the device `key` certifies as `cert`.
+pub async fn admit_device_as(
+    workspaces: &Workspaces,
+    workspace: &str,
+    owner: &DeviceCert,
+    seed: u8,
+    (key, cert): (ed25519_dalek::SigningKey, DeviceCert),
+) -> (ed25519_dalek::SigningKey, DeviceCert) {
     let token = [seed; 8];
     let issued = workspaces
         .pre_admit(
@@ -2497,7 +2508,6 @@ pub async fn admit_device(
         )
         .await
         .unwrap();
-    let (key, cert) = guest_device();
     let reply = workspaces
         .admit_proven(
             issued.signed_invitation,

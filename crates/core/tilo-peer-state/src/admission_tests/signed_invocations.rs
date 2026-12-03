@@ -2249,13 +2249,21 @@ fn name_host(
 /// The address the host `cert` signs with `key`, saying it runs the workspace's work and, when
 /// `members`, its members' too. Signed as the host signed it while its certificate was current,
 /// whatever the clock of the test reads.
-fn address((key, cert): (&SigningKey, &DeviceCert), members: bool) -> crate::join::TransportHint {
+fn address(host: (&SigningKey, &DeviceCert), members: bool) -> crate::join::TransportHint {
+    address_with(host, |hint| hint.takes_members_work = members)
+}
+
+/// [`address`], `edit`ed before it is signed.
+fn address_with(
+    (key, cert): (&SigningKey, &DeviceCert),
+    edit: impl FnOnce(&mut tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1),
+) -> crate::join::TransportHint {
     let workspace = tilo_server_protocol::WorkspaceId::parse(WORKSPACE).unwrap();
-    let hint = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
+    let mut hint = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
         version: 1,
         holds_keys: true,
         runs_work: true,
-        takes_members_work: members,
+        takes_members_work: false,
         label: String::new(),
         cloud: false,
         origin: None,
@@ -2267,6 +2275,7 @@ fn address((key, cert): (&SigningKey, &DeviceCert), members: bool) -> crate::joi
         device_certificate: cert.clone(),
         packet_relay_url: "iroh:direct".into(),
     };
+    edit(&mut hint);
     tilo_workspace_join::sign_transport_hint(
         tilo_workspace_join::TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1,
         serde_json::to_string(&hint).unwrap(),
@@ -2779,53 +2788,130 @@ tilo_test_env::scenario! {
 }
 
 tilo_test_env::scenario! {
-    fn a_host_signs_its_own_address_again_only_to_offer_less;
+    fn a_host_signs_its_own_address_again_only_where_its_entry_answers;
 
-    phase a_hosts_narrowing_of_its_own_address_is_taken_whatever_its_role;
+    phase a_host_says_where_it_answers_now_and_no_more_whatever_its_role;
     {
+        // Its role and work stay as the owner named them: it may run less, and answer elsewhere
+        // where every member's device may be sent, until its person revokes it.
         let (mut receiver, a, _ac, b, _bc, now) = seeded_with(RevocationList::new());
-        let (key, cert) = allowed_host(&mut receiver, (&a, &b), now);
+        let (key, cert, _) = add_member_with(&mut receiver, &a, now, 31, 32);
+        let (other_key, other, _) = add_member_with(&mut receiver, &a, now, 33, 34);
+        for host in [(&key, &cert), (&other_key, &other)] {
+            name_host(&mut receiver, host, &b, false, now);
+        }
         receiver
             .governance_mut()
             .set_member_role(cert.user_public_key, crate::join::Role::Viewer, &a, now)
             .unwrap();
-        let narrowed = address((&key, &cert), false);
-        assert_eq!(
-            receiver.governance_mut().author_keeping_device(&narrowed, &key, now),
-            Ok(true)
-        );
-        assert!(receiver.governance().keeping_devices().contains(&narrowed));
+        let at = |relay: &str, packets: &str, socket: &str| {
+            address_with((&key, &cert), |hint| {
+                let addrs = &mut hint.endpoint_addr.addrs;
+                addrs.insert(iroh_base::TransportAddr::Relay(relay.parse().unwrap()));
+                addrs.insert(iroh_base::TransportAddr::Ip(socket.parse().unwrap()));
+                hint.packet_relay_url = packets.into();
+            })
+        };
+        let (https, plain) = ("https://moved.relay.invalid/", "http://plain.relay.invalid/");
+        for (what, word, taken) in [
+            ("less work", address_with((&key, &cert), |hint| hint.runs_work = false), true),
+            ("its relay and an address anyone dials", at(https, https, "203.0.114.7:7"), true),
+            ("another role", address_with((&key, &cert), |hint| (hint.holds_keys, hint.runs_work) = (false, false)), false),
+            ("more work", address((&key, &cert), true), false),
+            ("another host's entry", address_with((&other_key, &other), |hint| hint.runs_work = false), false),
+            ("a loopback address beside its relay", at(https, https, "127.0.0.1:7"), false),
+            ("an unspecified address", at(https, https, "0.0.0.0:7"), false),
+            ("a relay over plain http", at(plain, plain, "203.0.114.7:7"), false),
+            ("a relay none of its own", at(https, plain, "203.0.114.7:7"), false),
+        ] {
+            let said = receiver.governance_mut().author_own_address(&word, &key, now);
+            assert_eq!(said.is_ok(), taken, "{what}: {said:?}");
+            // Refused before it is written, but for another device's word its signer cannot say.
+            let before = said.is_err_and(|why| why.ends_with("than the workspace names it by"));
+            assert!(taken || before || what.starts_with("another host"), "{what}");
+            assert_eq!(receiver.governance().keeping_devices().contains(&word), taken, "{what}");
+        }
+        // Named at a relay over plain http, a host still takes less where it was named.
+        let plain_at = |hint: &mut tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1| {
+            let relay = iroh_base::TransportAddr::Relay(plain.parse().unwrap());
+            hint.endpoint_addr.addrs.insert(relay);
+            hint.packet_relay_url = plain.into();
+        };
+        let entry = address_with((&other_key, &other), plain_at);
+        assert!(receiver.governance_mut().author_keeping_device(&entry, &b, now).unwrap());
+        let less = address_with((&other_key, &other), |hint| { plain_at(hint); hint.runs_work = false; });
+        let said = receiver.governance_mut().author_own_address(&less, &other_key, now);
+        assert!(said.is_ok() && receiver.governance().keeping_devices().contains(&less), "{said:?}");
+        let mut revoked = RevocationEntry {
+            user_public_key: cert.user_public_key,
+            revoked_device_public_key: cert.device_public_key,
+            revoked_at_ns: cert.issued_at_ns + 1,
+            reason: RevocationReason::Compromised,
+            signature: [0; 64],
+        };
+        sign_revocation_entry(&mut revoked, &crate::fixture::key(31)).unwrap();
+        assert!(receiver.governance_mut().publish_member_revocations(&[revoked], &b, now).unwrap());
+        let again = at(https, https, "203.0.114.8:7");
+        assert!(receiver.governance_mut().author_own_address(&again, &key, now).is_err(), "revoked");
     }
 
-    phase the_same_host_widening_it_again_is_refused;
+    phase a_hosts_word_does_not_undo_its_administrators;
     {
-        let (mut receiver, a, _ac, b, _bc, now) = seeded_with(RevocationList::new());
+        // Whichever a member's device takes in first: the word, or the owner taking the host out,
+        // naming it as a store or renaming it. An address under the host's name that another
+        // device signed names no host.
+        use automerge::{ReadDoc as _, transaction::Transactable as _};
+        let (mut receiver, a, _ac, b, bc, now) = seeded_with(RevocationList::new());
         let (key, cert, _) = add_member_with(&mut receiver, &a, now, 31, 32);
         name_host(&mut receiver, (&key, &cert), &b, false, now);
-        let widened = address((&key, &cert), true);
-        assert!(
-            receiver
-                .governance_mut()
-                .author_keeping_device(&widened, &key, now)
-                .is_err()
-        );
-        assert!(!receiver.governance().keeping_devices().contains(&widened));
-    }
-
-    phase a_host_writing_another_hosts_entry_is_refused;
-    {
-        let (mut receiver, a, _ac, b, _bc, now) = seeded_with(RevocationList::new());
-        let (key, _cert) = allowed_host(&mut receiver, (&a, &b), now);
-        let (other_key, other, _) = add_member_with(&mut receiver, &a, now, 33, 34);
-        name_host(&mut receiver, (&other_key, &other), &b, true, now);
-        // The other host's own narrowed address, written by this host.
-        let narrowed = address((&other_key, &other), false);
-        assert!(
-            receiver
-                .governance_mut()
-                .author_keeping_device(&narrowed, &key, now)
-                .is_err()
-        );
-        assert!(!receiver.governance().keeping_devices().contains(&narrowed));
+        let host = cert.device_public_key;
+        let since = |from: &StatePeer| -> Vec<Vec<u8>> {
+            let heads = receiver.admitted_workspace().unwrap().clone().get_heads();
+            let changes = from.admitted_workspace().unwrap().clone().get_changes(&heads);
+            changes.into_iter().map(|change| change.raw_bytes().to_vec()).collect()
+        };
+        let take = |peer: &mut StatePeer, changes: &[Vec<u8>]| {
+            let changes = changes.to_vec();
+            let message = NeighbourMsg::SyncResp { changes, workspace: WORKSPACE.into() };
+            peer.receive_from(crate::fixture::origin(&b), message, now).ok();
+        };
+        let read = |peer: &StatePeer| {
+            let named = peer.governance().keeping_devices();
+            named.into_iter().find(|hint| hint.host.device_public_key == host)
+        };
+        let mut moved = receiver.clone();
+        let said = address_with((&key, &cert), |hint| hint.runs_work = false);
+        assert_eq!(moved.governance_mut().author_own_address(&said, &key, now), Ok(true));
+        let (word, mut taken) = (since(&moved), receiver.clone());
+        take(&mut taken, &word);
+        assert_eq!(read(&taken), Some(said), "a member's device takes the word in");
+        let store = address_with((&key, &cert), |hint| hint.holds_keys = false);
+        let renamed = address_with((&key, &cert), |hint| hint.label = "renamed".into());
+        let elsewhere = address_with((&key, &cert), |hint| hint.packet_relay_url = "https://named.relay.invalid/".into());
+        for (what, kept) in [("taken out", None), ("a store", Some(&store)), ("renamed", Some(&renamed)), ("named elsewhere", Some(&elsewhere))] {
+            let mut administrator = receiver.clone();
+            let governance = administrator.governance_mut();
+            assert!(match kept {
+                Some(entry) => governance.author_keeping_device(entry, &b, now),
+                None => governance.author_keeping_device_removed(&host, &b, now),
+            }
+            .unwrap());
+            let theirs = since(&administrator);
+            let heads = [[&theirs, &word], [&word, &theirs]].map(|order| {
+                let mut peer = receiver.clone();
+                for changes in order {
+                    take(&mut peer, changes);
+                }
+                assert_eq!(read(&peer).as_ref(), kept, "{what}, in either order");
+                peer.admitted_workspace().unwrap().clone().get_heads()
+            });
+            assert_eq!(heads[0], heads[1], "{what}: two devices hold the same, whatever came first");
+        }
+        let mut doc = receiver.admitted_workspace().unwrap().clone();
+        let hosts = doc.get(automerge::ROOT, crate::state::WORKSPACE_KEEPING_DEVICES_KEY);
+        let Some((_, hosts)) = hosts.unwrap() else { panic!("the workspace names its hosts") };
+        let forged = address((&b, &bc), false);
+        doc.put(&hosts, hex::encode(host), serde_json::to_string(&forged).unwrap()).unwrap();
+        assert!(!crate::state::keeping_devices_of(&doc).contains(&forged));
     }
 }
