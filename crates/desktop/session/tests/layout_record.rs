@@ -286,8 +286,10 @@ fn bar_now(session: &Session, tab: u64) -> Option<(f64, f64, f64, f64)> {
 }
 
 /// The bars of the windows of the places `first` and `second`, read from one frame once both
-/// stand side by side: a window opened beside another takes half the row a frame after the first
-/// one still filled it, so a bar read before that is where no bar stands by the time it is
+/// stand side by side and each carries its window's menu: a window opened beside another takes
+/// half the row a frame after the first one still filled it, and a bar shows the window's menu
+/// only once the session knows the window, where the bar showed nothing before. A bar read before
+/// either is where no bar stands, or shows room free where the menu stands, by the time it is
 /// pressed.
 fn bars_of(
     session: &mut Session,
@@ -297,7 +299,16 @@ fn bars_of(
     crate::common::wait_for(session, "the windows' bars side by side", |session| {
         let (a, b) = (bar_now(session, first)?, bar_now(session, second)?);
         let apart = a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0;
-        apart.then_some((a, b))
+        let menus = session.shell_controls("This window");
+        let carries_menu = |bar: (f64, f64, f64, f64)| {
+            menus.iter().any(|menu| {
+                menu.0 >= bar.0
+                    && menu.0 + menu.2 <= bar.0 + bar.2
+                    && menu.1 >= bar.1
+                    && menu.1 + menu.3 <= bar.1 + bar.3
+            })
+        };
+        (apart && carries_menu(a) && carries_menu(b)).then_some((a, b))
     })
 }
 
