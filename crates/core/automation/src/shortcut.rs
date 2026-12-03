@@ -607,7 +607,10 @@ pub enum TriggerSpec {
         mode: String,
         transition: FocusTransition,
     },
-    /// The network changed; each set field narrows which changes count.
+    /// The network changed; each set field narrows which changes count. `network` names the
+    /// connection come onto, and, with `Some(false)`, the one left, so leaving it for another
+    /// network counts even while the device stays connected. Without a name, `connected` narrows
+    /// to the state after the change: `Some(true)` connected, `Some(false)` disconnected.
     NetworkChanged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         network: Option<String>,

@@ -1589,24 +1589,18 @@ impl Runner {
     /// nothing extra, and each is read from what the workspace publishes, never a splat of
     /// everything this host holds.
     async fn host_inputs(&self, firing: &Firing) -> Map<String, Value> {
-        let declared: Option<Vec<String>> = self
-            .armed
-            .iter()
-            .find(|armed| {
-                armed.workspace == firing.workspace && armed.shortcut.id == firing.shortcut
-            })
-            .map(|armed| {
-                armed
-                    .shortcut
-                    .inputs
-                    .iter()
-                    .filter(|input| input.ty == tilo_actions::params::ParamType::Object)
-                    .map(|input| input.name.to_string())
-                    .collect()
-            });
-        let Some(declared) = declared else {
+        let Some(armed) = self.armed.iter().find(|armed| {
+            armed.workspace == firing.workspace && armed.shortcut.id == firing.shortcut
+        }) else {
             return Map::new();
         };
+        let declared: Vec<String> = armed
+            .shortcut
+            .inputs
+            .iter()
+            .filter(|input| input.ty == tilo_actions::params::ParamType::Object)
+            .map(|input| input.name.to_string())
+            .collect();
         let mut inputs = Map::new();
         for name in declared {
             match name.as_str() {
@@ -1617,10 +1611,11 @@ impl Runner {
                     inputs.insert(name, self.emoji_input(&firing.workspace).await);
                 }
                 CONTEXT_INPUT => {
-                    inputs.insert(
-                        name,
-                        serde_json::to_value(&firing.context).unwrap_or(Value::Null),
-                    );
+                    if let Some((name, value)) =
+                        crate::automation::context_input(&armed.shortcut, &firing.context)
+                    {
+                        inputs.insert(name, value);
+                    }
                 }
                 _ => {}
             }

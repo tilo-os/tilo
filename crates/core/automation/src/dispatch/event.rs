@@ -323,6 +323,23 @@ pub struct SourceEvent {
     pub payload: Map<String, Value>,
 }
 
+/// The device's connection to the network changing: a crossing between offline and connected,
+/// or another connection while it stays connected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkEvent {
+    /// The connection come onto, where the device is connected after the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    /// The connection left, where the change moved off one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+    /// Whether the device reaches the network after the change.
+    pub connected: bool,
+    /// When the change was seen, ms since the epoch: what tells one switch from the next.
+    #[serde(default)]
+    pub at_ms: i64,
+}
+
 /// Either kind of event.
 #[derive(Clone, Copy, Debug)]
 pub enum Event<'a> {
@@ -334,6 +351,7 @@ pub enum Event<'a> {
     Source(&'a SourceEvent),
     Invocation(&'a InvocationEvent),
     Presence(&'a PresenceEvent),
+    Network(&'a NetworkEvent),
 }
 
 /// One invocation the device that keeps the workspace was asked for, as a webhook sees it.
@@ -397,6 +415,13 @@ impl Event<'_> {
             Self::Presence(event) => {
                 format!("presence\0{}\0{}", event.workspace, event.fingerprint)
             }
+            Self::Network(event) => format!(
+                "network\0{}\0{}\0{}\0{}",
+                event.network.as_deref().unwrap_or_default(),
+                event.left.as_deref().unwrap_or_default(),
+                event.connected,
+                event.at_ms
+            ),
         }
     }
 
@@ -442,6 +467,12 @@ impl Event<'_> {
                 "workspace": event.workspace,
                 "data": {"here": event.here},
             }),
+            Self::Network(event) => json!({
+                "network": event.network,
+                "left": event.left,
+                "connected": event.connected,
+                "at_ms": event.at_ms,
+            }),
         }
     }
 
@@ -472,7 +503,8 @@ impl Event<'_> {
             Self::Source(event) => Some(&event.workspace),
             Self::Invocation(event) => Some(&event.workspace),
             Self::Presence(event) => Some(&event.workspace),
-            Self::Connector(_) => None,
+            // A device's connection is the device's, never one workspace's.
+            Self::Connector(_) | Self::Network(_) => None,
         }
     }
 
@@ -510,7 +542,8 @@ impl Event<'_> {
             | Self::Time(_)
             | Self::Source(_)
             | Self::Invocation(_)
-            | Self::Presence(_) => {}
+            | Self::Presence(_)
+            | Self::Network(_) => {}
         }
         context
     }

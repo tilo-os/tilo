@@ -62,7 +62,17 @@ fn trigger_text(trigger: &TriggerSpec) -> String {
         TriggerSpec::NetworkChanged { network, connected } => {
             let mut line = String::from("when the network changes");
             if let Some(network) = network {
-                let _ = write!(line, " to {}", quoted(network));
+                // `disconnected` names the connection it leaves, not the one it comes onto.
+                let _ = write!(
+                    line,
+                    " {} {}",
+                    if *connected == Some(false) {
+                        "from"
+                    } else {
+                        "to"
+                    },
+                    quoted(network)
+                );
             }
             if let Some(connected) = connected {
                 line.push_str(if *connected {
@@ -385,6 +395,40 @@ fn source_change(rest: &str) -> Result<TriggerSpec, String> {
     })
 }
 
+/// The network-changed trigger after `when the network changes`.
+fn network_trigger(rest: &str) -> Result<TriggerSpec, String> {
+    let rest = rest.trim_start();
+    if let Some(rest) = rest.strip_prefix("from ") {
+        let (network, after) = text_at(rest)?;
+        if after.trim() != "disconnected" {
+            return Err(
+                "`from` names a connection the device left, so it goes with `disconnected`".into(),
+            );
+        }
+        return Ok(TriggerSpec::NetworkChanged {
+            network: Some(network),
+            connected: Some(false),
+        });
+    }
+    let (network, rest) = match rest.strip_prefix("to ") {
+        Some(rest) => {
+            let (network, after) = text_at(rest)?;
+            (Some(network), after)
+        }
+        None => (None, rest),
+    };
+    let connected = match rest.trim() {
+        "" => None,
+        "connected" => Some(true),
+        "disconnected" => Some(false),
+        other => return Err(format!("`{other}` is not `connected` or `disconnected`")),
+    };
+    if network.is_some() && connected == Some(false) {
+        return Err("write `from` for the connection the device left".into());
+    }
+    Ok(TriggerSpec::NetworkChanged { network, connected })
+}
+
 fn trigger_of(text: &str) -> Result<TriggerSpec, String> {
     let text = text.trim();
     if let Some((offset_secs, rest)) = offset_at(text) {
@@ -445,20 +489,7 @@ fn trigger_of(text: &str) -> Result<TriggerSpec, String> {
         return quoted_event(rest);
     }
     if let Some(rest) = text.strip_prefix("when the network changes") {
-        let (network, rest) = match rest.trim_start().strip_prefix("to ") {
-            Some(rest) => {
-                let (network, after) = text_at(rest)?;
-                (Some(network), after)
-            }
-            None => (None, rest),
-        };
-        let connected = match rest.trim() {
-            "" => None,
-            "connected" => Some(true),
-            "disconnected" => Some(false),
-            other => return Err(format!("`{other}` is not `connected` or `disconnected`")),
-        };
-        return Ok(TriggerSpec::NetworkChanged { network, connected });
+        return network_trigger(rest);
     }
     if let Some(rest) = text.strip_prefix("when a device comes near") {
         if rest.trim().is_empty() {
@@ -873,4 +904,22 @@ fn number_at(text: &str) -> Option<(Value, &str)> {
     let (head, rest) = text.split_at(end);
     let number: serde_json::Number = head.parse().ok()?;
     Some((Value::Number(number), rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disconnected_network_line_reads_from() {
+        let trigger = TriggerSpec::NetworkChanged {
+            network: Some("Home".to_owned()),
+            connected: Some(false),
+        };
+        let line = trigger_line(&trigger);
+        assert_eq!(line, "when the network changes from \"Home\" disconnected");
+        assert_eq!(trigger_of_line(&line), Ok(trigger));
+        assert!(trigger_of_line("when the network changes from \"Home\" connected").is_err());
+        assert!(trigger_of_line("when the network changes to \"Home\" disconnected").is_err());
+    }
 }

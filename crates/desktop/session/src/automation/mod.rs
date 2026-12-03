@@ -21,9 +21,14 @@ use settings_store::notification_policy::NotificationPolicy;
 use tilo_actions::InvocationId;
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::{ActionProvider, InvokeRequest, RemoteActionTarget};
-use tilo_app_host::automation::{chord_target, fired_context};
+use tilo_app_host::automation::{chord_target, context_input, fired_context};
 use tilo_app_host::triggers::{Armed, Firing, armed, seen_here};
+use tilo_automation::dispatch::{
+    Armed as DispatchedArmed, Event as DispatchedEvent, Firer as DispatchedFirer, NetworkEvent,
+    dispatch as dispatch_event,
+};
 use tilo_automation::{FOCUS_DO_NOT_DISTURB, FOCUS_SCHEDULE, FocusTransition, TriggerSpec};
+use tilo_connectivity_service::model::{Connectivity, LinkKind, Network};
 use tilo_lock::MutexRecover as _;
 use tilo_session_core::desktop::state::DesktopHandle;
 
@@ -46,6 +51,46 @@ impl FocusState {
             FOCUS_SCHEDULE => Some(self.focus),
             _ => None,
         }
+    }
+}
+
+/// How the device reaches the network, as a network-changed trigger answers it: whether it is
+/// connected at all, and the connection its traffic leaves on when it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetworkState {
+    pub connected: bool,
+    /// The connection the traffic leaves on, as the device names it; `None` with none.
+    pub network: Option<String>,
+}
+
+impl NetworkState {
+    /// What `reading` says the device's connection is; `None` while it has read nothing at all.
+    #[must_use]
+    pub fn of(reading: &Network) -> Option<Self> {
+        let link = reading
+            .link
+            .as_ref()
+            .filter(|link| link.kind != LinkKind::Offline);
+        let connected = match reading.connectivity {
+            Connectivity::Offline => false,
+            // A check that never ran or could not answer leaves the connection the traffic
+            // leaves on to say, as the top bar's glyph does.
+            Connectivity::Unknown if reading.link.is_none() => return None,
+            Connectivity::Unknown => link.is_some(),
+            // A portal or a limited connection is still a network the device stands on.
+            Connectivity::Portal | Connectivity::Limited | Connectivity::Full => true,
+        };
+        // A connection's name is kept only while it is up: a link a torn-down read still names
+        // would otherwise make the next arrival look like leaving the same network.
+        let network = connected
+            .then(|| link.and_then(|link| link.name.clone()))
+            .flatten();
+        // A connection being brought up reads as connected before it names one: learn nothing
+        // until it does, so the arrival that names it is the switch.
+        if connected && network.is_none() {
+            return None;
+        }
+        Some(Self { connected, network })
     }
 }
 
@@ -73,6 +118,13 @@ pub struct Automation {
     running: Option<BTreeSet<String>>,
     /// The focus modes at the last look; `None` before the first.
     focus: Option<FocusState>,
+    /// The device's connection at the last look; `None` before the first.
+    network: Option<NetworkState>,
+    /// The services revision whose connection was last read.
+    network_at: Option<u64>,
+    /// The moment the last network event was seen, so two switches in one millisecond are still
+    /// two events.
+    network_ms: i64,
     /// When the apps and focus modes were last looked at.
     last_tick: RefCell<Option<Instant>>,
 }
@@ -109,8 +161,39 @@ impl Automation {
             armed_at: None,
             running: None,
             focus: None,
+            network: None,
+            network_at: None,
+            network_ms: 0,
             last_tick: RefCell::new(None),
         }
+    }
+
+    /// Read the device's connection when the services moved since the last look: a switch it
+    /// answers starts the shortcuts that name it, once per switch. The first look only learns,
+    /// and a pass in which nothing of the services moved reads nothing.
+    pub fn follow_network(&mut self, services: &tilo_service::Services) {
+        let revision = services.revision();
+        if self.network_at == Some(revision) {
+            return;
+        }
+        self.network_at = Some(revision);
+        let Some(now) = services
+            .published::<Network>(tilo_connectivity_service::NETWORK)
+            .and_then(|reading| NetworkState::of(&reading))
+        else {
+            return;
+        };
+        let before = self.network.replace(now.clone());
+        let at_ms = self
+            .network_ms
+            .saturating_add(1)
+            .max(tilo_clock::unix_now_ms_i64());
+        let Some(event) = network_event(before.as_ref(), &now, at_ms) else {
+            return;
+        };
+        self.network_ms = at_ms;
+        let firings = network_firings(&self.armed_now, &event);
+        self.start(&firings);
     }
 
     /// Look at the apps and focus modes when it is time, and start whatever fired. Once per pass.
@@ -193,7 +276,7 @@ impl Automation {
     fn arm(&mut self) {
         let revocations = &self.revocations;
         let person = &self.person;
-        self.armed_now = self.handle.read(|tree| {
+        self.armed_now = runnable(self.handle.read(|tree| {
             armed(
                 &tree.workspaces,
                 // A workspace this device keeps arms against what its governance revokes. One it
@@ -205,7 +288,7 @@ impl Automation {
                 |workspace, saver| crate::identity::person_in(workspace, person) == saver,
                 tilo_clock::unix_now_ns(),
             )
-        });
+        }));
         self.armed_at = Some(self.handle.revision());
     }
 
@@ -352,6 +435,81 @@ fn focus_switched(armed: &[Armed], before: Option<FocusState>, now: FocusState) 
             ]
         })
     })
+}
+
+/// The shortcuts a session may start: a paused one takes in what happens and answers none of it.
+fn runnable(armed: Vec<Armed>) -> Vec<Armed> {
+    armed
+        .into_iter()
+        .filter(|armed| !armed.shortcut.paused)
+        .collect()
+}
+
+/// The event of the device moving from `before` to `now`, where that is a switch a trigger
+/// answers: a crossing between offline and connected, or another connection while it stays
+/// connected (both readings naming one, so a link read that failed does not flap). The first
+/// look (`before` is `None`) only learns.
+fn network_event(
+    before: Option<&NetworkState>,
+    now: &NetworkState,
+    at_ms: i64,
+) -> Option<NetworkEvent> {
+    let before = before?;
+    let crossed = before.connected != now.connected;
+    let switched = before.connected
+        && now.connected
+        && before.network.is_some()
+        && now.network.is_some()
+        && before.network != now.network;
+    if !crossed && !switched {
+        return None;
+    }
+    Some(NetworkEvent {
+        network: now.connected.then(|| now.network.clone()).flatten(),
+        // Only a device that was on a network leaves one.
+        left: before.connected.then(|| before.network.clone()).flatten(),
+        connected: now.connected,
+        at_ms,
+    })
+}
+
+/// The firings `event` causes among `armed`, through the device's one dispatcher, which decides
+/// the trigger, the inputs and the invocation id.
+fn network_firings(armed: &[Armed], event: &NetworkEvent) -> Vec<Firing> {
+    let event = DispatchedEvent::Network(event);
+    let mut firings = Vec::new();
+    for armed in armed {
+        let fired = dispatch_event(
+            &[DispatchedArmed {
+                firer: DispatchedFirer {
+                    shortcut: &armed.shortcut.id,
+                    saver: &armed.saver,
+                },
+                shortcut: &armed.shortcut,
+            }],
+            event,
+        );
+        firings.extend(fired.firings.into_iter().map(|fired| {
+            let mut context = event.context(fired.trigger.kind());
+            context.workspace.clone_from(&armed.workspace);
+            let mut inputs = fired.inputs;
+            if let Some((name, value)) = context_input(&armed.shortcut, &context) {
+                inputs.insert(name, value);
+            }
+            Firing {
+                workspace: armed.workspace.clone(),
+                shortcut: armed.shortcut.id.clone(),
+                trigger: fired.trigger,
+                invocation: fired.invocation,
+                inputs,
+                context,
+                saver: armed.saver.clone(),
+                agent: armed.agent.clone(),
+                answers: None,
+            }
+        }));
+    }
+    firings
 }
 
 #[cfg(test)]

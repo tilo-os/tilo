@@ -3593,6 +3593,11 @@ impl Session {
     /// Start the shortcuts whose triggers fired since the last pass.
     pub(crate) fn follow_automation(&mut self) {
         self.automation.settle();
+        // The device's connection is a reading its services publish: a pass in which nothing of
+        // them moved cannot have changed it. A switch it answers starts the shortcuts that name
+        // it, once per switch.
+        self.automation
+            .follow_network(&self.shared.services.borrow());
         // The chords the armed shortcuts answer are the table's own chords
         // from here on: the keys claim them for the automation host instead
         // of the desktop, and the guide shows what each runs.

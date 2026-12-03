@@ -5,7 +5,7 @@ use tilo_actions::Acting;
 use tilo_actions::entry::{Did, PathStep};
 use tilo_actions::params::ParamType;
 
-use super::event::{ConnectorEvent, Event};
+use super::event::{ConnectorEvent, Event, NetworkEvent};
 use crate::AutomationInvocationId;
 use crate::shortcut::{ActorFilter, ChangeFilter, EVENT_INPUT, Shortcut, TriggerSpec};
 
@@ -198,7 +198,29 @@ fn matches(trigger: &TriggerSpec, index: usize, armed: &Armed<'_>, event: Event<
         (TriggerSpec::Webhook { events, .. }, Event::Presence(_)) => {
             webhook_wants(events, "presence")
         }
+        (TriggerSpec::NetworkChanged { network, connected }, Event::Network(changed)) => {
+            network_matches(network.as_deref(), *connected, changed)
+        }
         _ => false,
+    }
+}
+
+/// Whether a network trigger narrows to `network` and `connected` counts the switch `changed`.
+/// The name is the connection come onto, and for a trigger asking for `disconnected` the one
+/// left as well, so leaving Home for Cafe counts; a name of only spaces is any network.
+#[must_use]
+fn network_matches(network: Option<&str>, connected: Option<bool>, changed: &NetworkEvent) -> bool {
+    let name = network.map(str::trim).filter(|name| !name.is_empty());
+    match connected {
+        Some(false) => match name {
+            Some(name) => changed.left.as_deref() == Some(name),
+            // A device that stays connected by moving to another network is not disconnected.
+            None => !changed.connected,
+        },
+        Some(true) => {
+            changed.connected && name.is_none_or(|name| changed.network.as_deref() == Some(name))
+        }
+        None => name.is_none_or(|name| changed.network.as_deref() == Some(name)),
     }
 }
 

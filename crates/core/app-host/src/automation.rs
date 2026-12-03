@@ -683,6 +683,24 @@ pub fn fired_context(trigger: &TriggerSpec) -> ActionContext {
     context
 }
 
+/// The `context` input a shortcut declaring one is handed: what fired it.
+#[must_use]
+pub fn context_input(
+    shortcut: &Shortcut,
+    context: &tilo_automation::dispatch::TriggerContext,
+) -> Option<(String, Value)> {
+    shortcut
+        .inputs
+        .iter()
+        .any(|input| input.name == crate::triggers::CONTEXT_INPUT && input.ty == ParamType::Object)
+        .then(|| {
+            (
+                crate::triggers::CONTEXT_INPUT.to_owned(),
+                serde_json::to_value(context).unwrap_or(Value::Null),
+            )
+        })
+}
+
 /// What started the run of `shortcut` that `context` belongs to: the trigger it names when the
 /// shortcut has that trigger, else the person, by hand.
 #[must_use]

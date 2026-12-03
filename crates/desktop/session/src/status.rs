@@ -74,15 +74,6 @@ impl Readings {
         self.reading.link.clone()
     }
 
-    /// Whether this machine is on a network now: what a join that waited for one is asked again on.
-    #[must_use]
-    pub fn online(&self) -> bool {
-        self.reading
-            .link
-            .as_ref()
-            .is_some_and(|link| link.kind != LinkKind::Offline)
-    }
-
     /// How full the pack is, and whether it fills, when this machine has a battery and its host
     /// read it.
     #[must_use]
