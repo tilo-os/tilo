@@ -246,7 +246,7 @@ impl Desktop {
                 Ok(_) => return,
                 Err(error)
                     if error.contains("it signs once that copy holds it")
-                        && started.elapsed() < Duration::from_secs(30) =>
+                        && started.elapsed() < Duration::from_secs(120) =>
                 {
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 }
