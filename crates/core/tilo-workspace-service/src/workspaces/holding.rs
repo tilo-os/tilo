@@ -216,7 +216,7 @@ const NOT_A_HOLDER: &str =
 /// Why a hand-over that does not name this server among the workspace's holders
 /// is refused: whom a workspace is held by is its owner's decision, signed into
 /// the workspace it hands over.
-const NOT_NAMED: &str = "a workspace is handed to a server only with its owner's change naming the \
+pub(super) const NOT_NAMED: &str = "a workspace is handed to a server only with its owner's change naming the \
      server among its holders";
 
 /// Whether `caller` hands over the workspace `peer` is this server's copy of:
@@ -465,12 +465,7 @@ impl Workspaces {
         now: SystemTime,
     ) -> Result<StatePeer, String> {
         let admitted = replica(&request.bootstrap, now)?;
-        if admitted
-            .governance()
-            .keeping_devices()
-            .iter()
-            .any(|hint| hint.host == self.inner.host.cert)
-        {
+        if admitted.governance().names_host(&self.inner.host.cert) {
             Ok(admitted)
         } else {
             Err(NOT_NAMED.into())

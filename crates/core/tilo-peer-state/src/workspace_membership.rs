@@ -745,7 +745,8 @@ fn validate_member_change(change: &tilo_action_policy::Change) -> Result<(), Str
         Change::Grant(_)
         | Change::Revoke(_)
         | Change::DefineRole { .. }
-        | Change::RemoveRole { .. } => return Ok(()),
+        | Change::RemoveRole { .. }
+        | Change::SetKeptFor { .. } => return Ok(()),
     };
     if person.len() != 64 || hex::decode(person).is_err() {
         return Err("a member is named by their user root key".into());

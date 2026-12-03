@@ -49,6 +49,9 @@ workspace-not-placed-body = Placing it at your server did not finish: { $why }. 
 # workspaces does not say so: their other devices cannot find it there yet.
 workspace-not-listed-title = Your list does not say where { $name } is
 workspace-not-listed-body = It is on your server, and your other devices will not find it there until your list names it.
+# Why a person's own workspace was not handed to a server another person's root certifies.
+workspace-kept-by-persons-devices = { $server } belongs to { $person }. Your own workspace can only be kept on your devices.
+workspace-kept-by-persons-devices-unnamed = { $server } belongs to someone else. Your own workspace can only be kept on your devices.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the

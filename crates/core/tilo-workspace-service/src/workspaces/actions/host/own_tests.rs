@@ -423,15 +423,23 @@ async fn a_plain_ask_answers_the_person_workspace_kept_here() {
     let person = root.verifying_key().to_bytes();
     let_in(&workspaces, &home, person).await;
     let own = tilo_action_policy::roles::person_workspace_id(&person);
-    workspaces
-        .create_for("Ada", Some(&own), person)
-        .await
-        .expect("their own workspace is kept here");
     let phone = certified(
         &root,
         &SigningKey::from_bytes(&rand::random()),
         DeviceCapabilities::member(),
     );
+    let site = workspaces.device_cert().device_public_key;
+    let word = ed25519_dalek::Signer::sign(
+        &root,
+        &tilo_server_protocol::workspaces::root_here_statement(&person, &site),
+    );
+    let kept = create_own(
+        &actions,
+        &phone,
+        json!({"root_here": hex::encode(word.to_bytes())}),
+    );
+    kept.await
+        .expect("their own workspace is kept here on their root's word");
     let laptop = certified(
         &root,
         &SigningKey::from_bytes(&rand::random()),
@@ -2396,6 +2404,7 @@ async fn a_site_keeps_the_persons_workspace_on_their_roots_word() {
     let site = Site::new().await;
     let (workspaces, host, root, person) = site.parts();
     let own = tilo_server_protocol::servers::person_workspace_id(&person);
+    let site_key = workspaces.device_cert().device_public_key;
     let page = certified(
         root,
         &SigningKey::from_bytes(&rand::random()),
@@ -2408,7 +2417,7 @@ async fn a_site_keeps_the_persons_workspace_on_their_roots_word() {
     assert!(workspaces.state(&own).await.is_none());
     // A forged proof keeps nothing either.
     let forged = SigningKey::from_bytes(&rand::random()).sign(
-        &tilo_server_protocol::workspaces::root_here_statement(&person),
+        &tilo_server_protocol::workspaces::root_here_statement(&person, &site_key),
     );
     assert!(
         create_own(
@@ -2421,7 +2430,7 @@ async fn a_site_keeps_the_persons_workspace_on_their_roots_word() {
     );
     // The page that keeps their root signs that the site keeps it, as it makes their identity.
     let proof = root.sign(&tilo_server_protocol::workspaces::root_here_statement(
-        &person,
+        &person, &site_key,
     ));
     let first = create_own(
         host,

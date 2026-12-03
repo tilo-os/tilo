@@ -720,3 +720,51 @@ fn a_devices_redemption_and_its_further_row_race_in_either_order() {
     from_author(&mut copy, phone.device_public_key, after, now).unwrap();
     assert!(copy.role(&phone.device_public_key, now).is_ok());
 }
+
+/// A person's own workspace is kept by their own devices alone: its owner names a device of
+/// theirs among its hosts, and is refused naming another person's server. One an older build
+/// took in holds no later change up.
+#[test]
+fn a_persons_workspace_names_no_one_elses_device_its_host() {
+    let (now, owner) = (crate::fixture::at(), crate::fixture::device(1, 2));
+    let workspace = tilo_action_policy::roles::person_workspace_id(&owner.1.user_public_key);
+    let founding = crate::fixture::Founding::by(&owner);
+    let founding = founding.named(&workspace).at(now);
+    let mut peer = founding.peer();
+    let signed = |(key, host): (SigningKey, DeviceCert)| {
+        tilo_workspace_join::sign_transport_hint("iroh", "an address", host, [3; 32], &key).unwrap()
+    };
+    let earlier = signed(crate::fixture::device(93, 94));
+    // Named by an owner's device on an older build, it is taken in and read as no host.
+    let (mut older, device) = (peer.clone(), earlier.host.device_public_key);
+    let heads = peer.admitted_workspace().unwrap().clone().get_heads();
+    let json = serde_json::to_string(&earlier).unwrap();
+    let written = older.governance_mut().write(&owner.0, now, |doc| {
+        let hosts = crate::state::workspace_map(doc, crate::state::WORKSPACE_KEEPING_DEVICES_KEY)?;
+        doc.put(&hosts, hex::encode(device), json)
+            .map_err(|error| error.to_string())
+    });
+    written.unwrap();
+    let mut doc = older.admitted_workspace().unwrap().clone();
+    let changes = doc.get_changes(&heads);
+    let changes = changes.iter().map(|c| c.raw_bytes().to_vec()).collect();
+    from_author(&mut peer, owner.1.device_public_key, changes, now).unwrap();
+    assert!(!peer.governance().keeping_devices().contains(&earlier));
+    let (phone_key, phone) = crate::fixture::device(1, 9);
+    holding(&mut peer, &owner.0, (&phone_key, &phone));
+    assert!(peer.governance().names_host(&phone));
+    let hint = signed(crate::fixture::device(95, 96));
+    let named = (peer.governance_mut()).author_keeping_device(&hint, &owner.0, now);
+    assert!(named.is_err(), "named another person's server: {named:?}");
+    // The server named before, handed the whole workspace as its first copy, takes none of it.
+    let whole = peer.admitted_workspace().unwrap().clone().get_changes(&[]);
+    let whole = whole.iter().map(|c| c.raw_bytes().to_vec()).collect();
+    let (roster, revoked) = (founding.roster().to_vec(), RevocationList::new());
+    let server = StatePeer::new(&workspace, earlier.host, roster, revoked, now);
+    let mut server = server.unwrap();
+    let taken = server.admit_own(&owner.1, whole, now);
+    assert!(server.admitted_workspace().is_none(), "{taken:?}");
+    // Taking it out is never refused.
+    let out = (peer.governance_mut()).author_keeping_device_removed(&device, &owner.0, now);
+    assert!(out.unwrap());
+}

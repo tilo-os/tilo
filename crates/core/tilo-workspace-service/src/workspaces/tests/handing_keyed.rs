@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use automerge::{ReadDoc as _, transaction::Transactable as _};
+
 use tilo_peer_state::CopyRole;
 use tilo_resource::Id;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
@@ -522,4 +524,214 @@ async fn a_server_keeping_another_persons_workspace_is_reached_where_it_moved() 
     dialled_at(workspaces, &shared, cert.device_public_key, &named).await;
     bounded("the server stopping", STARTS_WITHIN, server.shutdown()).await;
     bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
+}
+
+/// A person's own workspace is kept by their own devices alone: their computer handing it to
+/// another person's server is refused, and the server keeps nothing of it. Kept there, it would
+/// hold a copy the person's devices refuse to reach.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_workspace_is_not_handed_to_another_persons_server() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+    let keeper = ed25519_dalek::SigningKey::from_bytes(&[2; 32]);
+    let (desk_key, desk_cert) = device_cert(&root, "computer", DeviceCapabilities::member());
+    let (server_key, server_cert) =
+        device_cert(&keeper, "keeping server", DeviceCapabilities::member());
+    let (desk, _desk_keys) = bounded(
+        "the computer starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[0].path(), &desk_key, &desk_cert),
+    )
+    .await;
+    let own = found_named_by_the_fixture(desk.workspaces())
+        .await
+        .expect("the computer founds the person's own workspace");
+    let (server, _server_keys) = bounded(
+        "the server starting",
+        STARTS_WITHIN,
+        test_host_keyed(dirs[1].path(), &server_key, &server_cert),
+    )
+    .await;
+    let (workspaces, key) = (desk.workspaces(), server_cert.device_public_key);
+    let handed = workspaces.attach_server(&own, key, server.node_addr(), CopyRole::KeyHolder);
+    let handed = bounded("the computer handing it over", HANDED_WITHIN, handed).await;
+    let refused = handed.expect_err("the other person's server keeps none of it");
+    let why = "Your own workspace can only be kept on your devices.";
+    assert!(refused.ends_with(why), "the person reads why: {refused}");
+    assert!(server.workspaces().workspace(&own).await.is_err());
+    // A hand-over the computer never wrote, its workspace naming the server, is refused there.
+    let (workspace_id, holder_hint, mut bootstrap, mut doc) = {
+        let hosted = workspaces.workspace(&own).await.unwrap();
+        let hosted = hosted.lock().await;
+        let (role, server) = (tilo_workspace_join::Role::Editor, server_cert.clone());
+        let bootstrap = hosted.hosted(&desk_cert).bootstrap([0; 32], server, role);
+        let doc = hosted.peer().admitted_workspace().unwrap().clone();
+        let hint = workspaces.transport_hint(&hosted).unwrap();
+        (hosted.workspace_id(), hint, bootstrap.unwrap(), doc)
+    };
+    let sign = tilo_workspace_join::sign_transport_hint;
+    let hint = sign("iroh", "", server_cert.clone(), [3; 32], &server_key);
+    let hosts_key = tilo_peer_state::WORKSPACE_KEEPING_DEVICES_KEY;
+    let hosts = doc.get(automerge::ROOT, hosts_key).unwrap().unwrap().1;
+    let entry = serde_json::to_string(&hint.unwrap()).unwrap();
+    doc.put(&hosts, hex::encode(key), entry).unwrap();
+    let (changes, workspace) = (doc.get_changes(&[]), own.clone());
+    let changes = changes.iter().map(|c| c.raw_bytes().to_vec()).collect();
+    let forged = neighbour_wire::NeighbourMsg::SyncResp { changes, workspace };
+    bootstrap.governance_messages = vec![forged.encode().unwrap()];
+    let request = crate::workspaces::HostWorkspaceRequest {
+        workspace: own.clone(),
+        workspace_id,
+        holder_hint,
+        bootstrap,
+        role: CopyRole::KeyHolder,
+        keys: Vec::new(),
+    };
+    let held = server.workspaces().hold(&desk_cert, &request).await;
+    let (refused, kept) = (held.err(), server.workspaces().state(&own).await);
+    let named = Some(crate::workspaces::holding::NOT_NAMED);
+    assert!(refused.as_deref() == named && kept.is_none(), "{refused:?}");
+    bounded("the server stopping", STARTS_WITHIN, server.shutdown()).await;
+    bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
+}
+
+/// A site of another person that the computer lists among its servers, away or answering, is passed
+/// over for the person's own workspace, and the pass carries on: the person's own server after it
+/// is handed the workspace. It is not dialled again until it is listed anew.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listed_site_of_another_person_is_passed_over_for_the_persons_workspace() {
+    use crate::workspaces::fixtures::{
+        group_keys, hosting_device, persons_root, test_host, test_host_holding,
+    };
+    use crate::workspaces::servers;
+
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let (desk_key, desk_cert) = hosting_device();
+    let (server_key, server_cert) =
+        device_cert(&persons_root(), "own server", DeviceCapabilities::primary());
+    // The other person's site comes first in the pass, which goes by device key.
+    let (site_key, site_cert) = std::iter::repeat_with(|| {
+        device_cert(
+            &ed25519_dalek::SigningKey::from_bytes(&[2; 32]),
+            "keeping site",
+            DeviceCapabilities::member(),
+        )
+    })
+    .find(|(_, site)| site.device_public_key < server_cert.device_public_key)
+    .unwrap();
+    let desk = test_host_holding(dirs[0].path(), &desk_key, &desk_cert, group_keys()).await;
+    let server = test_host_holding(dirs[1].path(), &server_key, &server_cert, group_keys()).await;
+    let site = test_host(dirs[2].path(), &site_key, &site_cert).await;
+    let workspaces = desk.workspaces();
+    let own = found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the computer founds the person's own workspace");
+    servers::admit(workspaces, &server_cert, &server.node_addr())
+        .await
+        .expect("the computer names the person's own server");
+    // Away or answering as theirs, it is dialled once, and again only once listed anew.
+    let listed_at = async |at: &str| {
+        let (mut listed, at) = (site.node_addr(), at.parse().unwrap());
+        listed.addrs.insert(iroh_base::TransportAddr::Ip(at));
+        servers::list(workspaces, &site_cert, &listed)
+            .await
+            .unwrap();
+    };
+    let (away, mut passes) = (TestHost::away as fn(&TestHost), workspaces.servers_passes());
+    for (go, at) in [(away, "192.0.2.1:1"), (TestHost::back, "192.0.2.1:2")] {
+        let before = (go(&site), site.dialled()).1;
+        let started = passes.borrow_and_update().0;
+        listed_at(at).await;
+        // The pass the listing starts dials it; no pass after does.
+        let settled = passes.wait_for(|&(now, done)| now > started && done == now);
+        bounded("the pass the listing starts", HANDED_WITHIN, settled)
+            .await
+            .map(drop)
+            .unwrap();
+        let dialled = site.dialled();
+        let pass = servers::attach::attach_named(workspaces);
+        bounded("the next pass", HANDED_WITHIN, pass).await.unwrap();
+        assert!(
+            dialled > before && site.dialled() == dialled,
+            "{at}: {before}, {dialled}, {}",
+            site.dialled()
+        );
+    }
+    let taken = async {
+        while server.workspaces().workspace(&own).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    bounded("the person's own server taking it", HANDED_WITHIN, taken).await;
+    // Two passes at once pass it over alike: neither reads it as having taken the workspace.
+    listed_at("192.0.2.1:3").await;
+    let pass = || servers::attach::attach_named(workspaces);
+    let (one, two) = tokio::join!(pass(), pass());
+    assert!(one.unwrap().held.is_empty() && two.unwrap().held.is_empty());
+    assert!(
+        site.workspaces().workspace(&own).await.is_err(),
+        "the site keeps none of it"
+    );
+    for host in [site, server, desk] {
+        bounded("a device stopping", STARTS_WITHIN, host.shutdown()).await;
+    }
+}
+
+/// A device that starts before its keys are open fails its passes and says why, and passes the
+/// person's own server over for nothing: the pass after its keys open hands the server the
+/// workspace. Only a site that did not answer, or answered as another person's device, is passed
+/// over until it changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pass_failing_on_this_device_hands_the_workspace_over_on_the_next() {
+    use crate::workspaces::fixtures::{
+        group_keys, hosting_device, persons_root, test_host_holding,
+    };
+    use crate::workspaces::servers;
+
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let ((desk_key, desk_cert), keys) = (hosting_device(), group_keys());
+    let (server_key, server_cert) =
+        device_cert(&persons_root(), "own server", DeviceCapabilities::primary());
+    let desk = test_host_holding(dirs[0].path(), &desk_key, &desk_cert, keys.clone()).await;
+    let server = test_host_holding(dirs[1].path(), &server_key, &server_cert, keys.clone()).await;
+    let own = found_named_by_the_fixture(desk.workspaces())
+        .await
+        .expect("the computer founds the person's own workspace");
+    // Named while it is away, the server takes nothing before the computer starts again.
+    server.away();
+    let admitted = servers::admit(desk.workspaces(), &server_cert, &server.node_addr()).await;
+    admitted.expect("the computer names the person's own server");
+    bounded("a device stopping", STARTS_WITHIN, desk.shutdown()).await;
+    keys.pause(true);
+    server.back();
+    let desk = test_host_holding(dirs[0].path(), &desk_key, &desk_cert, keys.clone()).await;
+    let workspaces = desk.workspaces();
+    let started = async {
+        workspaces
+            .servers_passes()
+            .wait_for(|done| done.1 > 0)
+            .await
+            .map(drop)
+    };
+    bounded("the pass the computer starts with", HANDED_WITHIN, started)
+        .await
+        .unwrap();
+    let pass = servers::attach::attach_named(workspaces);
+    let failed = bounded("a pass with no keys open", HANDED_WITHIN, pass).await;
+    assert!(
+        failed.is_err_and(|why| why.contains("keys")),
+        "the pass says why it failed"
+    );
+    keys.pause(false);
+    let pass = servers::attach::attach_named(workspaces);
+    bounded("the next pass", HANDED_WITHIN, pass).await.unwrap();
+    let taken = async {
+        while server.workspaces().workspace(&own).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    bounded("the person's own server taking it", HANDED_WITHIN, taken).await;
+    for host in [server, desk] {
+        bounded("a device stopping", STARTS_WITHIN, host.shutdown()).await;
+    }
 }

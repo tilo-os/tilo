@@ -60,6 +60,11 @@ pub struct WorkspacePolicy {
     /// when it is taken back, the connection ends or they leave the workspace.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub delegations: BTreeSet<Delegation>,
+    /// The devices that keep the workspace for its owner as their own devices do, each by its
+    /// key in lowercase hex, with its owner's root's word for it, or none once taken back
+    /// ([`Change::SetKeptFor`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept_for: BTreeMap<String, Option<String>>,
 }
 
 /// A person's connection, run for them by an app's program ([`Change::SetDelegation`]): the
@@ -94,6 +99,8 @@ struct StoredWorkspacePolicy {
     excluded_from_work: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     delegations: BTreeSet<Delegation>,
+    #[serde(default)]
+    kept_for: BTreeMap<String, Option<String>>,
 }
 
 /// A member's roles as written: one role over the whole workspace, as policies were written
@@ -125,6 +132,7 @@ impl From<StoredWorkspacePolicy> for WorkspacePolicy {
             assigned_roles: stored.assigned_roles,
             excluded_from_work: stored.excluded_from_work,
             delegations: stored.delegations,
+            kept_for: stored.kept_for,
         }
         .with_current_roles()
     }
@@ -223,6 +231,23 @@ pub enum Change {
         connection: String,
         live: bool,
     },
+    /// Have the device whose key is `host` (lowercase hex) keep the workspace for its owner as
+    /// their own devices do, on `word`: their root's signature of [`kept_for_statement`], in hex.
+    /// Without one the device keeps it for them no more, for good. Only the owner's root says
+    /// either: anyone may carry its word, and only the owner takes it back.
+    SetKeptFor {
+        host: String,
+        word: Option<String>,
+    },
+}
+
+/// What a workspace owner's root signs to have the device `host` keep `workspace` for them as
+/// their own devices do ([`Change::SetKeptFor`]): the person, the device and the workspace, each
+/// in lowercase hex or as the workspace is named.
+#[must_use]
+pub fn kept_for_statement(person: &str, host: &str, workspace: &str) -> Vec<u8> {
+    format!("tilo: the device {host} keeps my own workspace {workspace} for me, {person}")
+        .into_bytes()
 }
 
 impl Change {
@@ -253,11 +278,13 @@ impl Change {
             | Self::DefineRole { .. }
             | Self::RetiredSetMemberRoles { .. }
             | Self::SetMemberCustomRole { assigned: true, .. }
-            | Self::SetScopedRole { role: Some(_), .. } => governance::GRANT,
+            | Self::SetScopedRole { role: Some(_), .. }
+            | Self::SetKeptFor { word: Some(_), .. } => governance::GRANT,
             Self::Revoke(_)
             | Self::RemoveRole { .. }
             | Self::SetScopedRole { role: None, .. }
             | Self::SetDelegation { live: false, .. }
+            | Self::SetKeptFor { word: None, .. }
             | Self::SetMemberCustomRole {
                 assigned: false, ..
             } => governance::REVOKE,
@@ -284,7 +311,8 @@ impl Change {
             Self::Grant(_)
             | Self::Revoke(_)
             | Self::DefineRole { .. }
-            | Self::RemoveRole { .. } => None,
+            | Self::RemoveRole { .. }
+            | Self::SetKeptFor { .. } => None,
         }
     }
 }
@@ -462,6 +490,7 @@ impl WorkspacePolicy {
             assigned_roles: BTreeMap::new(),
             excluded_from_work: BTreeMap::new(),
             delegations: BTreeSet::new(),
+            kept_for: BTreeMap::new(),
         }
     }
 
@@ -481,6 +510,7 @@ impl WorkspacePolicy {
             assigned_roles: BTreeMap::new(),
             excluded_from_work: BTreeMap::new(),
             delegations: BTreeSet::new(),
+            kept_for: BTreeMap::new(),
         }
     }
 
@@ -756,6 +786,28 @@ impl WorkspacePolicy {
                 && delegation.app == app
                 && delegation.connection == connection
         })
+    }
+
+    /// Whether the device whose key is `host` keeps the workspace for its owner as their own
+    /// devices do: their root's word for it verifies, and they did not take it back
+    /// ([`Change::SetKeptFor`]).
+    #[must_use]
+    pub fn kept_for_owner(&self, host: &[u8; 32]) -> bool {
+        let host = hex::encode(host);
+        let word = self.kept_for.get(&host).and_then(Option::as_deref);
+        word.is_some_and(|word| self.owners_word(&host, word))
+    }
+
+    /// Whether `word` is the owner's root's signature that `host` keeps the workspace for them.
+    fn owners_word(&self, host: &str, word: &str) -> bool {
+        let owner = self.owner.as_deref().unwrap_or_default();
+        let root = <[u8; 32]>::try_from(hex::decode(owner).unwrap_or_default()).ok();
+        let root = root.and_then(|key| ed25519_dalek::VerifyingKey::from_bytes(&key).ok());
+        let signature = hex::decode(word).unwrap_or_default();
+        let signature = ed25519_dalek::Signature::from_slice(&signature).ok();
+        let said = kept_for_statement(owner, host, &self.workspace);
+        root.zip(signature)
+            .is_some_and(|(root, signature)| root.verify_strict(&said, &signature).is_ok())
     }
 
     /// Whether `person` runs none of their own work on the device whose key is `device`, as they
@@ -1307,6 +1359,23 @@ impl WorkspacePolicy {
                 )))
             };
         }
+        // The owner's root alone says which device keeps the workspace for them: its word, which
+        // any device may carry and which verifies, or the owner taking it back, for good.
+        if let Change::SetKeptFor { host, word } = change {
+            let refused = |why: &str| Err(Refusal::NotPermitted(format!("{host}: {why}")));
+            return match word.as_deref() {
+                None if self.owner.as_deref() != Some(actor_person) => {
+                    refused("only the owner takes back what a device keeps for them")
+                }
+                Some(_) if self.kept_for.get(host).is_some_and(Option::is_none) => {
+                    refused("the owner took back what it keeps for them")
+                }
+                Some(word) if !self.owners_word(host, word) => {
+                    refused("no word of the owner's root has it keep this workspace for them")
+                }
+                _ => Ok(Vec::new()),
+            };
+        }
         // A connection is its holder's to hand to an app's program, and nobody else's; taking
         // it back is theirs too, or the workspace's `revoke`.
         if let Change::SetDelegation { holder, live, .. } = change {
@@ -1608,6 +1677,7 @@ impl WorkspacePolicy {
             Change::RetiredSetMemberRoles { .. } => {}
             work @ Change::SetDeviceWork { .. } => self.set_work(work),
             delegation @ Change::SetDelegation { .. } => self.set_delegation(delegation),
+            Change::SetKeptFor { host, word } => _ = self.kept_for.insert(host, word),
             Change::SetMemberCustomRole {
                 person,
                 role,
@@ -1854,6 +1924,7 @@ impl WorkspacePolicy {
                 connection,
                 live,
             } => self.check_delegation(holder, app, connection, *live),
+            Change::SetKeptFor { host, .. } => Self::check_device_key(host),
         }
     }
 

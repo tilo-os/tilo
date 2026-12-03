@@ -834,6 +834,18 @@ fn entered(
     Ok((role, hex::encode(person)))
 }
 
+/// Whether `workspace`, as `policy` holds it, may name `host` among its hosts: a person's own
+/// workspace is kept by their own devices alone, and by a device their root's word that stands
+/// has keep it for them ([`tilo_action_policy::WorkspacePolicy::kept_for_owner`]).
+pub(crate) fn takes_host(
+    policy: &WorkspacePolicy,
+    workspace: &str,
+    host: &crate::join::TransportHint,
+) -> bool {
+    crate::members::takes_person(policy, workspace, &hex::encode(host.host.user_public_key))
+        || policy.kept_for_owner(&host.host.device_public_key)
+}
+
 /// Whether `op`'s author may change `rows`, from `at` to `after`.
 fn rows_permitted(
     workspace: &str,

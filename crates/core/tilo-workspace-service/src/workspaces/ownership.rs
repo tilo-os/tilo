@@ -10,6 +10,13 @@
 
 use super::{HostedWorkspace, Workspaces};
 
+/// The root's word a person's own workspace founded here is kept for them on, by workspace, held
+/// only while the founding runs ([`Workspaces::give_ownership`]).
+#[derive(Default)]
+pub(crate) struct RootWords(
+    pub(crate) std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+);
+
 impl Workspaces {
     /// Hand `hosted`, a workspace this host owns, to `person`: one
     /// governance change, which leaves this host its administrator, and the
@@ -31,13 +38,28 @@ impl Workspaces {
         let handed = candidate
             .governance_mut()
             .transfer_ownership(person, key, now)?;
+        // A site the person's root has keep their own workspace for them says so in the same
+        // step ([`tilo_action_policy::Change::SetKeptFor`]): it is never theirs and unkept here.
+        let word = tilo_lock::MutexRecover::lock_recover(&self.kept::<RootWords>().0)
+            .remove(hosted.workspace());
+        let host = hex::encode(self.inner.host.cert.device_public_key);
+        let word = word.map(|word| tilo_action_policy::Change::SetKeptFor {
+            host,
+            word: Some(word),
+        });
+        let worded = word.map(|word| {
+            candidate
+                .governance_mut()
+                .change_member_list(word, key, now)
+        });
+        let worded = worded.transpose()?.unwrap_or(false);
         let named = match name {
             Some(name) => candidate
                 .governance_mut()
                 .name_person(person, name, key, now)?,
             None => false,
         };
-        if !(handed || named) {
+        if !(handed || named || worded) {
             return Ok(());
         }
         let state = hosted.collaboration().clone();

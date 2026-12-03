@@ -152,6 +152,8 @@ pub struct TestHost {
     router: Router,
     /// Whether it is away ([`Self::away`]): it answers no new connection.
     away: Arc<std::sync::atomic::AtomicBool>,
+    /// How many connections reached it, answered or not.
+    dialled: Arc<std::sync::atomic::AtomicUsize>,
     /// The relay its endpoint took as its home ([`reached_through`]), closed
     /// after the endpoint that reaches it.
     #[cfg(test)]
@@ -194,6 +196,11 @@ impl TestHost {
     /// whoever dials it is not answered. What is linked already stays.
     pub fn away(&self) {
         self.away.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// How many connections reached it, while away too ([`Self::away`]).
+    pub fn dialled(&self) -> usize {
+        self.dialled.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Answer connections again after [`Self::away`].
@@ -1634,7 +1641,7 @@ async fn host_on_with(
         .expect("the host opens"),
     );
     let mut router = Router::builder(endpoint);
-    let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (away, dialled) = (Arc::default(), Arc::default());
     for (alpn, handler) in host.protocols() {
         let handler: Box<dyn DynProtocolHandler> = match (&gate, alpn.as_slice()) {
             (Some(gate), tilo_delivery_protocol::workspace_join::WORKSPACE_JOIN_ALPN) => Box::new(
@@ -1645,10 +1652,12 @@ async fn host_on_with(
             ),
             _ => handler,
         };
+        let (away, dialled) = (Arc::clone(&away), Arc::clone(&dialled));
         router = router.accept(
             alpn,
             Unless {
-                away: Arc::clone(&away),
+                away,
+                dialled,
                 handler,
             },
         );
@@ -1657,6 +1666,7 @@ async fn host_on_with(
         host,
         router: router.spawn(),
         away,
+        dialled,
         #[cfg(test)]
         _home: home,
     }
@@ -1665,6 +1675,7 @@ async fn host_on_with(
 /// A protocol of a [`TestHost`], answered unless the host is away ([`TestHost::away`]).
 struct Unless {
     away: Arc<std::sync::atomic::AtomicBool>,
+    dialled: Arc<std::sync::atomic::AtomicUsize>,
     handler: Box<dyn iroh::protocol::DynProtocolHandler>,
 }
 
@@ -1679,6 +1690,8 @@ impl iroh::protocol::ProtocolHandler for Unless {
         &self,
         connection: iroh::endpoint::Connection,
     ) -> Result<(), iroh::protocol::AcceptError> {
+        self.dialled
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         if self.away.load(std::sync::atomic::Ordering::Acquire) {
             connection.close(0u32.into(), b"away");
             return Ok(());

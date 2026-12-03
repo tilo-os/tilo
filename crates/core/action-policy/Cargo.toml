@@ -21,6 +21,7 @@ path = "src/lib.rs"
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true
 blake3 = { workspace = true }
+ed25519-dalek.workspace = true
 hex = { workspace = true }
 serde = { workspace = true, features = ["rc"] }
 # A direct conversation's id names its members as JSON.

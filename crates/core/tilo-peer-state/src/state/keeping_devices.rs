@@ -10,7 +10,7 @@
 use super::copies::CopyRole;
 use super::facades::{PeerGovernance, PeerGovernanceMut};
 use super::{ROOT, SystemTime, err, workspace_map};
-use crate::join::TransportHint;
+use crate::{cached_document::CachedDocument, join::TransportHint};
 use automerge::transaction::Transactable as _;
 use automerge::{ObjType, ReadDoc as _, Value};
 use collab_types::signer::DeviceSigner;
@@ -247,6 +247,14 @@ pub fn holder_role(hint: &TransportHint) -> CopyRole {
 }
 
 impl PeerGovernance<'_> {
+    /// Whether the governance names `host` among the workspace's holders ([`Self::keeping_roles`]).
+    #[must_use]
+    pub fn names_host(self, host: &tilo_user_identity::DeviceCert) -> bool {
+        self.keeping_roles()
+            .iter()
+            .any(|(hint, _)| hint.host == *host)
+    }
+
     /// How the governance names `device` holding the workspace, if it names
     /// it among the workspace's holders.
     #[must_use]
@@ -284,23 +292,30 @@ impl PeerGovernance<'_> {
     /// The holders of the workspace, as its governance names them.
     #[must_use]
     pub fn keeping_devices(self) -> Vec<TransportHint> {
-        self.peer
-            .core
-            .workspace_doc
-            .as_ref()
-            .map_or_else(Vec::new, |doc| {
-                doc.keeping_devices()
-                    .iter()
-                    .map(|(hint, _)| hint.clone())
-                    .collect()
-            })
+        let roles = self.keeping_roles();
+        roles.iter().map(|(hint, _)| hint.clone()).collect()
     }
 
-    /// The holders of the workspace, each with how it holds it ([`holder_role`]).
+    /// The holders of the workspace, each with how it holds it ([`holder_role`]): only those it
+    /// may name ([`crate::workspace::membership::takes_host`]), so a host an older build took in
+    /// against that is dialled for nothing and sealed no keys.
     pub(crate) fn keeping_roles(self) -> std::sync::Arc<Vec<(TransportHint, CopyRole)>> {
-        self.peer.core.workspace_doc.as_ref().map_or_else(
-            std::sync::Arc::default,
-            crate::cached_document::CachedDocument::keeping_devices,
+        let (Some(doc), workspace) = (&self.peer.core.workspace_doc, &self.peer.core.workspace)
+        else {
+            return std::sync::Arc::default();
+        };
+        let (all, policy) = (doc.keeping_devices(), doc.workspace_policy(workspace));
+        let takes = |hint: &TransportHint| {
+            crate::workspace::membership::takes_host(policy, workspace, hint)
+        };
+        if all.iter().all(|(hint, _)| takes(hint)) {
+            return all;
+        }
+        std::sync::Arc::new(
+            all.iter()
+                .filter(|(hint, _)| takes(hint))
+                .cloned()
+                .collect(),
         )
     }
 }
@@ -319,6 +334,11 @@ impl PeerGovernanceMut<'_> {
         tilo_workspace_join::verify_transport_hint(hint)?;
         if self.peer.governance().keeping_devices().contains(hint) {
             return Ok(false);
+        }
+        // One an older build names anyway is read as no host ([`PeerGovernance::keeping_roles`]).
+        let policy = self.peer.governance().member_policy()?;
+        if !crate::workspace::membership::takes_host(&policy, &self.peer.core.workspace, hint) {
+            return Err("a person's own workspace is kept by their own devices alone".into());
         }
         let json = serde_json::to_string(hint).map_err(|error| error.to_string())?;
         let device = &hint.host.device_public_key;
@@ -381,13 +401,11 @@ impl PeerGovernanceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
-        if !self
-            .peer
-            .governance()
-            .keeping_devices()
-            .iter()
-            .any(|hint| &hint.host.device_public_key == device)
-        {
+        // Any host it names is taken out, one it may not name included.
+        let doc = self.peer.core.workspace_doc.as_ref();
+        let all = doc.map_or_else(Default::default, CachedDocument::keeping_devices);
+        let named = |(hint, _): &(TransportHint, _)| hint.host.device_public_key == *device;
+        if !all.iter().any(named) {
             return Ok(false);
         }
         self.write(key, now, |doc| {
@@ -411,7 +429,7 @@ impl PeerGovernanceMut<'_> {
 
     /// Apply `change` to the workspace's governance signed by `key`, for this
     /// module and the workspace's grants beside it.
-    pub(super) fn write(
+    pub(crate) fn write(
         self,
         key: &dyn DeviceSigner,
         now: SystemTime,

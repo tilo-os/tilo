@@ -1662,7 +1662,8 @@ impl Workspaces {
 
     /// Keep `device`'s person's own workspace here, at the id their key names, as the page that
     /// keeps their root asks while it makes their identity: the ask's [`ROOT_HERE`] is their
-    /// root's signature of [`root_here_statement`]. No device of theirs can hold it while their
+    /// root's word that this host's device keeps it for them ([`root_here_statement`]), which the
+    /// workspace keeps as theirs to take back. No device of theirs can hold it while their
     /// tabs are closed, so this host founds it, called in the language they read, and keeps it as
     /// every workspace it makes for them; their list, their devices record, their agents and their keys
     /// read it here. A person whose root a computer keeps has their own workspace there and signs
@@ -1681,7 +1682,10 @@ impl Workspaces {
         let signature =
             ed25519_dalek::Signature::from_slice(&proof).map_err(|error| unsigned(&error))?;
         ed25519_dalek::VerifyingKey::from_bytes(&person)
-            .and_then(|root| root.verify_strict(&root_here_statement(&person), &signature))
+            .and_then(|root| {
+                let site = self.device_cert().device_public_key;
+                root.verify_strict(&root_here_statement(&person, &site), &signature)
+            })
             .map_err(|error| unsigned(&error))?;
         let own = self
             .own()
@@ -1696,8 +1700,14 @@ impl Workspaces {
             // Not recorded among the workspaces they keep here: it holds what is theirs alone,
             // is never deleted as one of them, and no listing of theirs names it.
             let name = crate::i18n::workspace_name(args.text("language")?);
-            self.found_for((caller, device), &name, Some(&own_id))
-                .await?
+            // Their root's word goes in with the founding, as it hands them the workspace: this
+            // host keeps it for them from the first change on which it is theirs.
+            let words = self.kept::<crate::workspaces::ownership::RootWords>();
+            let held = || tilo_lock::MutexRecover::lock_recover(&words.0);
+            held().insert(own_id.clone(), hex::encode(signature.to_bytes()));
+            let founded = self.found_for((caller, device), &name, Some(&own_id)).await;
+            held().remove(&own_id);
+            founded?
         };
         drop(making);
         self.own_person_enters_at(summary, device, placed).await

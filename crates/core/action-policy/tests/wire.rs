@@ -197,6 +197,10 @@ tilo_test_env::scenario! {
                 },
                 vec![0x10, 0x01, b'p', 0x01, b'a', 0x01, b'c', 0x01],
             ),
+            (
+                Change::SetKeptFor { host: "h".into(), word: Some("w".into()) },
+                vec![0x11, 0x01, b'h', 0x01, 0x01, b'w'],
+            ),
 
         ];
         for (change, golden) in &cases {
@@ -217,7 +221,8 @@ tilo_test_env::scenario! {
                 | Change::TransferOwnership { .. }
                 | Change::SetScopedRole { .. }
                 | Change::SetDeviceWork { .. }
-                | Change::SetDelegation { .. } => stored_as!(change, golden),
+                | Change::SetDelegation { .. }
+                | Change::SetKeptFor { .. } => stored_as!(change, golden),
             }
         }
         let grant = Grant::new(

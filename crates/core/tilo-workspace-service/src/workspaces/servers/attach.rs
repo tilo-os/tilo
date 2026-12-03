@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use iroh_base::EndpointAddr;
+use tilo_lock::MutexRecover as _;
 use tilo_peer_state::CopyRole;
 
 use super::{Server, Servers, person_workspace_id, read};
@@ -64,6 +65,8 @@ pub async fn attach_named(workspaces: &Workspaces) -> Result<Attached, String> {
     let admin = person_workspace_id(&workspaces.device_cert().user_public_key);
     let servers = read(workspaces).await?;
     let own = workspaces.device_cert().device_public_key;
+    let passed = workspaces.kept::<PassedSites>();
+    let here = serde_json::to_string(&workspaces.endpoint_addr()).map_err(|e| e.to_string())?;
     // A retired server's key is refused before the server is taken out of anything: once it is,
     // nothing is asked of it, and a server that is away is not waited for. A server that retired
     // itself refuses its own key only once another holder kept its retirement
@@ -106,10 +109,33 @@ pub async fn attach_named(workspaces: &Workspaces) -> Result<Attached, String> {
             // Not enrolled yet: there is no address to hand it anything at.
             continue;
         };
-        if names(workspaces, &admin, device.as_str()).await == Some(false) {
-            workspaces
-                .attach_server(&admin, key, endpoint.clone(), CopyRole::KeyHolder)
-                .await?;
+        // A site that did not take a workspace, away or another person's, holds up nothing else,
+        // and is asked again only once its entry or where this device answers changes.
+        let reach = (
+            key,
+            server.endpoint.clone(),
+            server.relay.clone(),
+            here.clone(),
+        );
+        let hand = async |workspace: &str, role: CopyRole| -> Result<bool, String> {
+            // Held while it is dialled, so a pass beside this one dials it no second time.
+            let site = (reach.clone(), workspace.to_owned());
+            if !passed.0.lock_recover().insert(site.clone()) {
+                return Ok(false);
+            }
+            let mut why = None;
+            let handed = workspaces.attach_site(workspace, (key, endpoint.clone()), role, &mut why);
+            let handed = handed.await;
+            let Some(error) = why else {
+                passed.0.lock_recover().remove(&site);
+                return handed.map(|_| true);
+            };
+            tracing::info!(%error, %device, "a site is passed over until it changes");
+            Ok(false)
+        };
+        if names(workspaces, &admin, device.as_str()).await == Some(false)
+            && hand(&admin, CopyRole::KeyHolder).await?
+        {
             attached.held.push(admin.clone());
         }
         for (workspace, planned) in server.plan.hosting.iter() {
@@ -127,9 +153,9 @@ pub async fn attach_named(workspaces: &Workspaces) -> Result<Attached, String> {
                 } else {
                     CopyRole::KeyHolder
                 };
-                workspaces
-                    .attach_server(workspace, key, endpoint.clone(), role)
-                    .await?;
+                if !hand(workspace, role).await? {
+                    continue;
+                }
                 attached.held.push(workspace.to_owned());
             }
             super::apply(
@@ -224,6 +250,7 @@ impl Workspaces {
                     return;
                 };
                 let this = Self { inner };
+                this.kept::<Passes>().0.send_modify(|passes| passes.0 = passes.0.wrapping_add(1));
                 let arriving = this.record_arriving(&admin, super::SERVERS).await;
                 match attach_named(&this).await {
                     Ok(attached) => {
@@ -241,6 +268,7 @@ impl Workspaces {
                         }
                     }
                 }
+                this.kept::<Passes>().0.send_modify(|passes| passes.1 = passes.1.wrapping_add(1));
                 drop(this);
                 if !failed.is_zero() {
                     tokio::time::sleep(failed).await;
@@ -314,3 +342,23 @@ mod retry_tests {
         );
     }
 }
+
+/// The workspaces each listed site did not take, or is being handed now, by the site's key, its
+/// entry's address and relay and where this device answered then.
+#[derive(Default)]
+struct PassedSites(std::sync::Mutex<BTreeSet<(Reach, String)>>);
+
+/// How many passes of the servers' document this device has started, and finished failed or not.
+#[derive(Default)]
+struct Passes(tokio::sync::watch::Sender<(u64, u64)>);
+
+impl Workspaces {
+    /// Each pass of the servers' document this device starts and finishes
+    /// ([`Workspaces::follow_servers`]): none is under way while the two are equal.
+    pub fn servers_passes(&self) -> tokio::sync::watch::Receiver<(u64, u64)> {
+        self.kept::<Passes>().0.subscribe()
+    }
+}
+
+/// A site by its key, its entry's address and relay, and where this device answered.
+type Reach = ([u8; 32], String, String, String);

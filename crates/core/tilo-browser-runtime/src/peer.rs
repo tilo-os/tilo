@@ -2597,7 +2597,10 @@ impl WasmPeer {
             return Err(js_error("the root that signs is not this tab's person's").into());
         }
         let signature = root
-            .sign(root_here_statement(&person))
+            .sign(root_here_statement(
+                &person,
+                &self.device.server_cert().device_public_key,
+            ))
             .await
             .map_err(|error| js_error(error.0))?;
         let arguments = serde_json::Map::from_iter([

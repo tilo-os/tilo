@@ -245,6 +245,12 @@ impl Device {
         &self.cert
     }
 
+    /// The host's own device certificate.
+    #[must_use]
+    pub fn server_cert(&self) -> &DeviceCert {
+        &self.server_cert
+    }
+
     /// The workspace this device entered.
     #[must_use]
     pub fn workspace_id(&self) -> WorkspaceId {

@@ -1031,10 +1031,12 @@ impl PeerGovernanceMut<'_> {
                 Change::SetScopedRole { .. }
                     | Change::SetDeviceWork { .. }
                     | Change::SetDelegation { .. }
+                    | Change::SetKeptFor { .. }
             )
         {
             return Err(
-                "expected a custom role change, a share, where one's work runs or a delegation"
+                "expected a custom role change, a share, where one's work runs, a delegation or \
+                 a device kept for the owner"
                     .into(),
             );
         }

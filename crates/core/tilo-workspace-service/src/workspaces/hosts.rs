@@ -520,16 +520,36 @@ impl Workspaces {
         addr: EndpointAddr,
         role: CopyRole,
     ) -> Result<TransportHint, String> {
-        let host = &self.inner.host;
-        if device == host.cert.device_public_key {
+        self.attach_site(workspace, (device, addr), role, &mut None)
+            .await
+    }
+
+    /// [`Self::attach_server`], saying in `passed` why the site took nothing when it did not
+    /// answer or is another person's device and `workspace` that person's own.
+    pub(super) async fn attach_site(
+        &self,
+        workspace: &str,
+        (device, addr): ([u8; 32], EndpointAddr),
+        role: CopyRole,
+        passed: &mut Option<String>,
+    ) -> Result<TransportHint, String> {
+        if device == self.inner.host.cert.device_public_key {
             return Err("this device holds the workspace already".into());
+        }
+        let reached = self.reach_host(device, addr).await;
+        let reached = reached.map_err(|why| passed.insert(why).clone())?;
+        let (host, member) = (&self.inner.host, reached.certificate.clone());
+        // Only a person's own devices keep their own workspace.
+        let policy = self.policy_of(workspace).await;
+        let policy = policy.ok_or("the workspace reads no policy here")?;
+        let person = hex::encode(member.user_public_key);
+        if !tilo_peer_state::members::takes_person(&policy, workspace, &person) {
+            return Err(passed.insert(self.kept_by_persons_devices(&member)).clone());
         }
         // Named before it keeps the workspace, the server is not one to go to yet: whoever reads
         // the workspace's holders to enter through one passes it over until this answers.
         let _handing = Handing::begin(self, workspace, device);
         self.open_persons_group(workspace, role).await?;
-        let reached = self.reach_host(device, addr).await?;
-        let member = reached.certificate.clone();
         self.readmit_removed(workspace, &member).await?;
         let named_before = self.names_server(workspace, device).await;
         // The hand-over carries this device's change naming the server among the
@@ -2228,4 +2248,20 @@ fn relay_of(addr: &EndpointAddr) -> String {
     addr.relay_urls()
         .next()
         .map_or_else(|| "iroh:direct".to_owned(), ToString::to_string)
+}
+
+impl Workspaces {
+    /// Why `server`, another person's device, keeps no person's own workspace, in the words the
+    /// person handing it over reads.
+    fn kept_by_persons_devices(&self, server: &DeviceCert) -> String {
+        let mut words = tilo_history::FluentArgs::new();
+        words.set("server", server.device_label.clone());
+        match self.person_name(&server.user_public_key) {
+            Some(person) => {
+                words.set("person", person);
+                crate::i18n::message(None, "workspace-kept-by-persons-devices", &words)
+            }
+            None => crate::i18n::message(None, "workspace-kept-by-persons-devices-unnamed", &words),
+        }
+    }
 }

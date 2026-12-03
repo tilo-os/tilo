@@ -706,19 +706,18 @@ pub const CREATE_WORKSPACE: &str = "workspace.create";
 pub const CREATE_OWN_WORKSPACE: &str = "workspace.create-own";
 
 /// The argument of [`CREATE_OWN_WORKSPACE`] a page that keeps its person's root gives as it makes
-/// their identity: their root's signature of [`root_here_statement`], in hex. Only on it does a
+/// their identity: their root's word that the site's device keeps their own workspace for them
+/// ([`tilo_action_policy::kept_for_statement`]), in hex. Only on it does a
 /// site found and keep the person's own workspace, since no device of theirs can hold it while
 /// their tabs are closed; a person whose root a computer keeps has their own workspace there.
 pub const ROOT_HERE: &str = "root_here";
 
-/// What a person's root signs for [`ROOT_HERE`]: that the site keeps their own workspace.
+/// What a person's root signs for [`ROOT_HERE`]: that the site's device `site` keeps their own
+/// workspace for them.
 #[must_use]
-pub fn root_here_statement(person: &[u8; 32]) -> Vec<u8> {
-    format!(
-        "tilo: the site keeps my own workspace {}",
-        crate::servers::person_workspace_id(person)
-    )
-    .into_bytes()
+pub fn root_here_statement(person: &[u8; 32], site: &[u8; 32]) -> Vec<u8> {
+    let workspace = crate::servers::person_workspace_id(person);
+    tilo_action_policy::kept_for_statement(&hex::encode(person), &hex::encode(site), &workspace)
 }
 
 /// The workspace a request to the host itself is signed for, where it names one: the invitation

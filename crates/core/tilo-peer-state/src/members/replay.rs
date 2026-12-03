@@ -1025,6 +1025,14 @@ fn op_effect(
     }
 }
 
+/// Whether `workspace`, as `policy` holds it, may give `person` (their user key in hex) a place: a
+/// person's own workspace takes no one but them. Their own devices and agents act as them.
+#[must_use]
+pub fn takes_person(policy: &WorkspacePolicy, workspace: &str, person: &str) -> bool {
+    let own = policy.owner().and_then(roles::workspace_of_person);
+    policy.is_owner(person) || own.as_deref() != Some(workspace)
+}
+
 /// [`replay`] of the workspace `doc` declares itself (its `workspace` row).
 #[must_use]
 pub fn replay_declared(doc: &AutoCommit) -> WorkspacePolicy {
