@@ -5005,13 +5005,15 @@ impl Hosted {
     /// continue nothing, and each is answered so. Whether that was this answer's whole work.
     fn refused_press(&mut self, receipt: &tilo_actions::remote::InvocationReceipt) -> bool {
         use tilo_actions::remote::RemoteActionMessage;
-        let Some((refusal, held)) = press_refusal(&receipt.status).and_then(|refusal| {
-            let held = self
-                .presses
-                .borrow_mut()
-                .refused(receipt.invocation, refusal.clone())?;
-            Some((refusal, held))
-        }) else {
+        let Some((refusal, held)) =
+            tilolang_tilo::dispatched::refusal(&receipt.status).and_then(|refusal| {
+                let held = self
+                    .presses
+                    .borrow_mut()
+                    .refused(receipt.invocation, refusal.clone())?;
+                Some((refusal, held))
+            })
+        else {
             return false;
         };
         tracing::warn!(app = self.spec.app, refusal, "the dispatch refused a press");
@@ -5460,7 +5462,7 @@ impl Hosted {
     /// ended, so its run waits on this call.
     #[expect(
         clippy::panic,
-        reason = "a press that has not ended made the call from a run waiting on it: a call with                   no such run is a broken host, not a refusal anyone can act on"
+        reason = "a press that has not ended made the call from a run waiting on it: a call with no such run is a broken host, not a refusal anyone can act on"
     )]
     fn answer_line_call(&mut self, request: tilo_actions::remote::InvokeRequest) {
         let call = request.invocation.0.to_string();
@@ -6995,26 +6997,6 @@ impl Refused {
             code: code.into(),
             message: message.into(),
         }
-    }
-}
-
-/// What the dispatch refusing a press it has not handed back says, when `status` is that: a
-/// press waiting for the person's yes is not refused.
-fn press_refusal(status: &tilo_actions::remote::ReceiptStatus) -> Option<String> {
-    use tilo_actions::remote::{ActionCallError, ReceiptStatus};
-    match status {
-        ReceiptStatus::Accepted
-        | ReceiptStatus::Completed { .. }
-        | ReceiptStatus::Rejected {
-            error: ActionCallError::ConfirmationRequired { .. },
-        } => None,
-        ReceiptStatus::Rejected { error } => Some(error.said()),
-        ReceiptStatus::Failed { error } => Some(error.message.clone()),
-        ReceiptStatus::Cancelled { message } => Some(
-            message
-                .clone()
-                .unwrap_or_else(|| "the press was stopped".to_owned()),
-        ),
     }
 }
 

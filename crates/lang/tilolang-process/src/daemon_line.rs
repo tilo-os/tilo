@@ -130,22 +130,16 @@ pub(crate) fn ask(request: InvokeRequest) -> Result<Value, String> {
     let line = line().get().ok_or_else(|| NO_LINE.to_owned())?;
     // The daemon knows the caller by the line: the call names nobody.
     let caller = Caller::local_person("");
-    let said = |error: ActionCallError| match error {
-        ActionCallError::Refused { reason } => reason,
-        other => other.to_string(),
-    };
     let answer = line
         .invoke(&caller, request)
         .wait_timeout(ANSWERED_WITHIN)
         .map_err(|_| "Your computer's daemon did not answer in time".to_owned())?
         .ok_or_else(|| "Your computer's daemon did not answer".to_owned())?
-        .map_err(said)?;
+        .map_err(|error| error.said())?;
     match answer.status {
         ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or_default()),
-        ReceiptStatus::Failed { error } => Err(error.message),
-        ReceiptStatus::Rejected { error } => Err(said(error)),
-        ReceiptStatus::Cancelled { .. } => Err("The call was stopped".to_owned()),
-        ReceiptStatus::Accepted => Err("Your computer's daemon did not answer".to_owned()),
+        status => Err(tilolang_tilo::dispatched::refusal(&status)
+            .unwrap_or_else(|| "Your computer's daemon did not answer".to_owned())),
     }
 }
 

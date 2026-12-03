@@ -5784,7 +5784,7 @@ impl ResourceStore {
 
 impl ResourceStore {
     /// The runs this store holds that wait on a child call: the invocation the call went out
-    /// under, the run, and the action it invokes. What a host starting over this store waits
+    /// under, the run, and the action it invokes (for a call by address, the run's own). What a host starting over this store waits
     /// on, so the answer resumes the run. Empty when nothing waits.
     #[must_use]
     pub fn open_runs(&self) -> Vec<(String, RunId, String)> {
@@ -5797,10 +5797,12 @@ impl ResourceStore {
                 Some(tilolang_runtime::run::Pending::Call { call, action }) => {
                     Some((call.clone(), run.clone(), action.clone()))
                 }
-                // A call by address names no declared action: the builtin that made it does.
-                Some(tilolang_runtime::run::Pending::Read { call_at }) => {
-                    Some((call_at.clone(), run.clone(), "call".to_owned()))
-                }
+                // A call by address names no declared action: the run's own action, which made
+                // it, is the one that stopped. Only an action's run calls by address.
+                Some(tilolang_runtime::run::Pending::Read { call_at }) => journal
+                    .action
+                    .clone()
+                    .map(|action| (call_at.clone(), run.clone(), action)),
                 _ => None,
             })
             .collect()

@@ -185,16 +185,16 @@ impl Presses {
 
     /// The dispatch refused `press`, saying `refusal`: the calls it made, which nothing
     /// continues. A call its run makes from now on is answered with the refusal
-    /// ([`Self::hold`]) until the run ends. `None` when it is no press waiting for the dispatch.
+    /// ([`Self::hold`]) until the run ends; a run that already ended makes none, so nothing is
+    /// kept for it. `None` when it is no press waiting for the dispatch.
     pub(super) fn refused(&mut self, press: InvocationId, refusal: String) -> Option<Vec<Held>> {
-        if self
-            .open
-            .get(&press)
-            .is_none_or(|open| open.delivered.is_some())
-        {
+        let open = self.open.get(&press)?;
+        if open.delivered.is_some() {
             return None;
         }
-        self.refused.insert(press, refusal);
+        if open.ended.is_none() {
+            self.refused.insert(press, refusal);
+        }
         self.open.remove(&press).map(|open| open.held)
     }
 
@@ -357,5 +357,38 @@ impl PressLine {
                 _ => None,
             })
             .is_some_and(|signer| signer.eq_ignore_ascii_case(&self.person))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A press whose run ended before the dispatch refused it leaves nothing behind: no call of
+    /// its run can come any more, so no refusal waits for one.
+    #[test]
+    fn a_press_refused_after_its_run_ended_is_forgotten() {
+        let mut presses = Presses::default();
+        let press = InvocationId::new();
+        presses.open(press, None);
+        let ended = presses.ended(press, InvocationUpdate::Accepted { invocation: press });
+        assert!(
+            ended.is_none(),
+            "the dispatch has not handed the press back"
+        );
+        let held = presses.refused(press, "refused: not here".to_owned());
+        assert!(
+            held.is_some_and(|held| held.is_empty()),
+            "the press made no calls"
+        );
+        assert!(
+            presses.open.is_empty(),
+            "the refused press is no longer open"
+        );
+        assert!(
+            presses.refused.is_empty(),
+            "no refusal is kept for a run that ended: {:?}",
+            presses.refused
+        );
     }
 }

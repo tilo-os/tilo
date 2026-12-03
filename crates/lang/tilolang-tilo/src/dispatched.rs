@@ -160,13 +160,31 @@ pub fn answer_of(
         }
         ReceiptStatus::Failed { error } => Invoked::Failed(error.message.clone()),
         // A call a person did not allow, or one stopped on the way: the run sees a refusal.
-        ReceiptStatus::Rejected { error } => Invoked::Refused(error.said()),
-        ReceiptStatus::Cancelled { message } => Invoked::Refused(
+        status @ (ReceiptStatus::Rejected { .. } | ReceiptStatus::Cancelled { .. }) => {
+            Invoked::Refused(refusal(status)?)
+        }
+    })
+}
+
+/// What `status` tells the person who made the call, when it ended the call with no answer to
+/// read: why it was refused, how it failed, or that it was stopped. `None` while it runs, once
+/// it answered, and while a person is asked to allow it.
+#[must_use]
+pub fn refusal(status: &ReceiptStatus) -> Option<String> {
+    match status {
+        ReceiptStatus::Accepted
+        | ReceiptStatus::Completed { .. }
+        | ReceiptStatus::Rejected {
+            error: ActionCallError::ConfirmationRequired { .. },
+        } => None,
+        ReceiptStatus::Rejected { error } => Some(error.said()),
+        ReceiptStatus::Failed { error } => Some(error.message.clone()),
+        ReceiptStatus::Cancelled { message } => Some(
             message
                 .clone()
-                .unwrap_or_else(|| "the call was stopped".to_owned()),
+                .unwrap_or_else(|| "The call was stopped".to_owned()),
         ),
-    })
+    }
 }
 
 /// What the person asked to allow `invocation` reads on the card: the facts the runtime read for

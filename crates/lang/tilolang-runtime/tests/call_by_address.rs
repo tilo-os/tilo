@@ -9,7 +9,7 @@ mod cases {
     use serde_json::{Value as Json, json};
     use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
     use tilolang_runtime::run::RunOutcome;
-    use tilolang_runtime::{InvokeOutcome, Runtime, Value};
+    use tilolang_runtime::{ActionRef, InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.probe "Probe"
 
@@ -117,5 +117,26 @@ action try_find(arguments: json.Value) -> Text {
             .expect("a refusal is the code's to read"),
             RunOutcome::Done(Value::Text("You may not read this note".to_owned())),
         );
+    }
+
+    /// `many` applies one action over many items as one change. An action that calls another
+    /// by address makes a change per call, so `many` refuses it rather than running it.
+    #[test]
+    fn many_refuses_an_action_that_calls_by_address() {
+        let app = App::compile(SOURCE, &[]);
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        rt.set_foreign_invoker(Answers::default());
+        app.load(&rt);
+        let find = |query: &str| {
+            Value::Action(ActionRef::new(
+                app.action("find"),
+                vec![Value::Json(Box::new(json!({ "query": query })))],
+            ))
+        };
+        let many = ActionRef::new("$many", vec![Value::List(vec![find("x"), find("y")])]);
+        let err = rt
+            .invoke_action(&me(), many)
+            .expect_err("`many` refuses an action that calls by address");
+        assert!(err.to_string().contains("makes a change per call"), "{err}");
     }
 }
