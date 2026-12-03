@@ -232,8 +232,10 @@ impl Calls {
         } else if self.pending.remove(request_id).is_none() {
             return false;
         }
+        let mut changed = false;
         match result {
             Ok(snapshot) => {
+                changed = self.snapshot.as_ref() != Some(&snapshot);
                 if let Some(issue) = snapshot.issue
                     && !watched
                 {
@@ -245,6 +247,7 @@ impl Calls {
                 ) && self.pending.is_empty()
                 {
                     // The call this device was in is over: its controls show it so.
+                    changed |= self.joined.is_some();
                     self.joined = None;
                 }
                 self.snapshot = Some(snapshot);
@@ -260,10 +263,15 @@ impl Calls {
                     if self.pending.is_empty() {
                         self.joined = None;
                     }
+                    changed = true;
                 }
             }
         }
-        self.changed = true;
+        // A refused watch marked the window changed though nothing moved: the host would show
+        // calls it did not move, every time it asks its watch again.
+        if changed {
+            self.changed = true;
+        }
         true
     }
 
@@ -797,6 +805,35 @@ mod tests {
             stream: format!("{person}/stream"),
             source,
             object,
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn a_refused_watch_leaves_the_window_as_it_is;
+
+        phase a_watch_the_service_refused_moves_nothing_the_window_shows;
+        {
+            let mut calls = Calls::new(ME);
+            let mut line = Line::default();
+            // Every instance keeps one watch outstanding. An app with no call grant has it
+            // refused, and asks again after a while.
+            for _ in 1..=3 {
+                sent(&mut calls, &mut line);
+                calls.take_window_message();
+                let watch = line
+                    .correlation_of(|request| matches!(request.command, Command::Watch { .. }));
+                calls.answers([(
+                    watch,
+                    Err(ActionCallError::Unavailable {
+                        reason: "this app may not join this workspace's calls".to_owned(),
+                    }),
+                )]);
+                assert!(!calls.changed, "a refused watch moves nothing for the window");
+                assert!(calls.take_window_message().is_none(), "and nothing new is told");
+                assert!(calls.wakes_in().is_some(), "the watch is asked again after a while");
+                // The host wakes at the retry's deadline and asks again.
+                calls.watch_after = Some(tilo_process_services::time::now());
+            }
         }
     }
 
