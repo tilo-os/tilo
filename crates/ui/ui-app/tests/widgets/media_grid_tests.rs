@@ -898,6 +898,83 @@ fn the_first_wheel_over_the_wallpaper_grid_scrolls_the_page() {
     );
 }
 
+/// How many wheel turns a scroll through the library may take: far past what ten thousand need.
+const SCROLL_STEPS: usize = 200;
+
+/// The `q` quantile of `samples` (0.5 the median, 0.95 the near-worst).
+fn quantile(samples: &mut [f64], q: f64) -> f64 {
+    samples.sort_by(f64::total_cmp);
+    let Some(last) = samples.len().checked_sub(1) else {
+        return 0.0;
+    };
+    samples[((last as f64) * q).round() as usize]
+}
+
+/// A library of ten thousand cards costs what a person feels: the frame that first stands it,
+/// and each frame of a scroll through it from the first card to the last. The line is what a
+/// paired run reads its metrics from, and the bounds catch a scroll that stopped being one.
+#[test]
+#[ignore = "timed: the grid-scroll check runs it"]
+fn ten_thousand_cards_scroll_from_top_to_bottom_within_a_frame() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(10_000)));
+
+    let wall = std::time::Instant::now();
+    let mut window = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(wallpaper_grid(rows)),
+        (1000, 700),
+        Theme::dark(),
+    );
+    assert!(
+        settle_within(&mut window, 600),
+        "the library's first frame stands"
+    );
+    let first_ms = wall.elapsed().as_secs_f64() * 1000.0;
+
+    // Each frame's own work, by the profiler the app keeps for a window's frames.
+    window.begin_profiling();
+    window.hover_at(500.0, 350.0);
+    let mut reached = false;
+    for _ in 0..SCROLL_STEPS {
+        window.scroll(0.0, -60.0);
+        live_frames(&mut window, 600);
+        reached = cards(&window)
+            .iter()
+            .any(|(name, rect)| name == "Wallpaper 9999" && rect.y0 < 700.0 && rect.y1 > 0.0);
+        if reached {
+            break;
+        }
+    }
+    let samples = window.take_profile_samples();
+    assert!(
+        reached,
+        "the scroll reaches the last of ten thousand cards in {SCROLL_STEPS} turns"
+    );
+    let mut per_frame: Vec<f64> = samples
+        .iter()
+        .map(|sample| sample.total_us as f64 / 1000.0)
+        .collect();
+    assert!(
+        per_frame.len() >= 50,
+        "the scroll ran {} frames, too few to measure",
+        per_frame.len()
+    );
+    let p50 = quantile(&mut per_frame, 0.5);
+    let p95 = quantile(&mut per_frame, 0.95);
+    eprintln!(
+        "grid of 10000: first frame {first_ms:.1} ms | scroll frame p50 {p50:.2} ms | \
+         scroll frame p95 {p95:.2} ms over {} frames",
+        per_frame.len()
+    );
+    assert!(
+        first_ms < 120_000.0,
+        "the first frame takes {first_ms:.1} ms, past 2 min"
+    );
+    assert!(p50 < 5_000.0, "frame p50 {p50:.2} ms, past 5 s");
+    assert!(p95 < 10_000.0, "frame p95 {p95:.2} ms, past 10 s");
+}
 /// A window widened from a narrow column to a wider one lays the library out at the columns the
 /// new width holds, and settles there.
 #[test]

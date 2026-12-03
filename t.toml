@@ -561,6 +561,20 @@ heavy = true
 timed = true
 on = ["idle:120m"]
 
+# What a grid of ten thousand cards costs to scroll: the frame that first stands it and each
+# frame of a scroll through it, printed as metrics a paired run sets side by side on one node.
+# Its test is `#[ignore]`d, so every other run leaves it out; the `test` family builds its binary.
+[[cargo]]
+name = "grid-scroll"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+tool = "nextest"
+requires = ["arch=x86_64"]
+unify = "workspace-unify"
+packages = ["tilo-ui-app"]
+args = ["--locked", "--profile", "ci", "--tests", "--run-ignored", "only", "-E", "(package(tilo-ui-app) and binary(it) and test(=widgets::media_grid_tests::ten_thousand_cards_scroll_from_top_to_bottom_within_a_frame))"]
+timed = true
+on = ["idle:120m"]
+
 # The repository policy suite, one check per step of `tools/policy/steps.toml`: the step's own
 # command, so `t test policy` runs the suite and `t test policy/<step>` one step. That file is the
 # list, so a step added there is a check here without a t.toml edit. Its `unit` step, which runs
