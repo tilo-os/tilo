@@ -41,8 +41,8 @@ class HoldVmTests(unittest.TestCase):
             d = Path(d)
             tools, calls = d / "bin", d / "calls"
             tools.mkdir()
-            # Each tool records what the helper gave it: the relay socat would have served, the
-            # agent curl would have fetched, and the agent itself.
+            # Each tool records what the helper gave it: the shell server it started, the agent
+            # curl fetched, and the agent itself.
             for name, body in {
                 "curl": (
                     f'printf "curl %s\\n" "$*" >> {calls}\n'
