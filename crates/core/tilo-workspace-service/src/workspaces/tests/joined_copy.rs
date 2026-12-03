@@ -83,6 +83,124 @@ async fn write_record(
     write(workspaces, workspace, &command).await;
 }
 
+/// Write the record `id` of `kind` saying `text` under the record `parent`, as `app`'s device: a
+/// resource in the document that holds the parent's children, which a copy may hold already.
+async fn write_child_of(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+    (kind, id): (&str, &str),
+    parent: &str,
+    text: &str,
+) {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("the workspace");
+    let command = Command::Put {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+        resource: Resource {
+            readers: own_readers(workspaces),
+            parent: Some(parent.to_owned()),
+            order: None,
+            fields: BTreeMap::from([("text".to_owned(), Cell::One(Value::from(text)))]),
+            read: None,
+        },
+        stamp: typed_by(workspaces),
+    };
+    let command = &command;
+    crate::workspaces::wanted_keys::write_with_keys(&state, move |mut hosted| async move {
+        let writes = tilo_resource_store::wire::draft(
+            &mut workspaces.store_of(&mut hosted),
+            command.clone(),
+        )
+        .map_err(|refused| refused.error.to_string())?;
+        workspaces
+            .keep_writes(hosted, workspaces.signing_device(), app, writes, None)
+            .await
+            .map(|_| ())
+    })
+    .await
+    .expect("the child record is written");
+}
+
+/// Declare every type `surface`, a compiled surface file, declares for `app` on `workspaces`'
+/// own store, beside what the versions the workspace ran declare: a device writing past its
+/// workspace's versions, as one misbehaving or out of step with the workspace does.
+async fn declare_surface_beyond_versions(
+    workspaces: &Workspaces,
+    workspace: &str,
+    app: &str,
+    surface: &[u8],
+) {
+    let state = workspaces
+        .workspace(workspace)
+        .await
+        .expect("the workspace");
+    let mut hosted = state.lock().await;
+    let file = collab_types::surface::SurfaceFile::compiled(surface).expect("the surface reads");
+    let mut store = workspaces.store_of(&mut hosted);
+    for resource in &file.resources {
+        store
+            .declare(tilo_resource_store::Schema::of_app(app, resource))
+            .expect("the store takes the kind");
+    }
+}
+
+/// The signature and sequence number of the last frame `workspaces` keeps of `document` in
+/// `workspace`.
+async fn last_frame_of(
+    workspaces: &Workspaces,
+    workspace: &str,
+    document: &str,
+) -> (collab_types::Signature, u64) {
+    let id = WorkspaceId::parse(workspace).expect("a workspace id");
+    let frames = workspaces
+        .workspace_documents()
+        .retained(id)
+        .await
+        .expect("the writer keeps what it wrote");
+    frames
+        .iter()
+        .rev()
+        .find_map(
+            |frame| match neighbour_wire::NeighbourMsg::decode(&frame.body) {
+                Ok(neighbour_wire::NeighbourMsg::AppDocument {
+                    document_id,
+                    envelope,
+                    ..
+                }) if document_id == document => Some((envelope.signature, envelope.seq)),
+                _ => None,
+            },
+        )
+        .expect("the writer keeps a frame of the record")
+}
+
+/// Whether `workspaces` keeps the frame signed `signature` of `workspace`.
+async fn retains_signature(
+    workspaces: &Workspaces,
+    workspace: &str,
+    signature: collab_types::Signature,
+) -> bool {
+    let Some(id) = WorkspaceId::parse(workspace) else {
+        return false;
+    };
+    workspaces
+        .workspace_documents()
+        .retained(id)
+        .await
+        .is_ok_and(|frames| {
+            frames.iter().any(|frame| {
+                matches!(
+                    neighbour_wire::NeighbourMsg::decode(&frame.body),
+                    Ok(neighbour_wire::NeighbourMsg::AppDocument { envelope, .. })
+                        if envelope.signature == signature
+                )
+            })
+        })
+}
+
 /// Type `key` at `at` in the content of the note `id`, as `workspaces`' device: one keystroke, a
 /// write of its own, each building on the one before.
 async fn type_key(workspaces: &Workspaces, workspace: &str, id: &str, (at, key): (usize, char)) {
@@ -1511,6 +1629,230 @@ async fn a_joined_device_reads_a_record_when_its_surface_is_declared_after() {
         desk.workspaces().inner.host.surfaces.hash_of(APP),
         crate::surfaces::kept(APP, &hash).is_some(),
     );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// The app whose parent record holds children, and the kind its later version adds.
+const NESTED_APP: &str = "test.nested";
+const PARENT: &str = "tl.test.nested.Parent";
+const CHILD: &str = "tl.test.nested.Child";
+const LATER: &str = "tl.test.nested.Later";
+
+/// The app's surface: a parent holding children of two kinds, one of which only a later version
+/// declares. The parent's type is the same in both, so the later version adds a kind beside the
+/// one the first declares rather than changing a type the workspace ran before.
+fn nested_surface(later: bool) -> Vec<u8> {
+    let verbs = || serde_json::json!([{"id": "type", "kind": "undoable"}]);
+    let children =
+        serde_json::json!({"collection": {"union": [{"resource": CHILD}, {"resource": LATER}]}});
+    let mut resources = vec![
+        serde_json::json!({
+            "kind": PARENT, "label": "Parent", "version": 1, "verbs": verbs(),
+            "fields": [
+                {"path": "text", "type": "text"},
+                {"path": "children", "stored": "collection", "type": children},
+            ],
+        }),
+        serde_json::json!({
+            "kind": CHILD, "label": "Child", "version": 1, "verbs": verbs(),
+            "fields": [{"path": "text", "type": "text"}],
+        }),
+    ];
+    if later {
+        resources.push(serde_json::json!({
+            "kind": LATER, "label": "Later", "version": 1, "verbs": verbs(),
+            "fields": [{"path": "text", "type": "text"}],
+        }));
+    }
+    collab_types::surface::canonical(&serde_json::json!({"resources": resources})).into_bytes()
+}
+
+/// Both devices run [`NESTED_APP`] at the surface that declares the parent and its first child,
+/// and the home device writes a parent and a child under it that the desk reads.
+async fn nested_app_and_children(
+    home_dir: &std::path::Path,
+    desk_dir: &std::path::Path,
+) -> (TestHost, TestHost, String, String) {
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir, Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &readers);
+    let desk = desk_joins(desk_dir, &home, &workspace, Arc::clone(&desk_keys)).await;
+    declare_app(&home, NESTED_APP, &nested_surface(false));
+    runs_app(home.workspaces(), &workspace, NESTED_APP)
+        .await
+        .expect("the workspace runs the app");
+    declare_app(&desk, NESTED_APP, &nested_surface(false));
+    tilo_test_env::within("the desk runs the app", async {
+        while !desk
+            .workspaces()
+            .runs_app(&workspace, NESTED_APP)
+            .await
+            .unwrap_or(false)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    write_record_of(
+        home.workspaces(),
+        &workspace,
+        NESTED_APP,
+        (PARENT, "parent"),
+        "parent",
+    )
+    .await;
+    write_child_of(
+        home.workspaces(),
+        &workspace,
+        NESTED_APP,
+        (CHILD, "child"),
+        "parent",
+        "child",
+    )
+    .await;
+    tilo_test_env::within("the desk reads the parent's child", async {
+        while !reads_record(desk.workspaces(), &workspace, (CHILD, "child")).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let children = document_of(home.workspaces(), &workspace, (CHILD, "child")).await;
+    (home, desk, workspace, children)
+}
+
+/// Where `desk` stands in replaying `document` of [`NESTED_APP`], written by `author`.
+async fn nested_cursor(desk: &TestHost, workspace: &str, document: &str, author: [u8; 32]) -> u64 {
+    let state = desk
+        .workspaces()
+        .workspace(workspace)
+        .await
+        .expect("the desk's copy");
+    let hosted = state.lock().await;
+    let lineage = tilo_peer_state::store::Lineage::of(NESTED_APP, document, author);
+    hosted
+        .replayed
+        .iter()
+        .find(|cursor| cursor.lineage == lineage)
+        .map_or(0, |cursor| cursor.after_seq)
+}
+
+/// The surface declaring the later kind arrives on the desk, and the workspace moves to the
+/// version that names it.
+async fn deliver_nested_surface(home: &TestHost, desk: &TestHost, workspace: &str) {
+    let later = nested_surface(true);
+    let hash = blake3::hash(&later).to_hex();
+    assert!(crate::surfaces::keep(&hash, &later));
+    declare_app(desk, NESTED_APP, &later);
+    let mut release =
+        crate::workspaces::fixtures::release(NESTED_APP).expect("a release of the app");
+    release.surface = hash.to_string();
+    crate::workspaces::fixtures::install_release(home.workspaces(), workspace, NESTED_APP, release)
+        .await
+        .expect("the person moves to the version declaring the kind");
+    tilo_test_env::within("the desk runs the version declaring the kind", async {
+        while !desk
+            .workspaces()
+            .app_versions(workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| {
+                installed.release.app == NESTED_APP && installed.release.surface == hash.as_str()
+            })
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
+/// The desk holds a parent's children document already, and the home device then writes into
+/// that same document a record of a kind no version the desk was told of declares. The later
+/// write comes back as one the store cannot place, not as one the copy has: every replay reads
+/// it until the surface arrives, and the replay then takes it. A write into a document the copy
+/// has is no more settled than a write that founds one, while its kind is not declared.
+#[tokio::test]
+async fn a_later_write_into_a_document_the_copy_has_waits_for_its_surface() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, desk, workspace, children) =
+        nested_app_and_children(home_dir.path(), desk_dir.path()).await;
+
+    // The home device runs a later version whose parent holds one more kind, and writes it under
+    // the same parent: a later write into the document the desk already holds.
+    declare_surface_beyond_versions(
+        home.workspaces(),
+        &workspace,
+        NESTED_APP,
+        &nested_surface(true),
+    )
+    .await;
+    write_child_of(
+        home.workspaces(),
+        &workspace,
+        NESTED_APP,
+        (LATER, "later"),
+        "parent",
+        "later",
+    )
+    .await;
+    let later_document = document_of(home.workspaces(), &workspace, (LATER, "later")).await;
+    assert_eq!(
+        later_document, children,
+        "the later child lands in the document the desk already holds"
+    );
+    let (later_frame, later_seq) =
+        last_frame_of(home.workspaces(), &workspace, &later_document).await;
+    tilo_test_env::within("the desk keeps the later write", async {
+        while !retains_signature(desk.workspaces(), &workspace, later_frame).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        !reads_record(desk.workspaces(), &workspace, (LATER, "later")).await,
+        "the desk reads no record of a kind its store has not declared"
+    );
+
+    // The later write's line stays behind the desk's replay cursor: the earlier writes of the
+    // document it joins are settled, and it is not.
+    let author = home.workspaces().signing_device().cert.device_public_key;
+    let cursor = async || nested_cursor(&desk, &workspace, &later_document, author).await;
+    assert!(
+        replay_read(&desk, &workspace).await > 0,
+        "the later write into the document the desk holds is read by a replay"
+    );
+    assert!(
+        cursor().await < later_seq,
+        "the replay that read the later write did not mark its line past it: the cursor stands \
+         at {} against the write's {later_seq}",
+        cursor().await
+    );
+    assert!(
+        replay_read(&desk, &workspace).await > 0,
+        "a replay reads the later write again rather than settling it with the document it joins"
+    );
+    assert!(
+        cursor().await < later_seq,
+        "the line stays behind the later write while the kind's surface is not declared"
+    );
+
+    // The surface declaring the later kind arrives on the desk, and the replay takes the later
+    // write in.
+    deliver_nested_surface(&home, &desk, &workspace).await;
+    replayed(desk.workspaces(), &workspace).await;
+    assert!(
+        reads_record(desk.workspaces(), &workspace, (LATER, "later")).await,
+        "the later write is read once its surface arrives"
+    );
+    assert!(
+        cursor().await >= later_seq,
+        "the replay that took the later write marked its line past it"
+    );
+    assert!(reads_record(desk.workspaces(), &workspace, (CHILD, "child")).await);
     desk.shutdown().await;
     home.shutdown().await;
 }
