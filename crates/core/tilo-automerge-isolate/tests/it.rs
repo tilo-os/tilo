@@ -18,6 +18,8 @@ mod deferred;
 mod fair_turns;
 #[path = "isolation.rs"]
 mod isolation;
+#[path = "parsed.rs"]
+mod parsed;
 // Workers are processes only on Linux.
 #[cfg(target_os = "linux")]
 #[path = "program.rs"]

@@ -33,6 +33,7 @@
 pub mod away;
 mod deferred;
 mod engine;
+mod parsed;
 #[cfg(target_os = "linux")]
 mod pool;
 pub mod precheck;
@@ -50,6 +51,7 @@ use std::time::Duration;
 use automerge::AutoCommit;
 
 pub use deferred::Deferred;
+pub use parsed::read as changes_read;
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -306,6 +308,8 @@ pub fn changes(incoming: &[u8]) -> Option<Vec<automerge::Change>> {
 /// among them. The framing is checked first ([`precheck`]); a change chunk is
 /// read as [`changes`] reads it, and a whole document is loaded as [`load`]
 /// loads one, never in this process on Linux. Empty input carries no change.
+/// The same bytes read again are a copy of what the first reading gave
+/// ([`changes_read`] counts the readings).
 ///
 /// # Errors
 /// A [`Rejected`] reason: framing past the limits or malformed, a change
@@ -314,6 +318,10 @@ pub fn parse_changes(bytes: &[u8]) -> Result<Vec<automerge::Change>, Rejected> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
+    parsed::changes(bytes, read_changes)
+}
+
+fn read_changes(bytes: &[u8]) -> Result<Vec<automerge::Change>, Rejected> {
     precheck::check(bytes, Isolate::shared().limits())?;
     let mut parsed = Vec::new();
     for chunk in precheck::chunks(bytes) {
