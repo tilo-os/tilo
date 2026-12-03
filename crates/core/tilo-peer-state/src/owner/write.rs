@@ -1035,7 +1035,8 @@ fn file_opened_verdicts(
         let filed = live.workspace().write_refusals();
         for (write, refused) in verdicts {
             if filed.iter().any(|said| {
-                said.app == app
+                said.by == device.device_public_key
+                    && said.app == app
                     && said.record == record
                     && said.author == *write.author.as_bytes()
                     && said.seq >= write.seq

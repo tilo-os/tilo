@@ -410,8 +410,8 @@ async fn a_device_of_the_persons_decides_what_an_older_version_wrote_once_the_se
 /// record holds none of its writes. An edit outside the version's footprint is refused, kept as
 /// the device's verdict where the shell shows refusals, and the edit after it, which does not
 /// build on it, is decided without it. A device that receives the edit as it is written and one
-/// that joins after it and opens it from the history read the same record and reach the same
-/// verdict.
+/// that joins after it and opens it from the history read the same record, and each files its
+/// own verdict on the edit: one already filed by another device does not stand in for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it_does_not() {
     let started = started("Sealed issues").await;
@@ -438,7 +438,10 @@ async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it
             .owner()
             .write_refusals(workspace())
             .into_iter()
-            .filter(|refusal| refusal.author == writer)
+            .filter(|refusal| {
+                refusal.author == writer
+                    && refusal.by == page.engine().identity().device_cert.device_public_key
+            })
             .map(|refusal| refusal.seq)
             .collect::<Vec<_>>()
     };
