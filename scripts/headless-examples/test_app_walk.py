@@ -2924,5 +2924,61 @@ class TheAppearanceAWindowShows(unittest.TestCase):
                          "a window still light in its chrome is the appearance before")
 
 
+class ACountReadsTheAppsContent(unittest.TestCase):
+    """The photo step means the picture's name is drawn twice, in Files and in Photos. The
+    system's chrome is named after the same record — the window's tab in the strip, and the
+    window's bar — so whether a count reads it depends on whether the title was set before the
+    sample. A count reads the apps' content by default and leaves the chrome out; a step that
+    means to count the chrome too says `"include": "chrome"`."""
+
+    TAB = {"name": "walk.png",
+           "identity": "tl:so.tilo.shell:root-abc\x1ftab:42\x1freorder_place",
+           "rect": [651, 58, 104, 32]}
+    BAR = {"name": "walk.png",
+           "identity": "tl:so.tilo.shell:root-abc\x1fw25t-01a2\x1fbring_forward",
+           "rect": [540, 90, 300, 40]}
+    ROW = {"name": "walk.png",
+           "identity": "tl:so.tilo.file-explorer:root-def\x1fopen_entry",
+           "rect": [210, 220, 404, 36]}
+    CAPTION = {"name": "walk.png", "rect": [884, 461, 356, 25]}
+
+    def test_the_photo_step_counts_the_two_drawings_of_the_file(self):
+        self.assertEqual(
+            walk.counted_targets([self.TAB, self.BAR, self.ROW, self.CAPTION], "walk.png"),
+            [self.ROW, self.CAPTION],
+            "the app's row and caption, never the window's tab or bar")
+
+    def test_counting_the_chrome_also_is_what_include_chrome_says(self):
+        self.assertEqual(
+            walk.counted_targets([self.TAB, self.BAR, self.ROW, self.CAPTION], "walk.png",
+                                 "chrome"),
+            [self.TAB, self.BAR, self.ROW, self.CAPTION],
+            "the opt-in reads every drawing, the chrome's included")
+
+    def test_a_count_refuses_an_include_it_does_not_know(self):
+        with self.assertRaises(walk.Failed) as refused:
+            walk.count_include({"see": "walk.png", "is": 2, "include": "window_bar"})
+        self.assertIn("content", str(refused.exception))
+        self.assertEqual(walk.count_include({"see": "walk.png", "is": 2}), "content",
+                         "a count that says nothing reads the app's content")
+        self.assertEqual(
+            walk.count_include({"see": "walk.png", "is": 2, "include": "chrome"}), "chrome")
+
+    def test_only_the_style_switchs_count_reads_the_chrome(self):
+        counts = {}
+        for name in ("capabilities-unused-styles.json", "files.json"):
+            spec = json.loads((HERE / "app-walks" / name).read_text())
+            for step in spec["steps"]:
+                for op in step["ops"]:
+                    if "count" in op:
+                        counts.setdefault(step["id"], []).append(op["count"])
+        self.assertEqual(counts["the-switch-offers-it"][0].get("include"), "chrome",
+                         "the style switch is the shell's chrome, so its count says so")
+        self.assertIsNone(counts["photo"][0].get("include"),
+                          "the photo step counts the apps' content")
+        self.assertIsNone(counts["video"][0].get("include"),
+                          "the video step counts the apps' content")
+
+
 if __name__ == "__main__":
     unittest.main()

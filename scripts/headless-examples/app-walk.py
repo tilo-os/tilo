@@ -1760,6 +1760,43 @@ def drawn(target: dict) -> bool:
     return w > 0 and h > 0 and x >= 0 and y >= 0
 
 
+#: The app the shell's own chrome belongs to. A window's tab in the strip
+#: (`…\x1ftab:<key>\x1freorder_place`), its bar (`…\x1f<window>\x1fbring_forward`), the dock
+#: and the shell's menus are all actions of this app, so each carries its identity. What an
+#: app draws in its window is identified by that app's id, or by no identity at all.
+SHELL_APP = "so.tilo.shell"
+#: The identity part a window's tab carries: the tab is named after the record its window
+#: shows, so the record's name stands there as the window's title, never as the app's content.
+WINDOW_TAB = ID_SEP + "tab:"
+
+
+def is_chrome(target: dict) -> bool:
+    """Whether `target` is the system's chrome — a window's tab or bar, the dock, a shell
+    menu — rather than what an app draws in its window."""
+    identity = target.get("identity") or ""
+    return identity.startswith(f"tl:{SHELL_APP}:") or WINDOW_TAB in identity
+
+
+def counted_targets(targets: list[dict], selector, include: str = "content") -> list[dict]:
+    """The targets `selector` names that a count reads. What an app shows in its window is the
+    count by default: the system's chrome is left out, since a window's tab and bar are named
+    after the record the window shows and would count that name a second or third time. A step
+    that means to count the chrome too says `"include": "chrome"`."""
+    return [target for target in targets
+            if matches(target, selector)
+            and (include == "chrome" or not is_chrome(target))]
+
+
+def count_include(value: dict) -> str:
+    """What a count reads: the app's content alone (the default), or the system's chrome too,
+    which a step says with `"include": "chrome"`. A count that says neither is a step file's
+    mistake, refused plainly rather than read as one of them."""
+    include = value.get("include", "content")
+    if include not in ("content", "chrome"):
+        raise Failed(f"a count includes \"content\" or \"chrome\", not {include!r}")
+    return include
+
+
 def into_view(session: Session, selector, window: dict | None, target: dict) -> dict:
     """`target` as a person reaches it: a control standing past the window's edge
     is scrolled into the window before it is pressed, as a wheel does, and read
@@ -3815,15 +3852,21 @@ class Walk:
         """How many controls the selector in `see` is drawn as, which must be
         `is`: `{"see": "Strips", "is": 2}` — two rows of one name, a list that
         holds the same style twice, a badge whose number of rows is the finding.
-        The count must hold within ten seconds (`within` sets another patience),
-        so a list still filling in is given its time."""
+        The count reads what the app shows in its window, never the system's
+        chrome — a window's tab and bar are named after the record the window
+        shows, so a count of that name would read them as drawings of it. A step
+        that means to count the chrome too says `"include": "chrome"`. The count
+        must hold within ten seconds (`within` sets another patience), so a list
+        still filling in is given its time."""
         selector = pick(value["see"], self.variant)
         wanted = int(value["is"])
+        include = count_include(value)
         deadline = patience(float(value.get("within", 10)))
 
         def held() -> int:
-            return sum(1 for target in targets_of(self.session, [selector])
-                       if drawn(target) and matches(target, selector))
+            return sum(1 for target in counted_targets(targets_of(self.session, [selector]),
+                                                      selector, include)
+                       if drawn(target))
 
         def differs() -> int | None:
             found = held()
