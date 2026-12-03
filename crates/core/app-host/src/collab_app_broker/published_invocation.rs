@@ -80,9 +80,13 @@ pub(super) struct OriginalInvocationData {
     execution: Option<tilo_actions::remote::ExecutionLease>,
 }
 impl OriginalInvocationData {
-    /// Whether a call of `target` is a step of this invocation's action: one its contract
-    /// declares ([`tilo_actions::ActionContract::declares`]), or one a provider of its app's own
-    /// answers ([`Registered::is_own_provider_of`]). A provider of another app's is never one.
+    /// Whether a call of `target` is a step of this invocation's action: one a provider of its
+    /// app's own answers ([`Registered::is_own_provider_of`]), or one of the device's own
+    /// providers, named as it is registered, that its contract declares
+    /// ([`tilo_actions::ActionContract::declares`]), unless the invocation is an app's call with
+    /// no press. The contract is the app's own word, published over its connection: it names no
+    /// other app's action as a step, and an app's call with no press lends its steps nobody's
+    /// standing.
     ///
     /// [`Registered::is_own_provider_of`]: tilo_workspace_service::workspaces::providers::Registered::is_own_provider_of
     pub(super) fn steps_to(
@@ -90,10 +94,15 @@ impl OriginalInvocationData {
         state: &super::AppBrokerState,
         target: &tilo_actions::remote::RemoteActionTarget,
     ) -> bool {
-        self.contract.declares(&target.provider, &target.address)
-            || state
-                .provider_of(target)
-                .is_some_and(|registered| registered.is_own_provider_of(&self.route.app_id))
+        state.provider_of(target).is_some_and(|registered| {
+            registered.is_own_provider_of(&self.route.app_id)
+                || (!self.through_app_api()
+                    && *registered.provider == *target.provider
+                    && registered.served.is_none()
+                    && registered.own_of.is_none()
+                    && tilo_actions::remote::application_provider(&registered.provider).is_none()
+                    && self.contract.declares(&target.provider, &target.address))
+        })
     }
 
     /// The app the invocation was delivered to, and the resource its action acts on.

@@ -587,7 +587,22 @@ async fn an_apps_call_for_a_delivered_invocation_reaches_the_device_as_that_invo
                 tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
                 Arc::new(Other(Arc::clone(&probe))),
             );
-            let descriptors = progress_descriptors();
+            // Another app's action, another app's own provider, and a provider a program serves:
+            // the action declares each, and none is a step of it, as only the device's are.
+            let app = "so.tilo.notes";
+            let workspace_id = &workspace.route.cluster_id;
+            let token = tilo_actions::remote::application_provider_token(workspace_id, app);
+            let here = tilo_workspace_service::workspaces::providers::Reach::ThisDevice;
+            let other = || Arc::new(Other(Arc::clone(&probe)));
+            providers.provide_app(workspace_id, app, here, other());
+            providers.provide_own("tilo.its-own", app, here, other());
+            providers.serve("tilo.served", app, here, other()).unwrap();
+            let foreign = [token.as_str(), "tilo.its-own", "tilo.served"];
+            let mut descriptors = progress_descriptors();
+            for provider in foreign {
+                let step = tilo_actions::ActionEffect::new(provider, "checks", "run");
+                descriptors[0].contract.effects.push(step);
+            }
             let (state, connection, directories) =
                 progress_native_connection(&workspace, providers)
                     .await
@@ -675,7 +690,11 @@ async fn an_apps_call_for_a_delivered_invocation_reaches_the_device_as_that_invo
                 Some(&None),
                 "an undeclared step's provider is never told the invocation"
             );
+            for provider in foreign {
+                app_calls(&connection, provider, parent).await;
+            }
             let seen = probe.seen.lock().unwrap().len();
+            assert!(probe.seen.lock().unwrap()[1..].iter().all(Option::is_none));
 
             // An invocation this connection was not delivered is no invocation to work for.
             let (_, answer) =

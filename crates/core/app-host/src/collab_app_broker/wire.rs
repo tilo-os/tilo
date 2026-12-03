@@ -874,8 +874,8 @@ impl JoinedChannel {
                 }
                 Some(Err(refused)) => return Ok(*refused),
                 None if current.agent_id.is_some() => person.clone(),
-                // A declared step of an invocation the app made of itself (a press in its window)
-                // is the person's who pressed.
+                // A step of an app's call with no press: only one of its own provider's
+                // (`OriginalInvocationData::steps_to`), which the app reaches as its person.
                 None if serving.is_some() => person.clone(),
                 // Decided as the person who pressed below, never as the app.
                 None if pressed => person.clone(),
@@ -1052,11 +1052,12 @@ impl JoinedChannel {
     }
 
     /// The invocation `message` is a step of: one delivered to this very connection that still
-    /// runs, whose action, as the app published it, declares the call's action among its effects
-    /// ([`tilo_actions::ActionContract::declares`]), or whose app the provider the call reaches
-    /// is the own provider of ([`Registered::is_own_provider_of`]): the app the connection was
-    /// verified as when the invocation was delivered, never one the call names. `None` for any
-    /// other call, which is decided as every call is.
+    /// runs, whose app the provider the call reaches is the own provider of
+    /// ([`Registered::is_own_provider_of`]), the app the connection was verified as when the
+    /// invocation was delivered, never one the call names; or whose action declares the device's
+    /// own provider the call reaches, unless it is an app's call with no press
+    /// (`OriginalInvocationData::steps_to`). `None` for any other call, which is decided as
+    /// every call is.
     ///
     /// [`Registered::is_own_provider_of`]: tilo_workspace_service::workspaces::providers::Registered::is_own_provider_of
     fn serving(

@@ -1173,6 +1173,71 @@ async fn a_press_here_carries_its_act_only_to_the_steps_its_action_takes() {
         .await;
 }
 
+/// What an app's action declares as its steps is the app's own word: an invocation it made of
+/// itself, with no press behind it, lends none of them the person's standing. Its calls of the
+/// other app's action and of the device's provider it declares wait for the person, as the app's
+/// own calls do, and reach neither.
+#[tokio::test(flavor = "current_thread")]
+async fn what_an_app_declares_of_its_own_unpressed_call_is_asked_of_the_person() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let env = Environment::new(true).await;
+            let carried = Arc::new(CarriedActs::default());
+            let providers = tilo_workspace_service::workspaces::providers::Providers::default();
+            providers.provide(
+                OTHER_STEP,
+                NOTES,
+                tilo_workspace_service::workspaces::providers::Reach::ThisDevice,
+                Arc::new(OtherStep(Arc::clone(&carried))),
+            );
+            let rig = Rig::with_services(
+                &env,
+                ProcessServices {
+                    providers: Some(providers),
+                    app_action_access: Some(Arc::new(|_: &str| {
+                        crate::app_actions::AppActionAccess {
+                            query: false,
+                            invoke: true,
+                        }
+                    })),
+                    ..env.membership.services()
+                },
+            )
+            .await;
+            let mut notes = publish_notes(&rig, &env);
+            let mut open = published(
+                "workspace:atlas",
+                "open",
+                tilo_actions::ActionKind::Undoable,
+                &[],
+            );
+            let declares = tilo_actions::ActionEffect::new;
+            open.contract.effects = vec![
+                declares("908", "notes.notebook", "create-page"),
+                declares(OTHER_STEP, "checks", "run"),
+            ];
+            rig.state.publish_surface_for_test(PublishedSurface {
+                peer_id: 903,
+                app_id: env.route.app_id.clone(),
+                route: env.route.clone(),
+                actions: vec![open],
+                live: true,
+            });
+            let app = rig.worker.handle.clone();
+            let own = id(0xc4a7);
+            invoke(&app, own).await.unwrap();
+            rig.delivered_effect(&env, own).await;
+
+            for step in [new_note(Some(own)), step_of(OTHER_STEP, own)] {
+                let answer = app_asks(&app, step).await;
+                assert!(unconfirmed(&answer), "{answer:?}");
+            }
+            assert!(notes.try_recv().is_err() && carried.seen.lock().unwrap().is_empty());
+            rig.stop().await;
+        })
+        .await;
+}
+
 /// What an app's answer to an asked record is refused with when the device installed no
 /// dispatch: the rule that only the person answers, said where the app's call reaches it.
 fn answers_no_question(answer: &tilo_actions::remote::RemoteActionMessage) -> bool {
