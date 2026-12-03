@@ -2451,7 +2451,7 @@ impl HostedWorkspace {
         app: &str,
         writes: &[tilo_resource_store::Written],
         action: Option<&collab_types::WorkspaceCommit>,
-    ) -> Result<(Vec<collab_types::SignedOp>, key_group::ContentKeys), Unkept> {
+    ) -> Result<Vec<collab_types::SignedOp>, Unkept> {
         let now = tilo_clock::wall();
         let write = writes.first().ok_or("a resource write writes no change")?;
         let named = (collab_types::is_store_document(&write.doc)
@@ -2545,7 +2545,7 @@ impl HostedWorkspace {
         // Signed once, where it is numbered: a drafted envelope is signed by nothing that
         // reads it before [`Self::admit_resource_write`] numbers it, and numbering signs what
         // the reserved sequence changed.
-        let envelopes = envelopes
+        envelopes
             .into_iter()
             .map(|mut envelope| {
                 if envelope.encryption.is_some() {
@@ -2553,8 +2553,7 @@ impl HostedWorkspace {
                 }
                 Ok(envelope)
             })
-            .collect::<Result<Vec<_>, Unkept>>()?;
-        Ok((envelopes, keys))
+            .collect()
     }
 }
 
@@ -2965,7 +2964,7 @@ impl Workspaces {
             }
         }
         let mut candidate = hosted.peer().clone();
-        let (envelope, messages, _) = self
+        let (envelope, messages) = self
             .admit_resource_write(
                 hosted,
                 &mut candidate,
@@ -3009,7 +3008,6 @@ impl Workspaces {
         (
             Vec<collab_types::SignedOp>,
             Vec<neighbour_wire::NeighbourMsg>,
-            key_group::ContentKeys,
         ),
         Unkept,
     > {
@@ -3018,7 +3016,7 @@ impl Workspaces {
         let author = device.device();
         let now = tilo_clock::wall();
         hosted.may_start(author, (app, document), now)?;
-        let (mut envelopes, keys) = hosted
+        let mut envelopes = hosted
             .draft_resource_document(candidate, device, app, writes, action)
             .instrument(tracing::trace_span!("records.seal"))
             .await?;
@@ -3046,7 +3044,7 @@ impl Workspaces {
         {
             self.unnumber(line, first, count);
         }
-        admitted.map(|(envelopes, frames)| (envelopes, frames, keys))
+        admitted
     }
 
     /// [`Self::admit_resource_write`] of `writes`, drafted and numbered as `envelopes`.
@@ -4805,7 +4803,7 @@ impl Workspaces {
             &app,
             &batches,
         );
-        let (requests, sealed) = self
+        let requests = self
             .admit_batches(
                 &hosted,
                 &mut candidate,
@@ -4857,17 +4855,12 @@ impl Workspaces {
             let logged = log.appended();
             let workspace = hosted.workspace().to_owned();
             let shared = std::sync::Arc::clone(tokio::sync::OwnedMutexGuard::mutex(&hosted));
-            let replica = hosted.peer.clone();
             drop(hosted);
             let kept = Self::flush_kept(&shared, kept, (&log, logged)).await;
             let kept = kept.and(workspaces.carry_staged(carrying).await);
             let result = result.and_then(|reply| kept.map(|()| reply).map_err(Unkept::Refused));
-            let written = result.is_ok();
             workspaces.wrote_action(&workspace, &app, &writes);
             let _ = complete.send(result);
-            if written {
-                open_decided_after(replica, device.device(), (&apps, &writes), sealed);
-            }
             Self::compact_when_due(&shared, &log);
         })
         // Its steps are timed as parts of the write, on whichever thread they run.
@@ -4941,15 +4934,8 @@ impl Workspaces {
         app: &str,
         (apps, batches): (&[String], &[&[tilo_resource_store::Written]]),
         action: Option<&collab_types::WorkspaceCommit>,
-    ) -> Result<
-        (
-            Vec<Vec<neighbour_wire::NeighbourMsg>>,
-            Vec<key_group::ContentKeys>,
-        ),
-        Unkept,
-    > {
+    ) -> Result<Vec<Vec<neighbour_wire::NeighbourMsg>>, Unkept> {
         let mut requests = Vec::with_capacity(batches.len());
-        let mut sealed = Vec::with_capacity(batches.len());
         for (at, batch) in batches.iter().enumerate() {
             let admitted = self
                 .admit_resource_write(
@@ -4961,10 +4947,7 @@ impl Workspaces {
                 )
                 .await;
             match admitted {
-                Ok((_envelopes, frames, keys)) => {
-                    requests.push(frames);
-                    sealed.push(keys);
-                }
+                Ok((_envelopes, frames)) => requests.push(frames),
                 Err(unkept) => {
                     self.unnumber_unkept(
                         hosted,
@@ -4976,7 +4959,7 @@ impl Workspaces {
                 }
             }
         }
-        Ok((requests, sealed))
+        Ok(requests)
     }
 
     /// Keep `writes`, sorted by document ([`by_document`]), one document's at a time with the
@@ -5121,41 +5104,6 @@ impl Workspaces {
             }
         }
     }
-}
-
-/// Open each sealed record `writes` wrote (one document's writes after another, the apps they were
-/// signed for in `apps`) onto this device's write of it, under the keys `sealed` it was sealed
-/// with, as the record its next write is decided over: with the workspace let go, so that next
-/// write, whoever's it is, never waits for this one's write being taken into the record. Only
-/// what is kept opened changes: a write still opens and decides only what it reads past this.
-fn open_decided_after(
-    replica: tilo_peer_state::direct::Replica,
-    device: [u8; 32],
-    (apps, writes): (&[String], &[tilo_resource_store::Written]),
-    sealed: Vec<key_group::ContentKeys>,
-) {
-    let records: Vec<(String, String, key_group::ContentKeys)> = writes
-        .chunk_by(|a, b| a.doc == b.doc)
-        .zip(apps)
-        .zip(sealed)
-        .filter_map(|((batch, app), keys)| {
-            batch
-                .first()
-                .map(|write| (app.clone(), write.doc.clone(), keys))
-        })
-        .collect();
-    if records.is_empty() {
-        return;
-    }
-    let opening = tracing::trace_span!("records.open_after");
-    drop(tokio::task::spawn_blocking(move || {
-        let _opening = opening.entered();
-        let peer = replica.snapshot();
-        let now = tilo_clock::wall();
-        for (app, record, keys) in &records {
-            tilo_peer_state::owner::open_decided_record(&peer, device, (app, record), keys, now);
-        }
-    }));
 }
 
 /// Whether `writes`, `whole` when they are no part of an action whose other writes come apart, are

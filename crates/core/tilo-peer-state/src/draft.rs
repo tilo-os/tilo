@@ -277,21 +277,6 @@ fn over_decided_record<R>(
     peer.over_decided_record(device, (app, record), now, &mut open, draft)
 }
 
-/// Open `record` of `app`, sealed under `keys`, as far as `peer` holds its history, as the record
-/// this device (`device`) decides its next write of it over: a device that wrote the record opens
-/// its own write into what it keeps once the write is in, rather than when it drafts the next.
-/// Nothing is decided differently: the next draft opens and decides what it reads past this, as
-/// it would have from where the record was kept before.
-pub fn open_decided_record(
-    peer: &StatePeer,
-    device: [u8; 32],
-    (app, record): (&str, &str),
-    keys: &key_group::ContentKeys,
-    now: SystemTime,
-) {
-    let ((), _) = over_decided_record(peer, device, (app, record), (Some(keys), now), |_| ());
-}
-
 /// The write as it was admitted, for a caller that keeps the frame it was carried as.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type AnsweredWrite = std::pin::Pin<
