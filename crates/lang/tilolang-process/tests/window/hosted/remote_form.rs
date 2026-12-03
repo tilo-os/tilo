@@ -9,7 +9,12 @@ fn fields(session: &mut Session) -> Vec<(Option<String>, Option<String>)> {
         .window
         .a11y()
         .into_iter()
-        .filter(|(_, node)| node.role() == ui::accesskit::Role::TextInput)
+        .filter(|(_, node)| {
+            matches!(
+                node.role(),
+                ui::accesskit::Role::TextInput | ui::accesskit::Role::PasswordInput
+            )
+        })
         .map(|(_, node)| {
             (
                 node.label().map(str::to_owned),
@@ -27,8 +32,10 @@ fn press_field(session: &mut Session, name: &str) {
         .a11y()
         .into_iter()
         .find(|(_, node)| {
-            node.role() == ui::accesskit::Role::TextInput
-                && node.label().map(str::trim) == Some(name)
+            matches!(
+                node.role(),
+                ui::accesskit::Role::TextInput | ui::accesskit::Role::PasswordInput
+            ) && node.label().map(str::trim) == Some(name)
                 && node.bounds().is_some()
         })
         .and_then(|(_, node)| node.bounds())
@@ -143,5 +150,131 @@ fn the_apps_new_control_is_its_primary_once_in_the_bar_the_palette_and_on_its_ke
             ),
         "the key opens the app's own form, empty: {:?}",
         fields(&mut session)
+    );
+}
+
+/// The person's own record of Remote's windows, as the store under `dir` keeps it.
+fn kept(dir: &std::path::Path) -> tilolang_tilo::personal::PersonalState {
+    tilolang_tilo::personal::read(&*stored_store(dir).port(), "so.tilo.remote", "ada")
+        .expect("the record reads")
+        .of("ada")
+}
+
+/// Whether `state` keeps `word` anywhere.
+fn keeps(state: &tilolang_tilo::personal::PersonalState, word: &str) -> bool {
+    state
+        .slots
+        .iter()
+        .any(|slot| slot.value == tilolang_tilo::runtime::Value::text(word))
+}
+
+/// What the form's password field holds: the draft its view state keeps, which no assistive
+/// technology is told.
+fn shown_password(session: &Session) -> String {
+    let instance = session.instance().instance();
+    let root = instance.root_tree().expect("the window's view");
+    let key = root
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .filter(|input| {
+            input.props.get("secret") == Some(&tilolang_tilo::runtime::Value::Bool(true))
+        })
+        .find_map(|input| match &input.binding.as_ref()?.target {
+            tilolang_tilo::runtime::view::BindTarget::State { key, .. } => Some(key.clone()),
+            tilolang_tilo::runtime::view::BindTarget::Field { .. } => None,
+        })
+        .expect("the form draws its password field, bound to its view state");
+    match instance
+        .host()
+        .expect("the window runs")
+        .runtime()
+        .view_state(&key)
+    {
+        Some(tilolang_tilo::runtime::Value::Text(value)) => value,
+        None => String::new(),
+        other => panic!("the password field holds {other:?}"),
+    }
+}
+
+/// A password typed into a field that hides it is the window's alone: the person's record keeps
+/// the rest of the form for their other windows and devices, never the password, and a password
+/// a record kept from before is dropped from it once a window of the app opens.
+#[test]
+fn a_password_typed_into_a_form_is_never_kept_in_the_persons_record() {
+    let storage =
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-remote-secret-draft");
+    let _ = std::fs::remove_dir_all(&storage);
+    let open = || Session::in_store("so.tilo.remote", "ada", &storage, Window::live);
+
+    let mut first = open();
+    first.window.press_named("Add connection");
+    first.settle();
+    type_into(&mut first, "Name", "Build box");
+    type_into(&mut first, "Password", "hunter2");
+    assert_eq!(
+        shown_password(&first),
+        "hunter2",
+        "the field takes what is typed"
+    );
+    first.close();
+    let record = kept(&storage);
+    assert!(
+        keeps(&record, "Build box"),
+        "the form's name is kept as the person's draft: {:?}",
+        record.slots
+    );
+    assert!(
+        !keeps(&record, "hunter2"),
+        "the password never reaches the record: {:?}",
+        record.slots
+    );
+
+    // A record written before the rule holds the password beside the name.
+    let name = record
+        .slots
+        .iter()
+        .find(|slot| slot.value == tilolang_tilo::runtime::Value::text("Build box"))
+        .expect("the name's slot");
+    let secret = tilolang_tilo::personal::Keep::View {
+        person: "ada".to_owned(),
+        window: name.window.clone(),
+        // `window.secret` in Remote's ids: the state its password field binds.
+        state: "xm2gkseb".to_owned(),
+        value: serde_json::json!("hunter2"),
+    };
+    tilolang_tilo::personal::keep(
+        &*stored_store(&storage).port(),
+        "so.tilo.remote",
+        "ada",
+        &[secret],
+    )
+    .expect("the old record is written");
+    assert!(keeps(&kept(&storage), "hunter2"), "the old record holds it");
+
+    let mut again = open();
+    assert!(
+        fields(&mut again)
+            .iter()
+            .any(|(name, value)| name.as_deref() == Some("Name")
+                && value.as_deref() == Some("Build box")),
+        "the window opens on the person's draft: {:?}",
+        fields(&mut again)
+    );
+    assert_eq!(
+        shown_password(&again),
+        "",
+        "the window holds no password the record handed it"
+    );
+    again.settle();
+    again.close();
+    let record = kept(&storage);
+    assert!(
+        !keeps(&record, "hunter2"),
+        "the window dropped the password the record held: {:?}",
+        record.slots
+    );
+    assert!(
+        keeps(&record, "Build box"),
+        "and kept the rest of the draft"
     );
 }

@@ -2294,6 +2294,19 @@ impl Runtime {
         self.core.view_states.borrow_mut().restore(key, value)
     }
 
+    /// What the slot `key` holds now, when it was ever set: a draft as the window shows it.
+    #[must_use]
+    pub fn view_state(&self, key: &crate::view_state::StateKey) -> Option<Value> {
+        self.core.view_states.borrow().get(key).cloned()
+    }
+
+    /// Whether `key` is a secret the person types, which their record never keeps
+    /// ([`crate::view_state::ViewStates::is_secret`]).
+    #[must_use]
+    pub fn is_secret(&self, key: &crate::view_state::StateKey) -> bool {
+        self.core.view_states.borrow().is_secret(key)
+    }
+
     /// The staged view states no view of a window has read since: a run that staged one the
     /// window never looks at showed a picture nobody asked for.
     pub fn unread_view_states(&self) -> Vec<String> {

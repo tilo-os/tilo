@@ -129,9 +129,42 @@ pub struct ViewStates {
     /// What the person changed here since the host last took it
     /// ([`ViewStates::take_writes`]), in the order they changed it.
     writes: Vec<(StateKey, Value)>,
+    /// The declarations a field that hides what is typed in it binds, by id: a secret the person
+    /// types is the window's alone, never handed over to keep nor put back from a record.
+    secrets: std::collections::HashSet<String>,
+    /// The slots put back from the person's record and not changed here since
+    /// ([`Self::restore`]): what a secret drops once a field shows it is one.
+    restored: std::collections::HashSet<StateKey>,
 }
 
 impl ViewStates {
+    /// A field that hides what is typed in it binds `key`: its declaration is a secret from now
+    /// on ([`Self::is_secret`]). What a record put back in it before the field showed is dropped,
+    /// so the window never shows a secret a record kept.
+    pub fn hold_secret(&mut self, key: &StateKey) {
+        if !key.declared || !self.secrets.insert(key.state.clone()) {
+            return;
+        }
+        let dropped: Vec<StateKey> = self
+            .restored
+            .iter()
+            .filter(|held| held.state == key.state)
+            .cloned()
+            .collect();
+        for held in dropped {
+            self.restored.remove(&held);
+            self.slots.remove(&held);
+            self.clock = self.clock.saturating_add(1);
+        }
+    }
+
+    /// Whether `key` is a slot a field that hides what is typed in it binds: a password, a
+    /// key. What the person types there is never kept in their record nor carried to their
+    /// other devices.
+    pub fn is_secret(&self, key: &StateKey) -> bool {
+        key.declared && self.secrets.contains(&key.state)
+    }
+
     /// The value of a slot, when it was ever set.
     pub fn get(&self, key: &StateKey) -> Option<&Value> {
         self.slots.get(key).map(|(v, _)| v)
@@ -194,16 +227,20 @@ impl ViewStates {
         if matches!(self.slots.get(&key), Some((slot, _)) if *slot == value) {
             return;
         }
+        self.restored.remove(&key);
         self.set(key.clone(), value.clone());
         self.writes.push((key, value));
     }
 
     /// Give back what the person changed since this was last asked: what the host keeps in
     /// their entries of the workspace's record. A slot changed twice is handed over once,
-    /// as it is now.
+    /// as it is now, and a secret never ([`Self::is_secret`]).
     pub fn take_writes(&mut self) -> Vec<(StateKey, Value)> {
         let mut writes: Vec<(StateKey, Value)> = Vec::new();
         for (key, _) in std::mem::take(&mut self.writes) {
+            if self.is_secret(&key) {
+                continue;
+            }
             let Some((value, _)) = self.slots.get(&key) else {
                 continue;
             };
@@ -218,11 +255,13 @@ impl ViewStates {
 
     /// Put a slot the person changed elsewhere — another device of theirs, or an earlier run —
     /// back, without handing it back as a change of theirs. A slot already holding the value is
-    /// left alone, so views that read it do not run again for nothing.
+    /// left alone, so views that read it do not run again for nothing. A secret is never put
+    /// back: a record that kept one is not believed.
     pub fn restore(&mut self, key: StateKey, value: Value) -> bool {
-        if self.get(&key) == Some(&value) {
+        if self.is_secret(&key) || self.get(&key) == Some(&value) {
             return false;
         }
+        self.restored.insert(key.clone());
         self.set(key, value);
         true
     }

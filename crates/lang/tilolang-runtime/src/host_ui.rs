@@ -217,11 +217,15 @@ impl Core {
         if matches!(v, Value::Node(_)) || matches!(v, Value::Rec(_)) && !argument {
             return trap("a ui node or record cannot be a property; use ui_child");
         }
+        let secret = name == "secret";
         self.with_view(|vs| {
             let n = vs.nodes.get_mut(at).ok_or("unknown ui node")?;
             n.props.insert(name, v);
             Ok(())
         })?;
+        if secret {
+            self.hold_if_secret(at)?;
+        }
         ret_void()
     }
 
@@ -421,7 +425,32 @@ impl Core {
             vs.nodes.get_mut(node).ok_or("unknown ui node")?.binding = Some(binding);
             Ok(())
         })?;
+        self.hold_if_secret(node)?;
         ret_void()
+    }
+
+    /// The view state a field that hides what is typed in it (`secret: true`) binds is a secret
+    /// from now on: a password the person types is the window's alone
+    /// ([`crate::view_state::ViewStates::hold_secret`]). Whichever of the two the view sets
+    /// last, the binding or the flag, decides it.
+    fn hold_if_secret(&self, node: usize) -> HResult<()> {
+        let key = self.with_view(|vs| {
+            let n = vs.nodes.get(node).ok_or("unknown ui node")?;
+            Ok(match (&n.binding, n.props.get("secret")) {
+                (
+                    Some(Binding {
+                        target: BindTarget::State { key, .. },
+                        ..
+                    }),
+                    Some(Value::Bool(true)),
+                ) => Some(key.clone()),
+                _ => None,
+            })
+        })?;
+        if let Some(key) = key {
+            self.view_states.borrow_mut().hold_secret(&key);
+        }
+        Ok(())
     }
 
     /// `keep(id, value)`: the action that puts `value` in the window's `kept` state `id` — the

@@ -231,6 +231,13 @@ pub enum Keep {
     },
     /// The runs `person` reviewed, all of them: the ones kept before and not named are dropped.
     Runs { person: String, runs: Vec<String> },
+    /// `state` of the window `window` is dropped: a secret the person typed, which a record
+    /// kept from before it was never to keep.
+    Forget {
+        person: String,
+        window: String,
+        state: String,
+    },
 }
 
 impl Keep {
@@ -238,7 +245,7 @@ impl Keep {
     #[must_use]
     pub fn verb(&self) -> &'static str {
         match self {
-            Self::View { .. } => VIEW_STATE,
+            Self::View { .. } | Self::Forget { .. } => VIEW_STATE,
             Self::Seen { .. } => SEEN,
             Self::Runs { .. } => RUNS,
         }
@@ -248,9 +255,10 @@ impl Keep {
     #[must_use]
     pub fn person(&self) -> &str {
         match self {
-            Self::View { person, .. } | Self::Seen { person, .. } | Self::Runs { person, .. } => {
-                person
-            }
+            Self::View { person, .. }
+            | Self::Seen { person, .. }
+            | Self::Runs { person, .. }
+            | Self::Forget { person, .. } => person,
         }
     }
 
@@ -308,6 +316,10 @@ impl Keep {
             } => vec![Edit::MapDelete {
                 field: SEEN_MARKS.to_owned(),
                 key: resource.clone(),
+            }],
+            Self::Forget { window, state, .. } => vec![Edit::MapDelete {
+                field: VIEWS.to_owned(),
+                key: view_key(window, state),
             }],
             Self::Runs { runs, .. } => {
                 let held = content.get(REVIEWED).and_then(Json::as_object);
