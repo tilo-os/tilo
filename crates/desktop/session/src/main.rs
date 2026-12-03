@@ -120,6 +120,13 @@ fn main() -> std::process::ExitCode {
     #[cfg(all(target_os = "linux", feature = "dev-overrides"))]
     tilo_session::dev_alloc_sites::install();
     let (ours, command) = split_command(&args);
+    // A flag the session does not read is refused, never skipped: one a caller misplaced (a
+    // launcher's own option passed after its `--`) would otherwise start a session that quietly
+    // ignores what it was asked.
+    if let Err(said) = known_flags(ours) {
+        eprintln!("tilo-session: {said}");
+        return ExitCode::from(2);
+    }
     // `--firstboot` is the host package's wrapper hook, which goes on to the session it was
     // starting.
     let host_desktop = ours.iter().any(|arg| arg == "--host-desktop");
@@ -243,6 +250,70 @@ fn session_link(
         Launch::None => (None, None),
         Launch::Refused { why } => (None, Some(why)),
     }
+}
+
+/// The flags the session reads that stand alone.
+#[cfg(target_os = "linux")]
+const SWITCHES: [&str; 8] = [
+    "--host-desktop",
+    "--firstboot",
+    "--firstboot-only",
+    "--provision-identity",
+    "--verify-collaboration-identity",
+    "--headless-owner-control",
+    "--seed-apps",
+    "--no-x11",
+];
+
+/// The flags the session reads that take the argument after them.
+#[cfg(target_os = "linux")]
+const VALUED: [&str; 11] = [
+    "--backend",
+    "--size",
+    "--scale",
+    "--panel-mm",
+    "--connector",
+    "--output",
+    "--session-bus",
+    "--system-bus",
+    "--test-control",
+    "--admin-control",
+    "--agent-key",
+];
+
+/// Whether every one of `ours` is a flag the session reads, or the value of one.
+///
+/// # Errors
+///
+/// The first argument the session does not read, or a flag missing its value, named with the
+/// flags it accepts.
+#[cfg(target_os = "linux")]
+fn known_flags(ours: &[String]) -> Result<(), String> {
+    let accepted = || {
+        let mut all: Vec<String> = SWITCHES.iter().map(|flag| (*flag).to_owned()).collect();
+        all.extend(VALUED.iter().map(|flag| format!("{flag} VALUE")));
+        all.join(", ")
+    };
+    let mut args = ours.iter();
+    while let Some(arg) = args.next() {
+        if SWITCHES.contains(&arg.as_str()) {
+            continue;
+        }
+        if VALUED.contains(&arg.as_str()) {
+            if args.next().is_none() {
+                return Err(format!(
+                    "{arg} needs a value; the session accepts {}",
+                    accepted()
+                ));
+            }
+            continue;
+        }
+        return Err(format!(
+            "unknown argument {arg}; the session accepts {}, then `--` and the command it starts",
+            accepted()
+        ));
+    }
+    Ok(())
 }
 
 /// The session's own arguments and the command it starts, split at `--` .
@@ -403,7 +474,63 @@ fn named_output(value: &str, index: usize) -> Option<NamedOutput> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{named_output, parse_output};
+    use super::{known_flags, named_output, parse_output};
+
+    /// A flag the session does not read stops it with the flag named and the ones it accepts
+    /// listed, as a launcher's own option passed after its `--` would; what the session's
+    /// launchers pass starts it.
+    #[test]
+    fn an_unknown_flag_is_refused_by_name() {
+        let line =
+            |args: &[&str]| -> Vec<String> { args.iter().map(|arg| (*arg).to_owned()).collect() };
+        let refused = known_flags(&line(&[
+            "--backend",
+            "headless",
+            "--size",
+            "1280x800",
+            "--fresh",
+        ]))
+        .expect_err("--fresh is no flag of the session's");
+        assert!(refused.contains("unknown argument --fresh"), "{refused}");
+        assert!(
+            refused.contains("--size VALUE") && refused.contains("--no-x11"),
+            "{refused}"
+        );
+        let missing = known_flags(&line(&["--backend"])).expect_err("a flag with no value");
+        assert!(missing.starts_with("--backend needs a value"), "{missing}");
+        // What the image's login, a host desktop, the dev scripts and the tests start it with.
+        for started in [
+            &["--backend", "drm"][..],
+            &["--host-desktop", "--firstboot", "--backend", "drm"],
+            &[
+                "--backend",
+                "headless",
+                "--size",
+                "1280x800",
+                "--output",
+                "HDMI-A-1=1920x1080@1280,0",
+                "--panel-mm",
+                "300x190",
+                "--connector",
+                "eDP-1",
+                "--no-x11",
+                "--session-bus",
+                "none",
+                "--system-bus",
+                "none",
+                "--test-control",
+                "/run/control.sock",
+                "--seed-apps",
+                "--agent-key",
+                "/run/agent.key",
+                "--headless-owner-control",
+            ],
+            &["--firstboot-only"],
+            &["--verify-collaboration-identity"],
+        ] {
+            known_flags(&line(started)).unwrap_or_else(|said| panic!("{started:?}: {said}"));
+        }
+    }
 
     fn flags(extra: &[&str]) -> Vec<String> {
         std::iter::once("session")
