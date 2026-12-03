@@ -85,8 +85,9 @@ fi
 # fonts, lavapipe, a fresh HOME). A variable in a build's environment keys every build script's
 # and proc macro's cache entry by it, and the test environment's differ per job, so a build that
 # carried one would share no cache with any other job's. TILO_BUILT_FOR_TEST_ENV marks the pass
-# the build made. On t the tool is built once, by the `layout-check-tool` check every scenario's
-# check needs (TILO_LAYOUT_CHECK_BUILT), and no scenario's job compiles it again.
+# the build made. On t the tool is built once for each architecture, by the `layout-check-tool-{arch}`
+# checks every scenario's check needs (TILO_LAYOUT_CHECK_BUILT), and no scenario's job compiles it
+# again.
 if [[ -z ${TILO_BUILT_FOR_TEST_ENV:-} ]]; then
     if [[ -z ${TILO_LAYOUT_CHECK_BUILT:-} ]]; then
         bash "$repo/tools/test-env.sh" --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check
@@ -96,6 +97,10 @@ if [[ -z ${TILO_BUILT_FOR_TEST_ENV:-} ]]; then
 fi
 
 target=${CARGO_TARGET_DIR:-target}
+# The tool is a native binary, so the check that needs it is given one per architecture and runs
+# the one this node execs. A run outside t builds its own into the build directory instead.
+tool=$target/layout-check-tool/$(uname -m)/tilo-layout-check
+[[ -x $tool ]] || tool=$target/debug/tilo-layout-check
 base=$target/layout-check
 app=${T_INPUT_APP:-}
 name=${T_INPUT_NAME:-}
@@ -203,7 +208,7 @@ if $merge; then
         exit 1
     fi
     status=0
-    "$target/debug/tilo-layout-check" "${apps[@]}" \
+    "$tool" "${apps[@]}" \
         --allow tools/layout-check/tests/layout_check/allowed \
         --strict --merge "$base" --report-json "$out/report.json" \
         >"$out/report.txt" 2>"$out/dump.txt" || status=$?
@@ -230,7 +235,7 @@ else
     [[ -n $app || -n $press || -n $hover ]] && verdict=()
     [[ -n $name ]] && { verdict=(); opens=(--no-opens); }
     status=0
-    "$target/debug/tilo-layout-check" "${apps[@]}" \
+    "$tool" "${apps[@]}" \
         --allow tools/layout-check/tests/layout_check/allowed \
         "${verdict[@]}" "${opens[@]}" "${frames[@]}" "${presses[@]}" "${pointing[@]}" "${tall[@]}" \
         "${states[@]}" "${scenes[@]}" "${reading[@]}" "${themed[@]}" "${scaled[@]}" \
