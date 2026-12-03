@@ -18,8 +18,9 @@ use staging_handoff_model::efi;
 
 use super::{EFI_GLOBAL, Machine, Refusal, ids, option, refuse, var};
 
-/// Where the change is noted, beside the other machine notes.
-pub const CHANGE_PATH: &str = "/var/lib/tilo/boot-order.json";
+/// Where the change is noted: a state directory of its own, which the server's control helper
+/// is given to write in its sandbox (`StateDirectory=tilo/boot-order`).
+pub const CHANGE_PATH: &str = "/var/lib/tilo/boot-order/change.json";
 const SCHEMA: u32 = 1;
 
 /// One change of the default start, durable so the same action can return the

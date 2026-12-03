@@ -17,6 +17,9 @@ ProtectSystem=strict
 # state a restart and a mask change, and the EFI variables that make Tilo the
 # machine's default start (ProtectKernelTunables leaves /sys read-only).
 ReadWritePaths=/var/lib/tilo/state /etc/systemd/system /run/systemd -/sys/firmware/efi/efivars
+# The note of the boot order it changed, so the same action restores it.
+StateDirectory=tilo/boot-order
+StateDirectoryMode=0700
 InaccessiblePaths=-/var/lib/tilo/device-private -/var/lib/tilo/secureboot -/var/lib/tilo/image-trust -/var/lib/tilo/rollback
 ProtectProc=invisible
 ProcSubset=pid
