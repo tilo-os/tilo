@@ -133,7 +133,7 @@ fn unique(contents: Vec<(String, String)>) -> Vec<(String, String)> {
 /// whether another look is worth taking before the push goes
 /// ([`Gathering::more`]).
 struct Gathering {
-    /// When the push's first piece was read.
+    /// When the push began: its first piece is read at once after.
     first: tilo_clock::time::Instant,
     /// When content last arrived to go in this push.
     last: tilo_clock::time::Instant,
@@ -177,13 +177,15 @@ impl Gathering {
         key: PushedTo,
     ) -> Vec<(String, String)> {
         loop {
+            // At the target, or past its deadline, a push goes without taking the content that
+            // waits: the next push carries it, and a push stays near the size it gathered for.
+            if self.packed >= GATHER_BYTES || self.first.elapsed() >= GATHER_LONGEST {
+                return Vec::new();
+            }
             let more = waiting.take_waiting(key);
             if !more.is_empty() {
                 self.last = tilo_clock::now();
                 return more;
-            }
-            if self.packed >= GATHER_BYTES || self.first.elapsed() >= GATHER_LONGEST {
-                return Vec::new();
             }
             // A quiet window: content still being written joins the frames gathered so far. A
             // version saved on its own waits only this, and no longer than [`GATHER_LONGEST`].
