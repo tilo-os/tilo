@@ -2187,6 +2187,78 @@ async fn a_write_reaches_each_devices_apps_once_and_a_repeat_never() {
     serving.shutdown().await;
 }
 
+/// A member's own write the serving device sends back reaches its apps only when this device's
+/// copy lacked it: never after a restart on its disk, which kept the write, and once after a
+/// restart on an empty disk, whose copy takes it in as anyone's.
+#[tokio::test]
+async fn a_members_own_write_sent_back_reaches_its_apps_only_when_its_copy_lacked_it() {
+    let dir = || tempfile::tempdir().unwrap();
+    let (serving_state, kept, empty) = (dir(), dir(), dir());
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Back", 57).await;
+    let (workspace, record) = (created.workspace.clone(), ("test.app", "record"));
+    let id = WorkspaceId::parse(&workspace).expect("a workspace id");
+    serving_writes_record(&serving, &workspace, record, ("value", "founded")).await;
+    let member = member_service(kept.path(), device.clone()).await;
+    let copies = member.workspaces().clone();
+    let kind = super::super::fixtures::declare_record_kind(&copies, "test.app");
+    copies.join_member(&invitation).await.expect("joins");
+    catching_up(&copies, id).await;
+    let own = copies.member_device_key().expect("the copy's device");
+    let change = record_change_of(&copies, &workspace, record, ("value", "own")).await;
+    let kinded = ("test.app", Some(kind.as_str()), "record");
+    copies
+        .own_record_write(&workspace, kinded, &change, None)
+        .await
+        .expect("writes");
+    served_value_became(serving.workspaces(), &workspace, record, "value", "own").await;
+    drop(copies);
+    member.shutdown().await;
+    let cert = serving.workspaces().device_cert().clone();
+    let again =
+        super::super::fixtures::invitation(&serving, &cert, &workspace, 58, &device.1).await;
+    // How often a restarted member's apps hear of its own write, until the serving device's next
+    // live write, which follows the history the serving device sends back.
+    let told = async |state: &std::path::Path, value: &str, join: Option<&str>| {
+        let member = member_service(state, device.clone()).await;
+        let mut writes = member.workspaces().admitted_writes();
+        if let Some(invitation) = join {
+            member
+                .workspaces()
+                .join_member(invitation)
+                .await
+                .expect("joins again");
+        }
+        catching_up(member.workspaces(), id).await;
+        serving_writes_record(&serving, &workspace, record, ("value", value)).await;
+        let mut times = 0_usize;
+        tilo_test_env::within("the serving device's next write", async {
+            loop {
+                let write =
+                    next_write_of(&mut writes, &record_document("test.app", "record")).await;
+                if write.author == own {
+                    times = times.saturating_add(1);
+                } else if !write.history {
+                    break;
+                }
+            }
+        })
+        .await;
+        member.shutdown().await;
+        times
+    };
+    assert_eq!(
+        told(kept.path(), "after-a-restart", None).await,
+        0,
+        "this device's copy kept it"
+    );
+    assert_eq!(
+        told(empty.path(), "after-an-empty-disk", Some(&again)).await,
+        1,
+        "taken in once"
+    );
+    serving.shutdown().await;
+}
+
 /// The next write of `document` a device hands its apps through `writes`.
 async fn next_write_of(
     writes: &mut tokio::sync::broadcast::Receiver<super::AdmittedWrite>,

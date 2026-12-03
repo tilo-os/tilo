@@ -3959,11 +3959,10 @@ impl Workspaces {
                 hosted.keep_unopened(author, message);
             }
         }
-        // A write of this device's own the copy took in or landed is one this device made before
-        // it lost what it kept, an empty disk after a move: its apps never had it in this life,
-        // and take it in as anyone's. One the serving device only sends back, which the copy
-        // holds, its apps wrote and show already.
-        if (taken || landed) && self.member_device_key() == Some(author) {
+        // A write of this device's own the serving device sent is one this
+        // device made before it lost what it kept, an empty disk after a move:
+        // its apps never had it in this life, and take it in as anyone's.
+        if self.member_device_key() == Some(author) {
             self.hand_on_any(&hosted, author, message, history);
         }
         // Kept before the copy is let go, so the copy taking in what it kept once its keys
