@@ -1513,6 +1513,115 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Where this device keeps that its rules refused `message`'s author's writes of its record
+    /// for good, and the write's number: state of its own in its store, never served or synced.
+    pub(super) fn refused_name(
+        workspace: &HostedWorkspace,
+        message: &NeighbourMsg,
+    ) -> Option<(String, u64)> {
+        let NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            envelope,
+            ..
+        } = message
+        else {
+            return None;
+        };
+        let line = [
+            app_id.as_bytes(),
+            document_id.as_bytes(),
+            envelope.author.as_bytes(),
+        ];
+        let line = blake3::hash(&postcard::to_stdvec(&line).ok()?).to_hex();
+        let name = format!("refused/{}/{line}", workspace.workspace_id());
+        Some((name, envelope.seq))
+    }
+
+    /// The number of the write of `message`'s author to its record this device's rules refused
+    /// for good ([`Self::keep_rules_refused`]), when it is `message`'s write or a later one. A
+    /// verdict alone does not say so: a store files one too, and a row of the workspace's
+    /// document can come back from another member after this device lost the write. Without the
+    /// record the write is judged again.
+    pub(super) fn rules_refused(
+        &self,
+        workspace: &HostedWorkspace,
+        message: &NeighbourMsg,
+    ) -> Option<u64> {
+        let (name, seq) = Self::refused_name(workspace, message)?;
+        let kept = tilo_failure::ignored!(
+            "a record that does not read back is judged again",
+            self.inner.store.state(&name).ok().flatten()
+        );
+        let kept = kept.and_then(|bytes| <[u8; 8]>::try_from(bytes).ok());
+        kept.map(u64::from_le_bytes).filter(|&kept| kept >= seq)
+    }
+
+    /// Whether `message` is a write this host's rules refused for good, and so settled: its
+    /// verdict is on record and its author was told. The store keeps the write, as it keeps every
+    /// frame, and each start replays it; judging it again would only refuse it again. That holds
+    /// while the verdict on the refused write itself stands: once a write of its author landed
+    /// and cleared it, the writes before it are judged again, whatever a store refused since. A
+    /// write the copy took was never refused: replayed, its records reach a store that lacks
+    /// them, even where a start filed a later write's verdict again.
+    fn settled_refused(&self, workspace: &HostedWorkspace, message: &NeighbourMsg) -> bool {
+        let NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            envelope,
+            ..
+        } = message
+        else {
+            return false;
+        };
+        let at = (app_id.as_str(), document_id.as_str());
+        let peer = workspace.peer();
+        let copy = peer.publication();
+        // Taken: alone in the exact admissions, or held in the record's sealed history, where a
+        // member's compaction stays once the admissions keep only its mark.
+        let taken = copy.admitted_write(at, *envelope.author.as_bytes(), envelope.seq)
+            || copy.has_sealed_write(at.0, at.1, envelope);
+        drop(peer);
+        if taken {
+            return false;
+        }
+        let Some(kept) = self.rules_refused(workspace, message) else {
+            return false;
+        };
+        let own = (workspace.peer().workspace()).own_refusals_of(&self.inner.host.cert, message);
+        own.iter().any(|filed| {
+            filed.seq == kept
+                && filed.reason.permanent()
+                && filed.reason != neighbour_wire::RefusalReason::NotCertified
+        })
+    }
+
+    /// Keep that this device's rules refused `message`'s write as `refusal` says, when for good
+    /// and `sender` is its author: a copy someone else hands over is refused for who sent it.
+    pub(super) fn keep_rules_refused(
+        &self,
+        workspace: &HostedWorkspace,
+        (sender, message): ([u8; 32], &NeighbourMsg),
+        refusal: &tilo_peer_state::AdmissionError,
+    ) {
+        let reason = refusal.reason();
+        // A copy someone else forwarded is refused for who forwarded it: kept, it would make a
+        // later replay pass over the author's own write of that number.
+        let own = matches!(message, NeighbourMsg::AppDocument { envelope, .. }
+            if *envelope.author.as_bytes() == sender);
+        let passes = !reason.permanent() || reason == neighbour_wire::RefusalReason::NotCertified;
+        let (Some((name, seq)), false) = (Self::refused_name(workspace, message), passes || !own)
+        else {
+            return;
+        };
+        if self.rules_refused(workspace, message).is_none()
+            && let Err(error) = self.inner.store.keep_state(&name, &seq.to_le_bytes())
+        {
+            tracing::warn!(workspace = %workspace.workspace(), %error,
+                "that a write was refused for good was not kept: the next start judges it again");
+        }
+    }
+
     /// Write what a replay changed through to the copy's file, and send the verdicts it filed or
     /// cleared: a replay runs while the workspace's links are up (an app surface or keys
     /// arrived), so its author reads a verdict now rather than once the workspace changes again.
@@ -1590,14 +1699,8 @@ impl Workspaces {
                 replayed.mark(workspace, &mut stopped, &message, true);
                 continue;
             }
-            // A write this host refused for good is settled: its verdict is on record and its
-            // author was told. The store keeps the write, as it keeps every frame, and each start
-            // replays it; judging it again would only refuse it again.
-            if workspace
-                .peer()
-                .workspace()
-                .refused_for_good(&self.inner.host.cert, &message)
-            {
+            // A write this host's rules refused for good is settled ([`Self::settled_refused`]).
+            if self.settled_refused(workspace, &message) {
                 replayed.mark(workspace, &mut stopped, &message, true);
                 continue;
             }
@@ -1610,13 +1713,7 @@ impl Workspaces {
             if let super::resources::Restored::Waiting(metadata) = restored {
                 // The oldest epoch kept waiting is the one to wait for: a key history arrives
                 // from the oldest epoch outward, so the newer waits open after it.
-                waiting = Some(waiting.map_or(metadata, |oldest| {
-                    if metadata.epoch < oldest.epoch {
-                        metadata
-                    } else {
-                        oldest
-                    }
-                }));
+                waiting = (waiting.into_iter().chain([metadata])).min_by_key(|waits| waits.epoch);
             }
             let Followed {
                 changed: took,
@@ -1627,9 +1724,12 @@ impl Workspaces {
             } = followed;
             changed |= took;
             again |= replay_wanted;
+            // A write the copy held already is one the store takes on a replay: what the store
+            // refused of it until its surface or keys arrived is no longer missing.
+            let taken = took || restored == super::resources::Restored::Taken;
             // A store write taken in here is told as one taken as it came: whoever follows the
             // record (the device that keeps the root, for a call asked of it) reads it now.
-            if (took || restored == super::resources::Restored::Taken)
+            if taken
                 && let neighbour_wire::NeighbourMsg::AppDocument {
                     app_id,
                     document_id,
@@ -1655,17 +1755,18 @@ impl Workspaces {
                     &message,
                     &reason,
                 );
+                self.keep_rules_refused(workspace, (retained.author, &message), &reason);
                 changed |= filed.changed;
                 verdicts |= filed.changed;
                 // Only a verdict that stands for good settles the write. One refused for now (its
                 // device key seen on two machines, until the person adds a machine again, or a
-                // store that is full) is judged again by the next replay, and taken once it may.
-                settled &= workspace
-                    .peer()
-                    .workspace()
-                    .refused_for_good(&self.inner.host.cert, &message);
+                // store that is full) is judged again by the next replay, and taken once it may,
+                // however the verdict on its record stands for what the store refused.
+                settled &= reason.reason().permanent()
+                    && (workspace.peer().workspace())
+                        .refused_for_good(&self.inner.host.cert, &message);
             } else {
-                if took && self.landed(workspace, &message) {
+                if taken && self.landed(workspace, &message) {
                     changed = true;
                     verdicts = true;
                 }

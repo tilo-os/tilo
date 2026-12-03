@@ -1835,6 +1835,63 @@ pub(super) enum Taken {
     Lost,
 }
 
+/// The changes of one member's write a holder's store refused, and why: what the holder owes the
+/// write's author a verdict on, as it owes one on a write the workspace's rules refused
+/// ([`Workspaces::file_store_refusals`]). The rules decide the write whole, before the store
+/// reads it; the store judges each record it changes, so it can refuse some of them where the
+/// rules took the write.
+pub(super) struct StoreRefused {
+    app: String,
+    doc: String,
+    envelope: collab_types::SignedOp,
+    changes: Vec<[u8; 32]>,
+    refusal: tilo_peer_state::AdmissionError,
+}
+
+impl StoreRefused {
+    /// What the store refused of `envelope`, a write of `doc` of `app`, as `refused` lists it;
+    /// `None` when it refused nothing. A change built on a refused one says only that, so the
+    /// verdict gives the reason of the first change refused for one of its own.
+    fn of(
+        (app, doc): (&str, &str),
+        envelope: &collab_types::SignedOp,
+        refused: &[(ChangeHash, Refusal)],
+    ) -> Option<Self> {
+        let refusal = refused
+            .iter()
+            .map(|(_, refusal)| refusal)
+            .find(|refusal| **refusal != Refusal::OnRefused)
+            .or_else(|| refused.first().map(|(_, refusal)| refusal))?
+            .clone();
+        Some(Self {
+            app: app.to_owned(),
+            doc: doc.to_owned(),
+            envelope: envelope.clone(),
+            changes: refused.iter().map(|(change, _)| change.0).collect(),
+            refusal: Self::admission(&refusal),
+        })
+    }
+
+    /// The store's refusal as a verdict says it: the class its author reads, and the store's own
+    /// words as the detail.
+    fn admission(refusal: &Refusal) -> tilo_peer_state::AdmissionError {
+        use neighbour_wire::RefusalReason;
+        let reason = match refusal {
+            Refusal::NotPermitted(_) | Refusal::OnRefused | Refusal::DevBuild { .. } => {
+                RefusalReason::Forbidden
+            }
+            Refusal::NotYourStep => RefusalReason::NotYourStep,
+            Refusal::Unplaced | Refusal::Misclaimed(_) | Refusal::Uncalled(_) => {
+                RefusalReason::Malformed
+            }
+            // Not final: the store decides the change again once the surface that declares or
+            // derives it arrives, so the verdict is not one for good.
+            Refusal::Undeclared(_) | Refusal::Underived(_) => RefusalReason::MissingDependency,
+        };
+        tilo_peer_state::AdmissionError::rejected(reason, refusal)
+    }
+}
+
 /// What a person reads of a change the store did not take: the message of a refusal that names
 /// no kind of its own.
 const REFUSED_UNPLACED: &str = "store-refused-unplaced";
@@ -1880,6 +1937,52 @@ pub(crate) fn dev_build_words(language: Option<&str>, app: &str, builder: &str) 
         tilo_app_package::trust::short_fingerprint(builder),
     );
     crate::i18n::message(language, "store-refused-dev-build", &words)
+}
+
+impl HostedWorkspace {
+    /// The changes the verdicts `by`, this device, filed on the writes of `message`'s author to
+    /// its document name that the store still lacks, when there are any. A later write of the
+    /// same author landing says nothing of a record the store refused: its other records may be
+    /// taken while that one stays missing, and the verdict is what tells the author so. Only a
+    /// store's document is judged by the store; any other verdict clears as a landing write
+    /// clears it. So does a verdict on a write the copy never took in, as the rules refused it
+    /// or its author could no longer write the record: the store never had it to take, and the
+    /// later write is its author's answer to it.
+    pub(super) fn store_lacks_refused(
+        &self,
+        message: &neighbour_wire::NeighbourMsg,
+        by: &tilo_user_identity::DeviceCert,
+    ) -> Option<Vec<[u8; 32]>> {
+        let neighbour_wire::NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            ..
+        } = message
+        else {
+            return None;
+        };
+        if !is_store_document(document_id) {
+            return None;
+        }
+        let at = (app_id.as_str(), document_id.as_str());
+        let mut verdicts = self.peer().workspace().own_refusals_of(by, message);
+        let copied = |verdict: &neighbour_wire::WriteRefusal| {
+            (self.peer().publication()).admitted_write(at, verdict.author, verdict.seq)
+        };
+        verdicts.retain(copied);
+        // Nearly every landing write has none, and the store's lock is shared with its readers.
+        if verdicts.is_empty() {
+            return None;
+        }
+        let mut store = self.resources.store_mut();
+        let mut lacking: Vec<[u8; 32]> = (verdicts.iter())
+            .flat_map(|verdict| verdict.changes.iter().copied())
+            .filter(|change| !store.has_change(document_id, &ChangeHash(*change)))
+            .collect();
+        lacking.sort_unstable();
+        lacking.dedup();
+        (!lacking.is_empty()).then_some(lacking)
+    }
 }
 
 impl HostedWorkspace {
@@ -2109,6 +2212,10 @@ impl HostedWorkspace {
     /// The caller declared the surfaces the write is judged by first ([`Self::ensure_surface`],
     /// [`Workspaces::store_of`]).
     ///
+    /// What the store refused of each write it took is pushed to `refused`, the action's other
+    /// writes included: what a holder owes their authors a verdict on
+    /// ([`Workspaces::file_store_refusals`]).
+    ///
     /// # Errors
     /// The write does not open or decode, or the store cannot keep it.
     pub(super) async fn take_resources(
@@ -2118,6 +2225,7 @@ impl HostedWorkspace {
         envelope: &collab_types::SignedOp,
         named: Option<&str>,
         whole: bool,
+        refused: &mut Vec<StoreRefused>,
     ) -> Result<Taken, String> {
         // The reader set picks the key: every member's for `*`, else the set the store met the
         // document under, else the set the write names in the clear, when the id names that
@@ -2171,7 +2279,14 @@ impl HostedWorkspace {
             .ok_or("a write of a resource document of readers this device never met")?;
         let Some(action) = action.filter(|action| !whole && action.parts.len() > 1) else {
             // A change the store refused is no change this device holds: it is not taken.
-            return self.receive_changes(author, (app, doc), envelope, &readers, (changes, false));
+            return self.receive_changes(
+                author,
+                (app, doc),
+                envelope,
+                &readers,
+                (changes, false),
+                refused,
+            );
         };
         let id = action.id();
         self.resources
@@ -2198,6 +2313,7 @@ impl HostedWorkspace {
                 &write.envelope,
                 &write.readers,
                 (write.changes, false),
+                refused,
             )?;
             if matches!(taken, Taken::Kept) {
                 taken = part;
@@ -2227,7 +2343,14 @@ impl HostedWorkspace {
             .readers
             .clone();
         let changes = writes.iter().map(|write| write.change.clone()).collect();
-        self.receive_changes(author, (app, doc), envelope, &readers, (changes, true))
+        self.receive_changes(
+            author,
+            (app, doc),
+            envelope,
+            &readers,
+            (changes, true),
+            &mut Vec::new(),
+        )
     }
 
     /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
@@ -2343,7 +2466,9 @@ impl HostedWorkspace {
 
     /// Take `changes`, `author`'s write `envelope` of `doc` of `app` for `readers`, into the
     /// store: whether any of them took effect. `whole` takes this device's own drafted changes
-    /// all or none of them ([`Resources::receive`]).
+    /// all or none of them ([`Resources::receive`]). What it refused of a write taken change by
+    /// change is pushed to `store_refused`, kept or not: a write of many records whose others
+    /// the store took still reads otherwise here than its author wrote it.
     #[tracing::instrument(level = "trace", name = "records.receive", skip_all)]
     fn receive_changes(
         &mut self,
@@ -2352,6 +2477,7 @@ impl HostedWorkspace {
         envelope: &collab_types::SignedOp,
         readers: &str,
         (changes, whole): (Vec<AmChange>, bool),
+        store_refused: &mut Vec<StoreRefused>,
     ) -> Result<Taken, String> {
         // Every change of one write is its author's: whether they may write the document is
         // asked once, of the workspace's one permission check, and so is who they are.
@@ -2433,6 +2559,9 @@ impl HostedWorkspace {
         };
         for (change, refusal) in &refused {
             tracing::info!(workspace = %self.workspace(), %doc, %change, ?refusal, "a member's change to a resource was refused");
+        }
+        if !whole && let Some(refusal) = StoreRefused::of((app, doc), envelope, &refused) {
+            store_refused.push(refusal);
         }
         Ok(if applied {
             Taken::Kept
@@ -2865,7 +2994,7 @@ impl Workspaces {
         let mut hosted = state.lock().await;
         drop(hosted.store_with_surfaces(&self.inner.host.surfaces));
         let taken = hosted
-            .take_resources(author, (app, doc), envelope, None, false)
+            .take_resources(author, (app, doc), envelope, None, false, &mut Vec::new())
             .await;
         self.follow_apps(&mut hosted);
         drop(hosted);
@@ -2959,6 +3088,7 @@ impl Workspaces {
                 envelope,
                 readers.as_deref(),
                 false,
+                &mut Vec::new(),
             )
             .await
         {
@@ -3030,20 +3160,25 @@ impl Workspaces {
             .map_err(|error| error.to_string())?;
         let mut hosted = std::sync::Arc::clone(&held).lock_owned().await;
         let now = tilo_clock::wall();
-        if hosted
-            .may_start(author, (app_id, document_id), now)
-            .is_err()
-        {
+        let started = hosted.may_start(author, (app_id, document_id), now);
+        let mut candidate = hosted.peer().clone();
+        let received = candidate.receive_from(
+            tilo_peer_state::TransportOrigin::RetainedServerDelta(author),
+            message.clone(),
+            now,
+        );
+        if let Err(why) = started {
+            if received.is_ok()
+                && candidate
+                    .publication()
+                    .has_sealed_write(app_id, document_id, envelope)
+            {
+                self.refuse_unstarted(hosted, (app_id, document_id), envelope, &why)
+                    .await;
+            }
             return Ok(None);
         }
-        let mut candidate = hosted.peer().clone();
-        candidate
-            .receive_from(
-                tilo_peer_state::TransportOrigin::RetainedServerDelta(author),
-                message.clone(),
-                now,
-            )
-            .map_err(|error| error.to_string())?;
+        received.map_err(|error| error.to_string())?;
         if !candidate
             .publication()
             .has_sealed_write(app_id, document_id, envelope)
@@ -3054,6 +3189,7 @@ impl Workspaces {
         // knows, so they are declared before the change reaches it, as a restored write finds
         // them ([`Self::replay_resource_write`]): a store that declared none admits none.
         drop(self.store_of(&mut hosted));
+        let mut refused = Vec::new();
         let mut taken = hosted
             .take_resources(
                 author,
@@ -3061,6 +3197,7 @@ impl Workspaces {
                 envelope,
                 readers.as_deref(),
                 false,
+                &mut refused,
             )
             .await;
         // Its keys are here and the key service was in a pass: the pass is waited out with the
@@ -3072,6 +3209,7 @@ impl Workspaces {
             wanted.arrive().await?;
             hosted = std::sync::Arc::clone(&held).lock_owned().await;
             drop(self.store_of(&mut hosted));
+            refused.clear();
             taken = hosted
                 .take_resources(
                     author,
@@ -3079,6 +3217,7 @@ impl Workspaces {
                     envelope,
                     readers.as_deref(),
                     false,
+                    &mut refused,
                 )
                 .await;
         }
@@ -3093,11 +3232,97 @@ impl Workspaces {
         // workspace's replica takes it in ([`Workspaces::absorb_carried`]): the store's
         // projection of a write is no second write to tell them of.
         let _ = taken?;
+        let mut staged = Vec::new();
+        self.file_store_refusals(&mut hosted, refused, &mut staged)
+            .await;
         drop(hosted);
+        self.finish_verdicts(staged);
         // The workspace's own replica keeps the document the store indexed, as it keeps every
         // document a member wrote: a change of it is drafted after it, and the workspace's other
         // members follow it as they follow any.
         Ok(Some(message))
+    }
+
+    /// File this device's verdict on `envelope`, a member's write of `doc` of `app` the
+    /// workspace's rules would take, whose author may not write the record now (`why`): the
+    /// rules judge a write by the governance it was written under, and the store asks of now, so
+    /// it refuses the write whole.
+    async fn refuse_unstarted(
+        &self,
+        mut hosted: tokio::sync::OwnedMutexGuard<HostedWorkspace>,
+        (app, doc): (&str, &str),
+        envelope: &collab_types::SignedOp,
+        why: &str,
+    ) {
+        let refused = StoreRefused {
+            app: app.to_owned(),
+            doc: doc.to_owned(),
+            envelope: envelope.clone(),
+            changes: envelope.claims.iter().map(|claim| claim.change).collect(),
+            refusal: tilo_peer_state::AdmissionError::forbidden(why),
+        };
+        let mut staged = Vec::new();
+        self.file_store_refusals(&mut hosted, vec![refused], &mut staged)
+            .await;
+        drop(hosted);
+        self.finish_verdicts(staged);
+    }
+
+    /// File this device's verdict on each member's write of `refused` its store refused, as
+    /// [`Self::file_refusal`] files one on a write the workspace's rules refused, and publish it
+    /// as the workspace's next governance: the write's author reads it there, and every member
+    /// keeps it. This device's own writes are answered to whoever made them, never filed, and a
+    /// member's copy files none: only the device holding the workspace judges a member's write.
+    /// The verdicts are staged in `staged`, made durable once the workspace is let go
+    /// ([`Self::finish_verdicts`]).
+    async fn file_store_refusals(
+        &self,
+        hosted: &mut HostedWorkspace,
+        refused: Vec<StoreRefused>,
+        staged: &mut Vec<crate::workspace_documents::Carrying>,
+    ) {
+        let host = &self.inner.host;
+        let refused: Vec<StoreRefused> = refused
+            .into_iter()
+            .filter(|refused| refused.envelope.author.as_bytes() != &host.cert.device_public_key)
+            .collect();
+        if refused.is_empty() || hosted.member.is_some() {
+            return;
+        }
+        let now = tilo_clock::wall();
+        let filed = hosted.change(
+            &host.key,
+            now,
+            |_, candidate| {
+                let mut filed = false;
+                for refused in refused {
+                    filed |= candidate.workspace_mut().refuse_changes(
+                        &host.cert,
+                        (&refused.app, &refused.doc),
+                        (&refused.envelope, refused.changes),
+                        &refused.refusal,
+                        &host.key,
+                        now,
+                    )?;
+                }
+                Ok((filed, filed))
+            },
+            |record, _| Ok(record.collaboration.clone()),
+        );
+        let kept = match filed {
+            Ok(true) => self.settle_staged(hosted, staged).await,
+            filed => filed.map(drop),
+        };
+        if let Err(error) = kept {
+            tracing::warn!(workspace = %hosted.workspace(), %error, "the host did not publish its store's refusal of a member's write");
+        }
+    }
+
+    /// Make the verdicts [`Self::file_store_refusals`] staged durable, the workspace let go.
+    fn finish_verdicts(&self, staged: Vec<crate::workspace_documents::Carrying>) {
+        if let Err(error) = self.inner.records.finish(staged) {
+            tracing::warn!(%error, "the host did not keep its store's refusal of a member's write");
+        }
     }
 
     /// Commit an existing, staged resource update while the workspace remains held.
@@ -3430,7 +3655,14 @@ impl Workspaces {
                 hosted.take_drafted(author, (app, document), envelope, writes)?
             } else {
                 hosted
-                    .take_resources(author, (app, document), envelope, readers.as_deref(), whole)
+                    .take_resources(
+                        author,
+                        (app, document),
+                        envelope,
+                        readers.as_deref(),
+                        whole,
+                        &mut Vec::new(),
+                    )
                     .await?
             };
             match taken {
@@ -4430,7 +4662,9 @@ impl Workspaces {
                 .map(Reply::Turn);
         }
         if let Command::Reach { record } = &command {
-            return Ok(Reply::Reach(self.record_reach(workspace, app, record)));
+            return Ok(Reply::Reach(
+                self.record_reach(workspace, app, record).await,
+            ));
         }
         let opened = || {
             context
@@ -4641,27 +4875,52 @@ impl Workspaces {
     /// workspace has taken in yet, and those the workspace refused, as this device's sync keeps
     /// them ([`tilo_peer_state::reach`]): what the app's views read as `reach(r)`. An app asks
     /// only of its own records.
+    ///
+    /// A device that keeps the workspace answers a write as soon as the workspace's rules take
+    /// it, before its store judges each record the write changes; what the store refused of it
+    /// that device files as its verdict on the write, for good. Those changes read as refused
+    /// too, while the verdict stands.
     #[cfg(any(feature = "apps", feature = "agents"))]
-    fn record_reach(
+    pub(crate) async fn record_reach(
         &self,
         workspace: &str,
         app: &str,
         record: &str,
     ) -> collab_types::store::wire::Reach {
-        let Some(workspace) = tilo_server_protocol::WorkspaceId::parse(workspace) else {
+        let Some(id) = tilo_server_protocol::WorkspaceId::parse(workspace) else {
             return collab_types::store::wire::Reach::default();
         };
-        let reach = self.inner.store.record_reach(workspace, app, record);
+        let reach = self.inner.store.record_reach(id, app, record);
         let changes = |writes: Vec<tilo_peer_state::reach::OwnWrite>| {
             writes
                 .into_iter()
                 .flat_map(|write| write.changes)
                 .map(hex::encode)
-                .collect()
+                .collect::<Vec<_>>()
         };
+        let own = self
+            .member_device_key()
+            .unwrap_or(self.inner.host.cert.device_public_key);
+        let verdicts = match self.reading(id).await {
+            Some(reading) => reading
+                .replica
+                .read(|peer| peer.workspace().write_refusals()),
+            None => Vec::new(),
+        };
+        let mut refused = changes(reach.refused);
+        for verdict in verdicts {
+            if verdict.author == own
+                && verdict.by != own
+                && verdict.reason.permanent()
+                && verdict.app == app
+                && verdict.record == record
+            {
+                refused.extend(verdict.changes.iter().map(hex::encode));
+            }
+        }
         collab_types::store::wire::Reach {
             pending: changes(reach.pending),
-            refused: changes(reach.refused),
+            refused,
         }
     }
 

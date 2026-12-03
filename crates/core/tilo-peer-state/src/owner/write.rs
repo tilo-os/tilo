@@ -1039,15 +1039,25 @@ fn file_opened_verdicts(
         if verdicts.is_empty() {
             continue;
         }
-        // A verdict this device filed already is not filed again.
+        // A verdict this device filed already is not filed again. On a store's document each
+        // refused write has its own verdict, so only one on the same write is filed already,
+        // and only when it is for good: one that waits gives way to this one, which is. On any
+        // other document one verdict stands per author, and a held one is filed already when it
+        // outranks this one: for good over one that waits, then the later write.
         let filed = live.workspace().write_refusals();
+        let per_write = collab_types::is_store_document(&record);
         for (write, refused) in verdicts {
             if filed.iter().any(|said| {
                 said.by == device.device_public_key
                     && said.app == app
                     && said.record == record
                     && said.author == *write.author.as_bytes()
-                    && said.seq >= write.seq
+                    && if per_write {
+                        said.seq == write.seq && said.reason.permanent()
+                    } else {
+                        let permanent = refused.reason_class().permanent();
+                        (said.reason.permanent(), said.seq) >= (permanent, write.seq)
+                    }
             }) {
                 continue;
             }

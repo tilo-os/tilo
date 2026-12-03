@@ -380,14 +380,14 @@ fn sealed_forgery(
     host: &crate::StatePeer,
     keys: &ContentKeys,
     (signer, person): (&ed25519_dalek::SigningKey, [u8; 32]),
-    forged: Vec<u8>,
+    (record, forged): (&str, Vec<u8>),
     now: SystemTime,
 ) -> NeighbourMsg {
     use collab_types::DocumentMutation;
     let author = signer.verifying_key().to_bytes();
     let mut seal = |plaintext: &[u8]| {
         keys.seal_content(
-            collab_types::document_artifact_id(APP, WORKSPACE, ""),
+            collab_types::document_artifact_id(APP, WORKSPACE, record),
             ContentRetention::Delta,
             plaintext,
         )
@@ -399,20 +399,20 @@ fn sealed_forgery(
         .encode()
         .unwrap();
     let mut op = host
-        .draft_write((APP, ""), None, &frame, Some(&mut seal), author, 0, now)
+        .draft_write((APP, record), None, &frame, Some(&mut seal), author, 0, now)
         .unwrap();
     // ...carrying the forged changes, claimed as they say themselves.
     let forged = DocumentMutation::Incremental(forged);
     let (metadata, sealed) = seal(&forged.encode().unwrap()).unwrap();
     op.payload = sealed;
     op.encryption = Some(metadata);
-    op.claims = host.sealed_claims((APP, ""), &forged);
+    op.claims = host.sealed_claims((APP, record), &forged);
     collab_types::sign_op(&mut op, signer).unwrap();
     NeighbourMsg::AppDocument {
         peer: crate::peer_handle(&author),
         app_id: APP.into(),
         cluster_id: WORKSPACE.into(),
-        document_id: String::new(),
+        document_id: record.to_owned(),
         readers: None,
         envelope: Box::new(op),
     }
@@ -447,7 +447,7 @@ async fn a_device_with_the_keys_decides_a_sealed_change_it_receives_by_what_it_o
     let forged_change = collab_admission::parse_changes(&forged).unwrap()[0]
         .hash()
         .0;
-    let message = sealed_forgery(&host, &keys, (&writer_key, person), forged, now);
+    let message = sealed_forgery(&host, &keys, (&writer_key, person), ("", forged), now);
     let envelope = match &message {
         NeighbourMsg::AppDocument { envelope, .. } => (**envelope).clone(),
         other => panic!("the forgery is a document write, not {other:?}"),
@@ -529,7 +529,7 @@ async fn a_verdict_kept_on_a_linked_devices_write_reaches_that_device_with_nothi
         .expect("the writing device's certificate")
         .user_public_key;
     let forged = super::refused_change::forged_for_caller(&base_of(&host), person, writer);
-    let message = sealed_forgery(&host, &keys, (&writer_key, person), forged, now);
+    let message = sealed_forgery(&host, &keys, (&writer_key, person), ("", forged), now);
 
     let device = DirectSync::over(owner.replica(workspace).unwrap(), member_key())
         .owning(owner.clone(), workspace)
@@ -588,7 +588,7 @@ async fn a_verdict_kept_once_the_keys_arrive_reaches_the_writer_with_nothing_aft
         .expect("the writing device's certificate")
         .user_public_key;
     let forged = super::refused_change::forged_for_caller(&base_of(&host), person, writer);
-    let message = sealed_forgery(&host, &keys, (&writer_key, person), forged, now);
+    let message = sealed_forgery(&host, &keys, (&writer_key, person), ("", forged), now);
 
     let device = DirectSync::over(owner.replica(workspace).unwrap(), member_key())
         .owning(owner.clone(), workspace)
@@ -633,4 +633,86 @@ async fn a_verdict_kept_once_the_keys_arrive_reaches_the_writer_with_nothing_aft
     })
     .await;
     paired.abort();
+}
+
+/// On a store's document a device keeps a verdict per refused write. One that only waits, filed
+/// on a write before the device could open it, gives way to the verdict for good the device
+/// files once it opens the write and its rules refuse it: its author is told what is missing. On
+/// any other document, where the device keeps one verdict per author, one that waits on a later
+/// write gives way to it too.
+#[tokio::test]
+async fn a_verdict_for_good_on_an_opened_write_replaces_one_that_waited() {
+    for (record, later) in [("*/note~1", 0), ("", 1)] {
+        a_verdict_for_good_on_an_opened_write_replaces_one_that_waited_on(record, later).await;
+    }
+}
+
+async fn a_verdict_for_good_on_an_opened_write_replaces_one_that_waited_on(
+    record: &str,
+    later: u64,
+) {
+    use neighbour_wire::RefusalReason;
+    let (fixture, mut host, writer_key) =
+        crate::owner::testing::hosted_fixture_at(tilo_clock::wall());
+    let joined = enrolled_with(fixture);
+    let (owner, workspace, now) = (&joined.owner, joined.workspace, joined.now);
+    let writer = writer_key.verifying_key().to_bytes();
+    let (_, keys) = rotated_channel();
+    let person = host
+        .certificates()
+        .into_iter()
+        .find(|cert| cert.device_public_key == writer)
+        .expect("the writing device's certificate")
+        .user_public_key;
+    // The writer founds a store's document with the chat's content (the chat, the other
+    // document, is here already), and then writes a change into it for a caller who never
+    // signed.
+    let mut seal = |plaintext: &[u8]| {
+        let artifact = collab_types::document_artifact_id(APP, WORKSPACE, record);
+        keys.seal_content(artifact, ContentRetention::of_frame(plaintext), plaintext)
+            .map_err(|error| error.to_string())
+    };
+    let base = base_of(&host);
+    let founding = (!record.is_empty()).then(|| {
+        (host.publication_mut())
+            .publish_sealed_checkpoint(APP, record, base.clone(), &mut seal, &writer_key, now)
+            .expect("the writer founds the document")
+    });
+    let forged = super::refused_change::forged_for_caller(&base, person, writer);
+    let message = sealed_forgery(&host, &keys, (&writer_key, person), (record, forged), now);
+    let origin = TransportOrigin::ServerDelta(writer);
+    for message in founding.into_iter().chain([message.clone()]) {
+        let heard = owner.receive(workspace, origin, message, now);
+        assert!(heard.is_ok(), "the device keeps the write: {heard:?}");
+    }
+    // Before the device can open the write, it refuses it, or the writer's next one, for what
+    // it waits for.
+    let mut waiting = message.clone();
+    if let NeighbourMsg::AppDocument { envelope, .. } = &mut waiting {
+        envelope.seq = envelope.seq.saturating_add(later);
+    }
+    let waits: Result<crate::AdmissionReport, _> = Err(crate::AdmissionError::rejected(
+        RefusalReason::MissingDependency,
+        "the surface it names is not here yet",
+    ));
+    (owner.keep_verdicts(workspace, &[(&waiting, &waits)], &member_key(), now))
+        .await
+        .unwrap();
+    let by = member_key().verifying_key().to_bytes();
+    let reasons = || {
+        (owner.write_refusals(workspace).into_iter())
+            .filter(|refusal| refusal.by == by && refusal.author == writer)
+            .map(|refusal| refusal.reason)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(), [RefusalReason::MissingDependency]);
+    owner.keep_sealed_histories(Arc::new(Held(keys.clone())));
+    (owner.keep_opened_verdicts(workspace, &member_key(), now))
+        .await
+        .unwrap();
+    let reasons = reasons();
+    assert!(
+        matches!(reasons.as_slice(), [reason] if reason.permanent()),
+        "the verdict for good stands in its place: {reasons:?}"
+    );
 }

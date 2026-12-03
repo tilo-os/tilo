@@ -6,13 +6,17 @@
 //! A refusal travels by the sync that already carries the workspace: the
 //! refuser's own change reaches the write's author live or on catch-up,
 //! survives restarts, and joins the write's history row. One verdict per route
-//! and author, the highest sequence: the verdict a device no longer holds is
-//! deleted, so a write that later lands stops being shown as missing.
+//! and author, the highest sequence, on a rules document; one per refused write
+//! on a store's document, each with its own reason: the verdict a device no
+//! longer holds is deleted, so a write that later lands stops being shown as
+//! missing.
 use super::change_hashes::change_hashes;
 use super::facades::{PeerWorkspace, PeerWorkspaceMut};
 use super::{NeighbourMsg, SystemTime, now_ns};
 use automerge::transaction::Transactable;
-use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
+use automerge::{
+    AutoCommit, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, ScalarValueRef, Value, ValueRef,
+};
 use collab_types::signer::DeviceSigner;
 use neighbour_wire::{RefusalReason, WriteRefusal};
 use std::collections::BTreeSet;
@@ -108,37 +112,66 @@ impl std::fmt::Display for ChangeRefused {
     }
 }
 
-/// The key one verdict is held under: the write's route and author, so a later
-/// verdict about the same author on the same record replaces it.
-fn entry_key(app: &str, record: &str, author: &[u8; 32]) -> String {
+/// The key every verdict on `author`'s writes of `record` of `app` is held under or begins with.
+fn author_key(app: &str, record: &str, author: &[u8; 32]) -> String {
     format!("{app}:{record}:{}", hex::encode(author))
 }
 
-/// The map `key` names under `parent`, when it is there.
-/// The verdict `doc` holds in the refusal row `row` under `entry`, when it holds one.
-///
-/// # Errors
-/// The verdict held there does not read back.
-fn refusal_in_row(
+/// The key the verdict on `author`'s write `seq` of `record` of `app` is held under. A rules
+/// document holds one verdict per author, so a later verdict about the same author replaces it.
+/// A store's document is many records, and its store refuses each write's changes on their own:
+/// each refused write keeps its own verdict, under its own reason.
+fn entry_key(app: &str, record: &str, author: &[u8; 32], seq: u64) -> String {
+    let key = author_key(app, record, author);
+    if collab_types::is_store_document(record) {
+        format!("{key}:{seq}")
+    } else {
+        key
+    }
+}
+
+/// The verdicts `doc` holds in the refusal row `row` on `author`'s writes of `record` of `app`,
+/// with the key each is held under. A verdict this build cannot read back names no write: the
+/// others still read, and a landing write still settles them.
+fn refusals_in_row(
     doc: &AutoCommit,
     row: &str,
-    entry: &str,
-) -> Result<Option<WriteRefusal>, String> {
+    (app, record): (&str, &str),
+    author: &[u8; 32],
+) -> Vec<(String, WriteRefusal)> {
     let Some(entries) =
         map_at(doc, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY).and_then(|rows| map_at(doc, &rows, row))
     else {
-        return Ok(None);
+        return Vec::new();
     };
-    let Some((Value::Scalar(value), _)) = doc.get(&entries, entry).map_err(|e| e.to_string())?
-    else {
-        return Ok(None);
+    let key = author_key(app, record, author);
+    let mut held = Vec::new();
+    // The keys of one author's verdicts on one record sort together from the bare key, so they
+    // are read as one range of the row rather than with every verdict the row holds.
+    let range = doc.map_range(&entries, key.clone()..);
+    let ours = |entry: &str| {
+        entry
+            .strip_prefix(key.as_str())
+            .map(|seq| seq.is_empty() || seq.starts_with(':'))
     };
-    let ScalarValue::Bytes(bytes) = value.as_ref() else {
-        return Ok(None);
-    };
-    postcard::from_bytes::<WriteRefusal>(bytes)
-        .map(Some)
-        .map_err(|_| "a held refusal does not read back".to_owned())
+    for item in range.map_while(|item| ours(&item.key).map(|ours| (ours, item))) {
+        let (true, item) = item else { continue };
+        let ValueRef::Scalar(ScalarValueRef::Bytes(bytes)) = item.value else {
+            continue;
+        };
+        let Some(refusal) = tilo_failure::ignored!(
+            "a verdict that does not read back names no write",
+            postcard::from_bytes::<WriteRefusal>(&bytes).ok()
+        ) else {
+            continue;
+        };
+        // A record id may hold ':', so another record's key can begin with this one's: only a
+        // verdict that names this route and author is one of them.
+        if refusal.app == app && refusal.record == record && refusal.author == *author {
+            held.push((item.key.into_owned(), refusal));
+        }
+    }
+    held
 }
 
 /// The map `key` names under `parent`, made when it is not there yet: the row
@@ -211,9 +244,9 @@ impl PeerWorkspace<'_> {
         held
     }
 
-    /// Whether this device's own row files a verdict on the write `message` carries, of a
-    /// sequence at or before that write's: the landed write clears it, and a write no verdict
-    /// names has nothing here to clear. A read, so the frame a link brings asks before the
+    /// Whether this device's own row files a verdict on the write `message` carries, or on an
+    /// earlier write of its author to the same record: the landed write clears it, and a write no
+    /// verdict names has nothing here to clear. A read, so the frame a link brings asks before the
     /// signed turn that clears one: a device that filed no verdict on a record's history runs
     /// no signed turn for it.
     #[must_use]
@@ -231,32 +264,17 @@ impl PeerWorkspace<'_> {
         else {
             return false;
         };
-        let Some(doc) = self.peer.core.workspace_doc.as_deref() else {
-            return false;
-        };
-        let Some(rows) = map_at(doc, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY) else {
-            return false;
-        };
-        let key =
-            super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
-        let Some(entries) = map_at(doc, &rows, &key) else {
-            return false;
-        };
-        let entry = entry_key(app_id, document_id, envelope.author.as_bytes());
-        let Some((Value::Scalar(value), _)) = doc.get(&entries, &entry).ok().flatten() else {
-            return false;
-        };
-        let ScalarValue::Bytes(bytes) = value.as_ref() else {
-            return false;
-        };
-        postcard::from_bytes::<WriteRefusal>(bytes).is_ok_and(|filed| filed.seq <= envelope.seq)
+        (self.own_write_refusals(caller, (app_id, document_id), *envelope.author.as_bytes()))
+            .iter()
+            .any(|filed| filed.seq <= envelope.seq)
     }
 
     /// Whether this device's own row files a verdict for good ([`RefusalReason::permanent`]) on
     /// the write `message` carries, or on a later write of its author to the same record: the
     /// write was judged and refused, its author was told, and no later attempt of it is
-    /// admitted. A replay of what the store keeps passes over it rather than judge it again. A
-    /// writer this device held no certificate of is not settled so.
+    /// admitted. A start's replay passes over it when the device keeps that its rules refused
+    /// it, rather than judge it again. A writer this device held no certificate of is not
+    /// settled so.
     #[must_use]
     pub fn refused_for_good(
         self,
@@ -272,29 +290,65 @@ impl PeerWorkspace<'_> {
         else {
             return false;
         };
-        let Some(doc) = self.peer.core.workspace_doc.as_deref() else {
-            return false;
-        };
-        let row =
-            super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
-        let entry = entry_key(app_id, document_id, envelope.author.as_bytes());
-        refusal_in_row(doc, &row, &entry)
-            .ok()
-            .flatten()
-            .is_some_and(|filed| {
+        (self.own_write_refusals(caller, (app_id, document_id), *envelope.author.as_bytes()))
+            .iter()
+            .any(|filed| {
                 filed.by == caller.device_public_key
                     && filed.reason.permanent()
                     && filed.seq >= envelope.seq
             })
+    }
+
+    /// The verdicts this device, `caller`, filed on `author`'s writes of `record` of `app`, in
+    /// its own row: at most one on a rules document, one per refused write on a store's. A
+    /// verdict this build cannot read back is none.
+    #[must_use]
+    pub fn own_write_refusals(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        at: (&str, &str),
+        author: [u8; 32],
+    ) -> Vec<WriteRefusal> {
+        let Some(doc) = self.peer.core.workspace_doc.as_deref() else {
+            return Vec::new();
+        };
+        let row =
+            super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
+        (refusals_in_row(doc, &row, at, &author).into_iter())
+            .map(|(_, refusal)| refusal)
+            .collect()
+    }
+
+    /// [`Self::own_write_refusals`] on the writes of `message`'s author to its record.
+    #[must_use]
+    pub fn own_refusals_of(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        message: &NeighbourMsg,
+    ) -> Vec<WriteRefusal> {
+        let NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            envelope,
+            ..
+        } = message
+        else {
+            return Vec::new();
+        };
+        self.own_write_refusals(caller, (app_id, document_id), *envelope.author.as_bytes())
     }
 }
 
 impl PeerWorkspaceMut<'_> {
     /// Record this device's verdict `refusal` on another device's write, in
     /// the workspace's slice of this device's person, signed by `key`, the
-    /// device's own. Answers whether the workspace changed: a verdict at or
-    /// below the sequence already held for the same route and author is the
-    /// one kept.
+    /// device's own. Answers whether the workspace changed. A verdict replaces
+    /// the one held under the same key: on a rules document the author's
+    /// verdict on the record, on a store's document the verdict on the same
+    /// write. The held verdict stays when it is for good and the new one only
+    /// waits, whatever their writes: a write that waits is judged again on a
+    /// replay, and a verdict for good is what tells its author what is
+    /// missing. Otherwise the held one stays when it is at a later write.
     pub fn record_own_write_refusal(
         self,
         caller: &tilo_user_identity::DeviceCert,
@@ -321,14 +375,13 @@ impl PeerWorkspaceMut<'_> {
             &rows,
             &super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key),
         )?;
-        let entry = entry_key(&refusal.app, &refusal.record, &refusal.author);
+        let entry = entry_key(&refusal.app, &refusal.record, &refusal.author, refusal.seq);
         if let Some(held) = held_refusal(&candidate, &entries, &entry)? {
-            // Replay can decide a write that previously waited for the author's
-            // certificate. Keep the final decision even for that same sequence.
-            if held.seq > refusal.seq
-                || (held.seq == refusal.seq
-                    && (held.reason.permanent() || !refusal.reason.permanent()))
-            {
+            // A verdict is filed per write, so `held` is on this same write. A final decision on it
+            // stays as it was first filed; one that waited, such as for the author's certificate,
+            // gives way to the final one a replay reaches.
+            let rank = |verdict: &WriteRefusal| (verdict.reason.permanent(), verdict.seq);
+            if held.reason.permanent() || rank(&held) > rank(refusal) {
                 return Ok(false);
             }
             // The same words about the same changes is the verdict already here: a write a device
@@ -367,7 +420,7 @@ impl PeerWorkspaceMut<'_> {
         Ok(true)
     }
 
-    /// Forget this device's verdict on `author`'s `app`/`record` writes up to
+    /// Forget this device's verdicts on `author`'s `app`/`record` writes up to
     /// `up_to_seq`: the write it refused, or a later one of the same author,
     /// landed. Answers whether the workspace changed.
     ///
@@ -383,18 +436,46 @@ impl PeerWorkspaceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
-        use automerge::transaction::Transactable as _;
-        let entry = entry_key(app, record, &author);
+        self.settle_own_refusals(caller, (app, record), author, (key, now), |held| {
+            (held.seq <= up_to_seq).then(Vec::new)
+        })
+    }
+
+    /// Rewrite this device's verdicts on `author`'s writes of `record` of `app`: each verdict
+    /// `settle` answers names only the changes it answers, and goes when it answers none. Answers
+    /// whether the workspace changed.
+    fn settle_own_refusals(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        at: (&str, &str),
+        author: [u8; 32],
+        (key, now): (&dyn DeviceSigner, SystemTime),
+        mut settle: impl FnMut(&WriteRefusal) -> Option<Vec<[u8; 32]>>,
+    ) -> Result<bool, String> {
         let row =
             super::device_rows::person_row_key(&caller.user_public_key, &caller.device_public_key);
-        // Most writes that land were never refused: the verdict is looked for in the governance as
-        // held, and the governance is copied to be written only when there is one to forget.
+        // Most writes that land were never refused: the verdicts are looked for in the governance
+        // as held, and the governance is copied to be written only when one changes.
         let Some(held) = self.peer.core.workspace_doc.as_deref() else {
             return Ok(false);
         };
-        match refusal_in_row(held, &row, &entry)? {
-            Some(refusal) if refusal.seq <= up_to_seq => {}
-            _ => return Ok(false),
+        let mut settled = Vec::new();
+        for (entry, mut refusal) in refusals_in_row(held, &row, at, &author) {
+            match settle(&refusal) {
+                Some(changes) if changes.is_empty() => settled.push((entry, None)),
+                Some(changes) if changes != refusal.changes => {
+                    refusal.changes = changes;
+                    refusal.at_ns = now_ns(now);
+                    refusal.sign(key)?;
+                    let bytes =
+                        postcard::to_allocvec(&refusal).map_err(|error| error.to_string())?;
+                    settled.push((entry, Some(bytes)));
+                }
+                _ => {}
+            }
+        }
+        if settled.is_empty() {
+            return Ok(false);
         }
         let Some(mut candidate) = self.own_row_candidate(caller, key, now)? else {
             return Ok(false);
@@ -404,9 +485,13 @@ impl PeerWorkspaceMut<'_> {
         else {
             return Ok(false);
         };
-        candidate
-            .delete(&entries, &entry)
+        for (entry, bytes) in settled {
+            match bytes {
+                Some(bytes) => candidate.put(&entries, &entry, ScalarValue::Bytes(bytes)),
+                None => candidate.delete(&entries, &entry),
+            }
             .map_err(|e| e.to_string())?;
+        }
         super::commit_governance(&mut candidate, super::now_secs(now), None);
         let candidate = crate::cached_document::CachedDocument::written_on(
             self.peer.core.workspace_doc.as_ref(),
@@ -457,6 +542,56 @@ impl PeerWorkspaceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
+        let changes = self.unheld_changes(app_id, document_id, envelope);
+        self.file_write_refusal(
+            caller,
+            (app_id, document_id),
+            (envelope, changes),
+            refused,
+            key,
+            now,
+        )
+    }
+
+    /// [`Self::refuse_signed_write`] for `changes` of `envelope`, which this device refused after
+    /// its copy of the record took the write in: a holder's resource store judges each record a
+    /// write changes, and refuses some of them where the workspace's rules took the whole write.
+    /// The changes the route holds are those refused all the same, so the verdict names them as
+    /// the store refused them.
+    ///
+    /// # Errors
+    /// As [`Self::record_own_write_refusal`].
+    pub fn refuse_changes(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        (app_id, document_id): (&str, &str),
+        (envelope, changes): (&collab_types::SignedOp, Vec<[u8; 32]>),
+        refused: &crate::AdmissionError,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        self.file_write_refusal(
+            caller,
+            (app_id, document_id),
+            (envelope, changes),
+            refused,
+            key,
+            now,
+        )
+    }
+
+    /// File this device's verdict `refused` on `envelope`, naming `changes`. On a store's
+    /// document each refused write is its own verdict, under its own reason: a store judges each
+    /// record a write changes, and what it refused of one write says nothing of another.
+    fn file_write_refusal(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        (app_id, document_id): (&str, &str),
+        (envelope, changes): (&collab_types::SignedOp, Vec<[u8; 32]>),
+        refused: &crate::AdmissionError,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
         // A verdict is filed in the workspace that refused the change, which is where its author
         // sent it and reads it, whether or not the document names that workspace: a change of
         // another workspace's document sent here is refused here, and the author is told there.
@@ -467,7 +602,7 @@ impl PeerWorkspaceMut<'_> {
             author: *envelope.author.as_bytes(),
             seq: envelope.seq,
             operation: format!("{}:{}", envelope.artifact.0, envelope.seq),
-            changes: self.unheld_changes(app_id, document_id, envelope),
+            changes,
             reason: refused.reason(),
             detail: refused.to_string(),
             by: caller.device_public_key,
@@ -476,6 +611,40 @@ impl PeerWorkspaceMut<'_> {
         };
         refusal.sign(key)?;
         self.record_own_write_refusal(caller, &refusal, key, now)
+    }
+
+    /// [`Self::clear_landed_write`] while a store still lacks `lacking` of the changes this
+    /// device's verdicts name: each names only those, as the store took the others since, and a
+    /// verdict whose changes the store all took goes.
+    ///
+    /// # Errors
+    /// As [`Self::record_own_write_refusal`].
+    pub fn narrow_landed_write(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        message: &NeighbourMsg,
+        lacking: &[[u8; 32]],
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            envelope,
+            ..
+        } = message
+        else {
+            return Ok(false);
+        };
+        let at = (app_id.as_str(), document_id.as_str());
+        let author = *envelope.author.as_bytes();
+        self.settle_own_refusals(caller, at, author, (key, now), |held| {
+            (held.seq <= envelope.seq).then(|| {
+                let mut changes = held.changes.clone();
+                changes.retain(|change| lacking.contains(change));
+                changes
+            })
+        })
     }
 
     /// Clear this device's verdicts on the writes of `message`'s route up to

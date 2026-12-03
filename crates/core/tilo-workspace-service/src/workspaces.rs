@@ -4508,7 +4508,9 @@ impl Workspaces {
             self.replay_soon(workspace.workspace().to_owned());
         }
         if let Some(reason) = &followed.refused
-            && let Err(error) = self.file_refusal(workspace, &message, reason, staged).await
+            && let Err(error) = self
+                .file_refusal(workspace, (author, &message), reason, staged)
+                .await
         {
             tracing::warn!(workspace = %workspace.workspace(), %reason, %error, "the host did not publish a refusal of a record write");
         }
@@ -4530,14 +4532,14 @@ impl Workspaces {
         followed.refused
     }
 
-    /// File this device's verdict on the write `message` carried, which
+    /// File this device's verdict on the write `message` carried from `author`, which
     /// admission refused as `refusal` says, and publish it as the workspace's
     /// next governance: its author reads it live, and every member keeps it.
     /// Answers nothing about the write: that it did not land is the verdict.
     async fn file_refusal(
         &self,
         workspace: &mut HostedWorkspace,
-        message: &neighbour_wire::NeighbourMsg,
+        (author, message): ([u8; 32], &neighbour_wire::NeighbourMsg),
         refusal: &tilo_peer_state::AdmissionError,
         staged: &mut Vec<crate::workspace_documents::Carrying>,
     ) -> Result<(), String> {
@@ -4554,6 +4556,7 @@ impl Workspaces {
             },
             |record, _| Ok(record.collaboration.clone()),
         )?;
+        self.keep_rules_refused(workspace, (author, message), refusal);
         if !filed {
             return Ok(());
         }
@@ -4571,14 +4574,19 @@ impl Workspaces {
         staged: &mut Vec<crate::workspace_documents::Carrying>,
     ) -> Result<(), String> {
         let host = &self.inner.host;
+        let lacking = workspace.store_lacks_refused(message, &host.cert);
         let now = tilo_clock::wall();
         let cleared = workspace.change(
             &host.key,
             now,
             |_, candidate| {
-                let cleared = candidate
-                    .workspace_mut()
-                    .clear_landed_write(&host.cert, message, &host.key, now)?;
+                let verdicts = candidate.workspace_mut();
+                let cleared = match &lacking {
+                    Some(lacking) => {
+                        verdicts.narrow_landed_write(&host.cert, message, lacking, &host.key, now)
+                    }
+                    None => verdicts.clear_landed_write(&host.cert, message, &host.key, now),
+                }?;
                 Ok((cleared, cleared))
             },
             |record, _| Ok(record.collaboration.clone()),
@@ -4589,22 +4597,26 @@ impl Workspaces {
         self.settle_staged(workspace, staged).await
     }
 
-    /// Forget this device's verdicts on the writes of `message`'s route up to
-    /// its sequence: a write of that author landed after all, so what its
-    /// device refused is not missing. The next settle sends the change. Answers whether the
-    /// workspace changed.
+    /// Forget this device's verdicts on the writes of `message`'s route up to its sequence: a
+    /// write of that author landed after all, so what its device refused is not missing, unless
+    /// its store still lacks what it refused ([`HostedWorkspace::store_lacks_refused`]). The next
+    /// settle sends the change. Answers whether the workspace changed.
     fn landed(
         &self,
         workspace: &mut HostedWorkspace,
         message: &neighbour_wire::NeighbourMsg,
     ) -> bool {
+        let host = &self.inner.host;
+        let lacking = workspace.store_lacks_refused(message, &host.cert);
         let cleared = workspace.change_sent(|peer| {
-            peer.workspace_mut().clear_landed_write(
-                &self.inner.host.cert,
-                message,
-                &self.inner.host.key,
-                tilo_clock::wall(),
-            )
+            let (verdicts, now) = (peer.workspace_mut(), tilo_clock::wall());
+            // What the store took since of what the verdict names is no longer refused.
+            match lacking {
+                Some(lacking) => {
+                    verdicts.narrow_landed_write(&host.cert, message, &lacking, &host.key, now)
+                }
+                None => verdicts.clear_landed_write(&host.cert, message, &host.key, now),
+            }
         });
         match cleared {
             Ok(changed) => changed,

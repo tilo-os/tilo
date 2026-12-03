@@ -260,6 +260,99 @@ tilo_test_env::scenario! {
             );
         }
     }
+    phase a_verdict_is_encoded_as_before_whichever_judgement_filed_it;
+    {
+        // The fields a verdict always had: which of its verdicts a device's own rules made stays
+        // on that device, so every peer reads a verdict, a row of them and a list of them as before.
+        #[derive(serde::Serialize)]
+        struct Before<'a>(&'a str, &'a str, &'a str, [u8; 32], u64, &'a str, &'a [[u8; 32]]);
+        let before = |v: &neighbour_wire::WriteRefusal, signature: &[u8]| {
+            let at = Before(&v.workspace, &v.app, &v.record, v.author, v.seq, &v.operation, &v.changes);
+            let tail = (v.reason, v.detail.as_str(), v.by, v.at_ns, signature);
+            postcard::to_stdvec(&(at, tail)).unwrap()
+        };
+        let (peer, a_key, b_key, _, now) = seeded();
+        let a_cert = certificate(&peer, &a_key);
+        let message = write(&mut peer.clone(), &b_key, now, "value");
+        let NeighbourMsg::AppDocument { envelope, .. } = &message else { panic!("a record write") };
+        let mut filed = Vec::new();
+        for store in [true, false] {
+            let mut peer = peer.clone();
+            let workspace = peer.workspace_mut();
+            let filed_here = if store {
+                let at = ("test.app", "tab:1");
+                workspace.refuse_changes(&a_cert, at, (envelope, vec![[7; 32]]), &forbidden(), &a_key, now)
+            } else {
+                workspace.refuse_write(&a_cert, &message, &forbidden(), &a_key, now)
+            };
+            assert_eq!(filed_here, Ok(true), "store {store}");
+            let doc = peer.admitted_workspace().unwrap();
+            let rows = doc.get(ROOT, tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY);
+            let rows = rows.unwrap().unwrap().1;
+            let row = doc.get(&rows, doc.keys(&rows).next().unwrap()).unwrap().unwrap().1;
+            let value = doc.get(&row, doc.keys(&row).next().unwrap()).unwrap().unwrap().0;
+            let bytes = value.as_bytes().unwrap().to_vec();
+            let verdict: neighbour_wire::WriteRefusal = postcard::from_bytes(&bytes).unwrap();
+            assert_eq!(bytes, before(&verdict, &verdict.signature), "store {store}: its row");
+            assert_eq!(verdict.signed_bytes().unwrap(), before(&verdict, &[]), "store {store}");
+            filed.push(verdict);
+        }
+        let list = NeighbourMsg::WriteRefusals { refusals: filed.clone() };
+        let list = postcard::to_stdvec(&list).unwrap();
+        let mut held = postcard::to_stdvec(&filed.len()).unwrap();
+        held.extend(filed.iter().flat_map(|verdict| before(verdict, &verdict.signature)));
+        assert!(list.ends_with(&held), "a list of a store's and the rules' verdicts");
+    }
+    phase each_refused_write_of_a_store_document_keeps_its_own_verdict;
+    {
+        let (mut peer, a_key, b_key, _, now) = seeded();
+        let (a_cert, mut theirs) = (certificate(&peer, &a_key), peer.clone());
+        let store = ("test.app", "0123456789abcdef/note~1");
+        // Three writes of b's device, as they reach the store's document.
+        let [x, y, z] = ["x", "y", "z"].map(|name| {
+            let mut message = write(&mut theirs, &b_key, now, name);
+            let NeighbourMsg::AppDocument { document_id, .. } = &mut message else { panic!("a record write") };
+            *document_id = store.1.to_owned();
+            message
+        });
+        let envelope = |message: &NeighbourMsg| match message {
+            NeighbourMsg::AppDocument { envelope, .. } => envelope.clone(),
+            _ => panic!("a record write"),
+        };
+        let author = *envelope(&x).author.as_bytes();
+        let held = |peer: &StatePeer| {
+            let mut held = peer.workspace().own_write_refusals(&a_cert, store, author);
+            held.sort_by_key(|verdict| verdict.seq);
+            held.into_iter().map(|verdict| (verdict.seq, verdict.reason, verdict.changes)).collect::<Vec<_>>()
+        };
+        let malformed = crate::AdmissionError::malformed("a record of a kind it does not claim");
+        // The store refuses two records of x as malformed and one of y as not permitted, and the
+        // rules make z wait.
+        peer.workspace_mut().refuse_changes(&a_cert, store, (&envelope(&x), vec![[1; 32], [2; 32]]), &malformed, &a_key, now).unwrap();
+        peer.workspace_mut().refuse_changes(&a_cert, store, (&envelope(&y), vec![[3; 32]]), &forbidden(), &a_key, now).unwrap();
+        peer.workspace_mut().refuse_signed_write(&a_cert, store, &envelope(&z), &crate::AdmissionError::HistoryFull, &a_key, now).unwrap();
+        let waits = held(&peer).pop().expect("z's verdict").2;
+        let (x_seq, y_seq, z_seq) = (envelope(&x).seq, envelope(&y).seq, envelope(&z).seq);
+        use crate::RefusalReason::{Forbidden, Full, Malformed};
+        assert_eq!(held(&peer), [
+            (x_seq, Malformed, vec![[1; 32], [2; 32]]),
+            (y_seq, Forbidden, vec![[3; 32]]),
+            (z_seq, Full, waits),
+        ], "each write its own verdict, under its own reason");
+        assert_eq!(peer.workspace().write_refusals().len(), 3, "every member reads each");
+        // The same verdict on the same write is filed once; one that waits leaves one for good.
+        let again = peer.workspace_mut().refuse_changes(&a_cert, store, (&envelope(&y), vec![[3; 32]]), &forbidden(), &a_key, now);
+        assert_eq!(again, Ok(false));
+        peer.workspace_mut().refuse_signed_write(&a_cert, store, &envelope(&y), &crate::AdmissionError::HistoryFull, &a_key, now).unwrap();
+        assert_eq!(held(&peer)[1], (y_seq, Forbidden, vec![[3; 32]]));
+        // A replay takes z, and of what the verdicts name the store still lacks [2] and [3]: z's
+        // verdict goes, x's names what it lacks, and y's stays as it was.
+        assert!(peer.workspace_mut().narrow_landed_write(&a_cert, &z, &[[2; 32], [3; 32]], &a_key, now).unwrap());
+        assert_eq!(held(&peer), [(x_seq, Malformed, vec![[2; 32]]), (y_seq, Forbidden, vec![[3; 32]])]);
+        // x landing whole clears its own verdict, and no later one.
+        assert!(peer.workspace_mut().clear_landed_write(&a_cert, &x, &a_key, now).unwrap());
+        assert_eq!(held(&peer), [(y_seq, Forbidden, vec![[3; 32]])]);
+    }
 }
 
 /// A copy can receive the same signed write before and after it learns
@@ -343,5 +436,40 @@ fn two_devices_first_verdicts_both_survive_a_merge() {
     assert!(
         held.iter()
             .any(|verdict| verdict.by == b_cert.device_public_key)
+    );
+}
+
+/// A record id may hold ':', so the key of another record's verdict can begin with the key of
+/// one author's verdicts on this record: it is still not one of theirs.
+#[test]
+fn a_verdict_on_a_record_whose_id_holds_another_key_is_not_read_as_its() {
+    let (mut peer, a_key, b_key, _, now) = seeded();
+    let a_cert = certificate(&peer, &a_key);
+    let message = write(&mut peer.clone(), &b_key, now, "value");
+    let NeighbourMsg::AppDocument { envelope, .. } = &message else {
+        panic!("a record write")
+    };
+    let other = [0x11; 32];
+    let record = format!("tab:1:{}:y", hex::encode(other));
+    let changes = (&**envelope, vec![[7; 32]]);
+    let filed = peer.workspace_mut().refuse_changes(
+        &a_cert,
+        ("test.app", &record),
+        changes,
+        &forbidden(),
+        &a_key,
+        now,
+    );
+    assert_eq!(filed, Ok(true));
+    let theirs = *envelope.author.as_bytes();
+    let filed = peer
+        .workspace()
+        .own_write_refusals(&a_cert, ("test.app", &record), theirs);
+    assert_eq!(filed.len(), 1, "the verdict reads on its own record");
+    let read = (peer.workspace()).own_write_refusals(&a_cert, ("test.app", "tab:1"), other);
+    assert_eq!(
+        read,
+        [],
+        "nothing of another record's verdict reads as this record's"
     );
 }

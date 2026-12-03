@@ -125,7 +125,8 @@ send-to-refused-title = Nicht an { $to } gesendet
 
 ## nicht lesen: keine ihrer Apps wird aufgelistet, und keine ist fort.
 refused-write-app = Änderungen
-refused-write-title = { $device } nimmt deine Änderung nicht an
+refused-write-title = { $device } hat deine Änderung nicht angenommen
+refused-write-action-title = { $device } hat „{ $action }“ nicht angenommen
 refused-write-body = Deine Änderung bleibt auf den Geräten, die sie angenommen haben: { $reason }.
 refused-write-not-your-step = Du kannst hier nur deine eigenen Änderungen rückgängig machen.
 

@@ -13,23 +13,29 @@ use automerge::ReadDoc as _;
 
 use crate::workspaces::fixtures::{
     TestGroupKeys, TestHost, declare_app, device_cert, hosting_device, member_device,
-    test_host_holding,
+    names_content, runs_app, test_host_holding,
 };
 
 const APP: &str = "test.write-cost";
 const RECORD: &str = "record";
+const NOTE: &str = "test.write-cost.Note";
+const TAG: &str = "test.write-cost.Tag";
+/// Kinds a later version of the app declares, which the host's store does not yet.
+const LATER: &str = "test.write-cost.Later";
 
-/// The app's surface: one kind whose text a member writes, as a package publishes it.
+/// The app's surface: two kinds whose text a member writes, as a package publishes it.
 fn surface() -> Vec<u8> {
+    let verbs =
+        serde_json::json!([{"id": "type", "kind": "undoable"}, {"id": "keep", "kind": "undoable"}]);
     collab_types::surface::canonical(&serde_json::json!({
         "format": 2,
         "resources": [{
-            "kind": "test.write-cost.Note",
+            "kind": NOTE,
             "label": "Note",
             "version": 1,
-            "fields": [{"path": "text", "type": "any"}],
-            "verbs": [{"id": "type", "kind": "undoable"}],
-        }],
+            "fields": [{"path": "text", "type": "text"}],
+            "verbs": verbs,
+        }, {"kind": TAG, "label": "Tag", "version": 1, "fields": [], "verbs": verbs}],
     }))
     .into_bytes()
 }
@@ -796,4 +802,541 @@ async fn a_member_write_costs_the_same_at_four_thousand_as_at_five_hundred() {
         "a write at 4,000 writes costs what one at 500 does: median {end:?} against {start:?}, \
          bound {bound:?}"
     );
+}
+
+/// The member's sealed write of the records `puts` names into the workspace's store, drafted
+/// against the host's store as the member's own copy stands, each put its own change or,
+/// `grouped`, all of them one. Each change claims it writes a `Note` but the change `misclaimed`
+/// counts to, which claims a `Tag`: the workspace's rules, which read only the claims, take the
+/// write; the store, which reads the records, refuses that change. Answers the frame's body, its
+/// changes and the document it writes.
+async fn store_write(
+    fixture: &Fixture,
+    puts: std::ops::Range<usize>,
+    grouped: bool,
+    misclaimed: Option<usize>,
+) -> (Vec<u8>, Vec<automerge::Change>, String) {
+    let person = &fixture.frames.person;
+    let held = fixture
+        .workspaces
+        .workspace(&fixture.workspace)
+        .await
+        .unwrap();
+    let mut hosted = held.lock().await;
+    let puts = puts.map(|n| names_content(NOTE, &format!("t{n}"), "text", "", "*", person));
+    let writes = tilo_resource_store::wire::draft(
+        &mut fixture.workspaces.store_of(&mut hosted),
+        collab_types::store::wire::Command::Batch(puts.collect()),
+    )
+    .expect("the puts draft");
+    sealed_store_write(fixture, &hosted, writes, grouped, misclaimed)
+}
+
+/// The app's kinds as its later version declares them: [`surface`]'s, and `later`, a note by
+/// another name.
+fn later_kinds(later: &str) -> Vec<tilo_resource_store::Schema> {
+    let surface = String::from_utf8(surface()).unwrap();
+    let compiled = |surface: &str| {
+        (collab_types::surface::SurfaceFile::compiled(surface.as_bytes()).unwrap()).resources
+    };
+    let renamed = compiled(&surface.replace(NOTE, later));
+    (compiled(&surface).into_iter())
+        .chain(renamed.into_iter().filter(|kind| kind.kind == later))
+        .map(|kind| tilo_resource_store::Schema::of_app(APP, &kind))
+        .collect()
+}
+
+/// The host's store comes to declare `later` ([`later_kinds`]), as it does once the workspace
+/// runs the app's version that declares it.
+async fn declare_later(fixture: &Fixture, later: &str) {
+    let held = (fixture.workspaces.workspace(&fixture.workspace).await).unwrap();
+    let mut hosted = held.lock().await;
+    let mut store = fixture.workspaces.store_of(&mut hosted);
+    let declared = later_kinds(later).into_iter().last().unwrap();
+    store.declare(declared).expect("the store takes the kind");
+}
+
+/// [`store_write`] of notes but the last put, a record of `later`: a kind the member's app
+/// declares at a later version than the one the host's store declares. It is drafted against
+/// the member's own store, which declares that kind and holds the document as the host's store
+/// does. The host's rules, which read only the claims, take the write; its store refuses that
+/// record as of a kind it does not declare yet, and takes it once it does ([`declare_later`]).
+async fn later_write(
+    fixture: &Fixture,
+    puts: std::ops::Range<usize>,
+    later: &str,
+    misclaimed: Option<usize>,
+) -> (Vec<u8>, Vec<automerge::Change>, String) {
+    use collab_types::store::wire::Command;
+    let person = &fixture.frames.person;
+    let held = (fixture.workspaces.workspace(&fixture.workspace).await).unwrap();
+    let mut hosted = held.lock().await;
+    let last = puts.end - 1;
+    let puts: Vec<_> = puts
+        .map(|n| {
+            let kind = if n == last { later } else { NOTE };
+            names_content(kind, &format!("t{n}"), "text", "", "*", person)
+        })
+        .collect();
+    let member = |held: Option<(&str, Vec<u8>)>| {
+        let mut store = tilo_resource_store::Store::new(fixture.workspace.clone());
+        for kind in later_kinds(later) {
+            store.declare(kind).unwrap();
+        }
+        if let Some((doc, bytes)) = held {
+            store.load(doc, &bytes).unwrap();
+        }
+        store
+    };
+    let draft = |store: &mut tilo_resource_store::Store| {
+        tilo_resource_store::wire::draft(store, Command::Batch(puts.clone()))
+            .expect("the puts draft")
+    };
+    let doc = draft(&mut member(None))[0].doc.clone();
+    let on_host = {
+        let mut store = fixture.workspaces.store_of(&mut hosted);
+        store.heads_of(&doc);
+        store.document(&doc).map(automerge::Automerge::save)
+    };
+    let writes = draft(&mut member(on_host.map(|bytes| (doc.as_str(), bytes))));
+    sealed_store_write(fixture, &hosted, writes, false, misclaimed)
+}
+
+/// The member's sealed write of `writes`, as [`store_write`] says.
+fn sealed_store_write(
+    fixture: &Fixture,
+    hosted: &HostedWorkspace,
+    writes: Vec<tilo_resource_store::Written>,
+    grouped: bool,
+    misclaimed: Option<usize>,
+) -> (Vec<u8>, Vec<automerge::Change>, String) {
+    let doc = writes[0].doc.clone();
+    let mut changes: Vec<_> = writes.into_iter().map(|write| write.change).collect();
+    if grouped {
+        let mut all = automerge::AutoCommit::new();
+        tilo_automerge::ApplyIncoming::apply_incoming(&mut all, changes.clone()).unwrap();
+        let mut one = automerge::AutoCommit::new();
+        tilo_resource::evolution::copy_into(&all, &mut one).unwrap();
+        let stamp = changes[0].message().unwrap_or_default().to_owned();
+        one.commit_with(automerge::transaction::CommitOptions::default().with_message(stamp));
+        changes = vec![one.get_last_local_change().unwrap()];
+    }
+    let peer = hosted.peer().clone();
+    let founding = !peer.holds_document(APP, &doc);
+    let bytes: Vec<u8> = changes
+        .iter()
+        .flat_map(|change| change.raw_bytes().to_vec())
+        .collect();
+    let (mut envelopes, _) = tilo_peer_state::owner::draft_local_write(
+        &peer,
+        &fixture.workspace,
+        &fixture.author,
+        tilo_peer_state::owner::LocalWrite {
+            app: APP,
+            document: &doc,
+            readers: None,
+            changes: &bytes,
+            founding,
+            snapshot: founding,
+            sealed: Some(&fixture.frames.content),
+            commit: None,
+            running_version: true,
+            now: tilo_clock::wall(),
+        },
+    )
+    .expect("the member drafts the write");
+    let mut envelope = envelopes.remove(0);
+    let t7 = misclaimed
+        .and_then(|at| changes.get(at))
+        .map(|change| change.hash().0);
+    if let Some(claim) = envelope
+        .claims
+        .iter_mut()
+        .find(|claim| Some(claim.change) == t7)
+        && let collab_types::claim::ClaimedAction::Group(members) = &mut claim.action
+    {
+        for member in members {
+            if let collab_types::claim::ClaimedAction::Edit { kind, .. } = member {
+                TAG.clone_into(kind);
+            }
+        }
+    }
+    // The claims' units, as the member's device reads them for the kinds they now name.
+    let named = std::collections::BTreeMap::default();
+    peer.name_record_kinds((APP, &doc), &mut envelope, &named);
+    collab_types::sign_op(&mut envelope, &fixture.frames.key).unwrap();
+    let id = collab_types::WorkspaceId::parse(&fixture.workspace).unwrap();
+    let message =
+        Workspaces::local_document_message(id, fixture.author, APP, &doc, None, &envelope).unwrap();
+    (postcard::to_stdvec(&message).unwrap(), changes, doc)
+}
+
+/// The workspace's rules decide a member's write whole, by what its claims say; the serving
+/// device's store then judges each record it changes. What the store refuses of a write the
+/// rules took is the serving device's verdict on that write, for good, so its author reads why
+/// the record is not there. A later write of other records by the same author landing does not
+/// clear it while the store still lacks what it refused, live or replayed, and a later refusal
+/// is a verdict of its own. The write itself the rules took, so a replay takes the rest of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_record_the_holders_store_refuses_is_the_holders_verdict_on_the_write() {
+    for grouped in [false, true] {
+        let fixture = fixture().await;
+        runs_app(&fixture.workspaces, &fixture.workspace, APP)
+            .await
+            .unwrap();
+        let (workspaces, workspace) = (&fixture.workspaces, fixture.workspace.as_str());
+        let absorb = async |body: Vec<u8>| {
+            let absorbed = workspaces
+                .absorb_member_write(workspace, fixture.author, &body)
+                .await;
+            absorbed.expect("the workspace's rules take the member's write");
+        };
+        let misclaimed = Some(if grouped { 0 } else { 7 });
+        let (body, changes, doc) = store_write(&fixture, 0..10, grouped, misclaimed).await;
+        absorb(body.clone()).await;
+        // A later put's change is built on the refused one, and refused with it.
+        let mut refused: BTreeSet<[u8; 32]> = (changes.iter().skip(if grouped { 0 } else { 7 }))
+            .map(|change| change.hash().0)
+            .collect();
+        let mut written = changes;
+        for step in ["refused", "a later write", "a later refusal", "replayed"] {
+            let mut later = None;
+            match step {
+                "a later write" => absorb(store_write(&fixture, 10..11, false, None).await.0).await,
+                "a later refusal" => {
+                    let (body, changes, _) = store_write(&fixture, 11..13, false, Some(1)).await;
+                    absorb(body).await;
+                    refused.insert(changes[1].hash().0);
+                    written.extend(changes);
+                }
+                "replayed" => later = Some(store_write(&fixture, 13..14, false, None).await.0),
+                _ => {}
+            }
+            let held = (fixture.workspaces.workspace(&fixture.workspace).await).unwrap();
+            let mut hosted = held.lock().await;
+            if let Some(later) = later {
+                let later = postcard::from_bytes(&later).unwrap();
+                assert!(!fixture.workspaces.landed(&mut hosted, &later), "{step}");
+            }
+            let verdicts: Vec<_> = (hosted.peer().workspace().write_refusals().into_iter())
+                .filter(|verdict| {
+                    verdict.by == fixture.host_cert.device_public_key
+                        && verdict.author == fixture.author
+                        && verdict.record == doc
+                })
+                .collect();
+            let writes = if matches!(step, "refused" | "a later write") {
+                1
+            } else {
+                2
+            };
+            assert_eq!(
+                verdicts.len(),
+                writes,
+                "grouped {grouped}, {step}: a verdict per write"
+            );
+            assert!(
+                verdicts.iter().all(|verdict| verdict.reason.permanent()),
+                "{verdicts:?}"
+            );
+            assert_eq!(
+                (verdicts.into_iter())
+                    .flat_map(|verdict| verdict.changes)
+                    .collect::<BTreeSet<_>>(),
+                refused,
+                "grouped {grouped}, {step}"
+            );
+            let first = postcard::from_bytes(&body).unwrap();
+            let settled = fixture.workspaces.rules_refused(&hosted, &first).is_some();
+            assert!(
+                !settled,
+                "a store's verdict settles no write the rules took"
+            );
+            let mut store = fixture.workspaces.store_of(&mut hosted);
+            for (at, change) in written.iter().enumerate() {
+                let taken = !refused.contains(&change.hash().0);
+                assert_eq!(store.has_change(&doc, &change.hash()), taken, "change {at}");
+            }
+        }
+        fixture.server.shutdown().await;
+    }
+}
+
+/// A verdict on a write of a store's document the copy never took in clears once a later write of
+/// its author lands, as on any other document: the store never had that write to take, so what
+/// it lacks of it says nothing. The workspace's rules refuse one write of a member whole, as the
+/// host files a rules verdict, and a replay takes the member's next write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_verdict_on_a_write_never_taken_in_clears_when_a_later_write_lands() {
+    let fixture = fixture().await;
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    runs_app(workspaces, &fixture.workspace, APP).await.unwrap();
+    let (body, _, doc) = store_write(&fixture, 0..1, false, None).await;
+    let refused: neighbour_wire::NeighbourMsg = postcard::from_bytes(&body).unwrap();
+    let (later, _, _) = store_write(&fixture, 1..2, false, None).await;
+    let later = postcard::from_bytes(&later).unwrap();
+    let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+    let mut hosted = held.lock().await;
+    let why = tilo_peer_state::AdmissionError::forbidden("may not write the record");
+    let filed = hosted.change_sent(|peer| {
+        let now = tilo_clock::wall();
+        (peer.workspace_mut()).refuse_write(host, &refused, &why, &fixture.host_key, now)
+    });
+    assert_eq!(filed, Ok(true), "the host files its verdict");
+    let verdicts = |hosted: &HostedWorkspace| {
+        (hosted.peer().workspace()).own_write_refusals(host, (APP, &doc), fixture.author)
+    };
+    assert_eq!(verdicts(&hosted).len(), 1, "the rules' verdict");
+    assert!(
+        workspaces.landed(&mut hosted, &later),
+        "the later write lands"
+    );
+    assert_eq!(verdicts(&hosted), [], "the later write cleared the verdict");
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
+
+/// A write the holder's copy holds and whose record its store could not place yet is taken by the
+/// store on a replay once it can, and the verdict on what the store lacked clears.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_the_store_lost_is_taken_on_a_replay_and_its_verdict_clears() {
+    let fixture = fixture().await;
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    runs_app(workspaces, &fixture.workspace, APP).await.unwrap();
+    let (body, changes, doc) = later_write(&fixture, 0..2, LATER, None).await;
+    let absorbed = workspaces.absorb_member_write(&fixture.workspace, fixture.author, &body);
+    absorbed.await.unwrap();
+    declare_later(&fixture, LATER).await;
+    let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+    let mut hosted = held.lock().await;
+    let lacks = |hosted: &mut HostedWorkspace| {
+        !(workspaces.store_of(hosted)).has_change(&doc, &changes[1].hash())
+    };
+    assert!(lacks(&mut hosted), "the store lacks the later record");
+    let verdicts = |hosted: &HostedWorkspace| {
+        (hosted.peer().workspace()).own_write_refusals(host, (APP, &doc), fixture.author)
+    };
+    assert_eq!(
+        (verdicts(&hosted).iter())
+            .map(|verdict| (verdict.reason, verdict.changes.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            neighbour_wire::RefusalReason::MissingDependency,
+            vec![changes[1].hash().0]
+        )],
+        "the holder's verdict on what its store lacks"
+    );
+    let retained = crate::workspace_documents::RetainedBody {
+        author: fixture.author,
+        body,
+    };
+    let whole = crate::workspaces::follow::Replayed::Whole;
+    workspaces
+        .recall_retained(&mut hosted, vec![retained], whole)
+        .await;
+    assert_eq!(verdicts(&hosted), [], "the replay took what the store lost");
+    assert!(!lacks(&mut hosted), "the store holds the later record");
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
+
+/// That its rules refused a write for good the device keeps in its own store, and a start's
+/// replay passes over the write by it. Without it (lost, or a store a release before kept) the
+/// write is judged once more: refused again, its verdict as it was, and the record back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_the_rules_refused_is_judged_again_once_the_device_lost_that_it_did() {
+    let mut fixture = fixture().await;
+    let frames = fixture.frames_of(2);
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    let absorb = async |body: &[u8]| {
+        (workspaces.absorb_member_write(&fixture.workspace, fixture.author, body)).await
+    };
+    absorb(&frames[0].1).await.expect("the first write lands");
+    let mut forged = envelope(&frames[1]);
+    forged.signature.0[0] ^= 0xff;
+    let message = with_envelope(&frames[1], forged);
+    let body = postcard::to_stdvec(&message).unwrap();
+    absorb(&body).await.expect("the host files its verdict");
+    let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+    let mut hosted = held.lock().await;
+    let verdict =
+        |hosted: &HostedWorkspace| hosted.peer().workspace().own_refusals_of(host, &message);
+    let filed = verdict(&hosted);
+    assert!(
+        matches!(filed.as_slice(), [rules] if rules.reason.permanent()),
+        "the rules' verdict: {filed:?}"
+    );
+    assert!(
+        workspaces.rules_refused(&hosted, &message).is_some(),
+        "kept with the verdict"
+    );
+    let (name, _) = Workspaces::refused_name(&hosted, &message).unwrap();
+    workspaces.inner.store.forget_state(&name).unwrap();
+    assert!(
+        workspaces.rules_refused(&hosted, &message).is_none(),
+        "lost"
+    );
+    let retained = crate::workspace_documents::RetainedBody {
+        author: fixture.author,
+        body,
+    };
+    let whole = crate::workspaces::follow::Replayed::Whole;
+    (workspaces.recall_retained(&mut hosted, vec![retained], whole)).await;
+    assert!(
+        workspaces.rules_refused(&hosted, &message).is_some(),
+        "judged again, and kept again"
+    );
+    assert_eq!(verdict(&hosted), filed, "the verdict as it was");
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
+
+/// A write the rules took is replayed at every start, though the rules refused the write after
+/// it for good and a start filed that verdict again after a later write landed: the verdict says
+/// nothing of the earlier write, so a store that comes to declare its kind takes its record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_the_rules_took_is_replayed_though_a_start_filed_a_later_ones_verdict_again() {
+    let fixture = fixture().await;
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    runs_app(workspaces, &fixture.workspace, APP).await.unwrap();
+    let absorb = async |body: &[u8]| {
+        (workspaces.absorb_member_write(&fixture.workspace, fixture.author, body)).await
+    };
+    let (waits, changes, doc) = later_write(&fixture, 0..2, LATER, None).await;
+    absorb(&waits).await.expect("the rules take the write");
+    // The rules refuse the next write for good, its signature broken; the one after lands.
+    let (body, _, _) = store_write(&fixture, 2..3, false, None).await;
+    let frame = (postcard::from_bytes(&body).unwrap(), body);
+    let mut broken = envelope(&frame);
+    broken.signature.0[0] ^= 0xff;
+    let seq = broken.seq;
+    let refused = with_envelope(&frame, broken);
+    let forged = postcard::to_stdvec(&refused).unwrap();
+    absorb(&forged).await.expect_err("the rules refuse it");
+    let (lands, _, _) = store_write(&fixture, 3..4, false, None).await;
+    absorb(&lands).await.expect("the write after lands");
+    let verdict = async || {
+        let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+        let hosted = held.lock().await;
+        let own = (hosted.peer().workspace()).own_refusals_of(host, &refused);
+        own.into_iter().filter(|filed| filed.seq == seq).count()
+    };
+    assert_eq!(verdict().await, 0, "the write after clears the verdict");
+    let retained: Vec<_> = [waits, forged, lands]
+        .map(|body| crate::workspace_documents::RetainedBody {
+            author: fixture.author,
+            body,
+        })
+        .into();
+    let (held, whole) = (
+        workspaces.workspace(&fixture.workspace).await.unwrap(),
+        crate::workspaces::follow::Replayed::Whole,
+    );
+    let mut hosted = held.lock().await;
+    (workspaces.recall_retained(&mut hosted, retained.clone(), whole)).await;
+    drop(hosted);
+    assert_eq!(verdict().await, 1, "a start files the verdict again");
+    declare_later(&fixture, LATER).await;
+    let mut hosted = held.lock().await;
+    (workspaces.recall_retained(&mut hosted, retained, whole)).await;
+    assert!(
+        workspaces
+            .store_of(&mut hosted)
+            .has_change(&doc, &changes[1].hash()),
+        "the replay took the waiting record"
+    );
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
+
+/// A write the rules took is replayed once the rules' verdict on a later write cleared, though
+/// the store refused a write since: what the store refused says nothing of the earlier write, so
+/// a store that comes to declare its kind takes its record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_the_rules_took_is_replayed_after_their_verdict_on_a_later_one_cleared() {
+    let fixture = fixture().await;
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    runs_app(workspaces, &fixture.workspace, APP).await.unwrap();
+    let absorb = async |body: &[u8]| {
+        let absorbed = workspaces.absorb_member_write(&fixture.workspace, fixture.author, body);
+        absorbed.await.expect("the rules take the write");
+    };
+    let (waits, changes, doc) = later_write(&fixture, 0..2, LATER, None).await;
+    absorb(&waits).await;
+    // The rules refuse the next write for good, as the host files their verdict; sent again
+    // once they take it, it lands and clears the verdict. The store refuses a later write.
+    let (again, _, _) = store_write(&fixture, 2..3, false, None).await;
+    let refused = postcard::from_bytes(&again).unwrap();
+    let why = tilo_peer_state::AdmissionError::forbidden("may not write the record");
+    let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+    let mut hosted = held.lock().await;
+    let filed = hosted.change_sent(|peer| {
+        let now = tilo_clock::wall();
+        (peer.workspace_mut()).refuse_write(host, &refused, &why, &fixture.host_key, now)
+    });
+    assert_eq!(filed, Ok(true), "the host files its verdict");
+    workspaces.keep_rules_refused(&hosted, (fixture.author, &refused), &why);
+    drop(hosted);
+    absorb(&again).await;
+    absorb(&store_write(&fixture, 3..5, false, Some(1)).await.0).await;
+    declare_later(&fixture, LATER).await;
+    let mut hosted = held.lock().await;
+    let author = fixture.author;
+    let retained = crate::workspace_documents::RetainedBody {
+        author,
+        body: waits,
+    };
+    let whole = crate::workspaces::follow::Replayed::Whole;
+    (workspaces.recall_retained(&mut hosted, vec![retained], whole)).await;
+    assert!(
+        workspaces
+            .store_of(&mut hosted)
+            .has_change(&doc, &changes[1].hash()),
+        "the replay took the waiting record"
+    );
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
+
+/// A member an administrator's other device removed, through the workspace's action as its
+/// session runs it, has a write made before reach the store's holder after: the rules refuse it
+/// for the author's standing, so the copy never takes it and the store judges nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_whose_author_an_admin_removed_is_refused_by_the_rules_alone() {
+    use crate::workspaces::collaboration::signed_through;
+    use crate::workspaces::fixtures::{WorkspaceMembershipCommand, entry_join, guest_device};
+    let mut fixture = fixture().await;
+    let (workspaces, workspace) = (fixture.workspaces.clone(), fixture.workspace.clone());
+    runs_app(&workspaces, &workspace, APP).await.unwrap();
+    let host = fixture.host_cert.clone();
+    let (key, guest) = guest_device();
+    entry_join(&workspaces, &host, &workspace, (&key, &guest), 9).await;
+    (fixture.author, fixture.frames.key) = (guest.device_public_key, key);
+    fixture.frames.person = hex::encode(guest.user_public_key);
+    let (body, _, doc) = store_write(&fixture, 0..1, false, None).await;
+    let (admin_key, admin) = member_device(&workspaces, &workspace, &host, 5).await;
+    let person = fixture.frames.person.clone();
+    let command = tilo_action_policy::Change::RemoveMember { person };
+    let command = WorkspaceMembershipCommand::from(command);
+    let govern = |ask| workspaces.govern(&workspace, ask, &command);
+    let removed = signed_through((&admin, &admin_key), [6; 32], govern).await;
+    removed.expect("the administrator's device removes the member");
+    let absorbed = workspaces.absorb_member_write(&workspace, fixture.author, &body);
+    absorbed.await.unwrap();
+    let held = workspaces.workspace(&workspace).await.unwrap();
+    let hosted = held.lock().await;
+    let at = (APP, doc.as_str());
+    let started = hosted.may_start(fixture.author, at, tilo_clock::wall());
+    assert!(started.is_err(), "the rules refuse the write");
+    let Ok(neighbour_wire::NeighbourMsg::AppDocument { envelope, .. }) =
+        postcard::from_bytes(&body)
+    else {
+        panic!("a record write")
+    };
+    let copied = (hosted.peer().publication()).has_sealed_write(APP, &doc, &envelope);
+    assert!(!copied, "the copy never takes it in");
+    let verdicts = (hosted.peer().workspace()).own_write_refusals(&host, at, fixture.author);
+    assert_eq!(verdicts, [], "nor files a verdict");
+    drop(hosted);
+    fixture.server.shutdown().await;
 }

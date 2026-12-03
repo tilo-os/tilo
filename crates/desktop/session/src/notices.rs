@@ -670,8 +670,13 @@ pub(crate) fn reason_in_words(reason: neighbour_wire::RefusalReason) -> String {
 
 /// The notice that a device stopped taking one of this device's writes, and why: waiting changes
 /// nothing, so the change stays on the devices that took it. Undoing a step another member made
-/// is refused for a reason the person can act on, so it says only that.
-pub(crate) fn refused_write_notice(device: &str, reason: neighbour_wire::RefusalReason) -> Notice {
+/// is refused for a reason the person can act on, so it says only that. `action` is what the
+/// write did, as History says it, where this device can tell: the title names it.
+pub(crate) fn refused_write_notice(
+    device: &str,
+    reason: neighbour_wire::RefusalReason,
+    action: Option<&str>,
+) -> Notice {
     let body = match reason {
         neighbour_wire::RefusalReason::NotYourStep => t("refused-write-not-your-step"),
         reason => t_args(
@@ -682,7 +687,13 @@ pub(crate) fn refused_write_notice(device: &str, reason: neighbour_wire::Refusal
     Notice::new(
         t("refused-write-app"),
         2,
-        t_args("refused-write-title", &[("device", device.into())]),
+        match action {
+            Some(action) => t_args(
+                "refused-write-action-title",
+                &[("device", device.into()), ("action", action.into())],
+            ),
+            None => t_args("refused-write-title", &[("device", device.into())]),
+        },
         body,
     )
 }
@@ -1365,8 +1376,9 @@ mod tests {
     /// in their language, whatever device refused it.
     #[test]
     fn an_undo_of_another_members_step_says_only_your_own_changes_undo() {
-        let body =
-            || refused_write_notice("Studio", neighbour_wire::RefusalReason::NotYourStep).body;
+        let body = || {
+            refused_write_notice("Studio", neighbour_wire::RefusalReason::NotYourStep, None).body
+        };
         let english = body();
         tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
         let german = body();
@@ -1375,6 +1387,32 @@ mod tests {
         assert_eq!(
             german,
             "Du kannst hier nur deine eigenen Änderungen rückgängig machen."
+        );
+    }
+
+    /// A refused write that names its action is told by that action and the device that refused
+    /// it, in the person's language.
+    #[test]
+    fn a_refused_write_names_its_action_and_the_device_in_the_persons_language() {
+        let title = || {
+            refused_write_notice(
+                "Studio",
+                neighbour_wire::RefusalReason::Forbidden,
+                Some("Imported 10 tasks"),
+            )
+            .title
+        };
+        let english = title();
+        tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
+        let german = title();
+        tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+        assert_eq!(
+            english,
+            "Studio didn\u{2019}t take \u{201c}Imported 10 tasks\u{201d}"
+        );
+        assert_eq!(
+            german,
+            "Studio hat \u{201e}Imported 10 tasks\u{201c} nicht angenommen"
         );
     }
 

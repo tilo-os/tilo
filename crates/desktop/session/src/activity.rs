@@ -357,6 +357,25 @@ impl Inner {
     }
 }
 
+/// What the write `refusal` names did, as History says it ("Imported 10 tasks"): read off this
+/// device's own copy of the record, which holds the write the other device refused, by the first
+/// change the verdict names. `None` where this device holds none of them, or none names an
+/// action.
+#[cfg(target_os = "linux")]
+fn refused_action(
+    held: &dyn Reads,
+    workspace: &str,
+    refusal: &neighbour_wire::WriteRefusal,
+) -> Option<String> {
+    let mut document = held.document(&refusal.app, workspace, &refusal.record)?;
+    refusal.changes.iter().find_map(|hash| {
+        let change = document.get_change_by_hash(&automerge::ChangeHash(*hash))?;
+        let stamp = tilo_actions::stamp::Stamp::of(&change)?;
+        let said = ui::history_source::sentence::sentence(&stamp.action_context());
+        (!said.trim().is_empty()).then_some(said)
+    })
+}
+
 /// How often a session with nothing new looks again for a model the person may have configured.
 const LOOK_FOR_MODEL: Duration = Duration::from_secs(30);
 
@@ -513,6 +532,7 @@ impl Activity {
         let Some(view) = self.0.view.borrow().as_ref().map(Arc::clone) else {
             return;
         };
+        let held = self.0.held.borrow().clone();
         let mut told = self.0.told_refusals.borrow_mut();
         let mut lasting = Vec::new();
         for (workspace, refusal) in view.lasting_refusals() {
@@ -527,9 +547,13 @@ impl Activity {
                 .filter(|label| !label.is_empty())
                 .cloned()
                 .unwrap_or_else(|| hex::encode(&refusal.by[..4]));
+            let action = held
+                .as_deref()
+                .and_then(|held| refused_action(held, &workspace, &refusal));
             notifications.tell(&crate::notices::refused_write_notice(
                 &label,
                 refusal.reason,
+                action.as_deref(),
             ));
         }
         told.retain(|key| lasting.contains(key));
@@ -1485,6 +1509,89 @@ mod tests {
             })
         });
         assert!(read.document.is_some(), "and its document is read");
+    }
+
+    /// Another device's verdict on a write of this device's names the action the write made, in
+    /// the words History says it in, read off this device's own copy of the record: the person
+    /// reads which of their changes did not reach that device, not only that one did not. A
+    /// verdict naming no change held here keeps the notice's words without one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_write_is_told_by_the_action_it_made_and_the_device_that_refused_it() {
+        use crate::platform::records::Records as _;
+        use crate::references::testing::{NOTES, command, groceries, stamp};
+        use collab_types::store::wire::{Command, Edit};
+
+        const KITCHEN: &str = "6d1c1f36-0000-4000-8000-0000000000c2";
+        let daemon = crate::daemon_fixture::TestDaemon::writing(&[KITCHEN]);
+        let note = groceries(&daemon, KITCHEN);
+        command(
+            &daemon,
+            KITCHEN,
+            NOTES,
+            Command::Edit {
+                kind: note.kind.clone(),
+                id: note.record,
+                edits: vec![Edit::Set {
+                    field: "title".to_owned(),
+                    value: serde_json::json!("Groceries and more"),
+                }],
+                stamp: stamp("add"),
+            },
+        )
+        .expect("the note is retitled");
+        let held = crate::platform::records::Held::over(daemon.reads(), daemon.changes());
+        let (route, change) = tilo_test_env::wait_for("the note's record is held here", || {
+            held.held(KITCHEN).into_iter().find_map(|listed| {
+                let route = listed.address.record;
+                let mut document = held.document(NOTES, KITCHEN, &route)?;
+                let change = document
+                    .get_changes(&[])
+                    .into_iter()
+                    .rev()
+                    .find(|change| {
+                        tilo_actions::stamp::Stamp::of(change)
+                            .is_some_and(|stamp| stamp.verb == "add")
+                    })?
+                    .hash();
+                Some((route, change))
+            })
+        });
+        let refusal = |changes: Vec<[u8; 32]>| neighbour_wire::WriteRefusal {
+            workspace: KITCHEN.to_owned(),
+            app: NOTES.to_owned(),
+            record: route.clone(),
+            author: [1; 32],
+            seq: 1,
+            operation: String::new(),
+            changes,
+            reason: neighbour_wire::RefusalReason::Forbidden,
+            detail: String::new(),
+            by: [2; 32],
+            at_ns: 0,
+            signature: Vec::new(),
+        };
+        let action = super::refused_action(&held, KITCHEN, &refusal(vec![change.0]))
+            .expect("the refused change names its action here");
+        let told = crate::notices::refused_write_notice(
+            "Studio",
+            neighbour_wire::RefusalReason::Forbidden,
+            Some(&action),
+        );
+        assert_eq!(
+            told.title,
+            format!("Studio didn\u{2019}t take \u{201c}{action}\u{201d}")
+        );
+        assert_eq!(
+            super::refused_action(&held, KITCHEN, &refusal(vec![[9; 32]])),
+            None
+        );
+        let unnamed = crate::notices::refused_write_notice(
+            "Studio",
+            neighbour_wire::RefusalReason::Forbidden,
+            None,
+        );
+        assert_eq!(unnamed.title, "Studio didn\u{2019}t take your change");
     }
 
     use tilo_actions::InvocationId;

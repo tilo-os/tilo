@@ -134,6 +134,21 @@ impl<'peer> PeerPublication<'peer> {
             .is_ok_and(|document| document.sealed.holds(envelope))
     }
 
+    /// Whether the replica's exact admissions hold `author`'s write `seq` of `record` of `app`:
+    /// the copy took that write in. A write its rules refused, or one never taken in, is not
+    /// there.
+    #[must_use]
+    pub fn admitted_write(self, (app, record): (&str, &str), author: [u8; 32], seq: u64) -> bool {
+        let key = crate::admission::AdmissionKey {
+            workspace: self.peer.core.workspace.clone(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+            author,
+            sequence: seq,
+        };
+        self.peer.core.exact_admissions.get(&key).is_some()
+    }
+
     /// Once a document starts using its own group, keep it scoped through
     /// subsequent writes and compaction.
     #[must_use]
