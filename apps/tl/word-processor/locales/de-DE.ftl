@@ -392,6 +392,10 @@ d-xxexkmsk = Writer
     .w-new-style = Neuer Stil
     .w-duplicate = Duplizieren
     .w-delete = Löschen
+    .w-insert-hyperlink = Hyperlink einfügen
+    .w-insert = Einfügen
+    .w-https-example-com = https://example.com
+    .w-link-text-optional = Linktext (optional)
 
 d-qgcdvpjd = Dateimenü
     .w-file = Datei
@@ -409,6 +413,10 @@ d-qgcdvpjd = Dateimenü
     .w-start-from-a-report = Mit einem Bericht beginnen
     .w-start-from-a-r-sum = Mit einem Lebenslauf beginnen
     .w-start-from-meeting-notes = Mit Besprechungsnotizen beginnen
+    .w-replace-this-document = Dieses Dokument ersetzen?
+    .w-replace = Ersetzen
+    .w-cancel = Abbrechen
+    .w-undo-brings-the-current-document-back = Rückgängig stellt das aktuelle Dokument wieder her.
 
 d-aeni6cqw = Statusleiste
     .w-words = { $words ->

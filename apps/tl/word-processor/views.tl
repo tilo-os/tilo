@@ -45,6 +45,10 @@ view writer(d: Document) {
     // the margin the person pressed to read it.
     state comment_draft: RichText = RichText("")
     state comment_open: Text = ""
+    // The hyperlink dialog state.
+    state link_open: Bool = false
+    state link_url: Text = ""
+    state link_text: Text = ""
     // The panel beside the page opens as a sheet in a window too narrow to dock it, so a person
     // on a phone sees the panel they asked for, and the sheet leaves when they close it.
     ui.NavShell(content_kind: .document, title: meta(d).title, inspector_open: .some(panel != "")) {
@@ -54,7 +58,7 @@ view writer(d: Document) {
             .then(set(asked, asked + 1))
             .then(set(found, words))
         actions: {
-            toolbar(d, format_ask, asked, panel, ruler, outline, zoom)
+            toolbar(d, format_ask, asked, panel, ruler, outline, zoom, link_open)
             spacer()
             file_menu(d)
         }
@@ -186,12 +190,30 @@ view writer(d: Document) {
             status_band(d, page_shown, page_count, zoom)
         }
     }
+    ui.ModalDialog(
+        title: "Insert hyperlink",
+        open: link_open,
+        primary: "Insert",
+        secondary: "Cancel",
+        icon: .link,
+    ) {
+        on act_primary: set_hyperlink(d, link_url, link_text)
+            .then(set(link_url, ""))
+            .then(set(link_text, ""))
+            .then(set(link_open, false))
+        on act_secondary: set(link_open, false)
+        on dismiss: set(link_open, false)
+        stack(gap: .related) {
+            ui.TextInput(bind: link_url, placeholder: "https://example.com", autofocus: true)
+            ui.TextInput(bind: link_text, placeholder: "Link text (optional)")
+        }
+    }
 }
 
 /// The line under the title while the window's search holds words: the words the page was
 /// searched for, and what a person may write over them. The search is the window's, as every
 /// window's is; replacing is the app's, and it is one action, taken back as one change.
-template view find_and_replace(d: Document, found: Text, replacement: State<Text>) {
+template view find_and_replace(d: Document, found: State<Text>, replacement: State<Text>) {
     row(gap: .related, align: .center, padding: .related) {
         text("Replace {found} with", role: .caption, secondary: true)
         ui.TextInput(bind: replacement, placeholder: "The replacement", fill)
@@ -200,6 +222,9 @@ template view find_and_replace(d: Document, found: Text, replacement: State<Text
         }
         ui.Button("Replace all", icon: .chevrons_right) {
             on press: replace_text(d, found, replacement, all: true)
+        }
+        ui.Button("Close", icon: .x, icon_only: true, role: .plain) {
+            on press: set(found, "")
         }
     }
 }
@@ -213,6 +238,7 @@ template view toolbar(
     ruler: State<Bool>,
     outline: State<Bool>,
     zoom: State<Float>,
+    link_open: State<Bool>,
 ) {
     ui.Toolbar {
         ui.ToolbarButton("Bold", icon: .bold, priority: 25) {
@@ -262,7 +288,10 @@ template view toolbar(
         ui.ToolbarButton("Insert image", icon: .image, priority: 11) {
             on press: file.choose(place_image(d), accept: ["image/png", "image/jpeg", "image/webp"])
         }
-        ui.ToolbarButton("Insert page break", priority: 10) {
+        ui.ToolbarButton("Insert hyperlink", icon: .link, priority: 10) {
+            on press: set(link_open, true)
+        }
+        ui.ToolbarButton("Insert page break", icon: .minus, priority: 10) {
             on press: insert_page_break(d)
         }
         ui.ToolbarButton("Table of contents", icon: .list_tree, priority: 9) {
@@ -316,6 +345,7 @@ template view toolbar(
 /// saved back to the file it was opened from, and what it is written out as — Markdown, plain
 /// text, HTML, Word, OpenDocument, rich text, EPUB or a PDF.
 view file_menu(d: Document) {
+    state pending_template: Text = ""
     // A bar's action cell is a small control's square: the File menu keeps its glyph there and
     // its words as what a reader hears.
     ui.MenuButton("File", icon: .file_plus, role: .bar, size: .small) {
@@ -334,6 +364,7 @@ view file_menu(d: Document) {
                 )
             } else { save(d) }
         }
+        ui.MenuSeparator()
         ui.MenuItem("Save as Markdown…", icon: .download) {
             on choose: file.save(
                 export_content(d),
@@ -382,37 +413,56 @@ view file_menu(d: Document) {
         ui.MenuItem("Export as PDF…", icon: .download) {
             on choose: file.save(export_document(d, "pdf"), name: "{file_name(d)}.pdf")
         }
+        ui.MenuSeparator()
         ui.MenuItem("Start from a letter", icon: .file_text) {
-            on choose: new_document(d, "letter")
+            on choose: if d.body.text.trim() == "" {
+                new_document(d, "letter")
+            } else { set(pending_template, "letter") }
         }
         ui.MenuItem("Start from a report", icon: .file_text) {
-            on choose: new_document(d, "report")
+            on choose: if d.body.text.trim() == "" {
+                new_document(d, "report")
+            } else { set(pending_template, "report") }
         }
         ui.MenuItem("Start from a résumé", icon: .file_text) {
-            on choose: new_document(d, "resume")
+            on choose: if d.body.text.trim() == "" {
+                new_document(d, "resume")
+            } else { set(pending_template, "resume") }
         }
         ui.MenuItem("Start from meeting notes", icon: .file_text) {
-            on choose: new_document(d, "meeting-notes")
+            on choose: if d.body.text.trim() == "" {
+                new_document(d, "meeting-notes")
+            } else { set(pending_template, "meeting-notes") }
         }
+    }
+    ui.ModalDialog(
+        title: "Replace this document?",
+        open: pending_template != "",
+        primary: "Replace",
+        secondary: "Cancel",
+        icon: .file_text,
+    ) {
+        on act_primary: new_document(d, pending_template).then(set(pending_template, ""))
+        on act_secondary: set(pending_template, "")
+        on dismiss: set(pending_template, "")
+        text("Undo brings the current document back.", role: .caption, secondary: true)
     }
 }
 
 /// The band over the page while the ruler is on: the margins the page writes between, each set
 /// where it stands, and the page's paper.
 template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: State<Int>) {
-    row(gap: .section, align: .center, padding: .related) {
-        stack(gap: .tight) {
-            text("Margins in points", role: .caption, secondary: true)
-            row(gap: .tight, align: .center) {
+    stack(gap: .related, padding: .related) {
+        row(gap: .group, align: .center, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Margins in points", role: .caption, secondary: true)
                 ui.NumberInput(bind: d.margin_left, label: "Left", min: 0.0, max: 288.0)
                 ui.NumberInput(bind: d.margin_top, label: "Top", min: 0.0, max: 288.0)
                 ui.NumberInput(bind: d.margin_right, label: "Right", min: 0.0, max: 288.0)
                 ui.NumberInput(bind: d.margin_bottom, label: "Bottom", min: 0.0, max: 288.0)
             }
-        }
-        stack(gap: .tight) {
-            text("Paper", role: .caption, secondary: true)
-            row(gap: .tight) {
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Paper", role: .caption, secondary: true)
                 ui.Chip("A4", selected: d.paper == "A4") {
                     on press: set_paper(d, "A4")
                 }
@@ -424,10 +474,9 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
                 }
             }
         }
-        spacer()
-        stack(gap: .tight) {
-            text("Paragraph", role: .caption, secondary: true)
-            row(gap: .tight) {
+        row(gap: .group, align: .center, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Paragraph", role: .caption, secondary: true)
                 ui.Chip("Body") {
                     on press: set(asked, asked + 1).then(set(format_ask, "heading:0:{asked + 1}"))
                 }
@@ -447,7 +496,7 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
                     on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
                 }
             }
-            row(gap: .tight) {
+            row(gap: .tight, align: .center, wrap: true) {
                 text("Align", role: .caption, secondary: true)
                 ui.Chip("Left") {
                     on press: set(asked, asked + 1).then(set(format_ask, "align:left:{asked + 1}"))
@@ -464,7 +513,7 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
                         .then(set(format_ask, "align:justify:{asked + 1}"))
                 }
             }
-            row(gap: .tight) {
+            row(gap: .tight, align: .center, wrap: true) {
                 text("Indent", role: .caption, secondary: true)
                 for step in steps() {
                     ui.Chip("{step}") {

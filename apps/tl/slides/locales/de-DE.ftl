@@ -797,6 +797,7 @@ d-5al7yk7f = Deck
     .w-fit = Anpassen
     .w-bring-to-front = Nach vorn
     .w-send-to-back = Nach hinten
+    .w-dismiss = Schließen
 
 d-jnyka7fe = Element view
     .w-add-text = Add text

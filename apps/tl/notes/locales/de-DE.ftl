@@ -187,6 +187,7 @@ d-akcqjax3 = Notizbuch
     .w-page = Seite
     .w-notes = Notizen
     .w-dismiss = Schließen
+    .w-untitled = Ohne Titel
 
 d-aikvtwt5 = Notizen mit Schlagwort
     .w-nothing-carries-yet = Noch trägt nichts { $name }
@@ -212,6 +213,7 @@ d-6wqou47w = Notizeditor
     .w-page = Seite
     .w-notes = Notizen
     .w-dismiss = Schließen
+    .w-untitled = Ohne Titel
 
 d-nki6assy = Notizangaben
     .w-created = Erstellt

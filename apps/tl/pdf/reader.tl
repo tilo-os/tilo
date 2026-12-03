@@ -91,6 +91,22 @@ view reader(d: Document) {
                 reader_head(d, page_at, zoom, fit, rail, review, tool, colour)
             }
         }
+        band: {
+            if d.trouble == "" and not d.pages.is_empty() {
+                row(gap: .related, align: .center, padding: .related) {
+                    spacer()
+                    ui.Text(
+                        "Page {page_at + 1} of {d.pages.len()}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    ui.Text("·", role: .caption, secondary: true)
+                    ui.Text(zoom_said(fit, zoom.round()), role: .caption, secondary: true)
+                    ui.Text("·", role: .caption, secondary: true)
+                    ui.Text("{d.source_name}", role: .caption, secondary: true)
+                }
+            }
+        }
         content: {
             ui.Scroll(fill_height: true) {
                 page(full, fill: true) {
@@ -100,8 +116,11 @@ view reader(d: Document) {
                                 "This PDF cannot be opened",
                                 message: d.trouble,
                                 icon: .triangle_alert,
+                                action: "Try again",
                                 error: true,
-                            )
+                            ) {
+                                on act: lay_out(d)
+                            }
                         } else if d.pages.is_empty() {
                             ui.EmptyState("Laying out the pages", icon: .file)
                         } else {
@@ -109,7 +128,7 @@ view reader(d: Document) {
                                 find_bar(d, query, page_at)
                             }
                             if note != "" {
-                                ui.Banner(note, kind: .info) {
+                                ui.Banner(note, kind: .info, action: "Dismiss") {
                                     on act: set(note, "")
                                 }
                             }
@@ -184,120 +203,110 @@ view reader_head(
     colour: State<Text>,
 ) {
     let percent = zoom.round()
-    let page_now = page_at + 1
-    let page_count = d.pages.len()
-    stack(gap: .none) {
-        ui.Toolbar {
-            ui.ToolbarButton("Previous", icon: .chevron_left) {
-                on press: turn_to(d, stepped(d, page_at, -1), zoom)
-                    .then(set(page_at, stepped(d, page_at, -1)))
-            }
-            ui.ToolbarButton("Next", icon: .chevron_right) {
-                on press: turn_to(d, stepped(d, page_at, 1), zoom)
-                    .then(set(page_at, stepped(d, page_at, 1)))
-            }
-            ui.ToolbarSeparator()
-            ui.ToolbarButton("Zoom out", icon: .zoom_out) {
-                on press: set(fit, "").then(set(zoom, (zoom * 0.8).clamp(25.0, 1600.0)))
-            }
-            ui.ToolbarButton("Zoom in", icon: .zoom_in) {
-                on press: set(fit, "").then(set(zoom, (zoom * 1.25).clamp(25.0, 1600.0)))
-            }
-            ui.ToolbarButton("Fit width", icon: .expand, toggled: fit == "width") {
-                on press: set(fit, if fit == "width" { "" } else { "width" })
-            }
-            ui.ToolbarButton("Fit page", icon: .maximize, toggled: fit == "page") {
-                on press: set(fit, if fit == "page" { "" } else { "page" })
-            }
-            ui.ToolbarButton("{percent}%", icon: .zoom_in) {
-                menu: {
-                    for step in zoom_steps() {
-                        ui.MenuItem("{step}%", checked: fit == "" and percent == step) {
-                            on choose: set(fit, "").then(set(zoom, step.to_float()))
-                        }
+    ui.Toolbar {
+        ui.ToolbarButton("Previous", icon: .chevron_left) {
+            on press: turn_to(d, stepped(d, page_at, -1), zoom)
+                .then(set(page_at, stepped(d, page_at, -1)))
+        }
+        ui.ToolbarButton("Next", icon: .chevron_right) {
+            on press: turn_to(d, stepped(d, page_at, 1), zoom)
+                .then(set(page_at, stepped(d, page_at, 1)))
+        }
+        ui.ToolbarSeparator()
+        ui.ToolbarButton("Zoom out", icon: .zoom_out) {
+            on press: set(fit, "").then(set(zoom, (zoom * 0.8).clamp(25.0, 1600.0)))
+        }
+        ui.ToolbarButton("Zoom in", icon: .zoom_in) {
+            on press: set(fit, "").then(set(zoom, (zoom * 1.25).clamp(25.0, 1600.0)))
+        }
+        ui.ToolbarButton("Fit width", icon: .expand, toggled: fit == "width") {
+            on press: set(fit, if fit == "width" { "" } else { "width" })
+        }
+        ui.ToolbarButton("Fit page", icon: .maximize, toggled: fit == "page") {
+            on press: set(fit, if fit == "page" { "" } else { "page" })
+        }
+        ui.ToolbarButton("{percent}%", icon: .zoom_in) {
+            menu: {
+                for step in zoom_steps() {
+                    ui.MenuItem("{step}%", checked: fit == "" and percent == step) {
+                        on choose: set(fit, "").then(set(zoom, step.to_float()))
                     }
                 }
-            }
-            ui.ToolbarSeparator()
-            ui.ToolbarButton(
-                "Tools",
-                icon: if tool == "ink" {
-                    .pencil
-                } else if tool == "note" {
-                    .message_square
-                } else if tool == "text" {
-                    .text_cursor
-                } else if tool == "sign" {
-                    .square_pen
-                } else if tool == "picture" {
-                    .image
-                } else if tool == "select" { .mouse_pointer_2 } else { .highlighter },
-            ) {
-                menu: {
-                    ui.MenuItem("Select", icon: .mouse_pointer_2) {
-                        on choose: set(tool, "select")
-                    }
-                    ui.MenuItem("Highlight", icon: .highlighter) {
-                        on choose: set(tool, "highlight")
-                    }
-                    ui.MenuItem("Underline", icon: .underline) {
-                        on choose: set(tool, "underline")
-                    }
-                    ui.MenuItem("Strike through", icon: .strikethrough) {
-                        on choose: set(tool, "strikeout")
-                    }
-                    ui.MenuItem("Squiggle", icon: .pencil) {
-                        on choose: set(tool, "squiggly")
-                    }
-                    ui.MenuItem("Draw", icon: .pencil) {
-                        on choose: set(tool, "ink")
-                    }
-                    ui.MenuItem("Note", icon: .message_square) {
-                        on choose: set(tool, "note")
-                    }
-                    ui.MenuItem("Text box", icon: .text_cursor) {
-                        on choose: set(tool, "text")
-                    }
-                    ui.MenuItem("Sign", icon: .square_pen) {
-                        on choose: set(tool, "sign")
-                    }
-                    ui.MenuItem("Picture", icon: .image) {
-                        on choose: set(tool, "picture")
-                    }
-                }
-            }
-            ui.ToolbarButton("Colour", icon: .palette) {
-                menu: {
-                    for c in marker_colours() {
-                        ui.MenuItem(c.name) {
-                            on choose: set(colour, c.value)
-                        }
-                    }
-                }
-            }
-            ui.ToolbarSpacer()
-            ui.ToolbarButton("Rail", icon: .panel_left, toggled: rail) {
-                on press: set(rail, not rail)
-            }
-            ui.ToolbarButton(
-                "Review",
-                icon: .message_circle,
-                toggled: review,
-                dot: open_comments(d) > 0,
-            ) {
-                on press: set(review, not review)
-            }
-            ui.ToolbarButton("Save a copy", icon: .download) {
-                on press: file.save(save_copy(d), name: "Document (annotated).pdf")
             }
         }
-        row(gap: .related, align: .center, padding: .related) {
-            ui.Text("Page {page_now} of {page_count}", role: .caption, secondary: true)
-            ui.Text("·", role: .caption, secondary: true)
-            ui.Text(zoom_said(fit, percent), role: .caption, secondary: true)
-            ui.Text("·", role: .caption, secondary: true)
-            ui.Text("{d.source_name}", role: .caption, secondary: true)
-            spacer()
+        ui.ToolbarSeparator()
+        ui.ToolbarButton(
+            "Tools",
+            icon: if tool == "ink" {
+                .pencil
+            } else if tool == "note" {
+                .message_square
+            } else if tool == "text" {
+                .text_cursor
+            } else if tool == "sign" {
+                .square_pen
+            } else if tool == "picture" {
+                .image
+            } else if tool == "select" { .mouse_pointer_2 } else { .highlighter },
+        ) {
+            menu: {
+                ui.MenuItem("Select", icon: .mouse_pointer_2, checked: tool == "select") {
+                    on choose: set(tool, "select")
+                }
+                ui.MenuSeparator()
+                ui.MenuItem("Highlight", icon: .highlighter, checked: tool == "highlight") {
+                    on choose: set(tool, "highlight")
+                }
+                ui.MenuItem("Underline", icon: .underline, checked: tool == "underline") {
+                    on choose: set(tool, "underline")
+                }
+                ui.MenuItem("Strike through", icon: .strikethrough, checked: tool == "strikeout") {
+                    on choose: set(tool, "strikeout")
+                }
+                ui.MenuItem("Squiggle", icon: .pencil, checked: tool == "squiggly") {
+                    on choose: set(tool, "squiggly")
+                }
+                ui.MenuSeparator()
+                ui.MenuItem("Draw", icon: .pencil, checked: tool == "ink") {
+                    on choose: set(tool, "ink")
+                }
+                ui.MenuItem("Note", icon: .message_square, checked: tool == "note") {
+                    on choose: set(tool, "note")
+                }
+                ui.MenuItem("Text box", icon: .text_cursor, checked: tool == "text") {
+                    on choose: set(tool, "text")
+                }
+                ui.MenuItem("Sign", icon: .square_pen, checked: tool == "sign") {
+                    on choose: set(tool, "sign")
+                }
+                ui.MenuItem("Picture", icon: .image, checked: tool == "picture") {
+                    on choose: set(tool, "picture")
+                }
+            }
+        }
+        ui.ToolbarButton("Colour", icon: .palette) {
+            menu: {
+                for c in marker_colours() {
+                    ui.MenuItem(c.name, checked: colour == c.value) {
+                        on choose: set(colour, c.value)
+                    }
+                }
+            }
+        }
+        ui.ToolbarSpacer()
+        ui.ToolbarButton("Rail", icon: .panel_left, toggled: rail) {
+            on press: set(rail, not rail)
+        }
+        ui.ToolbarButton(
+            "Review",
+            icon: .message_circle,
+            toggled: review,
+            dot: open_comments(d) > 0,
+        ) {
+            on press: set(review, not review)
+        }
+        ui.ToolbarButton("Save a copy", icon: .download) {
+            on press: file.save(save_copy(d), name: "Document (annotated).pdf")
         }
     }
 }

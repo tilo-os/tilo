@@ -775,6 +775,9 @@ d-ibft2idy = Arbeitsmappe
     .w-comments-and-charts = Kommentare und Diagramme
     .w-document-settings-2 = Dokumenteinstellungen
     .w-money-2 = Währung: { $currency_name }
+    .w-edit = Bearbeiten
+    .w-count-sum = Anzahl { $len } · Summe { $total }
+    .w-show = { $name } einblenden
 
 d-stzolo66 = Blattfenster
     .w-go-to-a-cell = Zu einer Zelle springen…
@@ -857,6 +860,9 @@ d-stzolo66 = Blattfenster
     .w-comments-and-charts = Kommentare und Diagramme
     .w-document-settings-2 = Dokumenteinstellungen
     .w-money-2 = Währung: { $currency_name }
+    .w-edit = Bearbeiten
+    .w-count-sum = Anzahl { $len } · Summe { $total }
+    .w-show = { $name } einblenden
 
 d-b7vdig4c = Blattzeile
     .w-cells = { $len } Zellen

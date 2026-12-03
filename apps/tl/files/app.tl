@@ -3135,6 +3135,7 @@ view files(f: Files) {
                                 "Couldn’t open “{name_of(s.here)}”",
                                 icon: .folder,
                                 message: workspace_folder(s.here).error,
+                                action: "Try again",
                                 error: true,
                             ) {
                                 on act: refresh(f)
@@ -3421,7 +3422,7 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
             }
         }
     } else {
-        row(gap: .related, align: .center) {
+        row(gap: .related, align: .center, padding: .related) {
             ui.Button("Back", icon: .arrow_left, icon_only: true, role: .plain) {
                 on press: back(f)
             }
@@ -3448,7 +3449,7 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
 
 /// How the folder is read: as rows or cards, in which order, and which names show.
 view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
-    stack(gap: .related) {
+    row(gap: .related, align: .center) {
         ui.ToggleGroup(selected: if s.grid { 1 } else { 0 }, label: "How the folder shows") {
             ui.Segment("List", icon: .list)
             ui.Segment("Grid", icon: .layout_grid)
@@ -3490,6 +3491,7 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             ui.MenuItem("Actual size", icon: .maximize, disabled: s.zoom == 1) {
                 on choose: zoom_reset(f)
             }
+            ui.MenuSeparator()
             ui.MenuItem("New folder", icon: .folder_plus) {
                 on choose: set(naming, "new").then(set(name, ""))
             }
@@ -3499,6 +3501,7 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             ui.MenuItem("Refresh", icon: .refresh) {
                 on choose: refresh(f)
             }
+            ui.MenuSeparator()
             ui.MenuItem("Select all", icon: .check, key: "Ctrl+A") {
                 on choose: select_all(f)
             }

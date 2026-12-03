@@ -1093,6 +1093,7 @@ view library(lib: Library) {
     on show(b: Book): open(b)
     let found = lib.found
     ui.NavShell(content_kind: .grid, title: "Books") {
+        on drop(files: List<File>): drop_books(lib, files)
         actions: {
             ui.Button("Add a book", icon: .file_plus, role: .primary) {
                 on press: file.choose(open_book(lib), accept: ["application/epub+zip"])
@@ -1128,7 +1129,10 @@ view library(lib: Library) {
                     "No books yet",
                     icon: .file_text,
                     message: "Open an EPUB file and it stands here, keeping your place as you read.",
-                )
+                    action: "Add a book",
+                ) {
+                    on act: file.choose(open_book(lib), accept: ["application/epub+zip"])
+                }
             } else {
                 ui.Scroll(fill_height: true) {
                     page(full) {

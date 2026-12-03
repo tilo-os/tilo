@@ -1108,7 +1108,7 @@ d-ibtlwzis = Betrachter
     .w-rail = Seitenleiste
     .w-save-a-copy = Kopie speichern
     .w-page-of = Seite { $page_now } von { $page_count }
-    .w-page-of-2 = Seite { $value } von { $len }
+    .w-try-again = Erneut versuchen
 
 d-krgcpooh = Feldhinweis
     .w-the-document-locks-this-field = Das Dokument sperrt dieses Feld.

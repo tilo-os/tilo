@@ -1515,6 +1515,7 @@ view notebook_menu(open: Option<Note>) {
             )
         }
         if let n = open {
+            ui.MenuSeparator()
             ui.MenuItem("New sub-note", icon: .plus) {
                 on choose: new_child(n)
             }
@@ -1603,7 +1604,7 @@ template view note_page(
             }
         }
         stack(gap: .related) {
-            ui.TextInput(bind: n.title, title: true)
+            ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
             note_details(n)
             if not n.tags.is_empty() {
                 row(gap: .related, wrap: true) {

@@ -1465,7 +1465,7 @@ view deck(d: Deck) {
     state typed: Text = ""
     state overview: Bool = false
     state help: Bool = false
-    state properties: Bool = true
+    state properties: Bool = false
     // The rail of slides: shown beside the slide, and a drawer over it in a narrow window.
     state rail_open: Bool = true
     // A narrow window opens on the slide whole: the rail and the properties are drawers over it
@@ -1599,7 +1599,7 @@ view deck(d: Deck) {
                         content: {
                             stack(gap: .related, fill) {
                                 if d.notice != "" {
-                                    ui.Banner(d.notice, kind: .warning) {
+                                    ui.Banner(d.notice, kind: .warning, action: "Dismiss") {
                                         on act: clear_notice(d)
                                     }
                                 }
@@ -1626,7 +1626,16 @@ view deck(d: Deck) {
                                         "No slides yet",
                                         message: "Add a slide to start the deck",
                                         icon: .monitor,
-                                    )
+                                        action: "Add slide",
+                                    ) {
+                                        on act: add_slide(d)
+                                            .then(
+                                                set(current, ""),
+                                            )
+                                            .then(
+                                                set(chosen, "none"),
+                                            )
+                                    }
                                 }
                             }
                         }

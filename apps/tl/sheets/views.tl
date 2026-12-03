@@ -51,7 +51,7 @@ template view workbook_page(
             header: {
                 workbook_bar(w, s, area, typed, formulas, panel, jumping, settings_open)
             }
-            ui.Docked {
+            ui.Docked(fill: 1.0) {
                 content: {
                     row(fill) {
                         sheet_grid(w, s, area, typed, cells, formulas)
@@ -61,7 +61,7 @@ template view workbook_page(
                     }
                 }
                 foot: {
-                    workbook_tabs(w, s, open_sheet, area, renaming, rename_text, coloring)
+                    workbook_tabs(w, s, open_sheet, area, renaming, rename_text, coloring, book)
                 }
             }
         }
@@ -99,7 +99,7 @@ template view workbook_bar(
         }
     }
     ui.TextInput(bind: typed, placeholder: "Value or formula") {
-        on submit: write_cells(w, s.name, [range_start(area)], [typed]).then(set(typed, ""))
+        on submit: write_cells(w, s.name, [range_start(area)], [typed])
     }
     spacer
     ui.Button("Bold", icon: .bold, icon_only: true, toggled: s.bold.any(b -> in_range(area, b))) {
@@ -301,7 +301,7 @@ template view sheet_grid(
     cells: List<List<Text>>,
     formulas: State<Bool>,
 ) {
-    let count = shown_count()
+    let count = shown_count(s)
     // Where the person works in the workbook, as presence: the cells they chose, in the sheet's
     // own units. The platform says it to the workspace and draws everyone else's from it.
     let at = area_spot(area)
@@ -321,6 +321,7 @@ template view sheet_grid(
         selection: .some(area),
         peers: sheet_peers(w),
         editable: true,
+        fill,
     ) {
         on select(chosen): set(area, chosen).then(set(typed, input_at(s, range_start(chosen))))
         on edit(pairs): edit_cells(w, s, pairs)
@@ -340,8 +341,12 @@ type Extent {
 }
 
 /// How many columns and rows the grid holds: what the sheet reaches, and at least a window's.
-fn shown_count() -> Extent {
-    Extent(columns: 26, rows: 200)
+fn shown_count(s: Sheet) -> Extent {
+    let keys = s.cells.keys()
+    let max_col = (keys.map(k -> column_index(column_of(k)) + 4).sort_by(n -> n, desc).first() ?? 26)
+        .max(26)
+    let max_row = (keys.map(k -> row_of(k) + 20).sort_by(n -> n, desc).first() ?? 200).max(200)
+    Extent(columns: max_col, rows: max_row)
 }
 
 /// The cells a sheet's grid shows: what each holds, and how it reads.
@@ -437,8 +442,11 @@ template view workbook_tabs(
     renaming: State<Bool>,
     rename_text: State<Text>,
     coloring: State<Bool>,
+    book: Text,
 ) {
-    row(gap: .tight, align: .center) {
+    let nums = readings_of(book, s.name, area)
+    let total = nums.sum()
+    row(gap: .tight, align: .center, padding: .tight) {
         // The tabs are a run: a person drags one to the place it should stand.
         ui.DragRun(axis: .horizontal, distribute: .start, name: "Sheets") {
             on drop(moved: Sheet, at: Int): move_sheet(w, moved, at)
@@ -455,6 +463,9 @@ template view workbook_tabs(
             on press: new_sheet_after(w, s)
         }
         spacer
+        if nums.len() > 1 {
+            text("Count {nums.len()} · Sum {total}", role: .caption, secondary: true)
+        }
         ui.MenuButton("Sheet", icon: .more_horizontal, icon_only: true) {
             ui.MenuItem("Rename…", icon: .pencil) {
                 on choose: set(rename_text, s.name).then(set(renaming, true))
@@ -467,6 +478,16 @@ template view workbook_tabs(
             }
             ui.MenuItem(if s.hidden { "Show the tab" } else { "Hide the tab" }, icon: .eye_off) {
                 on choose: set_sheet_hidden(s, not s.hidden)
+            }
+            if w.sheets.any(x -> x.hidden and x != s) {
+                ui.MenuSeparator
+                for hidden_tab in w.sheets.filter(x -> x.hidden and x != s) {
+                    ui.MenuItem("Show {hidden_tab.name}", icon: .eye) {
+                        on choose: set_sheet_hidden(hidden_tab, false)
+                            .then(set(open_sheet, hidden_tab))
+                            .then(set(area, "A1"))
+                    }
+                }
             }
             ui.MenuSeparator
             for other in w.sheets.filter(x -> x != s) {
@@ -588,6 +609,9 @@ template view comment_card(w: Workbook, c: Comment, area: State<Text>) {
             }
             spacer
             if created(c)?.who == invoker {
+                ui.Button("Edit", icon: .pencil, icon_only: true, size: .small) {
+                    on press: set(draft, c.text).then(set(editing, true))
+                }
                 ui.Button("Delete", icon: .trash, icon_only: true, size: .small) {
                     on press: delete_comment(w, c)
                 }
