@@ -42,4 +42,8 @@ AmbientCapabilities=
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @privileged @raw-io @reboot @resources @swap
+# Giving the daemon its files back is a chown, which @privileged holds: without it the report
+# and the note that the network changed stay root's, the daemon reads neither, and every
+# configuration times out and its network is reverted.
+SystemCallFilter=@chown
 SystemCallErrorNumber=EPERM

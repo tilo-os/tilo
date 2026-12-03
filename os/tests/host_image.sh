@@ -260,6 +260,10 @@ grep -q '^ExecStart=/usr/libexec/tilo-server-control$' \
 grep -q '^ExecStart=/usr/libexec/tilo-server-device-config$' \
   "$root/usr/lib/systemd/system/tilo-server-device-config.service" \
   || die 'the device-config service runs something else'
+# It hands the daemon its report and its note of a changed network by chown, which the
+# filter's ~@privileged denies unless @chown is allowed again after it.
+grep -qx 'SystemCallFilter=@chown' "$root/usr/lib/systemd/system/tilo-server-device-config.service" \
+  || die 'the device-config service may not chown, so the daemon reads none of what it hands back'
 [[ $(stat -c '%u' "$root/usr/libexec/tilo-server-device-config") == 0 ]] \
   || die 'the device-config helper is not root-owned'
 [[ -x $root/usr/libexec/tilo-server-device-config ]] || die 'the device-config helper is not executable'
