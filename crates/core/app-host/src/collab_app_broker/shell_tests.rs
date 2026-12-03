@@ -850,11 +850,19 @@ async fn a_handed_service_waiting_on_a_clock_does_not_wake_the_idle_app_host() {
         }
     });
     let device = device_serving_by(Some(live), None, None, true).await;
+    // The shell's link announces policy as it arrives, and the turn re-checks on it: waited for
+    // here, until a check has read the epoch the link announced and left nothing to re-check on
+    // a clock — the state this test says an idle broker is in. What the two seconds below count
+    // is then the carried service's clock alone, however long a loaded machine takes at it.
+    let broker = device.daemon.fanout.app_broker().expect("the broker runs");
     let _link = device.shell.live().await.unwrap();
-    // Long enough for what the shell's own link started with to settle: the count below is of
-    // what the carried service wakes, not of the link opening.
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tilo_test_env::wait_until("a policy check of the epoch the link announced", || {
+        broker.policy_checks() >= 1
+            && broker.policy_epoch() == tilo_identity::policy_change::epoch()
+            && !broker.policy_clocked()
+    });
     let settled = (wakes(), sleeps.load(Ordering::Relaxed));
+    let checks = broker.policy_checks();
     tokio::time::sleep(Duration::from_secs(2)).await;
     let woke = wakes().saturating_sub(settled.0);
     let slept = sleeps.load(Ordering::Relaxed).saturating_sub(settled.1);
@@ -866,7 +874,8 @@ async fn a_handed_service_waiting_on_a_clock_does_not_wake_the_idle_app_host() {
     assert!(
         woke <= 1,
         "the idle app host woke {woke} times in two seconds while a handed service waited on a \
-         clock of its own"
+         clock of its own ({} policy checks ran meanwhile)",
+        broker.policy_checks().saturating_sub(checks)
     );
 }
 

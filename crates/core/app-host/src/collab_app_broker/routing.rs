@@ -700,11 +700,23 @@ impl AppBrokerState {
         }
         Some(*hasher.finalize().as_bytes())
     }
-    /// How many policy re-checks this broker ran ([`Self::refresh_policy_surfaces`]): what an
-    /// idle broker's test counts, where a thread's switches would also count the machine's load.
+    /// How many policy re-checks this broker ran, counted as each finishes: what an idle broker's
+    /// test counts, where a thread's switches would also count the machine's load.
     #[cfg(test)]
     pub(super) fn policy_checks(&self) -> u64 {
-        self.policy_checks.load(Ordering::Relaxed)
+        self.policy_checks.load(Ordering::SeqCst)
+    }
+    /// Whether the last policy check left the schedule on the one-second clock: an input nothing
+    /// announces, or a check that failed. An idle broker then re-checks every second, and the
+    /// wakes that clock asks for are not an idle turn's.
+    #[cfg(test)]
+    pub(super) fn policy_clocked(&self) -> bool {
+        self.policy_clocked.load(Ordering::SeqCst)
+    }
+    /// The announcement epoch the last policy check read: the world it answered for.
+    #[cfg(test)]
+    pub(super) fn policy_epoch(&self) -> u64 {
+        self.policy_epoch.load(Ordering::SeqCst)
     }
     /// Re-check every membership surface and native context subscriber,
     /// and register with
@@ -714,8 +726,6 @@ impl AppBrokerState {
     /// the next re-check must come on the one-second clock instead of on an
     /// announcement: an input nothing announces, or a check that failed.
     pub(super) fn refresh_policy_surfaces(self: &Arc<Self>) -> bool {
-        #[cfg(test)]
-        self.policy_checks.fetch_add(1, Ordering::Relaxed);
         if self.services.workspace_memberships.is_none() || self.membership.is_none() {
             // No native context subscriber can be admitted: nothing here changes with policy.
             return false;

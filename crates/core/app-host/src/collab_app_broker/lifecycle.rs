@@ -355,6 +355,16 @@ fn start_policy_check(
         if clocked || tilo_identity::policy_change::epoch() != epoch {
             turn.notify_one();
         }
+        // Counted last, so a test that sees it knows every wake this check asks for was asked
+        // for already: waiting for it settles the broker's start without a fixed pause. The
+        // schedule it left behind is kept beside it, so a test can wait for one that needs no
+        // clock.
+        #[cfg(test)]
+        {
+            checked.policy_clocked.store(clocked, Ordering::SeqCst);
+            checked.policy_epoch.store(epoch, Ordering::SeqCst);
+            checked.policy_checks.fetch_add(1, Ordering::SeqCst);
+        }
     }));
 }
 
@@ -1039,6 +1049,10 @@ impl AppBrokerState {
                 gone: BrokerGone::default(),
                 #[cfg(test)]
                 policy_checks: AtomicU64::new(0),
+                #[cfg(test)]
+                policy_clocked: AtomicBool::new(true),
+                #[cfg(test)]
+                policy_epoch: AtomicU64::new(0),
             }),
             bridge_rx,
         )

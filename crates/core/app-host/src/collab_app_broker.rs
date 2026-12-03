@@ -603,6 +603,14 @@ pub struct AppBrokerState {
     /// here instead ([`Self::refresh_policy_surfaces`]).
     #[cfg(test)]
     policy_checks: AtomicU64,
+    /// Whether the last policy check left the schedule on the one-second clock, because it read
+    /// an input nothing announces or failed: the wakes that clock asks for are the schedule's,
+    /// never an idle turn's.
+    #[cfg(test)]
+    policy_clocked: AtomicBool,
+    /// The announcement epoch the last policy check read before it read anything.
+    #[cfg(test)]
+    policy_epoch: AtomicU64,
 }
 
 /// A save the shell asked of a window's app, still unanswered: the connection asked, and where
