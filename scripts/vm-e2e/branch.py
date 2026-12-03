@@ -446,6 +446,16 @@ BOOT_JOURNAL = ("journalctl -b --no-pager -o short-monotonic -u tilo-device-bran
                 "ls -la /var/lib/tilo /var/lib/tilo/device-private /var/lib/tilo/device "
                 "/var/lib/tilo/user-identity 2>&1")
 
+SESSION_SAID = ("u=$(id -u tds-me); "
+                "echo '== the session unit'; systemctl show 'tilo-account-session@me.service' "
+                "-p ActiveState -p SubState -p Result -p ExecMainStatus -p NRestarts 2>&1; "
+                "echo '== its drop-in'; ls -la '/etc/systemd/system/tilo-account-session@me.service.d' 2>&1; "
+                "cat '/etc/systemd/system/tilo-account-session@me.service.d/'*.conf 2>&1 | tail -n 40; "
+                "echo '== the session journal'; journalctl -m --since \"$(uptime -s)\" --no-pager "
+                "-o short-iso -u 'tilo-account-session@me.service' + _UID=$u 2>&1 "
+                "| grep -av 'FRAME-LIFECYCLE\\|paint-stats\\|HEAP-MILESTONE\\|DEVICE-MEMORY' "
+                "| tail -n 120")
+
 
 def keep_boot(run: Run, name: str, label: str) -> str:
     """What the box's boot said of its device identity, for the evidence."""
@@ -507,7 +517,12 @@ def sign_in(facts: dict, run: Run) -> None:
         keep_session(run, SOURCE, "S02")
         raise
     run.write("S02-account-create.json", out)
-    wait_session(box)
+    try:
+        wait_session(box)
+    except Failed as exc:
+        keep_session(run, SOURCE, "S02")
+        said = box.root_exec(SESSION_SAID, timeout=180, check=False)
+        raise Failed(f"{exc}\n== what the box's session said this boot\n{said[-3200:]}") from exc
     p = person_facts(run, SOURCE, "S02-box")
     ident = p.get("identity") or {}
     facts["identity"] = ident
