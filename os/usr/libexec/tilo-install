@@ -2024,11 +2024,13 @@ STAGED_TICKET="${TILO_TICKET:-$STAGED_TOP/etc/tilo/ticket}"
 
 # A development machine's retried install carries its prebuilt layers beside
 # the plan. They reach the installed system's own first-boot input, and never
-# a release target: a release installs only signed components.
+# a release target: a release installs only signed components. A development
+# target is a development OS image, or a server image the medium's development
+# key verified (it updates from the development channel, which takes layers).
 DEVELOPMENT_LAYERS="$STAGED_TOP/etc/tilo/development-layers"
 if [ -d "$DEVELOPMENT_LAYERS" ] \
     && [ -n "$(find "$DEVELOPMENT_LAYERS" -mindepth 1 -maxdepth 1 -type f -print -quit)" ]; then
-  [ "$OFFLINE_TARGET" -eq 2 ] \
+  [ "$OFFLINE_TARGET" -eq 2 ] || { [ "$OFFLINE_TARGET" -eq 1 ] && [ "$OFFLINE_DEV_KEY" -eq 1 ]; } \
     || die "development layers are present but the target is not a development target: release targets never take unsigned layers"
   step "Handing the prebuilt development layers to the installed system"
   mapfile -t LAYER_FILES < <(find "$DEVELOPMENT_LAYERS" -mindepth 1 -maxdepth 1 -type f -print)

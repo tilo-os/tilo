@@ -40,7 +40,8 @@ class DevelopmentLayers(unittest.TestCase):
             STAGING.read_text(),
         )
 
-    def run_block(self, work: pathlib.Path, offline_target: int) -> subprocess.CompletedProcess:
+    def run_block(self, work: pathlib.Path, offline_target: int,
+                  dev_key: int = 0) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["bash", "-eu", "-c", STUBS + block()],
             env={
@@ -49,6 +50,7 @@ class DevelopmentLayers(unittest.TestCase):
                 "MNT": str(work / "installed"),
                 "TARGET_VAR": str(work / "installed/var"),
                 "OFFLINE_TARGET": str(offline_target),
+                "OFFLINE_DEV_KEY": str(dev_key),
                 "TRACE": str(work / "trace"),
                 "CHCON": str(work / "chcon"),
             },
@@ -87,6 +89,17 @@ class DevelopmentLayers(unittest.TestCase):
             log = (work / "trace").read_text()
             self.assertIn("handed over components.layer", log)
             self.assertIn("handed over payload.layer", log)
+
+    def test_a_server_target_the_development_key_verified_gets_its_layers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = pathlib.Path(temporary).resolve()
+            self.layers(work)
+            (work / "installed/var").mkdir(parents=True)
+            result = self.run_block(work, offline_target=1, dev_key=1)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            incoming = work / "installed/var/lib/tilo-vm/incoming"
+            self.assertEqual(sorted(p.name for p in incoming.iterdir()),
+                             ["components.layer", "payload.layer"])
 
     def test_a_release_target_refuses_unsigned_layers(self):
         with tempfile.TemporaryDirectory() as temporary:
