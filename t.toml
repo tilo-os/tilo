@@ -6815,7 +6815,11 @@ cargo = "build --locked --profile release -p tilo-daemon --bin tilo-runtime -p t
 run = "bash tools/ci/server-plan-retry.sh layers /target/server-plan-retry-layers"
 needs = ["tilo-vm-tool-x86_64", "signing-tools"]
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_GITHUB_ASSET_CACHE = "/target/signing-tools", CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16", CARGO_PROFILE_RELEASE_DEBUG = "0" }
-dispatch_inputs = { ALLOW_BASE_DRIFT = "0" }
+# Default ALLOW_BASE_DRIFT=1 so `t test server-plan-install-retry` swaps layerable components
+# (daemon, CLI, fs, sign-in, install-helpers, etc.) against the existing base instead of forcing
+# a 1.5h `publish-server-plan-base` rebuild whenever a shared crate (like tilo-workspace-service)
+# also links into sealed/session binaries. Pass `--input ALLOW_BASE_DRIFT=0` for strict base checks.
+dispatch_inputs = { ALLOW_BASE_DRIFT = "1" }
 requires = ["arch=x86_64"]
 heavy = true
 outputs = ["/target/server-plan-retry-layers/**"]
