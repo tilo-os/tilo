@@ -1185,12 +1185,10 @@ fn the_overview_reached_from_the_launcher_shows_what_the_search_found() {
     until(&mut session, |session| {
         session.shell_control(OVERVIEW_SEARCH).is_some()
     });
-    let row = |title: &str, app: &str| format!("{title}, {app}");
-    until(&mut session, |session| {
-        session.shell_control(&row(&notes, "Notes")).is_some()
-    });
+    // A found window's row is named by its title, with its app said on the line under it.
+    until(&mut session, |session| row_says(session, &notes, "Notes"));
     assert!(
-        session.shell_control(&row(&mail, "Mail")).is_none(),
+        !row_says(&session, &mail, "Mail"),
         "the mail window is not what the search found: {:?}",
         session.accessible_labels()
     );
@@ -3555,7 +3553,7 @@ fn the_quick_settings_silences_one_app_and_says_where_it_plays() {
     until_settled(&mut session, |session| says(session, &time(session).clock));
     press_at(&mut session, "Volume, 40%", WIDTH, TALL);
     until_settled(&mut session, |session| here(session) == "quick-settings");
-    until_settled(&mut session, |session| says(session, "A song"));
+    until_settled(&mut session, |session| row_says(session, "Music", "A song"));
     assert!(
         says(&session, "Play Music through"),
         "the app's row says where it plays: {:?}",
@@ -4111,12 +4109,14 @@ fn the_quick_settings_switches_change_what_they_publish() {
     // The network in reach stands in the panel, and its row joins it: the press is the
     // network's own `join`, on its own resource, as any caller's would be. The row then says so,
     // and the Wi-Fi tile takes the network's name.
-    until_settled(&mut session, |session| says(session, "Cafe, Open"));
+    until_settled(&mut session, |session| row_says(session, "Cafe", "Open"));
     press_at(&mut session, "Cafe", WIDTH, TALL);
     until_settled(&mut session, |session| {
         published(session, "network")["wifi"]["networks"][0]["connected"] == serde_json::json!(true)
     });
-    until_settled(&mut session, |session| says(session, "Cafe, Connected"));
+    until_settled(&mut session, |session| {
+        row_says(session, "Cafe", "Connected")
+    });
     press_at(&mut session, "Bluetooth", WIDTH, TALL);
     until_settled(&mut session, |session| {
         published(session, "bluetooth")["on"] == serde_json::json!(true)
