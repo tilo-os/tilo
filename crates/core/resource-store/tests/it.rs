@@ -6075,6 +6075,39 @@ mod store {
         );
     }
 
+    /// A record moved between reader sets writes both its content documents, the one it leaves
+    /// emptied and the one it copies into: the index keeps each at the heads that write left it,
+    /// so a snapshot of each, as a start reads it, is taken where the document stands.
+    #[test]
+    fn a_record_moved_between_readers_snapshots_both_its_contents_where_they_stand() {
+        use automerge::transaction::Transactable as _;
+
+        let mut here = issues();
+        let put = |store: &mut Store, readers: &str, invocation: &str| {
+            let resource = read_by(readers, "board", "a0", "Plan", "open");
+            store
+                .put(ISSUE, "doc", resource, &stamp("share", invocation))
+                .unwrap()
+        };
+        put(&mut here, MEMBERS, "made");
+        here.edit_content(ISSUE, "doc", &stamp("edit", "words"), |tx, root| {
+            tx.put(root, "body", "words")
+        })
+        .unwrap();
+        let moved = put(&mut here, "ada", "moved");
+        let contents: Vec<&str> = moved
+            .iter()
+            .map(|write| write.doc.as_str())
+            .filter(|doc| content_resource(doc).is_some())
+            .collect();
+        assert_eq!(contents.len(), 2, "both contents are written");
+        for doc in contents {
+            let heads = here.document(doc).unwrap().get_heads();
+            let snapshot = here.snapshot(doc).unwrap();
+            assert!(here.restore(doc, &snapshot, &heads), "{doc}");
+        }
+    }
+
     /// A record's content names a picture, and a peer names a second in it as the record moves
     /// from every member to one or from one to every member, with a key `w`, the key a record's
     /// document keeps its readers under, saying the other set. The peer's write survives the

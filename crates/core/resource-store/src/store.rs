@@ -2421,6 +2421,19 @@ impl Store {
         let copied = new
             .get_last_local_change()
             .ok_or(StoreError::Document(automerge::AutomergeError::Fail))?;
+        for (doc, readers) in [(&old_id, from), (&new_id, to)] {
+            let heads = self
+                .docs
+                .get(doc.as_str())
+                .map(|doc| doc.get_heads())
+                .unwrap_or_default();
+            self.index.committed(&Commit {
+                doc,
+                readers,
+                heads: &heads,
+                changes: &[],
+            });
+        }
         self.note_named_content(&old_id, None);
         self.note_named_content(&new_id, None);
         self.note_group(&old_id, stamp);
