@@ -36,14 +36,13 @@ view vpn_pane(page: State<Text>, chosen: State<Text>, s: Settings) {
                 }
                 if p.state == .connected {
                     ui.PropertyList {
+                        ui.Property("Received", std.size(p.received, false))
                         ui.Property(
-                            "Received",
-                            "{std.size(p.received_rate.to_int(), false)}/s · {std.size(p.received, false)}",
+                            "Received speed",
+                            "{std.size(p.received_rate.to_int(), false)}/s",
                         )
-                        ui.Property(
-                            "Sent",
-                            "{std.size(p.sent_rate.to_int(), false)}/s · {std.size(p.sent, false)}",
-                        )
+                        ui.Property("Sent", std.size(p.sent, false))
+                        ui.Property("Sent speed", "{std.size(p.sent_rate.to_int(), false)}/s")
                         if let seconds = p.handshake {
                             ui.Property("Last handshake", std.ago(seconds))
                         }
