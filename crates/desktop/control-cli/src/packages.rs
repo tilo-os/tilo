@@ -46,7 +46,21 @@ pub fn trust() -> (Vec<TrustAttestor>, Vec<RevokedPublisher>) {
     let Some(value) = reading(WORKSPACE_TRUST_ENV, ("trust", "list")) else {
         return (Vec::new(), Vec::new());
     };
-    let attestors = rows(&value, "attestors")
+    listed(&value)
+}
+
+/// The trust list [`WORKSPACE_TRUST_ENV`] names, when it names one: a caller's own list, which
+/// stands where no desktop can be asked, as a store a session's setup or an image build writes
+/// has no workspace behind it yet.
+#[must_use]
+pub fn trust_from_env() -> Option<(Vec<TrustAttestor>, Vec<RevokedPublisher>)> {
+    let json = std::env::var_os(WORKSPACE_TRUST_ENV)?;
+    Some(listed(&serde_json::from_str(&json.to_string_lossy()).ok()?))
+}
+
+/// The attestors and revoked publishers a trust list's JSON names.
+fn listed(value: &Value) -> (Vec<TrustAttestor>, Vec<RevokedPublisher>) {
+    let attestors = rows(value, "attestors")
         .filter_map(|row| {
             Some(TrustAttestor {
                 id: text(row, "id")?,
@@ -55,7 +69,7 @@ pub fn trust() -> (Vec<TrustAttestor>, Vec<RevokedPublisher>) {
             })
         })
         .collect();
-    let revoked = rows(&value, "revoked")
+    let revoked = rows(value, "revoked")
         .filter_map(|row| {
             Some(RevokedPublisher {
                 pubkey_hex: text(row, "pubkey_hex")?,
