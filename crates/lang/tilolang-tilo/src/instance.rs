@@ -670,7 +670,7 @@ pub struct Instance {
     /// the window sent while the instance was busy is taken as one change, and counted as the
     /// gestures it was, so the window knows the values the app sends after it took them all.
     taking: u64,
-    /// How many calls the system delivered to the instance ([`Self::delivered_press`]).
+    /// How many calls the system delivered to the instance ([`Self::answer_made`]).
     delivered: u64,
     /// How many presses the instance ran in order: an invocation is run by the host after the
     /// presses it came with, so a later press can run before it.
@@ -1125,13 +1125,26 @@ impl Instance {
         crate::share::answer(&payload, app, self.link_home.as_ref())
     }
 
-    /// The number of a call the system delivered (a press on its surfaces, an agent's call): no
-    /// press of the window's. It is numbered from the top of the range down, where the window
-    /// numbers its own presses up from one, so what it made is shown as one press of its own,
-    /// never held behind the window's last press nor dropped for what was typed after it.
-    pub fn delivered_press(&mut self) -> u64 {
-        self.delivered = self.delivered.saturating_add(1);
-        u64::MAX.saturating_sub(self.delivered)
+    /// Open what a pressed call made, as a page of its own when `primary`: `press` is the
+    /// window's press it answers ([`Chosen::fired`]), or `None` for a call the system delivered,
+    /// which is no press of the window's: it is numbered from the top of the range down, so it is
+    /// one press of its own, never held behind the window's last press nor its typing.
+    pub fn answer_made(
+        &mut self,
+        primary: bool,
+        anchors: impl IntoIterator<Item = String>,
+        press: Option<u64>,
+    ) {
+        let press = press.unwrap_or_else(|| {
+            self.delivered = self.delivered.saturating_add(1);
+            u64::MAX.saturating_sub(self.delivered)
+        });
+        let queue = if primary {
+            &mut self.pressed_opens
+        } else {
+            &mut self.pressed_shows
+        };
+        queue.extend(anchors.into_iter().map(|anchor| (press, anchor)));
     }
 
     /// Show what a step made for the window's `press` that caused it, as a press of the action

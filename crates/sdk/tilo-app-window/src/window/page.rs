@@ -40,7 +40,9 @@ impl AppWindow {
         shows: Option<(u64, ResourceRef)>,
     ) -> bool {
         if let Some((press, shows)) = shows {
-            if press > 0 {
+            // Only the window's own presses have typing that follows them: a call the system
+            // delivered is numbered above every press the window made.
+            if press > 0 && press <= self.fired {
                 self.shows_by_press.insert(press, shows.clone());
                 // A press made long ago has no typing left on its way.
                 self.shows_by_press
