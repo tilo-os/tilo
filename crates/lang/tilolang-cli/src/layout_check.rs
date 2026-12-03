@@ -2484,6 +2484,10 @@ impl AppCheck<'_> {
             widest.input(),
             widest.display_scale,
         )?;
+        // The layouts the sweep lays out are the run's too: it draws the list at the widest
+        // window and each destination's page after it is picked, so what it spends shows in the
+        // report its log reads (the pages it reads every way are counted where they are read).
+        self.ran = self.ran.saturating_add(1);
         let choices = destinations(&staged.harness().inspection().root, viewport);
         for (label, at) in choices {
             if !self.pages_unshown() {
@@ -2503,6 +2507,7 @@ impl AppCheck<'_> {
                 widest.input(),
                 widest.display_scale,
             )?;
+            self.ran = self.ran.saturating_add(2);
             if !self.shows_unseen(&mut chosen) {
                 continue;
             }
