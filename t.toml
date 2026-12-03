@@ -1105,6 +1105,21 @@ packages = ["tilo-workspace-service"]
 timeout_secs = 1800
 heavy = true
 
+# What the reads that place a record in a whole kind cost, built optimised as a device runs
+# them: a count, position and page at a place, each read first after a write to the kind, stay
+# under a frame at 10k and 100k records, all of them readable or some not the reader's.
+# A debug build measures the compiler's leftovers, so the test is ignored in the suites. Main runs
+# it on its newest head when t has room, on a node with nothing beside it, and `t test --against
+# origin/main index-placed-reads` sets a change's numbers beside main's.
+[[cargo]]
+name = "index-placed-reads"
+on = ["idle:120m"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+timed = true
+tool = "test"
+args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--test", "it", "--run-ignored", "only", "--no-capture", "-E", "test(=placed_reads::a_first_placed_read_takes_under_a_frame_at_a_hundred_thousand_records)"]
+packages = ["tilo-resource-store"]
+
 # What a member's sealed write costs the host, built optimised as a host runs it: the CPU a write
 # takes stays within a third more with 4,000 writes behind it than with 500. A debug build
 # measures the compiler's leftovers, not the host's, so the test is ignored in the suites.

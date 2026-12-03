@@ -1257,6 +1257,8 @@ fn toml_like(value: serde_json::Value) -> tilo_actions::surface::Surface {
     serde_json::from_value(value).expect("a surface")
 }
 
+mod placed_reads;
+
 mod store {
     use super::*;
     use collab_types::store::Resource;
