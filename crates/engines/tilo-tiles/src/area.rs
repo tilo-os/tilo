@@ -17,7 +17,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tiles::Tiles;
+use crate::tiles::{FetchFail, Tiles};
 
 /// The closest zoom any basemap's tiles go: past it a tile is not one the map asks for.
 pub const MOST_ZOOM: i64 = 19;
@@ -58,7 +58,7 @@ pub struct Area {
 pub struct Kept {
     /// The tiles already on the device.
     pub saved: u64,
-    /// Every tile of the area at the levels it keeps.
+    /// Every tile of the area at the levels it keeps that the map has.
     pub total: u64,
 }
 
@@ -201,7 +201,8 @@ impl Tiles {
     /// Fetch and keep every tile of `area`, so it shows with no network. `stop` is asked between
     /// tiles, so the person can stop it and keep what it got; `progress` is told how far it has
     /// come every so often, and once at the end. A tile already kept is not fetched again, so
-    /// continuing a stopped area only gets the rest.
+    /// continuing a stopped area only gets the rest. A tile that could not be fetched is not
+    /// counted as kept; a tile the map has none of is not one the area is missing.
     pub fn keep_area(
         &self,
         area: &Area,
@@ -211,18 +212,25 @@ impl Tiles {
         let tiles = area.tiles();
         let total = tiles.len() as u64;
         let mut kept = Kept { saved: 0, total };
+        let mut absent = 0_u64;
         self.record_area(area);
         for (done, (z, x, y)) in tiles.into_iter().enumerate() {
             if stop() {
                 break;
             }
-            if self.save(&area.address(z, x, y)).is_some() {
-                kept.saved = kept.saved.saturating_add(1);
+            match self.save(&area.address(z, x, y)) {
+                Ok(_) => kept.saved = kept.saved.saturating_add(1),
+                Err(FetchFail::Missing) => absent = absent.saturating_add(1),
+                Err(FetchFail::Failed) => {}
             }
             let done = (done as u64).saturating_add(1);
             if done.is_multiple_of(16) {
                 progress(kept);
             }
+        }
+        // Leave out tiles the map has none of, unless that is every tile: then the download failed.
+        if absent < total {
+            kept.total = kept.total.saturating_sub(absent);
         }
         progress(kept);
         kept

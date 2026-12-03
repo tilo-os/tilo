@@ -711,6 +711,7 @@ d-3p2cxc7k = Zeile eines behaltenen Bereichs
     .w-delete-downloaded-area = Heruntergeladenes Gebiet löschen
     .w-stop-downloading = Download stoppen
     .w-download-it-again = Erneut herunterladen
+    .w-couldn-t-fetch-tiles = Konnte { $missing } Kacheln nicht abrufen.
     .w-stopped-what-it-kept-stays-available = Angehalten; was es behalten hat, bleibt offline verfügbar.
 
 d-up2iielj = Hinweiskarte zur Route

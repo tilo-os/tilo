@@ -1651,6 +1651,8 @@ mod cases {
             "Offline area ready (100 tiles)"
         );
         assert!(!m.flag(&area, "stopped"));
+        m.engine.moves(&m.rt, &again, "failed", &serde_json::json!({"done": 60, "total": 100}));
+        assert!(m.text(&m.root, "status").contains("40 tiles couldn't be fetched"));
         // Deleting the area asks the device to give up its tiles and takes it off the list.
         m.call(
             "delete_offline_area",

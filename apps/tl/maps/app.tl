@@ -2067,8 +2067,8 @@ action save_area(a: Atlas, area: KeptArea) {
 /// What an area's download ended with: what it kept, or that the person stopped it.
 action area_saved(a: Atlas, area: KeptArea, j: host.Job) {
     if let held = kept.kept.find(k -> k.key == area.key) {
-        held.done = j.done
         if j.total > 0 {
+            held.done = j.done
             held.tiles = j.total
         }
         held.job = ""
@@ -2077,8 +2077,11 @@ action area_saved(a: Atlas, area: KeptArea, j: host.Job) {
             a.status = "Offline area ready ({held.tiles} tiles)"
         } else if j.state == .cancelled {
             a.status = "Stopped {held.name}; {held.done} tiles stay available offline"
-        } else {
+        } else if j.error != "" {
             a.status = "The download of {held.name} did not finish"
+        } else {
+            let missing = held.tiles - held.done
+            a.status = "The download of {held.name} stopped: {missing} tiles couldn't be fetched"
         }
     }
 }
@@ -2968,12 +2971,14 @@ view area_row(a: Atlas, area: KeptArea) {
     let told = if let j = engine.job(area.job) { j.total } else { 0 }
     let done = saved.max(area.done)
     let total = if told > 0 { told } else { area.tiles }
+    let missing = total - done
+    let failed = area.job == "" and not area.stopped and missing > 0
     stack(gap: .tight) {
         row(distribute: .between, align: .center) {
             ui.Text(area.name, role: .body)
             row(gap: .tight) {
                 ui.Text("{done} of {total} tiles", role: .caption, numeric: true, secondary: true)
-                if area.stopped {
+                if area.stopped or failed {
                     ui.Button("Download it again", icon: .cloud_download) {
                         on press: continue_offline_area(a, area.name)
                     }
@@ -2999,6 +3004,9 @@ view area_row(a: Atlas, area: KeptArea) {
                 role: .caption,
                 secondary: true,
             )
+        }
+        if failed {
+            ui.Text("Couldn't fetch {missing} tiles.", role: .caption, secondary: true)
         }
     }
 }

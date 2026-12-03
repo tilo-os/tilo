@@ -6,7 +6,7 @@
 //!
 //! | op | kind | asks | answers |
 //! |---|---|---|---|
-//! | `save-area` | job | `{area_id, name, north, south, east, west, least_zoom, most_zoom, basemap}` | the job's path; each move `{done, total}` |
+//! | `save-area` | job | `{area_id, name, north, south, east, west, least_zoom, most_zoom, basemap}` | the job's path; each move `{done, total}`; it ends done when every tile came, failed when some did not, cancelled when the person stopped it |
 //! | `kept-areas` | call | — | `[{id, name, north, south, east, west, least_zoom, most_zoom, tiles, bytes}]` for the areas this device keeps, `bytes` the size their kept pictures take |
 //! | `forget-area` | call | `{id}` | `{freed}` |
 //! | `clear-saved` | call | — | `{freed}` |
@@ -202,6 +202,8 @@ impl Maps {
                 held(&running).remove(&slot);
                 let state = if stopped.load(Ordering::Relaxed) {
                     State::Cancelled
+                } else if kept.saved < kept.total {
+                    State::Failed
                 } else {
                     State::Done
                 };
@@ -369,11 +371,34 @@ mod tests {
         .to_string()
     }
 
+    fn serving_tiles() -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut served = false;
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0_u8; 1024]);
+                served = !served;
+                let answer = if served {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntile"
+                } else {
+                    "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                };
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        port
+    }
+
     /// An area the engine keeps is listed with its bounds and levels, and removing it gives up
     /// its place in the list; clearing takes every area away.
     #[test]
     fn an_area_is_kept_listed_and_removed() {
         let engine = engine("listed");
+        let port = serving_tiles();
+        let mut ask: serde_json::Value = serde_json::from_str(&ask("Munich")).unwrap();
+        ask["basemap"] = json!(format!("http://127.0.0.1:{port}/%z/%x/%y.png"));
         let (tx, rx) = std::sync::mpsc::channel();
         let moved = JobSink::new(move |state: State, detail: serde_json::Value| {
             if state.ended() {
@@ -381,15 +406,19 @@ mod tests {
             }
         });
         engine
-            .start("devices/d/jobs/1", "save-area", &ask("Munich"), moved)
+            .start("devices/d/jobs/1", "save-area", &ask.to_string(), moved)
             .expect("it starts");
-        // The tile host is not reachable: the job still ends, saying it kept none, and the
-        // area is listed because the person asked for it.
+        // Some tiles come and some fail: the job ends failed, and only the kept ones count.
         let (state, said) = rx
             .recv_timeout(Duration::from_secs(10))
             .expect("the job ends");
-        assert_eq!(state, State::Done);
-        assert!(said["total"].as_u64().is_some_and(|total| total > 0));
+        assert_eq!(state, State::Failed);
+        let done = said["done"].as_u64().unwrap_or_default();
+        assert!(done > 0, "the tiles that came are kept: {said}");
+        assert!(
+            done < said["total"].as_u64().unwrap_or_default(),
+            "the tiles that did not come are not counted: {said}"
+        );
         assert!(
             !engine.cancel("devices/d/jobs/1"),
             "an ended job stops no more"

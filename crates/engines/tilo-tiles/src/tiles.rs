@@ -31,6 +31,12 @@ pub const USER_AGENT: &str = concat!(
     " (Tilo maps; +https://tilo.sh)"
 );
 
+/// Why a picture did not come: the map has none there (a 404, not a failure), or it could not be fetched.
+pub enum FetchFail {
+    Missing,
+    Failed,
+}
+
 /// The pictures one window shows from the network, kept under `root`.
 pub struct Tiles {
     root: PathBuf,
@@ -70,24 +76,26 @@ impl Tiles {
             touch(&cached);
             return Some(bytes);
         }
-        let bytes = self.fetch(url)?;
+        let bytes = self.fetch(url).ok()?;
         self.keep_in(&cached, &bytes);
         Some(bytes)
     }
 
-    /// Fetch the picture at `url` and keep it for the person's offline use, answering its bytes.
-    /// What `keep_area` asks per tile of an area; also what a person opening a picture asks for.
-    pub fn save(&self, url: &str) -> Option<Vec<u8>> {
+    /// Fetch the picture at `url` and keep it for the person's offline use, answering its bytes
+    /// or why they did not come. What `keep_area` asks per tile of an area; also what a person
+    /// opening a picture asks for.
+    pub fn save(&self, url: &str) -> Result<Vec<u8>, FetchFail> {
         let saved = Self::path_in(&self.saved_dir(), url);
         if let Some(bytes) = read(&saved) {
-            return Some(bytes);
+            return Ok(bytes);
         }
         let bytes = match read(&Self::path_in(&self.cache_dir(), url)) {
             Some(bytes) => bytes,
             None => self.fetch(url)?,
         };
         self.keep_in(&saved, &bytes);
-        Some(bytes)
+        std::fs::metadata(&saved).map_err(|_| FetchFail::Failed)?;
+        Ok(bytes)
     }
 
     /// How many bytes the saved pictures take.
@@ -112,22 +120,22 @@ impl Tiles {
         freed
     }
 
-    fn fetch(&self, url: &str) -> Option<Vec<u8>> {
-        let client = self.client.as_ref().map_err(Clone::clone).ok()?;
-        let answer = client.get(url).send().ok()?;
-        if !answer.status().is_success() {
-            tracing::debug!(
-                url,
-                status = answer.status().as_u16(),
-                "a picture did not come"
-            );
-            return None;
+    fn fetch(&self, url: &str) -> Result<Vec<u8>, FetchFail> {
+        let client = self.client.as_ref().map_err(|_| FetchFail::Failed)?;
+        let answer = client.get(url).send().map_err(|_| FetchFail::Failed)?;
+        let status = answer.status();
+        if status.as_u16() == 404 {
+            return Err(FetchFail::Missing);
         }
-        let bytes = answer.bytes().ok()?.to_vec();
+        if !status.is_success() {
+            tracing::debug!(url, status = status.as_u16(), "a picture did not come");
+            return Err(FetchFail::Failed);
+        }
+        let bytes = answer.bytes().map_err(|_| FetchFail::Failed)?.to_vec();
         if bytes.is_empty() || bytes.len() as u64 > MOST_BYTES {
-            return None;
+            return Err(FetchFail::Failed);
         }
-        Some(bytes)
+        Ok(bytes)
     }
 
     pub(crate) fn cache_dir(&self) -> PathBuf {
