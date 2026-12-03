@@ -636,8 +636,16 @@ impl Chunks {
 
     /// Write up to `limit` closed files into their records, the lowest numbers first, as the
     /// file actions they were numbered as when their closes were answered: answers whether more
-    /// wait. A write that fails is reported and the file goes from the tree read here; the
-    /// journal keeps its action, which the next start writes again.
+    /// wait.
+    ///
+    /// # Panics
+    /// A closed file's create does not write into its record. Its name was checked as its close
+    /// was answered, and the write touches nothing but the documents in memory, so this is a
+    /// broken namespace: carrying on would drop a file whose close was answered.
+    #[allow(
+        clippy::expect_used,
+        reason = "a close already answered cannot be refused; only a broken namespace fails here"
+    )]
     pub(super) fn write_closed_up_to(&mut self, limit: usize) -> bool {
         for _ in 0..limit {
             let Some((&number, id)) = self.opened.closed.first_key_value() else {
@@ -649,16 +657,10 @@ impl Chunks {
                 continue;
             };
             let _writes = tracing::trace_span!("namespace.write_closed").entered();
-            if let Err(error) =
-                self.write_numbered(&node.create, (node.ambient.as_ref(), node.process), number)
-            {
-                tracing::warn!(
-                    ?error,
-                    number,
-                    id,
-                    "a closed file did not apply to the tree"
+            self.write_numbered(&node.create, (node.ambient.as_ref(), node.process), number)
+                .expect(
+                    "a closed file's create, its name checked at its close, writes into its record",
                 );
-            }
         }
         self.holds_closed()
     }
