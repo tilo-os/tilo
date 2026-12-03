@@ -395,6 +395,7 @@ def inspect_arch_builder(
     packages: dict[str, dict],
     *,
     pkgbuild: Path | None = None,
+    plant_test_platform: bool = False,
 ) -> tuple[set[str], bool]:
     """Execute build() from dist/arch/PKGBUILD against a stub cargo and stage-payload.sh."""
     with tempfile.TemporaryDirectory(prefix="arch-builder-") as temporary:
@@ -402,24 +403,32 @@ def inspect_arch_builder(
         (tmp / "bin").mkdir()
         pkgbuild_copy = tmp / "PKGBUILD"
         shutil.copy2(pkgbuild or (root / "dist/arch/PKGBUILD"), pkgbuild_copy)
-        _write_cargo_stub(tmp / "bin/cargo")
+        _write_cargo_stub(tmp / "bin/cargo", materialize_release_bins=True)
+        (tmp / "packages.json").write_text(json.dumps(packages), encoding="utf-8")
         stage_stub = tmp / "stage-stub.sh"
         _write_stage_stub(stage_stub, exit_code=0)
         cargo_log = tmp / "cargo.calls"
         stage_log = tmp / "stage.call"
-        env = _clean_env(tmp / "bin", {"CARGO_CALLS": str(cargo_log), "STAGE_CALL": str(stage_log)})
+        env = _clean_env(tmp / "bin", {
+            "CARGO_CALLS": str(cargo_log), "STAGE_CALL": str(stage_log),
+            "PACKAGES_JSON": str(tmp / "packages.json"),
+            "BODY": "TILO_TEST_PLATFORM\n" if plant_test_platform else "",
+        })
         harness = (
             'set -euo pipefail\n'
             'source "$1"\n'
             'srcdir="$2"\n'
-            'mkdir -p "$srcdir/tilo-$pkgver/dist"\n'
+            'mkdir -p "$srcdir/tilo-$pkgver/dist" "$srcdir/tilo-$pkgver/os"\n'
             'cp "$3" "$srcdir/tilo-$pkgver/dist/stage-payload.sh"\n'
             'chmod +x "$srcdir/tilo-$pkgver/dist/stage-payload.sh"\n'
+            'cp -r "$4" "$srcdir/tilo-$pkgver/os/scripts"\n'
+            'export MATERIALIZE_DIR="$srcdir/tilo-$pkgver/target/release"\n'
             'cd "$srcdir"\n'
             'build\n'
         )
         result = subprocess.run(
-            ["bash", "-c", harness, "_", str(pkgbuild_copy), str(tmp), str(stage_stub)],
+            ["bash", "-c", harness, "_", str(pkgbuild_copy), str(tmp), str(stage_stub),
+             str(root / "os/scripts")],
             env=env, capture_output=True, text=True,
         )
         if result.returncode != 0:
@@ -436,6 +445,7 @@ def inspect_rpm_builder(
     packages: dict[str, dict],
     *,
     build_rpm: Path | None = None,
+    plant_test_platform: bool = False,
 ) -> tuple[set[str], bool, subprocess.CompletedProcess[str]]:
     """Run dist/rpm/build-rpm.sh against a stub cargo that materializes only built binaries."""
     with tempfile.TemporaryDirectory(prefix="rpm-builder-") as temporary:
@@ -453,6 +463,7 @@ def inspect_rpm_builder(
         _write_portable_realpath(tmp / "bin/realpath")
         _write_cargo_stub(tmp / "bin/cargo", materialize_release_bins=True)
         _write_stage_stub(tmp / "dist/stage-payload.sh", exit_code=STAGE_SENTINEL_EXIT)
+        shutil.copytree(root / "os/scripts", tmp / "os/scripts", dirs_exist_ok=True)
         packages_json = tmp / "packages.json"
         packages_json.write_text(json.dumps(packages), encoding="utf-8")
         cargo_log = tmp / "cargo.calls"
@@ -464,6 +475,7 @@ def inspect_rpm_builder(
                 "STAGE_CALL": str(stage_log),
                 "PACKAGES_JSON": str(packages_json),
                 "MATERIALIZE_DIR": str(tmp / "target/release"),
+                "BODY": "TILO_TEST_PLATFORM\n" if plant_test_platform else "",
                 "TILO_PACKAGE_OUT": str(tmp / "out"),
             },
         )
@@ -509,6 +521,12 @@ def inspect_nix_builder(
     ]
     if not stage_lines:
         raise AssertionError("dist/nix/package.nix does not invoke dist/stage-payload.sh")
+    read_back = [
+        line for line in text.splitlines()
+        if "check-release-binaries.sh" in line and not line.lstrip().startswith("#")
+    ]
+    if not read_back or not any("pwd" in line for line in read_back):
+        raise AssertionError("dist/nix/package.nix does not run check-release-binaries.sh on an absolute tree")
     primary_files = any("--primary-files" in line for line in stage_lines)
     return built_bins_for_cargo_args(["build", *flags], packages), primary_files
 
@@ -540,6 +558,18 @@ class PayloadBuilderContractTests(unittest.TestCase):
     def test_a_planted_test_platform_binary_fails_the_debian_builder(self):
         with self.assertRaisesRegex(AssertionError, "honours the test platform override"):
             inspect_debian_builder(ROOT, self.packages, plant_test_platform=True)
+
+    def test_a_planted_test_platform_binary_fails_the_arch_builder(self):
+        with self.assertRaisesRegex(AssertionError, "honours the test platform override"):
+            inspect_arch_builder(ROOT, self.packages, plant_test_platform=True)
+
+    def test_a_planted_test_platform_binary_fails_the_rpm_builder(self):
+        _, _, result = inspect_rpm_builder(ROOT, self.packages, plant_test_platform=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("honours the test platform override", result.stderr)
+
+    def test_the_nix_recipe_reads_back_its_binaries(self):
+        inspect_nix_builder(ROOT, self.packages)
 
     def test_arch_builder_builds_every_staged_executable(self):
         built, primary_files = inspect_arch_builder(ROOT, self.packages)

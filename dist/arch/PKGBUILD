@@ -35,6 +35,7 @@ build() {
   cargo build --release --locked -p tilolang-process --bin tilolang-process
   export TILO_UNLOCK_HELPER_PATH=/usr/lib/tilo/tilo-unlock-helper
   cargo build --release --locked -p tilo-session --bin tilo-session
+  bash os/scripts/check-release-binaries.sh "$PWD/target/release"
   ./dist/stage-payload.sh target/release "$srcdir/payload"
 }
 

@@ -93,6 +93,7 @@ for bin in tilo-session tilo-runtime tilolang-process fs tilo-launcher tilo-unlo
            tilo-linux-vm app; do
     [[ -x $rel/$bin ]] || { echo "missing $rel/$bin — run without --no-cargo" >&2; exit 1; }
 done
+bash "$repo_root/os/scripts/check-release-binaries.sh" "$rel"
 (( run_cargo )) || check_rpmbuild
 
 # ---------------------------------------------------------------------------
