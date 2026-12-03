@@ -1621,6 +1621,13 @@ impl Workspaces {
                     &reason,
                 );
                 changed |= filed.changed;
+                // Only a verdict that stands for good settles the write. One refused for now (its
+                // device key seen on two machines, until the person adds a machine again, or a
+                // store that is full) is judged again by the next replay, and taken once it may.
+                settled &= workspace
+                    .peer()
+                    .workspace()
+                    .refused_for_good(&self.inner.host.cert, &message);
             } else {
                 if took && self.landed(workspace, &message) {
                     changed = true;

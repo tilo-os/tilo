@@ -12,7 +12,8 @@ use std::time::Duration;
 use automerge::ReadDoc as _;
 
 use crate::workspaces::fixtures::{
-    TestGroupKeys, TestHost, declare_app, hosting_device, member_device, test_host_holding,
+    TestGroupKeys, TestHost, declare_app, device_cert, hosting_device, member_device,
+    test_host_holding,
 };
 
 const APP: &str = "test.write-cost";
@@ -49,7 +50,10 @@ struct Fixture {
     frames: Frames,
 }
 
-/// The sealed frames one member device writes, in order, on its own copy of the workspace.
+/// The sealed frames one member device writes, in order, on its own copy of the workspace. A
+/// clone is another machine of the same device key: it drafts from the same state, so both
+/// machines number their next change alike.
+#[derive(Clone)]
 struct Frames {
     peer: tilo_peer_state::StatePeer,
     doc: automerge::AutoCommit,
@@ -564,6 +568,197 @@ async fn a_forged_frame_at_a_folded_number_is_refused_and_filed() {
             "a certified sender that is not the write's author is refused"
         );
     }
+    fixture.server.shutdown().await;
+}
+
+/// Hand `frame`, a member device's sealed write, to the host as the workspace's link does, and
+/// wait until the host's copy followed it.
+async fn carry_one(fixture: &Fixture, frame: &neighbour_wire::NeighbourMsg) {
+    let link = fixture
+        .workspaces
+        .direct()
+        .link(collab_types::WorkspaceId::parse(&fixture.workspace).unwrap())
+        .expect("the host serves the workspace");
+    let _admitted = link.admit_one(fixture.author, frame.clone()).await;
+    fixture.workspaces.followed(&fixture.workspace).await;
+    drop(link);
+}
+
+/// What the host reads typed into the record, as its person: `None` while it reads none.
+async fn typed_text(workspaces: &Workspaces, workspace: &str) -> Option<automerge::Value<'static>> {
+    let read = workspaces
+        .resource_document(workspace, APP, RECORD)
+        .await
+        .expect("the record reads")?;
+    let document = automerge::AutoCommit::load(&read).expect("the record opens");
+    document
+        .get(automerge::ROOT, "text")
+        .expect("the record's text reads")
+        .map(|(value, _)| value.into_owned())
+}
+
+/// Wait until no replay of the fixture's workspace runs here, so the next one measured is the
+/// one the test asked for.
+fn replays_ended(fixture: &Fixture) {
+    use tilo_lock::MutexRecover as _;
+    let workspaces = &fixture.workspaces;
+    let workspace = fixture.workspace.as_str();
+    tilo_test_env::wait_until("the host's replays to end", || {
+        !workspaces
+            .inner
+            .replaying
+            .lock_recover()
+            .contains_key(workspace)
+    });
+}
+
+/// How far the record's replay mark stands: the last sequence number of the record's line the
+/// host's replays settled.
+async fn record_cursor(fixture: &Fixture) -> u64 {
+    let state = fixture
+        .workspaces
+        .workspace(&fixture.workspace)
+        .await
+        .expect("the workspace is hosted here");
+    let hosted = state.lock().await;
+    let lineage = tilo_peer_state::store::Lineage::of(APP, RECORD, fixture.author);
+    hosted
+        .replayed
+        .iter()
+        .find(|cursor| cursor.lineage == lineage)
+        .map_or(0, |cursor| cursor.after_seq)
+}
+
+/// Replay what the host's store keeps for the fixture's workspace, and answer how many writes
+/// that replay read: woken by each replay's start and end, never by a clock.
+async fn replay_read(fixture: &Fixture) -> usize {
+    use std::sync::atomic::Ordering;
+    use tilo_lock::MutexRecover as _;
+    let workspaces = &fixture.workspaces;
+    let workspace = fixture.workspace.as_str();
+    let mut moved = workspaces.inner.replays_moved.subscribe();
+    let before = workspaces.inner.replays.load(Ordering::Relaxed);
+    workspaces.replay_soon(fixture.workspace.clone());
+    tilo_test_env::within("the replay ends", async {
+        loop {
+            let idle = !workspaces
+                .inner
+                .replaying
+                .lock_recover()
+                .contains_key(workspace);
+            if idle && workspaces.inner.replays.load(Ordering::Relaxed) > before {
+                return;
+            }
+            moved.changed().await.expect("the service runs");
+        }
+    })
+    .await;
+    *crate::workspaces::replays::of(workspace)
+        .last()
+        .expect("the replay was counted")
+}
+
+/// One device key signs two different changes under one sequence number, as two machines running
+/// from one disk do: the host takes the first machine's write and refuses the key's writes as
+/// running on two machines, the original machine's next write among them. That write stays in
+/// the host's store, and a replay must judge it again rather than settle it: once the person
+/// re-adds a machine with a certificate of theirs made after the clash, the next replay takes the
+/// write in, and a replay after reads nothing of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_refused_because_its_device_is_copied_is_replayed_until_the_person_readds_a_machine()
+ {
+    let fixture = fixture().await;
+    let workspaces = fixture.workspaces.clone();
+    let workspace = fixture.workspace.clone();
+
+    // Two machines of one device key, each drafting its own first change from the same state:
+    // both take sequence number one, and no receiver can tell which machine wrote which.
+    let mut original = fixture.frames.clone();
+    let mut copy = fixture.frames.clone();
+    let (first, _) = original.next("machine a");
+    let (clash, _) = copy.next("machine b");
+    // The original's next write builds on the first, past the clash's number.
+    let (later, _) = original.next("later");
+
+    carry_one(&fixture, &first).await;
+    assert_eq!(
+        typed_text(&workspaces, &workspace).await,
+        Some(automerge::Value::from("machine a".to_owned()).into_owned()),
+        "the host takes the first machine's write"
+    );
+    carry_one(&fixture, &clash).await;
+    carry_one(&fixture, &later).await;
+    assert_eq!(
+        typed_text(&workspaces, &workspace).await,
+        Some(automerge::Value::from("machine a".to_owned()).into_owned()),
+        "the host reads neither the clash nor the write after it"
+    );
+
+    // The first replay settles the first machine's write and refuses the other two; while the key
+    // is refused, every replay reads the later write again, and its line is never marked past it.
+    replays_ended(&fixture);
+    let _settling = replay_read(&fixture).await;
+    let waiting = replay_read(&fixture).await;
+    assert!(
+        waiting > 0,
+        "the write refused for now is replayed while its device is refused"
+    );
+    assert_eq!(
+        replay_read(&fixture).await,
+        waiting,
+        "each replay while it waits reads it again"
+    );
+    assert_eq!(
+        record_cursor(&fixture).await,
+        1,
+        "the write refused for now is not settled past the first machine's write"
+    );
+
+    // The person re-adds one machine with a ticket: a new device of theirs, certified after the
+    // clash, which the workspace's entry takes in as every further device of a person is.
+    let (readded_key, mut readded) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "readded",
+        DeviceCapabilities::member(),
+    );
+    readded.issued_at_ns = tilo_clock::unix_now_ns();
+    sign_device_cert(
+        &mut readded,
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+    )
+    .unwrap();
+    workspaces
+        .enter(&workspace, (&readded, &readded_key))
+        .await
+        .expect("the person re-adds a machine");
+
+    // The next replay judges the later write again and takes it in; a replay after reads none of
+    // it.
+    let taken = replay_read(&fixture).await;
+    assert_eq!(
+        taken, waiting,
+        "the replay reads the write it refused, as the ones before it did"
+    );
+    assert_eq!(
+        record_cursor(&fixture).await,
+        2,
+        "the replay settles the write it took"
+    );
+    assert_eq!(
+        typed_text(&workspaces, &workspace).await,
+        Some(automerge::Value::from("later".to_owned()).into_owned()),
+        "the host reads the write it waited on"
+    );
+    let after = replay_read(&fixture).await;
+    assert!(
+        after < waiting,
+        "a replay after it reads none of it: {after} against {waiting} while it waited"
+    );
+    assert_eq!(
+        typed_text(&workspaces, &workspace).await,
+        Some(automerge::Value::from("later".to_owned()).into_owned()),
+        "the write stays taken"
+    );
     fixture.server.shutdown().await;
 }
 
