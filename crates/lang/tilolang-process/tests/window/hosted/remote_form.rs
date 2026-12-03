@@ -160,6 +160,27 @@ fn kept(dir: &std::path::Path) -> tilolang_tilo::personal::PersonalState {
         .of("ada")
 }
 
+/// The id of the state Remote's view `view` declares as `name`.
+fn declared_state(session: &Session, view: &str, name: &str) -> String {
+    let instance = session.instance().instance();
+    let package = instance
+        .host()
+        .expect("the window runs")
+        .package("so.tilo.remote")
+        .expect("Remote's package");
+    package
+        .meta
+        .views
+        .iter()
+        .filter(|declared| declared.name == view)
+        .flat_map(|declared| &declared.state)
+        .find(|state| state.name == name)
+        .map_or_else(
+            || panic!("Remote's {view} declares the state {name}"),
+            |state| state.id.clone(),
+        )
+}
+
 /// Whether `state` keeps `word` anywhere.
 fn keeps(state: &tilolang_tilo::personal::PersonalState, word: &str) -> bool {
     state
@@ -198,7 +219,8 @@ fn shown_password(session: &Session) -> String {
 
 /// A password typed into a field that hides it is the window's alone: the person's record keeps
 /// the rest of the form for their other windows and devices, never the password, and a password
-/// a record kept from before is dropped from it once a window of the app opens.
+/// a record kept from before is deleted from its state once a window of the app opens (the
+/// record's history keeps the old value until the record is rotated).
 #[test]
 fn a_password_typed_into_a_form_is_never_kept_in_the_persons_record() {
     let storage =
@@ -216,6 +238,8 @@ fn a_password_typed_into_a_form_is_never_kept_in_the_persons_record() {
         "hunter2",
         "the field takes what is typed"
     );
+    // The state Remote's password field binds: its window view's `secret`.
+    let password_state = declared_state(&first, "window", "secret");
     first.close();
     let record = kept(&storage);
     assert!(
@@ -238,8 +262,7 @@ fn a_password_typed_into_a_form_is_never_kept_in_the_persons_record() {
     let secret = tilolang_tilo::personal::Keep::View {
         person: "ada".to_owned(),
         window: name.window.clone(),
-        // `window.secret` in Remote's ids: the state its password field binds.
-        state: "xm2gkseb".to_owned(),
+        state: password_state,
         value: serde_json::json!("hunter2"),
     };
     tilolang_tilo::personal::keep(
@@ -270,7 +293,7 @@ fn a_password_typed_into_a_form_is_never_kept_in_the_persons_record() {
     let record = kept(&storage);
     assert!(
         !keeps(&record, "hunter2"),
-        "the window dropped the password the record held: {:?}",
+        "the window deleted the password from the record's state: {:?}",
         record.slots
     );
     assert!(

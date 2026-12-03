@@ -231,8 +231,9 @@ pub enum Keep {
     },
     /// The runs `person` reviewed, all of them: the ones kept before and not named are dropped.
     Runs { person: String, runs: Vec<String> },
-    /// `state` of the window `window` is dropped: a secret the person typed, which a record
-    /// kept from before it was never to keep.
+    /// `state` of the window `window` is deleted from the record's state: a secret the person
+    /// typed, which a record kept from before it was never to keep. The record's history still
+    /// holds the old value until the record is rotated; a delete is a change like any other.
     Forget {
         person: String,
         window: String,

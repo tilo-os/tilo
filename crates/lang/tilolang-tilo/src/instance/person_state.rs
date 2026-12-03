@@ -86,8 +86,9 @@ impl Instance {
         let me = self.me.as_str().to_owned();
         let mine = |who: &crate::runtime::Actor| personal::person_of(who) == Some(me.as_str());
         let mut keeps = Vec::new();
-        // A secret a record kept from before is dropped from it: the runtime never puts one
-        // back, and no device of the person's should hold it.
+        // A secret a record kept from before is deleted from its state: the runtime never puts
+        // one back, and no device of the person's reads it from there again. The record's
+        // history keeps the old value until the record is rotated ([`Keep::Forget`]).
         for slot in held.of(&me).slots {
             if runtime.is_secret(&slot.key()) {
                 keeps.push(Keep::Forget {
