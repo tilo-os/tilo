@@ -39,6 +39,9 @@ pub(crate) use crate::search::ListedAgent as Listed;
 #[derive(Default)]
 pub(crate) struct Roster {
     listed: Mutex<BTreeMap<String, Vec<tilo_broker_core::services::ListedAgent>>>,
+    /// Every agent each workspace's list names, by workspace, paused and retired ones too: whom
+    /// history names a change by, long after the agent stopped working.
+    named: Mutex<BTreeMap<String, Vec<Listed>>>,
     /// What each agent may spend today and has, by workspace and agent: what a run of its is
     /// admitted with.
     spend: Mutex<BTreeMap<(String, String), runtime_collab::AgentSpend>>,
@@ -104,6 +107,16 @@ impl Roster {
             .collect()
     }
 
+    /// Every agent `workspace`'s list names, as last read, retired ones included: who a change
+    /// in its history was made by.
+    pub(crate) fn named(&self, workspace: &str) -> Vec<Listed> {
+        self.named
+            .lock()
+            .ok()
+            .and_then(|named| named.get(workspace).cloned())
+            .unwrap_or_default()
+    }
+
     /// Once the listing is read again.
     pub(crate) fn moved(&self) -> tokio::sync::futures::Notified<'_> {
         self.changed.notified()
@@ -165,6 +178,13 @@ impl Agents {
             .map(|held| held.clone())
             .unwrap_or_default();
         listed.retain(|workspace, _| workspaces.iter().any(|held| held == workspace));
+        let mut named: BTreeMap<String, Vec<Listed>> = self
+            .roster
+            .named
+            .lock()
+            .map(|held| held.clone())
+            .unwrap_or_default();
+        named.retain(|workspace, _| workspaces.iter().any(|held| held == workspace));
         // What each agent may spend, kept the same way: a workspace read this pass replaces it.
         let mut spend: BTreeMap<(String, String), runtime_collab::AgentSpend> = self
             .roster
@@ -179,6 +199,7 @@ impl Agents {
             let record = match self.record(workspace, person) {
                 Held::None => {
                     listed.remove(workspace);
+                    named.remove(workspace);
                     spend.retain(|(held, _), _| held != workspace);
                     continue;
                 }
@@ -188,7 +209,8 @@ impl Agents {
             };
             let state = record.get();
             spend.retain(|(held, _), _| held != workspace);
-            let mut named = Vec::new();
+            let mut active = Vec::new();
+            let mut ever = Vec::new();
             // Every agent the workspace's list names, retired ones too: a retired agent takes
             // no work, but what it said before it retired is still read by its name.
             for agent in state
@@ -196,7 +218,7 @@ impl Agents {
                 .iter()
                 .filter(|agent| !agent.name.trim().is_empty())
             {
-                every.push(Listed {
+                ever.push(Listed {
                     workspace: workspace.clone(),
                     member: agent.member(),
                     name: agent.name.clone(),
@@ -206,7 +228,7 @@ impl Agents {
                 if !agent.is_active() {
                     continue;
                 }
-                named.push(tilo_broker_core::services::ListedAgent {
+                active.push(tilo_broker_core::services::ListedAgent {
                     id: agent.id.0.clone(),
                     name: agent.name.clone(),
                     avatar: agent.avatar.clone(),
@@ -229,10 +251,15 @@ impl Agents {
                     });
                 }
             }
-            listed.insert(workspace.clone(), named);
+            listed.insert(workspace.clone(), active);
+            every.extend(ever.iter().cloned());
+            named.insert(workspace.clone(), ever);
         }
         if let Ok(mut held) = self.roster.listed.lock() {
             *held = listed;
+        }
+        if let Ok(mut held) = self.roster.named.lock() {
+            *held = named;
         }
         if let Ok(mut held) = self.roster.spend.lock() {
             *held = spend;
@@ -745,6 +772,56 @@ mod tests {
             listed[0].avatar.as_deref(),
             Some(PNG),
             "and the picture it wears"
+        );
+    }
+
+    /// An agent taken out of the workspace works no more, but history still names its changes
+    /// by it: the members history reads hold it under its name after it stopped working.
+    #[test]
+    fn a_taken_out_agent_is_still_named_by_history() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let _home = tilo_test_env::TestHome::new().expect("a home");
+        let state = tempfile::tempdir().expect("a state directory");
+        let daemon = TestDaemon::start();
+        daemon.found(
+            WorkspaceId::parse(STUDIO).expect("a workspace id"),
+            "Studio",
+        );
+        let session = session(state.path(), &daemon);
+        let person = hex::encode(daemon.certificate().user_public_key);
+        let workspace = session
+            .handle()
+            .read(Clone::clone)
+            .workspaces
+            .into_iter()
+            .find(|workspace| workspace.id().to_string() == STUDIO)
+            .expect("the workspace in front");
+        let roster = session.shared.agents.roster();
+        let tab = crate::workspace_settings::AgentsTab::new(
+            daemon.shell(),
+            None,
+            std::sync::Arc::new(|| ()),
+        );
+        tab.create(Some(&workspace), &person, ("Scout", None), "")
+            .expect("the workspace makes the agent");
+        tilo_test_env::wait_until("the workspace's list holds the agent", || {
+            session.shared.feed_agents();
+            roster.listed(STUDIO).len() == 1
+        });
+        let agent = roster.listed(STUDIO)[0].id.clone();
+
+        tab.retire(Some(&workspace), &agent)
+            .expect("the person takes the agent out");
+        tilo_test_env::wait_until("the agent works no more", || {
+            session.shared.feed_agents();
+            roster.listed(STUDIO).is_empty()
+        });
+        let named = roster.named(STUDIO);
+        assert!(
+            named
+                .iter()
+                .any(|named| named.member.id() == agent && named.name == "Scout" && named.retired),
+            "history still names it: {named:?}"
         );
     }
 

@@ -110,26 +110,18 @@ impl Session {
                 }
             }
             // History names the same people, the workspace's agents as its record of them
-            // names them, and a change a person's device signed (the workspace's own
-            // governance) as that person's: under the device key, or the actor a host writes
-            // as.
+            // names them, paused and taken-out ones too, whose changes are still theirs, and a
+            // change a person's device signed (the workspace's own governance) as that
+            // person's: under the device key, or the actor a host writes as.
             let mut members = people.clone();
-            {
-                use tilo_broker_core::services::AgentRoster as _;
-                members.extend(
-                    self.shared
-                        .agents
-                        .roster()
-                        .listed(&workspace)
-                        .into_iter()
-                        .map(|listed| {
-                            collab_types::Member::of_software(
-                                collab_types::MemberId::agent(listed.id, listed.acts_for),
-                                listed.name,
-                            )
-                        }),
-                );
-            }
+            members.extend(
+                self.shared
+                    .agents
+                    .roster()
+                    .named(&workspace)
+                    .into_iter()
+                    .map(|named| collab_types::Member::of_software(named.member, named.name)),
+            );
             let writers = listed
                 .devices
                 .into_iter()
