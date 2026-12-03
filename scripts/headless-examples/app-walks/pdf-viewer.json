@@ -86,6 +86,42 @@
       ]
     },
     {
+      "id": "kept",
+      "said": "Turn to the second page, quit the PDF Viewer and open the report again: it opens on the page the person was reading",
+      "ops": [
+        {
+          "press_any": [
+            "Next"
+          ]
+        },
+        {
+          "wait_for": "Page 2 of 2"
+        },
+        {
+          "restart": "app"
+        },
+        {
+          "wait_for": "Report.pdf"
+        },
+        {
+          "press_any": [
+            "Report.pdf"
+          ]
+        },
+        {
+          "wait_for": "Page 2 of 2"
+        },
+        {
+          "press_any": [
+            "Previous"
+          ]
+        },
+        {
+          "wait_for": "Page 1 of 2"
+        }
+      ]
+    },
+    {
       "id": "picture",
       "said": "Copy a part of the page as a picture with the Picture tool",
       "ops": [

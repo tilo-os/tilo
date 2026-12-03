@@ -117,8 +117,34 @@
       ]
     },
     {
+      "id": "ruler",
+      "said": "Show the ruler: the page's margins and paper stand over it",
+      "ops": [
+        {
+          "press": "More commands"
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "menuitem": "Ruler"
+            }
+          }
+        },
+        {
+          "press": {
+            "menuitem": "Ruler"
+          }
+        },
+        {
+          "must": [
+            "Margins in points"
+          ]
+        }
+      ]
+    },
+    {
       "id": "restart-app",
-      "said": "Quit Docs and open it again: the person's document is still there",
+      "said": "Quit Docs and open it again: the person's document is still there, with the ruler they showed",
       "ops": [
         {
           "restart": "app"
@@ -137,6 +163,14 @@
             "app": "so.tilo.word-processor",
             "operation": "read_content",
             "contains": "# Q3 Planning",
+            "within": 10
+          }
+        },
+        {
+          "must": {
+            "see": [
+              "Margins in points"
+            ],
             "within": 10
           }
         }
