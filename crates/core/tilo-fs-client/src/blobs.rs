@@ -17,6 +17,8 @@ use crate::{
     wire::{FsReply, FsRequest, ROOT},
 };
 
+pub mod holds;
+
 /// Where the root filesystem daemon listens for document-media connections.
 /// Group-connectable by the signed-in device user only, and never bound into
 /// an app sandbox.

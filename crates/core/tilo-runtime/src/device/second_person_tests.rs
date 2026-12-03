@@ -647,3 +647,139 @@ fn a_session_a_sign_in_linked_certifies_its_key_at_the_seats() {
         "the account acts as no key: {after}"
     );
 }
+
+const HOLDS_TEST: &str = "device::services::second_person_tests::the_daemon_tells_root_alone_whether_an_account_holds_a_workspace";
+
+/// Root and the daemon's own account ask the daemon whether an account holds a workspace, as the
+/// document-media socket does before it opens one to an account: Bo's account holds Ada's
+/// workspace once root signed Bo in, their key is certified and Ada made them a member, and holds
+/// it no more once Ada removed them. An account nobody signed in holds nothing, and a workspace
+/// this computer keeps no copy of is held by nobody. Bo asking is answered nothing of it, the
+/// same whatever Bo names.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one account, from its sign-in to its removal, read top to bottom"
+)]
+fn the_daemon_tells_root_alone_whether_an_account_holds_a_workspace() {
+    use tilo_api::daemon::admission::ROOT;
+    use tilo_fs_client::blobs::holds::HOLDS;
+    let Some(root) = isolated_root(HOLDS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let bo_dir = root.join("bo").join("identity");
+    std::fs::create_dir_all(&bo_dir).unwrap();
+    let bo_keys = tilo_device_identity::IdentityPaths::under(root.join("bo").join("keys"));
+    tilo_device_identity::persist::load_or_create_device_key(&bo_keys).unwrap();
+    let bo_key = tilo_device_identity::persist::take_device_key(&bo_keys).unwrap();
+    tilo_identity::provisioning::ensure_collaboration_identity(
+        &bo_dir,
+        &bo_keys,
+        tilo_identity::provisioning::IdentityStorage::Files,
+    )
+    .unwrap();
+    drop(bo_key);
+    let bo = tilo_identity::store::load_from_path(
+        tilo_identity::store::resolve_active_identity(&bo_dir).unwrap(),
+    )
+    .unwrap();
+    let person = bo.group_public_key();
+    let workspace = daemon.workspace.clone();
+    assert_eq!(
+        daemon.first.here_blocking().as_deref(),
+        Ok(workspace.as_str()),
+        "Ada's workspace is founded at the id her key names"
+    );
+    add_as_editor(&daemon, &hex::encode(person), 7).unwrap();
+
+    let keys = tilo_api::calls::device_keys();
+    let device = DeviceOnly::new(
+        tilo_device_identity::persist::load_device_key(&keys).unwrap(),
+        tilo_device_identity::login::Place::here(keys).unwrap(),
+    );
+    let admission: &'static tilo_api::daemon::admission::Admission = Box::leak(Box::new(
+        tilo_api::daemon::admission::Admission::new(DAEMON, true),
+    ));
+    let socket = root.join("native.sock");
+    crate::daemon::serve_for_test(&daemon, device, test_peer, admission, &socket).unwrap();
+    let holds = |asking: u32, uid: u32, workspace: &str| {
+        ask(
+            &socket,
+            asking,
+            &json!({"native": HOLDS, "uid": uid, "workspace": workspace}),
+        )
+    };
+    // A workspace this computer keeps no copy of.
+    let elsewhere = uuid::Uuid::new_v4().to_string();
+
+    // Before anyone signed Bo in, Bo's account holds nothing here.
+    assert_eq!(holds(ROOT, BO, &workspace), json!({"holds": false}));
+
+    let signed_in = ask(
+        &socket,
+        ROOT,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "tilo_do",
+            "arguments": {"path": "seats#signed-in", "args": {
+                "person": hex::encode(person),
+                "uid": BO,
+            }},
+        }}),
+    );
+    assert_ne!(signed_in["result"]["isError"], true, "{signed_in}");
+    // Signed in, but acting as no key of theirs yet: still nothing.
+    assert_eq!(holds(ROOT, BO, &workspace), json!({"holds": false}));
+    PEER.store(BO, Ordering::SeqCst);
+    assert!(tilo_api::daemon::who::certify_key_at(&socket, &bo).unwrap());
+
+    assert_eq!(holds(ROOT, BO, &workspace), json!({"holds": true}));
+    assert_eq!(holds(DAEMON, BO, &workspace), json!({"holds": true}));
+    assert_eq!(holds(ROOT, BO, &elsewhere), json!({"holds": false}));
+    // The workspace named in another spelling of its id is another media namespace: not it.
+    assert_eq!(
+        holds(ROOT, BO, &workspace.to_uppercase()),
+        json!({"holds": false})
+    );
+    assert_eq!(holds(ROOT, STRANGER, &workspace), json!({"holds": false}));
+    assert_eq!(holds(ROOT, ROOT, &workspace), json!({"holds": false}));
+
+    // What one ask costs, as the media socket makes it.
+    let asks = 50;
+    let started = std::time::Instant::now();
+    for _ in 0..asks {
+        assert_eq!(holds(ROOT, BO, &workspace), json!({"holds": true}));
+    }
+    eprintln!("one seats#holds ask: {:?}", started.elapsed() / asks);
+
+    // Bo and an account nobody signed in are answered nothing of it, whatever
+    // they name: the same as an ask that names nobody at all.
+    for asking in [BO, STRANGER] {
+        let held = holds(asking, BO, &workspace);
+        assert_eq!(held.get("holds"), None, "{held}");
+        assert_eq!(held, holds(asking, STRANGER, &elsewhere));
+        assert_eq!(held, ask(&socket, asking, &json!({"native": HOLDS})));
+    }
+
+    // Ada removes Bo: Bo's account holds the workspace no more.
+    let (workspaces, removed, cert) = (
+        Arc::clone(&daemon.workspaces),
+        workspace.clone(),
+        daemon.cert.clone(),
+    );
+    block_on_owned(async move {
+        workspaces
+            .copies()
+            .change(
+                &removed,
+                (&cert, [8; 32]),
+                tilo_action_policy::Change::RemoveMember {
+                    person: hex::encode(person),
+                },
+            )
+            .await
+            .map(drop)
+    })
+    .unwrap();
+    assert_eq!(holds(ROOT, BO, &workspace), json!({"holds": false}));
+}

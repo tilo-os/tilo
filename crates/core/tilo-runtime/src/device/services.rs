@@ -2513,6 +2513,11 @@ impl Daemon {
         Ok(workspace)
     }
 
+    /// Whether `person` holds `workspace` on this device ([`ServiceWorkspaces::person_holds`]).
+    pub(crate) fn person_holds(&self, person: &[u8; 32], workspace: &str) -> bool {
+        self.workspaces.person_holds(person, workspace)
+    }
+
     /// The workspace a shell the shell runtime names runs in: this daemon's own for none (the
     /// runtime's primary one), and any other one this computer holds.
     ///

@@ -1359,6 +1359,7 @@ fn serve_the_started(
     native
         .seats
         .follow_shells(record_shell(session), shell_lines(session));
+    native.seats.follow_holdings(holdings(session));
     native.serve_apps(app_take(session));
     #[cfg(unix)]
     session.hand_apps_their_lines();
@@ -1622,6 +1623,17 @@ fn record_shell(session: &Arc<Daemon>) -> crate::seats::RecordShell {
             .upgrade()
             .ok_or_else(|| "this computer's daemon is stopping".to_owned())?
             .record_shell(pid, started, app, workspace)
+    })
+}
+
+/// What says whether a person holds a workspace on this device, from `session`'s copies of its
+/// workspaces: nobody once the daemon is stopping.
+fn holdings(session: &Arc<Daemon>) -> crate::seats::Holdings {
+    let session = Arc::downgrade(session);
+    Arc::new(move |person: &[u8; 32], workspace: &str| {
+        session
+            .upgrade()
+            .is_some_and(|session| session.person_holds(person, workspace))
     })
 }
 
@@ -1926,6 +1938,7 @@ pub(crate) fn serve_for_test(
     native
         .seats
         .follow_shells(record_shell(session), shell_lines(session));
+    native.seats.follow_holdings(holdings(session));
     native.serve_apps(app_take(session));
     native.serve_the_person(the_persons(session, Arc::new(OnceLock::new())));
     native.serve_keys(key_endpoint(session));

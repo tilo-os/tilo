@@ -678,6 +678,17 @@ impl ServiceWorkspaces {
             .person_of_device(&self.device_cert().device_public_key)
     }
 
+    /// Whether `person` holds `workspace` on this device: a member of it as the device's copy reads
+    /// now. A workspace this device keeps no copy of is held by nobody here, and neither is one
+    /// named by another spelling of its id, which names another media namespace.
+    pub(crate) fn person_holds(&self, person: &[u8; 32], workspace: &str) -> bool {
+        use tilo_server_protocol::WorkspaceId;
+        WorkspaceId::parse(workspace)
+            .filter(|parsed| parsed.to_string() == workspace)
+            .and_then(|workspace| self.copies().copy_now(workspace))
+            .is_some_and(|copy| copy.peer.is_member(person))
+    }
+
     /// `workspace`'s replica as this device holds it: its member copy, or the
     /// workspace the service hosts here.
     pub(crate) fn peer(&self, workspace: WorkspaceId) -> Option<Arc<StatePeer>> {

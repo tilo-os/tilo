@@ -90,6 +90,10 @@ const SHELL: &str = runtime_portal::native::SHELL;
 /// Make a connection of an app's shell: a [`runtime_portal::native::ShellLine`], answered
 /// `{workspace}` with the connection as its descriptor.
 const SHELL_LINE: &str = runtime_portal::native::SHELL_LINE;
+/// Whether an account holds a workspace on this computer
+/// ([`tilo_fs_client::blobs::holds::HOLDS`]): `{uid, workspace}`, answered `{holds}` to root and
+/// the daemon's own account alone.
+const HOLDS: &str = tilo_fs_client::blobs::holds::HOLDS;
 /// Why anyone but root is refused the seats' actions.
 pub(crate) const ROOT_ALONE: &str = "only root says who signed in on this computer, or who left";
 
@@ -293,6 +297,10 @@ pub(crate) type RecordShell =
 pub(crate) type ShellLines =
     Arc<dyn Fn(&str, &str, Option<u64>) -> Result<(String, Stream), String> + Send + Sync>;
 
+/// What says whether a person holds a workspace on this device: a member of it, as the device's
+/// copy reads now.
+pub(crate) type Holdings = Arc<dyn Fn(&[u8; 32], &str) -> bool + Send + Sync>;
+
 /// An app the daemon started, and the workspace it runs in: what a connection from it is
 /// admitted as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -472,6 +480,9 @@ pub(crate) struct Seats {
     record_shell: Arc<Mutex<Option<RecordShell>>>,
     /// What makes a connection of an app's shell, once the person's services run.
     shell_lines: Arc<Mutex<Option<ShellLines>>>,
+    /// What says whether a person holds a workspace here, once the person's services run: none
+    /// does until then.
+    holdings: Arc<Mutex<Option<Holdings>>>,
     /// What the daemon does for its person, and whether their services started: `Starting` until
     /// they run, and why they did not when their start failed.
     shells: Arc<tokio::sync::watch::Sender<Services>>,
@@ -501,6 +512,7 @@ impl Seats {
             app_of: Arc::default(),
             record_shell: Arc::default(),
             shell_lines: Arc::default(),
+            holdings: Arc::default(),
             shells: Arc::new(tokio::sync::watch::channel(Services::Starting).0),
             started: Arc::default(),
             keys: Arc::default(),
@@ -526,6 +538,47 @@ impl Seats {
     pub(crate) fn follow_shells(&self, record: RecordShell, lines: ShellLines) {
         *self.record_shell.lock_recover() = Some(record);
         *self.shell_lines.lock_recover() = Some(lines);
+    }
+
+    /// Say whether a person holds a workspace with `holdings` from now on ([`HOLDS`]).
+    pub(crate) fn follow_holdings(&self, holdings: Holdings) {
+        *self.holdings.lock_recover() = Some(holdings);
+    }
+
+    /// Whether the account `request` names holds the workspace it names, answered to root and the
+    /// daemon's own account alone ([`HOLDS`]): `None` to any other connection, which is then
+    /// answered as a request the seats do not answer is, whatever the account and workspace, so no
+    /// person learns from it who holds what. An account holds a workspace while it is signed in as
+    /// a person (the device's, or another acting as their certified key) who is a member of it
+    /// here; an account signed in as nobody, or whose person this device keeps no copy of the
+    /// workspace for, holds none. Before the person's services run, it cannot say.
+    fn holds(&self, seat: &Seat, request: &Value) -> Option<Value> {
+        if seat.app.is_some() || self.admission.admit(seat.uid) != Admitted::Device {
+            return None;
+        }
+        let uid = request
+            .get("uid")
+            .and_then(Value::as_u64)
+            .and_then(|uid| u32::try_from(uid).ok());
+        let workspace = request.get("workspace").and_then(Value::as_str);
+        let (Some(uid), Some(workspace)) = (uid, workspace) else {
+            return Some(
+                json!({"error": "an ask whether an account holds a workspace names the account's uid and the workspace"}),
+            );
+        };
+        let person = match self.admission.admit(uid) {
+            Admitted::Person(person) | Admitted::Key { person, .. } => Some(person),
+            Admitted::Device | Admitted::Founding { .. } | Admitted::Stranger => None,
+        };
+        // Until the person's services run nothing here says who holds what: not a no, which an
+        // asker would take as final, but why it cannot say yet.
+        let Some(holdings) = self.holdings.lock_recover().clone() else {
+            return Some(
+                json!({"error": "this computer is not serving its people's workspaces yet"}),
+            );
+        };
+        let holds = person.is_some_and(|person| holdings(&person, workspace));
+        Some(json!({ "holds": holds }))
     }
 
     /// The key the account `seat` acts as, with its certificate: an account signed in as
@@ -890,6 +943,7 @@ impl Seats {
                 self.shell_line(seat, request, handed)
                     .unwrap_or_else(|why| json!({"error": why})),
             )),
+            HOLDS => self.holds(seat, request).map(ready),
             _ => None,
         }
     }
@@ -898,7 +952,16 @@ impl Seats {
     pub(crate) fn asks(request: &Value) -> bool {
         matches!(
             request.get("native").and_then(Value::as_str),
-            Some(WHO | CERTIFIED_NATIVE | START | WAIT | LINK | PROCESSES | SHELL | SHELL_LINE)
+            Some(
+                WHO | CERTIFIED_NATIVE
+                    | START
+                    | WAIT
+                    | LINK
+                    | PROCESSES
+                    | SHELL
+                    | SHELL_LINE
+                    | HOLDS
+            )
         )
     }
 
