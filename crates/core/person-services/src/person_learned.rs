@@ -368,7 +368,6 @@ impl crate::PersonServices {
                     ends_on: None,
                     authority: Some(Some(auth_label.to_owned())),
                     by: by.map(|id| Some(id.to_owned())),
-                    at: None,
                 };
                 let doc = resource.doc_mut();
                 for id in &touched {
@@ -441,7 +440,6 @@ impl crate::PersonServices {
                     ends_on: Some(ends_on),
                     authority: Some(Some(auth_label.to_owned())),
                     by: agent.map(|n| Some(n.to_owned())),
-                    at: None,
                 },
             )?;
             Ok(id)
@@ -494,50 +492,6 @@ impl crate::PersonServices {
                     ends_on: Some(merged_end),
                     authority: Some(Some(auth_label.to_owned())),
                     by: agent.map(|n| Some(n.to_owned())),
-                    at: None,
-                },
-            )?;
-            Ok(())
-        })
-    }
-
-    /// Promote a fact to `Person` authority and optionally refine its date window.
-    pub fn confirm_learned_fact(
-        &self,
-        person: &[u8; 32],
-        workspace: &str,
-        fact: &str,
-        (starts_on, ends_on): (Option<String>, Option<String>),
-    ) -> Result<(), String> {
-        let parsed_start = starts_on
-            .as_deref()
-            .map(IsoDate::parse)
-            .transpose()?
-            .map(|d| d.to_string());
-        let parsed_end = ends_on
-            .as_deref()
-            .map(IsoDate::parse)
-            .transpose()?
-            .map(|d| d.to_string());
-        let id = Id::from_raw(fact.to_owned());
-        self.change_learned(person, workspace, None, |resource| {
-            let current = state(resource)?;
-            let existing = current
-                .facts
-                .get(&id)
-                .ok_or_else(|| format!("there is no fact {id}"))?;
-            let merged_start = parsed_start.or_else(|| existing.starts_on.clone());
-            let merged_end = parsed_end.or_else(|| existing.ends_on.clone());
-            DateWindow::parse(merged_start.as_deref(), merged_end.as_deref())?;
-            write_fact_meta(
-                resource.doc_mut(),
-                &id,
-                &FactMetaPatch {
-                    starts_on: Some(merged_start),
-                    ends_on: Some(merged_end),
-                    authority: Some(Some(AUTHORITY_PERSON.to_owned())),
-                    by: Some(None),
-                    at: Some(tilo_clock::unix_now_ms_i64()),
                 },
             )?;
             Ok(())
@@ -817,7 +771,6 @@ struct FactMetaPatch {
     ends_on: Option<Option<String>>,
     authority: Option<Option<String>>,
     by: Option<Option<String>>,
-    at: Option<i64>,
 }
 
 fn write_fact_meta(
@@ -842,9 +795,6 @@ fn write_fact_meta(
         if let Some(val) = v {
             tilo_resource::write_key(doc, &item_obj, k, val).map_err(|e| e.to_string())?;
         }
-    }
-    if let Some(at) = &patch.at {
-        tilo_resource::write_key(doc, &item_obj, "at", at).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
