@@ -38,7 +38,7 @@ use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::DocumentAnswer;
 
 use crate::kept_documents::KeptDocuments;
-use crate::namespace::{MountAuthor, Namespace};
+use crate::namespace::{MountAuthor, Namespace, TreeFiles};
 
 mod change;
 pub mod remote;
@@ -85,10 +85,6 @@ const WRITE_BUDGET: usize = collab_types::document_transfer::MAX_DOCUMENT_TRANSF
 /// of every node made writing a repository's twenty thousand files quadratic, and held the tree
 /// (which every write into the folder waits for) for most of the time.
 const PACE: u32 = 20;
-
-/// A file the tree names: the hash of its content (`None` for a text document the tree holds
-/// itself) and its size.
-type FileBytes = (Option<iroh_blobs::Hash>, u64);
 
 /// What a record of the tree read as, for [`Records`]. The shape of a device's own
 /// `DocumentPort` read, without what a folder sync does not use: its revision names a
@@ -657,7 +653,6 @@ impl TreeSync {
             counted_now: Arc::default(),
             counting_now: Arc::default(),
             status: Arc::clone(&status),
-            files: Arc::new(Vec::new()),
             local_counted: None,
         };
         let task = tokio::spawn(sync.run());
@@ -893,7 +888,8 @@ impl Paced {
 /// computer holds, and how long counting took.
 struct Counted {
     heads: Vec<automerge::ChangeHash>,
-    files: Arc<Vec<FileBytes>>,
+    files: usize,
+    bytes: u64,
     local: u64,
     took: Duration,
 }
@@ -1086,10 +1082,6 @@ struct Sync {
     /// Whether a count is under way: one at a time.
     counting_now: Arc<AtomicBool>,
     status: Arc<Shown>,
-    /// The files the tree names as last counted, each with the hash of its content and its size:
-    /// what the bytes this computer holds are counted again from as content arrives, without
-    /// walking the tree.
-    files: Arc<Vec<FileBytes>>,
     /// When the bytes this computer holds were last counted.
     local_counted: Option<Instant>,
 }
@@ -1970,18 +1962,20 @@ impl Sync {
             Some(counted) => Some(counted),
             None => self.count_local_again().await,
         };
-        // Counting the files walks every node of the tree, and the bytes this computer holds are
-        // asked of the content store a file at a time: counted off the passes, so a write made
-        // while the count goes does not wait for it to end before it is said to have gone out.
-        // The heads say whether anything changed since the last count, and are read only when a
-        // count is due: reading them reads every record of the tree.
+        // The namespace keeps its files counted as it changes; the bytes this computer holds
+        // are asked of the content store a file at a time: counted off the passes, so a write
+        // made while the count goes does not wait for it to end before it is said to have gone
+        // out. The heads say whether anything changed since the last count, and are read only
+        // when a count is due: reading them reads every record of the tree.
         if self.counting.due(Instant::now())
             && !self.counting_now.load(Ordering::Acquire)
-            && let Some(heads) = self.namespace_now().map(|mut namespace| namespace.heads())
+            && let Some((heads, files)) = self
+                .namespace_now()
+                .map(|mut namespace| (namespace.heads(), namespace.tree_files()))
             && self.counted_heads.as_ref() != Some(&heads)
             && !self.counting_now.swap(true, Ordering::AcqRel)
         {
-            self.count_files(heads);
+            self.count_files(heads, files);
         }
         let durable = !self.documents.keys().any(|chunk| self.peer.holding(*chunk))
             && self.peer.pending() == 0;
@@ -2003,9 +1997,8 @@ impl Sync {
     }
 
     /// What counting the tree answered since the last pass, published now: the heads it counted
-    /// at, the files it found, the bytes this computer holds, and how long it took. A count that
-    /// failed is not published, and waits like one that answered: a tree it cannot walk is not
-    /// walked again at every wake.
+    /// at, its files and their bytes, the bytes this computer holds, and how long it took. A
+    /// count that failed is not published, and waits like one that answered.
     fn take_counted(&mut self) -> Option<(usize, u64, u64)> {
         let attempt = self.counted_now.lock_recover().take()?;
         let (took, counted) = match attempt {
@@ -2016,46 +2009,36 @@ impl Sync {
         let counted = counted?;
         self.counted_heads = Some(counted.heads);
         self.local_counted = Some(Instant::now());
-        self.files = counted.files;
-        Some((self.files.len(), total_bytes(&self.files), counted.local))
+        Some((counted.files, counted.bytes, counted.local))
     }
 
-    /// Count the tree's files and the bytes this computer holds, at `heads`, beside the passes:
-    /// walking every node of a large tree is nobody's write to wait on. The sync is woken once
-    /// the count is in, so the next pass publishes it.
-    fn count_files(&self, heads: Vec<automerge::ChangeHash>) {
-        let namespace = Arc::clone(&self.namespace);
+    /// Count the bytes of `files`, the tree's at `heads`, this computer holds, beside the passes:
+    /// asking the content store of every file of a large tree is nobody's write to wait on. The
+    /// sync is woken once the count is in, so the next pass publishes it.
+    fn count_files(&self, heads: Vec<automerge::ChangeHash>, files: TreeFiles) {
         let store = self.content.clone();
         let counted = Arc::clone(&self.counted_now);
         let counting = Arc::clone(&self.counting_now);
         let wake = Arc::clone(&self.wake);
+        let (count, bytes) = (files.len(), files.bytes());
         tokio::spawn(async move {
             let started = Instant::now();
-            let attempt = match files_of(&namespace).await {
-                Ok(named) => {
-                    match tokio::task::spawn_blocking(move || {
-                        let local = local_bytes(store.as_deref(), &named);
-                        (Arc::new(named), local)
-                    })
+            let attempt =
+                match tokio::task::spawn_blocking(move || local_bytes(store.as_deref(), &files))
                     .await
-                    {
-                        Ok((files, local)) => CountAttempt::Counted(Counted {
-                            heads,
-                            files,
-                            local,
-                            took: started.elapsed(),
-                        }),
-                        Err(error) => {
-                            tracing::warn!(%error, "counting the workspace's files could not be done");
-                            CountAttempt::Failed(started.elapsed())
-                        }
+                {
+                    Ok(local) => CountAttempt::Counted(Counted {
+                        heads,
+                        files: count,
+                        bytes,
+                        local,
+                        took: started.elapsed(),
+                    }),
+                    Err(error) => {
+                        tracing::warn!(%error, "counting the workspace's files could not be done");
+                        CountAttempt::Failed(started.elapsed())
                     }
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "counting the workspace's files could not be done");
-                    CountAttempt::Failed(started.elapsed())
-                }
-            };
+                };
             *counted.lock_recover() = Some(attempt);
             counting.store(false, Ordering::Release);
             wake.notify_one();
@@ -2077,12 +2060,14 @@ impl Sync {
         {
             return None;
         }
-        let (store, files) = (self.content.clone(), Arc::clone(&self.files));
+        let files = self.namespace_now()?.tree_files();
+        let (count, bytes) = (files.len(), files.bytes());
+        let store = self.content.clone();
         let local = tokio::task::spawn_blocking(move || local_bytes(store.as_deref(), &files))
             .await
             .ok()?;
         self.local_counted = Some(Instant::now());
-        Some((self.files.len(), bytes, local))
+        Some((count, bytes, local))
     }
 
     /// Save the documents that changed on disk, each in a file of its own, so a restart reads
@@ -2110,25 +2095,6 @@ impl Sync {
 fn answered(served: &mut Served) -> Option<Result<(), Refusal>> {
     futures_util::FutureExt::now_or_never(served.as_mut())
 }
-
-/// The files `namespace` names, each with the hash of its content (`None` for a text document
-/// whose content the tree holds itself) and its size: a walk of every node, [`COUNT_BATCH`] at
-/// a time. A change made meanwhile moves the tree's heads, so the next pass counts again.
-async fn files_of(
-    namespace: &Arc<std::sync::Mutex<Namespace>>,
-) -> Result<Vec<FileBytes>, tokio::task::JoinError> {
-    let held = Arc::clone(namespace);
-    let ids = tokio::task::spawn_blocking(move || held.lock_recover().node_ids()).await?;
-    in_turns(namespace, ids, COUNT_BATCH, |namespace, id| {
-        // A text document (a `.md`, an `.odt`) is a file whose content the tree holds itself,
-        // by no hash: a file all the same.
-        namespace.file_for_node(&id)
-    })
-    .await
-}
-
-/// How many of the tree's nodes [`files_of`] reads in one turn.
-const COUNT_BATCH: usize = 256;
 
 /// `step` over each of `items`, `per` of them in each turn: a task of the blocking pool that holds
 /// the namespace for that turn alone. A walk over a whole tree takes a second; the lock is not
@@ -2177,16 +2143,10 @@ async fn in_turns<I: Send + 'static, T: Send + 'static>(
 
 /// The bytes of `files` the content store holds: a text document the tree holds itself is here
 /// whenever the tree is.
-fn local_bytes(store: Option<&crate::ContentStore>, files: &[FileBytes]) -> u64 {
+fn local_bytes(store: Option<&crate::ContentStore>, files: &TreeFiles) -> u64 {
     files
-        .iter()
+        .contents()
         .filter(|(hash, _)| hash.is_none_or(|hash| store.is_some_and(|store| store.holds(hash))))
-        .fold(0_u64, |bytes, (_, size)| bytes.saturating_add(*size))
-}
-
-fn total_bytes(files: &[FileBytes]) -> u64 {
-    files
-        .iter()
         .fold(0_u64, |bytes, (_, size)| bytes.saturating_add(*size))
 }
 
@@ -3176,8 +3136,8 @@ mod tests {
 
     /// The files the tree names, each with the hash of its content and its size, are what
     /// `tilo status` counts: a text document the tree holds itself has no hash.
-    #[tokio::test]
-    async fn the_files_the_tree_names_are_counted_with_their_sizes() {
+    #[test]
+    fn the_files_the_tree_names_are_counted_with_their_sizes() {
         let mut namespace = Namespace::new("laptop").unwrap();
         namespace
             .create_file(crate::namespace::ROOT_INO, "a.txt", None, 7, 1)
@@ -3185,11 +3145,11 @@ mod tests {
         namespace
             .create_dir(crate::namespace::ROOT_INO, "folder", 1)
             .unwrap();
+        let files = namespace.tree_files();
         assert_eq!(
-            files_of(&Arc::new(std::sync::Mutex::new(namespace)))
-                .await
-                .unwrap(),
-            vec![(None, 7)]
+            (files.len(), files.bytes(), local_bytes(None, &files)),
+            (1, 7, 7)
         );
+        assert_eq!(files.contents().collect::<Vec<_>>(), [&(None, 7)]);
     }
 }

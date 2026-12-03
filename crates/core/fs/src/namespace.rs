@@ -41,6 +41,7 @@ mod records;
 pub use records::ResourceWrite;
 use records::{bundle, founding_document};
 mod document_index;
+mod files;
 #[cfg(test)]
 mod index_walk_tests;
 #[cfg(test)]
@@ -53,6 +54,7 @@ mod verbs;
 pub use changesets::ChangesetMark;
 use chunks::Chunks;
 pub(crate) use chunks::Obj;
+pub use files::{FileBytes, TreeFiles};
 pub use kernel_changes::KernelChanges;
 pub use leases::{LeaseRequest, VersionFence, WriteLease};
 pub use posix::{DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, PosixAttrs};
@@ -580,6 +582,9 @@ pub struct Namespace {
     /// When this namespace was opened, in milliseconds: the time an empty folder reads as changed.
     opened_ms: u64,
     meta_reads: MetaReads,
+    /// The files the tree holds where its root reaches them, kept as it changes.
+    files: files::TreeFiles,
+    aliases_read: files::AliasesRead,
 }
 
 /// Cheap fingerprint of a [`Namespace`]: its document heads. Equal tokens mean no node,
@@ -880,6 +885,8 @@ impl Namespace {
             cycle_scan_pending: true,
             opened_ms: tilo_clock::unix_now_ns() / 1_000_000,
             meta_reads: MetaReads::default(),
+            files: files::TreeFiles::default(),
+            aliases_read: files::AliasesRead::default(),
         };
         let root = NodeId::from(ROOT_ID);
         ns.ino_to_id.insert(ROOT_INO, NodeId::clone(&root));
@@ -965,6 +972,7 @@ impl Namespace {
         if let Err(error) = &written {
             tracing::warn!(?error, ?action, "a file action did not apply to the tree");
         }
+        self.count_file(action.node());
         written.is_ok()
     }
 
@@ -1992,6 +2000,7 @@ impl Namespace {
                 is_dir: kind == NodeKind::Dir,
             })
         });
+        self.count_file(&id);
         Some(id)
     }
 

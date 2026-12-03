@@ -77,6 +77,7 @@ impl Namespace {
             .collect();
         self.update_document_index_revision();
         self.cycle_scan_pending = self.find_cycle(None).is_some();
+        self.count_every_file();
     }
 
     /// The structural index of every node, read from the document once per node. Opening a
@@ -154,6 +155,7 @@ impl Namespace {
     pub(super) fn index_nodes(&mut self, touched: &HashSet<String>) {
         let mut records = HashSet::new();
         let mut moved = Vec::new();
+        let mut orphaned = Vec::new();
         if touched.contains(ROOT_ID) {
             // The reserved id answers to the document root's record, so its row and the root's
             // ambiguity move with it.
@@ -162,6 +164,10 @@ impl Namespace {
         for id in touched {
             records.extend(self.tree.resource_of.get(id.as_str()).copied());
             if self.node(id).is_none() {
+                // What the node held no longer reaches the root through it.
+                if self.tree.placement.contains_key(id.as_str()) {
+                    orphaned.push(id.clone());
+                }
                 self.tree.remove(id);
                 self.tree.unbind_document(id);
                 continue;
@@ -196,9 +202,10 @@ impl Namespace {
             self.index_refresh_bound_nodes(*record);
             self.update_document_index_revision();
         }
-        for id in &moved {
+        for id in moved.iter().chain(&orphaned) {
             self.index_refresh_subtree(id);
         }
+        self.count_when_aliases_changed();
         self.placed_since_resolve.extend(moved);
     }
 
@@ -319,6 +326,7 @@ impl Namespace {
     /// Bring one node's catalogue row in line with the document: a create, a rename, a move and
     /// a trash all end here, so each costs the one node instead of a walk over the namespace.
     pub(super) fn index_refresh_node(&mut self, id: &str) {
+        self.count_file(id);
         if id == ROOT_ID {
             return;
         }
