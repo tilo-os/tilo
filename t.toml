@@ -1083,24 +1083,44 @@ outputs = ["/target/shell-magnify-shots/**"]
 timeout_secs = 3600
 default = false
 
-# What a write to a hosted workspace costs its caller, built optimised as a host runs it: a
-# write's 99th percentile stays within 10 ms at 300, 3,000 and 10,000 records, the CPU a write
-# takes stays within its budget at 3,000 and 10,000, which a busy node stretches least, and the
-# start after a hard stop reads 26,000 resources within half a second, and a start with 10,000
-# records, or with seven workspaces, takes its CPU budget. A debug build measures the
-# compiler's leftovers, not the host's, so the tests are ignored in the suites. A timing is the
-# node's as much as the host's: the family is timed, so its tests run on a node with nothing
-# beside them while its build runs as any other, on main's newest head when t has room rather
-# than on every change, and its tests run one after the other, as each would otherwise measure
-# the other.
+# What a write to a hosted workspace costs the work it does, built optimised as a host runs
+# it: the CPU a write takes stays within its budget at 3,000 and 10,000 records, which a busy
+# node stretches least, the start after a hard stop reads 26,000 resources within half a
+# second, and a start with 10,000 records, or with seven workspaces, takes its CPU budget. A
+# debug build measures the compiler's leftovers, not the host's, so the tests are ignored in
+# the suites. A timing is the node's as much as the host's: the family is timed, so its tests
+# run in a slot of the node's own cores while its build runs as any other, on main's newest
+# head when t has room rather than on every change, and its tests run one after the other, as
+# each would otherwise measure the other.
 [[cargo]]
 name = "workspace-write-cost"
 on = ["idle:120m"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
+# The budgets are an x86 build's, and the timed slot's whole cores of one memory node are the
+# x86 nodes'.
+requires = ["arch=x86_64"]
 timed = true
 # The budgets of a start are measured with the device keys a host holds.
 tool = "test"
-args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--features", "agents,test-support,device-keys", "--lib", "--run-ignored", "only", "--no-capture", "-E", "test(=workspaces::durability_tests::a_write_is_answered_in_10_ms_at_ten_thousand_records) | test(=workspaces::durability_tests::a_write_takes_its_cpu_budget_at_ten_thousand_records) | test(=workspaces::resources::tests::a_start_after_a_hard_stop_reads_its_chain_within_half_a_second) | test(=workspaces::durability_tests::a_start_takes_its_cpu_budget_at_ten_thousand_records) | test(=workspaces::durability_tests::a_start_of_seven_workspaces_takes_its_cpu_budget)", "--test-threads", "1"]
+args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--features", "agents,test-support,device-keys", "--lib", "--run-ignored", "only", "--no-capture", "-E", "test(=workspaces::durability_tests::a_write_takes_its_cpu_budget_at_ten_thousand_records) | test(=workspaces::resources::tests::a_start_after_a_hard_stop_reads_its_chain_within_half_a_second) | test(=workspaces::durability_tests::a_start_takes_its_cpu_budget_at_ten_thousand_records) | test(=workspaces::durability_tests::a_start_of_seven_workspaces_takes_its_cpu_budget)", "--test-threads", "1"]
+packages = ["tilo-workspace-service"]
+timeout_secs = 1800
+heavy = true
+
+# What a write to a hosted workspace is answered within, built optimised as a host runs it: a
+# write's 99th percentile, and a new record's, stay within 10 ms at 300, 3,000 and 10,000
+# records of 1 KB. The answer is the node's as much as the host's, so it guards a timed check of
+# its own: a slow slot is the node's, and a CPU budget that moved is the write-cost check's.
+[[cargo]]
+name = "workspace-write-latency"
+on = ["idle:120m"]
+egress = { to = ["code.tilo.so:443"], pinned = true }
+# An answer-time budget belongs on the timed slot's own cores, as the app walks' timing guard
+# does, and those are the x86 nodes'.
+requires = ["arch=x86_64"]
+timed = true
+tool = "test"
+args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--features", "agents,test-support,device-keys", "--lib", "--run-ignored", "only", "--no-capture", "-E", "test(=workspaces::durability_tests::a_write_is_answered_in_10_ms_at_ten_thousand_records)", "--test-threads", "1"]
 packages = ["tilo-workspace-service"]
 timeout_secs = 1800
 heavy = true
