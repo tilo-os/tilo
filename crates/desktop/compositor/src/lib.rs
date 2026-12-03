@@ -1079,8 +1079,9 @@ impl Compositor {
                                 tracing::warn!(%error, "a privileged client was not accepted");
                             }
                         }
-                        // The bind leaves the socket nonblocking: wait a turn rather than spin.
-                        Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                        // The bind leaves the socket nonblocking: wait for the next client, on
+                        // no clock.
+                        Ok(None) => Self::wait_for_a_client(&socket),
                         Err(error) => {
                             tracing::warn!(%error, "the privileged display stopped accepting");
                             break;
@@ -1090,6 +1091,20 @@ impl Compositor {
             })
             .map_err(io)?;
         Ok(name)
+    }
+
+    /// Wait until `socket` has a client to accept. The bind leaves it nonblocking, and a listener
+    /// nobody may ever dial must cost the session nothing while it waits: no turn of a clock, only
+    /// the readiness the kernel reports.
+    fn wait_for_a_client(socket: impl std::os::fd::AsFd) {
+        let borrowed = std::os::fd::AsFd::as_fd(&socket);
+        let mut poll = libc::pollfd {
+            fd: std::os::fd::AsRawFd::as_raw_fd(&borrowed),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd naming the open listener, which outlives the call.
+        let _ = unsafe { libc::poll(&raw mut poll, 1, -1) };
     }
 
     /// Wait up to `timeout` for client requests or backend events, handle them and flush the
@@ -3512,5 +3527,41 @@ impl SpareConnection {
     /// them, and whose end the session hears when the connection goes.
     pub fn started(&self, pid: u32) {
         self.spare.started(pid);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod privileged_wait_tests {
+    use std::time::Duration;
+
+    /// A privileged display nobody has dialled waits on the kernel's readiness, not a turn of a
+    /// clock: an idle session's counting it once per twenty milliseconds is what this catches.
+    #[test]
+    fn a_privileged_listener_waits_for_a_client_without_a_clock() {
+        let dir = std::env::temp_dir().join(format!("tilo-priv-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory for the listener");
+        let path = dir.join("listener.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).expect("the listener binds");
+        listener
+            .set_nonblocking(true)
+            .expect("the listener is nonblocking");
+        let client_path = path;
+        let (accepted, tid) = tilo_test_env::idle::spawned_thread("tilo-test-priv", || {
+            std::thread::Builder::new()
+                .name("tilo-test-priv".to_owned())
+                .spawn(move || super::Compositor::wait_for_a_client(&listener))
+                .expect("the waiting thread starts")
+        });
+        tilo_test_env::wait_until("the listener thread to sleep", || {
+            tilo_test_env::idle::blocked(&tid)
+        });
+        let settled = tilo_test_env::idle::asleep_runs(&tid);
+        std::thread::sleep(Duration::from_millis(300));
+        let woke = tilo_test_env::idle::asleep_runs(&tid).saturating_sub(settled);
+        assert_eq!(woke, 0, "the listener woke {woke} times with no client");
+        let _client =
+            std::os::unix::net::UnixStream::connect(&client_path).expect("a client dials");
+        accepted.join().expect("the waiting thread ends");
+        std::fs::remove_dir_all(&dir).expect("the directory goes");
     }
 }
