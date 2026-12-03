@@ -35,6 +35,7 @@ mod document_search;
 mod ebook;
 mod files;
 mod fixtures;
+mod handler_steps;
 mod held_records;
 mod history_words;
 mod layout;

@@ -217,6 +217,26 @@ fn called(e: &ast::Expr) -> String {
     }
 }
 
+/// Whether a statement evaluates an action value that runs only as a handler's last step, and
+/// so runs nothing here: an action call, or an action chained from one, wherever it stands in
+/// the statement's `if`, `match`, `if let` or block bodies and loops.
+fn drops_an_action(s: &Stmt) -> bool {
+    match s {
+        Stmt::Eval(e) => runs_only_as_the_last_step(e),
+        Stmt::If(_, t, f) => t.iter().chain(f).any(drops_an_action),
+        Stmt::ForList(fl) => fl.body.iter().any(drops_an_action),
+        Stmt::ForRange(fr) => fr.body.iter().any(drops_an_action),
+        Stmt::Set(_, _) | Stmt::Break | Stmt::Return(_) => false,
+    }
+}
+
+/// Whether evaluating `e` makes an action the host applies only when it is a handler's last
+/// value. A view's `set` of its state and keep of the window's are not calls of a declared
+/// action, and are left as the view's own steps.
+fn runs_only_as_the_last_step(e: &Ex) -> bool {
+    e.ty == Ty::Action && !matches!(e.kind, Ek::Host(Imp::ActSet | Imp::ActKeep, _))
+}
+
 /// Refuse initial content that makes itself again: a type whose initial action inserts a
 /// resource whose own initial content, at some depth, inserts one of the first type, so making
 /// one would never end. `initials` holds each initial action's type, name and inserted types.
@@ -1855,10 +1875,12 @@ impl Checker<'_> {
             let ast::StmtKind::Let { name, ty, value } = &s.kind else {
                 // A call of a declared action that is not the handler's last step runs nothing:
                 // the handler's control runs its last expression, and every earlier step's
-                // value is dropped. A step the code performs as it is evaluated (a view's
-                // `set`, a state the platform keeps) is no such value, and runs where it
-                // stands. Refused rather than dropped, so a step that looks like it runs is
-                // never written.
+                // value is dropped. That holds wherever the call stands in the step: in an `if`,
+                // a `match`, an `if let` or a block, and in a loop's body too. A `set` of the
+                // view's state and a state the platform keeps are the view's own steps, not a
+                // call of a declared action, and are checked as they stand. Refused rather than
+                // dropped, so a step that looks like it runs is never written.
+                let start = self.st.sinks.last().map_or(0, Vec::len);
                 if let ast::StmtKind::Expr(expr) = &s.kind
                     && !matches!(
                         expr.kind,
@@ -1869,7 +1891,7 @@ impl Checker<'_> {
                     )
                 {
                     let ex = self.expr(expr, None);
-                    if matches!(ex.kind, Ek::Host(Imp::ActRef, _)) {
+                    if runs_only_as_the_last_step(&ex) {
                         self.err(
                             "E156",
                             expr.span,
@@ -1883,6 +1905,13 @@ impl Checker<'_> {
                     continue;
                 }
                 self.stmt(s);
+                if self.drops_an_action_since(start) {
+                    self.err(
+                        "E156",
+                        s.span,
+                        "an action called inside this step runs nothing: only the last step of a handler runs. Make this step the last, or chain the action with `.then`",
+                    );
+                }
                 continue;
             };
             if ty.is_some() {
@@ -1946,6 +1975,15 @@ impl Checker<'_> {
         );
         let _ = self.pop_sink();
         Ex::error()
+    }
+
+    /// Whether the step emitted since `start` evaluates an action value that runs only as the
+    /// handler's last one, anywhere in the step's control flow.
+    fn drops_an_action_since(&self, start: usize) -> bool {
+        self.st
+            .sinks
+            .last()
+            .is_some_and(|sink| sink[start..].iter().any(drops_an_action))
     }
 
     /// The steps of a handler after it binds the action's `answer` to `bind`, as a function of the

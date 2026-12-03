@@ -816,6 +816,7 @@ fn handler(steps: &str) -> String {
          action make(s: Slide) -> Text {{\n    return s.id()\n}}\n\
          action bump(s: Slide) {{\n    s.title = \"bumped\"\n}}\n\
          view editor(s: Slide) {{\n    state editing: Text = \"\"\n    state count: Int = 0\n    \
+         state picked: Option<Text> = .none\n    \
          ui.Button(\"Go\") {{\n        on press: {{\n{steps}        }}\n    }}\n}}\n"
     )
 }
@@ -922,6 +923,65 @@ tilo_test_env::scenario! {
         );
         let got = codes(&steps);
         assert!(got.is_empty(), "{got:?}\n{steps}");
+        // A control statement may be the last step, and each arm's action is the one the
+        // handler applies: an `if` and a `match` alike.
+        let conditional = handler(
+            "            if count == 0 {\n                bump(s)\n            } else {\n                set(editing, \"\")\n            }\n",
+        );
+        let got = codes(&conditional);
+        assert!(got.is_empty(), "{got:?}\n{conditional}");
+        let matched = handler(
+            "            match picked {\n                .some(_) => bump(s),\n                .none => set(editing, \"\"),\n            }\n",
+        );
+        let got = codes(&matched);
+        assert!(got.is_empty(), "{got:?}\n{matched}");
+    }
+
+    phase an_action_inside_a_control_statement_before_the_last_step_is_refused;
+    {
+        // An action call inside a step's body is dropped just as a bare one is: the step is a
+        // statement, and only the handler's last expression is applied. Each form is refused,
+        // so none compiles to a call that never runs.
+        let refused = [
+            (
+                "if",
+                "            if count == 0 {\n                bump(s)\n            }\n            set(editing, \"\")\n",
+            ),
+            (
+                "match",
+                "            match picked {\n                .some(_) => bump(s),\n                .none => set(editing, \"\"),\n            }\n            set(editing, \"\")\n",
+            ),
+            (
+                "if let",
+                "            if let p = picked {\n                bump(s)\n            }\n            set(editing, \"\")\n",
+            ),
+            (
+                "block",
+                "            {\n                bump(s)\n            }\n            set(editing, \"\")\n",
+            ),
+            (
+                "loop",
+                "            for i in 0..2 {\n                bump(s)\n            }\n            set(editing, \"\")\n",
+            ),
+            (
+                "chained action",
+                "            bump(s).then(set(editing, \"\"))\n            set(editing, \"\")\n",
+            ),
+        ];
+        for (form, step) in refused {
+            let got = handler(step);
+            let refused = compile_with(&format!("app t.x \"X\"\n{got}"), &[])
+                .expect_err(&format!("the {form} is refused"));
+            assert_eq!(
+                refused.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+                ["E156"],
+                "{form}: {refused:#?}"
+            );
+            assert!(
+                refused[0].message.contains("chain") && refused[0].message.contains("`.then`"),
+                "{form}: {refused:#?}"
+            );
+        }
     }
 }
 
