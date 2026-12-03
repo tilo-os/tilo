@@ -10,6 +10,7 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
 use crate::device::services::tests::isolated_root;
+use tilo_test_env::SpawnUnderEnvLock as _;
 use tilo_user_identity::DeviceCapabilities;
 
 use tilo_peer_state::fixture::member_cert_with;
@@ -437,7 +438,7 @@ pub(super) fn from_another_process(socket: &Path, request: &Value, invocation: &
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", FROM_ANOTHER_PROCESS_TEST, "--nocapture"])
         .env("TILO_TEST_FOLLOW", follow)
-        .output()
+        .output_locked()
         .unwrap();
     let said = String::from_utf8_lossy(&[child.stdout, child.stderr].concat()).into_owned();
     let answer = said.lines().find_map(|line| line.strip_prefix("FOLLOWED "));
