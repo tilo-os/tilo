@@ -19,11 +19,7 @@ SHELL = os.environ.get("VM_SHELL", "/bin/bash")
 
 
 def say(msg):
-    try:
-        with open("/dev/hvc0", "w") as console:
-            console.write(f"vm-shell: {msg}\n")
-    except OSError:
-        print(f"vm-shell: {msg}", file=sys.stderr, flush=True)
+    print(f"vm-shell: {msg}", file=sys.stderr, flush=True)
 
 
 def serve(conn, addr):

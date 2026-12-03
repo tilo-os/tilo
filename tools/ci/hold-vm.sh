@@ -43,7 +43,6 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 shell_pid=
 cleanup() { [[ -n ${shell_pid:-} ]] && kill "$shell_pid" 2>/dev/null; rm -rf "$work"; }
 trap cleanup EXIT
-say() { echo "hold-vm: $*" >/dev/hvc0 2>/dev/null || echo "hold-vm: $*" >&2; }
 
 python3 -I "$here/vm-shell.py" "unix:$sock" &
 shell_pid=$!
@@ -60,7 +59,7 @@ curl -fsS --retry 3 -H "authorization: Bearer $T_ATTACH_TOKEN" -o "$agent" \
   "${T_ATTACH_URL%/}/v1/attach-agent/agent.py"
 
 job=${T_ATTACH_JOB:-JOB}
-say "$label is up: \`t vm list\`, then \`t vm console $job\` for a shell in it (its journal is journalctl there)"
+echo "hold-vm: $label is up: \`t vm list\`, then \`t vm console $job\` for a shell in it (its journal is journalctl there)" >&2
 # The shell lives on the agent's clock: it stops it (and exits) when the lifetime ends or the
 # session stops the VM, or sooner when the check ends and the step goes with it.
 python3 -I "$agent" --label "$label" --lifetime "$lifetime" --max "$top" --console "unix:$sock" -- \
