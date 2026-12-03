@@ -887,10 +887,12 @@ impl Store {
     ) -> u64 {
         let mut sequences = self.sequences.lock_recover();
         let next = *sequences.entry((workspace, lineage)).or_insert_with(|| {
-            self.stands(workspace)
-                .into_iter()
-                .find(|(cursor, _)| cursor.lineage == lineage)
-                .map_or(1, |(cursor, _)| cursor.after_seq.saturating_add(1))
+            let held = self.held.lock_recover();
+            held.workspaces
+                .get(&workspace)
+                .and_then(|stored| stored.lineages.get(&lineage))
+                .and_then(|entries| entries.last())
+                .map_or(1, |entry| entry.seq.saturating_add(1))
         });
         let start = next.max(floor.saturating_add(1));
         sequences.insert((workspace, lineage), start.saturating_add(count));

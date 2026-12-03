@@ -327,9 +327,11 @@ async fn a_write_costs_the_same_in_a_large_workspace() {
 #[ignore = "measured in an optimised build, by the workspace-write-cost check"]
 async fn a_write_is_answered_in_10_ms_at_ten_thousand_records() {
     let bound = std::time::Duration::from_millis(10);
-    let mut measured = Measured::new().await;
     let mut over = Vec::new();
+    // Each size is a workspace of its own: what a write costs must not depend on the writes
+    // the size before it left in the record the test writes.
     for records in [300, 3_000, 10_000] {
+        let mut measured = Measured::new().await;
         measured.fill(records, 1024).await;
         let [edit, new] = measured.cost(200).await;
         let ((median, p99), (new_median, new_p99)) = (edit.answered, new.answered);
@@ -342,8 +344,8 @@ async fn a_write_is_answered_in_10_ms_at_ten_thousand_records() {
                 "{records} records: a write's p99 {p99:?}, a new record's {new_p99:?}"
             ));
         }
+        measured.server.shutdown().await;
     }
-    measured.server.shutdown().await;
     assert!(
         over.is_empty(),
         "a write is answered within {bound:?}: {over:?}"
@@ -365,9 +367,11 @@ async fn a_write_takes_its_cpu_budget_at_ten_thousand_records() {
     const NEW_BUDGET: u64 = 10_500;
     let budget =
         |new: bool| std::time::Duration::from_micros(if new { NEW_BUDGET } else { EDIT_BUDGET });
-    let mut measured = Measured::new().await;
     let mut over = Vec::new();
+    // Each size is a workspace of its own: what a write costs must not depend on the writes
+    // the size before it left in the record the test writes.
     for records in [3_000, 10_000] {
+        let mut measured = Measured::new().await;
         measured.fill(records, 1024).await;
         let [edit, new] = measured.cost(200).await;
         eprintln!(
@@ -383,8 +387,8 @@ async fn a_write_takes_its_cpu_budget_at_ten_thousand_records() {
                 ));
             }
         }
+        measured.server.shutdown().await;
     }
-    measured.server.shutdown().await;
     assert!(over.is_empty(), "a write takes its CPU budget: {over:?}");
 }
 
