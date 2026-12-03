@@ -3309,7 +3309,7 @@ const OWN_CALL_PATIENCE: std::time::Duration = std::time::Duration::from_secs(60
 ///
 /// # Errors
 /// Why the change was refused, failed or stopped, or that it did not end in time.
-async fn own_call_made(
+pub(crate) async fn own_call_made(
     daemon: &tilo_session_client::daemon_documents::DaemonShell,
     workspace: &str,
     request: tilo_actions::remote::InvokeRequest,

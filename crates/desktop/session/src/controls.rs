@@ -96,9 +96,9 @@ pub enum SessionCommand {
     PasteFiles { destination: String },
     /// Type in the next of the person's keyboard input sources.
     NextInputSource,
-    /// Ask the person whether to uninstall `app` , by its entry's id or the name they know it by:
-    /// the question stands until they answer it, as it does when the app list asks.
-    AskUninstall { app: String },
+    /// Uninstall `app` from its workspace, as the person's own call of the workspace's
+    /// `uninstall-app`: the device's Apps action, the same one a press on the app's Remove makes.
+    UninstallApp { app: String },
     /// Open the menu of the window in front, as a press on the "…" in its bar does: what
     /// `Super+F10` and a controller's Actions button ask.
     OpenWindowMenu,
@@ -196,7 +196,7 @@ pub enum ScreenEffect {
     PowerMenu,
 }
 
-pub(crate) use tilo_device_surfaces::controls::{App, Apps, NightLightEffect};
+pub(crate) use tilo_device_surfaces::controls::{App, Apps, AppsEffect, NightLightEffect};
 
 /// The screen magnifier.
 #[derive(Clone, Debug, PartialEq, tilo_resource::Effect)]
@@ -211,19 +211,6 @@ pub enum MagnifierEffect {
     /// Zoom out
     #[effect(kind = "undoable", label = "session-magnifier-zoom-out")]
     ZoomOut,
-}
-
-/// The questions about the person's apps: whether to uninstall one.
-#[derive(Clone, Debug, PartialEq, tilo_resource::Effect)]
-#[effect(operation = "so.tilo.session.apps")]
-pub enum AppsEffect {
-    /// Ask to uninstall an app
-    #[effect(kind = "undoable", label = "session-apps-uninstall")]
-    Uninstall {
-        /// The app's name
-        #[param("The app's name")]
-        app: String,
-    },
 }
 
 impl InputEffect {
@@ -258,14 +245,6 @@ impl MagnifierEffect {
             Self::Toggle => SessionCommand::Magnifier(Magnify::Toggle),
             Self::ZoomIn => SessionCommand::Magnifier(Magnify::ZoomIn),
             Self::ZoomOut => SessionCommand::Magnifier(Magnify::ZoomOut),
-        }
-    }
-}
-
-impl AppsEffect {
-    fn command(&self) -> SessionCommand {
-        match self {
-            Self::Uninstall { app } => SessionCommand::AskUninstall { app: app.clone() },
         }
     }
 }
@@ -313,8 +292,8 @@ fn magnifier_resource() -> ResourceSpec {
     ))
 }
 
-/// The questions about the person's apps: whether to uninstall one. The answer is the downloaded
-/// apps registry's own action, as from anywhere.
+/// The person's apps: uninstalling one from the workspace that runs it, as the card's Remove
+/// does. A downloaded program keeps the registry's question, as from anywhere.
 fn apps_resource() -> ResourceSpec {
     tilo_resource::offer::<AppsEffect>(tilo_resource::typed_resource::<AppsRoot>(
         APPS_RESOURCE,
@@ -344,7 +323,10 @@ pub(crate) fn command_of(
             .map(|effect| effect.command()),
         APPS_RESOURCE => AppsEffect::from_payload(&encoded.payload)
             .ok()
-            .map(|effect| effect.command()),
+            .map(|effect| {
+                let AppsEffect::Uninstall { app } = effect;
+                SessionCommand::UninstallApp { app }
+            }),
         _ => None,
     };
     command.ok_or_else(|| ApiError::Failed("not a session command".into()))
@@ -393,33 +375,37 @@ fn installed_apps() -> Apps {
                         .to_owned(),
                     category: app.category.clone().unwrap_or_default(),
                     pending: None,
+                    removable: false,
                 })
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
     #[cfg(target_os = "linux")]
-    let (workspace_apps, may_open) = {
-        let (apps, may_open) = crate::workspace_apps::current();
-        (apps, Some(may_open))
+    let (workspace_apps, may_open, removable) = {
+        let (apps, may_open, removable) = crate::workspace_apps::current();
+        (apps, Some(may_open), removable)
     };
     // No workspace answers what its person may open on this platform: what is installed here is
     // theirs.
     #[cfg(not(target_os = "linux"))]
-    let (workspace_apps, may_open) = (Vec::new(), None);
-    listed_apps(workspace_apps, packages, may_open.as_ref())
+    let (workspace_apps, may_open, removable) =
+        (Vec::new(), None, std::collections::BTreeMap::new());
+    listed_apps(workspace_apps, packages, may_open.as_ref(), &removable)
 }
 
 /// [`installed_apps`] for the apps `workspace_apps` names the workspaces run, each first, and
 /// this computer's `packages` the person may open (`may_open`, every one where nothing answers
-/// it): an app named by both once.
+/// it): an app named by both once, marked removable where a workspace lets the person remove it.
 fn listed_apps(
     workspace_apps: Vec<tilo_runtime::in_process::App>,
     packages: Vec<App>,
     may_open: Option<&std::collections::BTreeSet<String>>,
+    removable: &std::collections::BTreeMap<String, String>,
 ) -> Apps {
     let mut installed: Vec<App> = workspace_apps
         .into_iter()
         .map(|row| App {
+            removable: removable.contains_key(&row.key),
             key: row.key,
             name: row.name,
             icon: row.icon,
@@ -492,6 +478,11 @@ impl Service for SessionControls {
         action: &str,
         arguments: &Map<String, Value>,
     ) -> Result<Started, ApiError> {
+        // The person's own press changes their apps; a program of theirs asks the workspace's
+        // published action as itself, never through their press.
+        if resource == APPS_RESOURCE && !tilolang_tilo::page::pressed() {
+            return Err(ApiError::Failed("only the person presses this".to_owned()));
+        }
         let address = ActionAddress::new(resource, action);
         let command = command_of(&resources(), &address, arguments)?;
         self.commands.borrow_mut().push(command);
@@ -611,8 +602,8 @@ impl crate::Session {
                 });
                 Ok(())
             }
-            SessionCommand::AskUninstall { app } => {
-                self.shared.ask_uninstall(&app);
+            SessionCommand::UninstallApp { app } => {
+                self.uninstall(app);
                 Ok(())
             }
             SessionCommand::SetTouchpad { on } => {
@@ -627,6 +618,48 @@ impl crate::Session {
                 Ok(())
             }
         }
+    }
+
+    /// Uninstall `app` from its workspace as the person's own call of the workspace's
+    /// `uninstall-app`: the device's Apps action, and the same one a press on the app's Remove
+    /// makes. A program the downloaded registry holds is the question's, as the app list and
+    /// search's row ask it. What goes wrong is said where the person pressed.
+    #[cfg(target_os = "linux")]
+    fn uninstall(&self, app: String) {
+        use crate::app_sheets::app_named;
+        use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
+        let held = self.shared.downloaded_apps();
+        if held.is_some_and(|reading| app_named(&reading, &app).is_some()) {
+            self.shared.ask_uninstall(&app);
+            return;
+        }
+        let Some(workspace) = crate::workspace_apps::current().2.remove(&app) else {
+            let refused =
+                crate::notices::press_refused_notice(&t("session-apps-uninstall-no-workspace"));
+            self.shared.notifications.borrow().tell(&refused);
+            return;
+        };
+        let request = InvokeRequest::plain(
+            RemoteActionTarget::workspace_governance(
+                &workspace,
+                tilo_peer_state::signed_actions::UNINSTALL_APP,
+            ),
+            Map::from_iter([("app".to_owned(), Value::String(app))]),
+        );
+        let at = self.shared.daemon.clone();
+        let served = std::sync::Arc::clone(&self.shared.served_services);
+        self.shared.daemon.runtime().spawn(async move {
+            if let Err(reason) = crate::shell::own_call_made(&at, &workspace, request).await {
+                // What the workspace refused is the person's to read where they pressed.
+                served.refuse(&reason);
+            }
+        });
+    }
+
+    /// A session on a host with no workspace link asks the person, as the app list does.
+    #[cfg(not(target_os = "linux"))]
+    fn uninstall(&self, app: String) {
+        self.shared.ask_uninstall(&app);
     }
 
     /// Open the menu of the window in front by pressing the control in its bar that opens it, as
@@ -656,6 +689,7 @@ impl crate::Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     tilo_test_env::scenario! {
         fn the_sessions_controls_are_actions_over_the_state_their_resources_read;
@@ -740,7 +774,7 @@ mod tests {
                 category: String::new(),
                 pending: Some(reason.into()),
             };
-            let listed = listed_apps(vec![app], Vec::new(), None);
+            let listed = listed_apps(vec![app], Vec::new(), None, &BTreeMap::new());
             assert!(
                 listed
                     .installed
@@ -779,13 +813,14 @@ mod tests {
                 icon: String::new(),
                 category: String::new(),
                 pending: None,
+                removable: false,
             };
             let packages = vec![
                 package("so.tilo.notes", "Notes"),
                 package("so.tilo.vault", "Vault"),
             ];
             let may_open = std::collections::BTreeSet::from(["so.tilo.notes".to_owned()]);
-            let listed = listed_apps(Vec::new(), packages, Some(&may_open));
+            let listed = listed_apps(Vec::new(), packages, Some(&may_open), &BTreeMap::new());
             let keys: Vec<&str> = listed.installed.iter().map(|app| app.key.as_str()).collect();
             assert_eq!(
                 keys,

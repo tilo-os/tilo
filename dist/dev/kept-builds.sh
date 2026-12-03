@@ -76,7 +76,8 @@ check_inputs() {
                 crates/ui/ui-graph/components.json Cargo.toml Cargo.lock .cargo vendor \
                 ':(exclude)crates/lang/*/tests/**' \
                 ':(exclude)crates/lang/*/benches/**' \
-                ':(exclude)crates/lang/*/examples/**' ;;
+                ':(exclude)crates/lang/*/examples/**'
+            included_files ;;
         chromium-engine)
             printf '%s\n' scripts/browser crates/engines/chromium-host crates/engines/chromium-blocker ;;
         nested-session-fonts)
@@ -96,6 +97,33 @@ check_inputs() {
                 *) return 1 ;;
             esac ;;
     esac
+}
+
+# The files outside `crates/lang` the compiler's own code embeds with `include_str!` or
+# `include_bytes!`, a line each: a compiler built from other bytes than these is another program,
+# so a tree that changed one builds its own. A path a macro builds from a literal prefix
+# (`concat!("../../examples/apps/", $name, "/app.tl")`) is named by that prefix, so a file added
+# under it is an input too. `crates/lang` itself is named whole by the caller, so these are the
+# paths only the embeds reach.
+included_files() {
+    python3 - "$tree" <<'PY'
+import os, re, sys
+root = os.path.abspath(sys.argv[1])
+embedding = re.compile(r'include_(?:str|bytes)!\s*\(\s*(concat!\s*\(\s*)?"([^"]+)"')
+found = set()
+for directory, children, names in os.walk(os.path.join(root, "crates", "lang")):
+    # The compiler's tests, benches and examples are no part of its binary.
+    children[:] = [child for child in children if child not in ("tests", "benches", "examples")]
+    for name in [name for name in names if name.endswith(".rs")]:
+        text = open(os.path.join(directory, name), errors="replace").read()
+        for match in embedding.finditer(text):
+            target = os.path.normpath(os.path.join(directory, match.group(2)))
+            relative = os.path.relpath(target, root)
+            if not relative.startswith(("..", "crates/lang")) and (
+                    match.group(1) or os.path.isfile(target)):
+                found.add(relative)
+sys.stdout.write("".join(f"{relative}\n" for relative in sorted(found)))
+PY
 }
 
 # The local packages `check`'s declared `cargo` build links, from `cargo tree`: the graph the

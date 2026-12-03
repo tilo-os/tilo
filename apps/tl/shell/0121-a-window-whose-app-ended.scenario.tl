@@ -8,6 +8,7 @@ scenario "a window whose app ended" {
     let one = a_strip(a, row, "Notes", 1000)
     let place = a_foreign_place(a, one, 1, "Notes")
     a.front = one
+    stage(device.apps, device.Apps(installed: installed_apps()))
     stage(
         device.windows,
         device.Windows(

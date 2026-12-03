@@ -438,6 +438,7 @@ session-report-recording = Aufnahme
 session-report-picture = Bildschirmfoto
 session-apps = Apps
 session-apps-uninstall = Eine App deinstallieren
+session-apps-uninstall-no-workspace = Diese App läuft in keinem Arbeitsbereich, den Sie ändern dürfen.
 session-param-app = Der Name der App
 
 ## A timer Clocks ran in the background has come due.

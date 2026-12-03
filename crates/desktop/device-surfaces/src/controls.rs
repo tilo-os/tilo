@@ -31,6 +31,19 @@ pub enum NightLightEffect {
     },
 }
 
+/// The apps this device lists: what a person does with one, as `session:apps` publishes it.
+#[derive(Clone, Debug, PartialEq, tilo_resource::Effect)]
+#[effect(operation = "so.tilo.session.apps")]
+pub enum AppsEffect {
+    /// Uninstall an app from the workspace
+    #[effect(kind = "undoable", label = "session-apps-uninstall")]
+    Uninstall {
+        /// The app's name
+        #[param("The app's name")]
+        app: String,
+    },
+}
+
 /// The applications installed on this device, as `session:apps` publishes them: what the
 /// launcher lists and opens.
 #[derive(
@@ -61,6 +74,11 @@ pub struct App {
     /// reads as not pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<String>,
+    /// Whether a workspace this device holds runs it and lets the person remove it there: false
+    /// for a program installed only on this computer, which no workspace removes. A row a peer
+    /// wrote before this field reads as not removable.
+    #[serde(default)]
+    pub removable: bool,
 }
 
 /// The night light as a view of another language reads it (`device.night_light`).
@@ -72,8 +90,8 @@ pub(crate) fn night_light_surface() -> tilo_resource::surface::Surface {
     )
 }
 
-/// The apps as a view of another language reads them (`device.apps`).
+/// The apps as a view of another language reads and changes them (`device.apps`).
 #[must_use]
 pub(crate) fn apps_surface() -> tilo_resource::surface::Surface {
-    tilo_resource::surface::reading_surface::<Apps, tilo_resource::NoEffect>("apps", "Apps")
+    tilo_resource::surface::reading_surface::<Apps, AppsEffect>("apps", "Apps")
 }

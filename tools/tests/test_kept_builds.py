@@ -169,6 +169,27 @@ class KeptBuildsTests(unittest.TestCase):
         self.assertEqual(self.run_helper("kept", "--index", "session-tilolang").returncode, 1)
         self.assertEqual(self.run_helper("kept", "session-tilolang").returncode, 0)
 
+    def test_a_compiler_that_embeds_a_file_outside_its_crates_is_that_files(self):
+        self.git("checkout", "-q", self.kept)
+        compiler = self.tree / "crates/lang/tilolang/x.rs"
+        compiler.write_text(
+            'const PARTS: &str = include_str!("../../../apps/tl/shell/parts.tl");\n')
+        shell = self.tree / "apps/tl/shell"
+        shell.mkdir(parents=True)
+        (shell / "parts.tl").write_text("the shell's card\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "a compiler embedding the shell")
+        embedding = self.git("rev-parse", "HEAD")
+        env = dict(self.environment, T_FAKE_SHA=embedding)
+        # A file the compiler does not embed is no input of it: this tree is the kept head's.
+        (self.tree / "crates/ui/y.rs").write_text("ui changed\n")
+        held = self.run_helper("kept", "session-tilolang", env=env)
+        self.assertEqual(held.returncode, 0, held.stderr)
+        self.assertEqual(held.stdout.strip(), f"{embedding} rkept")
+        # The file its code embeds is: a change to it builds this tree's own compiler.
+        (shell / "parts.tl").write_text("the shell's card, changed\n")
+        self.assertEqual(self.run_helper("kept", "session-tilolang", env=env).returncode, 1)
+
     def test_taking_no_kept_build_is_a_wait_of_zero(self):
         env = dict(self.environment, TILO_KEPT_WAIT="0")
         self.assertEqual(self.run_helper("kept", "c", env=env).returncode, 1)

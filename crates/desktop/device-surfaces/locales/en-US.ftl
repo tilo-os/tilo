@@ -2,6 +2,8 @@
 # surface is published.
 
 session-night-light-toggle = Turn the night light on or off
+session-apps-uninstall = Uninstall an app
+session-apps-uninstall-app = The app's name
 session-notice-press = Press the notice's button
 session-notice-hide = Dismiss the notice
 session-browse-to = Show a folder

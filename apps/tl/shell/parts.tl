@@ -139,34 +139,46 @@ view missing_card(w: device.Window, what: Text) {
 
 /// The card of a window whose app ended or could not open.
 view ended_card(w: device.Window, e: device.Ended) {
-    row(fill, align: .center, distribute: .center, padding: .group) {
-        ui.Card {
-            stack(gap: .tight) {
-                ui.Badge("App ended", tone: .warning)
-                ui.Text(e.what, role: .title)
-                if e.why != "" {
-                    ui.Text(e.why, secondary: true)
-                }
-                if e.said != "" {
-                    ui.Quote(e.said)
-                }
-                if e.details != "" {
-                    ui.DisclosureRow("Details") {
-                        ui.Text(e.details, role: .caption, secondary: true)
+    // A card taller than the window at a large text scrolls rather than reaching past it: the
+    // answers stay reachable at every size the person reads at.
+    ui.Scroll(fill, centre: true) {
+        row(align: .center, distribute: .center, padding: .group) {
+            ui.Card {
+                stack(gap: .tight) {
+                    ui.Badge("App ended", tone: .warning)
+                    ui.Text(e.what, role: .title)
+                    if e.why != "" {
+                        ui.Text(e.why, secondary: true)
                     }
-                }
-                row(gap: .tight, align: .center, wrap: true) {
-                    if let label = e.retry {
-                        ui.Button(label) {
-                            on press: session.reopen_closed(window: w.key)
-                        }
-                    } else {
-                        ui.Button("Reopen") {
-                            on press: session.reopen_closed(window: w.key)
+                    if e.said != "" {
+                        ui.Quote(e.said)
+                    }
+                    if e.details != "" {
+                        ui.DisclosureRow("Details") {
+                            ui.Text(e.details, role: .caption, secondary: true)
                         }
                     }
-                    ui.Button("Dismiss", role: .plain) {
-                        on press: session.close_tab(window(w))
+                    row(gap: .tight, align: .center, wrap: true) {
+                        if let label = e.retry {
+                            ui.Button(label) {
+                                on press: session.reopen_closed(window: w.key)
+                            }
+                        } else {
+                            ui.Button("Reopen") {
+                                on press: session.reopen_closed(window: w.key)
+                            }
+                        }
+                        ui.Button("Dismiss", role: .plain) {
+                            on press: session.close_tab(window(w))
+                        }
+                        if w.app_key != ""
+                            and device.apps.installed.any(
+                                listed -> listed.key == w.app_key and listed.removable,
+                            ) {
+                            ui.Button("Remove the app", role: .destructive) {
+                                on press: device.uninstall(device.apps, app: w.app_key)
+                            }
+                        }
                     }
                 }
             }

@@ -2,6 +2,8 @@
 # gelesen, wenn eine Oberfläche veröffentlicht wird.
 
 session-night-light-toggle = Nachtlicht ein- oder ausschalten
+session-apps-uninstall = Eine App deinstallieren
+session-apps-uninstall-app = Der Name der App
 session-notice-press = Die Schaltfläche des Hinweises drücken
 session-notice-hide = Den Hinweis verwerfen
 session-browse-to = Einen Ordner zeigen

@@ -16,7 +16,9 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tilo_action_services::downloaded_apps::{self as wire, DownloadedApps, DownloadedDoing};
+use tilo_action_services::downloaded_apps::{
+    self as wire, DownloadedApp, DownloadedApps, DownloadedDoing,
+};
 use tilo_app_launch::downloaded;
 use tilo_service::{Answer, AskSender, Asked, Question, Services};
 
@@ -420,15 +422,13 @@ fn question(reading: Option<&DownloadedApps>, asked: &str) -> Option<UninstallQu
 
 /// The app of `reading` that `asked` names: by its entry's id, or by the name the person knows it
 /// by (trimmed, in any case).
-fn app_named<'a>(reading: &'a DownloadedApps, asked: &str) -> Option<&'a wire::DownloadedApp> {
-    let asked = asked.trim();
-    reading
-        .apps
+pub(crate) fn app_named<'a>(held: &'a DownloadedApps, name: &str) -> Option<&'a DownloadedApp> {
+    let asked = name.trim();
+    held.apps
         .iter()
         .find(|app| app.desktop_id == asked)
         .or_else(|| {
-            reading
-                .apps
+            held.apps
                 .iter()
                 .find(|app| app.name.eq_ignore_ascii_case(asked))
         })

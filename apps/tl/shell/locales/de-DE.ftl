@@ -2107,6 +2107,7 @@ d-tbvykixf = Abgestürzte Karte
 d-uqz7mvss = Karte beendeter App
     .w-app-ended = App beendet
     .w-reopen = Wieder öffnen
+    .w-remove-the-app = App entfernen
     .w-dismiss = Verwerfen
     .w-details = Details
 

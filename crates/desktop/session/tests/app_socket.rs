@@ -318,6 +318,36 @@ fn an_app_that_invokes_what_the_session_cannot_do_is_told_why() {
     }
 }
 
+/// An app of the person's cannot remove one of their apps: the session's apps action is the
+/// person's own press, and a program's call of it is refused in the words they read.
+#[test]
+fn an_app_cannot_uninstall_an_app_from_its_persons_list() {
+    let root = crate::common::private_home();
+    let mut stage = started_with_sound(root.path(), &root.path().join("collab.sock"));
+    let wire = connect(&mut stage);
+
+    let (seen, received) = std::sync::mpsc::channel();
+    let app = std::thread::spawn(move || {
+        app_runtime().block_on(async {
+            let client = client(wire);
+            let arguments = json!({ "app": "so.tilo.tasks" });
+            let receipt = client
+                .services()
+                .invoke("session:apps", "uninstall", arguments.as_object().unwrap())
+                .await
+                .expect("the session answers the invocation");
+            let _ = seen.send(receipt);
+        });
+    });
+    let receipt = until_the_app_is_done(&mut stage.session, &received);
+    app.join().expect("the app's thread");
+
+    assert!(
+        matches!(&receipt, Receipt::Refused { .. }),
+        "a program does not remove the person's app: {receipt:?}"
+    );
+}
+
 /// The record of a desktop that stopped responding, as the crash log writes it.
 const FREEZE: &str = "2026-10-24-225201-412-freeze.log";
 const FREEZE_STACK: &str = "Mutex::lock_contended";

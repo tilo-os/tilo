@@ -605,7 +605,7 @@ impl ServedServices {
 
     /// Keep `reason`, what the dispatch refused of a held press, for the person to be told on the
     /// loop's next pass, and wake the loop to show it.
-    fn refuse(&self, reason: &str) {
+    pub(crate) fn refuse(&self, reason: &str) {
         self.refused
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

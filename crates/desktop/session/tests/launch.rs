@@ -579,6 +579,8 @@ const PROBE: &str = "so.tilo.probe";
 /// What the person reads for [`PROBE`]: the name its package gives it, which its window bar says
 /// and its tab takes.
 const PROBE_NAME: &str = "Probe";
+/// The default app a workspace runs that the tests of the card's Remove open.
+const NOTES: &str = "so.tilo.notes";
 
 /// Install [`PROBE`] in `home` 's own app store, and write the launcher the session starts it
 /// through: it records the pid of every start and runs, as the app would, until the test is over.
@@ -773,6 +775,16 @@ fn session_through(
     launcher: &tilo_test_env::StandIn,
     bus: Option<&tilo_test_env::PrivateBus>,
 ) -> (crate::common::held::Hosted, Rc<Apps>, Arc<Launches>) {
+    session_through_on(home, launcher, bus, tilo_session::AppSocket::Off)
+}
+
+/// [`session_through`] with `app_socket` configured for the app wire.
+fn session_through_on(
+    home: &mut tilo_test_env::TestHome,
+    launcher: &tilo_test_env::StandIn,
+    bus: Option<&tilo_test_env::PrivateBus>,
+    app_socket: tilo_session::AppSocket,
+) -> (crate::common::held::Hosted, Rc<Apps>, Arc<Launches>) {
     let socket = home.runtime().join("wayland-7");
     let mut environment = tilo_app_launch::SessionEnvironment::from_process();
     environment.wayland_socket = Some(socket);
@@ -819,6 +831,7 @@ fn session_through(
         // shell alone do.
         collab: desktop.is_none(),
         desktop,
+        app_socket,
         ..Options::default()
     };
     let mut session = crate::common::held::hosted(
@@ -2857,4 +2870,135 @@ fn a_window_an_app_asks_for_fills_the_place_that_waits() {
         "the shell holds a place for the window"
     );
     window_takes_the_place(&mut session, place, &started);
+}
+
+/// An app the person removes from its card is gone from the workspace: the card's press calls
+/// the device's Apps action by name, whose call removes the app where the workspace keeps it, and
+/// the list the card read no longer names it.
+#[test]
+fn an_app_the_person_removes_from_its_card_is_gone_from_the_workspace() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    crate::common::dev_apps::install_named(&home.data().join("tilo-apps"), &[NOTES]);
+    let started = home.home().join("starts");
+    // The launcher the session starts Notes through ends before it binds a window: the app could
+    // not open, and its place says so with the card, whose Remove is the person's.
+    let launcher = tilo_test_env::stand_in(
+        home.home().join("tilo-launcher"),
+        &format!("printf '%s\\n' \"$$\" >> '{}'\nexit 3\n", started.display()),
+    )
+    .unwrap();
+    let app_socket = tilo_session::AppSocket::At(home.runtime().join("collab.sock"));
+    let (mut hosted, apps, _launches) = session_through_on(&mut home, &launcher, None, app_socket);
+    let session = &mut hosted.session;
+    let (workspace, _) = crate::common::wait_for(session, "the workspace in front", |session| {
+        let (id, owner) = front_workspace(session);
+        (!id.is_empty()).then_some((id, owner))
+    });
+    // The workspace runs Notes, and the person there may remove it.
+    crate::common::wait_for(
+        session,
+        "the workspace's Notes in the apps list",
+        |session| session.read("session:apps").filter(listed_in).map(drop),
+    );
+    apps.start(
+        &tilo_app_launch::Launch::Package {
+            app: NOTES.to_owned(),
+            open: None,
+        },
+        &apps.workspace_named(&workspace),
+    )
+    .expect("the app is asked for");
+    let before = crate::common::wait_for(session, "the history to read", |session| {
+        session.read("workspace.activity").and_then(|activity| {
+            activity["feed"]["total"]
+                .as_u64()
+                .filter(|total| *total > 0)
+        })
+    });
+    crate::common::wait_for(session, "the card's Remove", |session| {
+        session
+            .accessible_labels()
+            .iter()
+            .any(|label| label == "Remove the app")
+            .then_some(())
+    });
+    crate::common::press_at(session, "Remove the app", WIDTH, HEIGHT);
+
+    // The workspace removed it: the reading the card was drawn from no longer lists it, and the
+    // history holds the removal as it holds the Store's own, a change of the apps the workspace
+    // runs.
+    crate::common::wait_for(session, "the app gone from the apps list", |session| {
+        session
+            .read("session:apps")
+            .filter(|apps| !listed_in(apps))
+            .map(drop)
+    });
+    crate::common::wait_for(session, "the removal in the history", |session| {
+        session.read("workspace.activity").and_then(|activity| {
+            activity["feed"]["total"]
+                .as_u64()
+                .filter(|total| *total > before)
+        })
+    });
+}
+
+/// Whether the apps reading lists Notes as one the person may remove from a workspace.
+fn listed_in(apps: &serde_json::Value) -> bool {
+    apps["installed"].as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|row| row["key"] == NOTES && row["removable"].as_bool() == Some(true))
+    })
+}
+
+/// An uninstall the device cannot place is said where the person pressed, as a press of theirs
+/// that did not run, in words they read, rather than kept in a list nothing draws.
+#[test]
+fn an_uninstall_the_device_cannot_place_is_said_on_the_shell() {
+    use tilo_session::daemon_fixture::TestDaemon;
+
+    // A workspace the shell shows but no workspace this device holds runs the app: nothing of
+    // the person's is the app's to change.
+    const UNHELD: &str = "5c07c075-0000-4000-8000-0000000000a1";
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let daemon = TestDaemon::start();
+    let person = hex::encode(daemon.certificate().user_public_key);
+    let mut session = crate::common::headless(Options {
+        collab: false,
+        shell_link: Some(daemon.shell_link()),
+        ..Options::default()
+    });
+    session
+        .handle()
+        .replace_tree(crate::common::held::layout(UNHELD, &person));
+    crate::common::wait_for(&mut session, "the workspace is in front", |session| {
+        session
+            .handle()
+            .read(|tree| {
+                tree.active_workspace()
+                    .map(|workspace| workspace.id().to_string())
+            })
+            .filter(|in_front| in_front == UNHELD)
+    });
+    invoke(
+        &mut session,
+        "session:apps",
+        "uninstall",
+        serde_json::json!({"app": "so.tilo.notes"}),
+    );
+    let said = crate::common::wait_for(&mut session, "the refusal said on the shell", |session| {
+        session.step(Duration::from_millis(10)).unwrap();
+        session
+            .notifications()
+            .log()
+            .active()
+            .iter()
+            .find(|notice| notice.title == "That action did not run")
+            .map(|notice| notice.body.clone())
+    });
+    assert_eq!(
+        said, "This app runs in no workspace you may change.",
+        "the person is told, in their own words, why it did not run"
+    );
 }

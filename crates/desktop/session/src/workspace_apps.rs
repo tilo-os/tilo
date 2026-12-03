@@ -63,20 +63,28 @@ pub(crate) fn generation() -> u64 {
     MOVED.load(Ordering::Acquire)
 }
 
-/// The apps the workspaces hold now that the person may open, each with why it runs none yet,
-/// and the apps the person may open in any of them: what filters this computer's own packages
-/// too. Until a workspace answered, none of its apps is listed.
-pub(crate) fn current() -> (Vec<App>, BTreeSet<String>) {
+/// The apps the workspaces hold now that the person may open, each with why it runs none yet;
+/// the apps the person may open in any of them, which also filters this computer's own packages;
+/// and the apps the person may remove, each with the workspace that runs it, by their ids. Until a
+/// workspace answered, none of its apps is listed.
+pub(crate) fn current() -> (Vec<App>, BTreeSet<String>, BTreeMap<String, String>) {
     let Some(view) = VIEW.get() else {
-        return (Vec::new(), BTreeSet::new());
+        return (Vec::new(), BTreeSet::new(), BTreeMap::new());
     };
     let mut rows = Vec::new();
     let mut openable = BTreeSet::new();
+    let mut removable = BTreeMap::new();
     for workspace in view.workspaces() {
+        let id = workspace.to_string();
         let apps = view.apps(workspace);
-        let Some(may_open) = answered(&workspace.to_string(), &apps) else {
+        let Some(may_open) = answered(&id, &apps) else {
             continue;
         };
+        // Who the person is there decides whether they may change the apps the workspace runs:
+        // an owner or an administrator, as the workspace's own policy reads them.
+        for (app, _) in apps.iter().filter(|_| view.administers(&id)) {
+            removable.entry(app.clone()).or_insert_with(|| id.clone());
+        }
         // An app no version of which runs here yet is not this device's to open, so the
         // catalogue lists it nowhere: it waits, as the workspace says why.
         rows.extend(apps.into_iter().filter(|(app, pending)| {
@@ -84,7 +92,7 @@ pub(crate) fn current() -> (Vec<App>, BTreeSet<String>) {
         }));
         openable.extend(may_open);
     }
-    (app_rows(rows), openable)
+    (app_rows(rows), openable, removable)
 }
 
 /// The apps the person may open in `workspace`, as last answered: asked (again) when its apps

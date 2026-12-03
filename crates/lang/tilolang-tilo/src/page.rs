@@ -470,8 +470,8 @@ pub fn is_unadmitted() -> bool {
 }
 
 /// Whether this thread runs a call the person made with a press the host attested
-/// ([`answering`]).
-pub(crate) fn pressed() -> bool {
+/// ([`answering`]): what only their own act changes, as the apps the shell lists.
+pub fn pressed() -> bool {
     PRESSED.with(std::cell::Cell::get)
 }
 
