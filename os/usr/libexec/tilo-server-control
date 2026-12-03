@@ -27,7 +27,7 @@ set -uo pipefail
 
 request="${TILO_SERVER_CONTROL_REQUEST:-/var/lib/tilo/state/control.request}"
 result="${TILO_SERVER_CONTROL_RESULT:-/var/lib/tilo/state/control.result}"
-deployment="${TILO_SERVER_CONTROL_DEPLOYMENT:-/usr/libexec/tilo-deployment}"
+rollback_service="${TILO_SERVER_CONTROL_ROLLBACK_SERVICE:-tilo-deployment-rollback.service}"
 journal="${TILO_SERVER_CONTROL_JOURNAL:-journalctl}"
 systemctl="${TILO_SERVER_CONTROL_SYSTEMCTL:-systemctl}"
 update_service="${TILO_SERVER_CONTROL_UPDATE_SERVICE:-bootc-fetch-apply-updates.service}"
@@ -160,7 +160,9 @@ case "$verb" in
         fi
         ;;
     rollback)
-        if out=$("$deployment" rollback --yes 2>&1); then
+        # The rollback rewrites the boot loader's entries on /boot and the ESP, which this
+        # helper's sandbox keeps read-only: its own unit does it, as the desktop's does.
+        if out=$("$systemctl" start "$rollback_service" 2>&1); then
             ok=1 body="boots the previous system from now on"
         else
             ok=0 body=$out
