@@ -2596,8 +2596,13 @@ impl Widget for VirtualRows {
             let at = f64::from(laid.location.y + laid.size.height);
             let past_most =
                 !self.fit_rows && self.natural_end() >= NATURAL_MOST && at >= NATURAL_MOST - 0.5;
-            if (self.rect.height() - at).abs() < 0.5
-                && (at - self.natural_end()).abs() > 0.5
+            // The list's own end and the room its natural node ends on are one end rounded two
+            // ways: on the device pixel grid they sit a pixel apart, which is no disagreement. A
+            // line the solve measured taller than the height it was kept at leaves the two further
+            // apart than that, and the grid is laid out again at its rows.
+            let rounded_apart = 1.0 / f64::from(tilo_ui_base::widget::layout::device_scale()) + 0.5;
+            if (self.rect.height() - at).abs() < rounded_apart
+                && (at - self.natural_end()).abs() > rounded_apart
                 && !past_most
             {
                 self.remount = true;

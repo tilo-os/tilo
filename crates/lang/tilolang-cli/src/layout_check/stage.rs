@@ -843,6 +843,60 @@ mod tests {
         (packages, staged)
     }
 
+    /// A screen's box around the grid: the grid's own box and its cards', in the window's pixels.
+    fn grid_and_cards(window: &Driver) -> (ui::kurbo::Rect, Vec<ui::kurbo::Rect>) {
+        fn walk(
+            node: &ui::headless::InspectionNode,
+            grid: &mut Option<ui::kurbo::Rect>,
+            cards: &mut Vec<ui::kurbo::Rect>,
+        ) {
+            let rect = |[x, y, w, h]: [f64; 4]| ui::kurbo::Rect::new(x, y, x + w, y + h);
+            if node.widget == "MediaGrid" {
+                *grid = Some(rect(node.rect));
+            } else if node.widget == "MediaCard" {
+                cards.push(rect(node.rect));
+            }
+            for child in &node.children {
+                walk(child, grid, cards);
+            }
+        }
+        let mut grid = None;
+        let mut cards = Vec::new();
+        walk(&window.inspection().root, &mut grid, &mut cards);
+        (grid.expect("the grid stands"), cards)
+    }
+
+    /// The Appearance page's wallpaper grid, laid out at the person's text size and again with the
+    /// text grown: the grid's box ends where its pictures do both times. The grid builds its lines
+    /// from the heights it kept, so a line the solve measures taller must ask for the solve that
+    /// lays the grid out at it.
+    #[test]
+    fn a_wallpaper_grid_is_as_tall_as_its_pictures_with_the_text_grown() {
+        tilo_app_window::i18n::ensure();
+        let (_packages, mut staged) = staged_over("settings", "the wallpaper picker", (1920, 1080));
+        let input = tilo_ui_base::interaction::InteractionEnvironment::POINTER;
+        for (what, theme) in [
+            ("the person's text size", tilo_ui_base::Theme::light()),
+            (
+                "the text grown 1.5×",
+                tilo_ui_base::Theme::light().with_text_scale(1.5),
+            ),
+        ] {
+            staged
+                .lay_out((1920, 1080), theme, input, 1.0)
+                .expect("the Appearance page lays out");
+            let (grid, cards) = grid_and_cards(staged.harness());
+            let pictures_end = cards
+                .iter()
+                .map(|card| card.y1)
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                (grid.y1 - pictures_end).abs() < 1.5,
+                "the grid's box ends where its pictures do at {what}: {grid:?} and {pictures_end}"
+            );
+        }
+    }
+
     /// An agent's invocation of `descriptor` lands on `control`, where the app binds the action,
     /// and its marker comes to rest there (captured as `name`): where the marker drew.
     fn agent_acts_at(
