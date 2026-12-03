@@ -739,6 +739,9 @@ answer_owner() {
     fi
     sleep 1
   done
+  # What the press answered, what the screen still offered, and what the record said last.
+  cat "$out/owner-answer-$invocation.txt" "$out/owner-asked-after-$invocation.json" >&2 || true
+  printf 'its record: %s\n' "${status:-still on the screen}" >&2
   die "the owner pressed \"$press\" for $invocation, and it still waits on their screen"
 }
 # The machine joins the owner's devices with the ticket the plan staged, which
