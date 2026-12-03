@@ -722,6 +722,7 @@ impl WindowFrame {
     /// Build the frame's own bar for `shape`: one bar tall, nothing in it while the app's
     /// header holds the bar, else its name — and never a second bar of the app's under it.
     fn build_bar(&mut self, shape: BarShape, m: &HeaderRowMetrics) {
+        let reshaped = self.shape != shape;
         self.shape = shape;
         let bar = shape != BarShape::Merged;
         if let Some(column) = self.column() {
@@ -731,7 +732,7 @@ impl WindowFrame {
             BarShape::Title => Some((self.name.clone().unwrap_or_default(), self.focused)),
             _ => None,
         };
-        if title == self.title && self.glyph == self.shown_glyph {
+        if !reshaped && title == self.title && self.glyph == self.shown_glyph {
             return;
         }
         self.title = title;
@@ -750,7 +751,9 @@ impl WindowFrame {
             .shown_glyph
             .map(|icon| Box::new(IconWidget::new(icon).sized(IconSize::Small)) as Element);
         let name = self.title.clone().filter(|(name, _)| !name.is_empty());
-        if glyph.is_none() && name.is_none() {
+        // The tabs are the bar of a window of several places, each with its own glyph: the
+        // window's glyph beside them would stand past the room they leave, at the window's edge.
+        if self.shape == BarShape::Tabs || (glyph.is_none() && name.is_none()) {
             return empty();
         }
         // The content's header row holds the bar: its slot is the app's glyph alone, one
@@ -1973,6 +1976,40 @@ mod tests {
             (body.y0 - bar.y1).abs() < 0.5 && (body.y1 - rect.y1).abs() < 0.5,
             "the place in front fills the window under the tabs: {body:?} under {bar:?}"
         );
+    }
+
+    /// The shell names every window's app glyph, tabbed or not: a window of several places
+    /// shows its tabs alone, and nothing of its bar stands past its edge.
+    #[test]
+    fn a_tabbed_window_shows_no_glyph_past_its_tabs() {
+        let rect = Rect::new(0.0, 0.0, 480.0, 360.0);
+        let mut frame = WindowFrame::from_props(
+            "w",
+            WindowFrameProps {
+                name: Some("Two notes".to_owned()),
+                glyph: Some("app-window".to_owned()),
+                focused: true,
+                tabs: Some(two_places()),
+                body: Some(Box::new(Spacer::new())),
+                ..WindowFrameProps::default()
+            },
+        );
+        laid_out(&mut frame, rect);
+        assert_eq!(frame.shape, BarShape::Tabs, "the tabs are the window's bar");
+        let own = frame.layers.children()[CONTENT].children();
+        let own = own[OWN_BAR].children();
+        let name = own[NAME].get_rect();
+        assert!(
+            name.width() < 0.5,
+            "the tabs name the window, so no glyph stands beside them: {name:?}"
+        );
+        for part in own {
+            let at = part.get_rect();
+            assert!(
+                at.x1 <= rect.x1 + 0.5,
+                "the bar's parts stand inside the window: {at:?} in {rect:?}"
+            );
+        }
     }
 
     /// Who opened a window shows on its tabs where the window stands: their face on the tab they
