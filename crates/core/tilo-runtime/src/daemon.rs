@@ -2258,9 +2258,12 @@ impl Native {
             }
         };
         let line = first.strip_suffix(b"\n").unwrap_or(&first);
+        // A follow of a call the device keeps for this very connection is read where it is kept.
+        let kept = |id: tilo_actions::InvocationId| self.answers.seated(seated.clone()).keeps(id);
         if asks_what_the_device_is(line)
             || asks_the_device_key(line)
             || (seated.seat.founding && asks_the_founding(line))
+            || followed(line).is_some_and(kept)
         {
             self.device_answered(stream, &seated, (first, rest, descriptors));
             return;
@@ -2304,7 +2307,7 @@ impl Native {
         // a founding waits on. What the device key does is answered at once too, from the key the
         // daemon took: never after the person's services start or a workspace is admitted, which
         // a signature does not depend on.
-        if follows_a_call(line)
+        if followed(line).is_some()
             || asks_what_the_device_is(line)
             || asks_the_device_key(line)
             || (seated.seat.founding && asks_the_founding(line))
@@ -3407,16 +3410,13 @@ fn read_some(stream: &Stream) -> io::Result<Vec<u8>> {
     Ok(chunk.get(..taken).unwrap_or_default().to_vec())
 }
 
-/// Whether `line`, a native connection's first line, follows a call by its invocation: the
-/// request a caller makes while it waits on a call the device took. The line was read whole, so a
-/// caller whose request arrived a moment late, or in two messages, is a follow all the same.
-fn follows_a_call(line: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(line).is_ok_and(|request| {
-        request
-            .pointer("/params/arguments/invocation_id")
-            .and_then(Value::as_str)
-            .is_some()
-    })
+/// The call `line`, a native connection's first line, follows by its invocation: the request a
+/// caller makes while it waits on a call the device took. The line was read whole, so a caller
+/// whose request arrived a moment late, or in two messages, is a follow all the same.
+fn followed(line: &[u8]) -> Option<tilo_actions::InvocationId> {
+    let request = serde_json::from_slice::<Value>(line).ok()?;
+    let id = request.pointer("/params/arguments/invocation_id")?;
+    id.as_str()?.parse().ok()
 }
 
 /// Whether a connection from the session a sign-in answered a founding link asks one of the

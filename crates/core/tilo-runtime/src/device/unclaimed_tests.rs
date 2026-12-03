@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use serde_json::json;
-use tilo_device_identity::login::{ISSUE, LOG_IN, Place};
+use tilo_actions::remote::{ActionProvider as _, Caller, InvokeArgument, InvokeRequest};
+use tilo_api::daemon::admission::{Admission, Admitted};
+use tilo_device_identity::login::{ISSUE, LOG_IN, PROVIDER, Place, RESOURCE};
 
 use super::first_workspace::FirstWorkspace;
 use super::ticket::Tickets;
@@ -192,63 +194,71 @@ fn this_account(_: &std::os::unix::net::UnixStream) -> std::io::Result<crate::se
 /// this device's own account or of its person is answered with a signature under the device's
 /// public key, and a stranger's account, another person's key and a founding link are refused.
 /// The request names no device: the daemon's own key is the only one it can sign with.
+/// This device's own actions, as a connection of this account admitted as what it says asks them.
+#[cfg(unix)]
+fn seated_by(
+    key: &SigningKey,
+    dir: &std::path::Path,
+) -> impl Fn(Admitted, Option<u32>) -> crate::device::unclaimed::DeviceOnly {
+    use crate::seats::{Seat, Seated, Seats};
+    let keys = tilo_device_identity::IdentityPaths::under(dir.join("identity"));
+    let own = rustix::process::geteuid().as_raw();
+    let admission = Box::leak(Box::new(Admission::new(own, false)));
+    let place = Place::at(dir.join("login"), keys);
+    let answered = crate::device::unclaimed::DeviceOnly::new(key.clone(), place);
+    let seats = Arc::new(Seats::new(admission, answered.clone(), this_account));
+    move |admitted, pid| {
+        let seat = Seat {
+            uid: own,
+            pid,
+            admitted,
+            account: admitted,
+            app: None,
+            founding: false,
+            linked: false,
+        };
+        answered.seated(Seated::new(seat, Arc::clone(&seats)))
+    }
+}
+
+/// The device's own `action` with `args`, as invocation `id`.
+fn request(
+    action: &str,
+    args: &serde_json::Value,
+    id: tilo_actions::InvocationId,
+) -> InvokeRequest {
+    InvokeRequest {
+        asks: false,
+        invocation: id,
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(RESOURCE, action),
+        },
+        argument: InvokeArgument::json(args.clone()),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
-    use crate::seats::{Seat, Seated, Seats};
-    use tilo_actions::remote::{
-        ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus,
-    };
-    use tilo_actions::{ActionAddress, InvocationId};
-    use tilo_api::daemon::admission::{Admission, Admitted};
-    use tilo_device_identity::login::{PROVIDER, RESOURCE, SIGN};
+    use tilo_actions::remote::{ActionCallError, ReceiptStatus};
+    use tilo_device_identity::login::SIGN;
 
     let dir = tempfile::tempdir().unwrap();
     let key = SigningKey::from_bytes(&[0x2f; 32]);
-    let keys = tilo_device_identity::IdentityPaths::under(dir.path().join("identity"));
-    let place = Place::at(dir.path().join("login"), keys);
-    let own = rustix::process::geteuid().as_raw();
-    let admission: &'static Admission = Box::leak(Box::new(Admission::new(own, false)));
-    let answered = crate::device::unclaimed::DeviceOnly::new(key.clone(), place);
-    let seats = Arc::new(Seats::new(admission, answered.clone(), this_account));
     let message = b"the device signs this";
-    let ask = |admitted: Admitted| {
-        let seated = Seated::new(
-            Seat {
-                uid: own,
-                pid: None,
-                admitted,
-                account: admitted,
-                app: None,
-                founding: false,
-                linked: false,
-            },
-            Arc::clone(&seats),
-        );
-        let request = InvokeRequest {
-            asks: false,
-            invocation: InvocationId::new(),
-            target: tilo_actions::remote::RemoteActionTarget {
-                provider: PROVIDER.to_owned(),
-                address: ActionAddress::new(RESOURCE, SIGN),
-            },
-            argument: tilo_actions::remote::InvokeArgument::Json(
-                json!({"message": hex::encode(message)})
-                    .as_object()
-                    .cloned()
-                    .expect("a sign asks with an object"),
-            ),
-            context: None,
-            confirmation: None,
-            revision: None,
-            on_behalf_of: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
-        answered
-            .seated(seated)
-            .invoke(&Caller::local_system(), request)
+    let seat = seated_by(&key, dir.path());
+    let signing = json!({"message": hex::encode(message)});
+    let ask = |admitted| {
+        let signs = request(SIGN, &signing, tilo_actions::InvocationId::new());
+        seat(admitted, None).invoke(&Caller::local_system(), signs)
     };
 
     // This device's own account and its person: answered with the device's signature.
@@ -294,12 +304,42 @@ async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
     }
 }
 
+/// How a call ended is read by one connection of the process that made it: no other process
+/// naming the call reads it, nor one the kernel names not, nor its own other connections.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_calls_answer_is_read_once_by_the_caller_that_made_it() {
+    use Admitted::Device;
+    use tilo_actions::remote::InvocationState as State;
+
+    let dir = tempfile::tempdir().unwrap();
+    let key = SigningKey::from_bytes(&[0x2f; 32]);
+    let seat = seated_by(&key, dir.path());
+    let (caller, id) = (Caller::local_system(), tilo_actions::InvocationId::new());
+    let (me, another) = (std::process::id(), std::os::unix::process::parent_id());
+    let (me, another) = (Some(me), Some(another));
+    let mine = seat(Device, me);
+    // A login with nothing to log in with: taken at once, and failed after.
+    let invoked = mine.invoke(&caller, request(LOG_IN, &json!({}), id));
+    invoked.await.unwrap().unwrap();
+    let read = |pid| seat(Device, pid).observe(&caller, &id);
+    assert!(read(another).is_none(), "another process reads it");
+    assert!(read(None).is_none(), "an unnamed process reads it");
+    let ended = || mine.observe(&caller, &id).filter(State::is_terminal);
+    tilo_test_env::wait_for("the login to end", ended);
+    assert!(ended().is_some(), "its reader reads its end again");
+    assert!(read(me).is_none(), "its own other connection reads its end");
+    drop(mine);
+    assert!(read(me).is_none(), "its end is read twice");
+    assert!(read(another).is_none(), "another process reads its end");
+}
+
 /// A computer nobody claimed lists its own actions and its seats' to root in the language root
 /// asks in: every label is its catalogue's, none written in the code.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_computer_nobody_claimed_names_its_actions_in_the_callers_language() {
-    use tilo_actions::remote::{ActionProvider as _, Caller, CatalogueQuery, MAX_CATALOGUE_PAGE};
+    use tilo_actions::remote::{CatalogueQuery, MAX_CATALOGUE_PAGE};
 
     // What the daemon does before its endpoint answers anyone.
     tilo_ui_base::i18n::install_resource_words();

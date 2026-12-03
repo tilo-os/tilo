@@ -355,12 +355,18 @@ fn a_founding_call_asked_for_tickets_is_followed_after_its_person_serves() {
     running
         .wait_for_person(Duration::from_secs(120))
         .expect("the person's services run");
+    // Another process of the account that names the call is answered as for a call it never
+    // made: nothing of the founding, nor that it exists.
+    let unknown = tilo_actions::InvocationId::new().0.to_string();
+    assert_eq!(
+        from_another_process(&socket, &invocation),
+        from_another_process(&socket, &unknown),
+        "another process reads the founding's call"
+    );
     // The follow, as the founder makes it: the same call by its id, now that the person's
     // services answer this device instead of its own actions.
-    let followed = ask(
-        &socket,
-        &followed_request("devices#found", &asked, Some(&invocation), 60_000),
-    );
+    let follow = followed_request("devices#found", &asked, Some(&invocation), 60_000);
+    let followed = ask(&socket, &follow);
     assert_ne!(
         followed["result"]["isError"], true,
         "the founding call was not followed: {followed}"
@@ -382,6 +388,9 @@ fn a_founding_call_asked_for_tickets_is_followed_after_its_person_serves() {
         }),
         "the founding call answered no server ticket: {followed}"
     );
+    // Read once: following it again reads no tickets.
+    let again = &ask(&socket, &follow)["result"]["structuredContent"];
+    assert!(again["result"]["tickets"].is_null(), "read twice: {again}");
     // The device the person was founded on lists itself among their devices: a server handed
     // their workspace admits every change it makes by that record, and this device keeps it
     // whether it holds their workspace itself or hands it to the server.
@@ -418,6 +427,37 @@ fn a_founding_call_asked_for_tickets_is_followed_after_its_person_serves() {
     ));
     running.stop().unwrap();
     drop(environment);
+}
+
+/// What another process of the account is answered when it follows the founding `invocation`
+/// on `socket` ([`a_founding_followed_from_another_process`]), with the id it named left out.
+fn from_another_process(socket: &Path, invocation: &str) -> String {
+    let follow = format!("{} {invocation}", socket.display());
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", FROM_ANOTHER_PROCESS_TEST, "--nocapture"])
+        .env("TILO_TEST_FOLLOW", follow)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&[child.stdout, child.stderr].concat()).into_owned();
+    let answer = said.lines().find_map(|line| line.strip_prefix("FOLLOWED "));
+    let answer = answer.unwrap_or_else(|| panic!("the other process followed: {said}"));
+    answer.replace(invocation, "")
+}
+
+const FROM_ANOTHER_PROCESS_TEST: &str =
+    "device::founding_tests::a_founding_followed_from_another_process";
+
+/// Run as a process of its own by [`from_another_process`]: the founding the environment names
+/// followed by its id, as the founder would, its answer printed. Nothing to do otherwise.
+#[test]
+fn a_founding_followed_from_another_process() {
+    let Ok(follow) = std::env::var("TILO_TEST_FOLLOW") else {
+        return;
+    };
+    let (socket, invocation) = follow.split_once(' ').unwrap();
+    let asked = json!({ "name": "Ada", "tickets": ["server"] });
+    let follow = followed_request("devices#found", &asked, Some(invocation), 5_000);
+    println!("\nFOLLOWED {}", ask(Path::new(socket), &follow));
 }
 
 const SLOW_FOUNDING_TEST: &str =

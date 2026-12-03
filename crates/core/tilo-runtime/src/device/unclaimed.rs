@@ -35,6 +35,8 @@ use tilo_device_identity::login::{
 };
 use tilo_lock::MutexRecover as _;
 
+use crate::seats::Seated;
+
 use super::ticket::{
     INFO, device_info, device_only_catalogue, failed, failed_as, logged_in, login_asked, providers,
     succeeded,
@@ -133,9 +135,14 @@ pub(crate) struct ThisDevice {
     serving: ServingHandle,
 }
 
-/// The calls this device took, and where each is: what a caller following one reads, whichever
-/// provider serves the device by then.
-pub(crate) type Calls = Arc<std::sync::Mutex<HashMap<InvocationId, InvocationState>>>;
+/// The calls this device took, by who asked each, and where each is: what that caller alone
+/// follows ([`DeviceOnly::read`]).
+pub(crate) type Calls =
+    Arc<std::sync::Mutex<HashMap<(InvocationId, Asker), (InvocationState, Option<usize>)>>>;
+
+/// Who asks on a connection: its account and its process, pinned by its start (a pid is reused,
+/// its start is not), or the connection alone where the kernel names no process.
+type Asker = Option<(u32, Result<(u32, Option<u64>), u64>)>;
 
 /// The tickets a person's founding asks for, issued as part of founding them: the founding call
 /// names what it needs, and is answered them once the person's own services run here, which is
@@ -174,8 +181,8 @@ impl Founding {
             .store(under_way, std::sync::atomic::Ordering::Release);
     }
 
-    /// The calls the device took, and where each is: the person's services answer them too, so a
-    /// call followed after they start reads where it is.
+    /// The calls the device took, and where each is, read on this device's endpoint alone, also
+    /// after the person's services start ([`DeviceOnly::read`]).
     pub(crate) fn calls(&self) -> Calls {
         Arc::clone(&self.calls)
     }
@@ -508,6 +515,7 @@ impl ThisDevice {
             }),
             None,
             false,
+            None,
         );
         match super::packages::PackageCache::this_device(&self.key) {
             Ok(cache) => return answers.with_packages(cache),
@@ -751,7 +759,23 @@ pub(crate) async fn take_handed_ticket(
 /// connection these answer was opened while no person's certificate named this device: the
 /// endpoint that answers a connection is chosen as it opens.
 #[derive(Clone)]
-pub(crate) struct DeviceOnly(Arc<Answering>, Option<crate::seats::Seated>, bool);
+pub(crate) struct DeviceOnly(
+    Arc<Answering>,
+    Option<Seated>,
+    bool,
+    Option<Arc<Connection>>,
+);
+
+/// One connection these answer: who asks on it, as it opened, and the ended calls it read,
+/// which nobody reads again and which are let go as it closes.
+struct Connection(Asker, Calls);
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        let me = std::ptr::from_ref(self) as usize;
+        (self.1.lock_recover()).retain(|_, (_, read)| *read != Some(me));
+    }
+}
 
 struct Answering {
     key: SigningKey,
@@ -779,15 +803,31 @@ struct Answering {
 }
 
 impl Answering {
-    /// Keep `update` as where `invocation` stands, and answer the receipt that says so: what a
-    /// caller following the call reads.
-    fn keep(&self, invocation: InvocationId, update: InvocationUpdate) -> InvocationReceipt {
+    /// Keep `update` as where `invocation`, which `asker` asked, stands: what that caller alone
+    /// reads following it. A call that ends at once is answered in its receipt and kept nowhere;
+    /// one that ends later is kept until read, a minute at most.
+    fn keep(
+        &self,
+        asker: Asker,
+        invocation: InvocationId,
+        update: InvocationUpdate,
+    ) -> InvocationReceipt {
         let state = InvocationState::new(invocation, update);
-        let receipt = state.receipt();
-        self.founding
-            .calls()
-            .lock_recover()
-            .insert(invocation, state);
+        let (receipt, ended, at) = (state.receipt(), state.is_terminal(), (invocation, asker));
+        let calls = self.founding.calls();
+        let mut kept = calls.lock_recover();
+        if ended && !kept.contains_key(&at) {
+            return receipt;
+        }
+        kept.insert(at, (state, None));
+        drop(kept);
+        if ended {
+            self.runtime.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                (calls.lock_recover())
+                    .retain(|kept, (state, _)| *kept != at || !state.is_terminal());
+            });
+        }
         receipt
     }
 
@@ -836,6 +876,7 @@ impl DeviceOnly {
             }),
             None,
             false,
+            None,
         )
     }
 
@@ -867,8 +908,15 @@ impl DeviceOnly {
 
     /// These actions as one connection asks them: its account, which the seats' actions are
     /// answered by.
-    pub(crate) fn seated(&self, seated: crate::seats::Seated) -> Self {
-        Self(Arc::clone(&self.0), Some(seated), !self.claimed())
+    pub(crate) fn seated(&self, seated: Seated) -> Self {
+        static UNNAMED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let started = |pid| (pid, crate::apps::process_start_time(pid));
+        let unnamed = || UNNAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let process = seated.seat.pid.map(started).ok_or_else(unnamed);
+        let asker = Some((seated.seat.uid, process));
+        let connection = Some(Arc::new(Connection(asker, self.0.founding.calls())));
+        let unclaimed = !self.claimed();
+        Self(Arc::clone(&self.0), Some(seated), unclaimed, connection)
     }
 
     /// Whether a person's certificate names this device's key.
@@ -1049,7 +1097,36 @@ impl DeviceOnly {
     }
 
     fn keep(&self, invocation: InvocationId, update: InvocationUpdate) -> InvocationReceipt {
-        self.0.keep(invocation, update)
+        self.0.keep(self.asker(), invocation, update)
+    }
+
+    /// Where `invocation` stands for the caller that asked it, unknown to anyone else. How it
+    /// ended is read by one connection alone: never by a later one.
+    fn read(&self, invocation: InvocationId) -> Option<InvocationState> {
+        let calls = self.0.founding.calls();
+        let mut kept = calls.lock_recover();
+        let (state, read) = kept.get_mut(&(invocation, self.asker()))?;
+        if state.is_terminal() && *read.get_or_insert(self.connection()) != self.connection() {
+            return None;
+        }
+        let state = state.clone();
+        drop(kept);
+        Some(state)
+    }
+
+    /// Whether the device keeps `invocation` for this connection, which asked it.
+    pub(crate) fn keeps(&self, invocation: InvocationId) -> bool {
+        let (calls, at) = (self.0.founding.calls(), (invocation, self.asker()));
+        calls.lock_recover().contains_key(&at)
+    }
+
+    fn asker(&self) -> Asker {
+        self.3.as_ref()?.0
+    }
+
+    /// This connection, as the ended calls it read name it.
+    fn connection(&self) -> usize {
+        self.3.as_ref().map_or(0, |it| Arc::as_ptr(it) as usize)
     }
 
     /// Report `stage` on `invocation`, as the report numbered `sequence`: what a caller
@@ -1613,7 +1690,7 @@ impl ActionProvider for DeviceOnly {
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         let invocation = request.invocation;
-        if let Some(state) = self.0.founding.calls().lock_recover().get(&invocation) {
+        if let Some(state) = self.read(invocation) {
             return Pending::ready(Ok(state.receipt()));
         }
         // The session a sign-in answered a founding link asks only what makes or joins its
@@ -1724,21 +1801,17 @@ impl ActionProvider for DeviceOnly {
     }
 
     fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
-        self.0
-            .founding
-            .calls()
-            .lock_recover()
-            .get(id)
-            .cloned()
+        self.read(*id)
             .or_else(|| self.packages()?.observe(caller, id))
     }
 
     fn cancel(&self, _caller: &Caller, id: &InvocationId) -> Pending<Result<(), ActionCallError>> {
-        Pending::ready(Err(match self.0.founding.calls().lock_recover().get(id) {
-            Some(_) => ActionCallError::NotCancellable {
+        Pending::ready(Err(if self.keeps(*id) {
+            ActionCallError::NotCancellable {
                 reason: "a login, once asked for, is the issuing device's to answer".into(),
-            },
-            None => ActionCallError::UnknownInvocation,
+            }
+        } else {
+            ActionCallError::UnknownInvocation
         }))
     }
 
