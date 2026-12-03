@@ -808,7 +808,8 @@ phase=holding
 # The owner's device, which hosts the workspace, names the machine a store of it once it
 # enrolled; the machine says so in its own status once its copy is current.
 held=""
-for i in $(seq 1 "${TILO_SERVER_CYCLE_HOLD_SECONDS:-600}"); do
+hold_deadline=$((SECONDS + ${TILO_SERVER_CYCLE_HOLD_SECONDS:-600}))
+while [ "$SECONDS" -lt "$hold_deadline" ]; do
   owner_cmd tilo server status "$server_name" --json > "$out/server-holding-latest.json" 2>&1 || true
   held="$(jq -c --arg ws "$held_workspace" '[.. | objects | select(has("holding"))][0].holding // []
       | map(select(.workspace == $ws))[0]
@@ -817,7 +818,12 @@ for i in $(seq 1 "${TILO_SERVER_CYCLE_HOLD_SECONDS:-600}"); do
   [ -z "$held" ] || break
   sleep 1
 done
-[ -n "$held" ] || { cat "$out/server-holding-latest.json" >&2; die 'the machine never held the workspace its plan named'; }
+[ -n "$held" ] || {
+  cat "$out/server-holding-latest.json" >&2
+  # Where the plan's hosting stands: whether the owner's device named the machine a holder.
+  owner_cmd tilo machine show "$plan_id" >&2 2>&1 || true
+  die 'the machine never held the workspace its plan named'
+}
 printf '%s\n' "$held" > "$evidence/09-holding.json"
 note "the machine holds the owner's workspace $held_workspace as a store"
 mark_step 09-holding ok
