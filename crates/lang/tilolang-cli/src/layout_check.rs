@@ -1429,9 +1429,19 @@ fn run(
     Ok(out)
 }
 
-/// Run `chain` for the apps of `busy`, at most as many at once as the run may keep busy, and write
-/// what it found in each app's result. A worker takes the next app when it is free, as a run of
-/// units takes the next unit: an app over the cores would only hold a worker's stack waiting.
+/// The most app windows a run lays out at once.
+///
+/// Each window is a whole app's toolkit, and every window shares the machine's fonts, shaping and
+/// text caches. Laid out all at once, a run of the whole tree cost 112 core-hours where the same
+/// layouts eight at a time cost 2.2, and took six times longer for it: the windows beyond a
+/// handful spend themselves on each other. The report waits on its heaviest app's chain either
+/// way.
+const WINDOWS_AT_ONCE: usize = 8;
+
+/// Run `chain` for the apps of `busy`, at most as many at once as the run may keep busy and no
+/// more than [`WINDOWS_AT_ONCE`], and write what it found in each app's result. A worker takes the
+/// next app when it is free, as a run of units takes the next unit: an app over the cores would
+/// only hold a worker's stack waiting.
 fn opens_together(
     busy: &[usize],
     results: &[Mutex<Option<Result<Opened, String>>>],
@@ -1440,7 +1450,7 @@ fn opens_together(
     let unstarted: Mutex<Option<String>> = Mutex::new(None);
     let next = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..crate::cores::granted().min(busy.len()) {
+        for _ in 0..crate::cores::granted().min(busy.len()).min(WINDOWS_AT_ONCE) {
             let started = spawn_worker(scope, || {
                 tilo_app_window::i18n::ensure();
                 loop {
