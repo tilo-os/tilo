@@ -87,14 +87,21 @@ fn written(
     let heads = peer
         .workspace_heads()
         .ok_or("the workspace's governance is missing")?;
-    let hashes = earlier
+    let changes = earlier
         .iter()
-        .map(|bytes| automerge::Change::try_from(bytes.as_slice()).map(|change| change.hash()))
+        .map(|bytes| automerge::Change::try_from(bytes.as_slice()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
+    // A change the governance holds, or the verified base it starts from holds as its state, is
+    // built on already: a holder whose history started over since the device signed answers
+    // that base, and takes none of the history it replaced back.
+    let held = |peer: &StatePeer, change: &automerge::Change| {
+        peer.workspace_holds_change(&change.hash())
+            || peer.base_coverage(&own.device_public_key, change) == crate::BaseCoverage::Held
+    };
     // A governance that lists the device can still lack a later change of its own: it signs the
     // next under the number that change took, unless that change is taken in first.
-    if !hashes.iter().all(|hash| peer.workspace_holds_change(hash)) {
+    if !changes.iter().all(|change| held(&peer, change)) {
         // Read as one with the governance, as a copy that met both reads them: what the earlier
         // admissions build on comes with them, and may be any member's.
         let mut with_earlier = governance.to_vec();
@@ -107,7 +114,7 @@ fn written(
         );
         peer = StatePeer::unanchored(workspace, own, &with_earlier, now)
             .map_err(|error| format!("{SIGNED_ELSEWHERE}: {error}"))?;
-        if !hashes.iter().all(|hash| peer.workspace_holds_change(hash)) {
+        if !changes.iter().all(|change| held(&peer, change)) {
             return Err(SIGNED_ELSEWHERE.into());
         }
     }

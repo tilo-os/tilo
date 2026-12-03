@@ -110,7 +110,19 @@ impl StatePeer {
         let Some(doc) = self.core.workspace_doc.as_deref() else {
             return BaseCoverage::NotCovered;
         };
-        if !crate::workspace::base::covers(doc, change.actor_id(), change.seq()) {
+        if crate::workspace::base::generation(doc) == 0 {
+            return BaseCoverage::NotCovered;
+        }
+        let Ok(base) = Self::base_document(doc) else {
+            return BaseCoverage::Unproven("the base could not be read".to_owned());
+        };
+        // The base names the number and this very change among those it replaced, as the base
+        // change itself wrote them: a later write of those keys is any writer's. A change of
+        // another history under the same number is not held.
+        if !crate::workspace::base::covers(&base, change.actor_id(), change.seq())
+            || !crate::workspace::base::replaced(&base)
+                .contains(&collab_types::governance_head(&change.hash().0))
+        {
             return BaseCoverage::NotCovered;
         }
         let workspace = &self.core.workspace;
@@ -121,9 +133,6 @@ impl StatePeer {
         }
         // The base's member list must list the device itself: its row there, and its person a
         // member whose role the admission gave.
-        let Ok(base) = Self::base_document(doc) else {
-            return BaseCoverage::Unproven("the base could not be read".to_owned());
-        };
         let governance = crate::workspace::governance_of(Some(&base));
         let Some(row) = governance.identities.get(&hex::encode(device)) else {
             return BaseCoverage::Unlisted;

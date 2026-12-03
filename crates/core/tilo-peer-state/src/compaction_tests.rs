@@ -757,3 +757,78 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// A device that signed itself into a workspace and was away while its history started over
+/// enters it again: the holder it asks answers the newer base, which holds the admission the
+/// device still offers from the history that base replaced. The device signs nothing new on it
+/// rather than refusing, though every device that held its older history is gone. A change of
+/// another history under a number the base covers stays refused.
+#[test]
+fn a_device_whose_admission_a_newer_base_holds_enters_on_that_base() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let earlier = peer.own_admissions(&guest.device_public_key);
+    assert!(!earlier.is_empty(), "the guest signed itself in");
+    // The guest's first change again, under the number the base covers, of another history.
+    let mut elsewhere =
+        AutoCommit::new().with_actor(peer.workspace_actor_for(&guest.device_public_key));
+    elsewhere.put(ROOT, "value", "elsewhere").unwrap();
+    elsewhere.commit();
+    let elsewhere = elsewhere
+        .get_last_local_change()
+        .unwrap()
+        .raw_bytes()
+        .to_vec();
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    let governance = vec![postcard::to_stdvec(&peer.workspace_message()).unwrap()];
+    let enter = |earlier: &[Vec<u8>]| {
+        crate::own_admission::further_device_row_turn(
+            WORKSPACE,
+            (&governance, earlier),
+            &guest,
+            &key,
+            at(),
+        )
+    };
+    let row = enter(&earlier).expect("the base holds what the device signed before");
+    assert!(row.is_empty(), "the base lists the device already: {row:?}");
+    let refused = enter(&[earlier, vec![elsewhere]].concat())
+        .expect_err("a change of another history under a covered number is not held");
+    assert!(refused.contains("does not build on"), "{refused}");
+}
+
+/// What a base replaced is read from the base itself: an editor's later write of the live key,
+/// naming a change of another history, does not make that change read as held.
+#[test]
+fn a_live_write_of_what_a_base_replaced_holds_nothing() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let earlier = peer.own_admissions(&guest.device_public_key);
+    let mut elsewhere =
+        AutoCommit::new().with_actor(peer.workspace_actor_for(&guest.device_public_key));
+    elsewhere.put(ROOT, "value", "elsewhere").unwrap();
+    elsewhere.commit();
+    let elsewhere = elsewhere.get_last_local_change().unwrap();
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    let mut doc = document_of(&peer).with_actor(peer.workspace_actor_for(&guest.device_public_key));
+    let mut forged: Vec<u8> = crate::workspace::base::replaced(&doc)
+        .into_iter()
+        .flatten()
+        .collect();
+    forged.extend_from_slice(&collab_types::governance_head(&elsewhere.hash().0));
+    let forged = automerge::ScalarValue::Bytes(forged);
+    doc.put(ROOT, crate::workspace::base::REPLACED_KEY, forged)
+        .unwrap();
+    doc.commit();
+    let governance = vec![postcard::to_stdvec(&sent(&doc)).unwrap()];
+    let offered = [earlier, vec![elsewhere.raw_bytes().to_vec()]].concat();
+    let refused = crate::own_admission::further_device_row_turn(
+        WORKSPACE,
+        (&governance, &offered),
+        &guest,
+        &key,
+        at(),
+    )
+    .expect_err("the base never replaced the change of another history");
+    assert!(refused.contains("does not build on"), "{refused}");
+}
