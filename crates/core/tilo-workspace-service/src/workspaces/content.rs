@@ -775,6 +775,9 @@ impl Workspaces {
             .filter_map(neighbour_wire::content::Assembled::verified)
         {
             crate::surfaces::keep(&arrived.hash, &arrived.bytes);
+            // A member that asked for this version's description was told this host keeps none of
+            // it: it is answered with it now, unasked, on the link its ask came by.
+            self.content_kept(workspace, &arrived.hash);
         }
     }
 

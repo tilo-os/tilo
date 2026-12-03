@@ -1983,6 +1983,132 @@ async fn a_host_asks_again_for_a_surface_it_lacks_when_a_device_links() {
     home.shutdown().await;
 }
 
+/// How long a member may take to hear what it asked the workspace for, once the answer can be
+/// made: one exchange over a link that is already up.
+fn told_soon() -> std::time::Duration {
+    std::time::Duration::from_secs(10)
+}
+
+/// What a device is answered with, as its own device hears it.
+struct Answers(tokio::sync::mpsc::UnboundedSender<neighbour_wire::NeighbourMsg>);
+
+impl crate::workspaces::ContentKeeper for Answers {
+    fn take(
+        &self,
+        _workspace: &str,
+        _from: [u8; 32],
+        message: neighbour_wire::NeighbourMsg,
+    ) -> Result<(), Box<neighbour_wire::NeighbourMsg>> {
+        if matches!(
+            message,
+            neighbour_wire::NeighbourMsg::DocumentContentLacks { .. }
+                | neighbour_wire::NeighbourMsg::DocumentContentPieces { .. }
+        ) {
+            let _ = self.0.send(message);
+            return Ok(());
+        }
+        Err(Box::new(message))
+    }
+}
+
+/// A member asks the workspace for a version's description the host lacks, as the change naming
+/// it makes the host ask. The host says it keeps none of it. The version's description then
+/// arrives from a member that keeps it, and the member that asked is answered with it at once:
+/// nothing asks again, and nothing waits on a clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_description_arriving_answers_the_member_that_was_told_the_host_kept_none() {
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(dirs[0].path(), Arc::clone(&home_keys)).await;
+    let joined_keys = || {
+        let keys = Arc::new(TestGroupKeys::of_reader_sets());
+        keys.hand_every_member_of(&home_keys, &workspace);
+        keys
+    };
+    let desk = desk_joins(dirs[1].path(), &home, &workspace, joined_keys()).await;
+
+    // A change names a version the host does not run: it notes the version missing and asks its
+    // members for it.
+    let description = b"a version the host does not run".to_vec();
+    let hash = blake3::hash(&description).to_hex().to_string();
+    home.workspaces()
+        .note_missing_surface(&workspace, APP, "notes", &hash);
+
+    // What the desk is answered with, as its own device hears it.
+    let (answers, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let keeper: Arc<dyn crate::workspaces::ContentKeeper> = Arc::new(Answers(answers));
+    desk.workspaces().keep_content(&keeper);
+    let asker = desk.workspaces().signing_device().cert.device_public_key;
+    let ask = neighbour_wire::NeighbourMsg::DocumentContentWants {
+        requester: tilo_peer_state::peer_handle(&asker),
+        cluster_id: workspace.clone(),
+        wants: vec![neighbour_wire::content::Wanted {
+            app_id: APP.into(),
+            hash: hash.clone(),
+            have: Vec::new(),
+        }],
+    };
+    assert!(
+        desk.workspaces().send_member(
+            WorkspaceId::parse(&workspace).expect("the workspace's id"),
+            ask
+        ),
+        "the desk asks its host for the version"
+    );
+    let told = tokio::time::timeout(told_soon(), heard.recv())
+        .await
+        .expect("the host answers the desk")
+        .expect("the host answers the desk");
+    assert!(
+        matches!(
+            told,
+            neighbour_wire::NeighbourMsg::DocumentContentLacks { .. }
+        ),
+        "the host keeps none of it: {told:?}"
+    );
+
+    // A member answers the host's own ask with it: the desk is answered with it, unasked.
+    let member = [9; 32];
+    let answer = neighbour_wire::NeighbourMsg::DocumentContentPieces {
+        responder: tilo_peer_state::peer_handle(&member),
+        requester: tilo_peer_state::peer_handle(
+            &home.workspaces().signing_device().cert.device_public_key,
+        ),
+        cluster_id: workspace.clone(),
+        pieces: vec![neighbour_wire::content::Piece {
+            app_id: APP.into(),
+            hash: hash.clone(),
+            total: u64::try_from(description.len()).expect("its size"),
+            offset: 0,
+            bytes: description.clone(),
+        }],
+    };
+    home.workspaces().content_for_host(
+        &workspace,
+        member,
+        &postcard::to_allocvec(&answer).expect("the answer encodes"),
+    );
+    let mut arrived = Vec::new();
+    tokio::time::timeout(told_soon(), async {
+        while let Some(message) = heard.recv().await {
+            if let neighbour_wire::NeighbourMsg::DocumentContentPieces { pieces, .. } = message {
+                for piece in pieces {
+                    arrived.extend_from_slice(&piece.bytes);
+                }
+                return;
+            }
+        }
+    })
+    .await
+    .expect("the desk is answered with it, unasked");
+    assert_eq!(
+        arrived, description,
+        "the member that was told none was kept is answered with it, unasked"
+    );
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// What `workspaces` answers `reader`'s read `command` of `workspace`, within the hang budget:
 /// `what` names the wait.
 async fn answered(
