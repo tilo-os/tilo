@@ -458,6 +458,7 @@ d-kxbrjtkd = Sitzungsfenster
     .w-the-comparison-has-no-change-to = Der Vergleich hat keine Änderung zum Durchgehen
     .w-added-on-the-right = Rechts hinzugefügt
     .w-removed-from-the-left = Links entfernt
+    .w-the-merge-has-no-change-to = Die Zusammenführung hat keine weitere Änderung
 
 d-gr3w24of = Quelle der Zusammenführung
 

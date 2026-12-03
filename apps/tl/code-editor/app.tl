@@ -412,13 +412,24 @@ fn language_of(name: Text) -> Text {
         "Go"
     } else if lower == "v" or lower == "vh" {
         "Verilog"
-    } else if lower == "sv" or lower == "svh" { "SystemVerilog" } else { "Plain Text" }
+    } else if lower == "sv" or lower == "svh" {
+        "SystemVerilog"
+    } else if lower == "tl" {
+        "Tilolang"
+    } else if lower == "sql" {
+        "SQL"
+    } else if lower == "typ" {
+        "Typst"
+    } else if lower == "diff" or lower == "patch" {
+        "Git"
+    } else if name.lower() == "dockerfile" { "Dockerfile" } else { "Plain Text" }
 }
 
 /// Every language a file can be kept as, as the editor names it.
 fn language_labels() -> List<Text> {
     [
         "Rust",
+        "Tilolang",
         "TOML",
         "Markdown",
         "JSON",
@@ -429,6 +440,10 @@ fn language_labels() -> List<Text> {
         "HTML",
         "CSS",
         "Shell",
+        "SQL",
+        "Typst",
+        "Dockerfile",
+        "Git",
         "C",
         "C++",
         "Go",
@@ -460,6 +475,8 @@ fn indent_of(language: Text) -> Int {
 /// not lines (Markdown, HTML, CSS, JSON, plain text).
 fn comment_of(language: Text) -> Text {
     if language == "Rust"
+        or language == "Tilolang"
+        or language == "Typst"
         or language == "JavaScript"
         or language == "TypeScript"
         or language == "C"
@@ -468,6 +485,8 @@ fn comment_of(language: Text) -> Text {
         or language == "Verilog"
         or language == "SystemVerilog" {
         "//"
+    } else if language == "SQL" {
+        "--"
     } else if language == "Python"
         or language == "Shell"
         or language == "TOML"
@@ -2231,7 +2250,24 @@ view project(p: Project) {
             if let e = opened {
                 file_page(p, e, panel, goto)
             } else {
-                ui.EmptyState("Choose a file to read it", icon: .file_text)
+                stack(gap: .related, align: .center) {
+                    ui.EmptyState(
+                        "Open a folder or start a file",
+                        message: "Open a project folder from this device, or create a new file in the workspace.",
+                        icon: .file_code,
+                        action: "Open a folder…",
+                    ) {
+                        on act: file.choose_folder(open_folder(p), accept: ["text/plain"])
+                    }
+                    row(gap: .related) {
+                        ui.Button("New file", icon: .file_plus) {
+                            on press: new_file(p)
+                        }
+                        ui.Button("Open a file…", icon: .folder_open) {
+                            on press: file.choose(open_file(p))
+                        }
+                    }
+                }
             }
         }
     }
@@ -2303,7 +2339,17 @@ template view file_code(p: Project, e: Entry) {
             .go
         } else if e.language == "Verilog" {
             .verilog
-        } else if e.language == "SystemVerilog" { .system_verilog } else { .plain_text },
+        } else if e.language == "SystemVerilog" {
+            .system_verilog
+        } else if e.language == "Tilolang" {
+            .tilolang
+        } else if e.language == "SQL" {
+            .sql
+        } else if e.language == "Typst" {
+            .typst
+        } else if e.language == "Dockerfile" {
+            .dockerfile
+        } else if e.language == "Git" { .git } else { .plain_text },
         min_lines: 18,
         placeholder: "Write the file",
     )
@@ -2312,14 +2358,21 @@ template view file_code(p: Project, e: Entry) {
 /// The file's own line: its name, whether it changed here, what it is written in, and what can
 /// be done with it.
 template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Text>) {
+    state replace_with: Text = ""
     let dirty = e.text != e.written
     row(gap: .related, align: .center, fill: 0.0, wrap: true) {
         ui.EditableLabel(bind: e.name)
         if dirty {
             ui.Badge("Unsaved", tone: .warning)
+            ui.Button("Save", icon: .save, role: .primary, size: .small, key: "Ctrl+S") {
+                on press: save(p, e)
+            }
         }
         if e.stale {
             ui.Badge("Changed on disk", tone: .danger)
+            ui.Button("Reload", icon: .rotate_ccw, size: .small) {
+                on press: reload(p, e)
+            }
         }
         language_menu(e, e.language)
         ui.MenuButton("File", icon: .ellipsis, icon_only: true) {
@@ -2369,12 +2422,19 @@ template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Te
             }
         }
     }
-    row(gap: .related, align: .center) {
+    row(gap: .related, align: .center, wrap: true) {
         // The window's search is the file's find: what it finds is replaced from here.
-        ui.Button("Replace all", icon: .pencil) {
-            on press: replace_in_file(e, p.search_text, "")
+        if p.search_text != "" {
+            ui.TextInput(bind: replace_with, placeholder: "Replace with", min: 10rem) {
+                on submit(text): replace_in_file(e, p.search_text, text)
+            }
+            ui.Button("Replace all", icon: .pencil) {
+                on press: replace_in_file(e, p.search_text, replace_with)
+            }
         }
-        ui.TextInput(bind: goto, placeholder: "Line", min: 6rem, key: "Ctrl+G")
+        ui.TextInput(bind: goto, placeholder: "Line", min: 6rem, key: "Ctrl+G") {
+            on submit: reveal_line(e, (goto.to_int() ?? 1) - 1, 0)
+        }
         ui.Button("Go to line", icon: .arrow_right) {
             on press: reveal_line(e, (goto.to_int() ?? 1) - 1, 0)
         }
@@ -2462,7 +2522,9 @@ view problems_panel(p: Project, e: Entry) {
                 tone: if one.severity == .error {
                     .danger
                 } else if one.severity == .warning { .warning } else { .neutral },
-            )
+            ) {
+                on activate: reveal_line(e, one.line, one.column)
+            }
         }
         let progress = server_progress(p)
         if progress != "" {
@@ -2478,17 +2540,20 @@ view terminal_panel(p: Project, panel: State<Text>) {
     stack(gap: .related) {
         row(gap: .related, align: .center) {
             ui.TextInput(bind: typed, placeholder: "Run a command in the project") {
-                on submit(typed): run(p, typed)
+                on submit(cmd): run(p, cmd).then(set(typed, ""))
                 on cancel: set(panel, "")
             }
             ui.Button("Run", icon: .play) {
-                on press: run(p, typed)
+                on press: run(p, typed).then(set(typed, ""))
             }
             ui.Button("Stop", icon: .square) {
                 on press: stop(p)
             }
             ui.Button("Clear", icon: .trash) {
                 on press: clear_commands(p)
+            }
+            ui.Button("Open a terminal", icon: .terminal, icon_only: true) {
+                on press: open_terminal(p)
             }
         }
         if p.commands.is_empty() {
@@ -2516,14 +2581,6 @@ view terminal_panel(p: Project, panel: State<Text>) {
                 }
             }
         }
-        ui.MenuButton("Terminal", icon: .ellipsis, icon_only: true) {
-            ui.MenuItem("Open a terminal", icon: .terminal) {
-                on choose: open_terminal(p)
-            }
-            ui.MenuItem("Clear the terminal", icon: .trash) {
-                on choose: clear_commands(p)
-            }
-        }
     }
 }
 
@@ -2539,9 +2596,15 @@ fn command_said(c: Command) -> Text {
 /// it got.
 view search_panel(p: Project) {
     stack(gap: .related) {
-        row(gap: .related, align: .center) {
-            if p.search_text != "" {
-                ui.Button("Stop", icon: .square) {
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Button("Match case", toggled: p.search_case, size: .small) {
+                on press: search_project(p, p.search_text, not p.search_case, p.search_word)
+            }
+            ui.Button("Whole word", toggled: p.search_word, size: .small) {
+                on press: search_project(p, p.search_text, p.search_case, not p.search_word)
+            }
+            if p.search_state == "running" {
+                ui.Button("Stop", icon: .square, size: .small) {
                     on press: stop_search(p)
                 }
             }

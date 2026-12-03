@@ -1060,7 +1060,7 @@ fn block_first(s: Session, at: Int) -> Int {
 view library(lib: Library) {
     ui.NavShell(content_kind: .list, title: "Diff & Merge") {
         actions: {
-            row(gap: .related, align: .center) {
+            row(gap: .related, align: .center, wrap: true) {
                 ui.Button("Compare files", icon: .file_plus, role: .primary) {
                     on press: new_comparison(lib)
                 }
@@ -1232,6 +1232,27 @@ view toolbar(s: Session, mode: State<Text>, at: State<Int>, at_hunk: State<Int>)
             ) {
                 on press: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
             }
+        } else if mode == "merge" {
+            ui.Button(
+                "Previous change",
+                icon: .arrow_up,
+                icon_only: true,
+                key: "F7",
+                enabled: not s.hunks.is_empty(),
+                description: "the merge has no change to step through",
+            ) {
+                on press: set(at_hunk, hunk_step(s, at_hunk, -1))
+            }
+            ui.Button(
+                "Next change",
+                icon: .arrow_down,
+                icon_only: true,
+                key: "F8",
+                enabled: not s.hunks.is_empty(),
+                description: "the merge has no change to step through",
+            ) {
+                on press: set(at_hunk, hunk_step(s, at_hunk, 1))
+            }
         }
         ui.MenuButton("File", icon: .folder_open) {
             ui.MenuItem("Compare files…", icon: .file_plus, key: "Ctrl+O") {
@@ -1317,7 +1338,7 @@ view comparison_page(s: Session, at: State<Int>, side: State<Text>) {
             ) {
                 on act: file.choose(chosen_left(s))
             }
-            row(gap: .related, align: .center) {
+            row(gap: .related, align: .center, wrap: true) {
                 ui.Button("Choose the right file", icon: .file_plus) {
                     on press: file.choose(chosen_right(s))
                 }
@@ -1877,7 +1898,7 @@ view hunk_card(s: Session, h: Hunk, writing: State<Int>, typed: State<Text>, at_
             hunk_source(s, h, "ours", "Ours")
             hunk_source(s, h, "theirs", "Theirs")
         }
-        row(gap: .related, align: .center) {
+        row(gap: .related, align: .center, wrap: true) {
             ui.Button(
                 "Take ours",
                 icon: .arrow_left,
@@ -1986,7 +2007,7 @@ view merged_section(s: Session) {
                 .system_verilog
             } else if word == "tilolang" { .tilolang } else { .plain_text },
         )
-        row(gap: .related, align: .center) {
+        row(gap: .related, align: .center, wrap: true) {
             ui.Button("Save…", icon: .save, role: .primary) {
                 on press: file.save(
                     save_bytes(s),
@@ -2028,7 +2049,7 @@ view folders_page(s: Session) {
         }
     } else {
         stack(gap: .related, fill: 1.0) {
-            row(gap: .related, align: .center) {
+            row(gap: .related, align: .center, wrap: true) {
                 ui.Text(
                     "{s.folder_left_label} and {s.folder_right_label}: {count(s.folder_entries.len())} files differ",
                     role: .label,

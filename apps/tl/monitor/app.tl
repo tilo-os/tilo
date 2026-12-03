@@ -59,9 +59,20 @@ fn tab_key(index: Int) -> Text {
     if index == 1 { "resources" } else { "processes" }
 }
 
-/// A percentage, whole.
+/// A percentage: 1 decimal place for sub-1% non-zero values, whole percent otherwise.
 fn percent_words(percent_value: Float) -> Text {
-    std.say("{percent_value.to_int()}%")
+    if percent_value > 0.0 and percent_value < 1.0 {
+        let tenths = (percent_value * 10.0).round()
+        if tenths >= 10 { "1%" } else { std.say("0.{tenths}%") }
+    } else { std.say("{percent_value.round()}%") }
+}
+
+/// A load average formatted to two decimal places (e.g. `0.42`).
+fn load_words(load: Float) -> Text {
+    let hundredths = (load * 100.0).round()
+    let whole = hundredths / 100
+    let frac = hundredths - whole * 100
+    if frac < 10 { "{whole}.0{frac}" } else { "{whole}.{frac}" }
 }
 
 /// A time span in the words a person reads: `3d 4h 12m`.
@@ -227,7 +238,7 @@ fn subtree_cpu(all: List<device.Process>, parent: Int, at: Int) -> Float {
         0.0
     } else if let process = all.at(at) {
         if (process.ppid ?? 0) == parent {
-            process.cpu + subtree_cpu(all, process.pid, 0)
+            process.cpu + subtree_cpu(all, process.pid, 0) + subtree_cpu(all, parent, at + 1)
         } else { subtree_cpu(all, parent, at + 1) }
     } else { 0.0 }
 }
@@ -237,7 +248,9 @@ fn subtree_memory(all: List<device.Process>, parent: Int, at: Int) -> Int {
         0
     } else if let process = all.at(at) {
         if (process.ppid ?? 0) == parent {
-            process.memory_bytes + subtree_memory(all, process.pid, 0)
+            process.memory_bytes
+                + subtree_memory(all, process.pid, 0)
+                + subtree_memory(all, parent, at + 1)
         } else { subtree_memory(all, parent, at + 1) }
     } else { 0 }
 }
@@ -247,7 +260,9 @@ fn subtree_threads(all: List<device.Process>, parent: Int, at: Int) -> Int {
         0
     } else if let process = all.at(at) {
         if (process.ppid ?? 0) == parent {
-            process.threads + subtree_threads(all, process.pid, 0)
+            process.threads
+                + subtree_threads(all, process.pid, 0)
+                + subtree_threads(all, parent, at + 1)
         } else { subtree_threads(all, parent, at + 1) }
     } else { 0 }
 }
@@ -340,36 +355,49 @@ view window(m: Monitor) {
         // The window's search narrows the processes to those whose name or command holds it.
         on search(words: Text): set(filter, words)
         actions: {
-            ui.Button("Refresh", icon: .rotate_cw, icon_only: true) {
+            ui.Button("Refresh", icon: .rotate_cw, icon_only: true, key: "F5") {
                 on press: refresh_processes()
             }
-            ui.MenuButton("Sort by", icon: .arrow_up_down) {
-                // Numbers come largest first, so the busiest stands at the top; names and
-                // people read A to Z.
-                ui.MenuItem("Processor", checked: sort == "cpu") {
-                    on choose: set(sort, "cpu").then(set(descending, true))
+            if tab == "processes" {
+                ui.MenuButton("Sort by", icon: .arrow_up_down) {
+                    // Numbers come largest first, so the busiest stands at the top; names and
+                    // people read A to Z.
+                    ui.MenuItem("Processor", checked: sort == "cpu") {
+                        on choose: set(sort, "cpu").then(set(descending, true))
+                    }
+                    ui.MenuItem("Memory", checked: sort == "memory") {
+                        on choose: set(sort, "memory").then(set(descending, true))
+                    }
+                    ui.MenuItem("Name", checked: sort == "name") {
+                        on choose: set(sort, "name").then(set(descending, false))
+                    }
+                    ui.MenuItem("PID", checked: sort == "pid") {
+                        on choose: set(sort, "pid").then(set(descending, true))
+                    }
+                    ui.MenuItem("User", checked: sort == "user") {
+                        on choose: set(sort, "user").then(set(descending, false))
+                    }
+                    ui.MenuItem("Threads", checked: sort == "threads") {
+                        on choose: set(sort, "threads").then(set(descending, true))
+                    }
+                    ui.MenuSeparator
+                    ui.MenuItem(
+                        if descending { "Falling" } else { "Rising" },
+                        icon: if descending { .arrow_down } else { .arrow_up },
+                    ) {
+                        on choose: set(descending, not descending)
+                    }
                 }
-                ui.MenuItem("Memory", checked: sort == "memory") {
-                    on choose: set(sort, "memory").then(set(descending, true))
+                ui.Button("Flat list", icon: .list, toggled: not tree) {
+                    on press: set(tree, not tree)
                 }
-                ui.MenuItem("Name", checked: sort == "name") {
-                    on choose: set(sort, "name").then(set(descending, false))
-                }
-                ui.MenuItem("PID", checked: sort == "pid") {
-                    on choose: set(sort, "pid").then(set(descending, true))
-                }
-                ui.MenuItem("User", checked: sort == "user") {
-                    on choose: set(sort, "user").then(set(descending, false))
-                }
-                ui.MenuItem("Threads", checked: sort == "threads") {
-                    on choose: set(sort, "threads").then(set(descending, true))
-                }
-                ui.MenuSeparator
-                ui.MenuItem(
-                    if descending { "Falling" } else { "Rising" },
-                    icon: if descending { .arrow_down } else { .arrow_up },
-                ) {
-                    on choose: set(descending, not descending)
+                ui.MenuButton("Options", icon: .sliders_horizontal, icon_only: true) {
+                    ui.MenuItem("Kernel threads", icon: .cpu, checked: kernel) {
+                        on choose: set(kernel, not kernel)
+                    }
+                    ui.MenuItem("Include children", icon: .git_branch, checked: with_children) {
+                        on choose: set(with_children, not with_children)
+                    }
                 }
             }
             ui.MenuButton("Update frequency", icon: .clock) {
@@ -393,15 +421,6 @@ view window(m: Monitor) {
                     on choose: set(paused, true)
                 }
             }
-            ui.Button("Flat list", icon: .list, toggled: not tree) {
-                on press: set(tree, not tree)
-            }
-            ui.Button("Kernel threads", icon: .cpu, toggled: kernel) {
-                on press: set(kernel, not kernel)
-            }
-            ui.Button("Include children", icon: .git_branch, toggled: with_children) {
-                on press: set(with_children, not with_children)
-            }
         }
         std.document_page(wide: true) {
             stack {
@@ -415,6 +434,7 @@ view window(m: Monitor) {
                 } else if tab == "processes" {
                     processes_pane(
                         now,
+                        tab,
                         chosen,
                         sort,
                         descending,
@@ -452,6 +472,7 @@ view engine_missing(now: device.Processes) {
 /// inspector.
 view processes_pane(
     now: device.Processes,
+    tab: State<Text>,
     chosen: State<Text>,
     sort: State<Text>,
     descending: State<Bool>,
@@ -466,33 +487,38 @@ view processes_pane(
         ui.Banner(problem, kind: .error, icon: .triangle_alert)
     }
     ui.StatGroup {
-        ui.StatTile(
-            "CPU",
-            "{machine.cpu.total.to_int()}",
-            unit: "%",
-            samples: machine.cpu.history,
-        ) {
+        ui.StatTile("CPU", "{machine.cpu.total.round()}", unit: "%", samples: machine.cpu.history) {
             on activate: set(chosen, "")
         }
         ui.StatTile(
             "Memory in use",
             std.size(machine.memory.total - machine.memory.available, true),
             samples: machine.memory.history,
-        )
+        ) {
+            on activate: set(tab, "resources")
+        }
         ui.StatTile(
             "Network",
             "{std.size((machine.network.rx_per_sec + machine.network.tx_per_sec).to_int(), false)}/s",
             samples: machine.network.rx_history,
-        )
+        ) {
+            on activate: set(tab, "resources")
+        }
         ui.StatTile(
             "Disk",
-            "{std.size((machine.disk_read_history.last() ?? 0.0).to_int(), false)}/s",
+            "{std.size(((machine.disk_read_history.last() ?? 0.0) + (machine.disk_write_history.last() ?? 0.0)).to_int(), false)}/s",
             samples: machine.disk_read_history,
-        )
+        ) {
+            on activate: set(tab, "resources")
+        }
     }
     split(side: .trailing, collapse: .stack) {
         primary(min: 24rem) {
-            ui.Text("{now.processes.len()} processes", role: .caption, secondary: true)
+            row(gap: .related, align: .center) {
+                ui.Text("{now.processes.len()} processes", role: .caption, secondary: true)
+                spacer
+                ui.Text("CPU · Memory · Threads · PID", role: .caption, secondary: true)
+            }
             let rows = if tree {
                 tree_rows(
                     now.processes,
@@ -778,7 +804,7 @@ view resources_pane(now: device.Processes) {
             ui.Property("Cores", "{machine.logical_cpus}")
             ui.Property(
                 "Load average",
-                machine.load_average.map(load -> "{load.to_int()}").join(", "),
+                machine.load_average.map(load -> load_words(load)).join(", "),
             )
             ui.Property("Processes", "{now.processes.len()}")
             ui.Property("Threads", "{thread_total(now.processes, 0)}")

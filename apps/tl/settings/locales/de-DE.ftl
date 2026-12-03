@@ -756,6 +756,8 @@ d-azovfqdu = Appearance pane
     .w-this-machine-s-processors-memory-and = Prozessoren, Speicher und Wärme dieses Rechners
     .w-use-your-own-picture = Eigenes Bild verwenden…
     .w-your-picture = Dein Bild
+    .w-default = Standard
+    .w-hyperlegible = Besonders lesbar
 
 d-fv3yim6v = Notifications pane
     .w-do-not-disturb = Nicht stören
@@ -3569,3 +3571,10 @@ d-jzh3ri2l = Lautsprecher abwählen
     .doc = Lässt den Ausgang `output` aus der Einrichtung gehen: ihre Lautsprecher sind die Ausgänge, die die Person behalten hat.
 
 d-jzh3ri2l-output = Ausgang
+
+d-vvdgs3qk = Akzentfarbe wählen
+    .doc = Wählt eine Akzentfarbe aus der Palette für das Erscheinungsbild.
+
+d-vvdgs3qk-a = Erscheinungsbild
+
+d-vvdgs3qk-index = Farbe

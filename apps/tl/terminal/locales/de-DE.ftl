@@ -954,6 +954,7 @@ d-6atj2i2j = Ordner freigeben~present
 
 d-ulzedoij = Sitzungsfenster
     .w-terminal = Terminal
+    .w-clear-screen = Bildschirm leeren
 
 d-6istfnoc = Zielmenü
     .w-default-environment = Standardumgebung

@@ -1488,40 +1488,47 @@ view changes(g: Repository) {
             sidebar_title: "Git",
         ) {
             actions: {
-                ui.Button("Refresh", icon: .refresh_ccw) {
-                    on press: refresh(g)
-                }
-                ui.Button("Fetch", icon: .cloud_download) {
-                    on press: fetch(g, "")
-                }
-                ui.Button("Pull", icon: .arrow_down) {
-                    on press: pull(g, "")
-                }
-                ui.Button("Push", icon: .arrow_up) {
-                    on press: push(g, "")
-                }
-                ui.Button("Diff layout", icon: .columns_2) {
-                    on press: toggle_layout(g, s)
-                }
-                ui.Button("Syntax highlighting", icon: .code, toggled: s.highlight) {
-                    on press: toggle_syntax(g, s)
-                }
-                ui.Button("Show whitespace", icon: .ruler, toggled: s.whitespace) {
-                    on press: toggle_whitespace(g, s)
-                }
-                ui.Button("Wrap long lines", icon: .arrow_up_down, toggled: s.wrap) {
-                    on press: toggle_wrap(g, s)
-                }
-                ui.Button("Stash changes", icon: .archive) {
-                    on press: save_stash(g, "")
-                }
-                ui.Button("Run approved project check", icon: .list_checks) {
-                    on press: run_approved_check(g)
+                if s.path != "" {
+                    ui.Button("Refresh", icon: .refresh_ccw, icon_only: true) {
+                        on press: refresh(g)
+                    }
+                    ui.Button("Fetch", icon: .cloud_download) {
+                        on press: fetch(g, "")
+                    }
+                    ui.Button("Pull", icon: .arrow_down) {
+                        on press: pull(g, "")
+                    }
+                    ui.Button("Push", icon: .arrow_up) {
+                        on press: push(g, "")
+                    }
+                    ui.MenuButton("Diff view", icon: .columns_2) {
+                        ui.MenuItem(
+                            if s.layout == .split { "Unified diff" } else { "Split diff" },
+                            icon: .columns_2,
+                        ) {
+                            on choose: toggle_layout(g, s)
+                        }
+                        ui.MenuItem("Syntax highlighting", icon: .code, checked: s.highlight) {
+                            on choose: toggle_syntax(g, s)
+                        }
+                        ui.MenuItem("Show whitespace", icon: .ruler, checked: s.whitespace) {
+                            on choose: toggle_whitespace(g, s)
+                        }
+                        ui.MenuItem("Wrap long lines", icon: .arrow_up_down, checked: s.wrap) {
+                            on choose: toggle_wrap(g, s)
+                        }
+                    }
+                    ui.Button("Stash changes", icon: .archive, icon_only: true) {
+                        on press: save_stash(g, "")
+                    }
+                    ui.Button("Run approved project check", icon: .list_checks, icon_only: true) {
+                        on press: run_approved_check(g)
+                    }
                 }
             }
             overview_actions: {
                 if s.changes.any(c -> c.area != .staged) {
-                    ui.Button("Stage all", icon: .plus) {
+                    ui.Button("Stage all", icon: .plus, key: "S") {
                         on press: stage_all(g)
                     }
                 }
@@ -1732,13 +1739,16 @@ view change_row(g: Repository, c: Change) {
 
 view commit_box(g: Repository, s: Session, message: State<Text>) {
     stack(padding: .section, gap: .related) {
-        ui.TextInput(bind: message, placeholder: "Commit message", entry: true, key: "c")
+        ui.TextInput(bind: message, placeholder: "Commit message", entry: true, key: "c") {
+            on submit(text): commit(g, text).then(set(message, ""))
+        }
         ui.Button(
             if g.head == "" { "Commit" } else { "Commit to {g.head}" },
             icon: .git_commit_horizontal,
             role: .primary,
+            key: "Ctrl+Enter",
         ) {
-            on press: commit(g, message)
+            on press: commit(g, message).then(set(message, ""))
         }
     }
 }
@@ -1822,6 +1832,7 @@ view change_detail(g: Repository, s: Session, c: Change) {
 }
 
 view change_code(s: Session, c: Change) {
+    let lang = language_of(s, c.language)
     if c.binary {
         ui.EmptyState("Binary file", message: "There is no text to compare.")
     } else if c.unified == "" {
@@ -1836,15 +1847,45 @@ view change_code(s: Session, c: Change) {
             bind: c.unified,
             read_only: true,
             gutter: false,
-            language: if language_of(s, c.language) == "rust" {
+            language: if lang == "rust" {
                 .rust
-            } else if language_of(s, c.language) == "sql" {
+            } else if lang == "sql" {
                 .sql
-            } else if language_of(s, c.language) == "json" {
+            } else if lang == "json" {
                 .json
-            } else if language_of(s, c.language) == "tilolang" {
+            } else if lang == "tilolang" {
                 .tilolang
-            } else if language_of(s, c.language) == "typst" { .typst } else { .plain_text },
+            } else if lang == "typst" {
+                .typst
+            } else if lang == "python" {
+                .python
+            } else if lang == "javascript" {
+                .javascript
+            } else if lang == "typescript" {
+                .typescript
+            } else if lang == "yaml" {
+                .yaml
+            } else if lang == "markdown" {
+                .markdown
+            } else if lang == "html" {
+                .html
+            } else if lang == "css" {
+                .css
+            } else if lang == "toml" {
+                .toml
+            } else if lang == "shell" {
+                .shell
+            } else if lang == "dockerfile" {
+                .dockerfile
+            } else if lang == "c" {
+                .c
+            } else if lang == "cpp" {
+                .cpp
+            } else if lang == "go" {
+                .go
+            } else if lang == "verilog" {
+                .verilog
+            } else if lang == "system_verilog" { .system_verilog } else { .plain_text },
         )
     } else {
         ui.Scroll(across: true, fill_height: true) {
@@ -1853,15 +1894,45 @@ view change_code(s: Session, c: Change) {
                     bind: c.unified,
                     read_only: true,
                     gutter: false,
-                    language: if language_of(s, c.language) == "rust" {
+                    language: if lang == "rust" {
                         .rust
-                    } else if language_of(s, c.language) == "sql" {
+                    } else if lang == "sql" {
                         .sql
-                    } else if language_of(s, c.language) == "json" {
+                    } else if lang == "json" {
                         .json
-                    } else if language_of(s, c.language) == "tilolang" {
+                    } else if lang == "tilolang" {
                         .tilolang
-                    } else if language_of(s, c.language) == "typst" { .typst } else { .plain_text },
+                    } else if lang == "typst" {
+                        .typst
+                    } else if lang == "python" {
+                        .python
+                    } else if lang == "javascript" {
+                        .javascript
+                    } else if lang == "typescript" {
+                        .typescript
+                    } else if lang == "yaml" {
+                        .yaml
+                    } else if lang == "markdown" {
+                        .markdown
+                    } else if lang == "html" {
+                        .html
+                    } else if lang == "css" {
+                        .css
+                    } else if lang == "toml" {
+                        .toml
+                    } else if lang == "shell" {
+                        .shell
+                    } else if lang == "dockerfile" {
+                        .dockerfile
+                    } else if lang == "c" {
+                        .c
+                    } else if lang == "cpp" {
+                        .cpp
+                    } else if lang == "go" {
+                        .go
+                    } else if lang == "verilog" {
+                        .verilog
+                    } else if lang == "system_verilog" { .system_verilog } else { .plain_text },
                 )
             }
         }
@@ -1869,48 +1940,195 @@ view change_code(s: Session, c: Change) {
 }
 
 view code_column(s: Session, c: Change, old: Bool) {
+    let lang = language_of(s, c.language)
     if s.wrap {
         if old {
             ui.CodeEditor(
                 bind: c.left,
                 read_only: true,
                 gutter: false,
-                language: if language_of(s, c.language) == "rust" {
+                language: if lang == "rust" {
                     .rust
-                } else if language_of(s, c.language) == "sql" {
+                } else if lang == "sql" {
                     .sql
-                } else if language_of(s, c.language) == "json" {
+                } else if lang == "json" {
                     .json
-                } else if language_of(s, c.language) == "tilolang" {
+                } else if lang == "tilolang" {
                     .tilolang
-                } else if language_of(s, c.language) == "typst" { .typst } else { .plain_text },
+                } else if lang == "typst" {
+                    .typst
+                } else if lang == "python" {
+                    .python
+                } else if lang == "javascript" {
+                    .javascript
+                } else if lang == "typescript" {
+                    .typescript
+                } else if lang == "yaml" {
+                    .yaml
+                } else if lang == "markdown" {
+                    .markdown
+                } else if lang == "html" {
+                    .html
+                } else if lang == "css" {
+                    .css
+                } else if lang == "toml" {
+                    .toml
+                } else if lang == "shell" {
+                    .shell
+                } else if lang == "dockerfile" {
+                    .dockerfile
+                } else if lang == "c" {
+                    .c
+                } else if lang == "cpp" {
+                    .cpp
+                } else if lang == "go" {
+                    .go
+                } else if lang == "verilog" {
+                    .verilog
+                } else if lang == "system_verilog" { .system_verilog } else { .plain_text },
             )
         } else {
             ui.CodeEditor(
                 bind: c.right,
                 read_only: true,
                 gutter: false,
-                language: if language_of(s, c.language) == "rust" {
+                language: if lang == "rust" {
                     .rust
-                } else if language_of(s, c.language) == "sql" {
+                } else if lang == "sql" {
                     .sql
-                } else if language_of(s, c.language) == "json" {
+                } else if lang == "json" {
                     .json
-                } else if language_of(s, c.language) == "tilolang" {
+                } else if lang == "tilolang" {
                     .tilolang
-                } else if language_of(s, c.language) == "typst" { .typst } else { .plain_text },
+                } else if lang == "typst" {
+                    .typst
+                } else if lang == "python" {
+                    .python
+                } else if lang == "javascript" {
+                    .javascript
+                } else if lang == "typescript" {
+                    .typescript
+                } else if lang == "yaml" {
+                    .yaml
+                } else if lang == "markdown" {
+                    .markdown
+                } else if lang == "html" {
+                    .html
+                } else if lang == "css" {
+                    .css
+                } else if lang == "toml" {
+                    .toml
+                } else if lang == "shell" {
+                    .shell
+                } else if lang == "dockerfile" {
+                    .dockerfile
+                } else if lang == "c" {
+                    .c
+                } else if lang == "cpp" {
+                    .cpp
+                } else if lang == "go" {
+                    .go
+                } else if lang == "verilog" {
+                    .verilog
+                } else if lang == "system_verilog" { .system_verilog } else { .plain_text },
             )
         }
     } else if old {
         ui.Scroll(across: true, fill_height: true) {
             stack(min: 80rem) {
-                ui.CodeEditor(bind: c.left, read_only: true, gutter: false, language: .plain_text)
+                ui.CodeEditor(
+                    bind: c.left,
+                    read_only: true,
+                    gutter: false,
+                    language: if lang == "rust" {
+                        .rust
+                    } else if lang == "sql" {
+                        .sql
+                    } else if lang == "json" {
+                        .json
+                    } else if lang == "tilolang" {
+                        .tilolang
+                    } else if lang == "typst" {
+                        .typst
+                    } else if lang == "python" {
+                        .python
+                    } else if lang == "javascript" {
+                        .javascript
+                    } else if lang == "typescript" {
+                        .typescript
+                    } else if lang == "yaml" {
+                        .yaml
+                    } else if lang == "markdown" {
+                        .markdown
+                    } else if lang == "html" {
+                        .html
+                    } else if lang == "css" {
+                        .css
+                    } else if lang == "toml" {
+                        .toml
+                    } else if lang == "shell" {
+                        .shell
+                    } else if lang == "dockerfile" {
+                        .dockerfile
+                    } else if lang == "c" {
+                        .c
+                    } else if lang == "cpp" {
+                        .cpp
+                    } else if lang == "go" {
+                        .go
+                    } else if lang == "verilog" {
+                        .verilog
+                    } else if lang == "system_verilog" { .system_verilog } else { .plain_text },
+                )
             }
         }
     } else {
         ui.Scroll(across: true, fill_height: true) {
             stack(min: 80rem) {
-                ui.CodeEditor(bind: c.right, read_only: true, gutter: false, language: .plain_text)
+                ui.CodeEditor(
+                    bind: c.right,
+                    read_only: true,
+                    gutter: false,
+                    language: if lang == "rust" {
+                        .rust
+                    } else if lang == "sql" {
+                        .sql
+                    } else if lang == "json" {
+                        .json
+                    } else if lang == "tilolang" {
+                        .tilolang
+                    } else if lang == "typst" {
+                        .typst
+                    } else if lang == "python" {
+                        .python
+                    } else if lang == "javascript" {
+                        .javascript
+                    } else if lang == "typescript" {
+                        .typescript
+                    } else if lang == "yaml" {
+                        .yaml
+                    } else if lang == "markdown" {
+                        .markdown
+                    } else if lang == "html" {
+                        .html
+                    } else if lang == "css" {
+                        .css
+                    } else if lang == "toml" {
+                        .toml
+                    } else if lang == "shell" {
+                        .shell
+                    } else if lang == "dockerfile" {
+                        .dockerfile
+                    } else if lang == "c" {
+                        .c
+                    } else if lang == "cpp" {
+                        .cpp
+                    } else if lang == "go" {
+                        .go
+                    } else if lang == "verilog" {
+                        .verilog
+                    } else if lang == "system_verilog" { .system_verilog } else { .plain_text },
+                )
             }
         }
     }
@@ -2096,7 +2314,37 @@ view commit_file(f: CommitFile) {
                     .json
                 } else if f.language == "tilolang" {
                     .tilolang
-                } else if f.language == "typst" { .typst } else { .plain_text },
+                } else if f.language == "typst" {
+                    .typst
+                } else if f.language == "python" {
+                    .python
+                } else if f.language == "javascript" {
+                    .javascript
+                } else if f.language == "typescript" {
+                    .typescript
+                } else if f.language == "yaml" {
+                    .yaml
+                } else if f.language == "markdown" {
+                    .markdown
+                } else if f.language == "html" {
+                    .html
+                } else if f.language == "css" {
+                    .css
+                } else if f.language == "toml" {
+                    .toml
+                } else if f.language == "shell" {
+                    .shell
+                } else if f.language == "dockerfile" {
+                    .dockerfile
+                } else if f.language == "c" {
+                    .c
+                } else if f.language == "cpp" {
+                    .cpp
+                } else if f.language == "go" {
+                    .go
+                } else if f.language == "verilog" {
+                    .verilog
+                } else if f.language == "system_verilog" { .system_verilog } else { .plain_text },
             )
         }
     }
@@ -2129,10 +2377,10 @@ view branches(g: Repository) {
                                 entry: true,
                                 key: "b",
                             ) {
-                                on submit: create_branch(g, new_branch)
+                                on submit: create_branch(g, new_branch).then(set(new_branch, ""))
                             }
                             ui.Button("Create branch", icon: .git_branch) {
-                                on press: create_branch(g, new_branch)
+                                on press: create_branch(g, new_branch).then(set(new_branch, ""))
                             }
                         }
                     }
@@ -2168,6 +2416,8 @@ view branches(g: Repository) {
                         )
                         ui.Button("Create worktree", icon: .folder_plus) {
                             on press: create_worktree(g, wt_path, wt_branch, wt_start)
+                                .then(set(wt_path, ""))
+                                .then(set(wt_branch, ""))
                         }
                     }
                     let tags = tagged(g)

@@ -1058,7 +1058,6 @@ d-464a2hax = Änderungen
     .w-fetch = Fetch
     .w-pull = Pull
     .w-push = Push
-    .w-diff-layout = Diff layout
     .w-syntax-highlighting = Syntax highlighting
     .w-show-whitespace = Show whitespace
     .w-wrap-long-lines = Wrap long lines
@@ -1083,6 +1082,9 @@ d-464a2hax = Änderungen
     .w-pulling-from-remote = Wird vom Remote gezogen…
     .w-pushing-to-remote = Wird zum Remote geschoben…
     .w-stop = Stoppen
+    .w-diff-view = Diff-Ansicht
+    .w-unified-diff = Einheitlicher Diff
+    .w-split-diff = Geteilter Diff
 
 d-sbvmzuej = Änderungszeile
     .w-unstage = Unstage

@@ -511,3 +511,29 @@ fn a_failed_end_says_why() {
         shown(&window)
     );
 }
+
+#[test]
+fn subtree_use_sums_all_branch_children_and_load_keeps_decimals() {
+    // Give kworker (second child of systemd, pid 10) real CPU usage so dropping siblings is caught.
+    let reading = READING.replace(
+        r#""name": "kworker/0:1", "app_id": null,
+     "user": "root", "cpu": 0.0,"#,
+        r#""name": "kworker/0:1", "app_id": null,
+     "user": "root", "cpu": 4.0,"#,
+    );
+    let app = installed(&reading);
+    let mut window = app.window();
+    pick(&mut window, "with_children", Value::Bool(true));
+    // systemd (0.5) + sshd (2.0) + bash (5.0) + kworker (4.0) = 11.5 -> 12%
+    assert!(
+        has(&window, "12%"),
+        "systemd sums both sibling subtrees: {:?}",
+        shown(&window)
+    );
+    pick(&mut window, "tab", Value::text("resources"));
+    assert!(
+        has(&window, "0.40, 0.30, 0.20"),
+        "load average keeps two decimal places: {:?}",
+        shown(&window)
+    );
+}

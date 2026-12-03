@@ -610,10 +610,47 @@ view appearance_pane(s: Settings) {
             )
         }
         setting("Accent", "The colour presses and selections take; empty follows the theme") {
-            ui.TextInput(bind: a.accent, placeholder: "Follow the theme")
+            stack(gap: .tight) {
+                ui.ColorSwatchPicker(
+                    swatches: [
+                        "#d94c4c",
+                        "#df7838",
+                        "#c99a2e",
+                        "#7d9a32",
+                        "#3e9b5c",
+                        "#2c9a8d",
+                        "#2d95b5",
+                        "#3d87cc",
+                        "#5474d6",
+                        "#8462d4",
+                        "#b858b5",
+                        "#d45488",
+                    ],
+                    columns: 12,
+                    selected: accent_index(a.accent),
+                    label: "Accent",
+                ) {
+                    on change(i): pick_accent(a, i)
+                }
+                if a.accent != .none {
+                    ui.Button("Follow the theme", role: .plain, size: .small) {
+                        on press: settings.set_accent(a, .none)
+                    }
+                }
+            }
         }
         setting("Interface face", "The typeface the desktop is drawn in; empty follows the theme") {
-            ui.TextInput(bind: a.ui_face, placeholder: "Follow the theme")
+            ui.ToggleGroup(selected: ui_face_index(a.ui_face), label: "Interface face") {
+                ui.Segment("Follow the theme") {
+                    on press: settings.set_ui_face(a, .none)
+                }
+                ui.Segment("Default") {
+                    on press: settings.set_ui_face(a, .some("Default"))
+                }
+                ui.Segment("Hyperlegible") {
+                    on press: settings.set_ui_face(a, .some("Hyperlegible"))
+                }
+            }
         }
     }
     ui.Section("Preview") {
@@ -2673,6 +2710,72 @@ fn history_label(points: List<device.HistoryPoint>, week: Bool) -> Text {
 /// The segment the mode picker shows for the person's mode.
 fn mode_index(mode: Text) -> Int {
     if mode == "dark" { 2 } else if mode == "light" { 1 } else { 0 }
+}
+
+/// Which swatch the accent colour selects; none when following the theme.
+fn accent_index(accent: Option<Text>) -> Option<Int> {
+    if let name = accent {
+        if name == "red" {
+            .some(0)
+        } else if name == "orange" {
+            .some(1)
+        } else if name == "amber" {
+            .some(2)
+        } else if name == "olive" {
+            .some(3)
+        } else if name == "green" {
+            .some(4)
+        } else if name == "teal" {
+            .some(5)
+        } else if name == "cyan" {
+            .some(6)
+        } else if name == "sky" {
+            .some(7)
+        } else if name == "blue" {
+            .some(8)
+        } else if name == "violet" {
+            .some(9)
+        } else if name == "magenta" {
+            .some(10)
+        } else if name == "pink" { .some(11) } else { .none }
+    } else { .none }
+}
+
+/// The presence hue id at swatch `index`, matching `PresenceHue::ALL`.
+fn accent_id(index: Int) -> Option<Text> {
+    if index == 0 {
+        .some("red")
+    } else if index == 1 {
+        .some("orange")
+    } else if index == 2 {
+        .some("amber")
+    } else if index == 3 {
+        .some("olive")
+    } else if index == 4 {
+        .some("green")
+    } else if index == 5 {
+        .some("teal")
+    } else if index == 6 {
+        .some("cyan")
+    } else if index == 7 {
+        .some("sky")
+    } else if index == 8 {
+        .some("blue")
+    } else if index == 9 {
+        .some("violet")
+    } else if index == 10 { .some("magenta") } else if index == 11 { .some("pink") } else { .none }
+}
+
+/// Sets the accent colour from the swatch picker.
+action pick_accent(a: settings.Appearance, index: Int) {
+    settings.set_accent(a, accent_id(index))
+}
+
+/// Which segment the interface face picker shows: theme default, Default, or Hyperlegible.
+fn ui_face_index(face: Option<Text>) -> Int {
+    if let name = face {
+        if name == "Hyperlegible" { 2 } else if name == "Default" { 1 } else { 0 }
+    } else { 0 }
 }
 
 /// The segment the wallpaper's place picker shows: the desktop, the lock screen, or both.

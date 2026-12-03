@@ -1230,6 +1230,11 @@ view session_window(s: Session) window "Terminal" {
     ui.NavShell(content_kind: .document, title: if s.title == "" { "Terminal" } else { s.title }) {
         actions: {
             target_menu(s)
+            if s.state == .open and s.shell != "" {
+                ui.Button("Clear screen", icon: .eraser, icon_only: true, key: "Ctrl+Shift+K") {
+                    on press: clear(s)
+                }
+            }
         }
         content: {
             session_body(s)
@@ -1248,7 +1253,12 @@ view target_menu(s: Session) {
     state folder: Text = ""
     state writable: Bool = true
     let all = environment.environments
-    ui.MenuButton(target_name(s.target, all), icon: .chevron_down) {
+    ui.MenuButton(
+        target_name(s.target, all),
+        icon: if s.target == "host" {
+            .laptop
+        } else if s.target.starts_with("linux-vm:") { .server } else { .terminal },
+    ) {
         ui.MenuItem(
             "Default environment",
             checked: s.target == "environment"
