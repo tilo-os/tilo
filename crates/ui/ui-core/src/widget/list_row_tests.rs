@@ -777,8 +777,8 @@ fn a_lifted_row_keeps_the_edge_of_the_panel_that_holds_it() {
 }
 
 /// A press on a row's title reaches the row's opening and none of the actions beside it, nor the
-/// swipe that may start there; one on an action reaches that action alone. A row that is off
-/// opens nothing.
+/// swipe that may start there; one on an action reaches that action alone, as Enter does once
+/// the arrows armed it. A row that is off opens nothing.
 #[test]
 fn a_press_on_a_rows_title_reaches_none_of_its_actions() {
     use crate::tilo_actions::{ActionBinding, ActionSpec, OperationKind};
@@ -828,6 +828,28 @@ fn a_press_on_a_rows_title_reaches_none_of_its_actions() {
         "the row binds its swipe"
     );
 
+    // Enter on the row opens it, and runs only the action the arrows armed once they arm one.
+    let focused = |row: &ListRow| -> Vec<String> {
+        tilo_ui_base::widget::controls::focused_action_addresses(
+            row,
+            tilo_ui_base::widget::controls::ActivationKey::Enter,
+        )
+        .into_iter()
+        .map(|address| address.action)
+        .collect()
+    };
+    Widget::set_focus(&mut row, true);
+    assert_eq!(focused(&row), ["open"]);
+    tilo_ui_controls::testing::dispatch(
+        &mut row,
+        &tilo_ui_base::synthetic_input::key_input(
+            &winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight),
+            winit::event::ElementState::Pressed,
+        ),
+    );
+    assert_eq!(focused(&row), ["delete"]);
+
     row.set_enabled(false);
     assert_eq!(reached(&row, Point::new(24.0, 24.0)), Some(vec![]));
+    assert_eq!(focused(&row), Vec::<String>::new());
 }

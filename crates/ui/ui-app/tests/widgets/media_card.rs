@@ -205,6 +205,53 @@ fn a_card_activates_and_its_hover_action_is_its_own() {
     assert_eq!((opened.get(), played.get()), (1, 1));
 }
 
+/// A press on a card's hover action reaches that action alone, and one elsewhere on the card its
+/// opening: never both.
+#[test]
+fn a_cards_press_reaches_its_hover_action_or_its_opening() {
+    let bound = |action: &'static str| {
+        let spec = tilo_actions::ResourceSpec::new("test:album", "test.album", "Album")
+            .with_action(
+                tilo_actions::ActionSpec::operation(
+                    action,
+                    action,
+                    tilo_actions::OperationKind::Effect,
+                    "test.album",
+                    &action,
+                )
+                .expect("a test action"),
+            );
+        tilo_actions::ActionBinding::unit_for(&spec, action).expect("the album publishes it")
+    };
+    let card = MediaCard::new("album", MediaSource::Placeholder)
+        .title("Kind of Blue")
+        .meta("Miles Davis")
+        .hover_action_binding(Icon::Play, "Play", bound("play"))
+        .on_action(bound("open"));
+    let harness = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(MediaGrid::new(vec![card])),
+        (300, 600),
+        Theme::dark(),
+    );
+    let card = rect(&harness.inspection().root.children[0]);
+    let art_centre = Point::new(card.center().x, card.y0 + card.width() / 2.0);
+    let reached = |point: Point| -> Vec<String> {
+        harness
+            .app()
+            .actions_at(point)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|address| address.action)
+            .collect()
+    };
+    assert_eq!(
+        reached(Point::new(card.x0 + 10.0, card.y0 + 10.0)),
+        ["open"]
+    );
+    assert_eq!(reached(art_centre), ["play"]);
+}
+
 #[test]
 fn creator_avatar_loads_through_the_shared_store_and_scales_with_metadata() {
     use std::sync::Arc;

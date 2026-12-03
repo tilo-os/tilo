@@ -754,3 +754,125 @@ mod tests {
         );
     }
 }
+
+/// What an activation key does on the list, as [`VirtualRows::key_activation`] decides it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum KeyActivation {
+    /// The jump pill has the keyboard: the key takes the person back, and runs no row.
+    Pill,
+    /// A heading has the keyboard: the key folds or unfolds its group. A heading whose rows
+    /// moved away folds nothing, and the key does nothing either way.
+    Heading,
+    /// The row at this index is activated.
+    Row(usize),
+    /// Nothing happens to a row: no row the keyboard is on, Space on a
+    /// list whose rows open where they stand (it pages), or a row still arriving (it waits).
+    Nothing,
+}
+
+impl VirtualRows {
+    /// What `key` does on the list: the one answer its key handler acts on and the person's
+    /// press of a row is credited by, so the two never part.
+    pub(super) fn key_activation(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> KeyActivation {
+        if self.jump_focused {
+            return KeyActivation::Pill;
+        }
+        if self.focused_group.is_some() {
+            return KeyActivation::Heading;
+        }
+        let Some(index) = self
+            .focused_key
+            .as_ref()
+            .and_then(|focused| self.model.index_of(focused))
+        else {
+            return KeyActivation::Nothing;
+        };
+        // Space keeps its page-down of a list whose rows open where they stand. A row that
+        // opens elsewhere takes Space as its activation, as it takes Enter: the keyboard reaches
+        // what the row does without a second gesture.
+        if key == tilo_ui_base::widget::controls::ActivationKey::Space && self.opens_here(index) {
+            return KeyActivation::Nothing;
+        }
+        if !matches!(
+            self.model.row_state(index),
+            tilo_ui_base::arriving::Arrival::Ready(())
+        ) {
+            return KeyActivation::Nothing;
+        }
+        KeyActivation::Row(index)
+    }
+
+    /// The row `key` activates ([`Self::key_activation`]): its own mounted view where that says
+    /// what activating it does, or the list's own answer (`Err` with the row's index).
+    fn activated_row(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Result<&MountedRow<ListKey>, usize>> {
+        let KeyActivation::Row(index) = self.key_activation(key) else {
+            return None;
+        };
+        let focused = self.focused_key.as_ref()?;
+        Some(
+            self.mounted
+                .iter()
+                .find(|row| {
+                    row.key == *focused
+                        && row
+                            .widget
+                            .accessibility()
+                            .is_some_and(|node| node.action_target.is_some())
+                })
+                .ok_or(index),
+        )
+    }
+}
+
+impl tilo_ui_base::widget::controls::ActionControls for VirtualRows {
+    /// The rows answer for themselves where they are drawn: the list binds nothing of its own.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::control_action_bindings(self)
+    }
+
+    /// Enter on the list runs what the row the keyboard is on runs when it is activated, where
+    /// its own view says; never the actions of the rows around it.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(match self.activated_row(key) {
+            Some(Ok(row)) => tilo_ui_base::widget::controls::focused_action_addresses(
+                row.widget.as_ref(),
+                tilo_ui_base::widget::controls::ActivationKey::Enter,
+            ),
+            Some(Err(_)) | None => Vec::new(),
+        })
+    }
+
+    /// Where the row says nothing of its own, the list answers: it opens a row that opens where
+    /// it stands, else reports the activation where something listens, else chooses the row.
+    fn fires_event_on_activation(
+        &self,
+        event: &str,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> bool {
+        let Some(Err(index)) = self.activated_row(key) else {
+            return false;
+        };
+        if self.opens_here(index) {
+            event == "opened"
+        } else if self.on_activate.is_some() {
+            event == "activate"
+        } else {
+            // Choosing reports through whichever of these the component declares. The events are
+            // told apart by name, not by the target each is bound to: a component that declares
+            // two of them for one choice reaches both.
+            matches!(
+                event,
+                "select" | "selected" | "select_value" | "selected_values"
+            )
+        }
+    }
+}

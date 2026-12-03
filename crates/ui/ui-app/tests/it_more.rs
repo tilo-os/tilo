@@ -89,6 +89,8 @@ mod activity_timeline_edges;
 mod application_contract;
 // Widget unit tests that drive the app runner: they reach the toolkit through
 // its public API and its `test-support` feature.
+#[path = "widgets/activation_reach_tests.rs"]
+mod activation_reach_tests;
 #[path = "widgets/arrival_failure_tests.rs"]
 mod arrival_failure_tests;
 #[path = "widgets/avatar_name_refresh.rs"]

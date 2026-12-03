@@ -480,6 +480,19 @@ impl tilo_ui_base::widget::controls::ActionControls for MenuButton {
         tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
     }
 
+    /// Enter on the shut button opens the menu, which runs none of its rows; on the open menu,
+    /// the row the keyboard is on.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(if self.menu.is_open() {
+            tilo_ui_base::widget::controls::focused_action_addresses(&self.menu, key)
+        } else {
+            tilo_ui_base::widget::controls::focused_action_addresses(&self.button, key)
+        })
+    }
+
     fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
         tilo_ui_base::widget::controls::take_control_invocation(&mut self.button)
             .or_else(|| tilo_ui_base::widget::controls::take_control_invocation(&mut self.menu))

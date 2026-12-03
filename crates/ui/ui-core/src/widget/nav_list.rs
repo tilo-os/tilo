@@ -1614,6 +1614,54 @@ impl NavList {
         }
     }
 
+    /// The semantic target of the row control drawn at `point`, as a press there runs it
+    /// (`press_control`): a row's button, its section header's button, or the row itself
+    /// (`key:{key}`: its check or the place it chooses). `None` on a part that is no control.
+    fn control_at(&self, point: Point) -> Option<String> {
+        let key = self.list.key_at_point(point)?;
+        let (row, rect) = self.placed(&key)?;
+        let paint = self.paint.borrow();
+        match &row.kind {
+            NavRowKind::Section { .. } => paint
+                .section_action_rect(&row, rect)
+                .filter(|action| action.contains(point))
+                .map(|_| format!("section-action:{key}")),
+            NavRowKind::Caption { .. } | NavRowKind::Pending { .. } => None,
+            NavRowKind::Item { .. } => {
+                if let Some(index) = paint
+                    .action_rects(&row, rect)
+                    .iter()
+                    .position(|action| action.contains(point))
+                {
+                    return Some(format!("row-action:{index}:{key}"));
+                }
+                if paint
+                    .disclosure_rect(&row, rect)
+                    .is_some_and(|chevron| chevron.contains(point))
+                {
+                    return None;
+                }
+                Some(format!("key:{key}"))
+            }
+        }
+    }
+
+    /// The actions the row control `control` runs: none while its action is unavailable or it
+    /// opens a menu.
+    fn control_actions(&self, control: &str) -> Vec<tilo_actions::ActionAddress> {
+        {
+            let shared = self.shared.borrow();
+            if shared.bound.unavailable_button(control, &shared) {
+                return Vec::new();
+            }
+        }
+        tilo_ui_base::widget::controls::bound_addresses(
+            tilo_ui_base::widget::controls::ActionControls::control_action_bindings(self)
+                .into_iter()
+                .filter(|binding| binding.control_id == control),
+        )
+    }
+
     /// Run item action `index` on the row of `key`, at `rect`: an
     /// action that opens the menu asks for the row's menu at its corner.
     fn press_item_action(&self, key: &str, index: usize, rect: Rect) {
@@ -2393,6 +2441,49 @@ pub(crate) mod row;
 pub use feed::NavFeed;
 
 impl tilo_ui_base::widget::controls::ActionControls for NavList {
+    /// A press reaches the one control of the row it lands on: the row's own button, its section
+    /// header's button, its check or the place it chooses; never the other rows' or the other
+    /// buttons of its own. Where it lands on a part that runs nothing (a chevron, a caption) it
+    /// reaches nothing of the list's. A menu the list opened over its rows answers first.
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if let Some(over) = tilo_ui_base::widget::controls::bound_actions_at(&*self.list, point) {
+            return Some(over);
+        }
+        let control = self.control_at(point)?;
+        let actions = self.control_actions(&control);
+        // A row's button stands where it is drawn, bound or not (a menu button runs nothing);
+        // a row whose press runs no action leaves the press to what holds the list.
+        (!actions.is_empty() || !control.starts_with("key:")).then_some(actions)
+    }
+
+    /// The list answers for its rows where it draws them.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::control_action_bindings(self)
+    }
+
+    /// Enter or Space runs the control that holds the keyboard: a row's button it was handed to,
+    /// else the focused row's check or the place it chooses. A section header folds.
+    fn focused_action_addresses(
+        &self,
+        _key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let handed = self.paint.borrow().focused_control.clone();
+        let control = if let Some(target) = handed {
+            target
+                .strip_prefix("check:")
+                .map_or_else(|| target.clone(), |key| format!("key:{key}"))
+        } else {
+            let Some(key) = self.list.focused_key() else {
+                return Some(Vec::new());
+            };
+            if !self.list.model().is_item(key) {
+                return Some(Vec::new());
+            }
+            format!("key:{key}")
+        };
+        Some(self.control_actions(&control))
+    }
+
     fn attach_controls(
         &mut self,
         domain: &tilo_ui_base::ControlDomain,

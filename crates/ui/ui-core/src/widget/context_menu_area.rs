@@ -1314,6 +1314,19 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenuArea {
         tilo_ui_base::widget::controls::bound_actions_at(&*self.content, point)
     }
 
+    /// Enter on the open menu runs the row the keyboard is on; otherwise the content has the
+    /// keyboard, and answers for itself.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(if self.menu.is_open() {
+            tilo_ui_base::widget::controls::focused_action_addresses(&self.menu, key)
+        } else {
+            tilo_ui_base::widget::controls::focused_action_addresses(&*self.content, key)
+        })
+    }
+
     /// The content answers for itself where it is pressed, and the menu's rows only where the open
     /// menu draws them: none of their bindings is a press on the area.
     fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {

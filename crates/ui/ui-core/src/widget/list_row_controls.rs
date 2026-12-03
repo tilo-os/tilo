@@ -61,17 +61,6 @@ impl ActionControls for ListRow {
         &self,
         point: tilo_ui_base::kurbo::Point,
     ) -> Option<Vec<tilo_actions::ActionAddress>> {
-        fn actions(
-            bindings: impl IntoIterator<Item = ControlBindingMetadata>,
-        ) -> Vec<tilo_actions::ActionAddress> {
-            bindings
-                .into_iter()
-                .filter_map(|binding| match binding.kind {
-                    tilo_ui_base::widget::ControlBindingKind::Action(address) => Some(address),
-                    _ => None,
-                })
-                .collect()
-        }
         if !self.outer().contains(point) {
             return None;
         }
@@ -114,8 +103,40 @@ impl ActionControls for ListRow {
         {
             return Some(Vec::new());
         }
-        let reached = actions(self.activation.bindings());
+        let reached = tilo_ui_base::widget::controls::bound_addresses(self.activation.bindings());
         (!reached.is_empty()).then_some(reached)
+    }
+
+    /// Enter or Space on the row runs the action the arrows armed. Else Space checks a row with
+    /// a box, and Enter, or Space on a row without one, runs the row's own activation: never the
+    /// actions beside it.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let Some(activation) = self.activation_on(key) else {
+            return Some(Vec::new());
+        };
+        Some(match activation {
+            super::keys::RowActivation::Armed(armed) => self
+                .shown_actions()
+                .get(armed)
+                .and_then(|&index| self.actions.get(index))
+                .and_then(|action| match &action.handler {
+                    ActionHandler::Bound(emitter) => Some(emitter.binding().address().clone()),
+                    ActionHandler::Callback(_) => None,
+                })
+                .into_iter()
+                .collect(),
+            super::keys::RowActivation::Check => self
+                .check_action
+                .iter()
+                .map(|action| action.binding().address().clone())
+                .collect(),
+            super::keys::RowActivation::Own => {
+                tilo_ui_base::widget::controls::bound_addresses(self.activation.bindings())
+            }
+        })
     }
 
     /// The row answers for each of its parts where it draws it ([`Self::action_addresses_at`]),

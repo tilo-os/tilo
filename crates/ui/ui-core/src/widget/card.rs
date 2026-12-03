@@ -1287,8 +1287,17 @@ impl CardGrid {
     }
 
     /// Run the card the keyboard is on, as pressing it does.
-    fn activate_cursor(&mut self) -> bool {
-        let Some(index) = self.cursor else {
+    /// The card `key` activates: the one under the keyboard cursor, on Enter. The one answer the
+    /// grid's key handler acts on and the person's press of a card is credited by.
+    fn activated_card(&self, key: tilo_ui_base::widget::controls::ActivationKey) -> Option<usize> {
+        (key == tilo_ui_base::widget::controls::ActivationKey::Enter)
+            .then_some(self.cursor)
+            .flatten()
+            .filter(|&index| index < self.cards.len())
+    }
+
+    fn activate_cursor(&mut self, key: tilo_ui_base::widget::controls::ActivationKey) -> bool {
+        let Some(index) = self.activated_card(key) else {
             return false;
         };
         self.cards
@@ -1425,7 +1434,35 @@ impl CardGrid {
     }
 }
 
+impl tilo_ui_base::widget::controls::ActionControls for CardGrid {
+    /// The cards answer for themselves where they are drawn: the grid binds nothing of its own.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::control_action_bindings(self)
+    }
+
+    /// Enter on the grid opens the card the keyboard is on: what that card runs, never the
+    /// other cards'. Space opens none.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(
+            match self
+                .activated_card(key)
+                .and_then(|index| self.cards.get(index))
+            {
+                Some(card) => {
+                    tilo_ui_base::widget::controls::focused_action_addresses(card.as_ref(), key)
+                }
+                None => Vec::new(),
+            },
+        )
+    }
+}
+
 impl Widget for CardGrid {
+    tilo_ui_base::provides!(dyn tilo_ui_base::widget::controls::ActionControls,);
+
     fn update(
         &mut self,
         state: &tilo_ui_base::widget::AppModel,
@@ -1557,7 +1594,9 @@ impl Widget for CardGrid {
             && !*ctx.handled
         {
             *ctx.handled = match event.logical_key {
-                Key::Named(NamedKey::Enter) => self.activate_cursor(),
+                Key::Named(NamedKey::Enter) => {
+                    self.activate_cursor(tilo_ui_base::widget::controls::ActivationKey::Enter)
+                }
                 Key::Named(NamedKey::F2) => self.report(Report::Edit),
                 Key::Named(NamedKey::Delete) => self.report(Report::Delete),
                 ref key => self.step(key),

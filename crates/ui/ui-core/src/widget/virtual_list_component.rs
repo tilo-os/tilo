@@ -604,7 +604,7 @@ impl DescribedRows {
         &self,
         key: &str,
         read: impl FnOnce(ListItemProps) -> R,
-    ) -> Option<(R, Vec<tilo_ui_base::widget::ActionEmitter<()>>)> {
+    ) -> Option<(R, Vec<tilo_ui_base::widget::EventAction>)> {
         let mut actions = Vec::new();
         let read = self.with(key, RowRead::Built, Some(&mut actions), read)?;
         Some((read, actions))
@@ -621,7 +621,7 @@ impl DescribedRows {
         &self,
         key: &str,
         how: RowRead,
-        actions: Option<&mut Vec<tilo_ui_base::widget::ActionEmitter<()>>>,
+        actions: Option<&mut Vec<tilo_ui_base::widget::EventAction>>,
         read: impl FnOnce(ListItemProps) -> R,
     ) -> Option<R> {
         if let Some(item) = self.removed.iter().find(|item| item.key == key) {
@@ -1312,7 +1312,7 @@ pub type RowParts = (
     Element,
     Option<SwipeActionProps>,
     Attachments,
-    Vec<tilo_ui_base::widget::ActionEmitter<()>>,
+    Vec<tilo_ui_base::widget::EventAction>,
 );
 
 /// The row of an item, with the swipe and what its view attached, to put around it (or around

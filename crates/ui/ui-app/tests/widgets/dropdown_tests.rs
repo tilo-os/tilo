@@ -1218,3 +1218,54 @@ fn a_press_on_the_field_reaches_no_change_and_one_on_a_choice_does() {
     assert_eq!(reached(&dd, choice), Some(vec!["set".to_owned()]));
     assert_eq!(reached(&dd, field), Some(vec![]));
 }
+
+/// A described dropdown stands in the actions its component's events run: a choice of its open
+/// list fires its change, and reaches that change's action alone, never that of another event of
+/// the component it does not fire.
+#[test]
+fn a_choice_reaches_only_the_event_it_fires() {
+    use tilo_ui::tilo_actions::{ActionBinding, ActionSpec, OperationKind, ResourceSpec};
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let runs = |event: &str, action: &'static str| {
+        let spec = ResourceSpec::new("test:zone", "test.zone", "Zone").with_action(
+            ActionSpec::operation(action, action, OperationKind::Effect, "test.zone", &action)
+                .expect("a test action"),
+        );
+        let binding = ActionBinding::unit_for(&spec, action).expect("the zone publishes it");
+        EventAction {
+            event: event.to_owned(),
+            emitter: ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)),
+        }
+    };
+    let mut dd = Dropdown::new(opts(), "tz").with_viewport(Rect::new(0.0, 0.0, 800.0, 760.0));
+    tilo_ui_controls::testing::lay_out(&mut dd, 300.0, 40.0).expect("the field lays out");
+    let (doc, root) = doc_with_tz("UTC");
+    dd.sync(&doc, &root);
+    let field = dd.rect_for_tests().center();
+    for event in [
+        cursor_moved(field.x, field.y),
+        mouse_press(),
+        mouse_release(),
+    ] {
+        tilo_ui_controls::testing::dispatch(&mut dd, &event);
+    }
+    assert!(dd.is_open(), "a click on the field opens the list");
+    let _ = list_of(&mut dd);
+    let choice = dd
+        .list_for_tests()
+        .row_rect(1)
+        .expect("the second choice is in view")
+        .center();
+    let described = EventActions::new(
+        Box::new(dd),
+        "tz",
+        vec![runs("change", "set"), runs("open", "browse")],
+    );
+    let reached = |point: Point| {
+        tilo_ui_base::widget::controls::bound_actions_at(&described, point)
+            .map(|actions| actions.into_iter().map(|a| a.action).collect::<Vec<_>>())
+    };
+    assert_eq!(reached(choice), Some(vec!["set".to_owned()]));
+    assert_eq!(reached(field), Some(vec![]));
+}

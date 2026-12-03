@@ -33,6 +33,26 @@ impl Origin {
     }
 }
 
+/// A key that activates the control holding the keyboard, as a click would: what it runs can
+/// differ between the two (Space checks a row's box, Enter opens the row).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivationKey {
+    Enter,
+    Space,
+}
+
+impl ActivationKey {
+    /// The key `key`, where it is Enter or Space; any other key activates nothing.
+    #[must_use]
+    pub fn of(key: &winit::keyboard::Key) -> Option<Self> {
+        match key {
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter) => Some(Self::Enter),
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => Some(Self::Space),
+            _ => None,
+        }
+    }
+}
+
 /// Say, while the host drains it, who asked for the invocation a queue is handing over (see
 /// [`Origin`]).
 pub fn note_drained_origin(origin: Origin) {
@@ -92,10 +112,11 @@ pub trait ActionControls: Widget {
         None
     }
 
-    /// Whether a press at `point` fires the events the widget's component declares (a choice of
-    /// a dropdown's open list fires its change): the actions those events are bound to are
-    /// reached with it, wherever the widget draws what fires them.
-    fn fires_events_at(&self, _point: crate::kurbo::Point) -> bool {
+    /// Whether a press at `point` fires the event `event` the widget's component declares (a
+    /// choice of a dropdown's open list fires its `change`): the action that event is bound to is
+    /// reached with it, wherever the widget draws what fires it, and the actions of its other
+    /// events are not.
+    fn fires_event_at(&self, _event: &str, _point: crate::kurbo::Point) -> bool {
         false
     }
 
@@ -105,6 +126,24 @@ pub trait ActionControls: Widget {
     /// ([`bound_actions_at`]).
     fn held_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         held_action_bindings(self)
+    }
+
+    /// The actions `key` runs when it activates this widget, where the widget keeps several
+    /// targets of its own under the keyboard (a toolbar's commands, a list's rows): those of the
+    /// one that holds it, for that key. `None` leaves it to what the widget binds itself
+    /// ([`focused_action_addresses`]).
+    fn focused_action_addresses(
+        &self,
+        _key: ActivationKey,
+    ) -> Option<Vec<tilo_action_types::ActionAddress>> {
+        None
+    }
+
+    /// Whether `key` activating this widget fires the event `event` its component declares (Enter
+    /// on a list's row fires its `activate`, on an open dropdown its `change`): the action that
+    /// event is bound to is reached with the key, and those of its other events are not.
+    fn fires_event_on_activation(&self, _event: &str, _key: ActivationKey) -> bool {
+        false
     }
 
     /// Inventory action-native and explicitly legacy controls.
@@ -360,7 +399,15 @@ pub fn action_control_bindings(widget: &dyn Widget) -> Vec<ControlBindingMetadat
 /// The actions `widget`'s action-emitter bindings invoke: what a press that reaches it may run as
 /// the person's ([`crate::press::reached`]).
 pub fn action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAddress> {
-    action_control_bindings(widget)
+    bound_addresses(action_control_bindings(widget))
+}
+
+/// The actions `bindings` invoke, in their order: what a press that reaches those bindings may
+/// run as the person's.
+pub fn bound_addresses(
+    bindings: impl IntoIterator<Item = ControlBindingMetadata>,
+) -> Vec<tilo_action_types::ActionAddress> {
+    bindings
         .into_iter()
         .filter_map(|binding| match binding.kind {
             ControlBindingKind::Action(address) => Some(address),
@@ -404,7 +451,7 @@ pub fn bound_actions_at(
                 return;
             }
         } else if widget.get_rect().contains(point) {
-            let actions = own_action_addresses(widget);
+            let actions = own_action_addresses(widget, None);
             if !actions.is_empty() {
                 *found = Some(actions);
             }
@@ -442,9 +489,18 @@ fn controls_in_place(widget: &dyn Widget) -> Option<&dyn ActionControls> {
 /// The actions `widget` itself is bound to, and those the widget it decorates is: its bindings less
 /// those of what it holds ([`ActionControls::held_action_bindings`]), which the hit test meets in their own
 /// places. A container that gathers its children's bindings into its own binds none itself.
-fn own_action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAddress> {
+/// With `key`, those that key runs while the widget holds the keyboard.
+fn own_action_addresses(
+    widget: &dyn Widget,
+    key: Option<ActivationKey>,
+) -> Vec<tilo_action_types::ActionAddress> {
     let mut own = Vec::new();
     if let Some(controls) = capability::<dyn ActionControls>(widget) {
+        // A widget that keeps several of its own targets under the keyboard says which one
+        // holds it, for itself and what it decorates.
+        if let Some(actions) = key.and_then(|key| controls.focused_action_addresses(key)) {
+            return actions;
+        }
         let mut held = controls.held_action_bindings();
         for binding in controls.action_control_bindings() {
             if let Some(at) = held.iter().position(|theirs| *theirs == binding) {
@@ -457,13 +513,31 @@ fn own_action_addresses(widget: &dyn Widget) -> Vec<tilo_action_types::ActionAdd
     // A decorator stands in its widget's place: what that widget binds itself is a press here
     // too, however many decorators deep (a described component's host around a button).
     if let Some(decorated) = capability::<dyn crate::widget::Decorated>(widget) {
-        for address in own_action_addresses(decorated.decorated()) {
+        for address in own_action_addresses(decorated.decorated(), key) {
             if !own.contains(&address) {
                 own.push(address);
             }
         }
     }
     own
+}
+
+/// The actions `key` runs when it activates `widget` while it has the keyboard: those of the part
+/// of it that holds the keyboard ([`ActionControls::focused_action_addresses`]), else what the
+/// widget binds itself, never what it gathers from the widgets it holds.
+#[must_use]
+pub fn focused_action_addresses(
+    widget: &dyn Widget,
+    key: ActivationKey,
+) -> Vec<tilo_action_types::ActionAddress> {
+    own_action_addresses(widget, Some(key))
+}
+
+/// Whether `key` activating `widget` fires its component's event `event`
+/// ([`ActionControls::fires_event_on_activation`]), asked of the controls it stands for.
+#[must_use]
+pub fn fires_event_on_activation(widget: &dyn Widget, event: &str, key: ActivationKey) -> bool {
+    controls_in_place(widget).is_some_and(|controls| controls.fires_event_on_activation(event, key))
 }
 
 /// The action bindings of the widget `widget` decorates and of its children: what it holds, which

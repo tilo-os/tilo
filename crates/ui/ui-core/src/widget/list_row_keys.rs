@@ -7,10 +7,40 @@ use winit::event::WindowEvent;
 use winit::keyboard::Key;
 use winit::keyboard::NamedKey;
 
+use tilo_ui_base::widget::controls::ActivationKey;
+
 use super::Leading;
 use super::ListRow;
 
+/// What an activation key does on a focused row.
+#[derive(Clone, Copy)]
+pub(super) enum RowActivation {
+    /// Run the row's action the arrows armed, by its index among the ones shown.
+    Armed(usize),
+    /// Check or clear the row's leading box.
+    Check,
+    /// The row's own activation, which its activation part answers.
+    Own,
+}
+
 impl ListRow {
+    /// What `key` does on this row: the one answer its key handler acts on and the person's
+    /// press of the row is credited by. Nothing for a disabled row.
+    pub(super) fn activation_on(&self, key: ActivationKey) -> Option<RowActivation> {
+        if self.activation.state.disabled {
+            return None;
+        }
+        Some(if let Some(armed) = self.armed_action {
+            RowActivation::Armed(armed)
+        } else if key == ActivationKey::Space
+            && matches!(self.leading, Some(Leading::Checkbox { .. }))
+        {
+            RowActivation::Check
+        } else {
+            RowActivation::Own
+        })
+    }
+
     /// Arrow keys step through the actions of a focused row; Enter or Space runs the armed
     /// one, Escape disarms.
     pub(super) fn handle_key(
@@ -44,14 +74,13 @@ impl ListRow {
                 self.armed_action = None;
                 true
             }
-            Key::Named(NamedKey::Enter | NamedKey::Space) if self.armed_action.is_some() => {
-                let armed = self.armed_action.unwrap_or_default();
-                self.run_action(armed)
-            }
-            Key::Named(NamedKey::Space)
-                if matches!(self.leading, Some(Leading::Checkbox { .. })) =>
-            {
-                self.toggle_checkbox()
+            Key::Named(NamedKey::Enter | NamedKey::Space) => {
+                match ActivationKey::of(&event.logical_key).and_then(|key| self.activation_on(key))
+                {
+                    Some(RowActivation::Armed(armed)) => self.run_action(armed),
+                    Some(RowActivation::Check) => self.toggle_checkbox(),
+                    Some(RowActivation::Own) | None => false,
+                }
             }
             Key::Named(NamedKey::Delete) => match &mut self.swipe {
                 Some(swipe) if swipe.destructive => {

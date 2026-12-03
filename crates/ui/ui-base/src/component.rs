@@ -1322,7 +1322,7 @@ pub trait Source {
 pub fn reading_actions<R>(
     source: &mut dyn Source,
     read: impl FnOnce(&mut dyn Source) -> R,
-) -> (R, Vec<crate::widget::ActionEmitter<()>>) {
+) -> (R, Vec<crate::widget::EventAction>) {
     let mut actions = Vec::new();
     let read = read(&mut Running::new(source, &mut actions));
     (read, actions)
@@ -1331,14 +1331,11 @@ pub fn reading_actions<R>(
 /// A [`Source`] that notes the actions the events it hands out run ([`reading_actions`]).
 struct Running<'a> {
     source: &'a mut dyn Source,
-    actions: &'a mut Vec<crate::widget::ActionEmitter<()>>,
+    actions: &'a mut Vec<crate::widget::EventAction>,
 }
 
 impl<'a> Running<'a> {
-    fn new(
-        source: &'a mut dyn Source,
-        actions: &'a mut Vec<crate::widget::ActionEmitter<()>>,
-    ) -> Self {
+    fn new(source: &'a mut dyn Source, actions: &'a mut Vec<crate::widget::EventAction>) -> Self {
         Self { source, actions }
     }
 }
@@ -1358,7 +1355,11 @@ impl Source for Running<'_> {
 
     fn event(&mut self, name: &str) -> Event {
         let event = self.source.event(name);
-        self.actions.extend(event.emitter());
+        self.actions
+            .extend(event.emitter().map(|emitter| crate::widget::EventAction {
+                event: name.to_owned(),
+                emitter,
+            }));
         event
     }
 

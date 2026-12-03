@@ -203,6 +203,17 @@ impl ActionControls for RowMenu {
         ActionControls::action_addresses_at(&self.menu, point)
     }
 
+    /// Enter on the open menu runs the entry the keyboard is on; on the button it only opens the
+    /// menu.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(tilo_ui_base::widget::controls::focused_action_addresses(
+            &self.menu, key,
+        ))
+    }
+
     /// Its entries are reached where the open menu draws them, never on the button or beside it.
     fn held_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         ActionControls::action_control_bindings(self)

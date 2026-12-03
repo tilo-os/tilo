@@ -139,6 +139,17 @@ pub enum ToolbarItem {
     Element(Box<dyn Widget>),
 }
 
+/// What activating one of the bar's targets does.
+#[derive(Clone, Copy)]
+enum Activation {
+    /// Open or shut the menu of the command at this index.
+    ItemMenu(usize),
+    /// Run the command at this index.
+    Invoke(usize),
+    /// Open the overflow menu.
+    Overflow,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Target {
     Item(usize),
@@ -1267,9 +1278,20 @@ impl Toolbar {
             Target::Overflow => true,
         }
     }
-    fn activate(&mut self, target: Target, keyboard: bool) {
+    /// What activating `target` does: the one answer the activation acts on and the person's
+    /// press of the bar is credited by ([`Self::focused_action_addresses`]).
+    fn activation(&self, target: Target) -> Activation {
         match target {
             Target::Item(index) if self.command(index).is_some_and(|c| c.menu.is_some()) => {
+                Activation::ItemMenu(index)
+            }
+            Target::Item(index) => Activation::Invoke(index),
+            Target::Overflow => Activation::Overflow,
+        }
+    }
+    fn activate(&mut self, target: Target, keyboard: bool) {
+        match self.activation(target) {
+            Activation::ItemMenu(index) => {
                 if self
                     .item_menu
                     .as_ref()
@@ -1280,8 +1302,8 @@ impl Toolbar {
                     self.open_item_menu(index, keyboard);
                 }
             }
-            Target::Item(index) => self.invoke(index),
-            Target::Overflow => self.open_menu(keyboard),
+            Activation::Invoke(index) => self.invoke(index),
+            Activation::Overflow => self.open_menu(keyboard),
         }
     }
     fn handle_key(&mut self, key: &Key, handled: &mut bool) {
@@ -1463,6 +1485,37 @@ impl tilo_ui_base::widget::controls::ActionControls for Toolbar {
                 .into_iter()
                 .collect(),
         )
+    }
+
+    /// Enter on the bar runs the command the keyboard is on, or the row of an open menu it is
+    /// on: never the other commands.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let open = if self.menu.is_open() {
+            Some(&self.menu)
+        } else {
+            self.item_menu
+                .as_ref()
+                .map(|(_, menu)| menu)
+                .filter(|menu| menu.is_open())
+        };
+        if let Some(menu) = open {
+            return Some(tilo_ui_base::widget::controls::focused_action_addresses(
+                menu, key,
+            ));
+        }
+        // A command with a menu only opens it: what runs is chosen there.
+        Some(match self.focus.map(|target| self.activation(target)) {
+            Some(Activation::Invoke(index)) => self
+                .command(index)
+                .filter(|command| command.is_enabled())
+                .and_then(ToolbarCommand::published_address)
+                .into_iter()
+                .collect(),
+            Some(Activation::ItemMenu(_) | Activation::Overflow) | None => Vec::new(),
+        })
     }
 
     /// The bar answers for each command where it draws it ([`Self::action_addresses_at`]): a
@@ -3375,8 +3428,37 @@ mod reach_tests {
         );
     }
 
+    /// Enter on the bar runs the command the keyboard is on, never the ones beside it.
+    #[test]
+    fn enter_on_the_bar_reaches_only_the_command_the_keyboard_is_on() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut text = TextRenderer::new();
+        let mut tb = mail_bar();
+        tb.lay_out_in(Rect::new(0.0, 0.0, 800.0, 40.0), &mut text, &Theme::dark());
+        tb.set_focus(true);
+        let focused = |tb: &Toolbar| -> Vec<String> {
+            tilo_ui_base::widget::controls::focused_action_addresses(
+                tb,
+                tilo_ui_base::widget::controls::ActivationKey::Enter,
+            )
+            .into_iter()
+            .map(|address| address.action)
+            .collect()
+        };
+        assert_eq!(focused(&tb), ["archive"]);
+        tilo_ui_controls::testing::dispatch(
+            &mut tb,
+            &tilo_ui_base::synthetic_input::key_input(
+                &winit::keyboard::Key::Named(winit::keyboard::NamedKey::ArrowRight),
+                winit::event::ElementState::Pressed,
+            ),
+        );
+        assert_eq!(focused(&tb), ["label"]);
+    }
+
     /// A press in the More menu reaches the command of the row it lands on, and nothing on a
-    /// separator, beside the rows or on the More button.
+    /// separator (which stands over what is under the menu), beside the menu or on the More
+    /// button.
     #[test]
     fn an_overflow_press_reaches_only_the_row_it_lands_on() {
         let _settled = tilo_ui_base::motion::testing::settled();
@@ -3410,7 +3492,7 @@ mod reach_tests {
             } else {
                 separators += 1;
                 let rule = tb.menu.row_bounds(row).expect("the separator is drawn");
-                assert_eq!(reached(&tb, rule.center()), None);
+                assert_eq!(reached(&tb, rule.center()), Some(vec![]));
             }
         }
         assert!(rows.len() >= 2, "the commands fold into the menu");

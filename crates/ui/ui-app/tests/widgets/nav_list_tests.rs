@@ -1720,3 +1720,117 @@ fn a_selected_row_lifts_visibly_on_every_ground() {
         }
     }
 }
+
+/// A text action `name` of its own, so each control's press is told apart from the others'.
+fn named(name: &str) -> tilo_actions::ActionBinding<String> {
+    use tilo_actions::{
+        ActionParam, ActionSpec, EncodedAction, OperationKind, ParamType, ResourceSpec,
+    };
+    let spec = ActionSpec::typed_operation(
+        name,
+        name,
+        "value",
+        OperationKind::Effect,
+        "test.nav.value",
+        vec![ActionParam::required("value", ParamType::Text, "Value")],
+        |_| EncodedAction::encode_operation("test.nav.value", &()).unwrap(),
+    );
+    let resource = ResourceSpec::new("test:nav", "test", "Places").with_action(spec.clone());
+    tilo_actions::ActionBinding::new(&resource, &spec, |value: String| {
+        serde_json::Map::from_iter([("value".to_owned(), serde_json::json!(value))])
+    })
+    .unwrap()
+}
+
+/// A press reaches the one control of the row it lands on: the row's button, or its section
+/// header's; never both, and neither from the row's body or the header's title.
+#[test]
+fn a_press_reaches_only_the_row_control_it_lands_on() {
+    let list = NavList::new(mailboxes())
+        .item_action(
+            NavAction::new("archive", Icon::Archive, "Archive"),
+            named("archive"),
+        )
+        .section_action("new-folder", named("new_folder"));
+    let mut h = unowned(list);
+    let reached = |h: &Driver, x: f64, y: f64| {
+        tilo_ui_base::widget::controls::bound_actions_at(list_of(h), Point::new(x, y)).map(
+            |actions| {
+                actions
+                    .iter()
+                    .map(|address| address.action.clone())
+                    .collect::<Vec<_>>()
+            },
+        )
+    };
+    let work = list_of(&h).row_rect("work").expect("work");
+    let s2 = f64::from(Theme::dark().tokens.spacing.s2);
+    let header_y = work.y0
+        - tilo_ui_app::widget::internals::nav_list::nav_row::nav_row_height(&Theme::dark()) / 2.0;
+    // The row's button shows under the pointer.
+    point(&mut h, work.x1 - s2 - 10.0, work.center().y);
+    h.relayout_at((280, 360)).expect("layout");
+    assert_eq!(
+        reached(&h, work.x1 - s2 - 10.0, work.center().y),
+        Some(vec!["archive".to_owned()])
+    );
+    assert_eq!(
+        reached(&h, work.x1 - s2 - 10.0, header_y),
+        Some(vec!["new_folder".to_owned()])
+    );
+    // The row's body chooses no bound place and the header only folds: neither reaches a button.
+    assert_eq!(reached(&h, work.x0 + 40.0, work.center().y), None);
+    assert_eq!(reached(&h, work.x0 + 40.0, header_y), None);
+    // A real click on the button runs the one action it reached.
+    click_at(&mut h, work.x1 - s2 - 10.0, work.center().y);
+    assert_eq!(take(&mut h), Some(serde_json::json!("work")));
+    assert_eq!(take(&mut h), None);
+}
+
+/// Enter on the list runs the place the keyboard is on: the chosen place's action, never the
+/// section's add beside it nor another place's; a place bound to nothing runs none.
+#[test]
+fn enter_reaches_only_the_place_the_keyboard_is_on() {
+    let open = published("res-inbox", "open");
+    let list = places(
+        tilo_ui_base::component::Event::Action(tilo_ui_controls::Bind::bound(open)),
+        Some(tilo_ui_base::component::OfferedAction {
+            label: "New project".into(),
+            run: tilo_ui_base::component::Event::Action(tilo_ui_controls::Bind::bound(published(
+                "res-project",
+                "new_project",
+            ))),
+            ..tilo_ui_base::component::OfferedAction::default()
+        }),
+    );
+    let mut h = unowned(list);
+    h.root_mut::<tilo_ui_app::widget::Unattached<NavList>>()
+        .0
+        .test_inner_focus();
+    h.relayout_at((280, 360)).expect("layout");
+    let focused = |h: &Driver| {
+        tilo_ui_base::widget::controls::focused_action_addresses(
+            list_of(h),
+            tilo_ui_base::widget::controls::ActivationKey::Enter,
+        )
+        .into_iter()
+        .map(|address| address.action)
+        .collect::<Vec<_>>()
+    };
+    let at = |h: &Driver| list_of(h).test_list().focused_key().cloned();
+    for _ in 0..4 {
+        if at(&h).as_deref() == Some("item:inbox") {
+            break;
+        }
+        key(&mut h, Key::Named(NamedKey::ArrowDown));
+    }
+    assert_eq!(
+        at(&h).as_deref(),
+        Some("item:inbox"),
+        "the arrows reach the inbox"
+    );
+    assert_eq!(focused(&h), ["open"]);
+    key(&mut h, Key::Named(NamedKey::ArrowDown));
+    assert_eq!(at(&h).as_deref(), Some("item:sent"));
+    assert_eq!(focused(&h), Vec::<String>::new());
+}

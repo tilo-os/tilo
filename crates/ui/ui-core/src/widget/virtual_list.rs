@@ -1765,12 +1765,15 @@ impl VirtualRows {
     ) -> bool {
         // The pill, while it is the control the keyboard is on: the way back is taken by Return
         // or Space, and any other key goes back to the rows.
+        let activation = tilo_ui_base::widget::controls::ActivationKey::of(key)
+            .map(|key| self.key_activation(key));
         if self.jump_focused {
             self.jump_focused = false;
-            match key {
-                Key::Named(NamedKey::Enter | NamedKey::Space) => return self.press_pill(),
-                Key::Named(NamedKey::Escape) => return true,
-                _ => {}
+            if activation == Some(a11y::KeyActivation::Pill) {
+                return self.press_pill();
+            }
+            if key == &Key::Named(NamedKey::Escape) {
+                return true;
             }
         }
         let count = self.model.len();
@@ -1821,42 +1824,32 @@ impl VirtualRows {
             }
         }
         match key {
-            Key::Named(NamedKey::Enter | NamedKey::Space) => {
-                if let Some(heading) = self.heading_keyboard() {
-                    return self.toggle_heading(&heading);
-                }
-                // Space keeps its page-down of a list whose rows open where they stand. A row
-                // that opens elsewhere takes Space as its activation, as it takes Enter: the
-                // keyboard reaches what the row does without a second gesture.
-                let opens_here = self
-                    .keyboard_row()
-                    .is_some_and(|index| self.opens_here(index));
-                if key == &Key::Named(NamedKey::Space) && opens_here {
-                    return false;
-                }
-                self.focused_key.clone().is_some_and(|key| {
-                    let ready = self.model.index_of(&key).is_some_and(|index| {
-                        matches!(self.model.row_state(index), Arrival::Ready(()))
-                    });
-                    if ready {
-                        // A row whose own view says what activating it opens answers first, as
-                        // a press on it does; the list answers where the row says nothing.
-                        let answered = match (state, path) {
-                            (Some(state), Some(path)) => self.run_rows_own_activate(
-                                &key,
-                                &tilo_ui_base::a11y::Action::Activate,
-                                state,
-                                path,
-                            ),
-                            _ => false,
-                        };
-                        if !answered {
-                            self.activate_key(key);
-                        }
+            Key::Named(NamedKey::Enter | NamedKey::Space) => match activation {
+                Some(a11y::KeyActivation::Heading) => self
+                    .heading_keyboard()
+                    .is_some_and(|heading| self.toggle_heading(&heading)),
+                Some(a11y::KeyActivation::Row(_)) => {
+                    let Some(row) = self.focused_key.clone() else {
+                        return false;
+                    };
+                    // A row whose own view says what activating it opens answers first, as a
+                    // press on it does; the list answers where the row says nothing.
+                    let answered = match (state, path) {
+                        (Some(state), Some(path)) => self.run_rows_own_activate(
+                            &row,
+                            &tilo_ui_base::a11y::Action::Activate,
+                            state,
+                            path,
+                        ),
+                        _ => false,
+                    };
+                    if !answered {
+                        self.activate_key(row);
                     }
-                    ready
-                })
-            }
+                    true
+                }
+                Some(a11y::KeyActivation::Pill | a11y::KeyActivation::Nothing) | None => false,
+            },
             Key::Named(NamedKey::F2) if self.on_rename.is_some() => self
                 .focused_row_key()
                 .is_some_and(|key| self.begin_rename(&key)),
@@ -2055,6 +2048,7 @@ impl crate::widget::nav_list::NavigationSource for VirtualRows {
 
 impl Widget for VirtualRows {
     tilo_ui_base::provides!(
+        dyn tilo_ui_base::widget::controls::ActionControls,
         dyn crate::widget::PaintedRowLifts,
         dyn crate::widget::virtual_list::PaintedRowChevrons,
         dyn crate::widget::nav_list::NavigationSource

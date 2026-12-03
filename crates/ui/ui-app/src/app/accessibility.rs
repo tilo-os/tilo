@@ -1043,11 +1043,6 @@ impl App {
         }
     }
 
-    /// Name the control the person's `event` reaches to the press the window routes: the widget
-    /// under the pointer for a pointer or a finger, the focused control for a key that activates
-    /// it (Enter or Space). Only a call of an action that control is bound to names the press
-    /// ([`tilo_ui_base::press::reached`]); any other event, a typed character included, reaches
-    /// no control, and nothing it queues names one.
     /// The actions a press at `point` reaches in the window: the control there in the last of
     /// its presentations that has one, as they stand over one another in the order it draws
     /// them. A control that runs nothing of its own there (`Some` with none) hides those drawn
@@ -1069,6 +1064,29 @@ impl App {
         reached
     }
 
+    /// The actions `key` reaches when it activates the focused control: those of the part of it
+    /// the keyboard is on, never the other parts it holds; none with no focus.
+    #[must_use]
+    pub fn focused_actions(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Vec<tilo_actions::ActionAddress> {
+        self.tree()
+            .focused
+            .and_then(|node| {
+                self.inspect_node(node, |widget| {
+                    tilo_ui_base::widget::controls::focused_action_addresses(widget, key)
+                })
+                .ok()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Name the control the person's `event` reaches to the press the window routes: the widget
+    /// under the pointer for a pointer or a finger, the focused control for a key that activates
+    /// it (Enter or Space). Only a call of an action that control is bound to names the press
+    /// ([`tilo_ui_base::press::reached`]); any other event, a typed character included, reaches
+    /// no control, and nothing it queues names one.
     pub(super) fn note_reached_controls(&self, event: &WindowEvent) {
         let actions = match event {
             WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) => {
@@ -1077,14 +1095,16 @@ impl App {
                 };
                 self.actions_at(point).unwrap_or_default()
             }
-            WindowEvent::KeyboardInput { .. } if self.is_activation_key(event) => self
-                .tree()
-                .focused
-                .and_then(|node| {
-                    self.inspect_node(node, tilo_ui_base::widget::controls::action_addresses)
-                        .ok()
-                })
-                .unwrap_or_default(),
+            WindowEvent::KeyboardInput { event: key, .. } if self.is_activation_key(event) => self
+                .focused_actions(
+                    if key.logical_key
+                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space)
+                    {
+                        tilo_ui_base::widget::controls::ActivationKey::Space
+                    } else {
+                        tilo_ui_base::widget::controls::ActivationKey::Enter
+                    },
+                ),
             // A chord is the person's press of the actions the window declares on it, wherever
             // the keyboard is; a typed character is no press of any.
             WindowEvent::KeyboardInput { event: key, .. } => self.chord_actions(key),

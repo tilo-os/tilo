@@ -41,6 +41,27 @@ view desk_view(d: Desk) {
             }
         }
         said_row(d)
+        shelves(d)
+        ui.EmptyState("No shelf yet", icon: .folder, action: "Mark the desk", hint: "Or clear it") {
+            on act: mark(d)
+            on hint_act: clear(d)
+        }
+    }
+}
+
+/// Two shelves, each opening through an action of its own.
+view shelves(d: Desk) {
+    ui.VirtualList {
+        ui.ListItem(value: "first") {
+            ui.ListRow(title: "First shelf") {
+                on activate: clear(d)
+            }
+        }
+        ui.ListItem(value: "second") {
+            ui.ListRow(title: "Second shelf") {
+                on activate: mark(d)
+            }
+        }
     }
 }
 

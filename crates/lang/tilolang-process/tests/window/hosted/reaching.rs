@@ -61,8 +61,8 @@ fn row(session: &mut Session, name: &str) -> ui::accesskit::Node {
 }
 
 /// A menu button: its own press reaches none of its rows' actions, a row reaches its own action
-/// and runs it as the person's press, and the gap between two rows (the separator) reaches
-/// nothing.
+/// and runs it as the person's press, and the gap between two rows (the separator) runs nothing
+/// and hides what stands under the menu.
 #[test]
 fn a_menu_buttons_rows_are_reached_only_where_each_stands() {
     let _settled = ui::motion::testing::settled();
@@ -102,8 +102,8 @@ fn a_menu_buttons_rows_are_reached_only_where_each_stands() {
     );
     assert_eq!(
         reached(&mut session, between),
-        None,
-        "the separator between the rows runs nothing"
+        Some(runs(&[])),
+        "the separator between the rows runs nothing, and hides what stands under the menu"
     );
     let (x, y) = centre(&mark);
     session.window.click_at(x, y);
@@ -195,4 +195,61 @@ fn a_board_card_with_a_menu_is_reached_where_it_stands() {
         "the person's click asks nothing: {:?}",
         session.asked()
     );
+}
+
+/// The keyboard on `name` (a list's row, a button a view draws), as a tool or a screen reader
+/// moves it there.
+fn keyboard_on(session: &mut Session, name: &str) {
+    let node = session
+        .window
+        .a11y()
+        .into_iter()
+        .find(|(_, node)| node.label().map(str::trim) == Some(name))
+        .unwrap_or_else(|| panic!("the window shows no {name:?}"))
+        .0;
+    session.window.a11y_action(node, &ui::a11y::Action::Focus);
+    session.settle();
+}
+
+/// Enter on a list's row that opens through an action of its own runs that action as the
+/// person's press, asking nothing, and never the action of the row beside it.
+#[test]
+fn enter_on_a_lists_row_runs_its_own_action_without_asking() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(REACHING, "ada", Window::live);
+    keyboard_on(&mut session, "Second shelf");
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.settle();
+    assert!(
+        session.asked().is_empty(),
+        "the person's Enter asks nothing: {:?}",
+        session.asked()
+    );
+    assert!(says(&mut session, "Marked"), "the row ran its own action");
+    assert!(
+        !says(&mut session, "Cleared"),
+        "the row beside it ran nothing"
+    );
+}
+
+/// Enter on an empty place's button runs its action as the person's press, asking nothing, and
+/// never the hint's route beside it.
+#[test]
+fn enter_on_an_empty_places_button_runs_its_action_without_asking() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(REACHING, "ada", Window::live);
+    keyboard_on(&mut session, "Mark the desk");
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.settle();
+    assert!(
+        session.asked().is_empty(),
+        "the person's Enter asks nothing: {:?}",
+        session.asked()
+    );
+    assert!(says(&mut session, "Marked"), "the button ran its action");
+    assert!(!says(&mut session, "Cleared"), "the hint ran nothing");
 }

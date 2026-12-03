@@ -277,3 +277,85 @@ fn dropping_below_every_card_lands_at_the_end_and_a_click_is_no_drop() {
         }]
     );
 }
+
+/// A card dragged over the board lands where it is let go, so that release reaches the drop the
+/// app bound, wherever on the board it is, and runs it as the person's press; with no card
+/// dragged, a press reaches no drop.
+#[test]
+fn only_the_release_of_a_dragged_card_reaches_the_drop() {
+    use tilo_actions::{ActionSpec, EncodedAction, OperationKind, ResourceSpec};
+    use tilo_ui_base::widget::controls::{bound_actions_at, take_control_invocation};
+    let spec = ActionSpec::typed_operation(
+        "move",
+        "Move",
+        "card",
+        OperationKind::Effect,
+        "test.board.move",
+        vec![],
+        |_| EncodedAction::encode_operation("test.board.move", &()).unwrap(),
+    );
+    let resource = ResourceSpec::new("test:board", "test", "Board").with_action(spec.clone());
+    let binding =
+        tilo_actions::ActionBinding::new(&resource, &spec, |_: BoardDrop| serde_json::Map::new())
+            .expect("the board publishes it");
+    let drops = Rc::new(RefCell::new(Vec::new()));
+    let mut host = Driver::for_root(
+        tilo_ui_app::State::new(),
+        Unattached(board(&drops).on_drop_binding(binding)),
+        (900, 600),
+        Theme::dark(),
+    );
+    host.note_person_input(true);
+    fn shown(host: &Driver) -> &Board {
+        &host.root::<Unattached<Board>>().0
+    }
+    let reached = |host: &Driver, point: Point| {
+        bound_actions_at(shown(host), point).map(|actions| {
+            actions
+                .into_iter()
+                .map(|address| address.action)
+                .collect::<Vec<_>>()
+        })
+    };
+    let a = shown(&host).card_rects_for_tests(0)[0];
+    let list = shown(&host).list_rects_for_tests()[1];
+    let blank = Point::new(list.center().x, list.y1 - 20.0);
+    assert_eq!(
+        reached(&host, a.center()),
+        None,
+        "a press on a card drops nothing"
+    );
+    assert_eq!(reached(&host, blank), None, "nor one beside the cards");
+
+    let device = winit::event::DeviceId::dummy();
+    let to = |host: &mut Driver, at: Point| {
+        host.send(&WindowEvent::CursorMoved {
+            device_id: device,
+            position: winit::dpi::PhysicalPosition::new(at.x, at.y),
+        });
+    };
+    let button = |host: &mut Driver, state: ElementState| {
+        host.send(&WindowEvent::MouseInput {
+            device_id: device,
+            state,
+            button: MouseButton::Left,
+        });
+    };
+    to(&mut host, a.center());
+    button(&mut host, ElementState::Pressed);
+    to(&mut host, blank);
+    assert!(shown(&host).is_dragging());
+    assert_eq!(reached(&host, blank), Some(vec!["move".to_owned()]));
+    button(&mut host, ElementState::Released);
+    let mut invoked = Vec::new();
+    while let Some(invocation) =
+        take_control_invocation(&mut host.root_mut::<Unattached<Board>>().0)
+    {
+        invoked.push((invocation.address.action, invocation.press.is_some()));
+    }
+    assert_eq!(
+        invoked,
+        [("move".to_owned(), true)],
+        "the release runs the drop as the person's press"
+    );
+}

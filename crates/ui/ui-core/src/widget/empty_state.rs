@@ -2433,6 +2433,26 @@ impl tilo_ui_base::widget::controls::ActionControls for EmptyState {
         }
         None
     }
+    /// Enter on the state runs the button the keyboard is on: its action, or the hint's route
+    /// of its own. Elsewhere on it the key runs none.
+    fn focused_action_addresses(
+        &self,
+        _key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let engine = if self.action_focused {
+            self.engine.as_ref()
+        } else if self.hint_focused {
+            self.hint_engine.as_ref()
+        } else {
+            None
+        };
+        Some(
+            engine
+                .filter(|engine| Widget::is_enabled(*engine))
+                .map(|engine| tilo_ui_base::widget::controls::action_addresses(engine))
+                .unwrap_or_default(),
+        )
+    }
     /// The state answers for its button where it draws it: a press elsewhere on it reaches none.
     fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
         tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)

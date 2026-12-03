@@ -1569,7 +1569,48 @@ impl Widget for MediaCard {
     }
 }
 
+impl MediaCard {
+    fn activation_actions(&self) -> Vec<tilo_actions::ActionAddress> {
+        tilo_ui_base::widget::controls::bound_addresses(self.activation.bindings())
+    }
+}
+
 impl tilo_ui_base::widget::controls::ActionControls for MediaCard {
+    /// A press on the card's hover action reaches that action, and one elsewhere on the card its
+    /// activation: never both.
+    fn action_addresses_at(
+        &self,
+        point: vello::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if let Some(target) = self.action_target()
+            && target.contains(point)
+        {
+            return Some(
+                self.hover_action_ref()
+                    .and_then(HoverAction::emitter)
+                    .map(|emitter| emitter.binding().address().clone())
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        let actions = self.activation_actions();
+        (self.rect.contains(point) && !actions.is_empty()).then_some(actions)
+    }
+
+    /// The card answers for its body and its hover action where it draws them, and its children
+    /// in their own places.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
+    /// Enter or Space on the card opens it, never its hover action.
+    fn focused_action_addresses(
+        &self,
+        _key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(self.activation_actions())
+    }
+
     fn attach_controls(
         &mut self,
         domain: &tilo_ui_base::ControlDomain,

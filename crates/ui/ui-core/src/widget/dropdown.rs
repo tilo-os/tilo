@@ -1057,7 +1057,11 @@ impl Dropdown {
                     self.list.step_highlight(*key == NamedKey::ArrowDown, false);
                     *handled = true;
                 }
-                Key::Named(NamedKey::Enter) => {
+                // What chooses is asked of `chooses_on`, the answer the person's press of the
+                // choice is credited by, so the two never part.
+                _ if tilo_ui_base::widget::controls::ActivationKey::of(logical_key)
+                    .is_some_and(|key| self.chooses_on(key)) =>
+                {
                     self.select_highlighted(state, root);
                     *handled = true;
                 }
@@ -1656,6 +1660,18 @@ impl Widget for Dropdown {
 
 impl tilo_ui_base::widget::ResourceOperations for Dropdown {}
 
+impl Dropdown {
+    /// Whether `key` chooses the choice the keyboard is on: Enter, while the list is open.
+    fn chooses_on(&self, key: tilo_ui_base::widget::controls::ActivationKey) -> bool {
+        self.open && key == tilo_ui_base::widget::controls::ActivationKey::Enter
+    }
+
+    /// Whether a choice of the open list stands at `point`.
+    fn choice_at(&self, point: Point) -> bool {
+        self.open && self.list.row_at(self.list_pose.to_local(point)).is_some()
+    }
+}
+
 impl tilo_ui_base::widget::controls::ActionControls for Dropdown {
     fn attach_controls(
         &mut self,
@@ -1673,7 +1689,7 @@ impl tilo_ui_base::widget::controls::ActionControls for Dropdown {
     /// choosing runs; between the choices it reaches nothing. The field only opens and shuts
     /// the list: a press on it runs nothing of its own.
     fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
-        if self.fires_events_at(point) {
+        if self.choice_at(point) {
             return Some(
                 self.action
                     .iter()
@@ -1683,9 +1699,33 @@ impl tilo_ui_base::widget::controls::ActionControls for Dropdown {
         }
         Widget::get_rect(self).contains(point).then(Vec::new)
     }
+    /// Enter on the open list chooses the choice the keyboard is on, which runs the change; on
+    /// the shut field it opens the list, and Space on the open list types: neither runs anything.
+    fn focused_action_addresses(
+        &self,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(if self.chooses_on(key) {
+            self.action
+                .iter()
+                .map(|action| action.binding().address().clone())
+                .collect()
+        } else {
+            Vec::new()
+        })
+    }
+    /// Enter on the open list fires the change the component declares; on the shut field it
+    /// fires none.
+    fn fires_event_on_activation(
+        &self,
+        event: &str,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> bool {
+        event == "change" && self.chooses_on(key)
+    }
     /// A choice of the open list fires the change the component declares.
-    fn fires_events_at(&self, point: Point) -> bool {
-        self.open && self.list.row_at(self.list_pose.to_local(point)).is_some()
+    fn fires_event_at(&self, event: &str, point: Point) -> bool {
+        event == "change" && self.choice_at(point)
     }
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
         let control_id = self.test_id().unwrap_or("dropdown");

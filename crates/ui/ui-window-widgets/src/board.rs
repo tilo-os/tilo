@@ -512,6 +512,25 @@ impl Board {
 }
 
 impl tilo_ui_base::widget::controls::ActionControls for Board {
+    /// A card dragged over the board lands where it is let go: that release, anywhere on the
+    /// board, reaches the drop the app bound. With no card dragged a press reaches none, and the
+    /// cards answer for themselves.
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let drops = self.drops.as_ref()?;
+        self.fires_event_at("drop", point)
+            .then(|| vec![drops.binding().address().clone()])
+    }
+
+    /// The release of a dragged card fires the drop its list or the card it lands before takes.
+    fn fires_event_at(&self, event: &str, point: Point) -> bool {
+        event == "drop" && self.is_dragging() && Widget::get_rect(self).contains(point)
+    }
+
+    /// The board answers for its drop while a card is dragged, and its cards in their places.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
     fn attach_controls(
         &mut self,
         domain: &tilo_ui_base::ControlDomain,
@@ -577,9 +596,9 @@ impl tilo_ui_base::widget::Decorator for Board {
     }
 
     fn provide<'a>(&'a self, request: &mut tilo_ui_base::widget::capability::Request<'a, '_>) {
-        if self.drops.is_some()
-            && request.wants::<dyn tilo_ui_base::widget::controls::ActionControls>()
-        {
+        // The board answers for its drop while a card is dragged, bound or fired as its
+        // component's event, wherever that drop lands.
+        if request.wants::<dyn tilo_ui_base::widget::controls::ActionControls>() {
             request.provide::<dyn tilo_ui_base::widget::controls::ActionControls>(self);
             return;
         }
@@ -590,9 +609,7 @@ impl tilo_ui_base::widget::Decorator for Board {
         &'a mut self,
         request: &mut tilo_ui_base::widget::capability::RequestMut<'a, '_>,
     ) {
-        if self.drops.is_some()
-            && request.wants::<dyn tilo_ui_base::widget::controls::ActionControls>()
-        {
+        if request.wants::<dyn tilo_ui_base::widget::controls::ActionControls>() {
             request.provide::<dyn tilo_ui_base::widget::controls::ActionControls>(self);
             return;
         }

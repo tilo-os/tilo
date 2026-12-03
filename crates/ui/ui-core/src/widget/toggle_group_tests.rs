@@ -429,4 +429,18 @@ fn a_segments_press_reaches_only_its_own_choice() {
     assert_eq!(reached(&g, centre(1)), Some(vec!["week".to_owned()]));
     assert_eq!(reached(&g, centre(2)), Some(vec![]));
     assert_eq!(reached(&g, Point::new(150.0, 300.0)), None);
+
+    // Enter on the strip chooses the segment chosen now again: it runs that choice, and no other
+    // segment's.
+    Widget::set_focus(&mut g, true);
+    assert_eq!(
+        tilo_ui_base::widget::controls::focused_action_addresses(
+            &g,
+            tilo_ui_base::widget::controls::ActivationKey::Enter
+        )
+        .into_iter()
+        .map(|address| address.action)
+        .collect::<Vec<_>>(),
+        ["day"]
+    );
 }

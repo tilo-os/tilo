@@ -4,6 +4,7 @@
 //! is chosen, by a person or through its accessibility action.
 
 use super::{ContextMenu, MenuItem};
+use vello::kurbo::Point;
 
 impl ContextMenu {
     /// The owner's top-level rows a person can choose now that run a published action, with
@@ -24,15 +25,19 @@ impl ContextMenu {
     }
 
     /// The actions of the row at `point`, in the open nested menu drawn over this one first:
-    /// `None` where no row of either stands, none for a row that runs no action: one of the
-    /// menu's own, one that is off, or one that opens a nested menu.
+    /// none for a row that runs no action (one of the menu's own, one that is off, or one that
+    /// opens a nested menu) and none between the rows or on the menu's edge, which stand over
+    /// what the menu was opened on. `None` off the open menus.
     fn row_actions_at(&self, point: [f64; 2]) -> Option<Vec<tilo_actions::ActionAddress>> {
         if let Some((_, nested)) = &self.submenu
             && let Some(actions) = nested.row_actions_at(point)
         {
             return Some(actions);
         }
-        let row = self.item_at(point)?;
+        let Some(row) = self.item_at(point) else {
+            return (self.open && self.rect.contains(Point::new(point[0], point[1])))
+                .then(Vec::new);
+        };
         Some(
             self.items
                 .get(row)
@@ -41,6 +46,25 @@ impl ContextMenu {
                 .into_iter()
                 .collect(),
         )
+    }
+
+    /// The actions of the row the keyboard is on, in the open nested menu first: none for a row
+    /// that runs no action of its own, or where the keyboard is on no row.
+    fn keyboard_row_actions(&self) -> Vec<tilo_actions::ActionAddress> {
+        if let Some((_, nested)) = &self.submenu
+            && nested.is_open()
+        {
+            return nested.keyboard_row_actions();
+        }
+        if !self.is_open() {
+            return Vec::new();
+        }
+        self.hovered()
+            .and_then(|row| self.items.get(row))
+            .filter(|item| item.is_enabled() && item.submenu_items().is_none())
+            .and_then(MenuItem::action_address)
+            .into_iter()
+            .collect()
     }
 
     /// Every press the menu's rows hold, nested rows under their parent.
@@ -83,6 +107,15 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenu {
         point: tilo_ui_base::kurbo::Point,
     ) -> Option<Vec<tilo_actions::ActionAddress>> {
         self.row_actions_at([point.x, point.y])
+    }
+
+    /// Enter on the open menu runs the row the keyboard is on (in the nested menu, when one is
+    /// open), and no other row's.
+    fn focused_action_addresses(
+        &self,
+        _key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(self.keyboard_row_actions())
     }
 
     /// A row pressed before the menu closed hands its invocation over here.

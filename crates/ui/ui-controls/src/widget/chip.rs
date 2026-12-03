@@ -1572,7 +1572,42 @@ impl Chip {
     }
 }
 
+impl Chip {
+    fn activation_actions(&self) -> Vec<tilo_actions::ActionAddress> {
+        tilo_ui_base::widget::controls::bound_addresses(self.activation.bindings())
+    }
+}
+
 impl tilo_ui_base::widget::controls::ActionControls for Chip {
+    /// A press on the "×" reaches the chip's removal, and one on its body its activation: never
+    /// both.
+    fn action_addresses_at(
+        &self,
+        point: vello::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let remove = self.remove_hit_rect();
+        if !remove.is_zero_area() && remove.contains(point) {
+            return Some(tilo_ui_base::widget::controls::bound_addresses(
+                self.remove_press.metadata(self.activation.id()),
+            ));
+        }
+        let actions = self.activation_actions();
+        (Widget::get_rect(self).contains(point) && !actions.is_empty()).then_some(actions)
+    }
+
+    /// The chip answers for its body and its "×" where it draws them.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
+    /// Enter or Space on the chip runs its activation; its removal takes Delete, no activation.
+    fn focused_action_addresses(
+        &self,
+        _key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        Some(self.activation_actions())
+    }
+
     fn attach_controls(
         &mut self,
         domain: &tilo_ui_base::ControlDomain,
@@ -1881,4 +1916,45 @@ mod tests {
         }
     }
     use tilo_ui_base::synthetic_input::mouse_press;
+
+    /// A press on a chip's "×" reaches its removal and one on its body its activation, never
+    /// both; Enter on the chip runs its activation alone.
+    #[test]
+    fn a_chips_body_and_its_remove_reach_their_own_actions() {
+        use tilo_actions::{ActionBinding, ActionSpec, OperationKind, ResourceSpec};
+        let bound = |action: &'static str| {
+            let spec = ResourceSpec::new("test:chip", "test.chip", "Chip").with_action(
+                ActionSpec::operation(action, action, OperationKind::Effect, "test.chip", &action)
+                    .expect("a test action"),
+            );
+            ActionBinding::unit_for(&spec, action).expect("the chip publishes it")
+        };
+        let mut chip = Chip::new("design")
+            .on_action(bound("open"))
+            .with_remove_press(tilo_ui_base::widget::Press::of(
+                tilo_ui_base::component::Event::Action(crate::Bind::bound(bound("remove"))),
+            ));
+        lay_out(&mut chip);
+        let names = |actions: Vec<tilo_actions::ActionAddress>| -> Vec<String> {
+            actions.into_iter().map(|address| address.action).collect()
+        };
+        let reached = |chip: &Chip, point: Point| {
+            tilo_ui_base::widget::controls::bound_actions_at(chip, point).map(names)
+        };
+        let remove = chip.remove_hit_rect();
+        assert!(!remove.is_zero_area(), "the chip draws its remove");
+        assert_eq!(
+            reached(&chip, remove.center()),
+            Some(vec!["remove".to_owned()])
+        );
+        let body = Point::new(chip.rect.x0 + 8.0, chip.rect.center().y);
+        assert_eq!(reached(&chip, body), Some(vec!["open".to_owned()]));
+        assert_eq!(
+            names(tilo_ui_base::widget::controls::focused_action_addresses(
+                &chip,
+                tilo_ui_base::widget::controls::ActivationKey::Enter,
+            )),
+            ["open"]
+        );
+    }
 }

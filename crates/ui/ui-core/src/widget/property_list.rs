@@ -1374,6 +1374,32 @@ impl PropertyList {
 }
 
 impl tilo_ui_base::widget::controls::ActionControls for PropertyList {
+    /// A press on a row's action reaches that action alone; elsewhere on the list no control of
+    /// it stands.
+    fn action_addresses_at(
+        &self,
+        point: vello::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        let (row, action) = targets(&self.layout)
+            .into_iter()
+            .find(|(_, rect)| rect.contains(point))
+            .map(|(target, _)| target)?;
+        Some(
+            self.properties()
+                .nth(row)
+                .and_then(|property| property.actions.get(action))
+                .and_then(|action| action.emitter())
+                .map(|emitter| emitter.binding().address().clone())
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// The list answers for each action where it draws it.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
     fn attach_controls(
         &mut self,
         domain: &tilo_ui_base::ControlDomain,

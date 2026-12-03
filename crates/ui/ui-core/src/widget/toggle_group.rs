@@ -2889,25 +2889,26 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
                 None => return Some(Vec::new()),
             },
         };
-        if !self.enabled
-            || self
-                .segments
-                .get(row)
-                .is_none_or(|segment| segment.disabled)
-        {
-            return Some(Vec::new());
-        }
-        let segment = self.segment_id(row);
-        Some(
-            self.segment_bindings()
-                .into_iter()
-                .filter(|binding| binding.control_id == segment)
-                .filter_map(|binding| match binding.kind {
-                    tilo_ui_base::widget::ControlBindingKind::Action(address) => Some(address),
-                    _ => None,
-                })
-                .collect(),
-        )
+        Some(self.segment_actions(row))
+    }
+
+    /// Enter or Space on the strip runs the choice the keyboard is on: the open menu's row, the
+    /// segment the cursor is on in a strip of several choices, else the chosen one. On the
+    /// folded picker it opens the menu, which runs none.
+    fn focused_action_addresses(
+        &self,
+        _key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> Option<Vec<crate::tilo_actions::ActionAddress>> {
+        let row = if self.menu.is_open() {
+            self.menu.hovered()
+        } else if self.folded {
+            None
+        } else if self.chosen.is_some() {
+            Some(self.cursor)
+        } else {
+            Some(self.selected)
+        };
+        Some(row.map(|row| self.segment_actions(row)).unwrap_or_default())
     }
 
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
@@ -2926,6 +2927,24 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
 }
 
 impl ToggleGroup {
+    /// The actions choosing segment `row` runs: none for one that is off.
+    fn segment_actions(&self, row: usize) -> Vec<crate::tilo_actions::ActionAddress> {
+        if !self.enabled
+            || self
+                .segments
+                .get(row)
+                .is_none_or(|segment| segment.disabled)
+        {
+            return Vec::new();
+        }
+        let segment = self.segment_id(row);
+        tilo_ui_base::widget::controls::bound_addresses(
+            self.segment_bindings()
+                .into_iter()
+                .filter(|binding| binding.control_id == segment),
+        )
+    }
+
     /// The binding of each segment's own action, where the strip has one.
     fn segment_bindings(&self) -> Vec<ControlBindingMetadata> {
         let per_segment: Vec<ControlBindingMetadata> = self

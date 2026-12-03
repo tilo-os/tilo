@@ -1711,6 +1711,27 @@ impl Banner {
 /// The dismiss control is a part of the banner: what the view bound to it is carried out here,
 /// where the banner's controls answer for it.
 impl tilo_ui_base::widget::controls::ActionControls for Banner {
+    /// A press on the dismiss button reaches the dismissal; the banner's text runs nothing, and
+    /// its other buttons answer for themselves.
+    fn action_addresses_at(
+        &self,
+        point: vello::kurbo::Point,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        self.dismiss
+            .as_ref()
+            .is_some_and(|button| Widget::get_rect(button).contains(point))
+            .then(|| {
+                tilo_ui_base::widget::controls::bound_addresses(
+                    self.dismiss_press.metadata(self.dismiss_control_id()),
+                )
+            })
+    }
+
+    /// The banner answers for its dismissal where its button stands.
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        tilo_ui_base::widget::controls::ActionControls::action_control_bindings(self)
+    }
+
     fn attach_controls(
         &mut self,
         domain: &tilo_ui_base::ControlDomain,
