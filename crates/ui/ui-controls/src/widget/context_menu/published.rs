@@ -110,12 +110,12 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenu {
     }
 
     /// Enter on the open menu runs the row the keyboard is on (in the nested menu, when one is
-    /// open), and no other row's.
+    /// open), and no other row's. Space types into the menu's query and runs no row.
     fn focused_action_addresses(
         &self,
         key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> Option<Vec<tilo_actions::ActionAddress>> {
-        if !key.activates() {
+        if key != tilo_ui_base::widget::controls::ActivationKey::Enter {
             return Some(Vec::new());
         }
         Some(self.keyboard_row_actions())

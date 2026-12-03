@@ -458,3 +458,197 @@ fn a_toolbar_command_with_a_menu_only_opens_it() {
     window.key("ArrowRight");
     assert_eq!(reaches(&window, ActivationKey::Enter), ["share"]);
 }
+
+/// The strip a view describes with a `change` that runs `action`: three choices, the first made,
+/// standing where the window reaches the action its change runs.
+fn described_strip(action: &str) -> tilo_ui_base::widget::EventActions {
+    use tilo_ui_app::widget::{SegmentProps, ToggleGroup, ToggleGroupProps};
+    use tilo_ui_base::component::Described as _;
+    let bound = tilo_ui_controls::Bind::bound(published(action));
+    let strip = ToggleGroup::from_props(
+        "strip",
+        ToggleGroupProps {
+            options: ["Day", "Week", "Month"]
+                .into_iter()
+                .map(|label| SegmentProps {
+                    label: label.to_owned(),
+                    ..SegmentProps::default()
+                })
+                .collect(),
+            selected: Some(0),
+            change: tilo_ui_base::component::Event::Action(bound.clone()),
+            ..ToggleGroupProps::default()
+        },
+    );
+    tilo_ui_base::widget::EventActions::new(
+        Box::new(strip),
+        "strip",
+        vec![tilo_ui_base::widget::EventAction {
+            event: "change".to_owned(),
+            emitter: tilo_ui_base::widget::ActionEmitter::new(bound),
+        }],
+    )
+}
+
+type Described = Unattached<tilo_ui_base::widget::EventActions>;
+
+/// The centre of segment `index` of the described strip in `window`.
+fn segment_centre(window: &Driver, index: usize) -> tilo_ui_app::kurbo::Point {
+    use tilo_ui_base::widget::Decorator as _;
+    window
+        .root::<Described>()
+        .0
+        .inner()
+        .as_any()
+        .and_then(|any| any.downcast_ref::<tilo_ui_app::widget::ToggleGroup>())
+        .expect("the strip is described")
+        .test_segment_rects()[index]
+        .center()
+}
+
+/// A strip whose choice runs the view's change: a click on another segment and an arrow to it
+/// each reach the change, and run it as the person's press.
+#[test]
+fn a_described_strips_change_is_the_persons_press_by_click_and_by_arrow() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut window = window(described_strip("pick"));
+    allowed(&mut window.root_mut::<Described>().0);
+    let week = segment_centre(&window, 1);
+    let reached = |window: &Driver, at| {
+        window
+            .app()
+            .actions_at(at)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|address| address.action)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        reached(&window, week),
+        ["pick"],
+        "a click on Week reaches the change"
+    );
+    assert!(
+        reached(&window, segment_centre(&window, 0)).is_empty(),
+        "a click on the choice already made changes nothing"
+    );
+    window.click_at(week.x, week.y);
+    assert_eq!(
+        invoked(&mut window.root_mut::<Described>().0),
+        [("pick".to_owned(), true)],
+        "the click runs the change as the person's press"
+    );
+
+    let mut window = self::window(described_strip("pick"));
+    allowed(&mut window.root_mut::<Described>().0);
+    window.tab(false);
+    assert_eq!(
+        reaches(
+            &window,
+            ActivationKey::Named(tilo_ui_base::winit::keyboard::NamedKey::ArrowRight)
+        ),
+        ["pick"]
+    );
+    assert!(
+        reaches(&window, ActivationKey::Enter).is_empty(),
+        "Enter on the choice already made changes nothing"
+    );
+    window.key("ArrowRight");
+    assert_eq!(
+        invoked(&mut window.root_mut::<Described>().0),
+        [("pick".to_owned(), true)],
+        "the arrow runs the change as the person's press"
+    );
+}
+
+/// Keys that are not the person's (a script driving the window) still choose, and the change an
+/// arrow runs names no press of theirs.
+#[test]
+fn an_arrow_that_is_not_the_persons_names_no_press() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut window = window(described_strip("pick"));
+    allowed(&mut window.root_mut::<Described>().0);
+    window.note_person_input(false);
+    window.tab(false);
+    window.key("ArrowRight");
+    assert_eq!(
+        invoked(&mut window.root_mut::<Described>().0),
+        [("pick".to_owned(), false)],
+        "the change runs, as no press of the person's"
+    );
+}
+
+/// An arrow on a strip that chooses several only moves the keyboard: it is credited with
+/// nothing, and Space on the segment it reached turns that one on.
+#[test]
+fn an_arrow_on_a_strip_of_several_choices_runs_nothing() {
+    use tilo_ui_app::widget::{Segment, ToggleGroup};
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let strip = ToggleGroup::multiple(
+        vec![Segment::new("Bold"), Segment::new("Italic")],
+        vec![false, false],
+    )
+    .on_chosen_action(tilo_ui_app::widget::test_value_action_binding(
+        tilo_actions::ParamType::Array,
+    ));
+    let mut window = window(strip);
+    window.tab(false);
+    let right = ActivationKey::Named(tilo_ui_base::winit::keyboard::NamedKey::ArrowRight);
+    assert!(
+        reaches(&window, right).is_empty(),
+        "an arrow moves the keyboard only"
+    );
+    allowed(&mut window.root_mut::<Unattached<ToggleGroup>>().0);
+    window.key("ArrowRight");
+    assert_eq!(
+        invoked(&mut window.root_mut::<Unattached<ToggleGroup>>().0),
+        []
+    );
+    assert_eq!(
+        reaches(&window, ActivationKey::Space).len(),
+        1,
+        "Space turns it on"
+    );
+}
+
+/// A button a view describes, whose press runs an action: Enter on it reaches that action, as a
+/// click does, and an arrow reaches nothing.
+#[test]
+fn enter_on_a_described_button_reaches_its_press() {
+    use tilo_ui_app::widget::Button;
+    use tilo_ui_base::component::Described as _;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let bound = tilo_ui_controls::Bind::bound(published("send"));
+    let button = Button::from_props(
+        "send",
+        tilo_ui_controls::widget::button::ButtonProps {
+            label: "Send".to_owned(),
+            press: tilo_ui_base::component::Event::Action(bound.clone()),
+            ..Default::default()
+        },
+    );
+    let described = tilo_ui_base::widget::EventActions::new(
+        Box::new(button),
+        "send",
+        vec![tilo_ui_base::widget::EventAction {
+            event: "press".to_owned(),
+            emitter: tilo_ui_base::widget::ActionEmitter::new(bound),
+        }],
+    );
+    let mut window = window(described);
+    window.tab(false);
+    assert_eq!(reaches(&window, ActivationKey::Enter), ["send"]);
+    assert!(
+        reaches(
+            &window,
+            ActivationKey::Named(tilo_ui_base::winit::keyboard::NamedKey::ArrowRight)
+        )
+        .is_empty()
+    );
+    allowed(&mut window.root_mut::<Described>().0);
+    window.key("Enter");
+    assert_eq!(
+        invoked(&mut window.root_mut::<Described>().0),
+        [("send".to_owned(), true)]
+    );
+}

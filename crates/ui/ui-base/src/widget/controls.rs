@@ -549,6 +549,17 @@ pub fn focused_action_addresses(
     own_action_addresses(widget, Some(key))
 }
 
+/// What `key` runs on the part of `widget` the keyboard is on, where the controls it stands for
+/// keep several targets under the keyboard ([`ActionControls::focused_action_addresses`]); `None`
+/// for a widget that is one control.
+#[must_use]
+pub fn keyed_action_addresses(
+    widget: &dyn Widget,
+    key: ActivationKey,
+) -> Option<Vec<tilo_action_types::ActionAddress>> {
+    controls_in_place(widget)?.focused_action_addresses(key)
+}
+
 /// Whether `key` activating `widget` fires its component's event `event`
 /// ([`ActionControls::fires_event_on_activation`]), asked of the controls it stands for.
 #[must_use]

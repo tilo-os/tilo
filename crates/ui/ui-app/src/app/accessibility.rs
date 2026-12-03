@@ -1084,9 +1084,10 @@ impl App {
 
     /// Name the control the person's `event` reaches to the press the window routes: the widget
     /// under the pointer for a pointer or a finger, the focused control for a named key it acts
-    /// on (Enter or Space activating it, an arrow choosing a strip's segment). Only a call of an action that control is bound to names the press
-    /// ([`tilo_ui_base::press::reached`]); any other event, a typed character included, reaches
-    /// no control, and nothing it queues names one.
+    /// on (Enter or Space activating it, an arrow choosing a strip's segment). Only a call of an
+    /// action that control is bound to names the press ([`tilo_ui_base::press::reached`]); any
+    /// other event, a typed character included, reaches no control, and nothing it queues names
+    /// one.
     pub(super) fn note_reached_controls(&self, event: &WindowEvent) {
         let actions = match event {
             WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) => {

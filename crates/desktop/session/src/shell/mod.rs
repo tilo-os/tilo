@@ -2426,8 +2426,7 @@ impl ShellChrome {
             }
             // A window's menu is the shell's own: the ask names the window and the place its bar
             // was pressed, and the session opens the menu it draws for that window on its next
-            // pass. The menu is asked for, so the verb ran: answered as unknown, the shell's
-            // secondary press drew the menu and was refused for it.
+            // pass. Asking for it is the verb's whole work, so the verb is answered as done.
             Carried::Shell => {
                 let ChromeEffect::WindowMenu { tab, anchor } = &verb else {
                     return Ok(None);

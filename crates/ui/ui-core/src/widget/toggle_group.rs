@@ -782,38 +782,65 @@ impl ToggleGroup {
         }
     }
 
-    fn request_selection(&mut self, index: usize) {
-        if self.segments.get(index).is_some_and(|s| s.disabled) {
-            return;
+    /// What choosing segment `index` does now: the one decision a press, a key and a pick from
+    /// the strip's menu act on, and the window reads to know whether the strip's change fires.
+    fn choosing(&self, index: usize) -> Choosing {
+        if !self.is_enabled() || self.segments.get(index).is_none_or(|s| s.disabled) {
+            return Choosing::Nothing;
         }
         // A choice that runs its own action runs it: what the strip shows is the case the setting
         // holds, which the app sets, so the strip chooses nothing here.
-        if let Some(press) = self.presses.get_mut(index)
-            && !matches!(press, Press::Nothing)
+        if self
+            .presses
+            .get(index)
+            .is_some_and(|press| !matches!(press, Press::Nothing))
         {
-            press.run();
-            return;
+            return Choosing::Press;
         }
         if self.chosen.is_some() {
-            self.toggle_chosen(index);
-            return;
+            return Choosing::Toggle;
         }
         if self.selected == index {
-            return;
+            return Choosing::Nothing;
         }
         if self.held {
-            if let Some(callback) = self.viewed.as_mut() {
-                callback(index);
-            }
-            return;
+            return Choosing::View;
         }
-        if let Some(action) = &mut self.action {
-            if let Err(error) = action.emit(index) {
-                tracing::warn!(%error, "segmented action refused its index");
-            }
-            return;
+        if self.action.is_some() {
+            return Choosing::Emit;
         }
-        self.apply_selection(index);
+        Choosing::Apply
+    }
+
+    /// Whether choosing segment `index` now fires the strip's change: the strip reports what it
+    /// chose ([`Self::on_choose`]), which a strip that runs an action for it does not.
+    fn fires_change(&self, index: usize) -> bool {
+        matches!(self.choosing(index), Choosing::View | Choosing::Apply)
+    }
+
+    fn request_selection(&mut self, index: usize) {
+        match self.choosing(index) {
+            Choosing::Nothing => {}
+            Choosing::Press => {
+                if let Some(press) = self.presses.get_mut(index) {
+                    press.run();
+                }
+            }
+            Choosing::Toggle => self.toggle_chosen(index),
+            Choosing::View => {
+                if let Some(callback) = self.viewed.as_mut() {
+                    callback(index);
+                }
+            }
+            Choosing::Emit => {
+                if let Some(action) = &mut self.action
+                    && let Err(error) = action.emit(index)
+                {
+                    tracing::warn!(%error, "segmented action refused its index");
+                }
+            }
+            Choosing::Apply => self.apply_selection(index),
+        }
     }
 
     fn apply_selection(&mut self, index: usize) {
@@ -1939,17 +1966,13 @@ impl ToggleGroup {
     }
 
     fn handle_key_event(&mut self, key: &KeyEvent, handled: &mut bool) {
-        if !self.is_focused
-            || !self.is_enabled()
-            || key.state != ElementState::Pressed
-            || key.repeat
-        {
+        if !self.is_focused || key.state != ElementState::Pressed {
             return;
         }
-        self.pressed_into_focus = false;
-        let Some(outcome) = self.key_outcome(&key.logical_key) else {
+        let Some(outcome) = self.key_outcome(&key.logical_key, key.repeat) else {
             return;
         };
+        self.pressed_into_focus = false;
         *handled = true;
         match outcome {
             KeyOutcome::OpenFold => self.open_fold_menu(),
@@ -1963,8 +1986,12 @@ impl ToggleGroup {
     }
 
     /// What `key` does on the strip while it holds the keyboard: the one decision its key handler
-    /// acts on and the window reads to know which segment the person's key reached.
-    fn key_outcome(&self, key: &Key) -> Option<KeyOutcome> {
+    /// acts on and the window reads to know which segment the person's key reached. A disabled
+    /// strip does nothing, and a key held down chooses once, as it was first pressed.
+    fn key_outcome(&self, key: &Key, repeat: bool) -> Option<KeyOutcome> {
+        if repeat || !self.is_enabled() {
+            return None;
+        }
         let activates = matches!(key, Key::Named(NamedKey::Enter | NamedKey::Space));
         if self.folded && activates {
             return Some(KeyOutcome::OpenFold);
@@ -2836,6 +2863,32 @@ enum KeyOutcome {
     Select(usize),
 }
 
+/// What a press on the strip lands on ([`ToggleGroup::pressed_at`]).
+#[derive(Clone, Copy)]
+enum StripPress {
+    /// A segment, or the row of the open menu that chooses it.
+    Segment(usize),
+    /// The strip, where it chooses nothing.
+    Nothing,
+}
+
+/// What choosing a segment does ([`ToggleGroup::choosing`]).
+#[derive(Clone, Copy)]
+enum Choosing {
+    /// Nothing: the segment is off, or already the one chosen.
+    Nothing,
+    /// Runs the segment's own action.
+    Press,
+    /// Turns the segment of a strip that chooses several on or off.
+    Toggle,
+    /// Reports the choice to the strip's owner, who shows it ([`ToggleGroup::held`]).
+    View,
+    /// Runs the strip's action with the segment.
+    Emit,
+    /// Chooses the segment, and reports it.
+    Apply,
+}
+
 /// The key `key` names, as a key event carries it.
 fn key_of(key: tilo_ui_base::widget::controls::ActivationKey) -> Key {
     use tilo_ui_base::widget::controls::ActivationKey;
@@ -2896,25 +2949,22 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
     /// strip's open menu, the choice of the row under it, which stands outside the strip. The
     /// folded picker and the gaps between segments run nothing of their own.
     fn action_addresses_at(&self, point: Point) -> Option<Vec<crate::tilo_actions::ActionAddress>> {
-        let row = match self.menu.item_at([point.x, point.y]) {
-            Some(row) => row,
-            None if !self.rect.contains(point) => return None,
-            None if self.folded => return Some(Vec::new()),
-            None => match self
-                .segment_rects
-                .iter()
-                .position(|rect| rect.contains(point))
-            {
-                Some(segment) => segment,
-                None => return Some(Vec::new()),
-            },
-        };
-        Some(self.segment_actions(row))
+        Some(match self.pressed_at(point)? {
+            StripPress::Segment(row) => self.segment_actions(row),
+            StripPress::Nothing => Vec::new(),
+        })
     }
 
-    /// Enter or Space on the strip runs the choice the keyboard is on: the open menu's row, the
-    /// segment the cursor is on in a strip of several choices, else the chosen one. On the
-    /// folded picker it opens the menu, which runs none.
+    /// A press that chooses another segment, or another row of the folded strip's open menu,
+    /// fires the strip's change.
+    fn fires_event_at(&self, event: &str, point: Point) -> bool {
+        event == "change"
+            && matches!(
+                self.pressed_at(point),
+                Some(StripPress::Segment(row)) if self.fires_change(row)
+            )
+    }
+
     /// A key on the strip runs the segment it reaches, as its key handler decides it: Enter or
     /// Space the one the keyboard is on, an arrow, Home or End the one it moves to (a strip that
     /// chooses one runs it there; one that chooses several only moves the keyboard). On the open
@@ -2923,34 +2973,20 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
         &self,
         key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> Option<Vec<crate::tilo_actions::ActionAddress>> {
-        if self.menu.is_open() {
-            return Some(
-                self.menu
-                    .hovered()
-                    .filter(|_| key.activates())
-                    .map(|row| self.segment_actions(row))
-                    .unwrap_or_default(),
-            );
-        }
-        Some(match self.key_outcome(&key_of(key)) {
-            Some(KeyOutcome::Select(row) | KeyOutcome::Toggle(row)) => self.segment_actions(row),
-            Some(KeyOutcome::OpenFold | KeyOutcome::Cursor(_)) | None => Vec::new(),
+        Some(match self.keyed(key) {
+            Some(row) => self.segment_actions(row),
+            None => Vec::new(),
         })
     }
 
-    /// A key that chooses another segment fires the strip's change.
+    /// A key that chooses another segment, or picks another row of the folded strip's open
+    /// menu, fires the strip's change.
     fn fires_event_on_activation(
         &self,
         event: &str,
         key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> bool {
-        event == "change"
-            && !self.menu.is_open()
-            && match self.key_outcome(&key_of(key)) {
-                Some(KeyOutcome::Select(row)) => row != self.selected,
-                Some(KeyOutcome::Toggle(_)) => true,
-                Some(KeyOutcome::OpenFold | KeyOutcome::Cursor(_)) | None => false,
-            }
+        event == "change" && self.keyed(key).is_some_and(|row| self.fires_change(row))
     }
 
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {
@@ -2969,6 +3005,43 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
 }
 
 impl ToggleGroup {
+    /// What a press at `point` lands on: the row of the open menu under it, else the segment
+    /// under it, else nothing the strip chooses (the folded picker, a gap between segments).
+    /// `None` off the strip.
+    fn pressed_at(&self, point: Point) -> Option<StripPress> {
+        if let Some(row) = self.menu.item_at([point.x, point.y]) {
+            return Some(StripPress::Segment(row));
+        }
+        if !self.rect.contains(point) {
+            return None;
+        }
+        if self.folded {
+            return Some(StripPress::Nothing);
+        }
+        Some(
+            self.segment_rects
+                .iter()
+                .position(|rect| rect.contains(point))
+                .map_or(StripPress::Nothing, StripPress::Segment),
+        )
+    }
+
+    /// The segment `key` chooses on the strip holding the keyboard: the row the keyboard is on in
+    /// the folded strip's open menu, which Enter picks; else the one the key handler selects or
+    /// turns on or off. None for a key that only opens the menu or moves the keyboard.
+    fn keyed(&self, key: tilo_ui_base::widget::controls::ActivationKey) -> Option<usize> {
+        if self.menu.is_open() {
+            return self
+                .menu
+                .hovered()
+                .filter(|_| key == tilo_ui_base::widget::controls::ActivationKey::Enter);
+        }
+        match self.key_outcome(&key_of(key), false)? {
+            KeyOutcome::Select(row) | KeyOutcome::Toggle(row) => Some(row),
+            KeyOutcome::OpenFold | KeyOutcome::Cursor(_) => None,
+        }
+    }
+
     /// The actions choosing segment `row` runs: none for one that is off.
     fn segment_actions(&self, row: usize) -> Vec<crate::tilo_actions::ActionAddress> {
         if !self.enabled

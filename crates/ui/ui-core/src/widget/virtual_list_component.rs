@@ -209,6 +209,17 @@ impl PartType for ItemRow {
     }
 }
 
+/// The event a list fires as it opens a row where the row stands, by the name its component
+/// declares it ([`VirtualListProps::opened`]).
+pub(super) const OPENED_EVENT: &str = "opened";
+/// The event a list fires as a row is activated ([`VirtualListProps::activate`]).
+pub(super) const ACTIVATE_EVENT: &str = "activate";
+/// The events a list reports a row the person chose through ([`VirtualListProps::select`],
+/// [`VirtualListProps::selected`], [`VirtualListProps::select_value`],
+/// [`VirtualListProps::selected_values`]).
+pub(super) const CHOOSING_EVENTS: [&str; 4] =
+    ["select", "selected", "select_value", "selected_values"];
+
 /// A long list of rows that costs only the rows on screen: each is built when it scrolls into
 /// view. Selection follows the person's choice and is reported with the item it shows; the list
 /// is one focus stop.
@@ -2237,5 +2248,23 @@ impl Decorator for DescribedList {
     /// the list builds anew stay mounted in place and the window keeps its tree.
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
         self.inner_mut().take_structure_change()
+    }
+}
+
+#[cfg(test)]
+mod event_names {
+    use tilo_ui_base::component::Component as _;
+
+    /// The names a key's activation of a row is credited by are the events the list declares: a
+    /// renamed event would leave the key asking where a click runs.
+    #[test]
+    fn the_events_an_activation_fires_are_the_lists_own() {
+        let declared = super::VirtualListProps::describe();
+        for name in [super::OPENED_EVENT, super::ACTIVATE_EVENT]
+            .into_iter()
+            .chain(super::CHOOSING_EVENTS)
+        {
+            assert!(declared.event(name).is_some(), "the list declares {name}");
+        }
     }
 }

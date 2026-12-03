@@ -865,17 +865,13 @@ impl tilo_ui_base::widget::controls::ActionControls for VirtualRows {
             return false;
         };
         if self.opens_here(index) {
-            event == "opened"
+            event == super::component::OPENED_EVENT
         } else if self.on_activate.is_some() {
-            event == "activate"
+            event == super::component::ACTIVATE_EVENT
         } else {
-            // Choosing reports through whichever of these the component declares. The events are
-            // told apart by name, not by the target each is bound to: a component that declares
-            // two of them for one choice reaches both.
-            matches!(
-                event,
-                "select" | "selected" | "select_value" | "selected_values"
-            )
+            // Choosing reports through whichever of these the component declares, each bound to
+            // the one choice: a component that declares two of them reaches both.
+            super::component::CHOOSING_EVENTS.contains(&event)
         }
     }
 }

@@ -175,14 +175,16 @@ impl ActionControls for EventActions {
         reached
     }
 
-    /// What the content runs for `key` where the keyboard is on it, and the action of each of
+    /// Where the content keeps several targets under the keyboard (a list's rows, a strip's
+    /// segments): what it runs for `key` on the one the keyboard is on, and the action of each of
     /// this component's events the key fires (Enter on a list's row fires its `activate`), never
-    /// that of an event it does not fire.
+    /// that of an event it does not fire. Any other content is one control, which Enter or Space
+    /// presses: the key reaches it and the actions of its events, as a click on it does.
     fn focused_action_addresses(
         &self,
         key: controls::ActivationKey,
     ) -> Option<Vec<tilo_action_types::ActionAddress>> {
-        let mut reached = controls::focused_action_addresses(self.content.as_ref(), key);
+        let mut reached = controls::keyed_action_addresses(self.content.as_ref(), key)?;
         for action in &self.actions {
             let address = action.emitter.binding().address();
             if self.fires_event_on_activation(&action.event, key) && !reached.contains(address) {
