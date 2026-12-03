@@ -325,7 +325,26 @@ pub fn relay(to: &mut StatePeer, from: &SigningKey, frames: &[NeighbourMsg], now
 /// newcomer, taken in.
 #[must_use]
 pub fn caught_up(native: &mut StatePeer, founding: &Founding) -> StatePeer {
-    let mut peer = founding.empty();
+    caught_up_as(native, founding, &founding.authority)
+}
+
+/// The device `device`, on the founding device's roster, brought up to
+/// `native`'s history: the frames it sends a newcomer, taken in. What a second
+/// device of the workspace holds after its own bootstrap.
+#[must_use]
+pub fn caught_up_as(
+    native: &mut StatePeer,
+    founding: &Founding,
+    device: &(SigningKey, DeviceCert),
+) -> StatePeer {
+    let mut peer = StatePeer::new(
+        &founding.workspace,
+        device.1.clone(),
+        founding.roster.clone(),
+        RevocationList::new(),
+        founding.now,
+    )
+    .unwrap();
     peer.select_exact_admissions().unwrap();
     let frames = native
         .publication_mut()

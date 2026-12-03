@@ -45,6 +45,8 @@ mod sealed_draft_cost;
 mod sealed_held_memory;
 #[path = "sealed_write_opens.rs"]
 mod sealed_write_opens;
+#[path = "write_cost.rs"]
+mod write_cost;
 
 // Bytes held are counted per thread for the held-memory tests.
 #[global_allocator]
