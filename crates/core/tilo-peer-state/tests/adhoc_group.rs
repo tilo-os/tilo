@@ -235,11 +235,26 @@ impl Desktop {
     /// further devices, served by the desktop `at` names: no invitation, and no server
     /// to ask. Asked again, the workspace is served by `at` from then on.
     async fn enters_as_member(&self, at: &TransportHint) {
-        self.service
-            .workspaces()
-            .hold_as_member(workspace(), at)
-            .await
-            .expect("the workspace admits this person's further device");
+        let started = tokio::time::Instant::now();
+        loop {
+            match self
+                .service
+                .workspaces()
+                .hold_as_member(workspace(), at)
+                .await
+            {
+                Ok(_) => return,
+                Err(error)
+                    if error.contains("it signs once that copy holds it")
+                        && started.elapsed() < Duration::from_secs(30) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => {
+                    panic!("the workspace admits this person's further device: {error}")
+                }
+            }
+        }
     }
 
     /// This device's end of the workspace: the link its service keeps it on,
