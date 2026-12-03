@@ -401,7 +401,15 @@ pub fn session(repo: &Path, asked: &Options) -> Result<ExitCode, String> {
     let mut child = launch(repo, &options, &traps, &ready, host.0.as_ref())
         .spawn()
         .map_err(|error| format!("could not start nested-session.sh: {error}"))?;
-    let outcome = probe(&mut child, &ready, &bin, &options, host.0.as_ref(), started);
+    let outcome = probe(
+        repo,
+        &mut child,
+        &ready,
+        &bin,
+        &options,
+        host.0.as_ref(),
+        started,
+    );
     stop_group(&mut child);
     if let Some(host) = host.0.as_mut() {
         stop_group(&mut host.child);
@@ -545,6 +553,7 @@ fn launch(
 /// Wait for the session to answer, then ask it something: its window on the host desktop, or a
 /// snapshot and its actions.
 fn probe(
+    repo: &Path,
     child: &mut Child,
     ready: &Path,
     bin: &Path,
@@ -588,7 +597,7 @@ fn probe(
             .split_whitespace()
         {
             let began = Instant::now();
-            session::open_app(&text, app)?;
+            session::open_app(&text, repo, app)?;
             said.push(format!(
                 "{app} open and drawn in {}",
                 seconds(began.elapsed())

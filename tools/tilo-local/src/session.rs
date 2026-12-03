@@ -352,7 +352,7 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
                         .unwrap_or_default()
                         .split_whitespace()
                     {
-                        if let Err(why) = open_app(&text, &opened_as(repo, app)) {
+                        if let Err(why) = open_app(&text, repo, app) {
                             eprintln!("tilo-local: {why}");
                         }
                     }
@@ -391,13 +391,18 @@ fn run(repo: &Path, options: &Options) -> Result<ExitCode, String> {
     }
 }
 
-/// What `app`, as `--apps` names it, is opened by: its own name, or the id a tilolang package
-/// named by its path declares (`examples/rust-tally` is `so.tilo.example.rust-tally`).
+/// What `app`, as `--apps` names it, is opened by: the id the app declares (`files` under
+/// `apps/tl` is `so.tilo.file-explorer`, and a package named by its path, `examples/rust-tally`,
+/// is `so.tilo.example.rust-tally`), else its own name.
 fn opened_as(repo: &Path, app: &str) -> String {
-    if !app.contains('/') {
-        return app.to_owned();
-    }
-    std::fs::read_to_string(repo.join(app).join("app.tl"))
+    let dir = if app.contains('/') {
+        repo.join(app)
+    } else if repo.join("apps/tl").join(app).is_dir() {
+        repo.join("apps/tl").join(app)
+    } else {
+        repo.join("apps").join(app)
+    };
+    std::fs::read_to_string(dir.join("app.tl"))
         .ok()
         .and_then(|source| {
             source.lines().find_map(|line| {
@@ -415,7 +420,11 @@ pub const APP_OPENS_WITHIN: Duration = Duration::from_secs(60);
 /// Open `app` (a directory name under apps/ or apps/tl) in the session `ready` describes, as a
 /// person's `tilo open` does, unless a window of it is open already (a session started again on
 /// its state keeps its windows), and wait until its window has drawn.
-pub fn open_app(ready: &str, app: &str) -> Result<(), String> {
+pub fn open_app(ready: &str, repo: &Path, app: &str) -> Result<(), String> {
+    // A window announces the id its app declares, which for a tilolang app is not the directory
+    // it was built from (`files` is `so.tilo.file-explorer`): the window is the id's, and so is
+    // the open — `tilo open` takes an app's id as it takes its name, and takes no directory path.
+    let id = opened_as(repo, app);
     let field = |key| json::string_field(ready, key).unwrap_or_default();
     let (control, runtime, bin) = (field("control"), field("runtime"), field("bin"));
     let windows = || -> Result<String, String> {
@@ -428,9 +437,9 @@ pub fn open_app(ready: &str, app: &str) -> Result<(), String> {
     let began = Instant::now();
     // The session answers before every app it installed is offered to open: a refusal is asked
     // again until the app opens or the time it has is up, and then said as the session said it.
-    while drawn_window(&windows()?, app).is_none() {
+    while drawn_window(&windows()?, &id).is_none() {
         let out = Command::new(Path::new(&bin).join("tilo"))
-            .args(["open", app])
+            .args(["open", &id])
             .env("TILO_TEST_CONTROL", &control)
             .env("XDG_RUNTIME_DIR", &runtime)
             .output()
@@ -440,13 +449,13 @@ pub fn open_app(ready: &str, app: &str) -> Result<(), String> {
         }
         if began.elapsed() > APP_OPENS_WITHIN {
             return Err(format!(
-                "`tilo open {app}` failed: {}",
+                "`tilo open {id}` failed: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    while drawn_window(&windows()?, app) != Some(true) {
+    while drawn_window(&windows()?, &id) != Some(true) {
         if began.elapsed() > APP_OPENS_WITHIN {
             return Err(format!(
                 "{app} did not open within {}: the session is ready without it",
@@ -538,8 +547,31 @@ fn reach(options: &Options, ready: &str, took: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mode, Options, READY_FILE, RESTART_FILE, drawn_window, run};
+    use super::{Mode, Options, READY_FILE, RESTART_FILE, drawn_window, opened_as, run};
     use std::time::{Duration, Instant};
+
+    /// `--apps` names an app by the directory it is built from; its window announces the id the
+    /// app declares, which for Files is not that directory.
+    #[test]
+    fn an_app_is_opened_by_the_id_it_declares() {
+        let root =
+            std::env::temp_dir().join(format!("tilo-local-opened-as-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("apps/tl/files");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("app.tl"),
+            "app so.tilo.file-explorer \"Files\" (\n)\n",
+        )
+        .unwrap();
+        assert_eq!(opened_as(&root, "files"), "so.tilo.file-explorer");
+        assert_eq!(
+            opened_as(&root, "not-installed"),
+            "not-installed",
+            "an app with no package is opened as it was named"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// A stand-in session: it answers, then stays up until the runner's restart kills it; its
     /// second start answers and ends, recording the arguments it was given.
