@@ -17033,6 +17033,7 @@ dependencies = [
  "tilo-workspace-service",
  "tilolang-calendar",
  "tilolang-mail",
+ "tilolang-tilo",
  "tilolang-workspace",
  "tokio",
  "tracing",

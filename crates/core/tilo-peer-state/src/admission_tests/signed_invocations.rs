@@ -115,12 +115,23 @@ fn caller_context(
     key: &SigningKey,
     now: SystemTime,
 ) -> ActionContext {
+    called_in(APP, invoker, cert, key, now)
+}
+
+/// [`caller_context`] for a call the caller made to the app `provider`.
+fn called_in(
+    provider: &str,
+    invoker: tilo_actions::ActionInvoker,
+    cert: &DeviceCert,
+    key: &SigningKey,
+    now: SystemTime,
+) -> ActionContext {
     let invocation = InvocationId::new();
     let mut request = InvokeRequest {
         asks: false,
         invocation,
         target: RemoteActionTarget {
-            provider: "so.tilo.test".into(),
+            provider: provider.into(),
             address: ActionAddress::new(RECORD, "field-edit"),
         },
         argument: InvokeArgument::Text("from the caller".into()),
@@ -541,6 +552,13 @@ tilo_test_env::scenario! {
         let message = written(&receiver, &b, &misnamed, "misnamed", now);
         let refused = take(&mut receiver, message, now).unwrap_err();
         assert!(refused.reason.contains("someone it does not name"), "{}", refused.reason);
+
+        // The caller asked another app for the action on a record of that name: the record of
+        // this app is not what they asked for.
+        let elsewhere = called_in("so.tilo.other", caller_invoker(&ac), &ac, &a, now);
+        let message = written(&receiver, &b, &elsewhere, "elsewhere", now);
+        let refused = take(&mut receiver, message, now).unwrap_err();
+        assert!(refused.reason.contains("another action"), "{}", refused.reason);
 
         let mut unnamed = caller_context(caller_invoker(&ac), &ac, &a, now);
         unnamed.invoker = None;

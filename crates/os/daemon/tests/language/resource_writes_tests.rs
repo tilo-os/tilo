@@ -1365,6 +1365,23 @@ fn edit_signed_issue(id: &str, title: &str) -> Command {
     }
 }
 
+/// The frames of Tasks among `frames`: the workspace's own document may still be keeping the
+/// app's install while a test writes, which is no frame of the write.
+fn of_tasks(
+    frames: &[tilo_workspace_service::workspace_documents::RetainedBody],
+) -> Vec<tilo_workspace_service::workspace_documents::RetainedBody> {
+    frames
+        .iter()
+        .filter(|frame| {
+            matches!(
+                neighbour_wire::NeighbourMsg::decode(&frame.body),
+                Ok(neighbour_wire::NeighbourMsg::AppDocument { app_id, .. }) if app_id == APP
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 /// A write cancelled before the workspace admits it releases the workspace and
 /// keeps nothing of it: no retained frame and no row.
 async fn a_cancelled_write_keeps_nothing(
@@ -1397,7 +1414,10 @@ async fn a_cancelled_write_keeps_nothing(
     cancelled.abort();
     assert!(cancelled.await.unwrap_err().is_cancelled());
     drop(held);
-    assert_eq!(records.retained(workspace_id).await.unwrap(), before);
+    assert_eq!(
+        of_tasks(&records.retained(workspace_id).await.unwrap()),
+        of_tasks(&before)
+    );
     assert_eq!(title_through_service(workspaces, context, id).await, None);
 }
 
@@ -1462,18 +1482,6 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
     assert_eq!(refused.unwrap_err(), "this channel has no keys yet");
     // Nothing of Tasks is retained for the refused write. The workspace's own document may still
     // be keeping the install meanwhile, which is no frame of the write.
-    let of_tasks = |frames: &[tilo_workspace_service::workspace_documents::RetainedBody]| {
-        frames
-            .iter()
-            .filter(|frame| {
-                matches!(
-                    neighbour_wire::NeighbourMsg::decode(&frame.body),
-                    Ok(neighbour_wire::NeighbourMsg::AppDocument { app_id, .. }) if app_id == APP
-                )
-            })
-            .cloned()
-            .collect::<Vec<_>>()
-    };
     assert_eq!(
         of_tasks(&records.retained(created.workspace_id).await.unwrap()),
         of_tasks(&before)
@@ -2820,12 +2828,35 @@ async fn two_apps_keep_each_its_state_in_one_shared_document() {
     server.shutdown().await;
 }
 
+/// The store port an app's process holds, carrying each command into the workspace as `context`,
+/// the process's own view, decides it: what tilolang's own writers write through.
+struct Through {
+    context: ResourceRequestContext,
+    workspaces: Workspaces,
+}
+
+impl tilo_resource_store::Port for Through {
+    fn command(&self, command: Command) -> Result<Reply, String> {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                let decided = self
+                    .context
+                    .clone()
+                    .decide(command)
+                    .await
+                    .map_err(|refusal| refusal.to_string())?;
+                self.workspaces.resource_command(decided).await
+            })
+        })
+    }
+}
+
 // USER REQUIREMENT: an app's own process writes the records of the kinds its surface declares or
 // imports, and no other app's: a store document holds the placements of many apps' kinds, so a
 // write aimed at another app's kind there is refused. A person acting through an app writes the
 // kinds it declares as their own write, under the app's attribution; the app acting by itself
 // with no grant naming it writes nothing.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_app_writes_no_kind_of_another() {
     use serde_json::json;
     use tilo_resource_store::Stamp;
@@ -2988,56 +3019,143 @@ async fn an_app_writes_no_kind_of_another() {
         .resource_command(personal)
         .await
         .unwrap_or_else(|error| panic!("{word} keeps its own state: {error}"));
+    // A real view-state write: the scroll position a person left in Writer's window, kept as
+    // tilolang keeps every view's state, by the app's process writing for the person. It lands,
+    // and the kept version says the app wrote it for them.
+    let scroll = tilolang_tilo::personal::Keep::View {
+        person: person.clone(),
+        window: "1/document".to_owned(),
+        state: "scroll".to_owned(),
+        value: json!(420),
+    };
+    tilolang_tilo::personal::keep(
+        &Through {
+            context: ours.clone(),
+            workspaces: workspaces.clone(),
+        },
+        word,
+        &person,
+        &[scroll],
+    )
+    .unwrap_or_else(|error| panic!("{word} keeps where the person scrolled: {error}"));
+    let kept = tilolang_tilo::personal::id_of(word, &person);
+    let Reply::Content(Some(content)) = workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            ResourceRequestContext::authenticated(word, workspace.clone(), ours.caller().clone()),
+            Command::Content {
+                kind: PERSONAL.to_owned(),
+                id: kept.clone(),
+            },
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("the person's state of {word} reads back");
+    };
+    assert_eq!(
+        content["views"][r#"["1/document","scroll"]"#],
+        json!(420),
+        "the scroll position reads back: {content}"
+    );
+    let Reply::Versions(versions) = workspaces
+        .resource_command(tilo_app_host::services::Decided::by_the_test_device(
+            ResourceRequestContext::authenticated(word, workspace.clone(), ours.caller().clone()),
+            Command::Versions {
+                kind: PERSONAL.to_owned(),
+                id: kept,
+            },
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("the person's state of {word} has versions");
+    };
+    let last = versions
+        .last()
+        .and_then(|version| version.stamp.clone())
+        .expect("the scroll is a kept version");
+    assert_eq!(
+        (last.verb.as_str(), last.acted_for.as_deref()),
+        ("view-state", Some(person.as_str())),
+        "the scroll is kept as a view's state, for the person: {last:?}"
+    );
+    assert_eq!(
+        last.invoked_by(),
+        Some(tilo_member_types::Actor::App(
+            tilo_member_types::AppId::new(word)
+        )),
+        "the app's process wrote it, for the person: {last:?}"
+    );
     // A person acting through the app writes the kinds the app declares as their own write: the
     // person's grants decide it, in the app's tree, and the row names the person, not the app.
-    let invocation = uuid::Uuid::new_v4().to_string();
-    let mut request = tilo_actions::remote::InvokeRequest {
-        asks: false,
-        invocation: tilo_actions::InvocationId(uuid::Uuid::parse_str(&invocation).unwrap()),
-        target: tilo_actions::remote::RemoteActionTarget {
-            provider: word.to_owned(),
-            address: tilo_actions::ActionAddress::new(word, "view-state"),
-        },
-        argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::new()),
-        context: None,
-        confirmation: None,
-        revision: None,
-        on_behalf_of: None,
-        wait_ms: None,
-        appearance: None,
-        signed: None,
-    };
-    request.signed = Some(Box::new(
-        tilo_server_protocol::invocation::sign_invocation_now(
-            &workspace,
-            &request,
-            &cert,
-            &key,
-            tilo_clock::unix_now_ns(),
+    // The person's call names exactly the action it carries: the view-state step of the app's
+    // personal kind, in the app's tree. A signed call grants nothing beyond it.
+    let signed_call = |provider: &str| {
+        let invocation = uuid::Uuid::new_v4().to_string();
+        let mut request = tilo_actions::remote::InvokeRequest {
+            asks: false,
+            invocation: tilo_actions::InvocationId(uuid::Uuid::parse_str(&invocation).unwrap()),
+            target: tilo_actions::remote::RemoteActionTarget {
+                provider: provider.to_owned(),
+                address: tilo_actions::ActionAddress::new(PERSONAL, "view-state"),
+            },
+            argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::new()),
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        request.signed = Some(Box::new(
+            tilo_server_protocol::invocation::sign_invocation_now(
+                &workspace,
+                &request,
+                &cert,
+                &key,
+                tilo_clock::unix_now_ns(),
+            )
+            .expect("the person's invocation is signed"),
+        ));
+        (
+            invocation,
+            Box::new(
+                tilo_actions::remote::SignedCall::of(&request)
+                    .expect("a signed request is the call"),
+            ),
         )
-        .expect("the person's invocation is signed"),
-    ));
-    let signed = Box::new(
-        tilo_actions::remote::SignedCall::of(&request).expect("a signed request is the call"),
-    );
-    let as_the_person = |id: &str| Command::Put {
-        kind: PERSONAL.to_owned(),
-        id: id.to_owned(),
-        resource: Resource::default(),
-        stamp: Stamp {
-            verb: "view-state".to_owned(),
-            invoker: Stamp::by(&tilo_actions::Actor::Member(
-                tilo_actions::MemberId::person(person.clone()),
-            )),
-            acted_for: Some(person.clone()),
-            invocation: invocation.clone(),
-            signed: Some(signed.clone()),
-            ..Stamp::default()
-        },
     };
-    let of_the_person = ours
+    let as_the_person = |id: &str, provider: &str| {
+        let (invocation, signed) = signed_call(provider);
+        Command::Put {
+            kind: PERSONAL.to_owned(),
+            id: id.to_owned(),
+            resource: Resource::default(),
+            stamp: Stamp {
+                verb: "view-state".to_owned(),
+                invoker: Stamp::by(&tilo_actions::Actor::Member(
+                    tilo_actions::MemberId::person(person.clone()),
+                )),
+                acted_for: Some(person.clone()),
+                invocation,
+                signed: Some(signed),
+                ..Stamp::default()
+            },
+        }
+    };
+    // The view the device opens for the person in the app's window: the write is theirs, made
+    // through the app, so their grants decide it.
+    let person_view =
+        ResourceRequestContext::authenticated(word, workspace.clone(), ours.caller().clone())
+            .opened_for(Some(ours.caller().clone().in_workspace(&workspace)))
+            .deciding_with(
+                std::sync::Arc::new(Allowing),
+                ours.caller().clone().through_app(word),
+            );
+    let of_the_person = person_view
         .clone()
-        .decide(as_the_person("so.tilo.word-processor@grace"))
+        .decide(as_the_person("so.tilo.word-processor@grace", word))
         .await
         .unwrap_or_else(|refusal| {
             panic!(
@@ -3061,6 +3179,24 @@ async fn an_app_writes_no_kind_of_another() {
             person.clone()
         ))),
         "the row names the person the write was made for, not the app: {made:?}"
+    );
+    // A call the person signed for another app's view state carries no write of this app's: the
+    // authority it carries is for the action it names, in the app it names. The write is to a
+    // record not yet kept, so it is a change to check rather than the same content again.
+    let elsewhere = match person_view
+        .clone()
+        .decide(as_the_person("so.tilo.word-processor@hal", pdf))
+        .await
+    {
+        Ok(decided) => workspaces.resource_command(decided).await.map(drop),
+        Err(refusal) => Err(refused_because(refusal)),
+    };
+    let refused = elsewhere.expect_err(&format!(
+        "a call for {pdf}'s view state writes nothing of {word}'s"
+    ));
+    assert!(
+        refused.contains("names another action"),
+        "refused as outside the call it carries: {refused}"
     );
     // The same app acting by itself, with its own grant taken back, writes nothing: its writes
     // are no person's and no grant names it.

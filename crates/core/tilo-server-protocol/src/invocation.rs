@@ -435,8 +435,7 @@ pub fn verify_recorded(
     // A press on the shell's window changes its signer's own view of the layout: the record
     // that view is kept in is inside the press, for its person alone, checked below.
     let own_view = pressed_own_view(call, context, app);
-    let declared =
-        own_view.is_none() && outside_call(context, &statement.target, app, published_name);
+    let declared = own_view.is_none() && outside_call(context, statement, app, published_name);
     if declared && !declared_step(context, &statement.target, keeper.map(|keeper| keeper.app)) {
         return Err(StatementMismatch::Target.into());
     }
@@ -580,35 +579,82 @@ fn names_app(address: &str, app: &str) -> bool {
         })
 }
 
-/// Whether the change `context` records, in a record of `app`, is outside the call `target`
+/// Whether the call `target` names a change in a record of `app`: a press in one of the app's
+/// windows (`pressed`), which names the app by its id and covers what is written within its run;
+/// a call made to the app, naming it by its id, that only steps through its history
+/// (`history_only`); an address `app` publishes (`tl:<app>`, `tl:<app>:<id>`); or the record
+/// itself or its kind (`names_record`), the latter only in a call made to `app` in `workspace`,
+/// the workspace the call was signed for. Kinds such as the host's personal
+/// state are every app's, so a kind alone would carry one app's call into another's records. A
+/// signed and an opened change are both read through this one rule ([`carried_effect`],
+/// [`outside_call`]); what it leaves out counts only as a step the called action declares.
+fn call_names(
+    target: &tilo_actions::remote::RemoteActionTarget,
+    workspace: &str,
+    app: &str,
+    pressed: bool,
+    history_only: bool,
+    names_record: impl FnOnce(&str) -> bool,
+) -> bool {
+    let named = target.address.resource.as_str();
+    let called = !app.is_empty() && called_app(target, workspace) == Some(app);
+    (named == app && (pressed || (history_only && called)))
+        || names_app(named, app)
+        || (called && names_record(named))
+}
+
+/// The app a call signed for `workspace` is made to: the one its provider names, by the app's
+/// id or by the token that reaches the app in that workspace
+/// ([`tilo_actions::remote::application_provider`]). A token for another workspace is no app's
+/// here, and any other provider (a connection's number) names no app.
+fn called_app<'a>(
+    target: &'a tilo_actions::remote::RemoteActionTarget,
+    workspace: &str,
+) -> Option<&'a str> {
+    match tilo_actions::remote::application_provider(&target.provider) {
+        Some((token_workspace, app)) => (token_workspace == workspace).then_some(app),
+        None => Some(target.provider.as_str()),
+    }
+}
+
+/// Whether the change `context` records, in a record of `app`, is outside the call `statement`
 /// names: another resource than the call's, or another verb than the one it asked. A step through
-/// the record's history (an undo, a checkpoint) is inside a call that names the app. Such a
+/// the record's history (an undo, a checkpoint) is inside a call made to the app that names it. Such a
 /// change counts only as a step the called action declares ([`verify_recorded`]).
 fn outside_call(
     context: &tilo_actions::ActionContext,
-    target: &tilo_actions::remote::RemoteActionTarget,
+    statement: &tilo_actions::remote::signed_invocation::InvocationStatement,
     app: &str,
     published_name: Option<PublishedName<'_>>,
 ) -> bool {
+    let target = &statement.target;
     if puts_files(context, target, app) || undoes_files(context, target, app) {
         return false;
     }
     let named = &target.address.resource;
     // A change of any of the app's records is inside a press in one of its windows, which names
-    // the app by its id ([`sign_act_now`]), or a call at an address the app publishes, as it is
-    // inside one naming the record's kind or id. A device that keeps no key of the record reads
-    // the press the same way ([`carried_effect`]). The press covers it only while the change is
-    // written within its run ([`within_press_run`]); another call naming the app by its id covers
-    // only its history.
+    // the app by its id ([`sign_act_now`]), or a call at an address the app publishes; one naming
+    // the record's kind or id covers it only in a call made to the app ([`call_names`]). A device
+    // that keeps no key of the record reads the press the same way ([`carried_effect`]). The
+    // press covers it only while the change is written within its run ([`within_press_run`]);
+    // another call made to the app naming it by its id covers only its history.
     let pressed = target.address.action == tilo_actions::remote::signed_invocation::PRESS_ACT
         && named == &target.provider;
-    let in_resource = (pressed && named == app)
-        || names_app(named, app)
-        || match &context.resource {
-            Some(resource) => &resource.kind == named || &resource.id == named,
-            None if matches!(&context.what, Some(tilo_actions::Did::History(_))) => named == app,
-            None => context.what.is_none(),
-        };
+    let history_only =
+        context.resource.is_none() && matches!(&context.what, Some(tilo_actions::Did::History(_)));
+    let in_resource = call_names(
+        target,
+        &statement.workspace,
+        app,
+        pressed,
+        history_only,
+        |named| {
+            context
+                .resource
+                .as_ref()
+                .is_some_and(|resource| resource.kind == named || resource.id == named)
+        },
+    ) || (context.resource.is_none() && context.what.is_none());
     let names_verb = match &context.what {
         Some(tilo_actions::Did::Verb(verb)) => {
             same_action(&verb.action.action, &target.address.action, published_name)
@@ -686,14 +732,10 @@ pub fn declared_effect(
     app: &str,
     published_name: Option<PublishedName<'_>>,
 ) -> bool {
-    context.signed.as_deref().is_some_and(|call| {
-        outside_call(
-            context,
-            &call.signed.statement().target,
-            app,
-            published_name,
-        )
-    })
+    context
+        .signed
+        .as_deref()
+        .is_some_and(|call| outside_call(context, call.signed.statement(), app, published_name))
 }
 
 /// Whether the change `context` records takes changes of its record back.
@@ -805,8 +847,8 @@ pub fn verify_carried(
         return Err(StatementMismatch::Workspace.into());
     }
     within_press_run(signed, written_ns)?;
-    // The call names the record the change is of — or the app, or the kind of
-    // it, which a caller that knows only the app names — and every action the
+    // The call names the record the change is of — or the app, or, in a call
+    // made to the app, the kind of it — and every action the
     // claim names is the one the caller asked for: a change claiming two verbs
     // was made for one call that named neither or only one. Or, where the
     // device that signed the change keeps the record (`kept`), every verb the
@@ -876,12 +918,11 @@ pub fn carried_effect(
     if collab_types::shell_press_view_document(target, (record.app, record.document)) {
         return false;
     }
-    let named = &target.address.resource;
-    // The call names the record the change is of, the kind of it, or a resource the app
-    // publishes in it; or it is a press in one of the app's windows, which names the app by its
-    // id ([`sign_act_now`]) and covers only what is written within its run
-    // ([`within_press_run`]). Another call naming the app by its id covers only the app's
-    // history, as an opened change is read ([`outside_call`]).
+    // The call names a resource the app publishes in the record, or, made to the app, the
+    // record the change is of or the kind of it; or it is a press in one of the app's windows,
+    // which names the app by its id ([`sign_act_now`]) and covers only what is written within
+    // its run ([`within_press_run`]). Another call made to the app naming it by its id covers
+    // only the app's history, as an opened change is read ([`outside_call`], [`call_names`]).
     let history_only = {
         let members = claim.action.record_members();
         !members.is_empty()
@@ -889,10 +930,15 @@ pub fn carried_effect(
                 .iter()
                 .all(|member| matches!(member, collab_types::claim::ClaimedAction::History(_)))
     };
-    let in_record = named == record.document
-        || (named == record.app && (signed.pressed_in() == Some(record.app) || history_only))
-        || names_app(named, record.app)
-        || claim_names_kind(claim, named);
+    let pressed = signed.pressed_in() == Some(record.app);
+    let in_record = call_names(
+        target,
+        &signed.statement().workspace,
+        record.app,
+        pressed,
+        history_only,
+        |named| named == record.document || claim_names_kind(claim, named),
+    );
     let verbs = claim.verbs();
     let names_verb = verbs
         .iter()
@@ -1566,6 +1612,51 @@ mod tests {
 
     const WORKSPACE: &str = "6f1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b";
     const NOW: u64 = 10_000_000_000_000;
+
+    /// A kind every app keeps records of names a change only in the app the call is made to,
+    /// whether the call reaches it by its id or by its token in the workspace, and so does the
+    /// app's id for a step through its history; the app's own address names it from any caller.
+    #[test]
+    fn a_shared_kind_names_a_change_only_in_the_called_app() {
+        let kind = "tilolang.personal";
+        let writer = "so.tilo.word-processor";
+        let pdf = "so.tilo.pdf-viewer";
+        let token =
+            tilo_actions::remote::application_action_target(WORKSPACE, writer, kind, "x").provider;
+        let names = |provider: &str, resource: &str, pressed: bool, history_only: bool| {
+            let target = RemoteActionTarget {
+                provider: provider.into(),
+                address: ActionAddress::new(resource, "view-state"),
+            };
+            call_names(&target, WORKSPACE, writer, pressed, history_only, |named| {
+                named == kind
+            })
+        };
+        // The kind, in the app called by its id or its token, and in no other.
+        assert!(names(writer, kind, false, false));
+        assert!(names(&token, kind, false, false));
+        assert!(!names(pdf, kind, false, false));
+        assert!(!names("2", kind, false, false));
+        // The app's own address, from any caller.
+        assert!(names(pdf, &format!("tl:{writer}"), false, false));
+        // The app's id: a press in its window, or a step through its history in a call made to it.
+        assert!(names(writer, writer, true, false));
+        assert!(names(writer, writer, false, true));
+        assert!(names(&token, writer, false, true));
+        assert!(!names(pdf, writer, false, true));
+        assert!(!names("2", writer, false, true));
+        assert!(!names(pdf, writer, false, false));
+        // A token naming the app in another workspace is no call made to it here.
+        let elsewhere = tilo_actions::remote::application_action_target(
+            "0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b",
+            writer,
+            kind,
+            "x",
+        )
+        .provider;
+        assert!(!names(&elsewhere, kind, false, false));
+        assert!(!names(&elsewhere, writer, false, true));
+    }
 
     fn cert_of(root: &SigningKey, key: &SigningKey, expires_at_ns: Option<u64>) -> DeviceCert {
         let mut cert = DeviceCert {

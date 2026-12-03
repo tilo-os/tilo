@@ -133,6 +133,9 @@ postcard.workspace = true
 # records are the language runtime's, so the tests that drive them run here, beside the daemon
 # that links the runtime and mounts it.
 tilo-workspace-service = { path = "../../core/tilo-workspace-service", features = ["test-support", "agents"] }
+# The writer tilolang keeps a person's view state with, which a test drives as an app's process
+# does.
+tilolang-tilo = { path = "../../lang/tilolang-tilo" }
 tilo-workspace-records = { path = "../../core/workspace-records" }
 # The steps on a backup drive, as the person's session answers the daemon's.
 tilo-workspace-backup = { path = "../../core/workspace-backup" }
