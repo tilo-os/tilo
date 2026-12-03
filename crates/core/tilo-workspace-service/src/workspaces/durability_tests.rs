@@ -249,8 +249,13 @@ impl Measured {
     }
 
     /// What one write costs over `writes` writes: of one record written again and again, and of
-    /// new records.
+    /// new records. The app and its kind are set up once, before any write is measured: what a
+    /// write costs is the write, never running the app and declaring its surface again.
     async fn cost(&self, writes: usize) -> [Spread; 2] {
+        let kind = super::fixtures::declare_record_kind(self.server.workspaces(), "so.tilo.notes");
+        super::fixtures::runs_app(self.server.workspaces(), &self.workspace, "so.tilo.notes")
+            .await
+            .expect("the app runs");
         let mut costs = [Vec::with_capacity(writes), Vec::with_capacity(writes)];
         let mut cpu = [Vec::with_capacity(writes), Vec::with_capacity(writes)];
         for n in 0..writes {
@@ -262,18 +267,15 @@ impl Measured {
                 };
                 let started = std::time::Instant::now();
                 let worked = tilo_test_env::process_cpu_time();
-                write_record(
-                    self.server.workspaces(),
-                    &self.workspace,
-                    ("so.tilo.notes", &record),
-                    |doc| {
+                self.server
+                    .workspaces()
+                    .author_record(&self.workspace, ("so.tilo.notes", &kind, &record), |doc| {
                         use automerge::transaction::Transactable as _;
                         doc.put(automerge::ROOT, "title", format!("Draft {n}"))
                             .map_err(|error| error.to_string())
-                    },
-                )
-                .await
-                .expect("the record is written");
+                    })
+                    .await
+                    .expect("the record is written");
                 costs.push(started.elapsed());
                 cpu.push(tilo_test_env::process_cpu_time().saturating_sub(worked));
             }

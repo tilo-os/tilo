@@ -938,13 +938,16 @@ impl StatePeer {
                         sequence,
                     })
         };
-        if self.core.exact_admissions.iter().any(|(key, _)| {
-            key.app == route.app && key.record == route.record && !covered(key.author, key.sequence)
-        }) || document
-            .channel
-            .last_seq_per_author
-            .iter()
-            .any(|(author, floor)| !covered(*author.as_bytes(), *floor))
+        if self
+            .core
+            .exact_admissions
+            .of_route(&self.core.workspace, &route.app, &route.record)
+            .any(|(key, _)| !covered(key.author, key.sequence))
+            || document
+                .channel
+                .last_seq_per_author
+                .iter()
+                .any(|(author, floor)| !covered(*author.as_bytes(), *floor))
         {
             return Err(PeerDocumentReadError::Incomplete);
         }

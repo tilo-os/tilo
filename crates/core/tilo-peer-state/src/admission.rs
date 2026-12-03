@@ -2,6 +2,7 @@
 use crate::ReceiveOutcome;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::ops::Bound::Included;
 mod resources;
 
 pub const MAX_EXACT_ADMISSIONS: usize = 65_536;
@@ -622,6 +623,37 @@ impl ExactAdmissions {
     pub(crate) fn marks(&self) -> impl Iterator<Item = (&WriterKey, u64)> {
         self.marks.iter().map(|(writer, mark)| (writer, *mark))
     }
+
+    /// The entries of `app`'s record `record` in `workspace`, across the settled runs and the
+    /// recent ones. A record's history is checked to cover its own writes, never the
+    /// workspace's: a key orders by route before its writer, so each run answers a record's
+    /// entries from a range, and a write in a workspace of many records costs them, not every
+    /// admission the workspace holds.
+    pub(crate) fn of_route<'a>(
+        &'a self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+    ) -> impl Iterator<Item = (&'a AdmissionKey, &'a [u8; 32])> + 'a {
+        let bound = |author: [u8; 32], sequence: u64| AdmissionKey {
+            workspace: workspace.to_owned(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+            author,
+            sequence,
+        };
+        let first = bound([0; 32], 0);
+        let last = bound([u8::MAX; 32], u64::MAX);
+        let runs = self.settled.iter().flat_map({
+            let first = first.clone();
+            let last = last.clone();
+            move |run| {
+                run.entries
+                    .range((Included(first.clone()), Included(last.clone())))
+            }
+        });
+        runs.chain(self.recent.range((Included(first), Included(last))))
+    }
     /// Add an entry `check` measured as `bytes`, settling the recent ones
     /// once there are enough of them.
     pub(super) fn add(&mut self, key: AdmissionKey, operation_id: [u8; 32], bytes: usize) {
@@ -1233,6 +1265,36 @@ mod tests {
                     .len(),
                 grown.len()
             );
+        }
+
+        phase a_routes_entries_are_answered_apart_from_the_workspaces;
+        // A record's entries are answered from the settled runs and the recent ones, and no
+        // other route's are read: what a write in a workspace of many records costs.
+        {
+            let admission = |app: &str, record: &str, sequence: u64| DocumentAdmission {
+                key: AdmissionKey {
+                    workspace: "workspace".into(),
+                    app: app.into(),
+                    record: record.into(),
+                    author: [1; 32],
+                    sequence,
+                },
+                operation_id: [3; 32],
+            };
+            let mut index = ExactAdmissions::default();
+            let entries = RECENT_ADMISSIONS as u64 + 5;
+            for sequence in 0..entries {
+                index.insert(&admission("asked", "record", sequence)).unwrap();
+                index.insert(&admission("other", "record", sequence)).unwrap();
+                index.insert(&admission("asked", "other", sequence)).unwrap();
+            }
+            let mut answered: Vec<u64> = index
+                .of_route("workspace", "asked", "record")
+                .map(|(key, _)| key.sequence)
+                .collect();
+            answered.sort_unstable();
+            assert_eq!(answered, (0..entries).collect::<Vec<_>>());
+            assert_eq!(index.of_route("workspace", "asked", "absent").count(), 0);
         }
 
         phase a_settling_merges_only_runs_no_larger_than_the_new_one;
