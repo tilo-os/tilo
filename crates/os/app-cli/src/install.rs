@@ -87,8 +87,8 @@ impl InstallError {
             }
             InstallError::NotEnoughSpace { needed, available } => format!(
                 "not enough space: it needs {}, {} is free",
-                tilo_formats::size(*needed, tilo_formats::RegionFormats::default(), "en"),
-                tilo_formats::size(*available, tilo_formats::RegionFormats::default(), "en")
+                tilo_formats::sized_source_up(*needed, tilo_formats::Units::Decimal),
+                tilo_formats::sized_source_down(*available, tilo_formats::Units::Decimal)
             ),
             InstallError::RuntimeUnavailable {
                 package_id,

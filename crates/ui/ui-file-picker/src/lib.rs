@@ -87,6 +87,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tilo_sort::CompactSort as _;
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::widget::ModelPath;
 
 use taffy::{NodeId, Size, Style, TaffyTree};
@@ -378,7 +379,7 @@ impl FileRow for PickerRow {
         if self.entry.is_dir {
             String::new()
         } else {
-            tilo_ui_base::format::size(self.entry.size)
+            sized(self.entry.size, Units::Decimal)
         }
     }
 

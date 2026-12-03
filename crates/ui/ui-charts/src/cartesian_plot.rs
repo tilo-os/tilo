@@ -19,6 +19,7 @@ use crate::chart_legend;
 use crate::chart_readout::{Highlight, Readout};
 use crate::plot::{Plot, PlotFrame, PlotItem, PlotMarks};
 use tilo_ui_base::chart_palette::ChartPalette;
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::paint::with_alpha;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -52,7 +53,7 @@ pub enum AxisLabelFormat {
     Percent(u8),
     Bytes(u8),
     /// Bytes stored or transferred, in SI decimal units with the precision
-    /// [`tilo_ui_base::format::size`] reads in (`500 MB`, `1.5 GB`).
+    /// [`tilo_ui_base::format::sized`] reads in (`500 MB`, `1.5 GB`).
     Size,
     Scientific(u8),
     Duration(u8),
@@ -3016,7 +3017,10 @@ fn format_duration(seconds: f64, places: u8) -> String {
 }
 
 fn format_size(value: f64) -> String {
-    let size = tilo_ui_base::format::size(tilo_ui_base::num::u64_of_f64(value.abs().round()));
+    let size = sized(
+        tilo_ui_base::num::u64_of_f64(value.abs().round()),
+        Units::Decimal,
+    );
     if value <= -0.5 {
         format!("-{size}")
     } else {

@@ -1219,7 +1219,7 @@ impl App {
             let low = free < registry.min_free_bytes();
             lines.push(format!(
                 "  disk: {} free, layers use {}, build dirs {}{}",
-                tilo_formats::sized_source(free, tilo_formats::Units::Binary),
+                tilo_formats::sized_source_down(free, tilo_formats::Units::Binary),
                 tilo_formats::sized_source(
                     status.storage.layers_bytes,
                     tilo_formats::Units::Binary
@@ -1439,8 +1439,8 @@ impl App {
         if let Some(free) = status.storage.free_bytes {
             let detail = format!(
                 "{} free, floor {}",
-                tilo_formats::sized_source(free, tilo_formats::Units::Binary),
-                tilo_formats::sized_source(floor, tilo_formats::Units::Binary)
+                tilo_formats::sized_source_down(free, tilo_formats::Units::Binary),
+                tilo_formats::sized_source_up(floor, tilo_formats::Units::Binary)
             );
             checks.push(if free < floor {
                 Check::fail("vm free space", detail, "tilo-vm gc")
@@ -2023,7 +2023,7 @@ impl App {
                     place: measured(dir, &space),
                     free: room(&space),
                     what: format!("the {} dev disk download", published.tag),
-                    needed: tilo_formats::sized_source(
+                    needed: tilo_formats::sized_source_up(
                         needed.saturating_add(floor),
                         tilo_formats::Units::Binary,
                     ),
@@ -2054,7 +2054,7 @@ impl App {
                 return Err(CliError::LowDisk {
                     place: measured(dir, &space),
                     free: room(&space),
-                    floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
+                    floor: tilo_formats::sized_source_up(floor, tilo_formats::Units::Binary),
                 });
             }
         }
@@ -2596,7 +2596,7 @@ impl App {
             return Err(CliError::LowDisk {
                 place: measured(dir, &space),
                 free: room(&space),
-                floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
+                floor: tilo_formats::sized_source_up(floor, tilo_formats::Units::Binary),
             });
         }
         let adapter = Self::adapter(&vm)?;
@@ -2928,8 +2928,8 @@ impl App {
         {
             return Err(CliError::LowDisk {
                 place: format!("VM {}", vm.name),
-                free: tilo_formats::sized_source(free, tilo_formats::Units::Binary),
-                floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
+                free: tilo_formats::sized_source_down(free, tilo_formats::Units::Binary),
+                floor: tilo_formats::sized_source_up(floor, tilo_formats::Units::Binary),
             });
         }
         self.receipt.set("digest", &digest);
@@ -3895,8 +3895,8 @@ impl App {
         match status.storage.free_bytes {
             Some(free) if free < floor => Err(CliError::LowDisk {
                 place: format!("VM {}", vm.name),
-                free: tilo_formats::sized_source(free, tilo_formats::Units::Binary),
-                floor: tilo_formats::sized_source(floor, tilo_formats::Units::Binary),
+                free: tilo_formats::sized_source_down(free, tilo_formats::Units::Binary),
+                floor: tilo_formats::sized_source_up(floor, tilo_formats::Units::Binary),
             }),
             _ => Ok(()),
         }

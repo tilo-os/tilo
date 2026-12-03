@@ -7,6 +7,7 @@ use automerge::{AutoCommit, ChangeHash, transaction::Transactable};
 use collab_types::DocumentMutation;
 use std::collections::{HashSet, VecDeque};
 use tilo_automerge::ApplyIncoming;
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::widget::Widget;
 
 const MAX_PENDING_ITEMS: usize = 64;
@@ -632,8 +633,8 @@ pub fn outbound_failure(
         Err(::collaboration::CollabSendError::TooLarge { actual, max }) => Some(Some(format!(
             "Changes are no longer shared: one change is {}, above the {} collaboration limit. \
              They remain on this device.",
-            tilo_ui_base::format::size(u64::try_from(*actual).unwrap_or(u64::MAX)),
-            tilo_ui_base::format::size(u64::try_from(*max).unwrap_or(u64::MAX)),
+            sized(u64::try_from(*actual).unwrap_or(u64::MAX), Units::Decimal,),
+            sized(u64::try_from(*max).unwrap_or(u64::MAX), Units::Decimal,),
         ))),
         Err(_) => None,
     }

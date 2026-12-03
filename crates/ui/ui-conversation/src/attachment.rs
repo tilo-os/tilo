@@ -109,8 +109,8 @@ impl UploadProgress {
             Some(total) if total > 0 => {
                 format!(
                     "{word} {} of {}",
-                    format::size(self.sent),
-                    format::size(total)
+                    format::sized(self.sent, format::Units::Decimal),
+                    format::sized(total, format::Units::Decimal)
                 )
             }
             _ => word,
@@ -241,7 +241,7 @@ impl<'a> AttachmentSummary<'a> {
     pub fn describe(&self) -> String {
         let mut parts = vec![self.kind.label(), self.name.to_owned()];
         if let Some(size) = self.size {
-            parts.push(format::size(size));
+            parts.push(format::sized(size, format::Units::Decimal));
         }
         match &self.availability {
             Availability::Ready => {
@@ -294,7 +294,7 @@ impl<'a> AttachmentFace<'a> {
     pub fn meta(&self) -> String {
         let mut parts = vec![self.summary.kind.label()];
         if let Some(size) = self.summary.size {
-            parts.push(format::size(size));
+            parts.push(format::sized(size, format::Units::Decimal));
         }
         match &self.summary.availability {
             Availability::Ready => {}

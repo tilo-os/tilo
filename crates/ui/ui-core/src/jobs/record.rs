@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use crate::lock::MutexRecover as _;
 use tilo_process_services::time::{Instant, now};
 use tilo_process_services::wake::WakeHandle;
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::icons::Icon;
 
 /// How many rows the registry keeps: running jobs always, and the finished ones nobody has read yet,
@@ -83,7 +84,7 @@ impl Unit {
     #[must_use]
     pub fn format(self, value: u64) -> String {
         match self {
-            Self::Bytes => tilo_ui_base::format::size(value),
+            Self::Bytes => sized(value, Units::Decimal),
             Self::Files => counted(value, "jobs-files-one", "jobs-files"),
             Self::Items => counted(value, "jobs-items-one", "jobs-items"),
             Self::Steps => counted(value, "jobs-steps-one", "jobs-steps"),

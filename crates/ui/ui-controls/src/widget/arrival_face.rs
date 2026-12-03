@@ -6,6 +6,7 @@ use vello::peniko::{Color, Fill};
 
 use tilo_process_services::time::Instant;
 use tilo_ui_base::arriving::{ArrivalClock, Progress, Step};
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -188,10 +189,10 @@ impl<S: Silhouette> ArrivalFace<S> {
         }
         let progress = self.progress?;
         let mut args = fluent::FluentArgs::new();
-        args.set("received", tilo_ui_base::format::size(progress.received));
+        args.set("received", sized(progress.received, Units::Decimal));
         let key = match progress.total.filter(|total| *total > 0) {
             Some(total) => {
-                args.set("total", tilo_ui_base::format::size(total));
+                args.set("total", sized(total, Units::Decimal));
                 "arriving-received-of"
             }
             None => "arriving-received",

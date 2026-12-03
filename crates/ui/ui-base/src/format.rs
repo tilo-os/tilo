@@ -117,13 +117,6 @@ impl Formats {
         )
     }
 
-    /// The **size** style: bytes stored or transferred, in SI decimal units
-    /// (`999 B`, `1 kB`, `1.5 MB`).
-    #[must_use]
-    pub fn size(&self, n: u64) -> String {
-        tilo_formats::size(n, self.region, &crate::i18n::I18nManager::window_locale())
-    }
-
     /// A byte count in the units chosen, the one formatter behind every size.
     #[must_use]
     pub fn sized(&self, n: u64, units: tilo_formats::Units) -> String {
@@ -147,20 +140,6 @@ impl Formats {
             &crate::i18n::I18nManager::window_locale(),
             words(),
         )
-    }
-
-    /// The **memory** style: bytes of memory, in IEC binary units
-    /// (`1,023 B`, `1 KiB`, `5 MiB`).
-    #[must_use]
-    pub fn memory(&self, n: u64) -> String {
-        tilo_formats::memory(n, self.region, &crate::i18n::I18nManager::window_locale())
-    }
-
-    /// The **mebibyte** style: a byte count in mebibytes, never rescaled (`1024 MiB`,
-    /// `0.5 MiB`), the unit a host's limits are set and spoken in.
-    #[must_use]
-    pub fn mebibytes(&self, n: u64) -> String {
-        tilo_formats::mebibytes(n, self.region, &crate::i18n::I18nManager::window_locale())
     }
 
     /// A signed amount of memory with `digits` fractional digits, for chart
@@ -649,19 +628,6 @@ pub fn first_weekday() -> Weekday {
     Formats::current().region.first_day.weekday()
 }
 
-/// The **size** style: `1.5 MB`. See [`Formats::size`].
-///
-/// ```
-/// use tilo_ui_base::format::size;
-/// assert_eq!(size(999), "999 B");
-/// assert_eq!(size(1000), "1 kB");
-/// assert_eq!(size(1_500_000), "1.5 MB");
-/// ```
-#[must_use]
-pub fn size(n: u64) -> String {
-    Formats::current().size(n)
-}
-
 /// A byte count in the units chosen: `1.2 GiB`. See [`Formats::sized`].
 #[must_use]
 pub fn sized(n: u64, units: tilo_formats::Units) -> String {
@@ -680,31 +646,6 @@ pub fn sized(n: u64, units: tilo_formats::Units) -> String {
 #[must_use]
 pub fn sized_of(part: u64, whole: u64, units: tilo_formats::Units) -> String {
     Formats::current().sized_of(part, whole, units)
-}
-
-/// The **memory** style: `5 MiB`. See [`Formats::memory`].
-///
-/// ```
-/// use tilo_ui_base::format::memory;
-/// assert_eq!(memory(1023), "1,023 B");
-/// assert_eq!(memory(1024), "1 KiB");
-/// assert_eq!(memory(5 * 1024 * 1024), "5 MiB");
-/// ```
-#[must_use]
-pub fn memory(n: u64) -> String {
-    Formats::current().memory(n)
-}
-
-/// The **mebibyte** style: `1024 MiB`. See [`Formats::mebibytes`].
-///
-/// ```
-/// use tilo_ui_base::format::mebibytes;
-/// assert_eq!(mebibytes(1_073_741_824), "1,024 MiB");
-/// assert_eq!(mebibytes(524_288), "0.5 MiB");
-/// ```
-#[must_use]
-pub fn mebibytes(n: u64) -> String {
-    Formats::current().mebibytes(n)
 }
 
 /// A transfer rate: `6.7 MB/s`. See [`Formats::rate`].

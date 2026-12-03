@@ -4,6 +4,7 @@
 //! [`ProcessContext::provide_open_file`](super::ProcessContext::provide_open_file).
 use std::cell::RefCell;
 use std::rc::Rc;
+use tilo_ui_base::format::{Units, sized};
 
 /// The largest file a host may hand a component (128 MiB).
 pub const MAX_OPEN_FILE_BYTES: usize = 128 * 1024 * 1024;
@@ -41,8 +42,9 @@ impl OpenFile {
         if bytes.len() > MAX_OPEN_FILE_BYTES {
             return Err(format!(
                 "{name} is larger than the {} a component may be handed",
-                tilo_ui_base::format::memory(
-                    u64::try_from(MAX_OPEN_FILE_BYTES).unwrap_or(u64::MAX)
+                sized(
+                    u64::try_from(MAX_OPEN_FILE_BYTES).unwrap_or(u64::MAX),
+                    Units::Binary,
                 )
             ));
         }

@@ -101,11 +101,11 @@ pub(super) fn measured(dir: &Path, space: &HostSpace) -> String {
 /// The free space with the size of the filesystem beside it, so a small one is recognizable.
 pub(super) fn room(space: &HostSpace) -> String {
     if space.total == 0 {
-        tilo_formats::sized_source(space.free, tilo_formats::Units::Binary)
+        tilo_formats::sized_source_down(space.free, tilo_formats::Units::Binary)
     } else {
         format!(
             "{} of {}",
-            tilo_formats::sized_source(space.free, tilo_formats::Units::Binary),
+            tilo_formats::sized_source_down(space.free, tilo_formats::Units::Binary),
             tilo_formats::sized_source(space.total, tilo_formats::Units::Binary)
         )
     }
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(space.total, 16_316_416 * 1024);
         assert_eq!(space.source, "tmpfs");
         assert_eq!(space.mount, "/run/user/1000 extra words");
-        assert_eq!(room(&space), "8.8 GiB of 15.6 GiB");
+        assert_eq!(room(&space), "8.7 GiB of 15.6 GiB");
         let place = measured(Path::new("/"), &space);
         assert_eq!(place, "/ (tmpfs mounted at /run/user/1000 extra words)");
         assert_eq!(

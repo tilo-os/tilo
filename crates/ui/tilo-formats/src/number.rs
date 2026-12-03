@@ -37,7 +37,7 @@ pub fn decimal(value: f64, digits: usize, formats: RegionFormats, language: &str
 }
 
 /// The units a byte count is read in: the SI decimal units sizes are sold in, the IEC binary
-/// units memory is kept in, or mebibytes, never rescaled, where a limit is set. The import
+/// units memory is kept in, or mebibytes, not rescaled upward, where a limit is set. The import
 /// carries the choice as a number; [`Units::from_code`] reads it, so one formatter serves all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Units {
@@ -61,41 +61,84 @@ impl Units {
     }
 }
 
+/// Which way a displayed value rounds: a figure that gates something never states less than the
+/// truth about whether it fits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rounding {
+    Nearest,
+    Up,
+    Down,
+}
+
 /// A byte count in the units chosen: one formatter for every size a person reads.
 #[must_use]
 pub fn sized(bytes: u64, units: Units, formats: RegionFormats, language: &str) -> String {
+    sized_rounded(bytes, units, formats, language, Rounding::Nearest)
+}
+
+/// A byte count rounded up, so a requirement never reads as less than it is.
+#[must_use]
+pub fn sized_up(bytes: u64, units: Units, formats: RegionFormats, language: &str) -> String {
+    sized_rounded(bytes, units, formats, language, Rounding::Up)
+}
+
+/// A byte count rounded down, so free space never reads as more than it is.
+#[must_use]
+pub fn sized_down(bytes: u64, units: Units, formats: RegionFormats, language: &str) -> String {
+    sized_rounded(bytes, units, formats, language, Rounding::Down)
+}
+
+fn sized_rounded(
+    bytes: u64,
+    units: Units,
+    formats: RegionFormats,
+    language: &str,
+    rounding: Rounding,
+) -> String {
+    const DECIMAL: [&str; 7] = ["B", "kB", "MB", "GB", "TB", "PB", "EB"];
+    const BINARY: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     match units {
-        Units::Decimal => size(bytes, formats, language),
-        Units::Binary => memory(bytes, formats, language),
-        Units::Mebibytes => mebibytes(bytes, formats, language),
+        Units::Decimal => scaled(bytes, 1000.0, &DECIMAL, formats, language, rounding),
+        Units::Binary => scaled(bytes, 1024.0, &BINARY, formats, language, rounding),
+        Units::Mebibytes => mebibytes_rounded(bytes, formats, language, rounding),
     }
 }
 
-/// The **size** style: bytes stored or transferred, in SI decimal units (`999 B`, `1 kB`,
-/// `1.5 MB`, `38,4 MB` in German).
-#[must_use]
-pub fn size(bytes: u64, formats: RegionFormats, language: &str) -> String {
-    const UNITS: [&str; 7] = ["B", "kB", "MB", "GB", "TB", "PB", "EB"];
-    scaled(bytes, 1000.0, &UNITS, formats, language)
-}
-
-/// The **memory** style: bytes of memory, in IEC binary units (`1,023 B`, `1 KiB`, `5 MiB`).
-#[must_use]
-pub fn memory(bytes: u64, formats: RegionFormats, language: &str) -> String {
-    const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    scaled(bytes, 1024.0, &UNITS, formats, language)
-}
-
-/// The **mebibyte** style: a byte count in mebibytes, never rescaled (`1024 MiB`, `0.5 MiB`).
-/// What a host keeps is set and spoken in mebibytes, so a limit and the field that edits it read
-/// in the same unit.
-#[must_use]
-pub fn mebibytes(bytes: u64, formats: RegionFormats, language: &str) -> String {
+/// The **mebibyte** style: a byte count in mebibytes, never rescaled upward (`1024 MiB`), so a
+/// limit and the field that edits it read in one unit; below a mebibyte it reads in the step that
+/// fits, so a small limit never reads as `0 MiB`.
+fn mebibytes_rounded(
+    bytes: u64,
+    formats: RegionFormats,
+    language: &str,
+    rounding: Rounding,
+) -> String {
+    const KIB: f64 = 1024.0;
     const MIB: f64 = 1_048_576.0;
+    if bytes < 1024 {
+        return format!("{} B", count(bytes, formats, language));
+    }
+    if bytes < 1_048_576 {
+        let value = as_float(bytes) / KIB;
+        let shown = match rounding {
+            Rounding::Nearest => rounded(value, fractional_digits(value), rounding),
+            _ => rounded(value, 1, rounding),
+        };
+        if shown < KIB {
+            return format!(
+                "{} KiB",
+                decimal(shown, fractional_digits(shown), formats, language)
+            );
+        }
+    }
     let value = as_float(bytes) / MIB;
+    let shown = match rounding {
+        Rounding::Nearest => value,
+        _ => rounded(value, 1, rounding),
+    };
     format!(
         "{} MiB",
-        decimal(value, fractional_digits(value), formats, language)
+        decimal(shown, fractional_digits(shown), formats, language)
     )
 }
 
@@ -124,16 +167,31 @@ fn tier(mut value: f64, base: f64, units: usize) -> (f64, usize) {
     clippy::arithmetic_side_effects,
     reason = "display rounding of a scaled float: the value is finite and within a person's sizes"
 )]
-fn rounded(value: f64, digits: usize) -> f64 {
-    if digits == 0 {
-        value.round()
+fn rounded(value: f64, digits: usize, rounding: Rounding) -> f64 {
+    let factor = 10_f64.powi(i32::try_from(digits).unwrap_or(i32::MAX));
+    let scaled = value * factor;
+    let whole = match rounding {
+        Rounding::Nearest => scaled.round(),
+        Rounding::Up => scaled.ceil(),
+        Rounding::Down => scaled.floor(),
+    };
+    whole / factor
+}
+
+/// The digits a value is settled at: whole bytes in the base unit, one digit in every larger
+/// unit, so a value that would print as `1,000` steps up a unit instead.
+fn settle_digits(value: f64, unit: usize, rounding: Rounding) -> usize {
+    if unit == 0 {
+        0
+    } else if rounding == Rounding::Nearest {
+        fractional_digits(value)
     } else {
-        (value * 10.0).round() / 10.0
+        1
     }
 }
 
-/// Step up a unit while showing `value` at `digits` would round it to `base` (`999,999 B` reads
-/// `1 MB`, never `1,000 kB`).
+/// Step up a unit while showing `value` at its digits would round it to `base` (`999,999 B`
+/// reads `1 MB`, never `1,000 kB`).
 #[allow(
     clippy::arithmetic_side_effects,
     reason = "display scaling of a finite float by its unit's base"
@@ -144,10 +202,11 @@ fn settled(
     base: f64,
     units: usize,
     digits: Option<usize>,
+    rounding: Rounding,
 ) -> (f64, usize) {
     while unit + 1 < units {
-        let digits = digits.unwrap_or_else(|| fractional_digits(value));
-        if rounded(value, digits) >= base {
+        let digits = digits.unwrap_or_else(|| settle_digits(value, unit, rounding));
+        if rounded(value, digits, rounding) >= base {
             value /= base;
             unit += 1;
         } else {
@@ -157,18 +216,28 @@ fn settled(
     (value, unit)
 }
 
-/// Divide by `base` until below one step; whole bytes print with no decimal, larger units with
-/// one.
-fn scaled(n: u64, base: f64, units: &[&str; 7], formats: RegionFormats, language: &str) -> String {
+/// Divide by `base` until below one step; whole bytes print with no decimal, larger units with one.
+fn scaled(
+    n: u64,
+    base: f64,
+    units: &[&str; 7],
+    formats: RegionFormats,
+    language: &str,
+    rounding: Rounding,
+) -> String {
     let at = tier(as_float(n), base, units.len());
-    let (value, unit) = settled(at.0, at.1, base, units.len(), None);
+    let (value, unit) = settled(at.0, at.1, base, units.len(), None, rounding);
     let name = units.get(unit).copied().unwrap_or_default();
     if unit == 0 {
         format!("{} {name}", count(n, formats, language))
     } else {
+        let shown = match rounding {
+            Rounding::Nearest => value,
+            _ => rounded(value, settle_digits(value, unit, rounding), rounding),
+        };
         format!(
             "{} {name}",
-            decimal(value, fractional_digits(value), formats, language)
+            decimal(shown, fractional_digits(shown), formats, language)
         )
     }
 }
@@ -181,13 +250,25 @@ pub fn sized_source(bytes: u64, units: Units) -> String {
     sized(bytes, units, formats, "en")
 }
 
+/// [`sized_up`] in the catalogues' source language.
+#[must_use]
+pub fn sized_source_up(bytes: u64, units: Units) -> String {
+    sized_up(bytes, units, RegionFormats::default(), "en")
+}
+
+/// [`sized_down`] in the catalogues' source language.
+#[must_use]
+pub fn sized_source_down(bytes: u64, units: Units) -> String {
+    sized_down(bytes, units, RegionFormats::default(), "en")
+}
+
 /// A transfer rate from bytes per second, in the size style's SI steps (`512 B/s`, `6.7 MB/s`).
 /// Negative rates read as zero.
 #[must_use]
 pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> String {
     const UNITS: [&str; 5] = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s"];
     let at = tier(bytes_per_sec.max(0.0), 1000.0, UNITS.len());
-    let (value, unit) = settled(at.0, at.1, 1000.0, UNITS.len(), None);
+    let (value, unit) = settled(at.0, at.1, 1000.0, UNITS.len(), None, Rounding::Nearest);
     let digits = if unit == 0 {
         0
     } else {
@@ -206,7 +287,14 @@ pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> Strin
 pub fn memory_value(value: f64, digits: usize, formats: RegionFormats, language: &str) -> String {
     const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     let at = tier(value.abs(), 1024.0, UNITS.len());
-    let (scaled, unit) = settled(at.0, at.1, 1024.0, UNITS.len(), Some(digits));
+    let (scaled, unit) = settled(
+        at.0,
+        at.1,
+        1024.0,
+        UNITS.len(),
+        Some(digits),
+        Rounding::Nearest,
+    );
     format!(
         "{} {}",
         decimal(scaled.copysign(value), digits, formats, language),
@@ -281,17 +369,29 @@ mod tests {
 
     #[test]
     fn a_size_reads_in_the_languages_numbers() {
-        assert_eq!(size(999, english(), "en-US"), "999 B");
-        assert_eq!(size(1000, english(), "en-US"), "1 kB");
-        assert_eq!(size(1_500_000, english(), "en-US"), "1.5 MB");
-        assert_eq!(size(38_400_000, english(), "de-DE"), "38,4 MB");
-        assert_eq!(size(83_900_000_000, english(), "de-DE"), "83,9 GB");
-        assert_eq!(size(1_500_000_000_000_000, english(), "en-US"), "1.5 PB");
+        assert_eq!(sized(999, Units::Decimal, english(), "en-US"), "999 B");
+        assert_eq!(sized(1000, Units::Decimal, english(), "en-US"), "1 kB");
+        assert_eq!(
+            sized(1_500_000, Units::Decimal, english(), "en-US"),
+            "1.5 MB"
+        );
+        assert_eq!(
+            sized(38_400_000, Units::Decimal, english(), "de-DE"),
+            "38,4 MB"
+        );
+        assert_eq!(
+            sized(83_900_000_000, Units::Decimal, english(), "de-DE"),
+            "83,9 GB"
+        );
+        assert_eq!(
+            sized(1_500_000_000_000_000, Units::Decimal, english(), "en-US"),
+            "1.5 PB"
+        );
         let comma = RegionFormats {
             number: Some(NumberStyle::DecimalComma),
             ..RegionFormats::default()
         };
-        assert_eq!(size(1_500_000, comma, "en-US"), "1,5 MB");
+        assert_eq!(sized(1_500_000, Units::Decimal, comma, "en-US"), "1,5 MB");
     }
 
     #[test]
@@ -375,6 +475,7 @@ mod tests {
         assert_eq!(rate(0.0, english, "en"), "0 B/s");
         assert_eq!(rate(512.0, english, "en"), "512 B/s");
         assert_eq!(rate(6_710_886.0, english, "en"), "6.7 MB/s");
+        assert_eq!(rate(999.7, english, "en"), "1 kB/s");
         assert_eq!(rate(-1.0, english, "en"), "0 B/s");
     }
 
@@ -388,6 +489,38 @@ mod tests {
         assert_eq!(
             memory_value(-1.5 * 1_073_741_824.0, 1, english, "en"),
             "-1.5 GiB"
+        );
+        // Two digits settle at two digits: 1,023.97 B does not step up to 1.00 KiB.
+        assert_eq!(memory_value(1023.97, 2, english, "en"), "1,023.97 B");
+    }
+
+    #[test]
+    fn a_gating_figure_rounds_away_from_the_danger() {
+        let english = RegionFormats::default();
+        for (bytes, up, down) in [
+            (1_000_040_000, "1.1 GB", "1 GB"),
+            (5_000_000_000, "5 GB", "5 GB"),
+            (4_960_000_000, "5 GB", "4.9 GB"),
+            (999_940, "1 MB", "999.9 kB"),
+        ] {
+            assert_eq!(
+                sized_up(bytes, Units::Decimal, english, "en"),
+                up,
+                "needs {bytes}"
+            );
+            assert_eq!(
+                sized_down(bytes, Units::Decimal, english, "en"),
+                down,
+                "free {bytes}"
+            );
+        }
+        assert_eq!(
+            sized_down(4_960_000_000, Units::Binary, english, "en"),
+            "4.6 GiB"
+        );
+        assert_eq!(
+            sized_up(5_368_709_120, Units::Binary, english, "en"),
+            "5 GiB"
         );
     }
 
@@ -462,19 +595,48 @@ mod tests {
 
     #[test]
     fn memory_reads_in_its_own_units() {
-        assert_eq!(memory(1023, english(), "en-US"), "1,023 B");
-        assert_eq!(memory(1024, english(), "en-US"), "1 KiB");
-        assert_eq!(memory(5 * 1024 * 1024, english(), "en-US"), "5 MiB");
-        assert_eq!(memory(26_843_545_600, english(), "de-DE"), "25 GiB");
+        assert_eq!(sized(1023, Units::Binary, english(), "en-US"), "1,023 B");
+        assert_eq!(sized(1024, Units::Binary, english(), "en-US"), "1 KiB");
+        assert_eq!(
+            sized(5 * 1024 * 1024, Units::Binary, english(), "en-US"),
+            "5 MiB"
+        );
+        assert_eq!(
+            sized(26_843_545_600, Units::Binary, english(), "de-DE"),
+            "25 GiB"
+        );
     }
 
     #[test]
     fn mebibytes_keep_their_unit_and_group_as_the_person_reads() {
-        assert_eq!(mebibytes(1_073_741_824, english(), "en-US"), "1,024 MiB");
-        assert_eq!(mebibytes(1_073_741_824, english(), "de-DE"), "1.024 MiB");
-        assert_eq!(mebibytes(524_288, english(), "en-US"), "0.5 MiB");
-        assert_eq!(mebibytes(524_288, english(), "de-DE"), "0,5 MiB");
-        assert_eq!(mebibytes(26_214_400, english(), "en-US"), "25 MiB");
-        assert_eq!(mebibytes(0, english(), "de-DE"), "0 MiB");
+        assert_eq!(
+            sized(1_073_741_824, Units::Mebibytes, english(), "en-US"),
+            "1,024 MiB"
+        );
+        assert_eq!(
+            sized(1_073_741_824, Units::Mebibytes, english(), "de-DE"),
+            "1.024 MiB"
+        );
+        assert_eq!(
+            sized(524_288, Units::Mebibytes, english(), "en-US"),
+            "512 KiB"
+        );
+        assert_eq!(
+            sized(524_288, Units::Mebibytes, english(), "de-DE"),
+            "512 KiB"
+        );
+        assert_eq!(
+            sized(26_214_400, Units::Mebibytes, english(), "en-US"),
+            "25 MiB"
+        );
+        assert_eq!(
+            sized(40_000, Units::Mebibytes, english(), "en-US"),
+            "39.1 KiB"
+        );
+        assert_eq!(
+            sized(256 * 1024, Units::Mebibytes, english(), "en-US"),
+            "256 KiB"
+        );
+        assert_eq!(sized(0, Units::Mebibytes, english(), "de-DE"), "0 B");
     }
 }

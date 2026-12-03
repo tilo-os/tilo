@@ -336,7 +336,7 @@ tilo_test_env::scenario! {
             (1_500_000, "1.5 MB"),
             (3_000_000_000, "3 GB"),
         ] {
-            assert_eq!(H24.size(n), want, "size({n})");
+            assert_eq!(H24.sized(n, Units::Decimal), want, "size({n})");
         }
         for (n, want) in [
             (1023, "1,023 B"),
@@ -344,7 +344,7 @@ tilo_test_env::scenario! {
             (5 * 1024 * 1024, "5 MiB"),
             (3 * 1024 * 1024 * 1024, "3 GiB"),
         ] {
-            assert_eq!(H24.memory(n), want, "memory({n})");
+            assert_eq!(H24.sized(n, Units::Binary), want, "memory({n})");
         }
         for (rate, want) in [
             (0.0, "0 B/s"),
@@ -357,11 +357,11 @@ tilo_test_env::scenario! {
         }
 
         speak("de-DE");
-        assert_eq!(H24.size(1_500_000), "1,5 MB");
-        assert_eq!(H24.memory(5 * 1024 * 1024), "5 MiB");
-        assert_eq!(H24.memory(1536), "1,5 KiB");
+        assert_eq!(H24.sized(1_500_000, Units::Decimal), "1,5 MB");
+        assert_eq!(H24.sized(5 * 1024 * 1024, Units::Binary), "5 MiB");
+        assert_eq!(H24.sized(1536, Units::Binary), "1,5 KiB");
         assert_eq!(H24.rate(6_710_886.0), "6,7 MB/s");
-        assert_eq!(H24.size(999), "999 B");
+        assert_eq!(H24.sized(999, Units::Decimal), "999 B");
     }
 
     phase counts_group_digits_by_language_until_a_number_style_is_chosen;
@@ -394,7 +394,7 @@ tilo_test_env::scenario! {
             ..RegionFormats::default()
         });
         assert_eq!(comma.count(1_234_567), "1.234.567");
-        assert_eq!(comma.size(1_500_000), "1,5 MB");
+        assert_eq!(comma.sized(1_500_000, Units::Decimal), "1,5 MB");
     }
 
     phase money_reads_whole_amounts_without_cents;
