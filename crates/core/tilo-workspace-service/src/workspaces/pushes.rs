@@ -133,8 +133,9 @@ fn unique(contents: Vec<(String, String)>) -> Vec<(String, String)> {
 /// whether another look is worth taking before the push goes
 /// ([`Gathering::more`]).
 struct Gathering {
-    /// When the push began: its first piece is read at once after.
-    first: tilo_clock::time::Instant,
+    /// When the push's first piece was read: what its deadline counts from,
+    /// so a slow first read does not use up the time content may gather in.
+    first: Option<tilo_clock::time::Instant>,
     /// When content last arrived to go in this push.
     last: tilo_clock::time::Instant,
     /// The bytes read for this push so far.
@@ -143,17 +144,22 @@ struct Gathering {
 
 impl Gathering {
     fn new() -> Self {
-        let now = tilo_clock::now();
         Self {
-            first: now,
-            last: now,
+            first: None,
+            last: tilo_clock::now(),
             packed: 0,
         }
     }
 
     /// `bytes` more will go in this push.
     fn packed(&mut self, bytes: usize) {
+        self.first.get_or_insert_with(tilo_clock::now);
         self.packed = self.packed.saturating_add(bytes);
+    }
+
+    /// How long this push has been gathering, from its first piece.
+    fn elapsed(&self) -> Duration {
+        self.first.map_or(Duration::ZERO, |first| first.elapsed())
     }
 
     /// The content read so far is in the frames: counting the read as activity,
@@ -179,7 +185,7 @@ impl Gathering {
         loop {
             // At the target, or past its deadline, a push goes without taking the content that
             // waits: the next push carries it, and a push stays near the size it gathered for.
-            if self.packed >= GATHER_BYTES || self.first.elapsed() >= GATHER_LONGEST {
+            if self.packed >= GATHER_BYTES || self.elapsed() >= GATHER_LONGEST {
                 return Vec::new();
             }
             let more = waiting.take_waiting(key);
