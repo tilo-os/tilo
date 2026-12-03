@@ -68,14 +68,17 @@ impl Shared {
     }
 
     /// `file` now holds `version`: noted for the pushes to take in, and counted as not pushed
-    /// at once. Whether the count stopped being none, to tell with no lock held.
-    fn wrote(&self, file: u64, version: Hash) -> bool {
+    /// at once. Whether the count stopped being none, to tell with no lock held, and whether
+    /// this is the first version noted since the pushes last took them in: only that one wakes
+    /// them, as every version noted after it is taken in with it.
+    fn wrote(&self, file: u64, version: Hash) -> (bool, bool) {
         let mut written = self.written.lock_recover();
+        let first = written.is_empty();
         written.push((file, version));
         // Counted under the written versions' lock, which a change counts them under too.
         let before = self.unpushed.fetch_add(1, Ordering::AcqRel);
         drop(written);
-        before == 0
+        (before == 0, first)
     }
 
     /// Tell whoever waits for what goes to look again, when `moved`.
@@ -181,10 +184,17 @@ impl WrittenPushes {
     }
 
     /// `file` (its inode) now holds `version`.
+    ///
+    /// A folder copied in writes thousands of versions while the pushes take in the first: each
+    /// save woke them, and the copy's thread gave up its core to the pushes once per file. The
+    /// pushes take in every version noted at once, so only the first since they last did wakes
+    /// them.
     pub fn wrote(&self, file: u64, version: Hash) {
-        let moved = self.shared.wrote(file, version);
+        let (moved, first) = self.shared.wrote(file, version);
         self.shared.tell(moved);
-        self.shared.wrote.notify_one();
+        if first {
+            self.shared.wrote.notify_one();
+        }
     }
 }
 
@@ -411,6 +421,54 @@ mod tests {
             0,
             "a version handed to the pushes is no longer counted as being read"
         );
+        drop(written);
+    }
+
+    /// Versions written while the pushes read another are all pushed, though only the first of
+    /// them woke the pushes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_version_written_while_a_push_is_read_is_pushed() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (key, cert) = crate::workspaces::fixtures::hosting_device();
+        let host = crate::workspaces::fixtures::test_host(scratch.path(), &key, &cert).await;
+        let workspaces = host.workspaces().clone();
+        let workspace = WorkspaceId::from_u128(0x7761_6b65);
+        // Each version read to push is told; the first read waits until the test lets it end.
+        let (read, reads) = std::sync::mpsc::channel::<Hash>();
+        let (end_read, read_ends) = std::sync::mpsc::channel::<()>();
+        let read_ends = Mutex::new(Some(read_ends));
+        let kept: Kept = Arc::new(move |version| {
+            let _ = read.send(version);
+            let first = read_ends.lock_recover().take();
+            if let Some(ends) = first {
+                let _ = ends.recv();
+            }
+            None
+        });
+        let written = WrittenPushes::start(workspaces, workspace, kept);
+        let next = move || reads.recv_timeout(Duration::from_secs(30));
+
+        written.wrote(1, version(1));
+        let first = tokio::task::spawn_blocking(move || (next(), next))
+            .await
+            .unwrap();
+        assert_eq!(first.0, Ok(version(1)), "the first version is read to push");
+        let next = first.1;
+        for n in 2..=40 {
+            written.wrote(u64::from(n), version(n));
+        }
+        end_read.send(()).unwrap();
+        let mut pushed = tokio::task::spawn_blocking(move || {
+            (2..=40)
+                .map(|_| next().expect("each version is read"))
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap();
+        pushed.sort_unstable_by_key(|hash| *hash.as_bytes());
+        let mut wrote: Vec<Hash> = (2..=40).map(version).collect();
+        wrote.sort_unstable_by_key(|hash| *hash.as_bytes());
+        assert_eq!(pushed, wrote);
         drop(written);
     }
 }
