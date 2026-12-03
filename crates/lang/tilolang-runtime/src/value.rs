@@ -156,13 +156,10 @@ fn split_path(text: &str) -> Option<(&str, Option<&str>)> {
     (!item.is_empty()).then_some((doc, Some(item)))
 }
 
-/// Whether `text` is a field's name, as a path's `field:item` step starts with one.
+/// Whether `text` is a field, as a path's `field:item` step starts with one: its name, or the id
+/// the package's lock gave it, which may start with a digit (`7page3fb`).
 fn is_field_name(text: &str) -> bool {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Whether `doc` is a package's root document: `root-<type id>`, at the top of the tree or under
@@ -1133,6 +1130,11 @@ mod tests {
             split_id("notes/items:n1"),
             Some(("notes", Some("n1"))),
             "a field's step"
+        );
+        assert_eq!(
+            split_id("root-kxi5h2rb/7page3fb:i01a239c1fb31415bacc3a49e924977c9"),
+            Some(("root-kxi5h2rb", Some("i01a239c1fb31415bacc3a49e924977c9"))),
+            "a field's id may start with a digit"
         );
         assert_eq!(
             split_id("workspace.activity/feed~this~all-time~kind:tl.so.tilo.tally.Tally~0"),
