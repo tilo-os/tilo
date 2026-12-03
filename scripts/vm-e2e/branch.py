@@ -513,15 +513,14 @@ def sign_in(facts: dict, run: Run) -> None:
     try:
         out = box.run("--json", "account", "create", ACCOUNT, "--headful", "--outputs", f"{OUTPUT}@1",
                       "--identity", "device", timeout=900, account=False)
-    except VmError:
-        keep_session(run, SOURCE, "S02")
-        raise
-    run.write("S02-account-create.json", out)
-    try:
+        run.write("S02-account-create.json", out)
         wait_session(box)
-    except Failed as exc:
-        keep_session(run, SOURCE, "S02")
-        said = box.root_exec(SESSION_SAID, timeout=180, check=False)
+    except (VmError, Failed) as exc:
+        try:
+            keep_session(run, SOURCE, "S02")
+            said = box.root_exec(SESSION_SAID, timeout=180, check=False)
+        except VmError as unreachable:
+            said = f"(the box could not be read: {unreachable})"
         raise Failed(f"{exc}\n== what the box's session said this boot\n{said[-3200:]}") from exc
     p = person_facts(run, SOURCE, "S02-box")
     ident = p.get("identity") or {}
