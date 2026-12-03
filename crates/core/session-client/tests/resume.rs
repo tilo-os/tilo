@@ -12,7 +12,7 @@
 )]
 
 use automerge::AutoCommit;
-use collab_types::DocumentMutation;
+use collab_types::{DocumentMutation, DocumentRoute};
 use tilo_server_protocol::workspaces::WorkspacesRequest;
 use tilo_session_client::{Cmd, Event, Events, Link, Outbox};
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
@@ -22,27 +22,51 @@ use crate::support::{
     start_host_serving, start_peer, wait_for,
 };
 
-/// How many members' writes landed in `peer`'s replica since the last count.
-fn landed(peer: &Events) -> usize {
-    peer.drain()
-        .into_iter()
+/// How many members' writes `events` say landed.
+fn count_landed(events: &[Event]) -> usize {
+    events
+        .iter()
         .filter(|event| {
             matches!(event, Event::Landed { author: Some(author), .. } if !crate::support::is_host(author))
         })
         .count()
 }
 
-/// Wait until `peer` has taken in everything its host wrote it so far. The
-/// host writes a position after the deltas it covers, and a page can surface
-/// the last delta before it has read that position; a reconnect then would
-/// present the position before it and be sent the delta again. The host
-/// answers a request on the same stream, after what it wrote before.
+/// Wait until `heard` has said `count` members' writes landed, and answer
+/// every event it said meanwhile. The session tells a landing after the replica
+/// took the write in, so a replica read alone can be had before the session has
+/// told what it holds.
+async fn landings(heard: &Events, count: usize) -> Vec<Event> {
+    let mut events = Vec::new();
+    wait_for("the session to tell each landing", || {
+        events.extend(heard.drain());
+        let landed = count_landed(&events);
+        async move { (landed >= count).then_some(()) }
+    })
+    .await;
+    events
+}
+
+/// Wait until `peer`'s session has reached its host's administration: the host
+/// answers its list request. The session takes the request only after the
+/// commands given before it, and the answer says the host served it, so a
+/// reconnect asked for after this starts from a session that is up.
 async fn settled(peer: &Link) {
     let answer = peer.ask_workspaces(WorkspacesRequest::List).unwrap();
     tilo_test_env::within("the host to answer the page", answer)
         .await
         .unwrap()
         .unwrap();
+}
+
+/// The record the markers are published into: nothing else is written there,
+/// so a landing on it is the marker the caller just made.
+fn marker_route() -> DocumentRoute {
+    DocumentRoute {
+        app_id: "so.tilo.notes".into(),
+        cluster_id: crate::support::WORKSPACE.into(),
+        document: "marker".into(),
+    }
 }
 
 /// Wait for `peer` to be ready on a fresh session.
@@ -55,24 +79,44 @@ async fn resumed(peer: &Link) {
     .await;
 }
 
-/// Have `author` publish `marker` into `doc` and return how many writes landed
-/// in `peer`'s replica before it: the workspace delivers in commit order, so
-/// anything replayed on the new session arrives ahead of the marker.
+/// Have `author` publish `marker` into the marker record and answer how many
+/// writes landed in `peer`'s replica before it: the workspace delivers in
+/// commit order, so anything replayed on the new session arrives ahead of it.
+///
+/// The answer is taken once `peer`'s session says the marker landed, never once
+/// its replica holds it. The session tells a landing after the replica took the
+/// write in, so only that event says every write sent before the marker was
+/// told too: a replica read sees the marker while the session may still have
+/// landings to tell, and a reconnect cut short in between would count the ones
+/// already told and miss the rest.
 async fn before_marker(
     peer: &Link,
     heard: &Events,
     author: &Link,
-    doc: &mut AutoCommit,
+    markers: &mut AutoCommit,
     marker: &str,
 ) -> usize {
     author
-        .write(route(), &say(doc, person_of(author), marker))
+        .write(marker_route(), &say(markers, person_of(author), marker))
         .unwrap();
-    hears(peer, &route(), marker).await;
-    settled(peer).await;
-    landed(heard)
-        .checked_sub(1)
-        .expect("the marker itself landed")
+    hears(peer, &marker_route(), marker).await;
+    let mut events = Vec::new();
+    wait_for("the marker to land in the session", || {
+        events.extend(heard.drain());
+        let marker_landed = events.iter().any(|event| {
+            matches!(event, Event::Landed { route, author: Some(author) }
+                if *route == marker_route() && !crate::support::is_host(author))
+        });
+        async move { marker_landed.then_some(()) }
+    })
+    .await;
+    events
+        .iter()
+        .filter(|event| {
+            matches!(event, Event::Landed { route, author: Some(author) }
+                if !crate::support::is_host(author) && *route != marker_route())
+        })
+        .count()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -117,6 +161,7 @@ async fn a_reconnect_resumes_after_the_last_position_instead_of_replaying_histor
     ready(&[&author, &observer]).await;
 
     let mut doc = AutoCommit::new();
+    let mut markers = AutoCommit::new();
     set_field(
         &mut doc,
         person_of(&author),
@@ -145,13 +190,14 @@ async fn a_reconnect_resumes_after_the_last_position_instead_of_replaying_histor
     crate::support::durable(&author).await;
     holds(&observer, &route(), &doc).await;
     settled(&observer).await;
-    assert_eq!(landed(&observer_heard), HISTORY + 1);
+    let said = landings(&observer_heard, HISTORY + 1).await;
+    assert_eq!(count_landed(&said), HISTORY + 1);
 
     // A new session: nothing retained is replayed.
     settled(&observer).await;
     observer.send(Cmd::Reconnect).unwrap();
     resumed(&observer).await;
-    let replayed = before_marker(&observer, &observer_heard, &author, &mut doc, "after").await;
+    let replayed = before_marker(&observer, &observer_heard, &author, &mut markers, "after").await;
     assert_eq!(replayed, 0, "replayed {replayed} documents");
 
     // A restarted host honours positions it issued before, and replays what
@@ -176,7 +222,7 @@ async fn a_reconnect_resumes_after_the_last_position_instead_of_replaying_histor
     // and have the edit sent twice.
     observer.send(Cmd::Retry).unwrap();
     resumed(&observer).await;
-    let replayed = before_marker(&observer, &observer_heard, &author, &mut doc, "back").await;
+    let replayed = before_marker(&observer, &observer_heard, &author, &mut markers, "back").await;
     assert_eq!(replayed, 1, "only the edit made while away is replayed");
     hears(&observer, &route(), "missed").await;
 
@@ -190,5 +236,6 @@ async fn a_reconnect_resumes_after_the_last_position_instead_of_replaying_histor
     fresh.send(Cmd::OpenRoute(route())).unwrap();
     holds(&fresh, &route(), &doc).await;
     settled(&fresh).await;
-    assert_eq!(landed(&fresh_heard), HISTORY + 4);
+    let said = landings(&fresh_heard, HISTORY + 4).await;
+    assert_eq!(count_landed(&said), HISTORY + 4);
 }
