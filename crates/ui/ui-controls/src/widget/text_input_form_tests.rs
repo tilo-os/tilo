@@ -746,8 +746,10 @@ fn a_field_carries_the_name_it_is_given_beside_its_hint() {
     );
     let node = Widget::accessibility(&field).expect("the field is read");
     assert_eq!(node.name.as_deref(), Some("Search"), "the name it is given");
+    // The hint drawn in the empty field is its placeholder, not its description: a reader hears
+    // it where it is drawn, and once the field has text the hint is gone for everyone alike.
     assert_eq!(
-        node.description.as_deref(),
+        node.placeholder.as_deref(),
         Some("Search this window"),
         "the hint keeps the words a person reads"
     );
