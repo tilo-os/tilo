@@ -527,6 +527,41 @@ fn above_fixed(fd: OwnedFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(moved) })
 }
 
+/// The CPUs a thread may run on, as the worker it starts must: a worker verifies
+/// what its caller's side sent, so it runs where that side's work runs.
+#[cfg(target_os = "linux")]
+pub(crate) mod affinity {
+    use std::io;
+
+    /// The most CPUs a mask holds: the `CPU_SETSIZE` of libc's `cpu_set_t`.
+    pub(crate) const WORDS: usize = 16;
+
+    /// The CPUs this thread may run on.
+    pub(crate) fn allowed() -> io::Result<[u64; WORDS]> {
+        let mut mask = [0_u64; WORDS];
+        // SAFETY: `mask` is a cpu_set_t's worth of bits for the call to fill.
+        let filled = unsafe {
+            libc::sched_getaffinity(0, std::mem::size_of_val(&mask), mask.as_mut_ptr().cast())
+        };
+        if filled != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(mask)
+    }
+
+    /// Run this thread, or a child just forked from it, on `mask`'s CPUs.
+    pub(crate) fn set(mask: &[u64; WORDS]) -> io::Result<()> {
+        // SAFETY: `mask` is a cpu_set_t's worth of bits naming CPUs it may run on.
+        let pinned = unsafe {
+            libc::sched_setaffinity(0, std::mem::size_of_val(mask), mask.as_ptr().cast())
+        };
+        if pinned != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
 /// Spawn `command` with the request pipe on descriptor 3, the reply pipe on
 /// descriptor 4, no core dumps, and its heap capped at `memory_bytes`.
 ///
@@ -540,10 +575,19 @@ fn spawn_with(
     memory_bytes: u64,
 ) -> io::Result<Child> {
     let (request, reply) = (request_read.as_raw_fd(), reply_write.as_raw_fd());
+    // A worker runs on its caller's CPUs: the shared spawner thread forks it,
+    // and a fork inherits the forking thread's set, which is every side's that
+    // asks for a worker.
+    #[cfg(target_os = "linux")]
+    let cpus = affinity::allowed().ok();
     // SAFETY: the closure runs between fork and exec and only makes
     // async-signal-safe system calls on descriptors this process owns.
     unsafe {
         command.pre_exec(move || {
+            #[cfg(target_os = "linux")]
+            if let Some(cpus) = &cpus {
+                affinity::set(cpus)?;
+            }
             if libc::dup2(request, worker::REQUEST_FD) < 0
                 || libc::dup2(reply, worker::REPLY_FD) < 0
             {
@@ -639,6 +683,65 @@ mod tests {
             .expect("the field is in /proc/<pid>/status")
             .trim()
             .to_owned()
+    }
+
+    /// The CPUs a `Cpus_allowed_list` line names, as plain numbers.
+    #[cfg(target_os = "linux")]
+    fn listed_cpus(line: &str) -> Vec<usize> {
+        let mut cpus = Vec::new();
+        for part in line.trim().split(',') {
+            let (first, last) = part.split_once('-').map_or((part, part), |(a, b)| (a, b));
+            let (Ok(first), Ok(last)) =
+                (first.trim().parse::<usize>(), last.trim().parse::<usize>())
+            else {
+                panic!("{line:?} does not name CPUs");
+            };
+            for cpu in first..=last {
+                cpus.push(cpu);
+            }
+        }
+        cpus
+    }
+
+    /// A worker verifies what its caller's side sent, so it runs on the CPUs that
+    /// side's thread runs on, never the set of the spawner both sides share.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_worker_runs_on_the_cpus_of_the_thread_that_asked() {
+        use super::affinity;
+        let before = affinity::allowed().expect("this thread says which CPUs it may run on");
+        let allowed: Vec<usize> = (0..affinity::WORDS.saturating_mul(64))
+            .filter(|cpu| {
+                let (word, bit) = (cpu / 64, cpu % 64);
+                before[word]
+                    & 1_u64
+                        .checked_shl(u32::try_from(bit).unwrap_or(0))
+                        .unwrap_or(0)
+                    != 0
+            })
+            .collect();
+        assert!(
+            allowed.len() >= 2,
+            "the worker needs one of the two CPUs this test asks for, and the thread may run on {allowed:?}"
+        );
+        let want = vec![allowed[0], allowed[allowed.len().saturating_sub(1)]];
+        let mut mask = [0_u64; affinity::WORDS];
+        for &cpu in &want {
+            let (word, bit) = (cpu / 64, cpu % 64);
+            mask[word] |= 1_u64
+                .checked_shl(u32::try_from(bit).unwrap_or(0))
+                .unwrap_or(0);
+        }
+        affinity::set(&mask).expect("this thread runs on the CPUs the worker should");
+        let worker = Worker::spawn(&limits()).expect("a worker starts");
+        let pid = worker.child.id();
+        let listed = listed_cpus(&status_line(pid, "Cpus_allowed_list:"));
+        drop(worker);
+        affinity::set(&before).expect("this thread runs on the CPUs it did before");
+        assert_eq!(
+            listed, want,
+            "the worker inherited the spawner's CPUs, not the caller's"
+        );
     }
 
     /// A document's base and the dependent changes that write `size` bytes of `part`-sized values

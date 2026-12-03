@@ -2558,7 +2558,14 @@ name = "files-at-disk-speed"
 # A workspace of 100k files, 3 GB, moves from a device's own service to the server that hosts it
 # within twice the time a plain copy of the same files over loopback takes, both measured in the
 # run. The suite leaves it out until the content path meets that bound.
-cargo = "test --no-run --locked --release -p tilo-runtime --test it"
+# The device and the server are separate machines in the setup this measures, so the test runs
+# them on CPUs and runtimes of their own: two cores each, out of the whole cores of one memory
+# node a timed slot gives a job. The device's work and the server's never share a core, so the
+# ratio is the move's and not the server's CPU counted against the device's copy. Its job is a
+# timed one, which is placed alone in that slot, and a check that names the cargo build it starts
+# on is placed as a build beside others: the test's binary is built by the run itself, from the
+# cache the runs share.
+timed = true
 # A dispatch may name how many files to move (`files`) and which spans to time (`spans`, a
 # tracing filter), and how long to wait for it past the bound (`wait`, in seconds), to look at
 # where a move's time goes.

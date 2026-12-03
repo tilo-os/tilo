@@ -1,6 +1,20 @@
 //! A workspace's files move from a device to the server that hosts the workspace about as fast
 //! as a plain copy of the same bytes over the same link.
 //!
+//! In the setup this measures, the device and the server are different machines with their own
+//! CPUs, so the check runs them as two: the server on a runtime and workers of its own, the
+//! device on another, disjoint set. The device's threads — its runtime, its blocking pool, the
+//! thread that copies into the folder, and whatever they start — are pinned to the device's
+//! CPUs, and the server's to its own. What the process shares between them starts on the whole
+//! set and is counted apart: the app runtime, the loopback packet relay both dial, and the
+//! thread the Automerge worker processes fork from (each worker itself runs on its caller's
+//! CPUs). The plain-copy baseline runs on the device's CPUs alone, as a copy on the laptop does.
+//!
+//! The move is also measured the way the check measured it before the sides were separated: one
+//! runtime and one set of CPUs for both, so the server's CPU competes with the device's. Both
+//! numbers are reported, the split run's first, so neither hides the other. Only the split run's
+//! ratio is held to the bound.
+//!
 //! The device is a laptop's own workspace service holding the workspace as a member copy, with
 //! its Files tree synced by the same tree sync and its content answered from the same content
 //! store a mounted folder uses. The files are copied into that folder one after another, through
@@ -12,7 +26,7 @@
 //! What the move takes is measured against a copy of the same files, read from one directory,
 //! streamed over a loopback socket and written into another, timed in the same run on the same
 //! machine: a fixed number would pass on a fast machine and fail on a slow one for no reason
-//! the code gave. The copy runs several times, before the move and after it, and the move is
+//! the code gave. The copy runs several times, before the moves and after them, and each move is
 //! held to the fastest: on a machine others share, that is what the machine can do, and the
 //! slower copies are what its neighbours took from it at the time.
 //!
@@ -22,9 +36,9 @@
 //! `TILO_FILES_SPEED_SPANS` (another) reports how long the move spent in each span it enables,
 //! such as `tilo_fs=trace,tilo_content=trace` for the content path's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -32,7 +46,7 @@ use std::time::{Duration, Instant};
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::own_device::{Device, Opened, open_in};
 
-use crate::keep::common::{TestUser, device_endpoint, spawn_server};
+use crate::keep::common::{TestDevice, TestServer, TestUser, device_endpoint, spawn_server};
 use tilo_user_identity::DeviceCapabilities;
 
 const WORKSPACE: WorkspaceId = WorkspaceId::from_u128(0x0066_696c_6573_7065_6564);
@@ -43,7 +57,7 @@ const WITHIN_COPY: u32 = 2;
 /// second, and setting up the first asks of a sync is not what is measured.
 const AT_LEAST: Duration = Duration::from_secs(3);
 
-/// How many times the plain copy runs before the move, and again after it.
+/// How many times the plain copy runs before the moves, and again after them.
 const COPIES: usize = 3;
 
 /// How long a record written while the files move takes to reach the server: a frame. Content
@@ -53,6 +67,252 @@ const LIVE_WITHIN: Duration = Duration::from_millis(16);
 /// The record the laptop writes while the files move: a message in the workspace's chat, as a
 /// person writes one while a copy runs.
 const LIVE_RECORD: (&str, &str) = (crate::keep::common::CHAT, "c_general");
+
+/// How many CPUs each machine is given: a small laptop's and a small server's.
+const CORES_PER_SIDE: usize = 2;
+
+/// How many workers run each side's runtime: what the one runtime the check had ran, and a
+/// side's work is the same work.
+const WORKERS: usize = 8;
+
+/// The CPUs this run gives each side: the process's allowed set, the device's first and the
+/// server's after it.
+#[derive(Clone, Debug)]
+struct Cpus {
+    device: Vec<usize>,
+    server: Vec<usize>,
+}
+
+impl Cpus {
+    /// The two sets, or a reason the run cannot be two machines' in a plain failure: a check
+    /// that models separate CPUs needs at least one per side.
+    fn chosen() -> Self {
+        let allowed = allowed_cpus();
+        if allowed.is_empty() {
+            // No way to read or set CPUs here (not Linux): one set, and the report says so.
+            return Self {
+                device: Vec::new(),
+                server: Vec::new(),
+            };
+        }
+        assert!(
+            allowed.len() >= 2,
+            "the check models a device and a server as two machines and needs two CPUs, and \
+             t allows it {allowed:?}: run it as its check, which asks for a timed slot of \
+             whole cores"
+        );
+        let per_side = CORES_PER_SIDE.min(allowed.len() / 2).max(1);
+        Self {
+            device: allowed.iter().copied().take(per_side).collect(),
+            server: allowed
+                .iter()
+                .copied()
+                .skip(per_side)
+                .take(per_side)
+                .collect(),
+        }
+    }
+
+    /// Whether the two sides have CPUs of their own.
+    fn separated(&self) -> bool {
+        !self.server.is_empty() && self.device != self.server
+    }
+
+    /// Which side a thread or a worker process that may run on `allowed` is working for: the
+    /// device's, the server's, or neither, which is what both sides share.
+    fn side_of(&self, allowed: &[usize]) -> Side {
+        let within =
+            |set: &[usize]| !allowed.is_empty() && allowed.iter().all(|cpu| set.contains(cpu));
+        if within(&self.device) {
+            Side::Device
+        } else if within(&self.server) {
+            Side::Server
+        } else {
+            Side::Shared
+        }
+    }
+}
+
+/// The CPUs the process may run on, from the kernel's own answer.
+#[cfg(target_os = "linux")]
+fn allowed_cpus() -> Vec<usize> {
+    let mut mask = [0_u64; AFFINITY_WORDS];
+    // SAFETY: `mask` is a cpu_set_t's worth of bits for the call to fill.
+    let filled = unsafe {
+        libc::sched_getaffinity(0, std::mem::size_of_val(&mask), mask.as_mut_ptr().cast())
+    };
+    assert_eq!(
+        filled,
+        0,
+        "the process says which CPUs it may run on: {}",
+        std::io::Error::last_os_error()
+    );
+    cpus_of(&mask)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn allowed_cpus() -> Vec<usize> {
+    Vec::new()
+}
+
+/// The most CPUs a mask holds: the `CPU_SETSIZE` of libc's `cpu_set_t`.
+const AFFINITY_WORDS: usize = 16;
+
+/// The CPUs `mask` names.
+fn cpus_of(mask: &[u64; AFFINITY_WORDS]) -> Vec<usize> {
+    let mut cpus = Vec::new();
+    for (word, bits) in mask.iter().enumerate() {
+        for bit in 0..64 {
+            let named = 1_u64
+                .checked_shl(u32::try_from(bit).unwrap_or(0))
+                .unwrap_or(0);
+            if bits & named != 0 {
+                cpus.push(word.saturating_mul(64).saturating_add(bit));
+            }
+        }
+    }
+    cpus
+}
+
+/// Run the current thread on `cpus`, and every thread it starts after this on the same set.
+fn pin(cpus: &[usize]) {
+    if cpus.is_empty() {
+        // No affinity here (not Linux), or none known: the thread keeps the process's set.
+        return;
+    }
+    pin_here(cpus);
+}
+
+#[cfg(target_os = "linux")]
+fn pin_here(cpus: &[usize]) {
+    let mut mask = [0_u64; AFFINITY_WORDS];
+    for &cpu in cpus {
+        let (word, bit) = (cpu / 64, cpu % 64);
+        let named = 1_u64
+            .checked_shl(u32::try_from(bit).unwrap_or(0))
+            .unwrap_or(0);
+        if let Some(bits) = mask.get_mut(word) {
+            *bits |= named;
+        }
+    }
+    // SAFETY: `mask` is a cpu_set_t's worth of bits naming CPUs this thread may run on.
+    let pinned =
+        unsafe { libc::sched_setaffinity(0, std::mem::size_of_val(&mask), mask.as_ptr().cast()) };
+    assert_eq!(
+        pinned,
+        0,
+        "this thread runs on {cpus:?}: {}",
+        std::io::Error::last_os_error()
+    );
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_here(_: &[usize]) {}
+
+/// A runtime of `workers` threads, each pinned to `cpus`: the workers and the blocking-pool
+/// threads the runtime starts later.
+fn runtime(cpus: &[usize]) -> tokio::runtime::Runtime {
+    let pinned = cpus.to_vec();
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(WORKERS)
+        .on_thread_start(move || pin(&pinned))
+        .enable_all()
+        .build()
+        .expect("a runtime for one side of the check")
+}
+
+/// Which side a thread or a worker process works for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Device,
+    Server,
+    /// Both sides share it: the app runtime, the loopback relay, a worker between requests.
+    Shared,
+}
+
+/// The CPU each side used, in user space and in the kernel on its behalf.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sides {
+    device: Cpu,
+    server: Cpu,
+    shared: Cpu,
+}
+
+impl Sides {
+    fn since(self, before: Self) -> Self {
+        Self {
+            device: self.device.since(before.device),
+            server: self.server.since(before.server),
+            shared: self.shared.since(before.shared),
+        }
+    }
+
+    fn add(&mut self, side: Side, cpu: Cpu) {
+        match side {
+            Side::Device => self.device = self.device.add(cpu),
+            Side::Server => self.server = self.server.add(cpu),
+            Side::Shared => self.shared = self.shared.add(cpu),
+        }
+    }
+}
+
+/// What each side of the process used so far: every thread's and worker process's CPU, summed
+/// by which side's CPUs it may run on.
+fn sides_now(cpus: &Cpus) -> Sides {
+    let mut sides = Sides::default();
+    let mut children = BTreeSet::new();
+    for task in std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = task.path();
+        if let Ok(stat) = std::fs::read_to_string(path.join("stat")) {
+            sides.add(cpus.side_of(&allowed_of(&path)), cpu_of(&stat));
+        }
+        let listed = std::fs::read_to_string(path.join("children")).unwrap_or_default();
+        for pid in listed
+            .split_whitespace()
+            .filter_map(|pid| pid.parse::<u32>().ok())
+        {
+            if !children.insert(pid) {
+                continue;
+            }
+            let dir = PathBuf::from(format!("/proc/{pid}"));
+            if let Ok(stat) = std::fs::read_to_string(dir.join("stat")) {
+                sides.add(cpus.side_of(&allowed_of(&dir)), cpu_of(&stat));
+            }
+        }
+    }
+    sides
+}
+
+/// The CPUs a thread or process's `status` says it may run on.
+fn allowed_of(dir: &Path) -> Vec<usize> {
+    let status = std::fs::read_to_string(dir.join("status")).unwrap_or_default();
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .map(cpus_listed)
+        .unwrap_or_default()
+}
+
+/// The CPUs a `Cpus_allowed_list` line names, as plain numbers.
+fn cpus_listed(list: &str) -> Vec<usize> {
+    let mut cpus = Vec::new();
+    for part in list.trim().split(',') {
+        let (first, last) = part.split_once('-').map_or((part, part), |(a, b)| (a, b));
+        let (Ok(first), Ok(last)) = (first.trim().parse::<usize>(), last.trim().parse::<usize>())
+        else {
+            continue;
+        };
+        if last.saturating_sub(first) > 4096 {
+            continue;
+        }
+        cpus.extend(first..=last);
+    }
+    cpus
+}
 
 /// The files a run moves.
 struct Size {
@@ -111,19 +371,28 @@ fn bytes_of(index: usize, len: usize) -> Vec<u8> {
 }
 
 /// The fastest and the slowest of [`COPIES`] plain copies of the files under `plain`'s `from`,
-/// each into a directory of its own that is removed after.
-fn plain_copies(plain: &Path, names: &[String]) -> (Duration, Duration) {
-    let from = plain.join("from");
-    let (mut fastest, mut slowest) = (Duration::MAX, Duration::ZERO);
-    for _ in 0..COPIES {
-        let to = plain.join("to");
-        std::fs::create_dir_all(&to).unwrap();
-        let took = plain_copy(&from, &to, names);
-        std::fs::remove_dir_all(&to).unwrap();
-        fastest = fastest.min(took);
-        slowest = slowest.max(took);
-    }
-    (fastest, slowest)
+/// each into a directory of its own that is removed after, on the device's CPUs alone.
+fn plain_copies(plain: &Path, names: &[String], device: &[usize]) -> (Duration, Duration) {
+    let cpus = device.to_vec();
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                pin(&cpus);
+                let from = plain.join("from");
+                let (mut fastest, mut slowest) = (Duration::MAX, Duration::ZERO);
+                for _ in 0..COPIES {
+                    let to = plain.join("to");
+                    std::fs::create_dir_all(&to).unwrap();
+                    let took = plain_copy(&from, &to, names);
+                    std::fs::remove_dir_all(&to).unwrap();
+                    fastest = fastest.min(took);
+                    slowest = slowest.max(took);
+                }
+                (fastest, slowest)
+            })
+            .join()
+            .expect("the plain copy ends")
+    })
 }
 
 /// CPU time, in user space and in the kernel on the process's behalf.
@@ -165,7 +434,7 @@ impl std::fmt::Display for Cpu {
     }
 }
 
-/// The CPU time a process used so far, user and system, read from its `stat`.
+/// The CPU time a process or thread used so far, user and system, read from its `stat`.
 fn cpu_of(stat: &str) -> Cpu {
     // The fields after the command's name, which is in parentheses and may hold spaces: user
     // and system time are the 12th and 13th of them, in ticks of 1/100 s.
@@ -204,16 +473,6 @@ fn cpu_used() -> CpuUsed {
         }
     }
     (own, children)
-}
-
-/// The CPU time used since `before`: this process's, and its children's together.
-fn cpu_since(before: &CpuUsed) -> (Cpu, Cpu) {
-    let (own, children) = cpu_used();
-    let workers = children
-        .iter()
-        .map(|(pid, used)| used.since(before.1.get(pid).copied().unwrap_or_default()))
-        .fold(Cpu::default(), Cpu::add);
-    (own.since(before.0), workers)
 }
 
 /// Copy every file under `from` into `to` the plain way: each is read, streamed over a loopback
@@ -275,8 +534,8 @@ async fn host_hint(
 }
 
 /// `TILO_FILES_SPEED_LOG` names what to log while the files move, and `TILO_FILES_SPEED_SPANS`
-/// the spans to time, their totals reported once the move ends ([`SpanTimes`]): each a tracing
-/// filter. The batches the move went out in are counted in every run ([`Batches`]).
+/// the spans to time, their totals reported once the moves end ([`SpanTimes`]): each a tracing
+/// filter. The batches the moves went out in are counted in every run ([`Batches`]).
 fn init_speed_log() -> (Arc<Batches>, Option<Arc<SpanTimes>>) {
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt as _;
@@ -326,21 +585,36 @@ struct Batches(std::sync::Mutex<BTreeMap<&'static str, u64>>);
 impl Batches {
     const COUNTED: [&str; 3] = ["tree.push", "peer.draft", "pushes.read"];
 
-    fn of(&self, name: &str) -> u64 {
-        self.0.lock().unwrap().get(name).copied().unwrap_or(0)
+    /// How many of each batch went so far, to tell one move's counts from the next's.
+    fn snapshot(&self) -> BTreeMap<&'static str, u64> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// How many of each batch went since `before`.
+    fn since(&self, before: &BTreeMap<&'static str, u64>) -> BTreeMap<&'static str, u64> {
+        let now = self.0.lock().unwrap();
+        now.iter()
+            .map(|(name, count)| {
+                (
+                    *name,
+                    count.saturating_sub(before.get(name).copied().unwrap_or(0)),
+                )
+            })
+            .collect()
     }
 
     /// How many of each batch went, and how much one held on average.
-    fn report(&self, (files, pieces, total): (usize, usize, u64)) -> String {
+    fn report(
+        &self,
+        counts: &BTreeMap<&'static str, u64>,
+        (files, pieces, total): (usize, usize, u64),
+    ) -> String {
+        let of = |name: &str| counts.get(name).copied().unwrap_or(0);
         let mean = |of: u64, count: u64| {
             f64::from(u32::try_from(of).unwrap_or(u32::MAX))
                 / f64::from(u32::try_from(count.max(1)).unwrap_or(u32::MAX))
         };
-        let (passes, drafts, pushes) = (
-            self.of("tree.push"),
-            self.of("peer.draft"),
-            self.of("pushes.read"),
-        );
+        let (passes, drafts, pushes) = (of("tree.push"), of("peer.draft"), of("pushes.read"));
         let files = u64::try_from(files).unwrap_or(u64::MAX);
         let pieces = u64::try_from(pieces).unwrap_or(u64::MAX);
         format!(
@@ -512,69 +786,114 @@ fn waited_for(allowed: Duration) -> Duration {
         .max(allowed)
 }
 
-/// What a move measured, for its report.
-struct Figures {
+/// How long a thread has run on a core and waited ready for one, from the scheduler.
+fn scheduled() -> (Duration, Duration) {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    let mut fields = stat
+        .split_whitespace()
+        .map(|n| n.parse::<u64>().unwrap_or(0));
+    let mut next = || Duration::from_nanos(fields.next().unwrap_or(0));
+    (next(), next())
+}
+
+/// How long a thread ran and how long it was runnable but waited for a core, between two of
+/// [`scheduled`]'s readings.
+#[derive(Clone, Copy, Debug, Default)]
+struct Waiting {
+    ran: Duration,
+    waited: Duration,
+}
+
+impl Waiting {
+    /// What the current thread has done so far.
+    fn now() -> Self {
+        let (ran, waited) = scheduled();
+        Self { ran, waited }
+    }
+
+    /// What the current thread did since `before`.
+    fn between(self, before: Self) -> Self {
+        Self {
+            ran: self.ran.saturating_sub(before.ran),
+            waited: self.waited.saturating_sub(before.waited),
+        }
+    }
+
+    /// The share of the time the thread was runnable that it waited for a core.
+    fn share(self) -> f64 {
+        let runnable = self.ran.as_secs_f64() + self.waited.as_secs_f64();
+        if runnable == 0.0 {
+            0.0
+        } else {
+            self.waited.as_secs_f64() / runnable
+        }
+    }
+}
+
+/// What one layout's move measured, before the plain copy's final time is known.
+struct Measured {
     files: usize,
     pieces: usize,
     total: u64,
-    copy_took: Duration,
-    copy_slowest: Duration,
     /// How many files were copied into the folder, when the copy ended, and when the tree had
     /// taken their names out.
     copied: usize,
     copied_in: Duration,
     naming_took: Option<Duration>,
-    /// The CPU this process used, and its workers beside it.
-    cpu: (Cpu, Cpu),
+    /// The CPU each side used while the files moved.
+    cpu: Sides,
+    /// The copy thread's running and waiting, while it copied.
+    waiting: Waiting,
     arrived: usize,
     took: Duration,
-    rate: f64,
     live: Option<Duration>,
+    /// The pieces the server lacks once the move ended.
+    lacking: Vec<String>,
 }
 
-fn move_report(figures: &Figures) -> String {
-    let Figures {
-        files,
-        pieces,
-        total,
-        copy_took,
-        copy_slowest,
-        copied,
-        copied_in,
-        naming_took,
-        cpu,
-        arrived,
-        took,
-        rate,
-        live,
-    } = *figures;
+/// What a layout's move did, for the report: its time against the plain copy, each side's CPU,
+/// the copy thread's wait for a core, and the record written meanwhile.
+fn move_line(name: &str, measured: &Measured, plain: &Plain) -> String {
+    let (files, pieces, total) = (measured.files, measured.pieces, measured.total);
+    let (copied, copied_in) = (measured.copied, measured.copied_in);
+    let (arrived, took) = (measured.arrived, measured.took);
+    let (cpu, waiting, live) = (measured.cpu, measured.waiting, measured.live);
+    let naming_took = measured.naming_took;
     // A move cut off at the bound kept fewer pieces than it was moving: its time is the bound it
     // was given, not the move, so it has no rate and no ratio to the copy.
     let move_took = if arrived == pieces {
         format!(
             "kept {arrived} of {pieces} pieces in {took:.2?} ({rate:.0} pieces/s, {:.1} MB/s, \
-             {:.1}x the copy)",
+             {:.1}x the plain copy)",
             (f64::from(u32::try_from(total).unwrap_or(u32::MAX))
                 * f64::from(u32::try_from(arrived).unwrap_or(u32::MAX))
                 / f64::from(u32::try_from(pieces).unwrap_or(u32::MAX)))
                 / 1_000_000.0
                 / took.as_secs_f64(),
-            took.as_secs_f64() / copy_took.as_secs_f64(),
+            took.as_secs_f64() / plain.fastest.as_secs_f64(),
+            rate = f64::from(u32::try_from(arrived).unwrap_or(u32::MAX)) / took.as_secs_f64(),
         )
     } else {
         format!("kept {arrived} of {pieces} pieces in {took:.2?}, not finished")
     };
+    let named = naming_took.map_or_else(|| "never".to_owned(), |named| format!("{named:.2?}"));
+    let live = live.map_or_else(|| "never".to_owned(), |live| format!("{live:.2?}"));
     format!(
-        "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?} at its fastest \
-         ({} copies, the slowest {copy_slowest:.2?}); the move copied {copied} into the folder in \
-         {copied_in:.2?}, its tree named them all at the server after {naming_took:.2?}, and the \
-         server {move_took}, using {} of CPU and {} more in its workers; a record \
-         written meanwhile took {live:.2?}",
+        "{name}: {} files, {pieces} pieces, {} MB; the plain copy took {:.2?} at its fastest \
+         ({} copies, the slowest {:.2?}); the move copied {copied} into the folder in \
+         {copied_in:.2?}, its tree named them all at the server after {named}, and the server \
+         {move_took}; its CPU was {} on the device, {} on the server, and {} in what both \
+         share; the copy thread waited for a core {:.1}% of the time it was runnable; a record \
+         written meanwhile took {live}",
         files,
         total / 1_000_000,
+        plain.fastest,
         COPIES * 2,
-        cpu.0,
-        cpu.1,
+        plain.slowest,
+        cpu.device,
+        cpu.server,
+        cpu.shared,
+        waiting.share() * 100.0,
     )
 }
 
@@ -607,9 +926,9 @@ struct Plain {
 }
 
 impl Plain {
-    /// Time the copy [`COPIES`] times more.
-    fn copy_again(&mut self) {
-        let (fastest, slowest) = plain_copies(self.dir.path(), &self.names);
+    /// Time the copy [`COPIES`] times more, on the device's CPUs.
+    fn copy_again(&mut self, device: &[usize]) {
+        let (fastest, slowest) = plain_copies(self.dir.path(), &self.names, device);
         self.fastest = self.fastest.min(fastest);
         self.slowest = self.slowest.max(slowest);
     }
@@ -618,7 +937,7 @@ impl Plain {
 /// Write this run's files into a directory, for the plain copy and as what the move copies into
 /// the laptop's folder, and time the plain copy. Answers each file's path in the folder, the
 /// pieces the content store makes of them, their bytes, and the plain copy.
-fn prepare_files(size: &Size) -> (Vec<String>, Vec<String>, u64, Plain) {
+fn prepare_files(size: &Size, device: &[usize]) -> (Vec<String>, Vec<String>, u64, Plain) {
     let plain = tempfile::tempdir().unwrap();
     let from = plain.path().join("from");
     std::fs::create_dir_all(&from).unwrap();
@@ -644,7 +963,7 @@ fn prepare_files(size: &Size) -> (Vec<String>, Vec<String>, u64, Plain) {
     blobs.sort_unstable();
     blobs.dedup();
 
-    let (fastest, slowest) = plain_copies(plain.path(), &names);
+    let (fastest, slowest) = plain_copies(plain.path(), &names, device);
     let in_folder = names
         .iter()
         .enumerate()
@@ -670,6 +989,8 @@ struct Copying {
     moved: tokio::sync::Notify,
     /// Whether the tree's names of every file went out.
     named: AtomicBool,
+    /// The copying thread's running and waiting for a core, while it copied.
+    waiting: std::sync::Mutex<Option<Waiting>>,
 }
 
 /// How much of a file each `write` a mount is asked carries: what the kernel hands a FUSE mount
@@ -691,16 +1012,6 @@ struct Requests {
 struct Answered {
     took: Vec<Duration>,
     running: Duration,
-}
-
-/// How long this thread has run on a core and waited ready for one, from the scheduler.
-fn scheduled() -> (Duration, Duration) {
-    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
-    let mut fields = stat
-        .split_whitespace()
-        .map(|n| n.parse::<u64>().unwrap_or(0));
-    let mut next = || Duration::from_nanos(fields.next().unwrap_or(0));
-    (next(), next())
 }
 
 impl Requests {
@@ -766,8 +1077,10 @@ fn copy_into_folder(
     in_folder: &[String],
     copying: &Copying,
     until: Instant,
+    device: &[usize],
 ) {
     let pid = std::process::id();
+    pin(device);
     let mut folders = std::collections::HashMap::<&str, u64>::new();
     let window = names.len().div_ceil(20).max(1);
     let (mut at, mut thread_at, mut process_at) =
@@ -776,6 +1089,7 @@ fn copy_into_folder(
     // that stalls shows here, where the window's mean spreads it over every file.
     let mut longest = (Duration::ZERO, 0_usize);
     let mut requests = Requests::new();
+    let began = Waiting::now();
     for (index, (name, path)) in names.iter().zip(in_folder).enumerate() {
         if Instant::now() >= until {
             break;
@@ -849,6 +1163,8 @@ fn copy_into_folder(
         }
     }
     eprintln!("the copy's requests: {}", requests.report());
+    let ended = Waiting::now();
+    *copying.waiting.lock().unwrap() = Some(ended.between(began));
 }
 
 /// The process's resident memory now, in megabytes: how it grows while the files move says what
@@ -1120,6 +1436,7 @@ async fn copy_and_name(
     in_folder: Vec<String>,
     copying: &Arc<Copying>,
     (started, waited): (Instant, Duration),
+    device: Vec<usize>,
 ) -> (Duration, Option<Duration>) {
     let (from, names, told) = (
         plain.dir.path().join("from"),
@@ -1128,7 +1445,10 @@ async fn copy_and_name(
     );
     let until = started.checked_add(waited).unwrap_or(started);
     tokio::task::spawn_blocking(move || {
-        copy_into_folder(&fs, (&from, &names), &in_folder, &told, until);
+        // This thread is the copy's: it runs, and every thread it starts reads, on the device's
+        // CPUs, whatever set the blocking pool made it with.
+        pin(&device);
+        copy_into_folder(&fs, (&from, &names), &in_folder, &told, until, &device);
     })
     .await
     .expect("the copy into the folder ends");
@@ -1145,16 +1465,24 @@ async fn copy_and_name(
     (copied, None)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-#[ignore = "run by the files-at-disk-speed check"]
-async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
-    let (batches, span_times) = init_speed_log();
-    let size = Size::chosen();
-    let ada = TestUser::fresh("Ada");
-    let server_device = ada.enrol("home-server", DeviceCapabilities::member());
-    let laptop = ada.enrol("laptop", DeviceCapabilities::primary());
-    let server_key = server_device.device_pubkey();
-    let server = spawn_server(&ada, server_device, &[WORKSPACE], &[&laptop]).await;
+/// Move the files into the laptop's folder of `server`'s workspace and wait until the server
+/// keeps them all: the whole scenario, on whatever runtime the caller drives it from, with the
+/// server's answers coming from wherever `server` runs. Answers what the move measured.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a move's fixtures are what a scenario has, and bundling them hides which is which"
+)]
+async fn run_move(
+    name: &str,
+    laptop: &TestDevice,
+    server_key: [u8; 32],
+    server: &TestServer,
+    plain: &Plain,
+    size: &Size,
+    (in_folder, blobs, total): (&[String], &[String], u64),
+    cpus: &Cpus,
+    batches: &Batches,
+) -> Measured {
     let hosted = server
         .server
         .workspaces()
@@ -1163,7 +1491,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     let hint = host_hint(hosted, &workspace, server_key).await;
 
     let state = tempfile::tempdir().unwrap();
-    let laptop_endpoint = device_endpoint(&laptop).await;
+    let laptop_endpoint = device_endpoint(laptop).await;
     let server_endpoint = server.server.endpoint();
     let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
         std::sync::Arc::new(laptop.sk.clone());
@@ -1236,12 +1564,9 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         .await
         .expect("the laptop's workspace runs the record's app");
     let founded = write_live_record(&copies, hosted, &workspace, "founded").await;
-    eprintln!("the record to write while the files move was founded in {founded:.2?}");
+    eprintln!("{name}: the record to write while the files move was founded in {founded:.2?}");
 
-    // The files in a directory, for the plain copy and to copy into the folder.
-    let (in_folder, blobs, total, mut plain) = prepare_files(&size);
     let pieces = blobs.len();
-
     let kept = server
         .server
         .content()
@@ -1251,7 +1576,8 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     // The move: the files are copied into the folder, each version goes to the server as it is
     // written, the tree's names go out as they land, and the server takes in all of it.
     let copying = Arc::new(Copying::default());
-    let cpu_before = cpu_used();
+    let batches_before = batches.snapshot();
+    let cpu_before = sides_now(cpus);
     let kernel_before = Kernel::now();
     let (laptop_io, server_io) = (link_io(&laptop_endpoint), link_io(&server_endpoint));
     let started = Instant::now();
@@ -1259,10 +1585,11 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         copy_and_name(
             Arc::clone(&fs),
             &tree,
-            &plain,
-            in_folder,
+            plain,
+            in_folder.to_vec(),
             &copying,
-            (started, waited)
+            (started, waited),
+            cpus.device.clone(),
         ),
         wait_for_move(
             &copies,
@@ -1273,35 +1600,20 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
             (size.files, pieces),
         ),
     );
+    let took = started.elapsed();
+    let cpu = sides_now(cpus).since(cpu_before);
+    let waiting = copying.waiting.lock().unwrap().unwrap_or_default();
     // Each piece is asked of the server's store once, after the pushes were answered: whether it
     // is there, not only that the laptop heard it was.
-    let lacking: Vec<String> = blobs.into_iter().filter(|blob| !kept.has(blob)).collect();
-    let took = started.elapsed();
-    let cpu = cpu_since(&cpu_before);
+    let lacking: Vec<String> = blobs
+        .iter()
+        .filter(|blob| !kept.has(blob.as_str()))
+        .cloned()
+        .collect();
     let kernel = Kernel::now().report(kernel_before, size.files);
-    plain.copy_again();
-    let copy_took = plain.fastest;
-    let allowed = copy_took.saturating_mul(WITHIN_COPY).max(AT_LEAST);
-    let arrived = pieces - lacking.len();
-    let rate = f64::from(u32::try_from(arrived).unwrap_or(u32::MAX)) / took.as_secs_f64();
-    let report = move_report(&Figures {
-        files: size.files,
-        pieces,
-        total,
-        copy_took,
-        copy_slowest: plain.slowest,
-        copied: copying.files.load(Ordering::Relaxed),
-        copied_in,
-        naming_took,
-        cpu,
-        arrived,
-        took,
-        rate,
-        live,
-    });
     eprintln!(
-        "{report}; {}; {kernel}; {}",
-        batches.report((size.files, pieces, total)),
+        "{name}: {}; {kernel}; {}",
+        batches.report(&batches.since(&batches_before), (size.files, pieces, total)),
         usage()
     );
     eprintln!(
@@ -1309,15 +1621,116 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         link_report("laptop", &laptop_endpoint, laptop_io, size.files),
         link_report("server", &server_endpoint, server_io, size.files),
     );
-    if let Some(times) = &span_times {
-        eprintln!("time in each span:\n{}", times.report(size.files));
-    }
-    assert_move(&lacking, took, allowed, live, &report);
 
+    let arrived = pieces.saturating_sub(lacking.len());
     drop(fs);
     drop(tree);
     drop(routed);
     drop(copies);
     service.shutdown().await;
+    drop(service);
     drop(keys);
+    // The next layout's device binds this one's key again: this endpoint is closed before it
+    // goes, not left to close as it drops.
+    laptop_endpoint.close().await;
+    Measured {
+        files: size.files,
+        pieces,
+        total,
+        copied: copying.files.load(Ordering::Relaxed),
+        copied_in,
+        naming_took,
+        cpu,
+        waiting,
+        arrived,
+        took,
+        live,
+        lacking,
+    }
+}
+
+#[test]
+#[ignore = "run by the files-at-disk-speed check"]
+fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
+    let (batches, span_times) = init_speed_log();
+    let size = Size::chosen();
+    let cpus = Cpus::chosen();
+    // What both sides share in this process starts here, on every CPU the run may use: the app
+    // runtime's thread, the loopback packet relay both dial, and the thread the Automerge
+    // worker processes are forked from. Their work is neither side's to pin, and the CPU they
+    // use is reported apart from each side's.
+    let _ = tilo_rt::try_app();
+    let _ = test_server::loopback();
+    let device = runtime(&cpus.device);
+    let server = runtime(&cpus.server);
+
+    let ada = TestUser::fresh("Ada");
+    let server_device = ada.enrol("home-server", DeviceCapabilities::member());
+    let laptop = ada.enrol("laptop", DeviceCapabilities::primary());
+    let server_key = server_device.device_pubkey();
+
+    // The files the moves move, and the plain copy timed on the device's CPUs alone.
+    let (in_folder, blobs, total, mut plain) = prepare_files(&size, &cpus.device);
+
+    // The split run: the server on a runtime and CPUs of its own, the device on another set,
+    // as the two machines of the setup this measures.
+    let host = server.block_on(spawn_server(
+        &ada,
+        server_device.clone(),
+        &[WORKSPACE],
+        &[&laptop],
+    ));
+    let split = device.block_on(run_move(
+        "the split run",
+        &laptop,
+        server_key,
+        &host,
+        &plain,
+        &size,
+        (&in_folder, &blobs, total),
+        &cpus,
+        &batches,
+    ));
+    server.block_on(async { host.server.shutdown().await });
+    plain.copy_again(&cpus.device);
+
+    // The shared-core run: both sides on the device's runtime and CPUs, as the check measured
+    // before the sides were separated. The server's CPU competes with the device's here, and the
+    // ratio says by how much.
+    let shared = device.block_on(async {
+        let host = spawn_server(&ada, server_device, &[WORKSPACE], &[&laptop]).await;
+        let measured = run_move(
+            "the shared-core run",
+            &laptop,
+            server_key,
+            &host,
+            &plain,
+            &size,
+            (&in_folder, &blobs, total),
+            &cpus,
+            &batches,
+        )
+        .await;
+        host.server.shutdown().await;
+        measured
+    });
+    plain.copy_again(&cpus.device);
+
+    let allowed = plain.fastest.saturating_mul(WITHIN_COPY).max(AT_LEAST);
+    let split_line = move_line("the split run", &split, &plain);
+    let shared_line = move_line("the shared-core run", &shared, &plain);
+    eprintln!("{split_line}\n{shared_line}");
+    if !cpus.separated() {
+        eprintln!(
+            "the sides were not separated: the CPUs this run may use are {:?}",
+            cpus.device
+        );
+    }
+    if let Some(times) = &span_times {
+        eprintln!(
+            "time in each span, both runs:\n{}",
+            times.report(size.files.saturating_mul(2))
+        );
+    }
+    assert_move(&split.lacking, split.took, allowed, split.live, &split_line);
 }
