@@ -1284,7 +1284,9 @@ action stop_scan(lib: Library) (icon: .square, label: "Stop People scan") {
 }
 
 /// Deletes the face data this person's scans made on this device: the faces nobody named yet and
-/// what the scan had read. The people already named are kept.
+/// what the scan had read, so a scan starts over. The people already named are kept. The person
+/// is asked once before it runs; Shift held skips the question, and Undo brings back what it
+/// deleted.
 destructive action delete_face_data(lib: Library) (icon: .trash, label: "Delete local face data") {
     for s in lib.suggestions.filter(x -> not x.sent) {
         lib.suggestions.remove(s)
@@ -2082,9 +2084,6 @@ view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
 /// This person's on-device recognition: the switch, how far a scan has got, pause and go on,
 /// and deleting the face data it made. A running scan takes its next batch as each one ends.
 view face_recognition(lib: Library) {
-    // Whether the person is about to delete this device's face data: the second press is what
-    // removes it, so the data nobody named is never lost to one press.
-    state confirming_delete: Bool = false
     let scan = lib.face_scans.first()
     let on = if let s = scan { s.on } else { false }
     let state = if let s = scan { s.state } else { "" }
@@ -2131,23 +2130,9 @@ view face_recognition(lib: Library) {
             }
         }
         if scanned > 0 or not lib.suggestions.filter(x -> not x.sent).is_empty() {
-            if confirming_delete {
-                row(gap: .related, align: .center, wrap: true) {
-                    ui.Text(
-                        "Delete the faces nobody named on this device? The people you named stay.",
-                        role: .caption,
-                    )
-                    ui.Button("Delete face data on this device", icon: .trash, role: .destructive) {
-                        on press: delete_face_data(lib).then(set(confirming_delete, false))
-                    }
-                    ui.Button("Keep it") {
-                        on press: set(confirming_delete, false)
-                    }
-                }
-            } else {
-                ui.Button("Delete local face data", icon: .trash) {
-                    on press: set(confirming_delete, true)
-                }
+            // The system asks the person once before it acts, and says what it deletes.
+            ui.Button("Delete local face data", icon: .trash, role: .destructive) {
+                on press: delete_face_data(lib)
             }
         }
     }

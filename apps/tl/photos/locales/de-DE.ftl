@@ -804,9 +804,6 @@ d-c5ramr5n = Importfortschritt
 
 d-ztmmdu2j = Gesichtserkennung
     .w-stop-people-scan = Personensuche stoppen
-    .w-delete-the-faces-nobody-named-on = Die Gesichter löschen, die niemand auf diesem Gerät benannt hat? Die Personen, die du benannt hast, bleiben.
-    .w-delete-face-data-on-this-device = Gesichtsdaten auf diesem Gerät löschen
-    .w-keep-it = Behalten
     .w-on-device-recognition = Erkennung auf dem Gerät
     .w-recognize-faces-in-the-photos-on = Gesichter in den Fotos auf diesem Gerät erkennen
     .w-recognition-is-off-turn-it-on = Die Erkennung ist aus. Schalte sie ein, um Vorschläge von diesem Gerät zu bekommen.

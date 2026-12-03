@@ -172,6 +172,9 @@ mod cases {
 
     struct Gallery {
         rt: Runtime,
+        /// The store the runtime writes through, kept to take a change back as the system's Undo
+        /// does.
+        store: ResourceStore,
         app: App,
         lib: ResourceRef,
         device: Files,
@@ -201,11 +204,8 @@ mod cases {
         }
 
         fn new() -> Self {
-            let rt = Runtime::new(
-                ResourceStore::in_memory(),
-                crate::common::TestAuthority::new(),
-            )
-            .unwrap();
+            let store = ResourceStore::in_memory();
+            let rt = Runtime::new(store.clone(), crate::common::TestAuthority::new()).unwrap();
             // The device's image model is the platform's own package, read as an app reads it.
             let package = tilolang_tilo::platform::platform_packages()
                 .expect("the platform packages read")
@@ -250,6 +250,7 @@ mod cases {
             let lib = rt.create_root("Library").unwrap();
             Self {
                 rt,
+                store,
                 app,
                 lib,
                 device,
@@ -2146,31 +2147,107 @@ mod cases {
             );
         }
 
-        phase deleting_this_device_s_face_data_is_asked_twice;
+        phase deleting_this_device_s_face_data_is_asked_once;
         {
             let g = Gallery::new();
             g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
             g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
             g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
-            let mut page = g.open("face_recognition", vec![Value::resource(&g.lib)]);
-            // The first press only asks: the faces nobody named are still there.
-            let ask = Gallery::control(&page, "ui.Button", "label", "Delete local face data");
-            page.press(&ask).unwrap();
-            page.poll_patches().unwrap();
+            let page = g.open("face_recognition", vec![Value::resource(&g.lib)]);
+            // The one press asks: the system's own question, and the faces nobody named are
+            // still there until the person says yes.
+            let delete = Gallery::control(&page, "ui.Button", "label", "Delete local face data");
+            let asked = page.press(&delete).unwrap();
+            assert!(
+                matches!(asked, InvokeOutcome::Asked(_)),
+                "the press asks the person once: {asked:?}"
+            );
             assert_eq!(g.records("suggestions").len(), 1, "nothing is deleted by the ask");
             assert!(
-                Gallery::labels(&page).iter().any(|l| l == "Delete face data on this device"),
-                "the second press is the one that deletes: {:?}",
+                !Gallery::labels(&page)
+                    .iter()
+                    .any(|l| l == "Delete face data on this device"),
+                "the app draws no second question of its own: {:?}",
                 Gallery::labels(&page)
             );
-            let delete = Gallery::control(
-                &page,
-                "ui.Button",
-                "label",
-                "Delete face data on this device",
+            let (call, values) = g.vision.question();
+            match g
+                .rt
+                .invoke_admitted(&me(), (call.as_str(), values), None)
+                .expect("the person's yes")
+            {
+                InvokeOutcome::Done(_) => {}
+                other => panic!("the yes deletes the face data: {other:?}"),
+            }
+            assert!(g.records("suggestions").is_empty(), "the one yes deletes");
+        }
+
+        phase a_shift_press_deletes_the_face_data_without_asking;
+        {
+            let g = Gallery::new();
+            g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
+            g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            assert_eq!(g.records("suggestions").len(), 1);
+            let page = g.open("face_recognition", vec![Value::resource(&g.lib)]);
+            let delete = Gallery::control(&page, "ui.Button", "label", "Delete local face data");
+            // The change is one Undo takes back, so Shift held is the person's yes to the
+            // system's question and the faces go without one.
+            let deleted = page
+                .fire_held(
+                    &delete,
+                    "press",
+                    None,
+                    None,
+                    tilolang_runtime::Held {
+                        shift: true,
+                        ..tilolang_runtime::Held::default()
+                    },
+                )
+                .expect("the press runs");
+            assert!(
+                matches!(deleted, InvokeOutcome::Done(_)),
+                "Shift answers the system's question: {deleted:?}"
             );
-            page.press(&delete).unwrap();
-            assert!(g.records("suggestions").is_empty(), "the second press deletes");
+            assert!(g.vision.question.borrow().is_none(), "nothing is asked");
+            assert!(g.records("suggestions").is_empty(), "the faces are gone");
+        }
+
+        phase undoing_the_deletion_brings_the_face_data_back;
+        {
+            let g = Gallery::new();
+            g.call("import_photo", vec![Value::resource(&g.lib), g.chosen("Harbour.png")]);
+            g.call("set_recognition", vec![Value::resource(&g.lib), Value::Bool(true)]);
+            g.call_and_approve("scan_faces", vec![Value::resource(&g.lib)]);
+            let scanned = g.ids_of(&g.scan(), "scanned");
+            assert!(!scanned.is_empty(), "the scan read the photos it found");
+            assert_eq!(g.records("suggestions").len(), 1);
+            let page = g.open("face_recognition", vec![Value::resource(&g.lib)]);
+            let delete = Gallery::control(&page, "ui.Button", "label", "Delete local face data");
+            let asked = page.press(&delete).unwrap();
+            assert!(matches!(asked, InvokeOutcome::Asked(_)), "the press asks: {asked:?}");
+            let (call, values) = g.vision.question();
+            g.rt
+                .invoke_admitted(&me(), (call.as_str(), values), None)
+                .expect("the person's yes");
+            assert!(g.records("suggestions").is_empty(), "the yes deletes");
+            assert!(g.ids_of(&g.scan(), "scanned").is_empty(), "and what the scan had read");
+            // The system's Undo takes the deletion back, so the action is one a person can take
+            // back: the faces nobody named and the photos the scan had read return.
+            assert!(
+                g.store.undo_last(Some(&me())).expect("the undo runs"),
+                "there is a step to take back"
+            );
+            assert_eq!(
+                g.records("suggestions").len(),
+                1,
+                "the suggestions are back"
+            );
+            assert_eq!(
+                g.ids_of(&g.scan(), "scanned"),
+                scanned,
+                "and the photos the scan had read"
+            );
         }
 
         phase a_person_is_renamed_and_forgotten;
