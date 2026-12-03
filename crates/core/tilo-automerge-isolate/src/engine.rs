@@ -220,14 +220,30 @@ fn parse_alone(chunk: crate::precheck::Chunk<'_>) -> Result<(), Rejected> {
 
 /// [`apply`] without the standalone parse: for bytes already shown to be
 /// complete, or produced by this process.
+///
+/// Changes alone are applied as [`crate::parse_changes`] reads them, which is
+/// what loading them does: the checks that read a write before it is applied
+/// have usually read the same bytes already, and each reading verifies every
+/// change's hash again.
 pub(crate) fn apply_trusted(
     doc: &mut AutoCommit,
     incoming: &[u8],
     dependencies: Dependencies,
 ) -> Result<Applied, Rejected> {
     let before = doc.get_heads();
-    doc.load_incoming(incoming)
-        .map_err(|e| Rejected::Invalid(e.to_string()))?;
+    let only_changes = crate::precheck::chunks(incoming).all(|chunk| {
+        matches!(
+            chunk.kind,
+            crate::precheck::CHANGE | crate::precheck::COMPRESSED_CHANGE
+        )
+    });
+    if only_changes {
+        let changes = crate::parsed::changes(incoming, crate::read_chunks)?;
+        doc.apply_incoming(changes)
+    } else {
+        doc.load_incoming(incoming).map(drop)
+    }
+    .map_err(|e| Rejected::Invalid(e.to_string()))?;
     if dependencies == Dependencies::RequireComplete && !doc.get_missing_deps(&[]).is_empty() {
         return Ok(Applied::MissingDependencies);
     }

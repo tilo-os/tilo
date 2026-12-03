@@ -323,6 +323,11 @@ pub fn parse_changes(bytes: &[u8]) -> Result<Vec<automerge::Change>, Rejected> {
 
 fn read_changes(bytes: &[u8]) -> Result<Vec<automerge::Change>, Rejected> {
     precheck::check(bytes, Isolate::shared().limits())?;
+    read_chunks(bytes)
+}
+
+/// [`parse_changes`] of bytes whose framing [`precheck`] already passed.
+fn read_chunks(bytes: &[u8]) -> Result<Vec<automerge::Change>, Rejected> {
     let mut parsed = Vec::new();
     for chunk in precheck::chunks(bytes) {
         if matches!(chunk.kind, precheck::CHANGE | precheck::COMPRESSED_CHANGE) {
