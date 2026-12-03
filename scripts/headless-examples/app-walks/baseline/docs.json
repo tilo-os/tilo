@@ -249,7 +249,7 @@
      "walked": true,
      "took_ms": 5988,
      "measured_ms": 1438,
-     "work_ms": 594,
+     "work_ms": 68,
      "waited_ms": 245,
      "shots_ms": 1446,
      "theme_wait_ms": 0,
