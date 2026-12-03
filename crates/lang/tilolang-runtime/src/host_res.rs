@@ -695,6 +695,32 @@ impl Core {
     /// A field of a record value built in the run, read where it was built.
     fn record_field(&self, rh: i32, fh: i32) -> HResult<Value> {
         let field = self.text(fh)?;
+        self.record_field_named(rh, &field)
+    }
+
+    /// The id a record value declares as its field `id`, by the name its type gives it.
+    fn record_id(&self, rh: i32) -> HResult<Value> {
+        let field = self.with_val(rh, |v| {
+            let Value::Rec(rec) = v else {
+                return trap("expected a record");
+            };
+            let registry = self.registry.borrow();
+            match registry
+                .type_info(&rec.ty)
+                .and_then(|(_, info)| info.fields.iter().find(|f| f.name == "id").cloned())
+            {
+                Some(f) => Ok(f.id),
+                None => trap(format!(
+                    "`{}` declares no id, and is no stored resource",
+                    rec.ty
+                )),
+            }
+        })?;
+        self.record_field_named(rh, &field)
+    }
+
+    /// The field `field` (by its id) of a record value built in the run.
+    fn record_field_named(&self, rh: i32, field: &str) -> HResult<Value> {
         self.with_val(rh, |v| {
             let Value::Rec(rec) = v else {
                 return trap("expected a record");
@@ -706,7 +732,7 @@ impl Core {
                     rec.ty
                 ));
             };
-            let f = field_in(&info, &field)?.clone();
+            let f = field_in(&info, field)?.clone();
             match rec.fields.get(&f.id) {
                 Some(held) => Ok(whole_map(f.kind, held.clone())),
                 None => match crate::value::declared_default(&f.ty, f.default.as_ref()) {
@@ -1608,6 +1634,17 @@ impl Core {
                 ret_i32(i32::from(is))
             }
             Imp::RefId => {
+                // A record value a service answered with (a sign-in's step, an account's row) is
+                // no stored resource: its id is the one it declares.
+                if self.with_val(a.h(0)?, |v| Ok(matches!(v, Value::Rec(_))))? {
+                    return match self.record_id(a.h(0)?)? {
+                        Value::Text(id) => self.ret_h(Value::Text(id)),
+                        other => trap(format!(
+                            "a record's declared id is text, not {}",
+                            other.kind_name()
+                        )),
+                    };
+                }
                 let r = self.ref_arg(a.h(0)?)?;
                 self.ret_h(Value::Text(r.target.id_string()))
             }

@@ -50,6 +50,46 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
     // The accounts this pane shows: all of them, or the ones that feed the service it is scoped
     // to — an account's services reach further than its kind says (a mail account's calendars).
     let shown = a.accounts.filter(account -> in_scope(kind, account))
+    // What closing the key card clears: the key the server presented, and whether to trust it.
+    let close_key = set(host_key_host, "")
+        .then(set(host_key_port, 0))
+        .then(set(host_key_fingerprint, ""))
+        .then(set(host_key_pinned, ""))
+        .then(set(host_key_changed, false))
+        .then(set(host_key_trust, false))
+    // Every form closed and emptied, as an account added leaves them: no password, code or
+    // server key outlives the form it was typed into.
+    let clear_forms = set(form, false)
+        .then(set(problem, ""))
+        .then(set(editing, ""))
+        .then(set(name, ""))
+        .then(set(address, ""))
+        .then(set(username, ""))
+        .then(set(incoming, ""))
+        .then(set(outgoing, ""))
+        .then(set(password, ""))
+        .then(set(identities, ""))
+        .then(set(cloud_kind, ""))
+        .then(set(cloud_name, ""))
+        .then(set(cloud_server, ""))
+        .then(set(cloud_username, ""))
+        .then(set(cloud_password, ""))
+        .then(set(cloud_share, ""))
+        .then(set(cloud_guest, false))
+        .then(set(cloud_key, false))
+        .then(set(cloud_read_only, false))
+        .then(set(sign_in, ""))
+        .then(set(sign_in_open, ""))
+        .then(set(sign_in_prompt, ""))
+        .then(set(sign_in_code, ""))
+        .then(set(sign_in_item, ""))
+        .then(set(sign_in_choices, []))
+        .then(close_key)
+    // What choosing another form and every Cancel start with: a sign-in still waiting is
+    // cancelled at the service, then every form is cleared.
+    let close_forms = if sign_in != "" {
+        accounts.cancel_sign_in(signIn: sign_in).then(clear_forms)
+    } else { clear_forms }
     ui.Section("Connected accounts") {
         if shown.is_empty()
             and (a.connected.is_empty() and a.connections.all(c -> c.held) or kind != .none) {
@@ -116,7 +156,10 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                             if account.kind == .mail {
                                 if kind == .none {
                                     ui.MenuItem("Edit") {
-                                        on choose: set(editing, account.id)
+                                        on choose: close_forms
+                                            .then(
+                                                set(editing, account.id),
+                                            )
                                             .then(
                                                 set(name, account.name),
                                             )
@@ -131,9 +174,6 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                             )
                                             .then(
                                                 set(outgoing, account.outgoing),
-                                            )
-                                            .then(
-                                                set(password, ""),
                                             )
                                             .then(
                                                 set(identities, account.identities.join(", ")),
@@ -392,9 +432,6 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
         }
     }
     ui.Section("Connect an account") {
-        if problem != "" {
-            ui.Banner("The account was not added", message: problem, kind: .warning)
-        }
         ui.Text(
             if kind == .calendar {
                 "Calendar accounts are connected here, once, for the whole workspace."
@@ -408,25 +445,12 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
             if kind == .none {
                 // iCloud brings the account's mail and calendars from one Apple ID and its
                 // app-specific password, the one provider with a sign-in of its own.
-                ui.Button("iCloud", icon: .cloud) {
-                    on press: set(editing, "")
-                        .then(set(form, false))
-                        .then(set(cloud_kind, "icloud-account"))
-                        .then(set(address, ""))
-                        .then(set(password, ""))
+                ui.Button("iCloud", icon: .cloud, toggled: cloud_kind == "icloud-account") {
+                    on press: close_forms.then(set(cloud_kind, "icloud-account"))
                 }
             }
-            ui.Button("Connect", icon: .plus) {
-                on press: set(editing, "")
-                    .then(set(name, ""))
-                    .then(set(address, ""))
-                    .then(set(username, ""))
-                    .then(set(incoming, ""))
-                    .then(set(outgoing, ""))
-                    .then(set(password, ""))
-                    .then(set(identities, ""))
-                    .then(set(cloud_kind, ""))
-                    .then(set(form, true))
+            ui.Button("Connect", icon: .plus, toggled: form and editing == "") {
+                on press: close_forms.then(set(form, true))
             }
         }
         ui.MenuButton(
@@ -434,32 +458,12 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
             icon: .plus,
         ) {
             if kind == .none {
-                ui.MenuItem("Email") {
-                    on choose: set(editing, "")
-                        .then(set(name, ""))
-                        .then(set(address, ""))
-                        .then(set(username, ""))
-                        .then(set(incoming, ""))
-                        .then(set(outgoing, ""))
-                        .then(set(password, ""))
-                        .then(set(identities, ""))
-                        .then(set(cloud_kind, ""))
-                        .then(set(form, true))
+                ui.MenuItem("Email", checked: form and editing == "") {
+                    on choose: close_forms.then(set(form, true))
                 }
             }
-            ui.MenuItem("Calendar server (CalDAV)") {
-                on choose: set(form, false)
-                    .then(set(password, ""))
-                    .then(set(cloud_kind, "caldav"))
-                    .then(set(cloud_name, ""))
-                    .then(set(cloud_server, ""))
-                    .then(set(cloud_username, ""))
-                    .then(set(cloud_password, ""))
-                    .then(set(cloud_read_only, false))
-                    .then(set(sign_in, ""))
-                    .then(set(sign_in_open, ""))
-                    .then(set(sign_in_prompt, ""))
-                    .then(set(sign_in_code, ""))
+            ui.MenuItem("Calendar server (CalDAV)", checked: cloud_kind == "caldav") {
+                on choose: close_forms.then(set(cloud_kind, "caldav"))
             }
             for storage in [
                 "nextcloud",
@@ -489,32 +493,20 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                         } else if storage == "smb" {
                             "Windows share (SMB)"
                         } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
+                        checked: cloud_kind == storage,
                     ) {
-                        on choose: set(form, false)
-                            .then(set(password, ""))
-                            .then(set(cloud_kind, storage))
-                            .then(set(cloud_name, ""))
-                            .then(set(cloud_server, ""))
-                            .then(set(cloud_username, ""))
-                            .then(set(cloud_password, ""))
-                            .then(set(cloud_share, ""))
-                            .then(set(cloud_guest, false))
-                            .then(set(cloud_key, false))
-                            .then(set(host_key_host, ""))
-                            .then(set(host_key_port, 0))
-                            .then(set(host_key_fingerprint, ""))
-                            .then(set(host_key_pinned, ""))
-                            .then(set(host_key_changed, false))
-                            .then(set(host_key_trust, false))
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_open, ""))
-                            .then(set(sign_in_prompt, ""))
-                            .then(set(sign_in_code, ""))
+                        on choose: close_forms.then(set(cloud_kind, storage))
                     }
                 }
             }
         }
-        if cloud_kind == "icloud-account" {
+    }
+    // The open form, under a heading of its own as each cloud form has.
+    if cloud_kind == "icloud-account" {
+        ui.Section("Connect iCloud Mail and Calendar") {
+            if problem != "" {
+                ui.Banner("The account was not added", message: problem, kind: .warning)
+            }
             ui.Text(
                 "iCloud Mail and Calendar take an app-specific password. Make one on Apple's account page under Sign-In and Security, then paste it here.",
                 role: .caption,
@@ -530,9 +522,6 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 )
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Cancel") {
-                    on press: set(cloud_kind, "").then(set(address, "")).then(set(password, ""))
-                }
                 ui.Button("Add account", role: .primary) {
                     on press: {
                         let why = add_mail_account(
@@ -547,16 +536,23 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                             incomingPort: .some(993),
                             outgoingPort: .some(587),
                         )
-                        if why == "" {
-                            set(problem, "")
-                                .then(set(cloud_kind, ""))
-                                .then(set(address, ""))
-                                .then(set(password, ""))
-                        } else { set(problem, why) }
+                        if why == "" { clear_forms } else { set(problem, why) }
                     }
                 }
+                ui.Button("Cancel") {
+                    on press: close_forms
+                }
             }
-        } else if form {
+        }
+    } else if form {
+        ui.Section(
+            if editing == "" {
+                "Connect an email account"
+            } else if name == "" { "Edit the account" } else { "Edit {name}" },
+        ) {
+            if problem != "" {
+                ui.Banner("The account was not added", message: problem, kind: .warning)
+            }
             ui.Text(
                 if editing == "" {
                     "An account's password is sealed in this workspace's vault. Every member reads the account, and nobody reads its password back."
@@ -719,21 +715,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                 outgoing: outgoing,
                                 sign_in: sign_in_item,
                             )
-                            if why == "" {
-                                set(problem, "")
-                                    .then(set(form, false))
-                                    .then(set(editing, ""))
-                                    .then(set(sign_in_item, ""))
-                                    .then(
-                                        set(sign_in_choices, []),
-                                    )
-                                    .then(set(address, ""))
-                                    .then(set(username, ""))
-                                    .then(set(incoming, ""))
-                                    .then(set(outgoing, ""))
-                                    .then(set(password, ""))
-                                    .then(set(identities, ""))
-                            } else { set(problem, why) }
+                            if why == "" { clear_forms } else { set(problem, why) }
                         }
                     }
                 } else {
@@ -751,31 +733,17 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                 password: password,
                                 identities: identities.split(",").filter(i -> i != ""),
                             )
-                            if why == "" {
-                                set(problem, "")
-                                    .then(set(form, false))
-                                    .then(set(editing, ""))
-                                    .then(set(name, ""))
-                                    .then(set(address, ""))
-                                    .then(set(username, ""))
-                                    .then(set(incoming, ""))
-                                    .then(set(outgoing, ""))
-                                    .then(set(password, ""))
-                                    .then(set(identities, ""))
-                            } else { set(problem, why) }
+                            if why == "" { clear_forms } else { set(problem, why) }
                         }
                     }
                 }
                 ui.Button("Cancel") {
-                    on press: set(form, false)
-                        .then(set(editing, ""))
-                        .then(set(password, ""))
-                        .then(set(sign_in_item, ""))
+                    on press: close_forms
                 }
             }
         }
     }
-    // An iCloud account's own form stands above; every other cloud kind has this one.
+    // Every other cloud kind's form.
     if cloud_kind != "" and cloud_kind != "icloud-account" {
         ui.Section(
             if cloud_kind == "nextcloud" {
@@ -905,8 +873,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                     name: cloud_name,
                                     readOnly: cloud_read_only,
                                 )
-                                .then(set(cloud_password, ""))
-                                .then(set(cloud_kind, ""))
+                                .then(clear_forms)
                         }
                     } else if cloud_kind == "nextcloud" {
                         ui.Button("Continue", role: .primary) {
@@ -983,11 +950,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                         }
                     }
                     ui.Button("Cancel") {
-                        on press: set(cloud_kind, "")
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_open, ""))
-                            .then(set(sign_in_prompt, ""))
-                            .then(set(sign_in_code, ""))
+                        on press: close_forms
                     }
                 }
             }
@@ -1012,12 +975,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                 signIn: sign_in,
                                 code: sign_in_code,
                             )
-                            .then(set(cloud_kind, ""))
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_open, ""))
-                            .then(set(sign_in_prompt, ""))
-                            .then(set(sign_in_code, ""))
-                            .then(set(cloud_password, ""))
+                            .then(clear_forms)
                     }
                 }
             }
@@ -1047,10 +1005,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 ui.Text(host_key_fingerprint, role: .code)
                 row(gap: .related, align: .center) {
                     ui.Button("Close") {
-                        on press: set(host_key_fingerprint, "")
-                            .then(set(host_key_pinned, ""))
-                            .then(set(host_key_changed, false))
-                            .then(set(host_key_trust, false))
+                        on press: close_key
                     }
                 }
             } else if host_key_trust {
@@ -1064,34 +1019,10 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 )
                 row(gap: .related, align: .center) {
                     ui.Button("Trust", role: .primary) {
-                        on press: accounts
-                            .trust_host_key(signIn: sign_in)
-                            .then(set(cloud_kind, ""))
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_open, ""))
-                            .then(set(sign_in_prompt, ""))
-                            .then(set(sign_in_code, ""))
-                            .then(set(host_key_host, ""))
-                            .then(set(host_key_port, 0))
-                            .then(set(host_key_fingerprint, ""))
-                            .then(set(host_key_pinned, ""))
-                            .then(set(host_key_changed, false))
-                            .then(set(host_key_trust, false))
+                        on press: accounts.trust_host_key(signIn: sign_in).then(clear_forms)
                     }
                     ui.Button("Cancel") {
-                        on press: accounts
-                            .cancel_sign_in(signIn: sign_in)
-                            .then(set(cloud_kind, ""))
-                            .then(set(sign_in, ""))
-                            .then(set(sign_in_open, ""))
-                            .then(set(sign_in_prompt, ""))
-                            .then(set(sign_in_code, ""))
-                            .then(set(host_key_host, ""))
-                            .then(set(host_key_port, 0))
-                            .then(set(host_key_fingerprint, ""))
-                            .then(set(host_key_pinned, ""))
-                            .then(set(host_key_changed, false))
-                            .then(set(host_key_trust, false))
+                        on press: close_forms
                     }
                 }
             } else {
@@ -1103,10 +1034,7 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 ui.Text(host_key_fingerprint, role: .code)
                 row(gap: .related, align: .center) {
                     ui.Button("Close") {
-                        on press: set(host_key_fingerprint, "")
-                            .then(set(host_key_pinned, ""))
-                            .then(set(host_key_changed, false))
-                            .then(set(host_key_trust, false))
+                        on press: close_key
                     }
                 }
             }
