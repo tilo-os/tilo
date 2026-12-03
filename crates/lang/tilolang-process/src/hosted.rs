@@ -3103,8 +3103,9 @@ impl Hosted {
         if !pressed {
             return;
         }
-        // A press on the system's surfaces, delivered here, is no press of the window's (zero).
-        let press = press.unwrap_or(0);
+        // A call delivered here is no press of the window's: what it made is not held behind the
+        // window's own last press, nor dropped for what was typed after it.
+        let press = press.unwrap_or_else(|| self.instance.delivered_press());
         for anchor in &output.resources {
             if primary {
                 self.instance.opens_what_it_made(press, anchor.clone());

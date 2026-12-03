@@ -670,6 +670,8 @@ pub struct Instance {
     /// the window sent while the instance was busy is taken as one change, and counted as the
     /// gestures it was, so the window knows the values the app sends after it took them all.
     taking: u64,
+    /// How many calls the system delivered to the instance ([`Self::delivered_press`]).
+    delivered: u64,
     /// How many presses the instance ran in order: an invocation is run by the host after the
     /// presses it came with, so a later press can run before it.
     ran: u64,
@@ -830,6 +832,7 @@ impl Instance {
             ahead: std::collections::VecDeque::new(),
             moved_on_after: 0,
             taking: 1,
+            delivered: 0,
             ran: 0,
             ran_ahead: BTreeSet::new(),
             fired_told: 0,
@@ -1120,6 +1123,15 @@ impl Instance {
         };
         let payload = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
         crate::share::answer(&payload, app, self.link_home.as_ref())
+    }
+
+    /// The number of a call the system delivered (a press on its surfaces, an agent's call): no
+    /// press of the window's. It is numbered from the top of the range down, where the window
+    /// numbers its own presses up from one, so what it made is shown as one press of its own,
+    /// never held behind the window's last press nor dropped for what was typed after it.
+    pub fn delivered_press(&mut self) -> u64 {
+        self.delivered = self.delivered.saturating_add(1);
+        u64::MAX.saturating_sub(self.delivered)
     }
 
     /// Show what a step made for the window's `press` that caused it, as a press of the action
@@ -4755,16 +4767,18 @@ type Queued = Vec<(u64, String)>;
 /// press made, and nothing more of it. A window shows one page, so a press that made several (a
 /// bulk import, a pair) shows the first, never a pile of pages — whichever way the press reached
 /// the window: a control of the window, the palette, or the system's surfaces. A press's opens
-/// come before its shows.
+/// come before its shows. A call numbered zero is no press of the window's (one the system
+/// delivered, a scenario's step): each is its own, shown in the order it came.
 fn one_per_press(opens: Queued, shows: Queued) -> (Queued, Queued) {
     let mut answered = std::collections::HashSet::new();
+    let mut first = |press: u64| press == 0 || answered.insert(press);
     let opens = opens
         .into_iter()
-        .filter(|(press, _)| answered.insert(*press))
+        .filter(|(press, _)| first(*press))
         .collect();
     let shows = shows
         .into_iter()
-        .filter(|(press, _)| answered.insert(*press))
+        .filter(|(press, _)| first(*press))
         .collect();
     (opens, shows)
 }

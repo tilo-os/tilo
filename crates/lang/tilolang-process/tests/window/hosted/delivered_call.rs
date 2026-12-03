@@ -535,6 +535,46 @@ fn a_pressed_new_book_delivered_from_the_system_opens_it() {
     );
 }
 
+// USER REQUIREMENT: a press on the system's surfaces moves the window even after the person
+// pressed and typed in it: it is a press of its own, not the window's last one.
+#[test]
+fn a_pressed_call_from_the_system_after_typing_in_the_window_opens_what_it_made() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::new(HANDMADE, "ada");
+    session.settle();
+    press_pair(&mut session);
+    session.window.type_text("Notes on the first");
+    session.settle();
+    let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
+    let new_book = crate::change_marks::action_id(&mut session, &root, "New book");
+    let pressed = ui::tilo_actions::ActionContext {
+        pressed: true,
+        ..ui::tilo_actions::ActionContext::default()
+    };
+    let made = session
+        .invoke(
+            None,
+            Some(&pressed),
+            &root,
+            &new_book,
+            &serde_json::Map::new(),
+        )
+        .expect("the book is made");
+    let [book] = made.resources.as_slice() else {
+        panic!("the answer names the book: {made:?}");
+    };
+    let (title, places) = shown(&mut session);
+    assert_eq!(
+        title.as_deref(),
+        Some("Untitled"),
+        "the window shows the new book"
+    );
+    assert!(
+        places.contains(book),
+        "its page is the new book: {places:?}"
+    );
+}
+
 // USER REQUIREMENT: an agent's new item never moves the window someone is looking at.
 #[test]
 fn an_agents_new_book_leaves_the_window_where_it_was() {
