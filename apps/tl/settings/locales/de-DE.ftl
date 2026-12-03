@@ -574,6 +574,7 @@ d-i67tvpqg = Settings window
     .w-connect-an-email-account = E-Mail-Konto verbinden
     .w-edit-the-account = Konto bearbeiten
     .w-edit-2 = { $name } bearbeiten
+    .w-sign-in-to-again = Erneut bei { $signing_again } anmelden
     .w-connect-a-webdav-server = WebDAV-Server verbinden
     .w-the-server-s-address-its-user = Die Adresse des Servers, sein Benutzername und sein Passwort. Seine Dateien werden in Dateien eingebunden.
     .w-the-server-s-address-its-user-2 = Die Adresse des Servers, sein Benutzername und sein Passwort. Seine Dateien werden in Dateien eingebunden.

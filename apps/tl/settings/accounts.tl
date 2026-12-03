@@ -36,6 +36,9 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
     state sign_in_prompt: Text = ""
     state sign_in_code: Text = ""
     state sign_in_item: Text = ""
+    // The account a sign-in begun from its menu signs in again, by name: that sign-in waits
+    // under a heading of its own, with no form open.
+    state signing_again: Text = ""
     state sign_in_choices: List<accounts.MailSignIn> = []
     // An SFTP server's key, as the sign-in or the account's check answered it.
     state host_key_host: Text = ""
@@ -83,12 +86,14 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
         .then(set(sign_in_prompt, ""))
         .then(set(sign_in_code, ""))
         .then(set(sign_in_item, ""))
+        .then(set(signing_again, ""))
         .then(set(sign_in_choices, []))
         .then(close_key)
-    // What choosing another form and every Cancel start with: a sign-in still waiting is
-    // cancelled at the service, then every form is cleared.
+    // What choosing another form and every Cancel start with: every form is cleared, then a
+    // sign-in still waiting is cancelled at the service, by the id it had. Clearing first means
+    // a sign-in the service already ended never holds a form open.
     let close_forms = if sign_in != "" {
-        accounts.cancel_sign_in(signIn: sign_in).then(clear_forms)
+        clear_forms.then(accounts.cancel_sign_in(signIn: sign_in))
     } else { clear_forms }
     ui.Section("Connected accounts") {
         if shown.is_empty()
@@ -196,9 +201,17 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                                     account: account.id,
                                                     mail: true,
                                                 )
-                                                set(sign_in, step.id)
+                                                // Any open form closes, and a sign-in waiting
+                                                // before this one is cancelled.
+                                                close_forms
+                                                    .then(
+                                                        set(sign_in, step.id),
+                                                    )
                                                     .then(
                                                         set(sign_in_open, step.open),
+                                                    )
+                                                    .then(
+                                                        set(signing_again, account.name),
                                                     )
                                             }
                                         }
@@ -624,6 +637,8 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                     )
                     ui.Button("Sign in with Google", size: .small) {
                         on press: {
+                            // The sign-in waiting when this one begins, cancelled once this one waits.
+                            let waiting = sign_in
                             let step = accounts.begin_sign_in(
                                 provider: "google",
                                 address: address,
@@ -633,12 +648,19 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                             set(sign_in, step.id)
                                 .then(set(sign_in_open, step.open))
                                 .then(
-                                    set(sign_in_prompt, step.code),
+                                    if waiting != "" {
+                                        set(sign_in_prompt, step.code)
+                                            .then(
+                                                accounts.cancel_sign_in(signIn: waiting),
+                                            )
+                                    } else { set(sign_in_prompt, step.code) },
                                 )
                         }
                     }
                     ui.Button("Sign in with Microsoft", size: .small) {
                         on press: {
+                            // The sign-in waiting when this one begins, cancelled once this one waits.
+                            let waiting = sign_in
                             let step = accounts.begin_sign_in(
                                 provider: "microsoft",
                                 address: address,
@@ -648,7 +670,12 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                             set(sign_in, step.id)
                                 .then(set(sign_in_open, step.open))
                                 .then(
-                                    set(sign_in_prompt, step.code),
+                                    if waiting != "" {
+                                        set(sign_in_prompt, step.code)
+                                            .then(
+                                                accounts.cancel_sign_in(signIn: waiting),
+                                            )
+                                    } else { set(sign_in_prompt, step.code) },
                                 )
                         }
                     }
@@ -878,6 +905,8 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                     } else if cloud_kind == "nextcloud" {
                         ui.Button("Continue", role: .primary) {
                             on press: {
+                                // The sign-in waiting when this one begins, cancelled once this one waits.
+                                let waiting = sign_in
                                 let step = accounts.begin_sign_in(
                                     provider: "nextcloud",
                                     server: cloud_server,
@@ -891,13 +920,20 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                         set(sign_in_open, step.open),
                                     )
                                     .then(
-                                        set(sign_in_prompt, step.code),
+                                        if waiting != "" {
+                                            set(sign_in_prompt, step.code)
+                                                .then(
+                                                    accounts.cancel_sign_in(signIn: waiting),
+                                                )
+                                        } else { set(sign_in_prompt, step.code) },
                                     )
                             }
                         }
                     } else {
                         ui.Button("Continue", role: .primary) {
                             on press: {
+                                // The sign-in waiting when this one begins, cancelled once this one waits.
+                                let waiting = sign_in
                                 let step = accounts.begin_cloud_sign_in(
                                     kind: cloud_kind,
                                     name: cloud_name,
@@ -941,10 +977,20 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                                         set(cloud_password, ""),
                                     )
                                     .then(
-                                        set(
-                                            cloud_kind,
-                                            if step.id == "" { "" } else { cloud_kind },
-                                        ),
+                                        if waiting != "" {
+                                            set(
+                                                    cloud_kind,
+                                                    if step.id == "" { "" } else { cloud_kind },
+                                                )
+                                                .then(
+                                                    accounts.cancel_sign_in(signIn: waiting),
+                                                )
+                                        } else {
+                                            set(
+                                                cloud_kind,
+                                                if step.id == "" { "" } else { cloud_kind },
+                                            )
+                                        },
                                     )
                             }
                         }
@@ -988,6 +1034,21 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                         .then(set(sign_in_prompt, ""))
                         .then(set(sign_in_code, ""))
                 }
+            }
+        }
+    }
+    if sign_in != "" and signing_again != "" {
+        ui.Section("Sign in to {signing_again} again") {
+            if sign_in_open != "" {
+                ui.Link(sign_in_open, label: "Open the sign-in page")
+            }
+            ui.Text(
+                "Waiting for you to approve it in your browser. The account connects once you do.",
+                role: .caption,
+                secondary: true,
+            )
+            ui.Button("Cancel the sign-in") {
+                on press: close_forms
             }
         }
     }

@@ -635,7 +635,7 @@ impl crate::PersonServices {
         sign_in: &str,
         (workspace, root): (&str, &Path),
     ) -> Result<super::MailAccounts, String> {
-        cancel(&person, sign_in)?;
+        cancel(&person, sign_in);
         let listed = super::mail_accounts(&self.workspace_accounts(workspace).await?, root);
         self.person_settings_changed();
         Ok(listed)
@@ -1407,17 +1407,16 @@ async fn connector_sign_in(
     }
 }
 
-/// Stop waiting for the sign-in `sign_in` names, or forget one that failed.
-///
-/// # Errors
-/// No such sign-in was begun by this person.
-pub(super) fn cancel(person: &[u8; 32], sign_in: &str) -> Result<(), String> {
+/// Stop waiting for the sign-in `sign_in` names, or forget one that failed. One this person has
+/// no longer pending (it finished, took too long, or the daemon started again since) is stopped
+/// already: cancelling it is done, never an error, and another person's is left as it is.
+pub(super) fn cancel(person: &[u8; 32], sign_in: &str) {
     let mut entries = begun();
     let theirs = entries
         .get(sign_in)
         .is_some_and(|entry| &entry.person == person);
     if !theirs {
-        return Err("That sign-in was not begun here".into());
+        return;
     }
     if let Some(entry) = entries.remove(sign_in) {
         match entry.flow {
@@ -1430,8 +1429,6 @@ pub(super) fn cancel(person: &[u8; 32], sign_in: &str) -> Result<(), String> {
             _ => {}
         }
     }
-    drop(entries);
-    Ok(())
 }
 
 /// Stop waiting for the app's sign-in `cancel` names, answering the app it was for and the id,

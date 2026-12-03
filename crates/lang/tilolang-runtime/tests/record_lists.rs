@@ -65,6 +65,10 @@ action take_in(b: Board, names: List<Text>) -> Int {
     }
     b.trips.len()
 }
+
+action step_id(b: Board) -> Text {
+    Step(instruction: "Arrive").id
+}
 "#;
 
     struct Trips {
@@ -199,5 +203,22 @@ action take_in(b: Board, names: List<Text>) -> Int {
             assert_eq!(out, InvokeOutcome::Done(Value::Int(2)), "nothing new");
             assert_eq!(t.names(), ["one again", "two"], "the known trip is changed");
         }
+    }
+
+    /// A record value is no stored resource: `.id` of one whose type declares no id says so,
+    /// rather than asking for a resource it never was. (A service's record that declares one
+    /// reads it; the accounts pane's sign-ins hold that.)
+    #[test]
+    fn a_record_value_with_no_id_says_so() {
+        let t = Trips::new();
+        let step_id = t.app.action("step_id");
+        let err =
+            t.rt.invoke_action(&me(), (step_id.as_str(), vec![Value::resource(&t.board)]))
+                .expect_err("a step declares no id");
+        assert!(
+            err.to_string()
+                .contains("declares no id, and is no stored resource"),
+            "{err}"
+        );
     }
 }

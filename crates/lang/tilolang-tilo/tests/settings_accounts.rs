@@ -10,7 +10,7 @@
     reason = "test assertions"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::json;
@@ -41,11 +41,16 @@ impl Invoker for Refusing {
 /// The settings window as a person opens it on its Accounts page, with the workspace's accounts
 /// in it.
 fn pane(host: &Host) -> ViewInstance {
+    pane_with(host, &json!([]))
+}
+
+/// The Accounts page with `accounts` connected.
+fn pane_with(host: &Host, accounts: &serde_json::Value) -> ViewInstance {
     set_reading(
         host,
         "accounts",
         &json!({
-            "accounts": [],
+            "accounts": accounts,
             "connected": [],
             "connections": [],
             "now_ms": 1_700_000_120_000_u64,
@@ -171,6 +176,8 @@ fn an_add_the_service_takes_closes_the_form() {
 struct Signing {
     called: Rc<RefCell<Vec<String>>>,
     callees: Rc<Callees>,
+    /// The service refuses every cancel, as one it cannot be reached for is.
+    refusing: Rc<Cell<bool>>,
 }
 
 impl Default for Signing {
@@ -185,6 +192,7 @@ impl Default for Signing {
                     .collect(),
                 ..Callees::default()
             }),
+            refusing: Rc::default(),
         }
     }
 }
@@ -196,27 +204,52 @@ impl Invoker for Signing {
         };
         // The service's verbs are named with dashes (`begin-sign-in`), the code's with underscores.
         let name = name.replace('-', "_");
-        self.called.borrow_mut().push(name.clone());
+        let Invocation::Action { args, .. } = invocation else {
+            return Invoked::Done(Value::Unit);
+        };
+        // A cancel is recorded with the sign-in it names.
+        let named = args.iter().find(|(arg, _)| arg == "signIn").map_or(
+            String::new(),
+            |(_, id)| match id {
+                Value::Text(id) => format!(" {id}"),
+                other => panic!("a sign-in is named by its id, not {other:?}"),
+            },
+        );
+        self.called.borrow_mut().push(format!("{name}{named}"));
+        let begun = self
+            .called
+            .borrow()
+            .iter()
+            .filter(|call| call.starts_with("begin_sign_in"))
+            .count();
         match name.as_str() {
             "begin_sign_in" => self.callees.answered(
                 invocation,
                 Answered::Done(json!({"value": {
-                    "id": "sign-in-1",
+                    "id": format!("sign-in-{begun}"),
                     "open": "https://accounts.example/approve",
                     "code": "",
                 }})),
             ),
+            "cancel_sign_in" if self.refusing.get() => {
+                Invoked::Failed("The accounts service is not answering".to_owned())
+            }
             _ => Invoked::Done(Value::Unit),
         }
     }
 }
 
 impl Signing {
+    /// The actions called so far, in order.
+    fn calls(&self) -> Vec<String> {
+        self.called.borrow().clone()
+    }
+
     fn called(&self, action: &str) -> usize {
         self.called
             .borrow()
             .iter()
-            .filter(|name| *name == action)
+            .filter(|name| name.split(' ').next() == Some(action))
             .count()
     }
 }
@@ -367,8 +400,8 @@ fn choosing_another_form_cancels_a_waiting_sign_in() {
 
     choose(&mut view, "Nextcloud");
     assert_eq!(
-        service.called("cancel_sign_in"),
-        1,
+        service.calls(),
+        ["begin_sign_in", "cancel_sign_in sign-in-1"],
         "the waiting sign-in is cancelled at the service"
     );
     assert!(
@@ -379,4 +412,131 @@ fn choosing_another_form_cancels_a_waiting_sign_in() {
         "the pane waits on it no more"
     );
     control(&view, "ui.TextInput", "placeholder", "Server address");
+}
+
+/// The email form, with an address typed and a sign-in with Google waiting on it.
+fn waiting_on_google(view: &mut ViewInstance) {
+    press(view, "Connect");
+    type_into(
+        view,
+        "The address, such as you@example.com",
+        "lab@story.tilo.test",
+    );
+    press(view, "Sign in with Google");
+    control(view, "ui.Link", "label", "Open the sign-in page");
+}
+
+/// Whether the email form is open.
+fn email_form_open(view: &ViewInstance) -> bool {
+    view.tree()
+        .of_kind("ui.TextInput")
+        .into_iter()
+        .any(|field| {
+            field.props.get("placeholder")
+                == Some(&Value::text("The address, such as you@example.com"))
+        })
+}
+
+/// A cancel the service refuses holds no form open: Cancel closes the form, and so does choosing
+/// another, which opens once the person chooses it again. (A sign-in the service already ended
+/// is cancelled without a refusal; the service tests hold that.)
+#[test]
+fn a_refused_cancel_holds_no_form_open() {
+    let (host, _) = settings();
+    let service = Signing::default();
+    host.runtime().set_foreign_invoker(service.clone());
+    let mut view = pane(&host);
+
+    waiting_on_google(&mut view);
+    service.refusing.set(true);
+    let cancel = control(&view, "ui.Button", "label", "Cancel");
+    let _refused = view.press(&cancel);
+    view.poll_patches().expect("what Cancel left draws");
+    assert!(
+        !email_form_open(&view),
+        "Cancel closes the form: {:#?}",
+        view.tree()
+    );
+
+    service.refusing.set(false);
+    waiting_on_google(&mut view);
+    service.refusing.set(true);
+    let nextcloud = control(&view, "ui.MenuItem", "label", "Nextcloud");
+    let _refused = view.fire(&nextcloud, "choose");
+    view.poll_patches().expect("what the choice left draws");
+    assert!(!email_form_open(&view), "the email form closes");
+    choose(&mut view, "Nextcloud");
+    control(&view, "ui.TextInput", "placeholder", "Server address");
+}
+
+/// A second sign-in begun while one waits cancels the one waiting, and the pane waits on the
+/// second.
+#[test]
+fn a_sign_in_begun_while_one_waits_cancels_it_first() {
+    let (host, _) = settings();
+    let service = Signing::default();
+    host.runtime().set_foreign_invoker(service.clone());
+    let mut view = pane(&host);
+
+    waiting_on_google(&mut view);
+    press(&mut view, "Sign in with Microsoft");
+    let cancel = control(&view, "ui.Button", "label", "Cancel the sign-in");
+    view.press(&cancel).expect("the sign-in is cancelled");
+    view.poll_patches().expect("what the cancel left draws");
+    assert_eq!(
+        service.calls(),
+        [
+            "begin_sign_in",
+            "begin_sign_in",
+            "cancel_sign_in sign-in-1",
+            "cancel_sign_in sign-in-2",
+        ],
+        "the sign-in waiting is cancelled once the next waits, and Cancel cancels the next"
+    );
+}
+
+/// Signing in again from an account's menu closes the form that was open, and waits under a
+/// heading of its own with the page to open and a way to cancel it.
+#[test]
+fn signing_in_again_waits_where_the_person_sees_it() {
+    let (host, _) = settings();
+    let service = Signing::default();
+    host.runtime().set_foreign_invoker(service.clone());
+    let mut view = pane_with(
+        &host,
+        &json!([{
+            "id": "ada", "kind": "mail", "name": "Ada", "address": "ada@story.tilo.test",
+            "username": "ada", "provider": "google", "status": "needs-reconnect", "words": "",
+            "devices": [], "enabled": true, "incoming": "", "outgoing": "", "identities": [],
+            "calendars": [], "services": {"mail": true, "calendar": false, "files": false},
+            "filesMode": "", "paused": false, "service": "imap", "scope": "",
+        }]),
+    );
+    press(&mut view, "Connect");
+    assert!(email_form_open(&view), "the email form is open");
+
+    choose(&mut view, "Sign in again on Google's page");
+    assert!(!email_form_open(&view), "the email form closes");
+    assert!(
+        texts_of(view.tree())
+            .iter()
+            .any(|text| text == "Sign in to Ada again"),
+        "the sign-in waits under its own heading: {:#?}",
+        view.tree()
+    );
+    control(&view, "ui.Link", "label", "Open the sign-in page");
+
+    press(&mut view, "Cancel the sign-in");
+    assert_eq!(
+        service.calls(),
+        ["begin_sign_in", "cancel_sign_in sign-in-1"],
+        "Cancel cancels the sign-in at the service"
+    );
+    assert!(
+        view.tree()
+            .of_kind("ui.Link")
+            .into_iter()
+            .all(|link| link.props.get("label") != Some(&Value::text("Open the sign-in page"))),
+        "nothing waits any more"
+    );
 }

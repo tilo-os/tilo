@@ -194,20 +194,10 @@ async fn a_nextcloud_login_flow_keeps_the_account_and_its_calendar() {
         .unwrap(),
     );
     assert!(theirs.signing_in.is_empty());
-    assert!(
+    // Bob has no such sign-in pending, so his cancel is done at once and stops nothing of ada's.
+    let _: MailAccounts = answered(
         settled(bob_page.invoke(
             &caller(&bob_device),
-            asking(
-                workspace_accounts::CANCEL_SIGN_IN,
-                json!({"signIn": waiting.id})
-            ),
-        ))
-        .await
-        .is_err()
-    );
-    let stopped: MailAccounts = answered(
-        settled(page.invoke(
-            &ada,
             asking(
                 workspace_accounts::CANCEL_SIGN_IN,
                 json!({"signIn": waiting.id}),
@@ -216,7 +206,26 @@ async fn a_nextcloud_login_flow_keeps_the_account_and_its_calendar() {
         .await
         .unwrap(),
     );
+    let still: MailAccounts = answered(
+        settled(page.invoke(&ada, asking(workspace_accounts::LIST, json!({}))))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(still.signing_in.len(), 1, "ada's sign-in still waits");
+    let cancel = || {
+        page.invoke(
+            &ada,
+            asking(
+                workspace_accounts::CANCEL_SIGN_IN,
+                json!({"signIn": waiting.id}),
+            ),
+        )
+    };
+    let stopped: MailAccounts = answered(settled(cancel()).await.unwrap());
     assert!(stopped.signing_in.is_empty());
+    // A sign-in that already ended is stopped already: cancelling it again is done, not refused.
+    let again: MailAccounts = answered(settled(cancel()).await.unwrap());
+    assert!(again.signing_in.is_empty());
 }
 
 /// Under the default public-only reach, beginning a Nextcloud sign-in to an

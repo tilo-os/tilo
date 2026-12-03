@@ -705,14 +705,16 @@ impl Core {
                 return trap("expected a record");
             };
             let registry = self.registry.borrow();
-            match registry
-                .type_info(&rec.ty)
-                .and_then(|(_, info)| info.fields.iter().find(|f| f.name == "id").cloned())
+            let info = registry.type_info(&rec.ty).map(|(_, info)| info);
+            match info
+                .as_ref()
+                .and_then(|info| info.fields.iter().find(|f| f.name == "id"))
             {
-                Some(f) => Ok(f.id),
+                Some(f) => Ok(f.id.clone()),
                 None => trap(format!(
                     "`{}` declares no id, and is no stored resource",
-                    rec.ty
+                    info.as_ref()
+                        .map_or(rec.ty.as_str(), |info| info.name.as_str())
                 )),
             }
         })?;
