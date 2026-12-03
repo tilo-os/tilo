@@ -2441,6 +2441,7 @@ heavy = true
 [[check]]
 name = "window-connector"
 on = ["idle:120m", "stable"]
+cargo = "test --locked -p tilo-session --test it"
 # The video site's types kept in step with YouTube through the connector its daemon runs: the
 # client's play answer reaches its record and its window draws the player. The test installs the
 # Tube app from apps/tl, which a cargo-keyed tree leaves out, so this reads Git: the job gets the
