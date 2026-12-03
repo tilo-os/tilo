@@ -74,20 +74,6 @@ impl VmSize {
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|size| size.as_str() == name)
     }
-
-    #[must_use]
-    pub fn describe(self) -> String {
-        format!(
-            "{} ({} vCPU, {}, {} disk)",
-            self.as_str(),
-            self.vcpus(),
-            tilo_formats::sized_source(
-                self.memory_mib().saturating_mul(1 << 20),
-                tilo_formats::Units::Binary,
-            ),
-            tilo_formats::sized_source(self.disk_bytes(), tilo_formats::Units::Binary)
-        )
-    }
 }
 
 impl fmt::Display for VmSize {
@@ -128,9 +114,5 @@ mod tests {
             assert_eq!(json, format!("\"{size}\""));
         }
         assert_eq!(VmSize::parse("huge"), None);
-        assert_eq!(
-            VmSize::Large.describe(),
-            "large (8 vCPU, 16 GiB, 110 GiB disk)"
-        );
     }
 }

@@ -56,6 +56,8 @@ thiserror.workspace = true
 tilo-advisory-lock = { path = "../../platform/advisory-lock" }
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 tilo-files = { path = "../../platform/tilo-files", features = ["watch"] }
+# The sizes a plan refuses are read in the units the shared formatter names.
+tilo-formats = { path = "../../ui/tilo-formats" }
 # The billing periods of a server's offers to an account (`hosted::account`).
 jiff.workspace = true
 tilo-libvirt-domain = { path = "../libvirt-domain" }

@@ -268,6 +268,20 @@ impl Refusal {
     }
 }
 
+/// A size as a person reads it: its machine and disk, in the units the shared formatter names.
+fn describe_size(size: VmSize) -> String {
+    format!(
+        "{} ({} vCPU, {}, {} disk)",
+        size.as_str(),
+        size.vcpus(),
+        tilo_formats::sized_source(
+            size.memory_mib().saturating_mul(1 << 20),
+            tilo_formats::Units::Binary,
+        ),
+        tilo_formats::sized_source(size.disk_bytes(), tilo_formats::Units::Binary)
+    )
+}
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -289,7 +303,8 @@ impl fmt::Display for Refusal {
                 )
             }
             Self::SizeNotInPlan { size, allowed } => {
-                let allowed: Vec<String> = allowed.iter().map(|size| size.describe()).collect();
+                let allowed: Vec<String> =
+                    allowed.iter().map(|size| describe_size(*size)).collect();
                 if allowed.is_empty() {
                     write!(
                         f,
@@ -302,7 +317,7 @@ impl fmt::Display for Refusal {
                         "This workspace's Linux VM is {}, which your plan does not include. \
                          Your plan includes: {}. Choose one of those for the workspace, or \
                          upgrade the plan.",
-                        size.describe(),
+                        describe_size(*size),
                         allowed.join(", ")
                     )
                 }
