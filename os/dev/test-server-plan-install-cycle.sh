@@ -782,6 +782,9 @@ await_server_status() {
   printf '%s\n' "$output" >&2
   # What the owner's device knows of its servers, and what the machine itself last said.
   owner_cmd tilo server list 2>&1 | tee "$out/server-list-${2:-09-status}.txt" >&2 || true
+  # Where the plan stands: a server is listed only once its plan finished, so this names the
+  # step the machine still waits at.
+  owner_cmd tilo machine show "$plan_id" 2>&1 | tee "$out/machine-show-${2:-09-status}.txt" >&2 || true
   [ ! -f "$server_dir/serial.log" ] \
     || tr -d '\000' < "$server_dir/serial.log" | grep -viE 'recovery[ _-]?key' | tail -n 80 >&2 || true
   return 1
