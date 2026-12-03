@@ -83,7 +83,7 @@ pub fn replay(doc: &AutoCommit, workspace: &str) -> WorkspacePolicy {
 /// it.
 #[must_use]
 pub fn stored(doc: &AutoCommit, workspace: &str) -> WorkspacePolicy {
-    replayed(doc, workspace).policy
+    replayed(doc, workspace).policy.clone()
 }
 
 /// Whether the replay of `doc` moved the workspace's owner from the one its
@@ -96,20 +96,20 @@ pub fn owner_moved(doc: &AutoCommit, workspace: &str) -> bool {
 }
 
 /// The state `doc` reads as: what [`replay`] and [`owner_moved`] answer from.
-fn replayed(doc: &AutoCommit, workspace: &str) -> Replayed {
+fn replayed(doc: &AutoCommit, workspace: &str) -> std::sync::Arc<Replayed> {
     // A change is replayed where it is written and again where it is taken
     // in, from the same document state: the membership that state gives is
     // remembered by its heads. A document with a change still open is not
     // the state its heads name, and is replayed as it is.
     if doc.pending_ops() > 0 {
-        return replayed_from(doc, workspace);
+        return std::sync::Arc::new(replayed_from(doc, workspace));
     }
     let heads = doc.base_heads();
     if let Some(replayed) = recall(workspace, &heads) {
         return replayed;
     }
-    let replayed = replayed_from(doc, workspace);
-    keep(workspace, heads, replayed.clone());
+    let replayed = std::sync::Arc::new(replayed_from(doc, workspace));
+    keep(workspace, heads, std::sync::Arc::clone(&replayed));
     replayed
 }
 
@@ -151,7 +151,7 @@ pub struct Subject {
 /// says, and only of an operation its author was allowed to make.
 #[must_use]
 pub fn subjects(doc: &AutoCommit, workspace: &str) -> BTreeMap<OpId, Vec<Subject>> {
-    replayed(doc, workspace).applied
+    replayed(doc, workspace).applied.clone()
 }
 
 /// The people `op`, applied, is about.
@@ -177,7 +177,7 @@ fn subjects_of(op: &SignedMembershipOp) -> Vec<Subject> {
 }
 
 /// The document states whose membership was read, by workspace and heads.
-type States = std::sync::Mutex<crate::kept_states::KeptStates<Replayed>>;
+type States = std::sync::Mutex<crate::kept_states::KeptStates<std::sync::Arc<Replayed>>>;
 
 fn states() -> &'static States {
     static STATES: std::sync::OnceLock<States> = std::sync::OnceLock::new();
@@ -192,14 +192,14 @@ const REMEMBERED: usize = 8;
 /// The workspaces whose states are kept at once: a host's busy ones.
 const WORKSPACES: usize = 256;
 
-fn recall(workspace: &str, heads: &[automerge::ChangeHash]) -> Option<Replayed> {
+fn recall(workspace: &str, heads: &[automerge::ChangeHash]) -> Option<std::sync::Arc<Replayed>> {
     states()
         .lock()
         .ok()
         .and_then(|mut states| states.recall(workspace, heads))
 }
 
-fn keep(workspace: &str, heads: Vec<automerge::ChangeHash>, replayed: Replayed) {
+fn keep(workspace: &str, heads: Vec<automerge::ChangeHash>, replayed: std::sync::Arc<Replayed>) {
     if let Ok(mut states) = states().lock() {
         states.keep(workspace, heads, replayed);
     }
@@ -224,9 +224,10 @@ pub(crate) fn carry(
     if after.pending_ops() > 0 {
         return;
     }
-    let Some(mut replayed) = recall(workspace, before) else {
+    let Some(replayed) = recall(workspace, before) else {
         return;
     };
+    let mut replayed = std::sync::Arc::unwrap_or_clone(replayed);
     let Some(touched) = crate::workspace::rows::touched(after, changes) else {
         return;
     };
@@ -318,7 +319,7 @@ pub(crate) fn carry(
             "a carried membership applied the operations its state replays"
         );
     }
-    keep(workspace, after.base_heads(), replayed);
+    keep(workspace, after.base_heads(), std::sync::Arc::new(replayed));
 }
 
 /// [`replay`], read from the document.
@@ -389,7 +390,7 @@ fn note_grant_times(op: &SignedMembershipOp, times: &mut BTreeMap<GrantId, u64>)
 /// from the state the replay keeps, so a write and the lists after it pay for it once.
 #[must_use]
 pub fn grant_times(doc: &AutoCommit, workspace: &str) -> BTreeMap<GrantId, u64> {
-    replayed(doc, workspace).grant_times
+    replayed(doc, workspace).grant_times.clone()
 }
 
 /// [`heads`] of `doc`'s operations: those of a state whose membership was
@@ -407,7 +408,7 @@ pub fn heads_of(doc: &AutoCommit, workspace: &str) -> Vec<OpId> {
             heads(&ops(doc)).into_iter().collect(),
             "remembered membership heads are the state's"
         );
-        return found.heads.into_iter().collect();
+        return found.heads.iter().copied().collect();
     }
     heads(&ops(doc))
 }
@@ -1144,4 +1145,27 @@ pub(crate) fn raw(doc: &AutoCommit) -> BTreeMap<String, Vec<u8>> {
         }
     }
     held
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::members::op::tests_support::device;
+
+    #[test]
+    fn a_recalled_membership_is_one_shared_allocation() {
+        let owner = device(1);
+        let mut doc = AutoCommit::new();
+        doc.put(ROOT, "workspace", "the-shared-replay-test")
+            .unwrap();
+        doc.put(ROOT, "owner", hex::encode(owner.1.user_public_key))
+            .unwrap();
+        doc.commit();
+        let first = replayed(&doc, "the-shared-replay-test");
+        let second = replayed(&doc, "the-shared-replay-test");
+        assert!(
+            std::sync::Arc::ptr_eq(&first, &second),
+            "a recalled membership is handed out as the one kept state, not a copy"
+        );
+    }
 }
