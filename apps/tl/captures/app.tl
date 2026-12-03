@@ -43,11 +43,18 @@ default view home for Markup
 
 view home(m: Markup) {
     std.page(m) {
-        ui.EmptyState(
-            "Screenshots are marked up from the capture studio",
-            message: "Take a screenshot, then choose Mark up on its card.",
-            icon: .camera,
-        )
+        stack(gap: .related, padding: .related, fill) {
+            ui.EmptyState(
+                "Screenshots are marked up from the capture studio",
+                message: "Take a screenshot, then choose Mark up on its card.",
+                icon: .camera,
+            )
+            row(align: .center, distribute: .center) {
+                ui.KeyHints {
+                    ui.KeyHint(["PrintScreen"], "Open the capture studio")
+                }
+            }
+        }
     }
 }
 

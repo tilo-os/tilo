@@ -1203,6 +1203,10 @@ action trouble(p: Project, why: Text) {
     p.trouble = why
 }
 
+action clear_trouble(p: Project) (label: "Dismiss") {
+    p.trouble = ""
+}
+
 /// Asks the device what a file is, adds it as a source and draws its swatch and waveform. What
 /// the device said when it could not be added, or empty when it was: a batch names each file
 /// that did not arrive and why, so a person knows what to do about it.
@@ -1493,7 +1497,6 @@ primary action new_project(e: Editor) -> Project (icon: .plus, did: "started a c
     p.tracks.insert(Track(name: "V1", form: .video, index: 1))
     p.tracks.insert(Track(name: "A1", form: .audio, index: 1))
     e.open = .some(p)
-    draw_still(p, 0.0)
     p
 }
 
@@ -1501,7 +1504,7 @@ primary action new_project(e: Editor) -> Project (icon: .plus, did: "started a c
 /// one yet: a cut opens on its picture, not on an empty preview.
 action open_project(e: Editor, p: Project) {
     e.open = .some(p)
-    if p.still == "" or p.still_at < 0.0 { draw_still(p, 0.0) }
+    if not p.clips.is_empty() and (p.still == "" or p.still_at < 0.0) { draw_still(p, 0.0) }
 }
 
 /// The session this window plays through: the one it has, or one made now.
@@ -2983,6 +2986,17 @@ action set_frame_size(p: Project, width: Int, height: Int) (did: "set the frame 
     redraw(p)
 }
 
+/// Applies a common delivery format preset (resolution and frame rate) in one step.
+action apply_preset(p: Project, width: Int, height: Int, fps: Float) (
+    did: "changed the project format",
+) {
+    p.width = width.clamp(16, 8192)
+    p.height = height.clamp(16, 8192)
+    p.fps = fps.clamp(1.0, 240.0)
+    p.explicit_format = true
+    redraw(p)
+}
+
 /// Takes the cut's shape from a source: the frame size and rate it was shot at, so the cut is
 /// shown as the source is. The button that does it names the source, so pressing it is never a
 /// guess about which of several sources it meant.
@@ -3268,9 +3282,13 @@ action hear_scrub(p: Project, at: Float) {
     }
 }
 
-/// Renders the cut to a file, refusing when a source this device cannot read would leave the
-/// film missing its footage.
+/// Renders the cut to a file, refusing when the timeline has no clips or a source this device
+/// cannot read would leave the film missing its footage.
 action export_cut(p: Project, resolution: Text, container: Text, fps: Int) {
+    if p.clips.is_empty() {
+        trouble(p, std.say("Add at least one clip to the timeline before rendering."))
+        return
+    }
     let missing = missing_sources(p)
     if not missing.is_empty() {
         trouble(
@@ -3406,6 +3424,12 @@ view edit_menu(
         ui.MenuItem(std.say("Select all clips"), icon: .check, key: "Ctrl+A") {
             on choose: set(selected, p.clips.map(c -> c.id()))
         }
+        ui.MenuItem(std.say("Blade at playhead"), icon: .scissors, key: "b") {
+            on choose: cut_at(p, playhead).then(set(selected, []))
+        }
+        ui.MenuItem(std.say("Pause"), icon: .pause, key: "k") {
+            on choose: pause_cut(p)
+        }
         ui.MenuItem(std.say("Cut"), icon: .scissors, key: "Ctrl+X", disabled: none) {
             on choose: cut_clips(p, chosen).then(set(selected, []))
         }
@@ -3503,444 +3527,638 @@ view edit_menu(
 /// inspector on the right.
 // ---------------------------------------------------------------- the window
 view window(e: Editor) {
+    let p = shown_project(e)
+    if let p = p {
+        editor_workspace(e, p)
+    } else {
+        ui.EmptyState(
+            std.say("No cut yet"),
+            message: std.say("Start one, or open a video in the editor"),
+            icon: .film,
+            action: std.say("New project"),
+        ) {
+            on act: new_project(e)
+        }
+    }
+}
+
+/// The full NLE workspace for a project: collapsible Media Bin & Projects sidebar, preview
+/// monitor + transport + full-width timeline in the centre, and a scrollable docked inspector on
+/// the right (Inspect, Mix, Project, Export).
+template view editor_workspace(e: Editor, p: Project) {
     state playhead: Float = 0.0
     state span: Float = 20.0
-    state scroll: Float = 0.0
+    state timeline_scroll: Float = 0.0
     state selected: List<Text> = []
     state picked_media: Text = ""
     state tab: Text = "clip"
+    state inspector_pane: Text = "inspect"
+    state inspector_open: Bool = true
+    state help_open: Bool = false
     state curve_channel: Text = "master"
     state resolution: Text = "1080"
     state container: Text = "mp4"
     state rate: Text = "30"
-    let p = shown_project(e)
-    if let p = p {
-        // What the live play says of itself: the timeline second it has reached, in the word
-        // the device pushes with every few frames it draws.
-        let live_word = if p.live != "" { live_at_word(engine.state(p.live)) } else { .none }
-        // The playhead as the toolbar, the ruler and the clock draw it: the live play's own
-        // word while the cut plays, so the head moves with the picture rather than once a second,
-        // and the frame that stands otherwise.
-        let head = live_word ?? if p.still_at >= 0.0 { p.still_at } else { playhead }
-        // A play that reached the cut's end has stopped: the picture stands where it stopped,
-        // and the transport offers the play again.
-        let ended = match live_word {
-            .some(at) => at >= total(p) or p.live_rate < 0.0 and at <= 0.0,
-            .none => false,
-        }
-        let live = p.live != "" and not ended
-        if live {
-            every 1s: set(playhead, live_at_word(engine.state(p.live)) ?? playhead)
-                .then(hear_mix(p))
-        }
-        let chosen = p.clips.filter(c -> selected.contains(c.id()))
-        // Where the person works in the cut, as presence: the playhead's second, and the clip
-        // they chose — its start, its track and its length — in the timeline's own units. The
-        // platform says it to the workspace, and the timeline draws everyone else's from it.
-        let at_clip = chosen.first()
-        let clip_start = if let c = at_clip { c.start } else { head }
-        let clip_row = if let c = at_clip {
-            ordered_tracks(p).map(t -> t.id()).index_of(c.track.id()) ?? 0
-        } else { 0 }
-        let clip_length = if let c = at_clip { shown(c) } else { 0.0 }
-        let clip_rows = if at_clip == .none { 0.0 } else { 1.0 }
-        presence(p, head, 0.0, clip_start, clip_row.to_float(), clip_length, clip_rows)
-        let clip = clip_named(p, selected.last() ?? "")
-        let media = p.media.find(m -> m.id() == picked_media)
-        let pct = percent(p)
-        let title = if p.job != "" {
-            std.say("Rendering the cut… {pct}%")
-        } else if p.exported != "" {
-            std.say("The film “{p.name}” is ready")
-        } else { p.name }
-        ui.NavShell(content_kind: .canvas, title: title, sidebar_title: std.say("Video Editor")) {
-            actions: {
-                ui.Button(std.say("New project"), icon: .plus) {
-                    on press: new_project(e).then(set(playhead, 0.0))
-                }
-                ui.Button(std.say("Open a project"), icon: .folder_open) {
-                    on press: file.choose(open_project_file(e), accept: [".tlvp"])
-                }
-                ui.Button(std.say("Save the project"), icon: .save) {
-                    on press: file.save(save_project(p), name: "{p.name}.tlvp")
+    // What the live play says of itself: the timeline second it has reached, in the word
+    // the device pushes with every few frames it draws.
+    let live_word = if p.live != "" { live_at_word(engine.state(p.live)) } else { .none }
+    // The playhead as the toolbar, the ruler and the clock draw it: the live play's own
+    // word while the cut plays, so the head moves with the picture rather than once a second,
+    // and the frame that stands otherwise.
+    let head = live_word ?? if p.still_at >= 0.0 { p.still_at } else { playhead }
+    // A play that reached the cut's end has stopped: the picture stands where it stopped,
+    // and the transport offers the play again.
+    let ended = match live_word {
+        .some(at) => at >= total(p) or p.live_rate < 0.0 and at <= 0.0,
+        .none => false,
+    }
+    let live = p.live != "" and not ended
+    if live {
+        every 1s: set(playhead, live_at_word(engine.state(p.live)) ?? playhead).then(hear_mix(p))
+    }
+    let chosen = p.clips.filter(c -> selected.contains(c.id()))
+    // Where the person works in the cut, as presence: the playhead's second, and the clip
+    // they chose — its start, its track and its length — in the timeline's own units. The
+    // platform says it to the workspace, and the timeline draws everyone else's from it.
+    let at_clip = chosen.first()
+    let clip_start = if let c = at_clip { c.start } else { head }
+    let clip_row = if let c = at_clip {
+        ordered_tracks(p).map(t -> t.id()).index_of(c.track.id()) ?? 0
+    } else { 0 }
+    let clip_length = if let c = at_clip { shown(c) } else { 0.0 }
+    let clip_rows = if at_clip == .none { 0.0 } else { 1.0 }
+    presence(p, head, 0.0, clip_start, clip_row.to_float(), clip_length, clip_rows)
+    let clip = clip_named(p, selected.last() ?? "")
+    let media = p.media.find(m -> m.id() == picked_media)
+    let pct = percent(p)
+    let title = if p.job != "" {
+        std.say("Rendering the cut… {pct}%")
+    } else if p.exported != "" {
+        std.say("The film “{p.name}” is ready")
+    } else { p.name }
+    ui.NavShell(content_kind: .canvas, title: title, sidebar_title: std.say("Media")) {
+        actions: {
+            ui.Button(std.say("Import"), icon: .file_plus, key: "Ctrl+O") {
+                on press: file.choose(
+                    import_one(p),
+                    accept: [
+                        "video/mp4",
+                        "video/quicktime",
+                        "video/x-matroska",
+                        "video/webm",
+                        "audio/mpeg",
+                        "audio/wav",
+                        "image/png",
+                        "image/jpeg",
+                    ],
+                )
+            }
+            ui.Button(std.say("Add title"), icon: .type, key: "t") {
+                on press: {
+                    let added = add_title(p, std.say("Title"), playhead)
+                    set(picked_media, added.id())
+                        .then(set(selected, []))
+                        .then(set(inspector_pane, "inspect"))
+                        .then(set(inspector_open, true))
                 }
             }
-            sidebar: {
-                ui.NavList {
-                    ui.NavSection(std.say("Projects")) {
-                        for project in e.projects.sort_by(x -> x.name) {
-                            ui.NavItem(project.id(), project.name, icon: .film, item: project) {
-                                on select: open_project(e, project)
-                                    .then(set(selected, []))
-                                    .then(set(playhead, 0.0))
-                            }
+            ui.Button(
+                if p.job != "" { std.say("Export {pct}%") } else { std.say("Export") },
+                icon: .upload,
+                role: .primary,
+                key: "Ctrl+E",
+            ) {
+                on press: set(inspector_pane, "export")
+            }
+            ui.MenuButton(std.say("Project"), icon: .folder_open) {
+                ui.MenuItem(std.say("New project"), icon: .plus) {
+                    on choose: new_project(e).then(set(playhead, 0.0)).then(set(selected, []))
+                }
+                ui.MenuItem(std.say("Open a project"), icon: .folder_open, key: "Ctrl+Shift+O") {
+                    on choose: file.choose(open_project_file(e), accept: [".tlvp"])
+                }
+                ui.MenuItem(std.say("Save the project"), icon: .save, key: "Ctrl+Shift+S") {
+                    on choose: file.save(save_project(p), name: "{p.name}.tlvp")
+                }
+            }
+            ui.Button(
+                "",
+                icon: .circle_help,
+                icon_only: true,
+                accessible_name: std.say("Keyboard shortcuts"),
+                key: "Shift+?",
+            ) {
+                on press: set(help_open, not help_open)
+            }
+        }
+        sidebar: {
+            scroll(fill) {
+                stack(gap: .related, padding: .tight) {
+                    ui.DropZone(
+                        std.say("Drop video, sound or pictures"),
+                        message: std.say("They become clips of this cut"),
+                        icon: .file_plus,
+                    ) {
+                        on drop(files): import_files(p, files)
+                        on choose: file.choose(
+                            import_one(p),
+                            accept: [
+                                "video/mp4",
+                                "video/quicktime",
+                                "video/x-matroska",
+                                "video/webm",
+                                "audio/mpeg",
+                                "audio/wav",
+                                "image/png",
+                                "image/jpeg",
+                            ],
+                        )
+                    }
+                    ui.Button(std.say("Add title"), icon: .type) {
+                        on press: {
+                            let added = add_title(p, std.say("Title"), playhead)
+                            set(picked_media, added.id())
+                                .then(set(selected, []))
+                                .then(
+                                    set(inspector_pane, "inspect"),
+                                )
+                                .then(set(inspector_open, true))
                         }
                     }
-                }
-            }
-            content: {
-                row(gap: .related, fill) {
-                    // The bin: the sources of this cut.
-                    stack(gap: .tight) {
-                        ui.Text(std.say("Sources"), role: .heading)
-                        ui.DropZone(
-                            std.say("Drop video, sound or pictures"),
-                            message: std.say("They become clips of this cut"),
-                            icon: .file_plus,
-                        ) {
-                            on drop(files): import_files(p, files)
-                            on choose: file.choose(
-                                import_one(p),
-                                accept: [
-                                    "video/mp4",
-                                    "video/quicktime",
-                                    "video/x-matroska",
-                                    "video/webm",
-                                    "audio/mpeg",
-                                    "audio/wav",
-                                    "image/png",
-                                    "image/jpeg",
-                                ],
-                            )
-                        }
+                    if not p.media.is_empty() {
+                        ui.Text(std.say("Sources"), role: .subheading)
                         for m in p.media.sort_by(x -> x.name) {
-                            ui.ListRow(
-                                m.name,
-                                item: m,
-                                icon: if m.missing {
-                                    .triangle_alert
-                                } else if m.form == .audio {
-                                    .music
-                                } else if m.form == .image {
-                                    .image
-                                } else if m.form == .title { .pencil } else { .film },
-                                meta: if m.missing {
-                                    std.say("Not on this device")
-                                } else if m.form == .title {
-                                    std.say("Title")
-                                } else { clock(m.duration) },
-                                selected: m.id() == picked_media,
-                            ) {
-                                on activate: set(picked_media, m.id())
-                            }
-                        }
-                    }
-                    stack(gap: .related, fill) {
-                        // The preview: the cut playing live as the device composites it, or the
-                        // frame at the playhead while it stands.
-                        ui.Section(p.name) {
-                            if p.live != "" {
-                                ui.Image(
-                                    "tilo-live://{p.live}",
-                                    alt: p.name,
-                                    fit: .contain,
-                                    min: 10rem,
-                                    max: 26rem,
-                                )
-                            } else if p.still != "" {
-                                ui.Image(
-                                    p.still,
-                                    alt: p.name,
-                                    fit: .contain,
-                                    min: 10rem,
-                                    max: 26rem,
-                                )
-                            } else {
-                                ui.EmptyState(
-                                    std.say("Nothing to show yet"),
-                                    message: std.say(
-                                        "Add a source and the frame at the playhead stands here",
-                                    ),
-                                    icon: .film,
-                                    inline: true,
-                                )
-                            }
-                            row(gap: .tight, align: .center) {
-                                ui.Button(
-                                    "",
-                                    icon: .chevrons_left,
-                                    icon_only: true,
-                                    accessible_name: std.say("Jump to the start"),
-                                    key: "Home",
-                                ) {
-                                    on press: jump_to(p, 0.0).then(set(playhead, 0.0))
+                            stack(gap: .tight) {
+                                if m.still != "" {
+                                    ui.Image(
+                                        m.still,
+                                        alt: m.name,
+                                        fit: .cover,
+                                        aspect: 16.0 / 9.0,
+                                        min: 4rem,
+                                        max: 7rem,
+                                    )
                                 }
-                                ui.Button(
-                                    "",
-                                    icon: .skip_back,
-                                    icon_only: true,
-                                    accessible_name: std.say("Back a second"),
-                                    key: if selected.is_empty() {
-                                        .some("Shift+Left")
-                                    } else { .none },
-                                ) {
-                                    on press: jump_to(p, (playhead - 1.0).max(0.0))
-                                        .then(
-                                            set(playhead, (playhead - 1.0).max(0.0)),
-                                        )
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .chevron_left,
-                                    icon_only: true,
-                                    accessible_name: std.say("Back a frame"),
-                                    key: if selected.is_empty() { .some("Left") } else { .none },
-                                ) {
-                                    on press: jump_to(p, stepped(p, playhead, -1))
-                                        .then(
-                                            set(playhead, stepped(p, playhead, -1)),
-                                        )
-                                }
-                                // Shuttle: each press the same way doubles the speed, and the
-                                // other way starts again at normal speed that way.
-                                ui.Button(
-                                    "",
-                                    icon: .rewind,
-                                    icon_only: true,
-                                    accessible_name: std.say(
-                                        "Play backwards, faster with each press",
-                                    ),
-                                    key: "j",
-                                ) {
-                                    on press: session(e).then(shuttle(p, playhead, -1.0))
-                                }
-                                if live {
-                                    ui.Button(
-                                        "",
-                                        icon: .pause,
-                                        icon_only: true,
-                                        accessible_name: std.say("Pause"),
-                                        key: "Space",
-                                    ) {
-                                        on press: pause_cut(p)
-                                    }
-                                } else {
-                                    ui.Button(
-                                        "",
-                                        icon: .play,
-                                        icon_only: true,
-                                        accessible_name: std.say("Play the cut"),
-                                        key: "Space",
-                                    ) {
-                                        on press: session(e).then(play_cut(p, playhead, 1.0))
-                                    }
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .fast_forward,
-                                    icon_only: true,
-                                    accessible_name: std.say("Play faster with each press"),
-                                    key: "l",
-                                ) {
-                                    on press: session(e).then(shuttle(p, playhead, 1.0))
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .chevron_right,
-                                    icon_only: true,
-                                    accessible_name: std.say("Forward a frame"),
-                                    key: if selected.is_empty() { .some("Right") } else { .none },
-                                ) {
-                                    on press: jump_to(p, stepped(p, playhead, 1))
-                                        .then(
-                                            set(playhead, stepped(p, playhead, 1)),
-                                        )
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .skip_forward,
-                                    icon_only: true,
-                                    accessible_name: std.say("Forward a second"),
-                                    key: if selected.is_empty() {
-                                        .some("Shift+Right")
-                                    } else { .none },
-                                ) {
-                                    on press: jump_to(p, playhead + 1.0)
-                                        .then(
-                                            set(playhead, playhead + 1.0),
-                                        )
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .chevrons_right,
-                                    icon_only: true,
-                                    accessible_name: std.say("Jump to the end"),
-                                    key: "End",
-                                ) {
-                                    on press: jump_to(p, total(p)).then(set(playhead, total(p)))
-                                }
-                                if live {
-                                    ui.Text(motion_words(p), role: .caption, secondary: true)
-                                }
-                                ui.Text(clock(head), role: .caption, numeric: true)
-                                ui.Text(
-                                    "/ {clock(total(p))}",
-                                    role: .caption,
-                                    secondary: true,
-                                    numeric: true,
-                                )
-                                ui.Button(std.say("Mark in"), icon: .arrow_right, key: "Shift+I") {
-                                    on press: mark_in(p, playhead)
-                                }
-                                ui.Button(std.say("Mark out"), icon: .arrow_left, key: "Shift+O") {
-                                    on press: mark_out(p, playhead)
-                                }
-                                if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
-                                    ui.Button(std.say("Clear"), icon: .x, key: "Shift+X") {
-                                        on press: clear_marks(p)
-                                    }
-                                }
-                                ui.Button(std.say("Frame"), icon: .image) {
-                                    on press: preview(p, playhead)
-                                }
-                                if let s = e.playing {
-                                    if let out = s.outputs.find(x -> x.device != "") {
-                                        ui.LevelMeter(
-                                            source: out.device,
-                                            output: true,
-                                            running: live,
-                                            label: std.say("What the cut plays through"),
-                                        )
-                                    }
-                                }
-                            }
-                            if p.job != "" {
-                                ui.ProgressBar(
-                                    value: .some(
-                                        if p.job_total > 0 {
-                                            p.job_done.to_float() / p.job_total.to_float()
-                                        } else { 0.0 },
-                                    ),
-                                    label: std.say("Rendering the film"),
-                                )
-                                ui.Button(std.say("Stop the render"), icon: .x) {
-                                    on press: cancel_render(p)
-                                }
-                            }
-                            if p.trouble != "" {
-                                ui.Banner(
-                                    std.say("The engine could not do that"),
-                                    message: p.trouble,
-                                    kind: .error,
-                                )
-                            }
-                        }
-                        // The timeline: the ruler over the tracks, both drawn by the design
-                        // system's drawing.
-                        stack(gap: .tight) {
-                            row(gap: .tight, align: .center) {
-                                ui.Button(
-                                    "",
-                                    icon: .minus,
-                                    icon_only: true,
-                                    accessible_name: std.say("Zoom out"),
-                                    key: "-",
-                                ) {
-                                    on press: set(span, (span * 2.0).clamp(1.0, 3600.0))
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .plus,
-                                    icon_only: true,
-                                    accessible_name: std.say("Zoom in"),
-                                    key: "=",
-                                ) {
-                                    on press: set(span, (span / 2.0).clamp(1.0, 3600.0))
-                                }
-                                ui.Button(std.say("Fit"), icon: .maximize, key: "z") {
-                                    on press: set(span, total(p).max(2.0)).then(set(scroll, 0.0))
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .chevron_left,
-                                    icon_only: true,
-                                    accessible_name: std.say("Earlier"),
-                                ) {
-                                    on press: set(scroll, (scroll - span / 2.0).max(0.0))
-                                }
-                                ui.Button(
-                                    "",
-                                    icon: .chevron_right,
-                                    icon_only: true,
-                                    accessible_name: std.say("Later"),
-                                ) {
-                                    on press: set(scroll, scroll + span / 2.0)
-                                }
-                                ui.Button(std.say("Split"), icon: .scissors, key: "s") {
-                                    on press: cut_at(p, playhead).then(set(selected, []))
-                                }
-                                if side_by_side_available(p, playhead) {
-                                    ui.Button(std.say("Place side by side"), icon: .columns_2) {
-                                        on press: place_two_angles(p, playhead)
-                                    }
-                                }
-                                if cut_sides(p, playhead).any(c -> on_side(c)) {
-                                    ui.Button(std.say("Unplace the angles"), icon: .undo_2) {
-                                        on press: unplace_two_angles(p, playhead)
-                                    }
-                                }
-                                if not chosen.is_empty() {
-                                    ui.Button(std.say("Delete"), icon: .trash_2) {
-                                        on press: remove_clips(p, chosen).then(set(selected, []))
-                                    }
-                                }
-                                ui.Button(std.say("Marker"), icon: .flag, key: "m") {
-                                    on press: add_marker(p, playhead)
-                                }
-                                edit_menu(p, chosen, playhead, selected, scroll, span)
-                                ui.TextInput(placeholder: std.say("Go to 1:02.5"), key: "Ctrl+G") {
-                                    on submit(typed): set(playhead, timecode(p, typed, playhead))
-                                }
-                                ui.Button(std.say("Add a video track"), icon: .plus) {
-                                    on press: add_track(p, .video)
-                                }
-                                ui.Button(std.say("Add a sound track"), icon: .plus) {
-                                    on press: add_track(p, .audio)
-                                }
-                            }
-                            ui.TrackTimeline(
-                                label: std.say("The timeline"),
-                                span: span,
-                                scroll: scroll,
-                                playhead: head,
-                                length: total(p),
-                                clips: p.clips_at,
-                                step: frame(p),
-                                peers: timeline_peers(p),
-                            ) {
-                                on scrub(t: Float): set(playhead, t).then(scrub_to(p, t))
-                                on seek(t: Float): set(playhead, t).then(jump_to(p, t))
-                                on zoomed(s: Float): set(span, s)
-                                on scrolled(s: Float): set(scroll, s)
-                                on press(t: Float): set(selected, []).then(set(playhead, t))
-                                for t in ordered_tracks(p) {
-                                    timeline_track(p, t, chosen, selected)
-                                }
-                                markers: {
-                                    for k in p.markers {
-                                        ui.TimelineMarker(
-                                            label: k.name,
-                                            at: k.t,
-                                            tone: if k.palette % 6 == 0 {
-                                                .accent
-                                            } else if k.palette % 6 == 1 {
-                                                .info
-                                            } else if k.palette % 6 == 2 {
-                                                .success
-                                            } else if k.palette % 6 == 3 {
-                                                .warning
-                                            } else if k.palette % 6 == 4 {
-                                                .danger
-                                            } else { .ink },
+                                row(gap: .tight, align: .center) {
+                                    stack(fill) {
+                                        ui.ListRow(
+                                            m.name,
+                                            item: m,
+                                            icon: if m.missing {
+                                                .triangle_alert
+                                            } else if m.form == .audio {
+                                                .music
+                                            } else if m.form == .image {
+                                                .image
+                                            } else if m.form == .title { .type } else { .film },
+                                            meta: if m.missing {
+                                                std.say("Not on this device")
+                                            } else if m.form == .title {
+                                                std.say("Title")
+                                            } else { clock(m.duration) },
+                                            selected: m.id() == picked_media,
                                         ) {
-                                            on moved(at: Float): move_marker(p, k, at)
+                                            on activate: set(picked_media, m.id())
+                                                .then(
+                                                    set(selected, []),
+                                                )
+                                                .then(
+                                                    set(inspector_pane, "inspect"),
+                                                )
+                                                .then(
+                                                    set(inspector_open, true),
+                                                )
                                         }
                                     }
+                                    ui.Button(
+                                        "",
+                                        icon: .plus,
+                                        icon_only: true,
+                                        accessible_name: std.say(
+                                            "Place {m.name} at the playhead",
+                                        ),
+                                    ) {
+                                        on press: place_media(p, m, playhead)
+                                    }
                                 }
                             }
                         }
-                        // The inspector: what is chosen, and what may be done to it.
-                        ui.Section(std.say("Inspector")) {
+                    }
+                    ui.NavList {
+                        ui.NavSection(std.say("Projects")) {
+                            for project in e.projects.sort_by(x -> x.name) {
+                                ui.NavItem(project.id(), project.name, icon: .film, item: project) {
+                                    on select: open_project(e, project)
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(picked_media, ""),
+                                        )
+                                        .then(
+                                            set(playhead, 0.0),
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        content: {
+            stack(gap: .related, padding: .related, fill) {
+                // The preview monitor: live composited stream while playing, still frame when
+                // paused, or a clean prompt to add footage when empty.
+                stack(gap: .tight, align: .center, fill) {
+                    if p.live != "" {
+                        ui.Image(
+                            "tilo-live://{p.live}",
+                            alt: p.name,
+                            fit: .contain,
+                            min: 12rem,
+                            max: 26rem,
+                        )
+                    } else if p.still != "" {
+                        ui.Image(p.still, alt: p.name, fit: .contain, min: 12rem, max: 26rem)
+                    } else {
+                        ui.EmptyState(
+                            std.say("Nothing to show yet"),
+                            message: std.say("Import a clip or add a title to start cutting"),
+                            icon: .film,
+                            inline: true,
+                        )
+                    }
+                    if p.job != "" {
+                        row(gap: .tight, align: .center) {
+                            ui.ProgressBar(
+                                value: .some(
+                                    if p.job_total > 0 {
+                                        p.job_done.to_float() / p.job_total.to_float()
+                                    } else { 0.0 },
+                                ),
+                                label: std.say("Rendering the film"),
+                            )
+                            ui.Button(std.say("Stop the render"), icon: .x) {
+                                on press: cancel_render(p)
+                            }
+                        }
+                    }
+                    if p.trouble != "" {
+                        ui.Banner(
+                            std.say("The engine could not do that"),
+                            message: p.trouble,
+                            kind: .error,
+                            action: std.say("Dismiss"),
+                        ) {
+                            on act: clear_trouble(p)
+                        }
+                    }
+                    // The transport bar: frame stepping, J/K/L shuttle, timecode, render range.
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Button(
+                            "",
+                            icon: .chevrons_left,
+                            icon_only: true,
+                            accessible_name: std.say("Jump to the start"),
+                            key: "Home",
+                        ) {
+                            on press: jump_to(p, 0.0).then(set(playhead, 0.0))
+                        }
+                        ui.Button(
+                            "",
+                            icon: .skip_back,
+                            icon_only: true,
+                            accessible_name: std.say("Back a second"),
+                            key: if selected.is_empty() { .some("Shift+Left") } else { .none },
+                        ) {
+                            on press: jump_to(p, (playhead - 1.0).max(0.0))
+                                .then(
+                                    set(playhead, (playhead - 1.0).max(0.0)),
+                                )
+                        }
+                        ui.Button(
+                            "",
+                            icon: .chevron_left,
+                            icon_only: true,
+                            accessible_name: std.say("Back a frame"),
+                            key: if selected.is_empty() { .some("Left") } else { .none },
+                        ) {
+                            on press: jump_to(p, stepped(p, playhead, -1))
+                                .then(
+                                    set(playhead, stepped(p, playhead, -1)),
+                                )
+                        }
+                        // Shuttle: each press the same way doubles the speed, and the
+                        // other way starts again at normal speed that way.
+                        ui.Button(
+                            "",
+                            icon: .rewind,
+                            icon_only: true,
+                            accessible_name: std.say("Play backwards, faster with each press"),
+                            key: "j",
+                        ) {
+                            on press: session(e).then(shuttle(p, playhead, -1.0))
+                        }
+                        if live {
+                            ui.Button(
+                                "",
+                                icon: .pause,
+                                icon_only: true,
+                                role: .primary,
+                                accessible_name: std.say("Pause"),
+                                key: "Space",
+                            ) {
+                                on press: pause_cut(p)
+                            }
+                        } else {
+                            ui.Button(
+                                "",
+                                icon: .play,
+                                icon_only: true,
+                                role: .primary,
+                                accessible_name: std.say("Play the cut"),
+                                key: "Space",
+                            ) {
+                                on press: session(e).then(play_cut(p, playhead, 1.0))
+                            }
+                        }
+                        ui.Button(
+                            "",
+                            icon: .fast_forward,
+                            icon_only: true,
+                            accessible_name: std.say("Play faster with each press"),
+                            key: "l",
+                        ) {
+                            on press: session(e).then(shuttle(p, playhead, 1.0))
+                        }
+                        ui.Button(
+                            "",
+                            icon: .chevron_right,
+                            icon_only: true,
+                            accessible_name: std.say("Forward a frame"),
+                            key: if selected.is_empty() { .some("Right") } else { .none },
+                        ) {
+                            on press: jump_to(p, stepped(p, playhead, 1))
+                                .then(
+                                    set(playhead, stepped(p, playhead, 1)),
+                                )
+                        }
+                        ui.Button(
+                            "",
+                            icon: .skip_forward,
+                            icon_only: true,
+                            accessible_name: std.say("Forward a second"),
+                            key: if selected.is_empty() { .some("Shift+Right") } else { .none },
+                        ) {
+                            on press: jump_to(p, playhead + 1.0).then(set(playhead, playhead + 1.0))
+                        }
+                        ui.Button(
+                            "",
+                            icon: .chevrons_right,
+                            icon_only: true,
+                            accessible_name: std.say("Jump to the end"),
+                            key: "End",
+                        ) {
+                            on press: jump_to(p, total(p)).then(set(playhead, total(p)))
+                        }
+                        if live {
+                            ui.Text(motion_words(p), role: .caption, secondary: true)
+                        }
+                        ui.Text(clock(head), role: .label, numeric: true)
+                        ui.Text(
+                            "/ {clock(total(p))}",
+                            role: .caption,
+                            secondary: true,
+                            numeric: true,
+                        )
+                        ui.Button(
+                            "",
+                            icon: .arrow_right,
+                            icon_only: true,
+                            accessible_name: std.say("Mark in"),
+                            key: "Shift+I",
+                        ) {
+                            on press: mark_in(p, playhead)
+                        }
+                        ui.Button(
+                            "",
+                            icon: .arrow_left,
+                            icon_only: true,
+                            accessible_name: std.say("Mark out"),
+                            key: "Shift+O",
+                        ) {
+                            on press: mark_out(p, playhead)
+                        }
+                        if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
+                            ui.Button(std.say("Clear"), icon: .x, key: "Shift+X") {
+                                on press: clear_marks(p)
+                            }
+                        }
+                        ui.Button(
+                            "",
+                            icon: .image,
+                            icon_only: true,
+                            accessible_name: std.say("Frame"),
+                        ) {
+                            on press: preview(p, playhead)
+                        }
+                        if let s = e.playing {
+                            if let out = s.outputs.find(x -> x.device != "") {
+                                ui.LevelMeter(
+                                    source: out.device,
+                                    output: true,
+                                    running: live,
+                                    label: std.say("What the cut plays through"),
+                                )
+                            }
+                        }
+                    }
+                }
+                // The timeline: toolbar over the multi-track editor.
+                stack(gap: .tight) {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Button(
+                            "",
+                            icon: .minus,
+                            icon_only: true,
+                            accessible_name: std.say("Zoom out"),
+                            key: "-",
+                        ) {
+                            on press: set(span, (span * 2.0).clamp(1.0, 3600.0))
+                        }
+                        ui.Button(
+                            "",
+                            icon: .plus,
+                            icon_only: true,
+                            accessible_name: std.say("Zoom in"),
+                            key: "=",
+                        ) {
+                            on press: set(span, (span / 2.0).clamp(1.0, 3600.0))
+                        }
+                        ui.Button(std.say("Fit"), icon: .maximize, key: "z") {
+                            on press: set(span, total(p).max(2.0)).then(set(timeline_scroll, 0.0))
+                        }
+                        ui.Button(
+                            "",
+                            icon: .chevron_left,
+                            icon_only: true,
+                            accessible_name: std.say("Earlier"),
+                        ) {
+                            on press: set(timeline_scroll, (timeline_scroll - span / 2.0).max(0.0))
+                        }
+                        ui.Button(
+                            "",
+                            icon: .chevron_right,
+                            icon_only: true,
+                            accessible_name: std.say("Later"),
+                        ) {
+                            on press: set(timeline_scroll, timeline_scroll + span / 2.0)
+                        }
+                        ui.Button(std.say("Split"), icon: .scissors, key: "s") {
+                            on press: cut_at(p, playhead).then(set(selected, []))
+                        }
+                        if side_by_side_available(p, playhead) {
+                            ui.Button(std.say("Place side by side"), icon: .columns_2) {
+                                on press: place_two_angles(p, playhead)
+                            }
+                        }
+                        if cut_sides(p, playhead).any(c -> on_side(c)) {
+                            ui.Button(std.say("Unplace the angles"), icon: .undo_2) {
+                                on press: unplace_two_angles(p, playhead)
+                            }
+                        }
+                        if not chosen.is_empty() {
+                            ui.Button(std.say("Delete"), icon: .trash_2) {
+                                on press: remove_clips(p, chosen).then(set(selected, []))
+                            }
+                        }
+                        ui.Button(std.say("Marker"), icon: .flag, key: "m") {
+                            on press: add_marker(p, playhead)
+                        }
+                        edit_menu(p, chosen, playhead, selected, timeline_scroll, span)
+                        ui.TextInput(placeholder: std.say("Go to 1:02.5"), key: "Ctrl+G") {
+                            on submit(typed): set(playhead, timecode(p, typed, playhead))
+                        }
+                        spacer()
+                        ui.MenuButton(std.say("Track"), icon: .plus) {
+                            ui.MenuItem(std.say("Add a video track"), icon: .film) {
+                                on choose: add_track(p, .video)
+                            }
+                            ui.MenuItem(std.say("Add a sound track"), icon: .music) {
+                                on choose: add_track(p, .audio)
+                            }
+                        }
+                    }
+                    ui.TrackTimeline(
+                        label: std.say("The timeline"),
+                        span: span,
+                        scroll: timeline_scroll,
+                        playhead: head,
+                        length: total(p),
+                        clips: p.clips_at,
+                        step: frame(p),
+                        peers: timeline_peers(p),
+                    ) {
+                        on scrub(t: Float): set(playhead, t).then(scrub_to(p, t))
+                        on seek(t: Float): set(playhead, t).then(jump_to(p, t))
+                        on zoomed(s: Float): set(span, s)
+                        on scrolled(s: Float): set(timeline_scroll, s)
+                        on press(t: Float): set(selected, []).then(set(playhead, t))
+                        for t in ordered_tracks(p) {
+                            timeline_track(p, t, chosen, selected)
+                        }
+                        markers: {
+                            for k in p.markers {
+                                ui.TimelineMarker(
+                                    label: k.name,
+                                    at: k.t,
+                                    tone: if k.palette % 6 == 0 {
+                                        .accent
+                                    } else if k.palette % 6 == 1 {
+                                        .info
+                                    } else if k.palette % 6 == 2 {
+                                        .success
+                                    } else if k.palette % 6 == 3 {
+                                        .warning
+                                    } else if k.palette % 6 == 4 { .danger } else { .ink },
+                                ) {
+                                    on moved(at: Float): move_marker(p, k, at)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        inspector: {
+            if inspector_open {
+                scroll(fill) {
+                    stack(gap: .related, padding: .related) {
+                        ui.ToggleGroup(
+                            selected: if inspector_pane == "mix" {
+                                1
+                            } else if inspector_pane == "project" {
+                                2
+                            } else if inspector_pane == "export" { 3 } else { 0 },
+                        ) {
+                            ui.Segment(std.say("Inspect")) {
+                                on press: set(inspector_pane, "inspect")
+                            }
+                            ui.Segment(std.say("Mix")) {
+                                on press: set(inspector_pane, "mix")
+                            }
+                            ui.Segment(std.say("Project")) {
+                                on press: set(inspector_pane, "project")
+                            }
+                            ui.Segment(std.say("Export")) {
+                                on press: set(inspector_pane, "export")
+                            }
+                        }
+                        if p.over_db > 0.0 {
+                            ui.Banner(
+                                std.say("The mix is {over_words(p)} over full scale"),
+                                message: if p.clips_at.is_empty() {
+                                    std.say(
+                                        "The mix is the sum of every track, so bringing them all down keeps the balance",
+                                    )
+                                } else {
+                                    std.say(
+                                        "In {p.clips_at.len()} places; the mix is the sum of every track, so bringing them all down keeps the balance",
+                                    )
+                                },
+                                kind: .warning,
+                            )
+                            row(gap: .tight, align: .center, wrap: true) {
+                                if not p.clips_at.is_empty() {
+                                    ui.Button(
+                                        std.say("Go to where it clipped"),
+                                        icon: .locate_fixed,
+                                    ) {
+                                        on press: set(playhead, next_clip_point(p, playhead))
+                                            .then(
+                                                jump_to(p, next_clip_point(p, playhead)),
+                                            )
+                                    }
+                                }
+                                ui.Button(std.say("Bring the mix down"), icon: .volume_2) {
+                                    on press: trim_tracks(p, p.over_db)
+                                }
+                            }
+                        }
+                        if inspector_pane == "export" {
+                            ui.Section(std.say("Export")) {
+                                export_controls(p, resolution, container, rate)
+                            }
+                        } else if inspector_pane == "project" {
+                            project_inspector(p)
+                        } else if inspector_pane == "mix" {
+                            mix_inspector(p, playhead)
+                        } else if clip == .none and media == .none {
+                            project_inspector(p)
+                            ui.Section(std.say("Export")) {
+                                export_controls(p, resolution, container, rate)
+                            }
+                        } else {
                             inspector(
                                 p,
                                 clip,
@@ -3955,64 +4173,175 @@ view window(e: Editor) {
                             )
                         }
                     }
-                    if clip == .none and media == .none {
-                        stack(gap: .related, fill) {
-                            ui.Section(std.say("The cut")) {
-                                ui.TextInput(bind: p.name, title: true)
-                                ui.NumberInput(
-                                    bind: p.fps,
-                                    label: std.say("Frames a second"),
-                                    min: 1.0,
-                                    max: 240.0,
-                                    step: 1.0,
-                                )
-                                row(gap: .tight) {
-                                    ui.NumberInput(
-                                        bind: p.width,
-                                        label: std.say("Width"),
-                                        min: 16.0,
-                                        max: 8192.0,
-                                        step: 2.0,
-                                    )
-                                    ui.NumberInput(
-                                        bind: p.height,
-                                        label: std.say("Height"),
-                                        min: 16.0,
-                                        max: 8192.0,
-                                        step: 2.0,
-                                    )
-                                }
-                                if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
-                                    ui.Facts {
-                                        ui.Fact(
-                                            clock(render_from(p)),
-                                            label: std.say("Renders from"),
-                                            icon: .arrow_right,
-                                        )
-                                        ui.Fact(
-                                            clock(render_to(p)),
-                                            label: std.say("to"),
-                                            icon: .arrow_left,
-                                        )
-                                    }
-                                }
-                            }
-                            ui.Section(std.say("Export")) {
-                                export_controls(p, resolution, container, rate)
-                            }
-                        }
+                }
+            }
+        }
+    }
+    if help_open {
+        shortcuts_help(help_open)
+    }
+}
+
+/// Project settings, delivery format presets, render range and markers.
+template view project_inspector(p: Project) {
+    ui.Section(std.say("The cut")) {
+        ui.TextInput(bind: p.name, title: true)
+        row(gap: .tight, wrap: true) {
+            ui.Chip(
+                "1080p 16:9",
+                selected: p.width == 1920 and p.height == 1080 and p.fps == 30.0,
+            ) {
+                on press: apply_preset(p, 1920, 1080, 30.0)
+            }
+            ui.Chip("1080p 60", selected: p.width == 1920 and p.height == 1080 and p.fps == 60.0) {
+                on press: apply_preset(p, 1920, 1080, 60.0)
+            }
+            ui.Chip("4K 16:9", selected: p.width == 3840 and p.height == 2160) {
+                on press: apply_preset(p, 3840, 2160, 30.0)
+            }
+            ui.Chip("Vertical 9:16", selected: p.width == 1080 and p.height == 1920) {
+                on press: apply_preset(p, 1080, 1920, 30.0)
+            }
+            ui.Chip("Square 1:1", selected: p.width == 1080 and p.height == 1080) {
+                on press: apply_preset(p, 1080, 1080, 30.0)
+            }
+        }
+        ui.NumberInput(
+            bind: p.fps,
+            label: std.say("Frames a second"),
+            min: 1.0,
+            max: 240.0,
+            step: 1.0,
+        )
+        ui.NumberInput(bind: p.width, label: std.say("Width"), min: 16.0, max: 8192.0, step: 2.0)
+        ui.NumberInput(bind: p.height, label: std.say("Height"), min: 16.0, max: 8192.0, step: 2.0)
+        if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
+            ui.Facts {
+                ui.Fact(clock(render_from(p)), label: std.say("Renders from"), icon: .arrow_right)
+                ui.Fact(clock(render_to(p)), label: std.say("to"), icon: .arrow_left)
+            }
+        }
+    }
+    if not p.markers.is_empty() {
+        ui.Section(std.say("Markers")) {
+            for k in p.markers.sort_by(x -> x.t) {
+                row(gap: .tight, align: .center) {
+                    ui.EditableLabel(bind: k.name, label: std.say("Rename the mark"))
+                    ui.Text(clock(k.t), role: .caption, numeric: true)
+                    ui.Button(
+                        "",
+                        icon: .trash_2,
+                        icon_only: true,
+                        accessible_name: std.say("Remove the mark"),
+                    ) {
+                        on press: remove_marker(p, k)
+                    }
+                }
+                ui.TextInput(bind: k.note, placeholder: std.say("What it marks"))
+            }
+        }
+    }
+}
+
+/// The track mixer and clipping detector.
+template view mix_inspector(p: Project, playhead: State<Float>) {
+    ui.Section(std.say("Tracks")) {
+        ui.Button(std.say("Check the mix"), icon: .activity) {
+            on press: check_mix(p)
+        }
+        for t in ordered_tracks(p) {
+            stack(gap: .tight) {
+                row(gap: .tight, align: .center) {
+                    ui.TextInput(bind: t.name, fill)
+                    ui.Toggle(shown: t.muted, label: std.say("Mute")) {
+                        on check(on): set_track_muted(t, on)
+                    }
+                    ui.Toggle(shown: t.solo, label: std.say("Solo")) {
+                        on check(on): set_track_solo(t, on)
+                    }
+                    ui.Toggle(shown: t.locked, label: std.say("Lock")) {
+                        on check(on): set_track_locked(t, on)
+                    }
+                    ui.Button(
+                        "",
+                        icon: .trash_2,
+                        icon_only: true,
+                        accessible_name: std.say("Delete the track {t.name}"),
+                    ) {
+                        on press: delete_track(p, t)
+                    }
+                }
+                ui.Slider(
+                    bind: t.gain_db,
+                    label: std.say("Level, dB"),
+                    min: -60.0,
+                    max: 12.0,
+                    step: 0.5,
+                    shows_value: true,
+                ) {
+                    on change(v): set_track_gain(t, v)
+                }
+                ui.Slider(
+                    bind: t.pan,
+                    label: std.say("Pan"),
+                    min: -1.0,
+                    max: 1.0,
+                    step: 0.05,
+                    shows_value: true,
+                ) {
+                    on change(v): set_track_pan(t, v)
+                }
+                row(gap: .tight) {
+                    ui.Button(std.say("Reset the level and pan"), icon: .rotate_ccw) {
+                        on press: reset_mix(t)
                     }
                 }
             }
         }
-    } else {
-        ui.EmptyState(
-            std.say("No cut yet"),
-            message: std.say("Start one, or open a video in the editor"),
-            icon: .film,
-            action: std.say("New project"),
-        ) {
-            on act: new_project(e)
+    }
+}
+
+/// Keyboard shortcuts reference dialog.
+view shortcuts_help(help_open: State<Bool>) {
+    ui.ModalDialog(
+        title: std.say("Keyboard shortcuts"),
+        icon: .circle_help,
+        open: help_open,
+        secondary: std.say("Close"),
+    ) {
+        on act_secondary: set(help_open, false)
+        on dismiss: set(help_open, false)
+        stack(gap: .related, padding: .related) {
+            ui.Text(std.say("Transport"), role: .heading)
+            ui.KeyHints {
+                ui.KeyHint(["Space"], std.say("Play or pause"))
+                ui.KeyHint(["J, K, L"], std.say("Shuttle backwards, pause, shuttle forwards"))
+                ui.KeyHint(["Left, Right"], std.say("Step one frame (or nudge selected clip)"))
+                ui.KeyHint(["Shift+Left, Shift+Right"], std.say("Step or nudge one second"))
+                ui.KeyHint(["Home, End"], std.say("Jump to start or end"))
+                ui.KeyHint(["Ctrl+G"], std.say("Go to timecode"))
+            }
+            ui.Text(std.say("Editing"), role: .heading)
+            ui.KeyHints {
+                ui.KeyHint(["S, B"], std.say("Split at playhead"))
+                ui.KeyHint(["I, O"], std.say("Trim selected clip start or end to playhead"))
+                ui.KeyHint(
+                    ["Shift+I, Shift+O, Shift+X"],
+                    std.say("Set or clear render in/out range"),
+                )
+                ui.KeyHint(
+                    ["Delete, Shift+Delete"],
+                    std.say("Delete or ripple delete selected clips"),
+                )
+                ui.KeyHint(
+                    ["Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D"],
+                    std.say("Copy, cut, paste, duplicate"),
+                )
+                ui.KeyHint(["M, , , ."], std.say("Add marker, jump to previous or next marker"))
+                ui.KeyHint(["T"], std.say("Add title at playhead"))
+                ui.KeyHint(["-, =, Z"], std.say("Zoom out, zoom in, fit timeline"))
+                ui.KeyHint(["Ctrl+O, Ctrl+E"], std.say("Import media, open export"))
+            }
         }
     }
 }
@@ -4827,114 +5156,6 @@ template view inspector(
     } else {
         ui.Text(std.say("Choose a clip or a source"), role: .caption, secondary: true)
     }
-    // The mix: every track's level, pan and switches, whichever clip is chosen.
-    ui.Section(std.say("Tracks")) {
-        // What the mix measured: a clipping flag that says how far over full scale it went and
-        // takes the playhead to the next place it did, and the one trim that ends it without
-        // changing the balance.
-        if p.over_db > 0.0 {
-            ui.Banner(
-                std.say("The mix is {over_words(p)} over full scale"),
-                message: if p.clips_at.is_empty() {
-                    std.say(
-                        "The mix is the sum of every track, so bringing them all down keeps the balance",
-                    )
-                } else {
-                    std.say(
-                        "In {p.clips_at.len()} places; the mix is the sum of every track, so bringing them all down keeps the balance",
-                    )
-                },
-                kind: .warning,
-            )
-            row(gap: .tight, align: .center, wrap: true) {
-                if not p.clips_at.is_empty() {
-                    ui.Button(std.say("Go to where it clipped"), icon: .locate_fixed) {
-                        on press: set(playhead, next_clip_point(p, playhead))
-                            .then(
-                                jump_to(p, next_clip_point(p, playhead)),
-                            )
-                    }
-                }
-                ui.Button(std.say("Bring the mix down"), icon: .volume_2) {
-                    on press: trim_tracks(p, p.over_db)
-                }
-            }
-        }
-        ui.Button(std.say("Check the mix"), icon: .activity) {
-            on press: check_mix(p)
-        }
-        for t in ordered_tracks(p) {
-            stack(gap: .tight) {
-                row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: t.name, fill)
-                    ui.Toggle(shown: t.muted, label: std.say("Mute")) {
-                        on check(on): set_track_muted(t, on)
-                    }
-                    ui.Toggle(shown: t.solo, label: std.say("Solo")) {
-                        on check(on): set_track_solo(t, on)
-                    }
-                    ui.Toggle(shown: t.locked, label: std.say("Lock")) {
-                        on check(on): set_track_locked(t, on)
-                    }
-                    ui.Button(
-                        "",
-                        icon: .trash_2,
-                        icon_only: true,
-                        accessible_name: std.say("Delete the track {t.name}"),
-                    ) {
-                        on press: delete_track(p, t)
-                    }
-                }
-                ui.Slider(
-                    bind: t.gain_db,
-                    label: std.say("Level, dB"),
-                    min: -60.0,
-                    max: 12.0,
-                    step: 0.5,
-                    shows_value: true,
-                ) {
-                    on change(v): set_track_gain(t, v)
-                }
-                ui.Slider(
-                    bind: t.pan,
-                    label: std.say("Pan"),
-                    min: -1.0,
-                    max: 1.0,
-                    step: 0.05,
-                    shows_value: true,
-                ) {
-                    on change(v): set_track_pan(t, v)
-                }
-                row(gap: .tight) {
-                    ui.Button(std.say("Reset the level and pan"), icon: .rotate_ccw) {
-                        on press: reset_mix(t)
-                    }
-                }
-            }
-        }
-    }
-    // The cut's marks, and what each says.
-    if not p.markers.is_empty() {
-        ui.Section(std.say("Markers")) {
-            for k in p.markers.sort_by(x -> x.t) {
-                row(gap: .tight, align: .center) {
-                    // The name is typed where it stands: a blank entry keeps the name it
-                    // had, so a mark cannot lose the name it is found by.
-                    ui.EditableLabel(bind: k.name, label: std.say("Rename the mark"))
-                    ui.Text(clock(k.t), role: .caption, numeric: true)
-                    ui.Button(
-                        "",
-                        icon: .trash_2,
-                        icon_only: true,
-                        accessible_name: std.say("Remove the mark"),
-                    ) {
-                        on press: remove_marker(p, k)
-                    }
-                }
-                ui.TextInput(bind: k.note, placeholder: std.say("What it marks"))
-            }
-        }
-    }
 }
 
 /// The export controls: the shape, the container and the rate, then the render.
@@ -4980,32 +5201,10 @@ template view export_controls(
     }
 }
 
-/// A cut opened on its own: what it is, and the way into the editor.
+/// A cut opened on its own: opens directly into the full Video Editor workspace.
 view studio(p: Project) {
     let e = root Editor
-    let clips = p.clips.len()
-    std.page(p) {
-        header: {
-            ui.Button(std.say("Open in the editor"), icon: .film) {
-                on press: open_project(e, p)
-            }
-        }
-        content: {
-            ui.Text(p.name, role: .title)
-            ui.Facts {
-                ui.Fact(clock(total(p)), icon: .clock)
-                ui.Fact(std.say("{p.width} × {p.height}"), icon: .image)
-                ui.Fact(std.say("{clips} clips"), icon: .film)
-            }
-            ui.EmptyState(
-                std.say("This cut opens in the Video Editor"),
-                message: std.say(
-                    "Its preview, its timeline and its inspector are in the app's window",
-                ),
-                icon: .film,
-            )
-        }
-    }
+    editor_workspace(e, p)
 }
 
 view project_row(p: Project) {

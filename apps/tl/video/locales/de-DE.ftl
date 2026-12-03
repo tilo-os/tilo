@@ -316,10 +316,10 @@ d-zzrlp3fd = Öffnete ein Video
 d-yydyqfvk = Bibliothek
     .w-drop-a-video = Ein Video ablegen
     .w-any-video-file = Jede Videodatei
-    .w-play-a-video = Ein Video abspielen
-    .w-open-a-video-file-from-your = Öffne eine Videodatei von deinem Gerät.
     .w-open-video = Video öffnen
     .w-local = Lokal
+    .w-drop-a-video-to-play = Video zum Abspielen hierher ziehen
+    .w-mp4-mkv-webm-mov-or-avi = MP4, MKV, WebM, MOV oder AVI
 
 d-6o4owyb6 = Video
     .w-open-video = Video öffnen

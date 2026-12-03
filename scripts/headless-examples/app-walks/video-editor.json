@@ -1,0 +1,72 @@
+{
+  "app": "video-editor",
+  "said": "Video Editor",
+  "family": "apps",
+  "live": "tl",
+  "tl": {
+    "id": "so.tilo.video-editor",
+    "package": "video-editor"
+  },
+  "steps": [
+    {
+      "id": "open",
+      "said": "Open Video Editor and create a new project directly into the NLE workspace",
+      "ops": [
+        {
+          "theme": false
+        },
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "targets": true
+        },
+        {
+          "press_any": [
+            "New project",
+            "Split"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "Split"
+          }
+        }
+      ]
+    },
+    {
+      "id": "title-and-marker",
+      "said": "Add a title clip from the Media Bin and place a marker on the timeline",
+      "ops": [
+        {
+          "press_any": [
+            "Add title"
+          ]
+        },
+        {
+          "press_any": [
+            "Marker"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "Split"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dark",
+      "said": "The Video Editor workspace in the dark theme",
+      "ops": [
+        {
+          "theme": true
+        }
+      ],
+      "dark": true
+    }
+  ]
+}

@@ -359,11 +359,16 @@ action toggle_playing(c: Clip) (icon: .play, key: "P") {
 }
 
 /// Plays `c` in the shared session, from where it was left (the beginning the first time):
-/// what the window's Play button, the palette and an agent's `play` run. The place is the
-/// shared session's own record, so the video continues on this device or another.
+/// what the window's Play button, the palette and an agent's `play` run. Keeps existing queued
+/// videos so the session queue lists every video opened here.
 action play_clip(lib: Library, c: Clip) (icon: .play, did: "played a video") {
     let p = player(lib)
-    playback.play_list(p, [playback.Item(ref: c.id, title: c.title, source: c.source)], at: 0)
+    if let existing = p.queue.find(i -> i.ref == c.id) {
+        if let idx = p.queue.index_of(existing) { playback.select(p, idx) }
+    } else {
+        playback.queue_add(p, playback.Item(ref: c.id, title: c.title, source: c.source))
+        playback.select(p, p.queue.len() - 1)
+    }
     playback.resume(p, c.id)
 }
 
@@ -381,31 +386,39 @@ action restart_clip(lib: Library, c: Clip) uses time (
 /// system's history, not a second list the app keeps.
 view library(lib: Library) {
     std.page(lib) {
-        ui.DropZone("Drop a video", message: "Any video file", icon: .film) {
-            on drop(files: List<File>): open_dropped(lib, files)
-        }
-        if lib.clips.is_empty() {
-            ui.EmptyState(
-                "Play a video",
-                message: "Open a video file from your device.",
-                icon: .film,
-                action: "Open video",
-            ) {
-                on act: file.choose(open_video(lib), accept: video_kinds())
-            }
-        } else {
-            stack(gap: .tight) {
-                for clip in lib.clips {
-                    ui.ListRow(
-                        title: clip.title,
-                        icon: .film,
-                        badge: if clip.source.starts_with("file:") { "Local" } else { "" },
-                    ) {
-                        on activate: open(clip)
+        stack(gap: .related, padding: .related, fill) {
+            if lib.clips.is_empty() {
+                ui.DropZone(
+                    "Drop a video to play",
+                    message: "MP4, MKV, WebM, MOV or AVI",
+                    icon: .film,
+                ) {
+                    on drop(files: List<File>): open_dropped(lib, files)
+                    on choose: file.choose(open_video(lib), accept: video_kinds())
+                }
+                row(align: .center, distribute: .center) {
+                    ui.Button("Open video", icon: .folder_open, role: .primary, key: "Ctrl+O") {
+                        on press: file.choose(open_video(lib), accept: video_kinds())
                     }
                 }
-                ui.Button("Open video", icon: .folder_open) {
-                    on press: file.choose(open_video(lib), accept: video_kinds())
+            } else {
+                ui.DropZone("Drop a video", message: "Any video file", icon: .film) {
+                    on drop(files: List<File>): open_dropped(lib, files)
+                    on choose: file.choose(open_video(lib), accept: video_kinds())
+                }
+                stack(gap: .tight) {
+                    for clip in lib.clips {
+                        ui.ListRow(
+                            title: clip.title,
+                            icon: .film,
+                            badge: if clip.source.starts_with("file:") { "Local" } else { "" },
+                        ) {
+                            on activate: open(clip)
+                        }
+                    }
+                    ui.Button("Open video", icon: .folder_open, key: "Ctrl+O") {
+                        on press: file.choose(open_video(lib), accept: video_kinds())
+                    }
                 }
             }
         }
@@ -419,25 +432,25 @@ view library(lib: Library) {
 view video(c: Clip) {
     state sheet: Bool = false
     state tab: Text = "queue"
-    state moment: Float = 0.0
     state jump: Float = 0.0
     state jump_seq: Int = 0
     state trouble: Text = ""
     let lib = root Library
     let setup = set_up
+    let now_at = if let p = lib.playing { p.at } else { 0.0 }
     std.page(c, canvas: true) {
         header: {
-            ui.Button("Open video", icon: .folder_open) {
+            ui.Button("Open video", icon: .folder_open, key: "Ctrl+O") {
                 on press: file.choose(open_video(lib), accept: video_kinds())
             }
-            ui.Button("Library", icon: .eye, toggled: sheet) {
+            ui.Button("Library", icon: .eye, toggled: sheet, key: "l") {
                 on press: set(sheet, not sheet)
             }
-            ui.Button("Play from the beginning", icon: .rotate_ccw) {
+            ui.Button("Play from the beginning", icon: .rotate_ccw, key: "r") {
                 on press: restart_clip(lib, c)
             }
-            ui.Button("Bookmark this moment", icon: .bookmark) {
-                on press: add_bookmark(lib, c, moment)
+            ui.Button("Bookmark this moment", icon: .bookmark, key: "b") {
+                on press: add_bookmark(lib, c, now_at)
             }
             ui.Button("Watch later", icon: .clock) {
                 on press: add_to_watch_later(lib, c)
@@ -531,7 +544,7 @@ view video(c: Clip) {
                                 row(gap: .tight, align: .center) {
                                     ui.ListRow(
                                         title: if b.text == "" { b.clip.title } else { b.text },
-                                        secondary: b.clip.title,
+                                        secondary: "{b.clip.title} · {clock_text(b.at)}",
                                         icon: .bookmark,
                                     ) {
                                         on activate: {

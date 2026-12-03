@@ -97,6 +97,8 @@ d-523katv3 = Die Leiste
 d-plq26l5h = Startseite
     .w-screenshots-are-marked-up-from-the = Bildschirmfotos werden im Aufnahmestudio markiert
     .w-take-a-screenshot-then-choose-mark = Nimm ein Bildschirmfoto auf und wähle dann „Markieren“ auf seiner Karte.
+    .w-printscreen = Druck
+    .w-open-the-capture-studio = Aufnahmestudio öffnen
 
 d-sw6vbin2 = Editor
     .w-screenshot-being-marked-up = Bildschirmfoto wird markiert

@@ -612,5 +612,3 @@ d-mim6ysmz = Sucher
     .w-level = Level
     .w-latest-capture = Latest capture
     .w-clip = Clip
-    .w-preferences = Preferences
-    .w-this-device-s-camera = Diese Kamera: { $device_words }

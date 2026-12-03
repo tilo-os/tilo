@@ -1195,7 +1195,7 @@ view viewfinder(c: Camera) {
             }
         }
     } else {
-        stack(gap: .related, fill) {
+        stack(gap: .related, padding: .related, fill) {
             // The self-timer counts in the window the person looks at, on its device.
             if counting {
                 after Duration(p.timer): shutter_due(c)
@@ -1214,6 +1214,7 @@ view viewfinder(c: Camera) {
                 ui.Chip("Documents") {
                     on press: stop_look(c).then(set(page, "documents"))
                 }
+                spacer()
                 ui.Button("Photos", icon: .image) {
                     on press: open_photos()
                 }
@@ -1258,11 +1259,12 @@ view viewfinder(c: Camera) {
                     ui.Text("Tap the shutter to cancel.", role: .caption, secondary: true)
                 }
             }
-            row(gap: .related, align: .center, wrap: true) {
+            row(gap: .related, align: .center, distribute: .center, wrap: true) {
                 ui.Button(
                     shutter_words(p, counting, recording),
                     icon: if recording { .square } else { .camera },
                     role: .primary,
+                    key: "Space",
                 ) {
                     on press: shutter(c)
                 }
@@ -1290,9 +1292,12 @@ view viewfinder(c: Camera) {
                     }
                 }
             }
-            ui.Section("Preferences") {
-                ui.Text("This device's camera: {device_words(p)}", role: .caption, secondary: true)
-                ui.Text("{p.resolution}, {p.photo_format}", role: .caption, secondary: true)
+            row(align: .center, distribute: .center) {
+                ui.Text(
+                    "{device_words(p)} · {resolution_words(p.resolution)} · {p.photo_format.upper()}",
+                    role: .caption,
+                    secondary: true,
+                )
             }
         }
     }
@@ -1347,7 +1352,7 @@ fn viewfinder_shapes(p: CapturePreferences) -> List<ui.Shape> {
 view scanner_page(c: Camera, page: State<Text>) {
     let p = prefs_read(c)
     let found = p.found
-    stack(gap: .related) {
+    stack(gap: .related, padding: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Chip("Photo") {
                 on press: set(page, "camera")
@@ -1487,7 +1492,7 @@ view documents_page(c: Camera, page: State<Text>) {
     state crop_edges: List<Float> = [0.0, 0.0, 1.0, 1.0]
     let session = session_read(c)
     let scanners = device.scanners
-    stack(gap: .related) {
+    stack(gap: .related, padding: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Chip("Photo") {
                 on press: set(page, "camera")
@@ -1668,9 +1673,9 @@ view documents_page(c: Camera, page: State<Text>) {
 
 view settings_page(c: Camera, page: State<Text>) {
     let p = prefs_read(c)
-    stack(gap: .related) {
+    stack(gap: .related, padding: .related) {
         row(gap: .tight, wrap: true, align: .center) {
-            ui.Button("Back to the camera", icon: .arrow_left) {
+            ui.Button("Back to the camera", icon: .arrow_left, key: "Esc") {
                 on press: set(page, "camera")
             }
             ui.Button("Camera privacy settings", icon: .shield) {
