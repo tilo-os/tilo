@@ -7868,27 +7868,29 @@ default = false
 name = "os-compile-x86_64"
 # On main's idle/stable board (bisected to the breaking commit when it fails) and whenever an
 # image or installer check needs it, rather than on every push to main.
-# Pinned: the build image comes by digest, the crates by Cargo.lock, and the font catalog's faces
-# from tilo's package store by the SHA-256 the catalog pins (tools/font-catalog.py).
+# Pinned: the build image comes by digest and the crates by Cargo.lock. The font catalog's faces
+# come from the font-seed check, fetched once by the SHA-256 the catalog pins (tools/font-catalog.py),
+# so a store that does not answer fails that small step, not an hour of compile.
 on = ["dispatch", "idle:240m", "stable"]
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh /target/os/x86_64/compiled"
-needs = ["test-assets"]
+needs = ["font-seed", "test-assets"]
 image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-env = { TILO_RUST_LTO = "off", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "apart", TILO_BOOT_GREETER = "apart", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { TILO_RUST_LTO = "off", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "apart", TILO_BOOT_GREETER = "apart", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/os/x86_64/compiled/**"]
 timeout_secs = 10800
 
 [[check]]
 name = "os-compile-release-x86_64"
-# Pinned: the build image comes by digest, the crates by Cargo.lock, and the font catalog's faces
-# from tilo's package store by the SHA-256 the catalog pins (tools/font-catalog.py).
+# Pinned: the build image comes by digest and the crates by Cargo.lock. The font catalog's faces
+# come from the font-seed check, fetched once by the SHA-256 the catalog pins (tools/font-catalog.py),
+# so a store that does not answer fails that small step, not an hour of compile.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh /target/os/x86_64/compiled-release"
-needs = ["test-assets", "os-chromium-x86_64"]
+needs = ["font-seed", "test-assets", "os-chromium-x86_64"]
 image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-env = { TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/x86_64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/x86_64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/os/x86_64/compiled-release/**"]
 timeout_secs = 10800
@@ -7896,13 +7898,14 @@ default = false
 
 [[check]]
 name = "os-compile-dev-x86_64"
-# Pinned: the build image comes by digest, the crates by Cargo.lock, and the font catalog's faces
-# from tilo's package store by the SHA-256 the catalog pins (tools/font-catalog.py).
+# Pinned: the build image comes by digest and the crates by Cargo.lock. The font catalog's faces
+# come from the font-seed check, fetched once by the SHA-256 the catalog pins (tools/font-catalog.py),
+# so a store that does not answer fails that small step, not an hour of compile.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh --dev /target/os/x86_64/compiled-dev"
-needs = ["test-assets"]
+needs = ["font-seed", "test-assets"]
 image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-env = { TILO_DEV_RUST_LTO = "off", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { TILO_DEV_RUST_LTO = "off", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/os/x86_64/compiled-dev/**"]
 timeout_secs = 10800
@@ -7915,9 +7918,9 @@ name = "os-compile-boot-x86_64"
 # stand. The image layer installs it beside the compiled tree.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh --boot /target/os/x86_64/boot"
-needs = ["test-assets"]
+needs = ["font-seed", "test-assets"]
 image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-env = { TILO_RUST_LTO = "off", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { TILO_RUST_LTO = "off", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/os/x86_64/boot/**"]
 timeout_secs = 5400
