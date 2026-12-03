@@ -770,6 +770,34 @@ async fn a_microsoft_mail_account_keeps_the_address_its_person_typed() {
     assert_eq!(account["outgoing"], json!("smtp.office365.com:587"));
 }
 
+/// `app`'s connection runs on this device: its owner holds it, as a connection runs only while
+/// someone does, and this device takes its turn.
+#[cfg(feature = "agents")]
+async fn connection_runs_here(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    app: &str,
+) {
+    use tilo_workspace_service::work::{Order, Turn, hold_connection, takes_turn_in};
+
+    // The order here: this is the only device that runs the app, so it waits for no other.
+    const AT_ONCE: Order = Order {
+        server_grace: std::time::Duration::ZERO,
+        other_grace: std::time::Duration::ZERO,
+    };
+    hold_connection(workspaces, workspace, app, true)
+        .await
+        .expect("the owner holds the app's connection");
+    takes_turn_in(
+        workspaces,
+        workspace,
+        &Turn::connection(app, Vec::new()),
+        AT_ONCE,
+    )
+    .await
+    .expect("this device takes the app's connection");
+}
+
 /// An app's sign-in on the workspace's own path: the page is the provider's, and the grant it
 /// leaves is sealed as that app's item under the person who signed in. The app's own process
 /// reads the grant back, asking nobody.
@@ -778,17 +806,11 @@ async fn a_microsoft_mail_account_keeps_the_address_its_person_typed() {
 async fn an_apps_sign_in_seals_its_grant_for_that_app_alone() {
     use account_credentials::{CredentialStore, OAuthIssuer, OAuthUse};
     use tilo_workspace_records::vault::Released;
-    use tilo_workspace_service::work::{Order, Turn, takes_turn_in};
 
     use crate::vault_release::AppProcess;
     use crate::vault_release::release_tests::{InstalledApp, release_of};
 
     const APP: &str = "so.tilo.discord";
-    // The order here: this is the only device that runs the app, so it waits for no other.
-    const AT_ONCE: Order = Order {
-        server_grace: std::time::Duration::ZERO,
-        other_grace: std::time::Duration::ZERO,
-    };
 
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
@@ -799,14 +821,7 @@ async fn an_apps_sign_in_seals_its_grant_for_that_app_alone() {
     let page = actions.device_page(workspace_id, &device);
     let ada = caller(&device);
     workspaces.run_connections(Arc::new(InstalledApp(APP)));
-    takes_turn_in(
-        workspaces,
-        &workspace,
-        &Turn::connection(APP, Vec::new()),
-        AT_ONCE,
-    )
-    .await
-    .expect("this device takes the app's connection");
+    connection_runs_here(workspaces, &workspace, APP).await;
 
     let provider = tilo_oauth::fake::FakeAuthorizationServer::start();
     provider.set_identity("ada-on-discord");
