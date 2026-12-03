@@ -1,7 +1,7 @@
 //! A host that forgets a guest: a host whose state was reset (its identity
 //! and address kept) no longer has the workspace the guest is in, so it turns
-//! the guest away there, and the page stops with `not-admitted` for the
-//! person to join again.
+//! the guest away there. The page reads `not-admitted` on that workspace, for
+//! the person to join again, and its session holds nothing else back for it.
 
 #![allow(
     clippy::significant_drop_tightening,
@@ -68,12 +68,24 @@ async fn a_reset_host_refuses_its_forgotten_guest() {
     )
     .unwrap();
     let host = restart_host(&root, &host_device, reset.path()).await;
-    let failed = wait_for("the reset host to refuse the guest", || {
+    // The refusal is the workspace's own: the club reads not admitted and the page says why,
+    // while the session stays connected for whatever else it takes part in.
+    let refused = wait_for("the reset host to refuse the guest", || {
         let snapshot = peer.snapshot();
-        async move { (snapshot.phase == "failed").then_some(snapshot) }
+        let admitted = peer.status().workspaces.get(&club.workspace_id).copied();
+        async move {
+            (snapshot.error_code == Some("not-admitted") && admitted == Some(false))
+                .then_some(snapshot)
+        }
     })
     .await;
-    assert_eq!(failed.error_code, Some("not-admitted"));
+    assert!(
+        refused.error.is_some(),
+        "the page says why the club turned it away"
+    );
+    // One workspace's refusal stops nothing beside its own link: the session is not failed, and
+    // the club waits on its governance rather than reading as taken part in.
+    assert_eq!(refused.phase, "admitting");
     // Nothing was carried for the guest: the reset host keeps no workspace for it.
     assert!(
         host.server.workspaces().unwrap().ids().await.is_empty(),
