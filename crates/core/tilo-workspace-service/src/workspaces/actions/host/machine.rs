@@ -128,13 +128,25 @@ async fn recovery_keys(workspaces: &Workspaces) -> Result<Vec<RecoveryKey>, Acti
         .open_vault(&workspace)
         .await
         .map_err(ActionCallError::refused)?;
+    // A machine goes by the name its person's Servers document gives it, which they may change
+    // after it handed its key over; the entry's own title is the name it enrolled with.
+    let servers = servers::read(workspaces)
+        .await
+        .map_err(ActionCallError::refused)?;
     Ok(opened
         .entries()
         .iter()
         .filter_map(|(entry, _)| {
+            let machine = entry.fields.get(RECOVERY_MACHINE_FIELD)?.clone();
+            let label = servers
+                .servers
+                .get(&tilo_resource::Id::from_raw(machine.as_str()))
+                .map(|server| server.label.clone())
+                .filter(|label| !label.is_empty())
+                .unwrap_or_else(|| entry.title.clone());
             Some(RecoveryKey {
-                machine: entry.fields.get(RECOVERY_MACHINE_FIELD)?.clone(),
-                label: entry.title.clone(),
+                machine,
+                label,
                 key: entry.password.clone(),
             })
         })
