@@ -257,12 +257,26 @@ pub fn request_when_quiet() {
     let Some(trimmer) = trimmer() else {
         return;
     };
-    trimmer
-        .schedule
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .request_quiet(Instant::now());
-    trimmer.wake.notify_one();
+    let (before, after) = {
+        let mut schedule = trimmer
+            .schedule
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let before = schedule.due();
+        schedule.request_quiet(Instant::now());
+        (before, schedule.due())
+    };
+    let moved = match (before, after) {
+        // A trim the thread was not waiting for: it must wake to take it.
+        (None, Some(_)) => true,
+        // The request only postpones the trim. The thread's own timeout wakes it, which looks
+        // again and sleeps to the later instant, so it is not woken for each pass.
+        (Some(before), Some(after)) => after < before,
+        _ => false,
+    };
+    if moved {
+        trimmer.wake.notify_one();
+    }
 }
 
 /// Whether the trim asked for at startup ([`request_after`]) has run, so startup's scratch is back
@@ -583,6 +597,30 @@ mod tests {
             );
             tilo_startup_metrics::launch_failed(launch);
         }
+    }
+
+    /// A quiet request that only postpones a trim wakes the trim thread for nothing: an idle
+    /// compositor asks on every pass that painted nothing, and each ask used to wake it.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn a_later_quiet_request_does_not_wake_the_trim_thread() {
+        request_when_quiet();
+        let tid = tilo_test_env::wait_for("the trim thread to be named", || {
+            tilo_test_env::idle::live_named("tilo-heap-trim")
+        });
+        tilo_test_env::wait_until("the trim thread to sleep", || {
+            tilo_test_env::idle::blocked(&tid)
+        });
+        let settled = tilo_test_env::idle::asleep_runs(&tid);
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(10));
+            request_when_quiet();
+        }
+        let woke = tilo_test_env::idle::asleep_runs(&tid).saturating_sub(settled);
+        assert_eq!(
+            woke, 0,
+            "a request that only postpones the trim woke it {woke} times"
+        );
     }
 
     fn at(start: Instant, millis: u64) -> Instant {
