@@ -124,6 +124,12 @@ impl Foreign {
         crate::meta::foreign_type(&target.ty).is_some_and(|key| self.absent_apps.contains(&key.app))
     }
 
+    /// Whether this holds a reading of `target` now: one its session answered or it followed,
+    /// never a value it started itself.
+    pub(crate) fn holds(&self, target: &ResourceRef) -> bool {
+        self.readings.contains_key(&Self::key(target))
+    }
+
     /// The host asks for the reading of a resource the code meets and this holds none of, while
     /// the code runs, and hands the reading in at once.
     pub(crate) fn set_ask(

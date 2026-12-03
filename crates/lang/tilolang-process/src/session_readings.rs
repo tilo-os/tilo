@@ -32,6 +32,21 @@ impl PublishedSource for Session {
     ) -> Result<(), String> {
         collaboration::SessionResource::invoke_without_watching(resource, action, arguments)
     }
+
+    fn read(&self, resource: &str) -> Result<Option<String>, String> {
+        // The session's answer now, waited for: a program reading a session-served resource
+        // within the program it runs cannot be told a frame later.
+        match collaboration::SessionResource::open(resource) {
+            Ok(open) => Ok(match open.latest() {
+                Some(collaboration::PublishedReading::Reading(reading)) => Some(reading),
+                Some(collaboration::PublishedReading::Failed(why)) => return Err(why),
+                Some(collaboration::PublishedReading::Pending) | None => None,
+            }),
+            // A resource no service publishes yet: no reading to hand in.
+            Err(why) if why.starts_with("No service publishes") => Ok(None),
+            Err(why) => Err(why),
+        }
+    }
 }
 
 /// A resource of the session's followed: each reading the session publishes.

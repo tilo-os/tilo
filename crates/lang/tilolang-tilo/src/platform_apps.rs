@@ -52,6 +52,21 @@ pub trait PublishedSource: Send + Sync {
         action: &str,
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<(), String>;
+
+    /// The reading the published resource `resource` holds now, waited for: what a program that
+    /// reads it within the program it runs asks its session for. `None` where no service
+    /// publishes it yet.
+    ///
+    /// A host with no such line refuses: a read of a section a session serves is never answered
+    /// from what this host holds, whose starting values would pass for the section's own.
+    ///
+    /// # Errors
+    /// No session's services are reached, or the session could not read it.
+    fn read(&self, resource: &str) -> Result<Option<String>, String> {
+        Err(format!(
+            "no session's published resources reach this host: `{resource}` cannot be read here"
+        ))
+    }
 }
 
 static SOURCE: std::sync::OnceLock<Box<dyn PublishedSource>> = std::sync::OnceLock::new();
@@ -70,6 +85,28 @@ pub fn install(source: Box<dyn PublishedSource>) {
 
 fn published() -> Option<&'static dyn PublishedSource> {
     SOURCE.get().map(Box::as_ref)
+}
+
+/// The reading of the published resource `resource` as the session holds it now, waited for
+/// where this process asks as it goes: what a program that reads a session-served resource asks
+/// for within the program it runs.
+///
+/// # Errors
+/// No session's published resources reach this host, or the session could not read it.
+pub fn read_published(resource: &str) -> Result<Option<String>, String> {
+    let source = published().ok_or_else(|| {
+        format!(
+            "no session's published resources reach this host: `{resource}` cannot be read here"
+        )
+    })?;
+    source.read(resource)
+}
+
+/// Whether `target` is a section of Settings' document, which only the session serves: its
+/// reading is the session's alone, never a copy this host starts with.
+#[must_use]
+fn session_section(target: &crate::runtime::ResourceRef) -> bool {
+    target.ty.split('#').next() == Some(crate::platform::SECTIONS_APP)
 }
 
 /// The platform's roots one window reads: the packages its bundle `use`s, and each root followed
@@ -280,6 +317,11 @@ impl Roots {
     /// there.
     fn seed(host: &crate::host::Host, target: &crate::runtime::ResourceRef) {
         if host.reads_in_workspace(target) {
+            return;
+        }
+        // A section of Settings is the session's reading alone: a `{}` seeded here would be a
+        // second copy that a read could mistake for what the person set.
+        if session_section(target) {
             return;
         }
         // A listing lists nothing before its app publishes anything: an empty listing, never a

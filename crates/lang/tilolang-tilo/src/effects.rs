@@ -610,7 +610,7 @@ impl Host {
             Some(field) => {
                 if let Some(collection) = collections.iter().find(|name| **name == field) {
                     Some(*collection)
-                } else if let Some(section) = self.section_reading(app, field, reads, options) {
+                } else if let Some(section) = self.section_reading(app, field, reads, options)? {
                     // Settings' root keeps no fields of its own: the document is the sections,
                     // each published as its own resource, so a `field` naming one
                     // (`settings.power`, `power`) reads that section.
@@ -680,24 +680,47 @@ impl Host {
         field: &str,
         reads: &dyn Fn(&ResourceRef) -> bool,
         options: tilolang_runtime::project::ProjectOptions,
-    ) -> Option<Json> {
+    ) -> Result<Option<Json>, String> {
         if app != tilo_actions::remote::settings_resources::APP {
-            return None;
+            return Ok(None);
         }
-        let (published, ty) = crate::platform::section_root(field)?;
-        let at = ResourceRef::parse_id(&published, ty)?;
+        let Some((published, ty)) = crate::platform::section_root(field) else {
+            return Ok(None);
+        };
+        let at = ResourceRef::parse_id(&published, ty)
+            .ok_or_else(|| format!("`{field}` is not a resource id"))?;
         if !reads(&at) {
-            return None;
+            return Ok(None);
+        }
+        // The section is the session's reading alone: this host seeds none of it, so a reading
+        // it does not already hold is asked for where the session publishes it, and its fields
+        // read what it answered. A section no service answers is said, never filled in with the
+        // type's starting values.
+        if !self.runtime().holds_reading(&at) {
+            let reading = crate::platform_apps::read_published(&at.id_string())?
+                .ok_or_else(|| format!("no service publishes `{}`", at.id_string()))?;
+            self.runtime()
+                .set_reading(&at, &reading)
+                .map_err(|error| error.to_string())?;
         }
         // The sections' surface types each section, whether or not its package is one this host
         // runs: a window reads the person's and the device's settings without running Settings.
-        let sections = crate::platform::platform_package(crate::platform::SECTIONS_APP).ok()?;
-        let name = at.ty.rsplit('#').next()?;
+        let sections = crate::platform::platform_package(crate::platform::SECTIONS_APP)
+            .map_err(|error| format!("the settings sections' surface: {error}"))?;
+        let name = at
+            .ty
+            .rsplit('#')
+            .next()
+            .ok_or_else(|| format!("`{}` names no type", at.ty))?;
         let declared = sections
             .types
             .iter()
-            .find(|declared| declared.name == name)?;
-        let specs = self.runtime().field_specs(&at.ty)?;
+            .find(|declared| declared.name == name)
+            .ok_or_else(|| format!("Settings publishes no `{name}`"))?;
+        let specs = self
+            .runtime()
+            .field_specs(&at.ty)
+            .ok_or_else(|| format!("`{}` is no type this host reads", at.ty))?;
         let runtime = self.runtime();
         let mut fields = serde_json::Map::new();
         for field in &declared.fields {
@@ -706,6 +729,9 @@ impl Host {
             }) {
                 continue;
             }
+            // A field the section's reading does not hold — one the person never set, with no
+            // declared value to start from — is left out of the answer, as the section holds
+            // none of it; the rest are what the session answered.
             let Ok(value) = runtime.read(&at, &field.id) else {
                 continue;
             };
@@ -713,7 +739,7 @@ impl Host {
             withheld(&mut shown, self, reads);
             fields.insert(field.name.clone(), shown);
         }
-        Some(Json::Object(fields))
+        Ok(Some(Json::Object(fields)))
     }
 
     /// `at` whole, as the system's Export saves a resource no app says how to export: what a
@@ -1039,5 +1065,104 @@ impl Host {
     #[must_use]
     pub fn invocation_ref(&self, id: &str) -> Option<ResourceRef> {
         ResourceRef::parse_id(id, tilolang::INVOCATION_TYPE.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform_apps::{PublishedSource, Reading, Seen};
+    use tilolang_runtime::Actor;
+
+    /// The session's reading of this device's power section, as it holds the values the pane's
+    /// own actions kept.
+    struct Session;
+
+    impl PublishedSource for Session {
+        fn follow(
+            &self,
+            _resource: &str,
+            _wake: tilo_rt::wake::WakeHandle,
+        ) -> Result<Box<dyn Reading>, String> {
+            Ok(Box::new(Later))
+        }
+
+        fn invoke(
+            &self,
+            _resource: &str,
+            _action: &str,
+            _arguments: &serde_json::Map<String, serde_json::Value>,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn read(&self, resource: &str) -> Result<Option<String>, String> {
+            Ok((resource == "devices/{device}/settings/power").then(|| {
+                json!({ "suspend_minutes": 30, "battery_suspend_minutes": 45 }).to_string()
+            }))
+        }
+    }
+
+    struct Later;
+
+    impl Reading for Later {
+        fn latest(&self) -> Option<Seen> {
+            None
+        }
+    }
+
+    fn host() -> Host {
+        crate::platform_apps::install(Box::new(Session));
+        let host = Host::new(
+            Actor::from(tilolang_runtime::ids::MemberId::person("ada")),
+            || None,
+        )
+        .expect("a host");
+        crate::platform::load(host.runtime(), &[crate::platform::SECTIONS_APP.to_owned()]);
+        host
+    }
+
+    fn options() -> tilolang_runtime::project::ProjectOptions {
+        tilolang_runtime::project::ProjectOptions {
+            max_items: 8,
+            max_text_chars: 512,
+            depth: 1,
+        }
+    }
+
+    /// A read of a section names the reading the session holds now, the values the pane's own
+    /// actions kept, never the starting values the type declares.
+    #[test]
+    fn a_section_read_names_the_reading_the_session_holds() {
+        let host = host();
+        let read = host
+            .section_reading(
+                tilo_actions::remote::settings_resources::APP,
+                "settings.power",
+                &|_| true,
+                options(),
+            )
+            .expect("the power section reads")
+            .expect("the power section is a section");
+        assert_eq!(read.get("suspend_minutes"), Some(&json!(30)));
+        assert_eq!(read.get("battery_suspend_minutes"), Some(&json!(45)));
+    }
+
+    /// A section no service answers is said, never filled in with the type's starting values,
+    /// which would pass for what the person set.
+    #[test]
+    fn a_section_no_service_answers_is_said() {
+        let host = host();
+        let read = host.section_reading(
+            tilo_actions::remote::settings_resources::APP,
+            "settings.notifications",
+            &|_| true,
+            options(),
+        );
+        let why = read.expect_err("a section no service publishes is no reading");
+        assert_eq!(
+            why, "no service publishes `settings/notifications`",
+            "the reason names the section"
+        );
     }
 }

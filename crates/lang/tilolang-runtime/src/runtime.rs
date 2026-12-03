@@ -620,6 +620,13 @@ impl Runtime {
         Some(serde_json::json!({ "first": first, "count": count }))
     }
 
+    /// Whether this runtime holds a reading of `target` now (`set_reading`): one its session
+    /// answered or it followed, which a program reads rather than ask for again.
+    #[must_use]
+    pub fn holds_reading(&self, target: &ResourceRef) -> bool {
+        self.core.foreign.borrow().holds(target)
+    }
+
     /// The reading of `target`, a resource of an app this runtime does not run, as the
     /// session's watch last saw it: the JSON its service read. Views that read a field of it
     /// run again at the next poll. Whether it differs from the reading held before: `false`
