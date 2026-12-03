@@ -78,6 +78,30 @@ impl Drop for Sending {
     }
 }
 
+/// The pieces of `app`'s content `hash`, whose bytes are `bytes`, into `packer`.
+fn pack<E: FnMut(NeighbourMsg)>(
+    packer: &mut Packer<'_, E>,
+    (app, hash): (&str, &str),
+    bytes: &[u8],
+) {
+    let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let mut offset = 0_usize;
+    loop {
+        let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
+        packer.piece(Piece {
+            app_id: app.to_owned(),
+            hash: hash.to_owned(),
+            total,
+            offset: u64::try_from(offset).unwrap_or(u64::MAX),
+            bytes: bytes.get(offset..end).unwrap_or_default().to_vec(),
+        });
+        offset = end;
+        if offset >= bytes.len() {
+            break;
+        }
+    }
+}
+
 /// `contents` with each content once, in the order first named: a content
 /// pushed again while it waited goes once.
 fn unique(contents: Vec<(String, String)>) -> Vec<(String, String)> {
@@ -238,7 +262,10 @@ impl Workspaces {
     /// workspace's own link otherwise. The contents are read a few at once
     /// ([`super::content::ReadAhead`]) and each frame goes once it is full, so
     /// the first frames travel while the rest are read, and no more than a
-    /// couple of frames wait in memory however much goes.
+    /// couple of frames wait in memory however much goes. What is pushed to
+    /// the host while these are read is read after them, into the same frames:
+    /// a frame goes out less than full only when nothing more waits to go, so
+    /// how full frames are does not hang on when each push came.
     async fn send_now(
         &self,
         workspace: WorkspaceId,
@@ -258,12 +285,14 @@ impl Workspaces {
         };
         let device = self.device_cert().device_public_key;
         let reading = self.clone();
+        let waiting = self.clone();
         let cluster = workspace.to_string();
         let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
         // A file's bytes may be read from its Files daemon: on a thread of its own.
         let read_cluster = cluster.clone();
         let read = tokio::task::spawn_blocking(move || {
             let _reads = tracing::trace_span!("pushes.read").entered();
+            let mut contents = contents;
             let wanted: Vec<neighbour_wire::content::Wanted> = contents
                 .iter()
                 .map(|(app_id, hash)| neighbour_wire::content::Wanted {
@@ -291,31 +320,27 @@ impl Workspaces {
                     }
                 },
             );
-            for (app, hash) in &contents {
-                // The link ended: the rest has nowhere to go, and goes again on the next.
+            loop {
+                for (app, hash) in &contents {
+                    // The link ended: the rest has nowhere to go, and goes again on the next.
+                    if gone.get() {
+                        break;
+                    }
+                    let Some(bytes) = ahead.read(app, hash, &reader) else {
+                        tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
+                        continue;
+                    };
+                    pack(&mut packer, (app, hash), &bytes);
+                }
                 if gone.get() {
                     break;
                 }
-                let Some(bytes) = ahead.read(app, hash, &reader) else {
-                    tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
-                    continue;
-                };
-                let total = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-                let mut offset = 0_usize;
-                loop {
-                    let end = offset.saturating_add(PIECE_BYTES).min(bytes.len());
-                    packer.piece(Piece {
-                        app_id: app.clone(),
-                        hash: hash.clone(),
-                        total,
-                        offset: u64::try_from(offset).unwrap_or(u64::MAX),
-                        bytes: bytes.get(offset..end).unwrap_or_default().to_vec(),
-                    });
-                    offset = end;
-                    if offset >= bytes.len() {
-                        break;
-                    }
+                let more = waiting.take_waiting((workspace, host));
+                if more.is_empty() {
+                    break;
                 }
+                ahead.name_more(&more);
+                contents = more;
             }
             packer.finish();
         });
@@ -329,6 +354,17 @@ impl Workspaces {
         if let Err(error) = read.await {
             tracing::warn!(%cluster, %error, "reading what goes to the host ended early");
         }
+    }
+
+    /// What waits to go to `key` behind the push going now, taken: each content
+    /// once.
+    fn take_waiting(&self, key: PushedTo) -> Vec<(String, String)> {
+        let mut sending = self.inner.content.pushes.sending.lock_recover();
+        sending
+            .get_mut(&key)
+            .map(std::mem::take)
+            .map(unique)
+            .unwrap_or_default()
     }
 
     /// Push again what is still going to the host of `workspace`: all of it

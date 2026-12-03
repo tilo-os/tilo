@@ -1376,6 +1376,15 @@ impl ReadAhead {
         }
     }
 
+    /// Name `more` after what is named already, each by app and hash: read ahead
+    /// as the rest is.
+    pub(super) fn name_more(&mut self, more: &[(String, String)]) {
+        self.named.extend(
+            more.iter()
+                .map(|(app, hash)| (app.clone(), hash.to_ascii_lowercase())),
+        );
+    }
+
     /// The bytes of `app_id`'s `hash`, `None` when they are kept nowhere here,
     /// read by `read` (given an app and hash) with the contents named after
     /// it; read alone when the ask names it nowhere ahead, as a second naming

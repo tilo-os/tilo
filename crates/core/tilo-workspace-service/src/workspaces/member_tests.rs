@@ -492,6 +492,94 @@ async fn an_apps_code_is_pushed_while_the_members_content_store_never_answers() 
     serving.shutdown().await;
 }
 
+/// What a member pushes while its last push is still read goes out in the same frames as it,
+/// so a copy of many small files fills its frames whenever each file came.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_pushed_while_a_push_is_read_shares_its_frames() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Frames", 24).await;
+    let workspace = created.workspace.clone();
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+    let files: Vec<Kept> = (0..12_u8).map(|n| Kept(vec![n; 4096])).collect();
+    let (opens, gate) = std::sync::mpsc::channel::<()>();
+    copies.serve_content(Arc::new(Gated {
+        first: files[0].address(),
+        gate: std::sync::Mutex::new(gate),
+        files: files.clone(),
+    }));
+    let (pushed, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let keeper: Arc<dyn super::super::ContentKeeper> = Arc::new(Pieces(pushed));
+    serving.workspaces().keep_content(&keeper);
+
+    // The first file's push is read while the rest are written, one push each.
+    for file in &files {
+        copies.push_content(&workspace, "so.tilo.files", &file.address());
+    }
+    opens.send(()).expect("the first read waits for the gate");
+    let mut frames = Vec::new();
+    while frames.iter().sum::<usize>() < files.len() {
+        frames.push(
+            tilo_test_env::within("the member's pushes reach the serving device", heard.recv())
+                .await
+                .expect("the keeper hears each frame"),
+        );
+    }
+    assert_eq!(
+        frames,
+        [files.len()],
+        "twelve small files, the first read while the others were pushed, go as one frame"
+    );
+
+    drop(copies);
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
+/// The files a member keeps, the read of `first` waiting until the gate opens.
+struct Gated {
+    first: String,
+    gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    files: Vec<Kept>,
+}
+
+impl WorkspaceContent for Gated {
+    fn read(&self, workspace: &str, app: &str, hash: &str) -> Option<Vec<u8>> {
+        if hash == self.first {
+            let _ = self.gate.lock().map(|gate| gate.recv());
+        }
+        self.files
+            .iter()
+            .find_map(|file| file.read(workspace, app, hash))
+    }
+}
+
+/// A keeper that tells how many pieces each frame it is handed carries.
+struct Pieces(tokio::sync::mpsc::UnboundedSender<usize>);
+
+impl super::super::ContentKeeper for Pieces {
+    fn take(
+        &self,
+        _workspace: &str,
+        _from: [u8; 32],
+        message: NeighbourMsg,
+    ) -> Result<(), Box<NeighbourMsg>> {
+        let NeighbourMsg::DocumentContentPieces { pieces, .. } = &message else {
+            return Err(Box::new(message));
+        };
+        self.0
+            .send(pieces.len())
+            .expect("the test hears every frame");
+        Ok(())
+    }
+}
+
 /// A members' content store that never answers a read, until it is dropped.
 struct NeverAnswers(std::sync::Mutex<std::sync::mpsc::Receiver<()>>);
 
