@@ -1471,4 +1471,9 @@ while :; do
     wait "$session_pid" || status=$?
     ((restart_requested)) || break
 done
+# A session that ended before it ever answered said why in its log (a flag it refused, an
+# identity that did not verify): its own last line goes to the terminal too, not only the log.
+if ((status)) && ! grep -q '^the session answers' "$logs/ready.log" 2>/dev/null; then
+    { grep -a '^tilo-session: ' "$logs/session.log" || true; } | tail -n 1 >&2
+fi
 exit "$status"
