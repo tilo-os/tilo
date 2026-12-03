@@ -285,25 +285,35 @@ fn init_speed_log() -> (Arc<Batches>, Option<Arc<SpanTimes>>) {
     let spans = std::env::var("TILO_FILES_SPEED_SPANS").ok();
     let batches = Arc::new(Batches::default());
     let times = (log.is_some() || spans.is_some()).then(|| Arc::new(SpanTimes::default()));
-    let _ = tracing_subscriber::registry()
-        .with(times.as_ref().map(|_| {
+    // Each layer is there or not, never an absent one: an absent layer is interested in every
+    // span, which would make every span of the code under test live and time it too.
+    let mut layers: Vec<
+        Box<dyn tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync>,
+    > = vec![
+        Counting(Arc::clone(&batches))
+            .with_filter(tracing_subscriber::filter::filter_fn(|meta| {
+                meta.is_span() && Batches::COUNTED.contains(&meta.name())
+            }))
+            .boxed(),
+    ];
+    if let Some(times) = &times {
+        layers.push(
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(std::io::stderr)
                 .with_filter(tracing_subscriber::EnvFilter::new(log.unwrap_or_default()))
-        }))
-        .with(times.as_ref().map(|times| {
-            Timing(Arc::clone(times)).with_filter(tracing_subscriber::EnvFilter::new(format!(
-                "{},{LIVE_SPAN}=trace",
-                spans.unwrap_or_default()
-            )))
-        }))
-        .with(
-            Counting(Arc::clone(&batches)).with_filter(tracing_subscriber::filter::filter_fn(
-                |meta| meta.is_span() && Batches::COUNTED.contains(&meta.name()),
-            )),
-        )
-        .try_init();
+                .boxed(),
+        );
+        layers.push(
+            Timing(Arc::clone(times))
+                .with_filter(tracing_subscriber::EnvFilter::new(format!(
+                    "{},{LIVE_SPAN}=trace",
+                    spans.unwrap_or_default()
+                )))
+                .boxed(),
+        );
+    }
+    let _ = tracing_subscriber::registry().with(layers).try_init();
     (batches, times)
 }
 
@@ -791,6 +801,58 @@ fn link_report(name: &str, endpoint: &iroh::Endpoint, before: [u64; 4], files: u
     )
 }
 
+/// What the kernel did for the process so far: its read and write calls, the times its threads
+/// waited or were taken off a core, and its page faults. Read before and after the move, so the
+/// system time it spent can be told apart by what asked for it.
+#[derive(Clone, Copy, Default)]
+struct Kernel {
+    reads: u64,
+    writes: u64,
+    waits: u64,
+    preempted: u64,
+    faults: u64,
+}
+
+impl Kernel {
+    fn now() -> Self {
+        let io = std::fs::read_to_string("/proc/self/io").unwrap_or_default();
+        let field = |name: &str| {
+            io.lines()
+                .find_map(|line| line.strip_prefix(name)?.trim().parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        // SAFETY: an all-zero rusage is valid for `getrusage` to fill.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        // SAFETY: `usage` is a valid rusage for the call to fill.
+        unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut usage) };
+        let count = |value: libc::c_long| u64::try_from(value).unwrap_or(0);
+        Self {
+            reads: field("syscr:"),
+            writes: field("syscw:"),
+            waits: count(usage.ru_nvcsw),
+            preempted: count(usage.ru_nivcsw),
+            faults: count(usage.ru_minflt).saturating_add(count(usage.ru_majflt)),
+        }
+    }
+
+    /// What it did since `before`, per file moved.
+    fn report(self, before: Self, files: usize) -> String {
+        let per_file = |now: u64, then: u64| {
+            f64::from(u32::try_from(now.saturating_sub(then)).unwrap_or(u32::MAX))
+                / f64::from(u32::try_from(files.max(1)).unwrap_or(u32::MAX))
+        };
+        format!(
+            "per file the kernel answered {:.1} reads and {:.1} writes, switched {:.1} waiting \
+             and {:.1} preempted threads, and took {:.1} page faults",
+            per_file(self.reads, before.reads),
+            per_file(self.writes, before.writes),
+            per_file(self.waits, before.waits),
+            per_file(self.preempted, before.preempted),
+            per_file(self.faults, before.faults),
+        )
+    }
+}
+
 /// The process's peak resident memory, page faults and context switches, for the report.
 fn usage() -> String {
     // SAFETY: an all-zero rusage is valid for `getrusage` to fill.
@@ -1065,6 +1127,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     // written, the tree's names go out as they land, and the server takes in all of it.
     let copying = Arc::new(Copying::default());
     let cpu_before = cpu_used();
+    let kernel_before = Kernel::now();
     let (laptop_io, server_io) = (link_io(&laptop_endpoint), link_io(&server_endpoint));
     let started = Instant::now();
     let ((copied_in, naming_took), live) = tokio::join!(
@@ -1090,6 +1153,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     let lacking: Vec<String> = blobs.into_iter().filter(|blob| !kept.has(blob)).collect();
     let took = started.elapsed();
     let cpu = cpu_since(&cpu_before);
+    let kernel = Kernel::now().report(kernel_before, size.files);
     plain.copy_again();
     let copy_took = plain.fastest;
     let allowed = copy_took.saturating_mul(WITHIN_COPY).max(AT_LEAST);
@@ -1111,7 +1175,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         live,
     });
     eprintln!(
-        "{report}; {}; {}",
+        "{report}; {}; {kernel}; {}",
         batches.report((size.files, pieces, total)),
         usage()
     );
