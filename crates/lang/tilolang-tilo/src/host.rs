@@ -218,9 +218,16 @@ pub(crate) struct HostInner {
     /// Whether a migration waits for its turn: another device runs it, or none may yet
     /// ([`Host::migrate`]). Time can end this wait, so a window asks again a little later.
     migrations_wait: Cell<bool>,
-    /// Whether a retired field waits for the workspace to run the build that retires it: no time
-    /// ends this wait, so a window leaves it to the frame the workspace's next move brings.
+    /// Whether a retired field waits for the workspace to run the build that retires it: a window
+    /// asks again on the move that brings it, never on every frame.
     retire_waits: Cell<bool>,
+    /// Whether a retired field waits for the store's answer on its way: a window asks again on
+    /// that answer, which no move ends and no time brings.
+    retire_answer_waits: Cell<bool>,
+    /// The apps whose retired fields the store refused: the host says so once for each and
+    /// leaves them as they stand until that app is opened again, rather than asking on every
+    /// move.
+    retire_refused: RefCell<BTreeSet<String>>,
     /// The outside effects a pass could not settle, as they stood, by id: the sink generation
     /// they were tried with and the effects' ids. A rule refusal is final, so they are not
     /// written for on every pass; a sink that can now take them asks once more
@@ -1483,6 +1490,8 @@ impl Host {
             triggers,
             migrations_wait: Cell::new(false),
             retire_waits: Cell::new(false),
+            retire_answer_waits: Cell::new(false),
+            retire_refused: RefCell::default(),
             effects_refused: RefCell::default(),
             effects_watch,
             carried: Cell::new(false),
@@ -2291,6 +2300,7 @@ impl Host {
     pub fn migrate(&self) -> usize {
         self.inner.migrations_wait.set(false);
         self.inner.retire_waits.set(false);
+        self.inner.retire_answer_waits.set(false);
         let mut ran: usize = 0;
         for package in self.packages() {
             for migration in package.meta.migrations() {
@@ -2313,6 +2323,10 @@ impl Host {
     /// Drop the fields this build's ids lock retired, once the workspace runs this build.
     fn retire_fields(&self, package: &Package) -> usize {
         let app = package.meta.app.as_str();
+        if self.inner.retire_refused.borrow().contains(app) {
+            // A drop the store refused is not asked again by this host: it said so once.
+            return 0;
+        }
         let Some(lock) = tilo_failure::ignored!(
             "a package with no readable ids lock retired no ids",
             IdsLock::parse(&package.ids).ok()
@@ -2345,7 +2359,18 @@ impl Host {
                 }
                 dropped
             }
+            // The store has not answered yet: its answer is on its way, the same wait a read
+            // draws, never a refusal to say each time the window moves.
+            Err(StoreError::Pending(why)) => {
+                tracing::debug!(app, %why, "a package's retired fields wait for the store's answer");
+                self.inner.retire_answer_waits.set(true);
+                0
+            }
             Err(error) => {
+                self.inner
+                    .retire_refused
+                    .borrow_mut()
+                    .insert(app.to_owned());
                 tracing::warn!(app, %error, "retired fields were not dropped");
                 0
             }
@@ -2432,11 +2457,19 @@ impl Host {
         });
     }
 
-    /// Whether a migration [`Self::migrate`] met waits for its turn: it is worth running again
-    /// a little later.
+    /// Whether a migration or a retired field [`Self::migrate`] met waits: it is worth asking
+    /// again when what it waits for comes, a turn in time, a move, or the store's answer.
     #[must_use]
     pub fn migrations_wait(&self) -> bool {
-        self.inner.migrations_wait.get() || self.inner.retire_waits.get()
+        self.inner.migrations_wait.get()
+            || self.inner.retire_waits.get()
+            || self.inner.retire_answer_waits.get()
+    }
+
+    /// Whether a retired field waits for the store's answer on its way.
+    #[must_use]
+    pub fn retire_answer_waits(&self) -> bool {
+        self.inner.retire_answer_waits.get()
     }
 
     /// Whether a migration of the package waits for its turn, which time ends, rather than a

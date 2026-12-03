@@ -555,8 +555,9 @@ pub struct Instance {
     reveals: u64,
     settle_due: bool,
     /// Whether the migrations and retired fields were asked since the store last moved: one
-    /// that waits for the workspace to run this build is asked again only when a move brings
-    /// what it waits for, never on every frame.
+    /// that waits for the workspace to run this build is asked again when a move brings what it
+    /// waits for, and one that waits for the store's answer when that answer comes, never on
+    /// every frame.
     migrate_asked: bool,
     sink: Option<Box<dyn OutsideSink>>,
     /// The app's held connections, until the host they are handed to starts.
@@ -1765,8 +1766,7 @@ impl Instance {
                     // Another device's turn comes round in time: ask again a little later.
                     self.migrate_again_at = now.map(|now| now.saturating_add(MIGRATE_AGAIN_S));
                 } else {
-                    // A retired field waits for the workspace to run this build: the move that
-                    // brings it asks again, never every frame.
+                    // A retired field waits for a move, or for the store's answer, and no timer.
                     self.migrate_again_at = None;
                     self.migrate_asked = host.migrations_wait();
                     self.migrated = !self.migrate_asked;
@@ -3870,6 +3870,11 @@ impl Instance {
             return;
         };
         host.runtime().store_answered();
+        if host.retire_answer_waits() {
+            // The answer a retired field waited for came: the window asks for the drop once more
+            // on its next frame, and waits again if the store has not answered that either.
+            self.migrate_asked = false;
+        }
         if std::mem::take(&mut self.root_on_its_way) && self.root.is_none() {
             self.open_root(&host);
             self.recheck_undoable();
@@ -3931,8 +3936,11 @@ impl Instance {
         }
         if std::mem::take(&mut self.moved) {
             // The workspace moved: what waited for it (a build that retires fields) is asked
-            // again, once.
-            self.migrate_asked = false;
+            // again, once. A retired field waiting for the store's answer is asked again on that
+            // answer, never on a move.
+            if !self.host().is_some_and(|host| host.retire_answer_waits()) {
+                self.migrate_asked = false;
+            }
             self.settle_due = true;
             self.facts_stale |= self.facts.is_some();
             if let Some(publication) = &self.publication {

@@ -3,6 +3,7 @@
 use crate::fixtures::{Replica, Workspace, action_id, person, target};
 use collab_types::store::wire::{Command, Reply};
 use collab_types::store::{Cell, Value as StoreValue};
+use tilolang_runtime::Actor;
 use tilolang_runtime::ResourceRef;
 use tilolang_runtime::value::Value;
 use tilolang_tilo::host::Package;
@@ -255,4 +256,192 @@ fn a_dropped_kind_is_looked_at_again_only_for_a_record_that_holds_a_retired_fiel
     );
     assert!(!indexed(&ada, &late).fields.contains_key("title"));
     assert!(!indexed(&ada, &letter).fields.contains_key("title"));
+}
+
+/// A store whose answer to a retire is the test's: a refusal, or an answer on its way.
+struct RetirePort {
+    port: std::rc::Rc<tilo_resource_store::LocalPort>,
+    retire: std::rc::Rc<dyn Fn(Command) -> Result<Reply, String>>,
+}
+
+impl tilo_resource_store::Port for RetirePort {
+    fn command(&self, command: Command) -> Result<Reply, String> {
+        if matches!(command, Command::Retire { .. }) {
+            return (self.retire)(command);
+        }
+        tilo_resource_store::Port::command(&*self.port, command)
+    }
+
+    fn declare(&self, schema: tilo_resource_store::Schema) {
+        tilo_resource_store::Port::declare(&*self.port, schema);
+    }
+
+    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
+        tilo_resource_store::Port::set_record_reader(&*self.port, reader);
+    }
+}
+
+/// A retire the store refuses is said once: the next move asks nothing, rather than sending the
+/// same retire on every frame a window moves.
+#[test]
+fn a_retire_the_store_refuses_is_asked_once() {
+    let (earlier, packages, _letter) = furnished();
+    let ids = packages[0].ids.clone();
+    let retires = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let port = std::rc::Rc::new(RetirePort {
+        port: earlier.doc.port(),
+        retire: std::rc::Rc::new({
+            let retires = std::rc::Rc::clone(&retires);
+            move |_command| {
+                retires.set(retires.get().saturating_add(1));
+                Err("the records are sealed to readers this device does not hold".to_owned())
+            }
+        }),
+    });
+    let host = tilolang_tilo::host::Host::open(
+        tilolang_tilo::resources::ResourceStore::new(port),
+        crate::fixtures::person("ada"),
+        None,
+        || None,
+    )
+    .expect("the host opens");
+    crate::fixtures::load_source(&host, V2, &ids);
+    let loaded = host.package(APP).expect("the package loads");
+    assert!(
+        loaded.ids.contains("# retired"),
+        "the loaded lock retires fields: {:?}",
+        loaded.ids
+    );
+    assert_eq!(host.packages().len(), 1, "the host runs the loaded package");
+    earlier
+        .doc
+        .set_running_surface(APP, collab_types::app_surface::hash_of(APP));
+    assert_eq!(host.migrate(), 0, "the store refused the drop");
+    assert_eq!(host.migrate(), 0, "the host says so once and asks no more");
+    assert_eq!(
+        retires.get(),
+        1,
+        "a refused retire is asked once, not on every move"
+    );
+}
+
+/// Loads one package, as a window's platform does.
+struct Loads {
+    source: &'static str,
+    ids: String,
+}
+
+impl tilolang_tilo::instance::Platform for Loads {
+    fn load(&self, host: &tilolang_tilo::host::Host) -> u64 {
+        host.load_builtin(self.source, &self.ids)
+            .expect("the package loads");
+        0
+    }
+
+    fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
+        id.to_owned()
+    }
+
+    fn now(&self) -> String {
+        "2026-11-22T12:00:00Z".to_owned()
+    }
+
+    fn waker(&self) -> tilolang_tilo::background::Waker {
+        std::sync::Arc::new(|| {})
+    }
+}
+
+/// The one person the window's host names.
+struct Alone;
+
+impl tilolang_tilo::runtime::NameHost for Alone {
+    fn name(&self, who: &Actor) -> Option<String> {
+        Some(who.id().to_owned())
+    }
+}
+
+/// A store answer on its way is a wait, not a fault: the window asks again when it comes, and
+/// the retired fields drop then rather than a warning or a retire being sent for each pass or
+/// each move the window makes.
+#[test]
+fn a_retire_the_store_has_not_answered_yet_waits_for_its_answer() {
+    let (earlier, packages, letter) = furnished();
+    let ids = packages[0].ids.clone();
+    let answered = std::rc::Rc::new(std::cell::Cell::new(false));
+    let retires = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let port = earlier.doc.port();
+    let store = tilolang_tilo::resources::ResourceStore::new(std::rc::Rc::new(RetirePort {
+        port: std::rc::Rc::clone(&port),
+        retire: std::rc::Rc::new({
+            let port = std::rc::Rc::clone(&port);
+            let answered = std::rc::Rc::clone(&answered);
+            let retires = std::rc::Rc::clone(&retires);
+            move |command| {
+                retires.set(retires.get().saturating_add(1));
+                if !answered.get() {
+                    return Ok(Reply::Pending);
+                }
+                tilo_resource_store::Port::command(&*port, command)
+            }
+        }),
+    }));
+    let (app_end, _window) = tilo_render_protocol::patch::local::pair();
+    let mut window = tilolang_tilo::instance::Instance::new(
+        tilolang_tilo::instance::Config {
+            app: APP.to_owned(),
+            me: "ada".into(),
+            mode: tilolang_tilo::instance::Mode::Live,
+            device: None,
+            store,
+            root: tilolang_tilo::host::RootView::default(),
+            sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
+            link_home: None,
+        },
+        std::rc::Rc::new(Loads { source: V2, ids }),
+        std::rc::Rc::new(Alone),
+        Box::new(app_end),
+    );
+    earlier
+        .doc
+        .set_running_surface(APP, collab_types::app_surface::hash_of(APP));
+    // The first frame opens the host; the one after it runs the migrations.
+    window.sync();
+    window.sync();
+    assert_eq!(retires.get(), 1, "the store has not answered yet");
+    let host = window.host().expect("the window opened its host");
+    assert!(
+        host.retire_answer_waits(),
+        "an answer on its way is a wait, not a refusal"
+    );
+
+    // The workspace moves: a move does not end a wait for the store's answer, so nothing is
+    // asked again.
+    window.records_moved(&[]);
+    window.sync();
+    assert_eq!(retires.get(), 1, "a move asks no retire again");
+    assert!(host.retire_answer_waits(), "it still waits for the answer");
+
+    // The store answers: the window asks for the drop exactly once more, and it happens.
+    answered.set(true);
+    window.store_answered();
+    window.sync();
+    assert_eq!(retires.get(), 2, "the answer asks exactly one retire");
+    assert!(
+        !window
+            .host()
+            .expect("the window opened its host")
+            .retire_answer_waits(),
+        "the drop no longer waits"
+    );
+    assert!(
+        window
+            .host()
+            .expect("the window opened its host")
+            .runtime()
+            .read(&letter, "title")
+            .is_err(),
+        "the retired field is gone"
+    );
+    window.sync();
+    assert_eq!(retires.get(), 2, "the drop runs once");
 }
