@@ -14,6 +14,7 @@ d-diz5denw = Assistent
 d-dfa355zv = Den Assistenten fragen
     .doc = Schreibt `body` an den Assistenten `who`, in der einen Direktunterhaltung mit ihm, die die erste Nachricht beginnt.
     .w-type-a-message-first = Schreib zuerst eine Nachricht
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
 
 d-dfa355zv-body = Text
 
@@ -27,6 +28,7 @@ d-aiozyv63 = Ideen
     .w-what-s-on-my-plate-today = Was steht heute bei mir an?
     .w-write-a-note-with-my-ideas = Schreib eine Notiz mit meinen Ideen für diese Woche
     .w-what-changed-in-the-workspace-lately = Was hat sich im Arbeitsbereich zuletzt geändert?
+    .w-summarize-my-unread-mail-and-messages = Fasse meine ungelesenen Mails und Nachrichten zusammen
 
 d-6nibwphv = Fragen
 
@@ -69,3 +71,64 @@ d-6m2aq7fg = Einrichtung
     .w-sign-in-with-github-copilot = Mit GitHub Copilot anmelden
     .w-use-an-api-key = API-Schlüssel verwenden
     .w-more-choices-in-settings = Mehr Möglichkeiten in den Einstellungen
+
+d-4klzdsem = Unterassistenten fragen
+    .doc = Sendet eine Nachricht an einen laufenden Unterassistenten.
+    .w-choose-a-sub-agent-first = Zuerst einen Unterassistenten wählen
+    .w-type-a-message-first = Zuerst eine Nachricht eingeben
+    .w-that-sub-agent-could-not-be = Dieser Unterassistent wurde nicht gefunden
+
+d-4klzdsem-agent_id = Unterassistent
+
+d-4klzdsem-body = Nachricht
+
+d-vsn7ukip = Unterassistenten starten
+    .doc = Startet einen neuen Unterassistenten mit einer Aufgabe.
+    .w-say-what-the-job-is-first = Zuerst beschreiben, was erledigt werden soll
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+
+d-vsn7ukip-job = Aufgabe
+
+d-6hpex3av = Unterassistenten
+
+d-zgdyptfx = Übersicht
+
+d-t6uhjun5 = Arbeitsbereich
+    .w-start-a-sub-agent = Unterassistenten starten
+    .w-skills = Fähigkeiten
+    .w-supervision = Übersicht
+    .w-assistant = Assistent
+    .w-sub-agents = Unterassistenten
+    .w-manage = Verwalten
+    .w-starts-it-in-your-conversation-and = Startet ihn in deiner Unterhaltung und meldet sich zurück.
+    .w-what-the-sub-agent-should-do = Was der Unterassistent tun soll
+    .w-start = Starten
+    .w-cancel = Abbrechen
+    .w-all-skills = Alle Fähigkeiten
+
+d-7l6dljrc = Hauptchat
+
+d-x4izyrux = Unterassistenten starten
+
+d-obsutrni = Fähigkeiten
+
+d-yw4e36n3 = Übersicht
+
+d-mn3dgmnt = Unterassistenten-Chat
+    .w-message = Nachricht
+    .w-send = Senden
+    .w-it-cannot-read-the-main-chat = Er kann den Hauptchat nicht lesen.
+    .w-no-messages-with-yet = Noch keine Nachrichten mit { $name }
+    .w-send-a-message-below-to-steer = Schreibe unten eine Nachricht, um ihn zu steuern.
+
+d-zhmnao23 = Übersicht
+    .w-supervision = Übersicht
+    .w-is-on = { $name } ist aktiv
+    .w-model = Modell
+    .w-chosen-in-settings = In den Einstellungen gewählt
+    .w-change-in-settings = In den Einstellungen ändern
+    .w-spent-today = Heute ausgegeben
+    .w-instructions = Anweisungen
+    .w-sub-agents = Unterassistenten
+    .w-no-sub-agents-running = Keine Unterassistenten aktiv
+    .w-sub-agents-2 = { $len } Unterassistenten

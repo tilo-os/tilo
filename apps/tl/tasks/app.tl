@@ -485,6 +485,7 @@ action set_kind(p: Project, kind: Kind) (label: "Kind") {
 
 /// Renames a project.
 action rename(p: Project, name: Text) {
+    require not name.trim().is_empty() "Name the project"
     p.name = name
 }
 

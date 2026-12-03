@@ -750,7 +750,7 @@ action select_route(m: Messages, choice: Text) (icon: .route, label: "Choose a r
 }
 
 /// Back to the list of people.
-action back(m: Messages) (icon: .arrow_left, label: "Back to people") {
+action back(m: Messages) (icon: .arrow_left, label: "Back to people", key: "Escape") {
     applies beside_people(m) "The window shows the people already"
     let s = if let held = session_of(m) { held } else { start_session(m) }
     s.member = .none
@@ -822,7 +822,7 @@ fn current_route(s: Session) -> Option<Route> {
 }
 
 /// Reads the newest page of the open conversation again.
-action read_history(m: Messages) (icon: .refresh, label: "Refresh messages") {
+action read_history(m: Messages) (icon: .refresh, label: "Refresh messages", key: "F5") {
     applies session_route(m) != .none "Choose a service and account before writing a message."
     let s = if let held = session_of(m) { held } else { start_session(m) }
     if let route = current_route(s) {

@@ -28,8 +28,38 @@ default view window for Assistant
 /// anyone.
 action ask(a: Assistant, body: RichText) (icon: .send, label: "Ask the assistant") {
     require not body.is_empty() "Type a message first"
-    if let who = chat.assistant_member(workspace.agents) {
-        chat.write_to(chat.conversations, who, body)
+    require chat.assistant_member(workspace.agents) != .none "Your assistant isn't set up yet"
+    if let member = chat.assistant_member(workspace.agents) {
+        chat.write_to(chat.conversations, member, body)
+    }
+}
+
+/// Writes `body` to a sub-agent identified by `agent_id`, in that sub-agent's own direct
+/// conversation.
+action ask_sub_agent(a: Assistant, agent_id: Text, body: RichText) (
+    icon: .send,
+    label: "Message sub-agent",
+) {
+    require agent_id.trim() != "" "Choose a sub-agent first"
+    require not body.is_empty() "Type a message first"
+    require workspace.agents.agents.any(x -> x.id == agent_id) "That sub-agent could not be found"
+    if let ag = workspace.agents.agents.find(x -> x.id == agent_id) {
+        if let member = chat.agent_member(ag) {
+            chat.write_to(chat.conversations, member, body)
+        }
+    }
+}
+
+/// Asks the workspace's assistant to start a sub-agent for `job`.
+action start_sub_agent(a: Assistant, job: Text) (
+    icon: .plus,
+    label: "Start a sub-agent",
+    key: "Ctrl+Shift+N",
+) {
+    require job.trim() != "" "Say what the job is first"
+    require chat.assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    if let ag = chat.assistant(workspace.agents) {
+        let _ = chat.ask_for_sub_agent(chat.conversations, agent: ag, job: job)
     }
 }
 
@@ -57,23 +87,282 @@ fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
 }
 
 /// The window: setting up a model while the workspace has none, making the assistant while it has
-/// none, and the conversation with it once it has.
+/// none, and the full Assistant workspace (main chat, sub-agents, skills, and supervision) once
+/// it has.
 view window(a: Assistant) {
     let p = models.models
-    ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
-        content: {
-            if not has_model(p) {
+    if not has_model(p) {
+        ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+            content: {
                 setup(a, p)
-            } else {
-                std.readable(
-                    of: workspace.agents,
-                    message: "The workspace's agents could not be read",
-                ) {
-                    match chat.assistant_member(workspace.agents) {
-                        .some(who) => conversation(a, who),
-                        .none => making(a),
+            }
+        }
+    } else {
+        std.readable(of: workspace.agents, message: "The workspace's agents could not be read") {
+            match chat.assistant(workspace.agents) {
+                .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+                    content: {
+                        making(a)
+                    }
+                },
+                .some(ag) => match chat.assistant_member(workspace.agents) {
+                    .none => ui.NavShell(
+                        content_kind: .page,
+                        title: std.say("Assistant"),
+                    ) {
+                        content: {
+                            making(a)
+                        }
+                    },
+                    .some(who) => workspace_view(a, ag, who),
+                },
+            }
+        }
+    }
+}
+
+/// The ready Assistant workspace: sidebar for the main conversation, sub-agents, skills and
+/// supervision, with the active pane beside it.
+view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
+    state place: Text = "/chat"
+    state selected_skill: Option<chat.Skill> = .none
+    on show main_chat "Main chat": set(place, "/chat")
+    on show start_sub_agent "Start a sub-agent": set(place, "/start-sub-agent")
+    on show skills "Skills": set(place, "/skills")
+    on show supervision "Supervision": set(place, "/supervision")
+    on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
+    let subs = chat.subs_of(workspace.agents, ag)
+    ui.NavShell(
+        content_kind: .document,
+        title: if place == "/start-sub-agent" {
+            std.say("Start a sub-agent")
+        } else if place == "/skills" {
+            std.say("Skills")
+        } else if place == "/supervision" {
+            std.say("Supervision")
+        } else { std.say("Assistant") },
+        sidebar_title: std.say("Assistant"),
+    ) {
+        sidebar: {
+            ui.NavList(selected: place) {
+                ui.NavItem("/chat", std.say("Assistant"), icon: .sparkles) {
+                    on select: set(place, "/chat")
+                }
+                ui.NavSection(std.say("Sub-agents"), collapsible: true) {
+                    for s in subs {
+                        if let sub = s.sub {
+                            let key = "/sub/{s.id}"
+                            ui.NavItem(key, sub.job, icon: .users, secondary: chat.standing(sub)) {
+                                on select: set(place, key)
+                            }
+                        }
+                    }
+                    ui.NavItem("/start-sub-agent", std.say("Start a sub-agent"), icon: .plus) {
+                        on select: set(place, "/start-sub-agent")
                     }
                 }
+                ui.NavSection(std.say("Manage"), collapsible: true) {
+                    ui.NavItem("/skills", std.say("Skills"), icon: .book_open) {
+                        on select: set(place, "/skills").then(set(selected_skill, .none))
+                    }
+                    ui.NavItem("/supervision", std.say("Supervision"), icon: .shield) {
+                        on select: set(place, "/supervision")
+                    }
+                }
+            }
+        }
+        content: {
+            if place == "/start-sub-agent" {
+                start_sub_agent_pane(a, ag, place)
+            } else if place == "/skills" {
+                if let sk = selected_skill {
+                    stack(gap: .related, fill) {
+                        row(gap: .tight, align: .center) {
+                            ui.Button("All skills", icon: .arrow_left, role: .plain, size: .small) {
+                                on press: set(selected_skill, .none)
+                            }
+                        }
+                        chat.skill(sk)
+                    }
+                } else {
+                    chat.skills(chat.conversations)
+                }
+            } else if place == "/supervision" {
+                supervision_pane(a, ag, subs)
+            } else if place.starts_with("/sub/") {
+                let sub_id = place.replace("/sub/", "")
+                match subs.find(s -> s.id == sub_id) {
+                    .some(sub_ag) => sub_agent_pane(a, sub_ag),
+                    .none => conversation(a, who),
+                }
+            } else {
+                conversation(a, who)
+            }
+        }
+    }
+}
+
+/// Starting a sub-agent from Assistant: enter the job, hand it to the assistant, and return to the
+/// main conversation where the assistant starts and reports on it.
+view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>) {
+    state job: Text = ""
+    state trouble: Text = ""
+    ui.Scroll(fill_height: true) {
+        stack(gap: .group, padding: .group, fill) {
+            ui.Text("Start a sub-agent", role: .title)
+            ui.Text(
+                "{ag.name} starts it in your conversation and reports there, so you follow it where it works.",
+                role: .caption,
+                secondary: true,
+            )
+            if trouble != "" {
+                ui.EmptyState(trouble, icon: .triangle_alert, error: true, inline: true)
+            }
+            ui.TextInput(
+                bind: job,
+                lines: 3,
+                placeholder: "What the sub-agent should do",
+                autofocus: true,
+            ) {
+                on submit: {
+                    if job.trim() == "" {
+                        set(trouble, "Say what the job is first")
+                    } else {
+                        start_sub_agent(a, job: job)
+                            .then(set(trouble, ""))
+                            .then(set(job, ""))
+                            .then(set(place, "/chat"))
+                    }
+                }
+            }
+            row(gap: .related, align: .center) {
+                ui.Button("Start", icon: .plus, role: .primary) {
+                    on press: {
+                        if job.trim() == "" {
+                            set(trouble, "Say what the job is first")
+                        } else {
+                            start_sub_agent(a, job: job)
+                                .then(set(trouble, ""))
+                                .then(set(job, ""))
+                                .then(set(place, "/chat"))
+                        }
+                    }
+                }
+                ui.Button("Cancel", role: .plain) {
+                    on press: set(trouble, "").then(set(place, "/chat"))
+                }
+            }
+        }
+    }
+}
+
+/// One sub-agent's own view: its job, role, standing, and direct conversation.
+view sub_agent_pane(a: Assistant, s: workspace.Agent) {
+    state typed: RichText = RichText("")
+    let member = chat.agent_member(s)
+    let held = if let who = member {
+        conversation_with(invoker.principal(), who)
+    } else { .none }
+    let said: List<chat.Message> = if let d = held { d.messages } else { [] }
+    let turn = chat.working_turn(said)
+    let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
+    ui.Docked {
+        foot: {
+            if let who = member {
+                stack(gap: .tight) {
+                    row(gap: .related, align: .center) {
+                        working(said, turn, who)
+                        spacer()
+                        chat.model_switcher(said)
+                    }
+                    std.composer(
+                        typed,
+                        "Message {s.name}",
+                        ask_sub_agent(a, agent_id: s.id, body: typed),
+                        speakers: [who],
+                        stop: stop,
+                    )
+                }
+            }
+        }
+        stack(gap: .related, fill) {
+            if let sub = s.sub {
+                stack(gap: .tight, padding: .group) {
+                    row(gap: .related, align: .center) {
+                        ui.Text(sub.job, role: .heading)
+                        spacer()
+                        ui.Text(chat.standing(sub), role: .caption, secondary: true)
+                    }
+                    if sub.role.trim() != "" {
+                        ui.Text(sub.role, role: .caption, secondary: true)
+                    }
+                    ui.Text(
+                        "It cannot read the main chat. Its conversation here is its own.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+            }
+            if said.is_empty() {
+                ui.EmptyState(
+                    "No messages with {s.name} yet",
+                    icon: .users,
+                    message: "Send a message below to steer or check in on this sub-agent.",
+                )
+            } else if let d = held {
+                ui.VirtualList(follow_end: true, page_column: true, unseen_from: first_unseen(d)) {
+                    for m in said {
+                        let made = created(m)
+                        ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
+                            answer(m, said)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Supervision: what the assistant runs on, what it spent today, its instructions and sub-agents.
+view supervision_pane(a: Assistant, ag: workspace.Agent, subs: List<workspace.Agent>) {
+    ui.Scroll(fill_height: true) {
+        stack(gap: .group, padding: .group, fill) {
+            ui.Text("Supervision", role: .title)
+            ui.ListRow(title: "{ag.name} is on", icon: .bot)
+            stack(gap: .tight) {
+                ui.Text("Model", role: .label)
+                row(gap: .related, align: .center) {
+                    ui.Text(
+                        match ag.model {
+                            .none => "Chosen in Settings",
+                            .some(model) => model,
+                        },
+                    )
+                    ui.Button("Change in Settings", icon: .settings, role: .plain, size: .small) {
+                        on press: open_model_settings(a)
+                    }
+                }
+            }
+            stack(gap: .tight) {
+                ui.Text("Spent today", role: .label)
+                ui.Text(chat.spend_words(ag))
+            }
+            if let instr = ag.instruction {
+                if instr.trim() != "" {
+                    stack(gap: .tight) {
+                        ui.Text("Instructions", role: .label)
+                        ui.Text(instr, role: .body, secondary: true)
+                    }
+                }
+            }
+            stack(gap: .tight) {
+                ui.Text("Sub-agents", role: .label)
+                ui.Text(
+                    if subs.is_empty() {
+                        "No sub-agents running"
+                    } else { "{subs.len()} sub-agents" },
+                    secondary: true,
+                )
             }
         }
     }
@@ -179,7 +468,8 @@ view working(said: List<chat.Message>, turn: Option<host.Invoked>, who: Actor) {
 /// the person's first message when pressed.
 view welcome(a: Assistant, who: Actor) {
     stack(gap: .group, padding: .group, align: .center, fill) {
-        ui.EmptyState("What can I do for you?", icon: .sparkles)
+        spacer()
+        ui.EmptyState("What can I do for you?", icon: .sparkles, inline: true)
         row(gap: .tight, wrap: true, distribute: .center) {
             for idea in ideas() {
                 ui.Chip(idea, icon: .sparkles) {
@@ -187,6 +477,7 @@ view welcome(a: Assistant, who: Actor) {
                 }
             }
         }
+        spacer()
     }
 }
 
@@ -196,6 +487,7 @@ fn ideas() -> List<Text> {
         std.say("What's on my plate today?"),
         std.say("Write a note with my ideas for this week"),
         std.say("What changed in the workspace lately?"),
+        std.say("Summarize my unread mail and messages"),
     ]
 }
 
@@ -260,18 +552,42 @@ view setup(a: Assistant, p: models.ModelProviders) {
                             bind: key,
                             placeholder: "Your {provider.name} API key",
                             secret: true,
-                        )
+                        ) {
+                            on submit: {
+                                if key.trim() == "" {
+                                    set(note, "Paste your {provider.name} API key first")
+                                } else {
+                                    models
+                                        .set_key(
+                                            provider: provider.id,
+                                            key: key,
+                                        )
+                                        .then(set(key, ""))
+                                        .then(set(note, ""))
+                                }
+                            }
+                        }
                         ui.Button("Use this key", role: .primary) {
-                            on press: models
-                                .set_key(
-                                    provider: provider.id,
-                                    key: key,
-                                )
-                                .then(set(key, ""))
+                            on press: {
+                                if key.trim() == "" {
+                                    set(note, "Paste your {provider.name} API key first")
+                                } else {
+                                    models
+                                        .set_key(
+                                            provider: provider.id,
+                                            key: key,
+                                        )
+                                        .then(set(key, ""))
+                                        .then(set(note, ""))
+                                }
+                            }
                         }
                     }
                     ui.Button("Choose another way", role: .plain, size: .small) {
-                        on press: models.remove_provider(provider: provider.id)
+                        on press: models
+                            .remove_provider(provider: provider.id)
+                            .then(set(key, ""))
+                            .then(set(note, ""))
                     }
                 }
             } else {
@@ -282,6 +598,7 @@ view setup(a: Assistant, p: models.ModelProviders) {
                             set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
+                                .then(set(note, ""))
                         }
                     }
                     ui.Button("Sign in with GitHub Copilot", icon: .fingerprint) {
@@ -290,13 +607,18 @@ view setup(a: Assistant, p: models.ModelProviders) {
                             set(sign_in, step.sign_in)
                                 .then(set(sign_in_code, step.code))
                                 .then(set(sign_in_page, step.page))
+                                .then(set(note, ""))
                         }
                     }
                     if not p.presets.is_empty() {
                         ui.MenuButton("Use an API key", icon: .key) {
                             for preset in p.presets {
                                 ui.MenuItem(preset.name) {
-                                    on choose: models.add_preset(preset: preset.preset)
+                                    on choose: models
+                                        .add_preset(
+                                            preset: preset.preset,
+                                        )
+                                        .then(set(note, ""))
                                 }
                             }
                         }

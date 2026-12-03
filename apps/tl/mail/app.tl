@@ -2151,9 +2151,11 @@ view without_accounts(m: Mail) {
             }
         }
         content: {
-            stack(gap: .group) {
-                ui.EmptyState("Add a mail account in Settings", icon: .mail)
+            stack(gap: .group, padding: .group, align: .center, fill) {
+                spacer()
+                ui.EmptyState("Add a mail account in Settings", icon: .mail, inline: true)
                 ui.Link("settings://external_accounts", label: "Add an account in Settings")
+                spacer()
             }
         }
     }
@@ -2169,6 +2171,8 @@ view unified(m: Mail) {
     // What the window's search narrows the place to, as the person types it: the mail in the
     // place they are reading, never a field of the app's own.
     state searched: Text = ""
+    // Whether the keyboard reference is open.
+    state help: Bool = false
     let places = filters(Thread).filter(f -> f.toggle)
     let drafts = m.drafts.matching("is:drafts")
     let title = if query == "is:drafts" {
@@ -2210,6 +2214,15 @@ view unified(m: Mail) {
                 if let mine = this_row(acct) {
                     std.service_mark(acct.address, false, mine.words)
                 }
+            }
+            ui.Button(
+                "",
+                icon: .circle_help,
+                icon_only: true,
+                accessible_name: std.say("Keyboard shortcuts"),
+                keys: ["?"],
+            ) {
+                on press: set(help, true)
             }
         }
         sidebar: {
@@ -2288,6 +2301,42 @@ view unified(m: Mail) {
         // window is the list, and a conversation opened from it brings the content column with
         // its page. A pane saying only that nothing is chosen would take the room the rows list
         // in.
+    }
+    if help {
+        shortcuts_sheet(help)
+    }
+}
+
+/// The keyboard reference: what a press does in the mail window.
+view shortcuts_sheet(open: State<Bool>) {
+    ui.ModalDialog(
+        title: "Keyboard shortcuts",
+        icon: .circle_help,
+        open: open,
+        secondary: "Close",
+    ) {
+        on act_secondary: set(open, false)
+        on dismiss: set(open, false)
+        stack(gap: .related, padding: .related) {
+            ui.KeyHints {
+                ui.KeyHint(["C"], "New message")
+                ui.KeyHint(["R"], "Reply")
+                ui.KeyHint(["A"], "Reply all")
+                ui.KeyHint(["F"], "Forward")
+                ui.KeyHint(["Ctrl+Enter"], "Send the message being written")
+                ui.KeyHint(["S"], "Star or unstar")
+                ui.KeyHint(["E"], "Archive")
+                ui.KeyHint(["I"], "Move to inbox")
+                ui.KeyHint(["U"], "Mark read or unread")
+                ui.KeyHint(["#"], "Move to Trash")
+                ui.KeyHint(["Shift+Delete"], "Delete permanently")
+                ui.KeyHint(["/"], "Search mail")
+                ui.KeyHint(["F5"], "Check for new mail")
+                ui.KeyHint(["P"], "Print or preview")
+                ui.KeyHint(["?"], "Show this reference")
+                ui.KeyHint(["Esc"], "Close this list")
+            }
+        }
     }
 }
 
@@ -2526,6 +2575,8 @@ view mailboxes(a: Account) {
     // What the window's search narrows the place to, as the person types it: the mail in the
     // place they are reading, never a field of the app's own.
     state searched: Text = ""
+    // Whether the keyboard reference is open.
+    state help: Bool = false
     let m = root Mail
     let places = filters(Thread).filter(f -> f.toggle)
     let here = newest_first(a.threads.matching(query))
@@ -2543,6 +2594,15 @@ view mailboxes(a: Account) {
         sidebar_actions: {
             if let mine = this_row(a) {
                 std.service_mark(a.address, false, mine.words)
+            }
+            ui.Button(
+                "",
+                icon: .circle_help,
+                icon_only: true,
+                accessible_name: std.say("Keyboard shortcuts"),
+                keys: ["?"],
+            ) {
+                on press: set(help, true)
             }
         }
         sidebar: {
@@ -2594,6 +2654,9 @@ view mailboxes(a: Account) {
                 account_threads(a, shown, query)
             }
         }
+    }
+    if help {
+        shortcuts_sheet(help)
     }
 }
 

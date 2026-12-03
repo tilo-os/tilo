@@ -278,6 +278,11 @@
       "action": "new_channel",
       "label": "New channel",
       "key": "Ctrl+n"
+    },
+    {
+      "action": "mute",
+      "label": "Mute",
+      "key": "Ctrl+Shift+m"
     }
   ],
   "windows_personal": false,

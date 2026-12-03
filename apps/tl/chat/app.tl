@@ -493,6 +493,7 @@ action new_category(all: Conversations, name: Text = std.say("New category")) ->
     label: "New category",
     did: "made a category",
 ) {
+    require not name.trim().is_empty() "Name the category"
     all.channels.insert(Category(name: name))
 }
 
@@ -573,7 +574,12 @@ action leave(v: VoiceChannel) (icon: .phone_off, label: "Leave call", did: "left
 }
 
 /// Asks the window showing this voice channel to turn the microphone off.
-action mute(v: VoiceChannel) (icon: .mic_off, label: "Mute", did: "muted a call") {
+action mute(v: VoiceChannel) (
+    icon: .mic_off,
+    label: "Mute",
+    key: "Ctrl+Shift+M",
+    did: "muted a call",
+) {
     ask_call(v, step: .mute)
 }
 

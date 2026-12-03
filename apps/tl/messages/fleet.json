@@ -712,7 +712,18 @@
       "icon": "user-plus"
     }
   ],
-  "commands": [],
+  "commands": [
+    {
+      "action": "back",
+      "label": "Back to people",
+      "key": "escape"
+    },
+    {
+      "action": "read_history",
+      "label": "Refresh messages",
+      "key": "f5"
+    }
+  ],
   "windows_personal": false,
   "window_documents": false,
   "listed": true,

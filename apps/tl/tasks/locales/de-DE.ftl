@@ -464,6 +464,7 @@ d-cando5zh-kind = Art
 
 d-kjbukd2o = Umbenennen
     .doc = Benennt ein Projekt um.
+    .w-name-the-project = Projekt benennen
 
 d-kjbukd2o-name = Name
 
@@ -1042,3 +1043,5 @@ d-7kv3m2xq-attachment = Anhang
 d-s72maqeh = Verbinden~present
 
 d-5kogwdim = Entbinden~present
+
+d-jewq4egc = Projekt umbenennen

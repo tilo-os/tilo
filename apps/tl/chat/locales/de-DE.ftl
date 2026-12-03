@@ -617,6 +617,7 @@ d-cq7rcfwg = Neue Kategorie
     .doc = Fügt der Seitenleiste eine Kategorie hinzu.
     .w-new-category = Neue Kategorie
     .did = hat eine Kategorie angelegt
+    .w-name-the-category = Kategorie benennen
 
 d-cq7rcfwg-name = Name
 
@@ -1467,3 +1468,5 @@ d-tadxjd6q-title = Titel
 d-tadxjd6q-definition = Definition
 
 d-qmfgphgo = Ansicht erneut schreiben~present
+
+d-4brdvd64 = Stummschalten

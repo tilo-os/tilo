@@ -204,6 +204,7 @@ place view contacts for Book
 primary action new_contact(book: Book, name: Text = "") -> Contact (
     icon: .plus,
     label: "New contact",
+    key: "Ctrl+N",
     did: "added a contact",
 ) {
     book.contacts.insert(Contact(name: name))
@@ -228,6 +229,7 @@ action named_or_new(book: Book, name: Text) -> Contact (
 
 /// Renames a contact.
 action rename(c: Contact, name: Text) (icon: .pencil, label: "Rename", did: "renamed a contact") {
+    require not name.trim().is_empty() "Name the contact"
     c.name = name
     if c.favorite {
         let b = root Book

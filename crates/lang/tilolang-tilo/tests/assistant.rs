@@ -468,4 +468,81 @@ fn the_window_of_a_root_that_keeps_nothing_publishes_its_actions() {
             .any(|offered| offered.action_type().id == "make_assistant"),
         "the window offers to make the assistant"
     );
+    assert!(
+        window
+            .actions
+            .iter()
+            .any(|offered| offered.action_type().id == "start_sub_agent"),
+        "the window offers to start a sub-agent"
+    );
+}
+
+/// Once the workspace has a model and an assistant, the Assistant window opens with its full
+/// sidebar (Assistant, Sub-agents, Start a sub-agent, Skills, Supervision), and calling `ask` or
+/// `start_sub_agent` before setup or with invalid input fails cleanly with a readable message.
+#[test]
+fn ready_workspace_shows_sidebar_places_and_validates_actions() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, false);
+
+    // Asking before an assistant exists fails legibly instead of silently succeeding.
+    let root = ada.host.root_of(ASSISTANT_APP).expect("the app's root");
+    let ask_id = ada
+        .host
+        .package(ASSISTANT_APP)
+        .expect("Assistant runs here")
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "ask")
+        .expect("ask action")
+        .id
+        .clone();
+    let denied = ada.host.runtime().invoke_action(
+        &Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+        (
+            ask_id.as_str(),
+            vec![
+                Value::resource(&root),
+                Value::Rich(RichValue::from_text("Hello")),
+            ],
+        ),
+    );
+    assert!(
+        format!("{denied:?}").contains("Your assistant isn't set up yet"),
+        "asking before setup should fail legibly: {denied:?}"
+    );
+
+    // Now set up the assistant and verify the full sidebar renders.
+    agents(&ada, true);
+    let mut open = window(&ada);
+    assert_shows(&mut open, "Sub-agents");
+    assert_shows(&mut open, "Start a sub-agent");
+    assert_shows(&mut open, "Skills");
+    assert_shows(&mut open, "Supervision");
+
+    // Starting a sub-agent with a blank job fails legibly.
+    let start_id = ada
+        .host
+        .package(ASSISTANT_APP)
+        .expect("Assistant runs here")
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "start_sub_agent")
+        .expect("start_sub_agent action")
+        .id
+        .clone();
+    let blank_job = ada.host.runtime().invoke_action(
+        &Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+        (
+            start_id.as_str(),
+            vec![Value::resource(&root), Value::text("   ")],
+        ),
+    );
+    assert!(
+        format!("{blank_job:?}").contains("Say what the job is first"),
+        "blank sub-agent job should fail legibly: {blank_job:?}"
+    );
 }

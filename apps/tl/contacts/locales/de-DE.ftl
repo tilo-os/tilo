@@ -123,6 +123,7 @@ d-smciqs6j-name = Name
 d-zwp7xkyi = Umbenennen
     .doc = Benennt einen Kontakt um.
     .did = hat einen Kontakt umbenannt
+    .w-name-the-contact = Kontakt benennen
 
 d-zwp7xkyi-name = Name
 
@@ -808,3 +809,5 @@ d-5jietqyu = Den Benachrichtigungen sagen, wer Ihre Favoriten sind
 
 d-ktxdjapv = Vorrangskontakte
     .doc = Wer die Vorrangskontakte sind und die Adressen, von denen ihre Nachrichten kommen, wie die Datensätze jetzt stehen: was Contacts veröffentlicht und was ein Agent oder ein Skript liest, um zu wissen, wer durchbrechen darf.
+
+d-vtejahtn = Neuer Kontakt
