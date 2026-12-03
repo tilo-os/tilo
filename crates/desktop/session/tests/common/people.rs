@@ -2542,17 +2542,13 @@ impl Device {
             .or_else(|| request.pointer("/message/ResourceRead/read/wait_ms"))
             .and_then(Value::as_u64)
             .map_or(Duration::ZERO, Duration::from_millis);
-        stream
-            .set_read_timeout(Some(
-                held.saturating_add(tilo_test_env::hang_bound())
-                    .min(tilo_test_env::hang_left()),
-            ))
-            .expect("a read timeout");
-        stream
-            .write_all(format!("{request}\n").as_bytes())
-            .expect("the socket reads");
-        let mut line = String::new();
-        if let Err(error) = BufReader::new(stream).read_line(&mut line) {
+        let waiting = held
+            .saturating_add(tilo_test_env::hang_bound())
+            .min(tilo_test_env::hang_left());
+        // A test with none of its whole time left cannot wait at all: the socket refuses a zero
+        // read timeout, so a read that would have had none says what it asked and how the device
+        // stands, as a read that ran out does, rather than failing on the timeout itself.
+        let did_not_answer = |error: &dyn std::fmt::Display| {
             panic!(
                 "{} did not answer {request}: {error}; its threads:\n{}\nits daemon's threads:\n{}\n\
                  its session last said:\n{}",
@@ -2561,6 +2557,19 @@ impl Device {
                 threads_of(&self.native_socket()),
                 self.read_line_of_log(),
             );
+        };
+        if waiting.is_zero() {
+            did_not_answer(&"the test has used the whole time it gives all of its steps together");
+        }
+        stream
+            .set_read_timeout(Some(waiting))
+            .expect("a read timeout");
+        stream
+            .write_all(format!("{request}\n").as_bytes())
+            .expect("the socket reads");
+        let mut line = String::new();
+        if let Err(error) = BufReader::new(stream).read_line(&mut line) {
+            did_not_answer(&error);
         }
         // An answer is one line of JSON: a control socket that closed before answering says which
         // socket it was, what was asked of it, and how the session it belonged to ended — the
