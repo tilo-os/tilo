@@ -126,24 +126,64 @@ fn plain_copies(plain: &Path, names: &[String]) -> (Duration, Duration) {
     (fastest, slowest)
 }
 
+/// CPU time, in user space and in the kernel on the process's behalf.
+#[derive(Clone, Copy, Debug, Default)]
+struct Cpu {
+    user: Duration,
+    system: Duration,
+}
+
+impl Cpu {
+    fn total(self) -> Duration {
+        self.user.saturating_add(self.system)
+    }
+
+    fn since(self, before: Self) -> Self {
+        Self {
+            user: self.user.saturating_sub(before.user),
+            system: self.system.saturating_sub(before.system),
+        }
+    }
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            user: self.user.saturating_add(other.user),
+            system: self.system.saturating_add(other.system),
+        }
+    }
+}
+
+impl std::fmt::Display for Cpu {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{:.2?} ({:.2?} user, {:.2?} system)",
+            self.total(),
+            self.user,
+            self.system
+        )
+    }
+}
+
 /// The CPU time a process used so far, user and system, read from its `stat`.
-fn cpu_of(stat: &str) -> Duration {
+fn cpu_of(stat: &str) -> Cpu {
     // The fields after the command's name, which is in parentheses and may hold spaces: user
     // and system time are the 12th and 13th of them, in ticks of 1/100 s.
     let after = stat.rsplit_once(')').map_or("", |(_, after)| after);
-    let ticks: u64 = after
+    let mut ticks = after
         .split_whitespace()
         .skip(11)
-        .take(2)
-        .filter_map(|field| field.parse::<u64>().ok())
-        .sum();
-    Duration::from_millis(ticks.saturating_mul(10))
+        .map(|field| Duration::from_millis(field.parse::<u64>().unwrap_or(0).saturating_mul(10)));
+    Cpu {
+        user: ticks.next().unwrap_or_default(),
+        system: ticks.next().unwrap_or_default(),
+    }
 }
 
 /// The CPU time this process used so far, and each of its child processes': the workers that
 /// apply what a peer sends, each a process of its own. What the move costs whatever else the
 /// machine runs meanwhile.
-type CpuUsed = (Duration, BTreeMap<u32, Duration>);
+type CpuUsed = (Cpu, BTreeMap<u32, Cpu>);
 
 fn cpu_used() -> CpuUsed {
     let own = cpu_of(&std::fs::read_to_string("/proc/self/stat").unwrap_or_default());
@@ -167,13 +207,13 @@ fn cpu_used() -> CpuUsed {
 }
 
 /// The CPU time used since `before`: this process's, and its children's together.
-fn cpu_since(before: &CpuUsed) -> (Duration, Duration) {
+fn cpu_since(before: &CpuUsed) -> (Cpu, Cpu) {
     let (own, children) = cpu_used();
     let workers = children
         .iter()
-        .map(|(pid, used)| used.saturating_sub(before.1.get(pid).copied().unwrap_or_default()))
-        .sum();
-    (own.saturating_sub(before.0), workers)
+        .map(|(pid, used)| used.since(before.1.get(pid).copied().unwrap_or_default()))
+        .fold(Cpu::default(), Cpu::add);
+    (own.since(before.0), workers)
 }
 
 /// Copy every file under `from` into `to` the plain way: each is read, streamed over a loopback
@@ -236,32 +276,90 @@ async fn host_hint(
 
 /// `TILO_FILES_SPEED_LOG` names what to log while the files move, and `TILO_FILES_SPEED_SPANS`
 /// the spans to time, their totals reported once the move ends ([`SpanTimes`]): each a tracing
-/// filter.
-fn init_speed_log() -> Option<Arc<SpanTimes>> {
+/// filter. The batches the move went out in are counted in every run ([`Batches`]).
+fn init_speed_log() -> (Arc<Batches>, Option<Arc<SpanTimes>>) {
     use tracing_subscriber::Layer as _;
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
     let log = std::env::var("TILO_FILES_SPEED_LOG").ok();
     let spans = std::env::var("TILO_FILES_SPEED_SPANS").ok();
-    if log.is_none() && spans.is_none() {
-        return None;
-    }
-    let times = Arc::new(SpanTimes::default());
+    let batches = Arc::new(Batches::default());
+    let times = (log.is_some() || spans.is_some()).then(|| Arc::new(SpanTimes::default()));
     let _ = tracing_subscriber::registry()
-        .with(
+        .with(times.as_ref().map(|_| {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(std::io::stderr)
-                .with_filter(tracing_subscriber::EnvFilter::new(log.unwrap_or_default())),
-        )
-        .with(
-            Timing(Arc::clone(&times)).with_filter(tracing_subscriber::EnvFilter::new(format!(
+                .with_filter(tracing_subscriber::EnvFilter::new(log.unwrap_or_default()))
+        }))
+        .with(times.as_ref().map(|times| {
+            Timing(Arc::clone(times)).with_filter(tracing_subscriber::EnvFilter::new(format!(
                 "{},{LIVE_SPAN}=trace",
                 spans.unwrap_or_default()
-            ))),
+            )))
+        }))
+        .with(
+            Counting(Arc::clone(&batches)).with_filter(tracing_subscriber::filter::filter_fn(
+                |meta| meta.is_span() && Batches::COUNTED.contains(&meta.name()),
+            )),
         )
         .try_init();
-    Some(times)
+    (batches, times)
+}
+
+/// How many batches the move went out in, by the span each batch is made in: the tree sync's
+/// passes, the records drafted (each document of the tree written, and the record written
+/// meanwhile), and the pushes of content to the server.
+#[derive(Default)]
+struct Batches(std::sync::Mutex<BTreeMap<&'static str, u64>>);
+
+impl Batches {
+    const COUNTED: [&str; 3] = ["tree.push", "peer.draft", "pushes.read"];
+
+    fn of(&self, name: &str) -> u64 {
+        self.0.lock().unwrap().get(name).copied().unwrap_or(0)
+    }
+
+    /// How many of each batch went, and how much one held on average.
+    fn report(&self, (files, pieces, total): (usize, usize, u64)) -> String {
+        let mean = |of: u64, count: u64| {
+            f64::from(u32::try_from(of).unwrap_or(u32::MAX))
+                / f64::from(u32::try_from(count.max(1)).unwrap_or(u32::MAX))
+        };
+        let (passes, drafts, pushes) = (
+            self.of("tree.push"),
+            self.of("peer.draft"),
+            self.of("pushes.read"),
+        );
+        let files = u64::try_from(files).unwrap_or(u64::MAX);
+        let pieces = u64::try_from(pieces).unwrap_or(u64::MAX);
+        format!(
+            "{passes} passes of the tree sync, {drafts} records drafted ({:.1} files each), \
+             {pushes} content pushes ({:.1} pieces, {:.2} MB each)",
+            mean(files, drafts),
+            mean(pieces, pushes),
+            mean(total / 1_000, pushes) / 1_000.0,
+        )
+    }
+}
+
+/// What counts the spans into [`Batches`]: each is made once per batch.
+struct Counting(Arc<Batches>);
+
+impl<S> tracing_subscriber::Layer<S> for Counting
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    fn on_new_span(
+        &self,
+        attributes: &tracing::span::Attributes<'_>,
+        _: &tracing::span::Id,
+        _: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let mut counts = self.0.0.lock().unwrap();
+        let count = counts.entry(attributes.metadata().name()).or_default();
+        *count = count.saturating_add(1);
+    }
 }
 
 /// The target of the span the record written while the files move is written in: the spans
@@ -417,7 +515,7 @@ struct Figures {
     copied_in: Duration,
     naming_took: Option<Duration>,
     /// The CPU this process used, and its workers beside it.
-    cpu: (Duration, Duration),
+    cpu: (Cpu, Cpu),
     arrived: usize,
     took: Duration,
     rate: f64,
@@ -460,7 +558,7 @@ fn move_report(figures: &Figures) -> String {
         "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?} at its fastest \
          ({} copies, the slowest {copy_slowest:.2?}); the move copied {copied} into the folder in \
          {copied_in:.2?}, its tree named them all at the server after {naming_took:.2?}, and the \
-         server {move_took}, using {:.2?} of CPU and {:.2?} more in its workers; a record \
+         server {move_took}, using {} of CPU and {} more in its workers; a record \
          written meanwhile took {live:.2?}",
         files,
         total / 1_000_000,
@@ -584,7 +682,8 @@ fn copy_into_folder(
     let pid = std::process::id();
     let mut folders = std::collections::HashMap::<&str, u64>::new();
     let window = names.len().div_ceil(20).max(1);
-    let (mut at, mut thread_at, mut process_at) = (Instant::now(), thread_cpu(), cpu_used().0);
+    let (mut at, mut thread_at, mut process_at) =
+        (Instant::now(), thread_cpu(), cpu_used().0.total());
     // The longest a file took from its create to its release in each window, and which: a copy
     // that stalls shows here, where the window's mean spreads it over every file.
     let mut longest = (Duration::ZERO, 0_usize);
@@ -631,7 +730,7 @@ fn copy_into_folder(
         copying.files.fetch_add(1, Ordering::Relaxed);
         longest = longest.max((file_at.elapsed(), index));
         if (index + 1) % window == 0 {
-            let (thread, process) = (thread_cpu(), cpu_used().0);
+            let (thread, process) = (thread_cpu(), cpu_used().0.total());
             let files = u32::try_from(window).unwrap_or(u32::MAX);
             eprintln!(
                 "copied {}: per file {:.3?} ({:.3?} on the copying thread, {:.3?} in the process), \
@@ -862,7 +961,7 @@ async fn copy_and_name(
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 #[ignore = "run by the files-at-disk-speed check"]
 async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
-    let span_times = init_speed_log();
+    let (batches, span_times) = init_speed_log();
     let size = Size::chosen();
     let ada = TestUser::fresh("Ada");
     let server_device = ada.enrol("home-server", DeviceCapabilities::member());
@@ -1011,7 +1110,11 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         rate,
         live,
     });
-    eprintln!("{report}; {}", usage());
+    eprintln!(
+        "{report}; {}; {}",
+        batches.report((size.files, pieces, total)),
+        usage()
+    );
     eprintln!(
         "{}\n{}",
         link_report("laptop", &laptop_endpoint, laptop_io, size.files),
