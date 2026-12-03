@@ -567,21 +567,18 @@ impl HostedWorkspace {
 
     /// File this device's verdict on the write admission refused as
     /// `refusal` says, in the host's copy, for [`Self::keep_followed`] to write
-    /// through: the write's author reads why it is not here.
+    /// through and the next settle to send: the write's author reads why it is not here.
     pub(super) fn refused(
-        &self,
+        &mut self,
         caller: &DeviceCert,
         key: &SigningKey,
         message: &neighbour_wire::NeighbourMsg,
         refusal: &tilo_peer_state::AdmissionError,
     ) -> Followed {
-        let filed = self.peer().workspace_mut().refuse_write(
-            caller,
-            message,
-            refusal,
-            key,
-            tilo_clock::wall(),
-        );
+        let filed = self.change_sent(|peer| {
+            peer.workspace_mut()
+                .refuse_write(caller, message, refusal, key, tilo_clock::wall())
+        });
         match filed {
             Ok(filed) => Followed {
                 changed: filed,
@@ -1521,6 +1518,29 @@ impl Workspaces {
         Ok(())
     }
 
+    /// Write what a replay changed through to the copy's file, and send the verdicts it filed or
+    /// cleared: a replay runs while the workspace's links are up (an app surface or keys
+    /// arrived), so its author reads a verdict now rather than once the workspace changes again.
+    /// One the copy did not keep is taken back from what `queued` left to send, so no settle sends
+    /// it: sent unkept, a restart would file it again as a different change under its number. A
+    /// link made once the copy is kept reads it with the workspace.
+    async fn keep_replayed(&self, workspace: &mut HostedWorkspace, verdicts: bool, queued: usize) {
+        let kept = tilo_failure::ignored!(
+            "a replay answers nobody: its refusal was warned of, and the next write keeps it",
+            workspace.keep_followed()
+        );
+        if kept.is_err() {
+            workspace.unsent.truncate(queued);
+        }
+        if verdicts
+            && kept.is_ok()
+            && let Err(error) = self.settle(workspace).await
+        {
+            tracing::warn!(workspace = %workspace.workspace(), %error,
+                "the verdicts a replay filed were not sent");
+        }
+    }
+
     /// Take `retained`, the record writes the device's store keeps for `workspace`, into
     /// the host's copy, and keep what it took in. A write held for an
     /// app surface not here yet may be let go past the held queue's bound,
@@ -1539,7 +1559,8 @@ impl Workspaces {
         retained: Vec<crate::workspace_documents::RetainedBody>,
         replayed: Replayed,
     ) -> Option<collab_types::EncryptionMetadata> {
-        let (mut changed, mut again) = (false, false);
+        let (mut changed, mut again, mut verdicts) = (false, false, false);
+        let queued = workspace.unsent.len();
         // The lines a write not settled here stopped: nothing after it on its line is marked.
         let mut stopped = Vec::new();
         let mut waiting: Option<collab_types::EncryptionMetadata> = None;
@@ -1640,6 +1661,7 @@ impl Workspaces {
                     &reason,
                 );
                 changed |= filed.changed;
+                verdicts |= filed.changed;
                 // Only a verdict that stands for good settles the write. One refused for now (its
                 // device key seen on two machines, until the person adds a machine again, or a
                 // store that is full) is judged again by the next replay, and taken once it may.
@@ -1650,16 +1672,14 @@ impl Workspaces {
             } else {
                 if took && self.landed(workspace, &message) {
                     changed = true;
+                    verdicts = true;
                 }
                 settled &= behind.is_none() && holds_write(workspace, &message, restored);
             }
             replayed.mark(workspace, &mut stopped, &message, settled);
         }
         if changed {
-            let _ = tilo_failure::ignored!(
-                "a replay answers nobody: its refusal was warned of, and the next write keeps it",
-                workspace.keep_followed()
-            );
+            self.keep_replayed(workspace, verdicts, queued).await;
         }
         for (app, record) in written {
             self.wrote(workspace.workspace(), &app, &record);

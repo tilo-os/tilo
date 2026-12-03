@@ -467,7 +467,8 @@ impl DeviceWorkspaces {
     /// refuse that it opens now and has not said yet, signed by `signer`: a write this device
     /// kept before it could open it (it joined after it, or its keys came after it, or it waited
     /// for the app version it names) is decided once it opens, and its author told, as one it
-    /// opened as it arrived is.
+    /// opened as it arrived is. Answers the changes of the workspace's document this made, for
+    /// the caller to send to the devices linked to this one, as [`Self::keep_verdicts`] does.
     ///
     /// # Errors
     /// This device keeps no such workspace, `signer` is not this device's, signing failed, or
@@ -477,15 +478,16 @@ impl DeviceWorkspaces {
         workspace: WorkspaceId,
         signer: &dyn DeviceSigner,
         now: SystemTime,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Vec<u8>>, String> {
         let Some(keys) = self.0.history_keys.lock().clone() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         signed_turn(signer, |signed| {
             let _turn = self.0.mutation.lock();
             let candidate = self.view(workspace)?;
             let device = candidate.device().clone();
-            let (kept, record) = candidate.change(|live, record| -> Result<bool, String> {
+            let (verdicts, record) = candidate.change(|live, record| -> Result<_, String> {
+                let heads = live.workspace_heads().unwrap_or_default();
                 let sealed = live.sealed_records().into_iter().collect();
                 let (kept, unkept) = file_opened_verdicts(
                     live,
@@ -504,12 +506,18 @@ impl DeviceWorkspaces {
                         WriteRefusal::Refused("native owner generation exhausted".into())
                     })?;
                 }
-                Ok(kept)
+                let changes = if kept {
+                    live.workspace_changes_since(&heads)
+                } else {
+                    Vec::new()
+                };
+                Ok((kept, changes))
             })?;
+            let (kept, changes) = verdicts;
             if kept {
                 self.publish_document(workspace, &candidate, record, None)?;
             }
-            Ok(())
+            Ok(changes)
         })
         .await
     }

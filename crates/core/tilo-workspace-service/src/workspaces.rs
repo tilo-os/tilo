@@ -844,6 +844,24 @@ impl HostedWorkspace {
         self.peer.lock()
     }
 
+    /// Change the workspace's own document in place as `change` does, and keep what it changed
+    /// for the next settle to send ([`Workspaces::settle_staged`]): a change made straight in the
+    /// copy, as a verdict on a write is, is otherwise on no link until the workspace changes
+    /// again. The copy is held throughout, so what is kept is `change`'s alone.
+    pub(super) fn change_sent<T>(&mut self, change: impl FnOnce(&mut StatePeer) -> T) -> T {
+        let mut peer = self.peer.lock();
+        let heads = peer.workspace_heads().unwrap_or_default();
+        let answer = change(&mut peer);
+        let changes = peer.workspace_changes_since(&heads);
+        let workspace = peer.workspace_id().to_owned();
+        drop(peer);
+        if !changes.is_empty() {
+            self.unsent
+                .push(neighbour_wire::NeighbourMsg::SyncResp { changes, workspace });
+        }
+        answer
+    }
+
     /// Whether `device` administers the workspace's applications: the device its
     /// governance names to make the compacted base
     /// ([`tilo_peer_state::PeerGovernance::base_maker`]), so every host
@@ -4364,8 +4382,12 @@ impl Workspaces {
         // only a build with device keys joins one.
         #[cfg(not(feature = "device-keys"))]
         let _ = (&app, &record);
+        if followed.changed
+            && let Err(error) = self.clear_landed(workspace, &message, staged).await
+        {
+            tracing::warn!(workspace = %workspace.workspace(), %error, "the host did not clear a verdict on a write that landed");
+        }
         if followed.changed {
-            self.landed(workspace, &message);
             // Written through by the caller before the write is answered: what a member wrote is
             // kept in the workspace's file as the host's copy has it, not a second later, once
             // for an action however many records it wrote.
@@ -4427,16 +4449,52 @@ impl Workspaces {
         self.settle_staged(workspace, staged).await
     }
 
+    /// [`Self::landed`] for a write that reached this host live: the clear is written to the
+    /// workspace's file before it goes out on the link, as a filed verdict is
+    /// ([`Self::file_refusal`]), so no member holds a change of the host's that the host would
+    /// lose on a restart and then make again under the same sequence.
+    async fn clear_landed(
+        &self,
+        workspace: &mut HostedWorkspace,
+        message: &neighbour_wire::NeighbourMsg,
+        staged: &mut Vec<crate::workspace_documents::Carrying>,
+    ) -> Result<(), String> {
+        let host = &self.inner.host;
+        let now = tilo_clock::wall();
+        let cleared = workspace.change(
+            &host.key,
+            now,
+            |_, candidate| {
+                let cleared = candidate
+                    .workspace_mut()
+                    .clear_landed_write(&host.cert, message, &host.key, now)?;
+                Ok((cleared, cleared))
+            },
+            |record, _| Ok(record.collaboration.clone()),
+        )?;
+        if !cleared {
+            return Ok(());
+        }
+        self.settle_staged(workspace, staged).await
+    }
+
     /// Forget this device's verdicts on the writes of `message`'s route up to
     /// its sequence: a write of that author landed after all, so what its
-    /// device refused is not missing. Answers whether the workspace changed.
-    fn landed(&self, workspace: &HostedWorkspace, message: &neighbour_wire::NeighbourMsg) -> bool {
-        let cleared = workspace.peer().workspace_mut().clear_landed_write(
-            &self.inner.host.cert,
-            message,
-            &self.inner.host.key,
-            tilo_clock::wall(),
-        );
+    /// device refused is not missing. The next settle sends the change. Answers whether the
+    /// workspace changed.
+    fn landed(
+        &self,
+        workspace: &mut HostedWorkspace,
+        message: &neighbour_wire::NeighbourMsg,
+    ) -> bool {
+        let cleared = workspace.change_sent(|peer| {
+            peer.workspace_mut().clear_landed_write(
+                &self.inner.host.cert,
+                message,
+                &self.inner.host.key,
+                tilo_clock::wall(),
+            )
+        });
         match cleared {
             Ok(changed) => changed,
             Err(error) => {

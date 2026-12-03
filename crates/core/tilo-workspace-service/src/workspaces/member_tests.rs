@@ -981,6 +981,175 @@ async fn a_verdict_the_serving_device_files_reaches_the_writer_with_nothing_afte
     serving.shutdown().await;
 }
 
+/// A write the serving device's store keeps and its copy has not taken in yet, which a replay
+/// refuses while the member's link is up (a replay runs as an app surface or keys arrive): the
+/// verdict reaches the member's copy as the replay files it, carried by nothing else the workspace
+/// changes after it.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workspace, the app it runs, a write kept untaken, the role taken back and the verdict"
+)]
+async fn a_verdict_a_replay_files_reaches_the_writer_with_nothing_after_it() {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, (key, cert), created, invitation) =
+        shared(serving_state.path(), "Replayed", 26).await;
+    let workspace = created.workspace.clone();
+    let member = test_host_holding(member_state.path(), &key, &cert, group_keys()).await;
+    member
+        .workspaces()
+        .set_member_device(Arc::new(MemberDevice {
+            cert: cert.clone(),
+            signer: Arc::new(key.clone()),
+        }));
+    let workspace_id = member
+        .workspaces()
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let kind = declare_naming_kind(member.workspaces(), "test.content");
+    declare_naming_kind(serving.workspaces(), "test.content");
+    runs_app(serving.workspaces(), &workspace, "test.content")
+        .await
+        .expect("the workspace runs the app");
+    let copies = member.workspaces().clone();
+    tilo_test_env::within(
+        "the member's copy reads the app the workspace runs",
+        async {
+            loop {
+                let running = copies.app_versions(&workspace).await.unwrap_or_default();
+                if running
+                    .iter()
+                    .any(|installed| installed.release.app == "test.content")
+                {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    // The member writes while its link is down, and the write reaches the serving device's store
+    // alone: the store keeps it as it keeps a write its copy cannot take in yet.
+    let link = copies
+        .take_member_link(workspace_id)
+        .expect("the copy has a link to take out");
+    let writer = hex::encode(cert.user_public_key);
+    let blob = blake3::hash(b"kept").to_hex();
+    write_store(
+        &copies,
+        &workspace,
+        "test.content",
+        names_content(
+            &kind,
+            "kept",
+            "blob",
+            blob.as_str(),
+            collab_types::EVERY_MEMBER,
+            &writer,
+        ),
+    )
+    .await
+    .expect("the member writes while its copy reads it as an editor");
+    let away = copies
+        .inner
+        .member
+        .away
+        .lock()
+        .unwrap()
+        .remove(&workspace_id)
+        .expect("the write waits for the link");
+    let author = cert.device_public_key;
+    for message in &away {
+        serving
+            .workspace_documents()
+            .carry(
+                WorkspaceId::parse(&workspace).unwrap(),
+                author,
+                &crate::workspace_documents::HostCommit {
+                    body: postcard::to_stdvec(message).unwrap(),
+                },
+            )
+            .expect("the serving device's store keeps the write");
+    }
+    commit_member_change(
+        serving.workspaces(),
+        &workspace,
+        tilo_action_policy::Change::SetRole {
+            person: writer.clone(),
+            role: tilo_action_policy::Role::Viewer,
+        },
+    )
+    .await
+    .expect("the owner takes the member's writing back");
+    // The link is back and has brought the member's copy up to date: a verdict that reaches it
+    // from here on is sent as it is filed.
+    copies.give_member_link(workspace_id, link);
+    tilo_test_env::within("the member's copy reads the role taken back", async {
+        loop {
+            let seen = copies.state(&workspace).await.is_some_and(|state| {
+                state
+                    .permissions(author, tilo_clock::wall())
+                    .is_ok_and(|access| {
+                        access.policy.role_of(&writer) == Some(tilo_action_policy::Role::Viewer)
+                    })
+            });
+            if seen {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let holder = serving.workspaces().signing_device().cert.device_public_key;
+    let verdict = |refusals: Vec<neighbour_wire::WriteRefusal>| {
+        refusals
+            .iter()
+            .any(|refusal| refusal.by == holder && refusal.author == author)
+    };
+    let serving_workspaces = serving.workspaces().clone();
+    let before = serving_workspaces.state(&workspace).await.unwrap();
+    assert!(
+        !verdict(before.workspace().write_refusals()),
+        "nothing judged the write before the replay, so the link had no verdict to bring"
+    );
+    serving.workspaces().replay_soon(workspace.clone());
+    tilo_test_env::within("the replay files the serving device's verdict", async {
+        loop {
+            let filed = serving_workspaces
+                .state(&workspace)
+                .await
+                .is_some_and(|state| verdict(state.workspace().write_refusals()));
+            if filed {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // Nothing else is committed from here: the verdict's own change is what reaches the member.
+    let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
+    loop {
+        let read = copies
+            .state(&workspace)
+            .await
+            .is_some_and(|state| verdict(state.workspace().write_refusals()));
+        if read {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a replay filed the serving device's verdict on the member's write, and the member's \
+             copy never read it"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    drop(copies);
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
 /// A document holding `value` under `key`.
 fn snapshot(key: &str, value: &str) -> Vec<u8> {
     use automerge::transaction::Transactable as _;

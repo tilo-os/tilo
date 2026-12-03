@@ -489,6 +489,19 @@ async fn a_sealed_record_reads_the_edits_its_version_allows_and_names_the_one_it
         async move { (refused == [5]).then_some(()) }
     })
     .await;
+    // The later page sends the verdict it kept as it keeps it: the writer reads it with nothing
+    // else of the workspace changed after it to carry it there.
+    let by = later.engine().identity().device_cert.device_public_key;
+    wait_for("the writer to read the later page's verdict", || {
+        let read = laptop.link.read(|peer| {
+            peer.workspace()
+                .write_refusals()
+                .iter()
+                .any(|refusal| refusal.by == by && refusal.author == writer && refusal.seq == 5)
+        });
+        async move { read.then_some(()) }
+    })
+    .await;
 
     // A fourth issue on the record without the title is decided without it, alike on both.
     let fourth = edited(&laptop, &mut document, (&issues, "issue-4"), "issue-4");

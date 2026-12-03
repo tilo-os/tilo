@@ -5299,6 +5299,27 @@ impl DirectSync {
         }
     }
 
+    /// Keep this device's verdicts on the sealed writes it opens now and kept before it could
+    /// ([`crate::owner::DeviceWorkspaces::keep_opened_verdicts`]), and send what that changed on
+    /// every open link: the author reads the verdict as it is kept, not once the workspace changes
+    /// again.
+    ///
+    /// # Errors
+    /// This link has no owner holding the workspace, or the owner did not keep the verdicts.
+    pub async fn keep_opened_verdicts(&self, now: SystemTime) -> Result<(), String> {
+        let admission = self
+            .0
+            .admission
+            .as_ref()
+            .ok_or("this link keeps no verdicts: no owner holds its workspace")?;
+        let changes = admission
+            .owner
+            .keep_opened_verdicts(admission.workspace, &*self.0.signer, now)
+            .await?;
+        self.send_workspace_changes(changes);
+        Ok(())
+    }
+
     /// Take `message` into this device's own replica: whether it is the
     /// workspace's host decides there too, and what it refuses is filed
     /// where the write's author reads why.

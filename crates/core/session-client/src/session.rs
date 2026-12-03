@@ -2859,12 +2859,23 @@ impl Task {
             if !self.engine.holds(workspace_id) {
                 continue;
             }
-            if let Err(error) = self
-                .engine
-                .owner()
-                .keep_opened_verdicts(workspace_id, self.signer.as_ref(), now)
-                .await
-            {
+            // Through the workspace's own open link, which sends the verdicts as they are kept;
+            // without one, the link that opens next carries them. A lent session's link is the
+            // device service's copy, which keeps no verdicts of this replica.
+            let link = self
+                .links
+                .get(&workspace_id)
+                .filter(|_| self.lent.is_none());
+            let kept = match link {
+                Some(link) => link.sync.keep_opened_verdicts(now).await,
+                None => self
+                    .engine
+                    .owner()
+                    .keep_opened_verdicts(workspace_id, self.signer.as_ref(), now)
+                    .await
+                    .map(drop),
+            };
+            if let Err(error) = kept {
                 tracing::warn!(%error, "verdicts on sealed writes opened here stay unsaid");
             }
         }

@@ -568,3 +568,69 @@ async fn a_verdict_kept_on_a_linked_devices_write_reaches_that_device_with_nothi
     .await;
     paired.abort();
 }
+
+/// A device that kept a linked device's sealed change before it could open it, and refuses it once
+/// its keys arrive, sends that verdict on the link as it keeps it: the writer's copy reads it with
+/// nothing else of the workspace changed after it to carry it there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_kept_once_the_keys_arrive_reaches_the_writer_with_nothing_after_it() {
+    use crate::direct::{DirectSync, Replica};
+
+    let (fixture, host, writer_key) = crate::owner::testing::hosted_fixture_at(tilo_clock::wall());
+    let joined = enrolled_with(fixture);
+    let (owner, workspace, now) = (&joined.owner, joined.workspace, joined.now);
+    let writer = writer_key.verifying_key().to_bytes();
+    let (_, keys) = rotated_channel();
+    let person = host
+        .certificates()
+        .into_iter()
+        .find(|cert| cert.device_public_key == writer)
+        .expect("the writing device's certificate")
+        .user_public_key;
+    let forged = super::refused_change::forged_for_caller(&base_of(&host), person, writer);
+    let message = sealed_forgery(&host, &keys, (&writer_key, person), forged, now);
+
+    let device = DirectSync::over(owner.replica(workspace).unwrap(), member_key())
+        .owning(owner.clone(), workspace)
+        .unwrap();
+    let writers = DirectSync::over(Replica::new(host), writer_key.clone());
+    let mut caught_up = device.caught_up();
+    let paired = tokio::spawn(DirectSync::pairing(&device, &writers).sync());
+    tilo_test_env::within("the two devices to link", async {
+        caught_up.wait_for(|up| *up).await.unwrap();
+    })
+    .await;
+
+    // Without the record's keys the device keeps the change and says nothing of it.
+    device.admit_one(writer, message).await;
+    let by = member_key().verifying_key().to_bytes();
+    let verdict = |refusals: &[neighbour_wire::WriteRefusal]| {
+        refusals
+            .iter()
+            .any(|refusal| refusal.by == by && refusal.author == writer)
+    };
+    assert!(
+        !verdict(&owner.write_refusals(workspace)),
+        "a change the device cannot open has no verdict yet"
+    );
+    // Its keys arrive: the change it opens now is refused.
+    owner.keep_sealed_histories(Arc::new(Held(keys.clone())));
+    device
+        .keep_opened_verdicts(now)
+        .await
+        .expect("the device keeps its verdicts on what it opens");
+    assert!(
+        verdict(&owner.write_refusals(workspace)),
+        "the device keeps its verdict on the change"
+    );
+    tilo_test_env::within("the writer's copy to read the device's verdict", async {
+        loop {
+            if writers.read(|peer| verdict(&peer.workspace().write_refusals())) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    paired.abort();
+}
