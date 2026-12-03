@@ -1506,6 +1506,9 @@ impl tilo_ui_base::widget::controls::ActionControls for Toolbar {
                 menu, key,
             ));
         }
+        if !key.activates() {
+            return Some(Vec::new());
+        }
         // A command with a menu only opens it: what runs is chosen there.
         Some(match self.focus.map(|target| self.activation(target)) {
             Some(Activation::Invoke(index)) => self

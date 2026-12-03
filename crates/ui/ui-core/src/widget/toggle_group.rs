@@ -1947,15 +1947,27 @@ impl ToggleGroup {
             return;
         }
         self.pressed_into_focus = false;
-        if self.folded
-            && matches!(
-                key.logical_key,
-                Key::Named(NamedKey::Enter | NamedKey::Space)
-            )
-        {
-            self.open_fold_menu();
-            *handled = true;
+        let Some(outcome) = self.key_outcome(&key.logical_key) else {
             return;
+        };
+        *handled = true;
+        match outcome {
+            KeyOutcome::OpenFold => self.open_fold_menu(),
+            KeyOutcome::Cursor(index) => {
+                self.cursor = index;
+                self.cache_dirty = true;
+            }
+            KeyOutcome::Toggle(index) => self.toggle_chosen(index),
+            KeyOutcome::Select(index) => self.request_selection(index),
+        }
+    }
+
+    /// What `key` does on the strip while it holds the keyboard: the one decision its key handler
+    /// acts on and the window reads to know which segment the person's key reached.
+    fn key_outcome(&self, key: &Key) -> Option<KeyOutcome> {
+        let activates = matches!(key, Key::Named(NamedKey::Enter | NamedKey::Space));
+        if self.folded && activates {
+            return Some(KeyOutcome::OpenFold);
         }
         let len = self.segments.len();
         let current = if self.chosen.is_some() {
@@ -1986,7 +1998,7 @@ impl ToggleGroup {
             }
             None
         };
-        let moved = match key.logical_key {
+        let moved = match key {
             Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) if len > 0 => step(false),
             Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) if len > 0 => step(true),
             Key::Named(NamedKey::Home) => {
@@ -1998,28 +2010,13 @@ impl ToggleGroup {
             _ => None,
         };
         if self.chosen.is_some() {
-            if let Some(index) = moved {
-                self.cursor = index;
-                self.cache_dirty = true;
-                *handled = true;
-            } else if matches!(
-                key.logical_key,
-                Key::Named(NamedKey::Enter | NamedKey::Space)
-            ) && self.cursor < len
-            {
-                self.toggle_chosen(self.cursor);
-                *handled = true;
-            }
-            return;
+            return moved.map(KeyOutcome::Cursor).or_else(|| {
+                (activates && self.cursor < len).then_some(KeyOutcome::Toggle(self.cursor))
+            });
         }
-        let selection = moved.or(match key.logical_key {
-            Key::Named(NamedKey::Enter | NamedKey::Space) if !none => Some(self.selected),
-            _ => None,
-        });
-        if let Some(selection) = selection {
-            *handled = true;
-            self.request_selection(selection);
-        }
+        moved
+            .or((activates && !none).then_some(self.selected))
+            .map(KeyOutcome::Select)
     }
 
     fn handle_pointer_press(
@@ -2826,6 +2823,29 @@ impl Widget for ToggleGroup {
     }
 }
 
+/// What a key does on a strip holding the keyboard ([`ToggleGroup::key_outcome`]).
+#[derive(Clone, Copy)]
+enum KeyOutcome {
+    /// Opens the menu a folded strip keeps its segments in.
+    OpenFold,
+    /// Moves the keyboard to a segment of a strip that chooses several.
+    Cursor(usize),
+    /// Turns a segment of a strip that chooses several on or off.
+    Toggle(usize),
+    /// Chooses a segment.
+    Select(usize),
+}
+
+/// The key `key` names, as a key event carries it.
+fn key_of(key: tilo_ui_base::widget::controls::ActivationKey) -> Key {
+    use tilo_ui_base::widget::controls::ActivationKey;
+    Key::Named(match key {
+        ActivationKey::Enter => NamedKey::Enter,
+        ActivationKey::Space => NamedKey::Space,
+        ActivationKey::Named(named) => named,
+    })
+}
+
 impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
     fn attach_controls(
         &mut self,
@@ -2895,20 +2915,42 @@ impl tilo_ui_base::widget::controls::ActionControls for ToggleGroup {
     /// Enter or Space on the strip runs the choice the keyboard is on: the open menu's row, the
     /// segment the cursor is on in a strip of several choices, else the chosen one. On the
     /// folded picker it opens the menu, which runs none.
+    /// A key on the strip runs the segment it reaches, as its key handler decides it: Enter or
+    /// Space the one the keyboard is on, an arrow, Home or End the one it moves to (a strip that
+    /// chooses one runs it there; one that chooses several only moves the keyboard). On the open
+    /// menu of a folded strip, Enter runs the row the keyboard is on.
     fn focused_action_addresses(
         &self,
-        _key: tilo_ui_base::widget::controls::ActivationKey,
+        key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> Option<Vec<crate::tilo_actions::ActionAddress>> {
-        let row = if self.menu.is_open() {
-            self.menu.hovered()
-        } else if self.folded {
-            None
-        } else if self.chosen.is_some() {
-            Some(self.cursor)
-        } else {
-            Some(self.selected)
-        };
-        Some(row.map(|row| self.segment_actions(row)).unwrap_or_default())
+        if self.menu.is_open() {
+            return Some(
+                self.menu
+                    .hovered()
+                    .filter(|_| key.activates())
+                    .map(|row| self.segment_actions(row))
+                    .unwrap_or_default(),
+            );
+        }
+        Some(match self.key_outcome(&key_of(key)) {
+            Some(KeyOutcome::Select(row) | KeyOutcome::Toggle(row)) => self.segment_actions(row),
+            Some(KeyOutcome::OpenFold | KeyOutcome::Cursor(_)) | None => Vec::new(),
+        })
+    }
+
+    /// A key that chooses another segment fires the strip's change.
+    fn fires_event_on_activation(
+        &self,
+        event: &str,
+        key: tilo_ui_base::widget::controls::ActivationKey,
+    ) -> bool {
+        event == "change"
+            && !self.menu.is_open()
+            && match self.key_outcome(&key_of(key)) {
+                Some(KeyOutcome::Select(row)) => row != self.selected,
+                Some(KeyOutcome::Toggle(_)) => true,
+                Some(KeyOutcome::OpenFold | KeyOutcome::Cursor(_)) | None => false,
+            }
     }
 
     fn control_action_bindings(&self) -> Vec<ControlBindingMetadata> {

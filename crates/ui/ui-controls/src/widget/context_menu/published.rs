@@ -113,8 +113,11 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenu {
     /// open), and no other row's.
     fn focused_action_addresses(
         &self,
-        _key: tilo_ui_base::widget::controls::ActivationKey,
+        key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if !key.activates() {
+            return Some(Vec::new());
+        }
         Some(self.keyboard_row_actions())
     }
 

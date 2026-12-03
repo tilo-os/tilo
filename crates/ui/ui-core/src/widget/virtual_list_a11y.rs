@@ -765,7 +765,7 @@ pub(super) enum KeyActivation {
     Heading,
     /// The row at this index is activated.
     Row(usize),
-    /// Nothing happens to a row: no row the keyboard is on, Space on a
+    /// Nothing happens to a row: no key that activates, no row the keyboard is on, Space on a
     /// list whose rows open where they stand (it pages), or a row still arriving (it waits).
     Nothing,
 }
@@ -777,6 +777,9 @@ impl VirtualRows {
         &self,
         key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> KeyActivation {
+        if !key.activates() {
+            return KeyActivation::Nothing;
+        }
         if self.jump_focused {
             return KeyActivation::Pill;
         }

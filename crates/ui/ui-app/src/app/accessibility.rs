@@ -1083,8 +1083,8 @@ impl App {
     }
 
     /// Name the control the person's `event` reaches to the press the window routes: the widget
-    /// under the pointer for a pointer or a finger, the focused control for a key that activates
-    /// it (Enter or Space). Only a call of an action that control is bound to names the press
+    /// under the pointer for a pointer or a finger, the focused control for a named key it acts
+    /// on (Enter or Space activating it, an arrow choosing a strip's segment). Only a call of an action that control is bound to names the press
     /// ([`tilo_ui_base::press::reached`]); any other event, a typed character included, reaches
     /// no control, and nothing it queues names one.
     pub(super) fn note_reached_controls(&self, event: &WindowEvent) {
@@ -1095,19 +1095,23 @@ impl App {
                 };
                 self.actions_at(point).unwrap_or_default()
             }
-            WindowEvent::KeyboardInput { event: key, .. } if self.is_activation_key(event) => self
-                .focused_actions(
-                    if key.logical_key
-                        == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space)
-                    {
-                        tilo_ui_base::widget::controls::ActivationKey::Space
-                    } else {
-                        tilo_ui_base::widget::controls::ActivationKey::Enter
-                    },
-                ),
             // A chord is the person's press of the actions the window declares on it, wherever
-            // the keyboard is; a typed character is no press of any.
-            WindowEvent::KeyboardInput { event: key, .. } => self.chord_actions(key),
+            // the keyboard is; a typed character is no press of any. Any other named key is a
+            // press of what the focused control does with it: Enter or Space activates it, and
+            // an arrow on a strip chooses the segment it moves to.
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                let chord = self.chord_actions(key);
+                if !chord.is_empty() || key.state != winit::event::ElementState::Pressed {
+                    chord
+                } else {
+                    match tilo_ui_base::widget::controls::ActivationKey::of(&key.logical_key) {
+                        Some(pressed) if !pressed.activates() || self.is_activation_key(event) => {
+                            self.focused_actions(pressed)
+                        }
+                        _ => Vec::new(),
+                    }
+                }
+            }
             _ => return,
         };
         tilo_ui_base::press::reached(actions);

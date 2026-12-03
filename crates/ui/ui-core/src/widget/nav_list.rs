@@ -2465,8 +2465,11 @@ impl tilo_ui_base::widget::controls::ActionControls for NavList {
     /// else the focused row's check or the place it chooses. A section header folds.
     fn focused_action_addresses(
         &self,
-        _key: tilo_ui_base::widget::controls::ActivationKey,
+        key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if !key.activates() {
+            return Some(Vec::new());
+        }
         let handed = self.paint.borrow().focused_control.clone();
         let control = if let Some(target) = handed {
             target

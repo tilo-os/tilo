@@ -25,9 +25,10 @@ pub(super) enum RowActivation {
 
 impl ListRow {
     /// What `key` does on this row: the one answer its key handler acts on and the person's
-    /// press of the row is credited by. Nothing for a disabled row.
+    /// press of the row is credited by. Nothing for a disabled row or a key that activates
+    /// nothing.
     pub(super) fn activation_on(&self, key: ActivationKey) -> Option<RowActivation> {
-        if self.activation.state.disabled {
+        if self.activation.state.disabled || !key.activates() {
             return None;
         }
         Some(if let Some(armed) = self.armed_action {

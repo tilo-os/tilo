@@ -2437,8 +2437,11 @@ impl tilo_ui_base::widget::controls::ActionControls for EmptyState {
     /// of its own. Elsewhere on it the key runs none.
     fn focused_action_addresses(
         &self,
-        _key: tilo_ui_base::widget::controls::ActivationKey,
+        key: tilo_ui_base::widget::controls::ActivationKey,
     ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if !key.activates() {
+            return Some(Vec::new());
+        }
         let engine = if self.action_focused {
             self.engine.as_ref()
         } else if self.hint_focused {

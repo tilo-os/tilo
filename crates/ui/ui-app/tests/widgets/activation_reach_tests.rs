@@ -172,6 +172,46 @@ fn enter_on_a_grid_runs_the_card_the_keyboard_is_on_as_the_persons_press() {
     );
 }
 
+/// A strip whose segments each run an action of their own: an arrow chooses the segment it moves
+/// to, and runs that segment's action as the person's press, and no other segment's.
+#[test]
+fn an_arrow_on_a_strip_runs_the_segment_it_moves_to_as_the_persons_press() {
+    use tilo_ui_app::widget::toggle_group::Press;
+    use tilo_ui_app::widget::{Segment, ToggleGroup};
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut strip = ToggleGroup::new(
+        vec![
+            Segment::new("Day"),
+            Segment::new("Week"),
+            Segment::new("Month"),
+        ],
+        0,
+    );
+    strip.set_presses(
+        ["day", "week", "month"]
+            .into_iter()
+            .map(|action| {
+                Press::of(tilo_ui_base::component::Event::Action(
+                    tilo_ui_controls::Bind::bound(published(action)),
+                ))
+            })
+            .collect(),
+    );
+    let mut window = window(strip);
+    window.tab(false);
+    allowed(&mut window.root_mut::<Unattached<ToggleGroup>>().0);
+    assert_eq!(
+        invoked(&mut window.root_mut::<Unattached<ToggleGroup>>().0),
+        []
+    );
+    window.key("ArrowRight");
+    assert_eq!(
+        invoked(&mut window.root_mut::<Unattached<ToggleGroup>>().0),
+        [("week".to_owned(), true)],
+        "the arrow runs the segment it moves to as the person's press, and no other segment"
+    );
+}
+
 /// Space on a row with a box checks it, and Enter runs the row's own action: each key is credited
 /// with what it does, and Space runs the check as the person's press.
 #[test]

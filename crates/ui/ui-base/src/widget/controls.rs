@@ -33,23 +33,34 @@ impl Origin {
     }
 }
 
-/// A key that activates the control holding the keyboard, as a click would: what it runs can
-/// differ between the two (Space checks a row's box, Enter opens the row).
+/// A key the person pressed on the control holding the keyboard. Enter and Space activate it, as
+/// a click would, and what they run can differ between the two (Space checks a row's box, Enter
+/// opens the row); another key runs what the control itself does with it (an arrow on a strip
+/// chooses the segment it moves to), and nothing where it does nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActivationKey {
     Enter,
     Space,
+    /// Any other named key: an arrow, Home, End.
+    Named(winit::keyboard::NamedKey),
 }
 
 impl ActivationKey {
-    /// The key `key`, where it is Enter or Space; any other key activates nothing.
+    /// The key `key`, where it is a named one; a typed character activates nothing.
     #[must_use]
     pub fn of(key: &winit::keyboard::Key) -> Option<Self> {
         match key {
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter) => Some(Self::Enter),
             winit::keyboard::Key::Named(winit::keyboard::NamedKey::Space) => Some(Self::Space),
+            winit::keyboard::Key::Named(named) => Some(Self::Named(*named)),
             _ => None,
         }
+    }
+
+    /// Whether it is Enter or Space, which activate a control as a click would.
+    #[must_use]
+    pub fn activates(self) -> bool {
+        matches!(self, Self::Enter | Self::Space)
     }
 }
 
@@ -501,7 +512,12 @@ fn own_action_addresses(
         if let Some(actions) = key.and_then(|key| controls.focused_action_addresses(key)) {
             return actions;
         }
-        let mut held = controls.held_action_bindings();
+        // Another key runs nothing the widget binds, unless the widget says it does.
+        let mut held = if key.is_some_and(|key| !key.activates()) {
+            controls.action_control_bindings()
+        } else {
+            controls.held_action_bindings()
+        };
         for binding in controls.action_control_bindings() {
             if let Some(at) = held.iter().position(|theirs| *theirs == binding) {
                 held.swap_remove(at);
