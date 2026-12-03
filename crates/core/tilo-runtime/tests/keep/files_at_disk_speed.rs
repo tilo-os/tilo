@@ -676,6 +676,84 @@ struct Copying {
 /// of a copy's writes at a time.
 const WRITE_SIZE: usize = 128 * 1024;
 
+/// How long each kind of request the copy makes of the mount took to be answered: a copy held
+/// up shows in the request that holds it.
+#[derive(Default)]
+struct Requests {
+    took: std::collections::BTreeMap<&'static str, Answered>,
+    /// How long the copying thread had run and waited ready for a core when the copy began.
+    began: (Duration, Duration),
+}
+
+/// The requests of one kind: how long each took, and how long the copying thread was on a core
+/// for them.
+#[derive(Default)]
+struct Answered {
+    took: Vec<Duration>,
+    running: Duration,
+}
+
+/// How long this thread has run on a core and waited ready for one, from the scheduler.
+fn scheduled() -> (Duration, Duration) {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    let mut fields = stat
+        .split_whitespace()
+        .map(|n| n.parse::<u64>().unwrap_or(0));
+    let mut next = || Duration::from_nanos(fields.next().unwrap_or(0));
+    (next(), next())
+}
+
+impl Requests {
+    fn new() -> Self {
+        Self {
+            took: std::collections::BTreeMap::new(),
+            began: scheduled(),
+        }
+    }
+
+    /// Answer `request` by `answer`, timed as one `name`.
+    fn time<T>(&mut self, name: &'static str, answer: impl FnOnce() -> T) -> T {
+        let running = thread_cpu();
+        let at = Instant::now();
+        let answered = answer();
+        let took = at.elapsed();
+        let kind = self.took.entry(name).or_default();
+        kind.took.push(took);
+        kind.running += thread_cpu().saturating_sub(running);
+        answered
+    }
+
+    /// Each kind of request: how many, how long all of them took and how much of that the
+    /// copying thread was on a core, and how long one took at the median, the 99th percentile
+    /// and longest. Then how long the copying thread waited ready for a core in all: the time
+    /// off a core that was not spent asleep on a lock, a disk or another thread.
+    fn report(mut self) -> String {
+        let (ran, waited) = scheduled();
+        let mut lines = Vec::new();
+        for (name, kind) in &mut self.took {
+            let took = &mut kind.took;
+            took.sort_unstable();
+            let at = |share: usize| took[(took.len() - 1) * share / 100];
+            let total: Duration = took.iter().sum();
+            lines.push(format!(
+                "{name}: {} answered in {total:.2?} ({:.2?} on a core), p50 {:.1?}, p99 {:.1?}, \
+                 longest {:.2?}",
+                took.len(),
+                kind.running,
+                at(50),
+                at(99),
+                took[took.len() - 1],
+            ));
+        }
+        lines.push(format!(
+            "the copying thread ran {:.2?} and waited {:.2?} for a core",
+            ran.saturating_sub(self.began.0),
+            waited.saturating_sub(self.began.1),
+        ));
+        lines.join("; ")
+    }
+}
+
 /// Copy the plain copy's files into the laptop's folder one after another, as `cp` into a
 /// mounted folder does: each folder is made, and each file created, written and closed, by the
 /// requests the kernel makes of the mount for it, answered by the same code that answers them
@@ -697,17 +775,25 @@ fn copy_into_folder(
     // The longest a file took from its create to its release in each window, and which: a copy
     // that stalls shows here, where the window's mean spreads it over every file.
     let mut longest = (Duration::ZERO, 0_usize);
+    let mut requests = Requests::new();
     for (index, (name, path)) in names.iter().zip(in_folder).enumerate() {
         if Instant::now() >= until {
-            return;
+            break;
         }
         let file_at = Instant::now();
         let (folder, file) = path.split_once('/').expect("each file is in a folder");
         let parent = match folders.get(folder) {
             Some(parent) => *parent,
             None => {
-                let made = fs
-                    .mkdir_request(pid, tilo_fs::namespace::ROOT_INO, folder.as_bytes(), 0o755)
+                let made = requests
+                    .time("mkdir", || {
+                        fs.mkdir_request(
+                            pid,
+                            tilo_fs::namespace::ROOT_INO,
+                            folder.as_bytes(),
+                            0o755,
+                        )
+                    })
                     .unwrap_or_else(|errno| panic!("the folder makes {folder}: errno {errno}"))
                     .ino
                     .0;
@@ -715,27 +801,33 @@ fn copy_into_folder(
                 made
             }
         };
-        let bytes = std::fs::read(from.join(name)).unwrap();
-        let (created, handle) = fs
-            .create_request(
-                pid,
-                parent,
-                file.as_bytes(),
-                0o644,
-                libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
-            )
+        let bytes = requests.time("read the plain file", || {
+            std::fs::read(from.join(name)).unwrap()
+        });
+        let (created, handle) = requests
+            .time("create", || {
+                fs.create_request(
+                    pid,
+                    parent,
+                    file.as_bytes(),
+                    0o644,
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+                )
+            })
             .unwrap_or_else(|errno| panic!("the folder creates {path}: errno {errno}"));
         let ino = created.ino.0;
         let mut offset = 0_u64;
         for part in bytes.chunks(WRITE_SIZE) {
-            let written = fs
-                .write_request(ino, handle, offset, part)
+            let written = requests
+                .time("write", || fs.write_request(ino, handle, offset, part))
                 .unwrap_or_else(|errno| panic!("the folder writes {path}: errno {errno}"));
             offset = offset.saturating_add(u64::from(written));
         }
-        fs.flush_request(pid, ino)
+        requests
+            .time("flush", || fs.flush_request(pid, ino))
             .unwrap_or_else(|errno| panic!("the folder closes {path}: errno {errno}"));
-        fs.release_request(ino, handle)
+        requests
+            .time("release", || fs.release_request(ino, handle))
             .unwrap_or_else(|errno| panic!("the folder releases {path}: errno {errno}"));
         copying.files.fetch_add(1, Ordering::Relaxed);
         longest = longest.max((file_at.elapsed(), index));
@@ -756,6 +848,7 @@ fn copy_into_folder(
             (at, thread_at, process_at) = (Instant::now(), thread, process);
         }
     }
+    eprintln!("the copy's requests: {}", requests.report());
 }
 
 /// The process's resident memory now, in megabytes: how it grows while the files move says what
@@ -811,6 +904,31 @@ struct Kernel {
     waits: u64,
     preempted: u64,
     faults: u64,
+    /// How long the process's cgroup held it off its cores for using its share, in µs.
+    throttled: u64,
+}
+
+/// What the process's cgroup says of its CPU: `field` of its `cpu.stat`, or its `cpu.max`.
+fn cgroup_cpu(file: &str) -> String {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    let path = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .unwrap_or("/");
+    std::fs::read_to_string(format!("/sys/fs/cgroup{path}/{file}")).unwrap_or_default()
+}
+
+/// The cores the move may use: those it may run on, and its cgroup's share of them.
+fn cores() -> String {
+    let on = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
+    let share = match cgroup_cpu("cpu.max").split_whitespace().collect::<Vec<_>>()[..] {
+        [quota, period] => match (quota.parse::<f64>(), period.parse::<f64>()) {
+            (Ok(quota), Ok(period)) => format!("{:.1} cores", quota / period),
+            _ => "no limit".to_owned(),
+        },
+        _ => "no cgroup limit read".to_owned(),
+    };
+    format!("{on} cores to run on, its cgroup's share {share}")
 }
 
 impl Kernel {
@@ -832,6 +950,10 @@ impl Kernel {
             waits: count(usage.ru_nvcsw),
             preempted: count(usage.ru_nivcsw),
             faults: count(usage.ru_minflt).saturating_add(count(usage.ru_majflt)),
+            throttled: cgroup_cpu("cpu.stat")
+                .lines()
+                .find_map(|line| line.strip_prefix("throttled_usec")?.trim().parse().ok())
+                .unwrap_or(0),
         }
     }
 
@@ -843,12 +965,15 @@ impl Kernel {
         };
         format!(
             "per file the kernel answered {:.1} reads and {:.1} writes, switched {:.1} waiting \
-             and {:.1} preempted threads, and took {:.1} page faults",
+             and {:.1} preempted threads, and took {:.1} page faults; the cgroup held it off its \
+             cores {:.2?} ({})",
             per_file(self.reads, before.reads),
             per_file(self.writes, before.writes),
             per_file(self.waits, before.waits),
             per_file(self.preempted, before.preempted),
             per_file(self.faults, before.faults),
+            Duration::from_micros(self.throttled.saturating_sub(before.throttled)),
+            cores(),
         )
     }
 }
