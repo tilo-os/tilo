@@ -155,6 +155,19 @@ class ReleaseRecipeTests(unittest.TestCase):
         self.assertEqual([(v.path, v.line) for v in recipe],
                          [("dist/build-binaries.sh", 1)])
 
+    def test_a_release_recipe_may_not_force_debug_assertions(self):
+        containers = self.check({
+            "os/Containerfile": "RUN CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=1 "
+                               "CARGO_PROFILE_INITRD_DEBUG_ASSERTIONS=1 cargo build\n",
+        }, lambda root: audit(root / "os", root))
+        self.assertEqual([(v.path, v.token) for v in containers],
+                         [("os/Containerfile", "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS"),
+                          ("os/Containerfile", "CARGO_PROFILE_INITRD_DEBUG_ASSERTIONS")])
+        self.assertEqual([(v.path, v.token) for v in self.check({
+            "dist/build-binaries.sh": 'RUSTFLAGS="-Cdebug-assertions" cargo build\n',
+            "dist/arch/PKGBUILD": "cargo build --config profile.release.debug-assertions=true\n",
+        })], [("dist/arch/PKGBUILD", "debug-assertions"), ("dist/build-binaries.sh", "debug-assertions")])
+
     def test_a_nix_or_arch_recipe_may_not_enable_dev_overrides(self):
         found = self.check({
             "dist/nix/package.nix": 'features = [ "dev-overrides" ];\n',

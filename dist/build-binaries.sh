@@ -35,4 +35,5 @@ target_dir=${CARGO_TARGET_DIR:-$repo_root/target}
 if [[ -n ${TILO_CARGO_TARGET:-} ]]; then
     target_dir=$target_dir/$TILO_CARGO_TARGET
 fi
+bash "$repo_root/os/scripts/check-release-binaries.sh" "$target_dir/$profile"
 printf '%s/%s\n' "$target_dir" "$profile"

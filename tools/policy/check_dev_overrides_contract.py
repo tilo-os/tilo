@@ -51,18 +51,19 @@ ROOT = Path(__file__).resolve().parents[2]
 OS_DIR = ROOT / "os"
 DEV_IMAGE_FILES = frozenset({"Containerfile.dev"})
 FORBIDDEN = re.compile(
-    r"(?<![\w-])(dev-overrides|dev-session|agent-control|hosted-test-control|"
-    r"throwaway-test-identity|--all-features)(?![\w-])"
+    r"(?:(?<![\w-])|(?<=-C))(dev-overrides|dev-session|agent-control|hosted-test-control|"
+    r"throwaway-test-identity|CARGO_PROFILE_\w+_DEBUG_ASSERTIONS|debug[-_]assertions|"
+    r"--all-features)(?![\w-])"
 )
 # Trees outside os/, and the one script beside them, whose recipes build what ships.
 RELEASE_PATHS = (
     "dist/macos", "dist/apps", "tools/ci/windows", "dist/rpm", "dist/debian", "dist/arch",
     "dist/nix", "dist/build-binaries.sh", "tools/ci/publish",
 )
-# A feature a shipped build's command line may not enable: the developer overrides, and the
-# identity crate's throwaway test identity that honours `TILO_TEST_PLATFORM`.
+# A shipped build may not enable these in a recipe: dev overrides, the throwaway identity, forced debug assertions.
 RELEASE_FEATURE = re.compile(
-    r"(?<![\w-])(dev-overrides|throwaway-test-identity)(?![\w-])"
+    r"(?:(?<![\w-])|(?<=-C))(dev-overrides|throwaway-test-identity|"
+    r"CARGO_PROFILE_\w+_DEBUG_ASSERTIONS|debug[-_]assertions)(?![\w-])"
 )
 # A program only a check runs, never an artifact an image packs.
 RELEASE_EXEMPT = frozenset({"tools/ci/publish/tilo-sh-check-programs.sh"})

@@ -285,7 +285,8 @@ def _write_cargo_stub(path: Path, *, materialize_release_bins: bool = False) -> 
             "rel.mkdir(parents=True, exist_ok=True)\n"
             "for name in built:\n"
             "    exe = rel / name\n"
-            "    exe.write_text('#!/bin/sh\\nexit 0\\n', encoding='utf-8')\n"
+            "    exe.write_text('#!/bin/sh\\n# dev-overrides=false daemon-dev-seat=false\\n'"
+            " + os.environ.get('BODY', ''), encoding='utf-8')\n"
             "    exe.chmod(0o755)\n"
         )
     else:
@@ -345,6 +346,7 @@ def inspect_debian_builder(
     *,
     build_binaries: Path | None = None,
     build_deb: Path | None = None,
+    plant_test_platform: bool = False,
 ) -> tuple[set[str], bool]:
     """Run dist/debian/build-deb.sh -> dist/build-binaries.sh against a stub cargo."""
     with tempfile.TemporaryDirectory(prefix="debian-builder-") as temporary:
@@ -356,8 +358,10 @@ def inspect_debian_builder(
         (tmp / "dist/build-binaries.sh").chmod(0o755)
         shutil.copy2(build_deb or (root / "dist/debian/build-deb.sh"), tmp / "dist/debian/build-deb.sh")
         (tmp / "dist/debian/build-deb.sh").chmod(0o755)
-        _write_cargo_stub(tmp / "bin/cargo")
+        _write_cargo_stub(tmp / "bin/cargo", materialize_release_bins=True)
         _write_stage_stub(tmp / "dist/stage-payload.sh", exit_code=STAGE_SENTINEL_EXIT)
+        shutil.copytree(root / "os/scripts", tmp / "os/scripts", dirs_exist_ok=True)
+        (tmp / "packages.json").write_text(json.dumps(packages), encoding="utf-8")
         cargo_log = tmp / "cargo.calls"
         stage_log = tmp / "stage.call"
         env = _clean_env(
@@ -365,8 +369,10 @@ def inspect_debian_builder(
             {
                 "CARGO_CALLS": str(cargo_log),
                 "STAGE_CALL": str(stage_log),
-                "TILO_DEB_ARCH": "amd64",
-                "TILO_PACKAGE_OUT": str(tmp / "out"),
+                "PACKAGES_JSON": str(tmp / "packages.json"),
+                "TILO_DEB_ARCH": "amd64", "TILO_PACKAGE_OUT": str(tmp / "out"),
+                "MATERIALIZE_DIR": str(tmp / "target" / "release"),
+                "BODY": "TILO_TEST_PLATFORM\n" if plant_test_platform else "",
             },
         )
         result = subprocess.run(
@@ -530,6 +536,10 @@ class PayloadBuilderContractTests(unittest.TestCase):
         self.assertFalse(primary_files)
         missing = sorted(self.required_for(primary_files) - built)
         self.assertEqual(missing, [], f"dist/build-binaries.sh does not build: {missing}")
+
+    def test_a_planted_test_platform_binary_fails_the_debian_builder(self):
+        with self.assertRaisesRegex(AssertionError, "honours the test platform override"):
+            inspect_debian_builder(ROOT, self.packages, plant_test_platform=True)
 
     def test_arch_builder_builds_every_staged_executable(self):
         built, primary_files = inspect_arch_builder(ROOT, self.packages)

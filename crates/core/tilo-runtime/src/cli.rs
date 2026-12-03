@@ -73,9 +73,9 @@ fn run() -> io::Result<()> {
         // The dev mode is the same gate as the developer overrides: an image reads both from the
         // bytes it lays in (`os/scripts/check-release-binaries.sh`).
         println!(
-            "{} daemon-dev-seat={}",
+            "{} {}",
             package_store::dev_env::version_line("tilo-runtime", env!("CARGO_PKG_VERSION")),
-            package_store::dev_env::DEV_ENV_OVERRIDES
+            package_store::dev_env::DEV_SEAT_TAG
         );
         return Ok(());
     }

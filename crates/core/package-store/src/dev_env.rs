@@ -18,6 +18,11 @@ pub const VERSION_TAG: &str = if DEV_ENV_OVERRIDES {
 } else {
     "dev-overrides=false"
 };
+pub const DEV_SEAT_TAG: &str = if DEV_ENV_OVERRIDES {
+    "daemon-dev-seat=true"
+} else {
+    "daemon-dev-seat=false"
+};
 
 /// The line a program prints for `--version`, as the image's packing reads it: the program, its
 /// version, and [`VERSION_TAG`].
