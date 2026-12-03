@@ -2611,6 +2611,10 @@ impl Host {
             );
             args
         };
+        // The view reads the names of the members as they stand: a reading served before it
+        // opened is the view's baseline, not a movement it must be told of, since no view showed
+        // a name before it.
+        self.follow_members();
         Ok(self
             .inner
             .runtime
