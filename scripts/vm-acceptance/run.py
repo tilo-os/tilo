@@ -655,8 +655,8 @@ def main() -> int:
             meta["dialog_recovered_after"] = ctx.facts["dialog_recovered_after"]
         hold = int(os.environ.get("TILO_ACCEPTANCE_HOLD_S") or 0)
         if hold > 0 and any(r.status == "fail" for r in results):
-            # A developer's run keeps a failed VM up a while, to reach it (`t vm ssh`, then
-            # `tilo-vm` as the run's user) before it goes.
+            # A developer's run keeps a failed VM up a while, to reach it (`t vm list`, then
+            # `t vm console` for a shell where `tilo-vm` drives the guests) before it goes.
             print(f"a check failed: holding the VM {vm_name} for {hold} s (TILO_ACCEPTANCE_HOLD_S)",
                   flush=True)
             time.sleep(hold)

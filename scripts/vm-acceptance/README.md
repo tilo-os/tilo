@@ -180,7 +180,7 @@ admitted there, finds that branch's notes and not the source's later one, and it
 reads neither the source's nor the sibling's tree (WB06).
 
 `TILO_ACCEPTANCE_HOLD_S=N` keeps a run's VM up N seconds after a check failed, to reach it
-(`t vm ssh`, then `tilo-vm` as the run's user) before it goes.
+(`t vm list`, then `t vm console` for a shell where `tilo-vm` drives the guests) before it goes.
 
 I01-I08 (`checks/input_devices.py`) plug uinput devices copied from the Lenovo Yoga Slim 7x
 (`os/hardware/profiles/lenovo-83ed/input/*.json`: I2C bus, 048D:8987 keyboard, 0488:1054

@@ -10,7 +10,7 @@
 #
 # The report (report.md, report.json) and each VM's evidence land in /target/e2e-branch.
 # `t test e2e-branch --test hold` (or `t dispatch e2e-branch --input hold=SECONDS`) keeps the
-# micro-VM and its guests up after the steps, for `t vm ssh`.
+# micro-VM and its guests up after the steps, and lists them: `t vm list`, then `t vm console`.
 set -euo pipefail
 
 arch=x86_64
@@ -66,6 +66,11 @@ phase 'VM host ready'
 
 hold=${T_INPUT_HOLD:-0}
 [[ ${T_TEST_FILTER:-} != *hold* ]] || hold=3600
+# A held run is reachable through t: `t vm list`, then `t vm console JOB` is a shell in the box
+# (the guests there are `tilo-vm`'s as the run's user, and its journal is `journalctl`).
+if ((hold > 0)); then
+  bash tools/ci/hold-vm.sh "e2e-branch: the box, held" $((hold + 7200)) &
+fi
 # `t test e2e-branch --test boot` stops after the boxes' first boot and its checks.
 extra=()
 [[ ${T_TEST_FILTER:-} != *boot* ]] || extra+=(--boot-only)

@@ -24,7 +24,7 @@
 #                              report written on this guest's disk and
 #                              copied to /target/e2e-ws-branch/report at the
 #                              end; `--input hold=SECONDS` keeps a failed
-#                              run's VM up for `t vm ssh`
+#                              run's VM up, listed for `t vm console`
 #
 # Inputs (t dispatch <check> --input name=value; every other run gets the
 # defaults):
@@ -147,11 +147,15 @@ elif [[ $mode == e2e-ws-branch ]]; then
   # The slot session starts with the launcher keeping each app's own output and with its branches
   # and launches logged in full, in the session log the check reads when a step fails.
   export TILO_ACCEPTANCE_SESSION_ENV="TILO_LAUNCHER_DEBUG_STDERR=1 RUST_LOG=info,tilo_session::workspace_branch=debug,tilo_session::apps=debug"
-  # `--test hold` keeps a failed run's VM up for an hour, to reach it with `t vm ssh`.
+  # `--test hold` keeps a failed run's VM up for an hour, to reach it with `t vm list`, then
+  # `t vm console`: a shell in the box.
   # `--test hold`, or `t dispatch e2e-ws-branch --input hold=SECONDS`, keeps a failed run's VM up
-  # for `t vm ssh`.
+  # for a shell in it.
   [[ ${T_TEST_FILTER:-} != *hold* ]] || export TILO_ACCEPTANCE_HOLD_S=3600
   [[ ${T_INPUT_HOLD:-0} == 0 ]] || export TILO_ACCEPTANCE_HOLD_S=$T_INPUT_HOLD
+  if (( ${TILO_ACCEPTANCE_HOLD_S:-0} > 0 )); then
+    bash tools/ci/hold-vm.sh "e2e-ws-branch: the box, held" $((TILO_ACCEPTANCE_HOLD_S + 5400)) &
+  fi
 elif [[ -n ${T_TEST_FILTER:-} ]]; then
   only=${T_TEST_FILTER//|/,}
 elif [[ -z $only && -z ${T_TRIGGER:-} ]]; then
