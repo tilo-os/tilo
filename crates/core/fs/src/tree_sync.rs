@@ -1097,11 +1097,17 @@ impl Sync {
         }
         // What the peer brought: on the first pass, and after it woke this task.
         let mut session_moved = true;
+        // Whether all that woke this task is the holders' word of what they keep: that changes
+        // only what the folder says of itself, so the pass says it and trades nothing. A copy
+        // into the folder moves its content with every push the holders keep, and a whole pass
+        // for each read the tree's records and held the namespace the copy's requests wait on.
+        let mut holders_alone = false;
         loop {
-            self.begun.fetch_add(1, Ordering::Relaxed);
             while let Ok(wake) = self.wakes.try_recv() {
                 // The holders' word changes only what the folder says of itself.
-                session_moved |= !matches!(wake, Wake::Holders);
+                let holders = matches!(wake, Wake::Holders);
+                session_moved |= !holders;
+                holders_alone &= holders;
                 self.take(wake);
             }
             if self.stopping.load(Ordering::Relaxed) {
@@ -1130,6 +1136,7 @@ impl Sync {
             // a word.
             if self.refresh.swap(false, Ordering::Relaxed) {
                 session_moved = true;
+                holders_alone = false;
                 let listed = self
                     .namespace_now()
                     .map(|namespace| namespace.listed_chunks());
@@ -1137,7 +1144,12 @@ impl Sync {
                     self.unread.insert(chunk);
                 }
             }
-            self.exchange(session_moved).await;
+            if !holders_alone {
+                // Counted as it begins, and only a pass that trades: a change waits for one that
+                // began after it to push ([`TreeSync::wait_sent`]).
+                self.begun.fetch_add(1, Ordering::Relaxed);
+                self.exchange(session_moved).await;
+            }
             self.say_where_it_stands().await;
             // A change of this namespace's own goes out once its batch is due; the peer's news
             // reads what the records hold. A record the host refused waits its turn without the
@@ -1189,6 +1201,7 @@ impl Sync {
             if wipe {
                 break;
             }
+            holders_alone = matches!(received, Some(Some(Wake::Holders))) && !keep_due;
             match received {
                 Some(Some(wake)) => {
                     session_moved = !matches!(wake, Wake::Holders);
