@@ -1,11 +1,12 @@
 //! The files the tree holds where its root reaches them, each with its content and size, kept as
 //! the tree changes: what `tilo status` counts is read rather than walked.
 //!
-//! Every way a node can change what [`Namespace::file_for_node`] answers ends in
-//! [`Namespace::count_file`]: a file action written here, a node a peer's change touched, a
-//! subtree a placement moved (into the trash and back too), a node made. Opening a tree, and
-//! taking in a whole one, count every node once ([`Namespace::count_every_file`]); so does a
-//! change of which content a version was carried into, which every file's hash may name.
+//! Every way a node can change what [`Namespace::file_for_node`] answers counts it again: a file
+//! made or written here counts what it wrote ([`Namespace::count_written`]), without reading the
+//! node back; a node a peer's change touched, and every node of a subtree a placement moved (into
+//! the trash and back too), is read again ([`Namespace::count_file`]). Opening a tree, and taking
+//! in a whole one, count every node once ([`Namespace::count_every_file`]); so does a change of
+//! which content a version was carried into, which every file's hash may name.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -49,6 +50,10 @@ impl TreeFiles {
         self.by_node.values()
     }
 
+    fn counts(&self, id: &str) -> bool {
+        self.by_node.contains_key(id)
+    }
+
     fn set(&mut self, id: NodeId, file: Option<FileBytes>) {
         if self.by_node.get(&id) == file.as_ref() {
             return;
@@ -87,6 +92,25 @@ impl Namespace {
         let file = self.file_for_node(id);
         let id = self.tree.node_id(id);
         self.files.set(id, file);
+    }
+
+    /// Count the file `id` as holding `hash` (hex; none for a text document the tree holds
+    /// itself) of `size` bytes, as written here, without reading the node back: a file made
+    /// where the root reaches it, or a file counted already whose content was written. A write
+    /// of a file in the trash counts nothing.
+    pub(super) fn count_written(&mut self, id: &str, hash: Option<&str>, size: u64) {
+        let hash = hash.and_then(|hash| {
+            super::hash_from_hex(
+                self.aliases_read
+                    .aliases
+                    .get(hash)
+                    .map_or(hash, String::as_str),
+            )
+        });
+        let id = self.tree.node_id(id);
+        if self.files.counts(&id) || self.reaches_root(&id) {
+            self.files.set(id, Some((hash, size)));
+        }
     }
 
     /// Count every node of the tree again: what opening one costs.

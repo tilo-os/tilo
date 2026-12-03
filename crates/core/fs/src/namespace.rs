@@ -972,7 +972,16 @@ impl Namespace {
         if let Err(error) = &written {
             tracing::warn!(?error, ?action, "a file action did not apply to the tree");
         }
-        self.count_file(action.node());
+        // A write changes a file's content and size, never where it is: what it wrote is what
+        // the file now reads as. The actions that move a node count what they moved as the
+        // index takes them in.
+        if written.is_ok()
+            && let fs_protocol::FileAction::Write {
+                node, hash, size, ..
+            } = action
+        {
+            self.count_written(node, hash.as_deref(), *size);
+        }
         written.is_ok()
     }
 
@@ -1965,6 +1974,7 @@ impl Namespace {
         } else {
             derived
         };
+        let content = hash.map(hash_to_hex);
         let created = fs_protocol::FileAction::Create {
             node: id.clone(),
             document_id,
@@ -1974,7 +1984,7 @@ impl Namespace {
                 NodeKind::Dir => fs_protocol::FileNodeKind::Directory,
                 NodeKind::File => fs_protocol::FileNodeKind::File,
             },
-            hash: hash.map(hash_to_hex),
+            hash: content.clone(),
             size,
             mtime,
             author: self.node_author(),
@@ -2000,7 +2010,9 @@ impl Namespace {
                 is_dir: kind == NodeKind::Dir,
             })
         });
-        self.count_file(&id);
+        if kind == NodeKind::File && self.reaches_root(&id) {
+            self.count_written(&id, content.as_deref(), size);
+        }
         Some(id)
     }
 
