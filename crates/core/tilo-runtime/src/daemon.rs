@@ -733,7 +733,7 @@ impl Running {
     #[cfg(feature = "test-support")]
     pub fn link_seat(&self, within: Duration) -> io::Result<Vec<std::os::fd::OwnedFd>> {
         let token = hex::encode(self.person.within(within)?.shell_token());
-        let stream = std::os::unix::net::UnixStream::connect(&self.native)?;
+        let stream = tilo_socket::connect(&self.native)?;
         let asked = json!({"native": crate::seats::LINK, "token": token});
         writeln!(&stream, "{asked}")?;
         let (answer, link) = runtime_portal::fd_transport::recv_with_fds(&stream)?;
