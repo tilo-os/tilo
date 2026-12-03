@@ -635,7 +635,7 @@ tilo_test_env::scenario! {
             pid,
             process: 0,
         };
-        // An app the image does not ship is refused before any program is looked for.
+        // An app the shell runs as no surface is refused before any program is looked for.
         let mut absent = std::process::Command::new("sleep")
             .arg("30")
             .spawn_locked()
@@ -643,28 +643,14 @@ tilo_test_env::scenario! {
         let refusal = launcher
             .adopt(surface("so.tilo.persons-app", absent.id()), pinned(&absent))
             .unwrap_err();
-        assert!(refusal.contains("is no app the system image ships"), "{refusal}");
+        assert!(refusal.contains("is no surface"), "{refusal}");
+        // So is every app the image ships that declares no surface.
+        for app in fleet_catalogue::default_apps().iter().filter(|app| **app != "so.tilo.window-menu") {
+            let refusal = launcher.adopt(surface(app, absent.id()), pinned(&absent)).unwrap_err();
+            assert!(refusal.contains("is no surface"), "{app}: {refusal}");
+        }
         absent.kill().unwrap();
         absent.wait().unwrap();
-
-        // An app the image ships that this device holds no installed record of is refused, and
-        // no launch is left recorded.
-        let uninstalled = fleet_catalogue::default_apps()
-            .iter()
-            .find(|app| **app != "so.tilo.window-menu")
-            .expect("an app the image ships beside the window menu");
-        let mut stranger = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
-        let before = apps.tickets.count();
-        let refusal = launcher
-            .adopt(surface(uninstalled, stranger.id()), pinned(&stranger))
-            .unwrap_err();
-        assert!(
-            refusal.contains("is no installed app whose program a surface runs"),
-            "an app with no installed record: {refusal}"
-        );
-        assert_eq!(apps.tickets.count(), before, "a refused adopt leaves no launch");
-        stranger.kill().unwrap();
-        stranger.wait().unwrap();
 
         // The program the package signed is adopted as the surface it runs for.
         let mut matching = std::process::Command::new(installed.payload_root.join("probe"))
@@ -699,6 +685,34 @@ tilo_test_env::scenario! {
         assert_eq!(apps.tickets.count(), before, "a refused adopt leaves no launch");
         another.kill().unwrap();
         another.wait().unwrap();
+        // A surface this device holds no installed record of is refused, and no launch is left.
+        let (_empty_temp, empty_root) = canonical_temp();
+        let empty_store = Store::new(&empty_root);
+        let empty_apps = Arc::new(
+            super::apps(
+                &empty_store,
+                &empty_root,
+                vec![empty_root.join("missing/tilo-launcher")],
+            )
+            .ordering_of_the_seat(),
+        );
+        let empty_launcher = DeviceLauncher(Arc::clone(&empty_apps));
+        let before = empty_apps.tickets.count();
+        let refusal = empty_launcher
+            .adopt(
+                surface("so.tilo.window-menu", matching.id()),
+                pinned(&matching),
+            )
+            .unwrap_err();
+        assert!(
+            refusal.contains("no installed app whose program"),
+            "an uninstalled surface: {refusal}"
+        );
+        assert_eq!(
+            empty_apps.tickets.count(),
+            before,
+            "a refused adopt leaves no launch"
+        );
         matching.kill().unwrap();
         matching.wait().unwrap();
     }

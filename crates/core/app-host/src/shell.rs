@@ -23,8 +23,7 @@ pub const SHELL_APP: &str = "so.tilo.shell";
 
 /// The apps the system image ships that run as surfaces of the person's shell: a part's program,
 /// which is named after the part it draws (`so.tilo.window-menu`). The daemon admits a session's
-/// surface only for one of these or for an app of the image's catalogue, never one the session
-/// named of its own.
+/// surface only for one of these, never one the session named of its own.
 pub const SURFACE_APPS: &[&str] = &["so.tilo.window-menu"];
 
 /// Who an admitted shell connection acts as: the person the daemon made its link for.

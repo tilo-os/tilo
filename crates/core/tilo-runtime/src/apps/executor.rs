@@ -810,17 +810,14 @@ fn host_may_launch(apps: &super::Apps, ask: &LaunchAsk, entry: &HostEntry) -> Re
     Ok(())
 }
 
-/// Whether `app` is one the system image ships, as the daemon checks it itself against records
-/// compiled from that image: its app collection's catalogue, and the apps its shell runs as
-/// surfaces of its own (a part's program). A session's surface is an app of the image's, never one
-/// the session named of its own.
+/// Whether `app` is one the system image's shell runs as a surface of its own (a part's program),
+/// as the daemon checks it itself against the record compiled from that image. Any other app,
+/// one the image ships included, is launched as itself, never adopted as the session's own.
 fn session_may_launch(app: &str) -> Result<(), String> {
-    if fleet_catalogue::default_apps().contains(&app)
-        || tilo_app_host::shell::SURFACE_APPS.contains(&app)
-    {
+    if tilo_app_host::shell::SURFACE_APPS.contains(&app) {
         Ok(())
     } else {
-        Err(format!("{app} is no app the system image ships"))
+        Err(format!("{app} is no surface the system image's shell runs"))
     }
 }
 
