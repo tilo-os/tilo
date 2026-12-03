@@ -6133,6 +6133,19 @@ def moved_place(elsewhere: dict, key: str) -> dict | None:
                  if "*" in pattern and fnmatch.fnmatchcase(key, pattern)), None)
 
 
+def narrow_summary(found: dict, only: list[str] | None) -> dict:
+    """A walk's summary narrowed to the steps a run names, for a run that walked only those:
+    each version keeps the steps it named, so a step the run did not walk is not held to the
+    baseline and read as a regression. A run that names no step is the whole summary."""
+    if only is None:
+        return found
+    narrowed = json.loads(json.dumps(found))
+    for variant in narrowed.get("versions", {}).values():
+        variant["steps"] = {step_id: step for step_id, step in variant["steps"].items()
+                            if step_id in only}
+    return narrowed
+
+
 def compare(now: dict, before: dict) -> dict:
     """What a person would miss in `now` that `before` had, both summaries.
 
@@ -6536,7 +6549,8 @@ def main() -> int:
                 if options.compare and not at.is_file():
                     raise Failed(f"no baseline at {at}")
                 if at.is_file():
-                    comparison = compare(found, json.loads(at.read_text()))
+                    comparison = compare(found, narrow_summary(json.loads(at.read_text()),
+                                                               options.step))
                     (where / "compare.json").write_text(json.dumps(comparison, indent=1) + "\n")
                     comparison_path = write_comparison(comparison, where)
                     for regression in comparison["regressions"]:

@@ -827,6 +827,15 @@ class HoldingAWalkToItsBaseline(unittest.TestCase):
         before = found(("open", True, 800), ("alt-tab", True, 300))
         self.assertEqual(walk.compare(before, before)["regressions"], [])
 
+    def test_a_run_narrowed_to_steps_is_held_to_those_steps_alone(self):
+        before = found(("open", True, 800), ("alt-tab", True, 300))
+        now = found(("alt-tab", True, 300))
+        self.assertEqual([r["step"] for r in walk.compare(now, before)["regressions"]],
+                         ["open"])
+        held = walk.narrow_summary(before, ["alt-tab"])
+        self.assertEqual(walk.compare(now, held)["regressions"], [])
+        self.assertEqual(walk.narrow_summary(before, None), before)
+
     def test_a_step_main_walked_and_this_tree_does_not_is_a_regression(self):
         before = found(("open", True, 800), ("alt-tab", True, 300))
         now = found(("open", True, 800), ("alt-tab", False, 300))
