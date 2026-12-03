@@ -275,8 +275,10 @@ pub fn recorded_accounts(profile: &std::path::Path) -> io::Result<HashMap<u32, A
                     format!("{} names no person", path.display()),
                 )
             })?;
-        let device = record.get("device").and_then(serde_json::Value::as_bool) == Some(true)
-            || !accounts.values().any(|held: &AccountPerson| held.device);
+        // The record says whether this is the account the device was set up from: every writer of
+        // one keeps that. A record that does not is no account's to decide, and the order the
+        // accounts are read in must never make one theirs.
+        let device = record.get("device").and_then(serde_json::Value::as_bool) == Some(true);
         accounts.insert(
             uid,
             AccountPerson {
