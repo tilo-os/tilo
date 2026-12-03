@@ -598,7 +598,7 @@ pub(super) fn caller_change(
         asks: false,
         invocation,
         target: RemoteActionTarget {
-            provider: "so.tilo.test".into(),
+            provider: APP.into(),
             address: ActionAddress::new(RECORD, "field-edit"),
         },
         argument: InvokeArgument::Text(value.into()),
