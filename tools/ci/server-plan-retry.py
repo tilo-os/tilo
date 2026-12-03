@@ -223,10 +223,10 @@ def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
             if hit & INITRAMFS_COPIES:
                 notes.append({"component": name, "programs": sorted(hit & INITRAMFS_COPIES),
                               "reason": "its initramfs copy (the encrypted root's unlock) is not layered; the medium's and the installed system's userspace copy is"})
-            # A vm-scope component is the same file the owner's dev disk runs, and the disk
-            # takes it before its session starts; a session-scope one merges through a
-            # session the disk's steps do not know.
-            if "os" in images and component.get("scope") == "vm":
+            # A vm-scope component goes onto the owner's dev disk through `apply-incoming`;
+            # a session-scope one (like `native-runtime-host`) unpacks into the owner profile's
+            # layer directory so the headless owner session runs it ahead of /usr.
+            if "os" in images and component.get("scope") in ("vm", "session"):
                 owner_side.append(name)
             continue
         if "host" in images:

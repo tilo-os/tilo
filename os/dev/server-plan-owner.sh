@@ -24,6 +24,10 @@ root="${1:?usage: server-plan-owner.sh ROOT start|wait|stop|cmd ...}"
 mode="${2:?usage: server-plan-owner.sh ROOT start|wait|stop|cmd ...}"
 shift 2
 
+if [ -d "$root/layers/usr" ]; then
+  export PATH="$root/layers/usr/bin:$root/layers/usr/libexec/tilo:$PATH"
+fi
+
 guest_bin() { command -v "$1" 2>/dev/null || printf '/usr/libexec/tilo/%s\n' "$1"; }
 session_bin="$(guest_bin tilo-session)"
 control_bin="$(guest_bin tilo-control)"
@@ -174,6 +178,9 @@ case "$mode" in
       if [ -S "$TILO_TEST_CONTROL" ] \
         && "$control_bin" --socket "$TILO_TEST_CONTROL" state-dump >/dev/null 2>&1; then
         exit 0
+      fi
+      if [ -s "$root/session.pid" ] && ! kill -0 "$(<"$root/session.pid")" 2>/dev/null; then
+        break
       fi
       sleep 0.5
     done

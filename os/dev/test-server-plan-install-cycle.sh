@@ -285,21 +285,41 @@ owner ssh "cat > $owner_driver" < "$dev_dir/server-plan-owner.sh" \
   || die 'the owner driver did not reach the guest'
 if [ -n "$owner_layers" ]; then
   # The components this run rebuilt, applied as a developer swaps them into a
-  # device: imported and merged through the device's own steps.
+  # device: vm-scope layers go through `tilo-device-step apply-incoming`;
+  # session-scope layers (which need a greetd device session to merge VM-wide)
+  # unpack into $owner_root/layers so server-plan-owner.sh runs them ahead of /usr.
   [ -d "$owner_layers" ] || die "--owner-layers must name a directory: $owner_layers"
-  owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' install -d -m 0700 /var/lib/tilo-vm/incoming" \
+  owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' install -d -m 0700 /var/lib/tilo-vm/incoming && mkdir -p $owner_root/layers" \
     || die 'the owner device has no tilo-vm state to take layers into'
-  for layer in "$owner_layers"/*; do
-    [ -f "$layer" ] && [ ! -L "$layer" ] || die "--owner-layers holds something not a regular file: $layer"
-    owner ssh "cat > /var/tmp/$(basename "$layer")" < "$layer" \
-      || die "the owner device did not take $(basename "$layer")"
-    owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' install -m 0600 /var/tmp/$(basename "$layer") /var/lib/tilo-vm/incoming/ && rm -f /var/tmp/$(basename "$layer")" \
-      || die "the owner device did not stage $(basename "$layer")"
+  has_vm_layers=0
+  for layer in "$owner_layers"/*.tar; do
+    [ -f "$layer" ] && [ ! -L "$layer" ] || continue
+    comp="$(basename "$layer" .tar)"
+    prov="$owner_layers/$comp.json"
+    [ -f "$prov" ] && [ ! -L "$prov" ] || die "--owner-layers is missing provenance for $comp"
+    scope="$(python3 -c 'import sys, tomllib; c = next((x for x in tomllib.load(open(sys.argv[1], "rb"))["component"] if x["name"] == sys.argv[2]), {}); print(c.get("scope", "vm"))' "$dev_dir/../components.toml" "$comp")"
+    if [ "$scope" = "session" ]; then
+      owner ssh "tar -xf - -C $owner_root/layers" < "$layer" \
+        || die "the owner device did not unpack session layer $comp"
+      owner ssh "if [ -d $owner_root/layers/usr/libexec/tilo ]; then for b in /usr/libexec/tilo/*; do [ -e $owner_root/layers/usr/libexec/tilo/\$(basename \"\$b\") ] || ln -s \"\$b\" $owner_root/layers/usr/libexec/tilo/\$(basename \"\$b\"); done; fi" \
+        || die "the owner device could not link sibling helpers beside $comp"
+      note "the owner profile unpacked session layer $comp"
+    else
+      has_vm_layers=1
+      for f in "$layer" "$prov"; do
+        owner ssh "cat > /var/tmp/$(basename "$f")" < "$f" \
+          || die "the owner device did not take $(basename "$f")"
+        owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' install -m 0600 /var/tmp/$(basename "$f") /var/lib/tilo-vm/incoming/ && rm -f /var/tmp/$(basename "$f")" \
+          || die "the owner device did not stage $(basename "$f")"
+      done
+    fi
   done
-  TILO_SSH_BOUND=600 owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo/tilo-device-step apply-incoming --dir /var/lib/tilo-vm/incoming" \
-    > "$evidence/02-owner-layers.txt" 2>&1 \
-    || { cat "$evidence/02-owner-layers.txt" >&2; die 'the owner device did not apply its layers'; }
-  cat "$evidence/02-owner-layers.txt" >&2
+  if [ "$has_vm_layers" = 1 ]; then
+    TILO_SSH_BOUND=600 owner ssh "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo/tilo-device-step apply-incoming --dir /var/lib/tilo-vm/incoming" \
+      > "$evidence/02-owner-layers.txt" 2>&1 \
+      || { cat "$evidence/02-owner-layers.txt" >&2; die 'the owner device did not apply its layers'; }
+    cat "$evidence/02-owner-layers.txt" >&2
+  fi
 fi
 note 'the owner device is up'
 owner_profile start || die 'the owner profile did not start'
