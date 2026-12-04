@@ -180,10 +180,10 @@ impl WindowShares {
                 let viewers: Vec<Value> = self
                     .viewers(*tab)
                     .into_iter()
-                    .map(|peer| {
+                    .map(|(peer, device)| {
                         json!({
                             "peer": peer,
-                            "can_control": hosted.open || hosted.controlled.contains(&peer),
+                            "can_control": hosted.open || hosted.controlled.contains(&device),
                         })
                     })
                     .collect();
@@ -213,7 +213,7 @@ impl WindowShares {
                 let viewers: Vec<Value> = self
                     .viewers(*tab)
                     .into_iter()
-                    .map(|peer| {
+                    .map(|(peer, _)| {
                         json!({
                             "peer": peer,
                             "can_control": false,

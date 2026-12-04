@@ -200,9 +200,10 @@ struct Hosted {
     /// What the members it streams to decode: a stream is only encoded in a codec every one of them
     /// takes.
     receivers: Vec<CodecCapabilities>,
-    /// The members the person let control the window: their input reaches it while they view it,
-    /// for as long as the share runs, across a restart of its stream.
-    controlled: BTreeSet<PeerId>,
+    /// The members the person let control the window, by the endpoint each asked as: their input
+    /// reaches it while they view it, for as long as the share runs, across a restart of its
+    /// stream.
+    controlled: BTreeSet<EndpointId>,
 }
 
 /// A share the session was asked for and has not started: the window it shows was not on screen
@@ -214,8 +215,8 @@ struct Starting {
     workspace: String,
     /// Why it is still waiting.
     waiting_for: String,
-    /// The members the person let control it, carried across a restart.
-    controlled: BTreeSet<PeerId>,
+    /// The members the person let control it, by endpoint, carried across a restart.
+    controlled: BTreeSet<EndpointId>,
     /// Whether the window's app draws its page ([`paged`]): the share is that page's and waits
     /// for it, and nothing starts it as pictures.
     page: bool,
@@ -639,12 +640,14 @@ impl WindowShares {
         self.share_source = Some(share_source);
     }
 
-    /// The members viewing `tab` of this device: the ones that asked to, in order.
-    fn viewers(&self, tab: TabId) -> Vec<PeerId> {
+    /// The members viewing `tab` of this device: the ones that asked to, in order, each with the
+    /// device endpoint whose ask it was. A handle alone is a fold of a key, so who a viewer is
+    /// is the endpoint its ask was authenticated as.
+    fn viewers(&self, tab: TabId) -> Vec<(PeerId, EndpointId)> {
         self.asked
-            .keys()
-            .filter(|(asking, _)| *asking == tab)
-            .map(|(_, peer)| *peer)
+            .iter()
+            .filter(|((asking, _), _)| *asking == tab)
+            .map(|((_, peer), asked)| (*peer, asked.device))
             .collect()
     }
 
@@ -833,18 +836,22 @@ impl WindowShares {
                     if !self.hosted.contains_key(&tab) {
                         continue;
                     }
-                    let peers = self.viewers(tab);
+                    let viewers = self.viewers(tab);
                     let Some(hosted) = self.hosted.get_mut(&tab) else {
                         continue;
                     };
                     let allow = on.unwrap_or_else(|| {
-                        !peers.iter().any(|peer| hosted.controlled.contains(peer))
+                        !viewers
+                            .iter()
+                            .any(|(_, device)| hosted.controlled.contains(device))
                     });
-                    for peer in &peers {
+                    for (peer, _) in &viewers {
                         hosted.share.set_read_only(*peer, !allow);
                     }
                     if allow {
-                        hosted.controlled.extend(peers);
+                        hosted
+                            .controlled
+                            .extend(viewers.into_iter().map(|(_, device)| device));
                     } else {
                         hosted.controlled.clear();
                     }
@@ -1625,7 +1632,7 @@ impl WindowShares {
                 }
                 Control::Input { tab, event } => {
                     if may_change(session, sync, &workspace, publisher) {
-                        self.apply_input(compositor, from, tab, &event);
+                        self.apply_input(compositor, from, publisher, tab, &event);
                     }
                 }
                 Control::Keyframe { tab, seq } => {
@@ -2055,7 +2062,12 @@ impl WindowShares {
             let read_only: HashSet<PeerId> = desired
                 .iter()
                 .copied()
-                .filter(|peer| !hosted.controlled.contains(peer))
+                .filter(|peer| {
+                    !self
+                        .asked
+                        .get(&(*tab, *peer))
+                        .is_some_and(|asked| hosted.controlled.contains(&asked.device))
+                })
                 .collect();
             hosted.share.sync_viewers_read_only(&desired, &read_only);
             changed |= before != hosted.share.viewer_ids();
@@ -2070,16 +2082,25 @@ impl WindowShares {
         &mut self,
         compositor: &mut Compositor,
         peer: PeerId,
+        device: EndpointId,
         surface: SurfaceId,
         event: &SharedInput,
     ) {
         // A member acts in the window while it views it: one that stopped viewing is no longer
-        // among the viewers this device names, and reaches nothing. A viewer's pointer is in the
-        // pixels of the pictures it is sent, which a viewer's decoder may have made smaller than
-        // the window.
+        // among the viewers this device names, and reaches nothing. Who acts is the endpoint its
+        // ask was authenticated as, not the handle alone: another device whose key folds to the
+        // same handle is no viewer, and one the person let control it is that endpoint. A
+        // viewer's pointer is in the pixels of the pictures it is sent, which a viewer's decoder
+        // may have made smaller than the window.
         let Some((window, size)) = self.hosted.get(&surface).and_then(|hosted| {
-            ((hosted.open || hosted.controlled.contains(&peer))
-                && self.asked.contains_key(&(surface, peer)))
+            may_act(
+                &self.asked,
+                hosted.open,
+                &hosted.controlled,
+                peer,
+                device,
+                surface,
+            )
             .then(|| {
                 let picture = hosted.share.picture();
                 (hosted.window.clone(), (picture.width, picture.height))
@@ -2426,6 +2447,25 @@ impl WindowShares {
         });
         self.changed();
     }
+}
+
+/// Whether the endpoint `device`, whose input names the member `peer`, may act in `surface`: it
+/// views the window now, sending from the endpoint its ask was recorded from, and the person let
+/// that endpoint control it (or the share is open to every member the workspace lets edit).
+/// A handle is a fold of a device key, so it never decides this alone: two devices whose keys fold
+/// alike are still two members, and only the endpoint that asked, as that endpoint, acts.
+fn may_act(
+    asked: &BTreeMap<(TabId, PeerId), Asked>,
+    open: bool,
+    controlled: &BTreeSet<EndpointId>,
+    peer: PeerId,
+    device: EndpointId,
+    surface: SurfaceId,
+) -> bool {
+    (open || controlled.contains(&device))
+        && asked
+            .get(&(surface, peer))
+            .is_some_and(|viewing| viewing.device == device)
 }
 
 /// The tracks this device shows of other members' windows, by workspace and the device hosting
@@ -3154,6 +3194,57 @@ mod window_tracks {
             },
         );
         watching
+    }
+
+    #[test]
+    fn a_handle_is_no_membership_and_the_allowed_endpoint_alone_acts() {
+        let laptop = iroh::SecretKey::from_bytes(&[9; 32]).public();
+        let phone = iroh::SecretKey::from_bytes(&[10; 32]).public();
+        let peer = neighbour_wire::peer_handle(laptop.as_bytes());
+        let mut asked = BTreeMap::new();
+        asked.insert(
+            (TAB, peer),
+            Asked {
+                device: laptop,
+                at: Instant::now(),
+                decode: Vec::new(),
+                software: Vec::new(),
+                name: "Laptop".to_owned(),
+            },
+        );
+
+        assert!(may_act(
+            &asked,
+            false,
+            &BTreeSet::from([laptop]),
+            peer,
+            laptop,
+            TAB
+        ));
+        assert!(
+            !may_act(&asked, false, &BTreeSet::from([laptop]), peer, phone, TAB),
+            "another endpoint sending the same handle acts in nothing"
+        );
+        assert!(
+            !may_act(&asked, false, &BTreeSet::new(), peer, laptop, TAB),
+            "the person's allow is what lets a viewer control the window"
+        );
+        assert!(
+            may_act(&asked, true, &BTreeSet::new(), peer, laptop, TAB),
+            "an open share lets its viewer act"
+        );
+        assert!(!may_act(&asked, true, &BTreeSet::new(), peer, phone, TAB));
+        assert!(
+            !may_act(
+                &BTreeMap::new(),
+                false,
+                &BTreeSet::from([laptop]),
+                peer,
+                laptop,
+                TAB
+            ),
+            "a member that asked for nothing acts in nothing"
+        );
     }
 
     tilo_test_env::scenario! {

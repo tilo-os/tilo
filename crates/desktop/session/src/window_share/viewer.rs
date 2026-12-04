@@ -48,8 +48,9 @@ impl WindowShares {
                     .map(move |((_, peer), asked)| ActiveExposure {
                         peer: *peer,
                         surface: tab,
-                        can_control: hosted
-                            .is_some_and(|hosted| hosted.open || hosted.controlled.contains(peer)),
+                        can_control: hosted.is_some_and(|hosted| {
+                            hosted.open || hosted.controlled.contains(&asked.device)
+                        }),
                         streaming: self.goes_out(tab),
                         name: asked.name.clone(),
                     })

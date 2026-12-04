@@ -16,10 +16,11 @@ was wrong: file:line citations in a description are as found, and the current so
 the status note below it.
 
 Statuses, current paths and regression-test names were last reconciled against source on
-2026-12-03 for P1-3, P1-4, P1-6, P1-8, P1-10, P2-1, P2-3b, P2-3c, P2-7, P2-8 and P2-9, and on
-2026-12-04 for the cryptographic entries P1-14 and P2-11; the rest were last reconciled on 2026-10-14. Neither pass
-ran an installed, booted or deployed qualification, and a status note never claims one unless it
-names the receipt.
+2026-12-03 for P1-8, P1-10, P2-3b, P2-3c, P2-7, P2-8 and P2-9, on 2026-12-04 for P1-3, P1-4,
+P1-6, P1-12, P2-1, P2-2, P2-4, P2-5 and P2-6 (where a named test was run then, the status note
+says so) and for the cryptographic entries P1-14 and P2-11; the rest were last reconciled on
+2026-10-14. No pass ran an installed, booted or deployed qualification, and a status note never
+claims one unless it names the receipt.
 
 ---
 
@@ -501,23 +502,26 @@ acknowledges the already durable targeted governance outbox. The ciphertext
 document server is intentionally not that adapter; it must never broadcast
 Welcome bytes.
 
-**Production adapter now present.** `key_group::WorkspaceKeys`
-(`crates/core/key-group/src/encryption.rs`, started by the session in
-`crates/core/session-client/src/session.rs`) runs a key holder (`key_group::GroupPeer`,
-`crates/core/key-group/src/peer.rs`) for every workspace a device takes part in: it
-reconciles each MLS group with the workspace's access policy, so an invite, a removal, a role change
-that ends access or a revoked device becomes a commit (`GroupPeer::reconcile`, which stages
-removals and admissions in one commit through `KeyGroup::stage_commit`), and it publishes the
-commit over the workspace transport (`NeighbourMsg::MlsGovernance`) until the transport takes it. Held by
-`crates/core/key-group/src/encryption_tests.rs`:
-`an_announced_revocation_is_enforced_at_once_and_idle_groups_park`,
+**Production adapter now present.** The device's key service
+(`crates/core/tilo-workspace-service/src/own_device/key_service.rs`) opens
+`key_group::WorkspaceKeys` (`crates/core/key-group/src/encryption.rs`) for every workspace the
+device takes part in: it reconciles each MLS group with the workspace's access policy, so an
+invite, a removal, a role change that ends access or a revoked device becomes one commit
+(`GroupPeer::reconcile`/`stage_reconcile`, `crates/core/key-group/src/peer.rs`, staging removals
+and admissions together), and the commit is published as signed governance
+(`NeighbourMsg::MlsGovernance`) until the transport takes it. Held by
+`key-group/src/encryption_tests.rs::an_announced_revocation_is_enforced_at_once_and_idle_groups_park`,
+`a_new_group_is_encrypted_from_creation_and_follows_the_policy`,
 `delivery_survives_a_network_outage` and
 `observing_live_keys_never_opens_a_group_or_rejoins_after_removal`, plus
-`key-group/tests/content_history.rs::removed_member_cannot_read_content_sealed_after_removal`.
+`key-group/tests/third_member_joins.rs::members_who_miss_or_are_removed_by_a_commit_cannot_decrypt_after_it`
+and `key-group/tests/content_history.rs::membership_changes_settle_one_agreed_keyring`
+(phase `removed_member_cannot_read_content_sealed_after_removal`).
 Key holders admit per workspace; Read inside a workspace is no key boundary, see `P1-11`.
-Provisioning and recovery UX were not assessed by this reconciliation. A session whose key
-state does not open holds no keys (nothing opens, nothing is sealed) and now logs why
-(`session.rs::open_keys`).
+Provisioning and recovery UX were not assessed here. Rechecked against source on 2026-12-04, and
+`third_member_joins` and `membership_changes_settle_one_agreed_keyring` pass.
+A session whose key state does not open holds no keys (nothing opens, nothing is sealed) and
+logs why (`crates/core/session-client/src/session.rs::open_keys`).
 
 ---
 
@@ -535,32 +539,22 @@ in `crates/desktop/session/`, `crates/ui/ui-core/`, or `apps/`. Roles are theref
 `Space` (`crates/core/collab-types/src/space.rs`) has zero consumers outside its own crate and
 tests. A channel-browser widget with no shell call site has since been removed.
 
-**Resolved; the path differs from the first fix.** The ingress paths named below no longer
-exist, and `collab_admission::validate_admitted_inbound_op` has no production caller. A workspace
-write is checked where every device takes it in:
-`crates/core/tilo-peer-state/src/state/admitting.rs` verifies its signature and time
-(`collab_types::validator::verify_inbound_time`, five minutes of skew for a live write, any age
-for kept history) and its per-author sequence (`validate_log`), after `authorize_document` has
-decided the author's role; `state/joined.rs` refuses an op whose author is not the link's
-device. The paragraph below is the first fix, kept as written.
-
-**First fix.** Both production ingress paths now call
-`validate_admitted_inbound_op` before recording or fanning out an operation.
-The network broker validates the certified route and current workspace role;
-the collaboration broker uses the independently admitted join identity and the
-same artifact state. Invalid signatures, live operations dated outside the
-five-minute clock window, per-author sequence replays, route mismatches, role
-violations and already-redacted targets are rejected before publication.
-History a workspace host replays from its retained, host-ordered log is
-admitted at any age (`validate_replayed_inbound_op`; only a future date is
-refused), because history is old by nature; the per-author sequence still
-refuses a replayed duplicate. The old `register_channel_state` observation described a previous
-bootstrap shape; current authority is populated from admitted workspace state
-at the ingress boundary instead of trusting an app-supplied role attestation.
-Held by the broker ingress tests in
-`crates/core/app-host/src/{collab_broker.rs,collab_app_broker.rs,collab_inbound.rs}`
-and `crates/desktop/session/src/app_wire.rs`, plus
-`crates/core/collab-types/tests/validator.rs`.
+**Resolved.** Every document write now enters through one production admission
+path, `StatePeer::admit_document`
+(`crates/core/tilo-peer-state/src/state/admitting.rs`). Before an op is
+recorded or fanned out it must name the workspace and route it claims, be the
+device key its transport was authenticated as, carry a signature that verifies
+(`collab_types::verify_op`), fall inside the five-minute clock window for a
+live write (`verify_inbound_time`; a host-replayed retained write is exempt from
+the past edge only, `validate_replayed_inbound_op`'s rule), advance its author's
+per-author sequence without repeating a redacted op (`validate_log`), and hold
+the role and grants the workspace's current state gives it
+(`authorize_document`). The parser and decision primitives remain in
+`crates/core/collab-admission`; `crates/core/collab-types/src/validator.rs`
+holds the time, signature and log checks. Held by
+`crates/core/collab-admission/tests/validator.rs::the_validator_admits_only_fresh_granted_well_formed_ops`
+and `crates/core/tilo-peer-state/src/state/admitting_tests.rs::a_genuine_operation_carried_beside_a_row_it_did_not_sign_is_refused`
+(the first passes on 2026-12-04).
 
 ---
 
@@ -605,6 +599,22 @@ The identity defect is closed: schema-1 plaintext records migrate to public
 metadata plus Secret Service storage (or a truthful host-only 0600 fallback),
 and apps receive an app-scoped signing socket rather than a mounted key file.
 
+The per-person device-context store is closed too. `crates/integrations/accounts/src/sealed_blob.rs`
+now takes its key from the caller and reads or writes no key file, and
+`crates/core/person-services/src/person_device_context.rs` derives that key from the key of the
+device serving the person, bound to the person, under its own derive-key label
+(`"tilo device context store key v1"`). That is the identity path the person services already
+have: they derive an app's device key from the same workspace-service device key in
+`vault_release.rs`. The person's root seed is not in the process where they run (a server or a
+joined device holds only its certified device key), so a root-derived key is not reachable there.
+No key file is written beside the blobs and an old `vault.key` is no longer read, so a blob opens
+only under the device key it was sealed with. `accounts/src/vault.rs::explicit_root_backend` is
+unchanged: it serves stores of another root (a capture, an imported copy, a test's) opened by
+`open_in`, where no identity for that root exists in the process, and the person's own account
+vault uses the platform secret store with its documented fallback. Held by
+`person_device_context::tests::a_device_context_store_opens_only_with_the_persons_key_and_writes_none_beside_it`
+and `accounts::sealed_blob::tests::round_trip_fail_closed_and_bounds` (both pass on 2026-12-04).
+
 **Resolved by redesign.** The authenticator no longer has a vault file. Each account's seed is a
 code generator item in the workspace's vault, which makes each code where the seed is
 (`crates/integrations/accounts/src/vault_items/codes.rs`), and the app's record names accounts
@@ -614,14 +624,10 @@ process and no record.
 Identity storage uses the standard libsecret `secret-tool` client when an
 unlocked freedesktop Secret Service is available.
 
-**Still open: the device-context store.** `crates/integrations/accounts/src/sealed_blob.rs`
-seals a person's per-device context under a key it always keeps as an owner-only `vault.key`
-beside the ciphertext (`VaultBackend::LocalFile`), for `person-services`
-(`person_device_context.rs`). Switching it to `VaultBackend::for_session()` does not close it:
-the daemon that runs `person-services` has no Secret Service session, and one keyring item per
-format would be shared by every person on the machine. The fix is a key held by the person: one
-derived from the person's root, as `IdentityRecord::secret_sync_key` is, or sealed to it. The
-same holds for `accounts/src/vault.rs::explicit_root_backend` outside Windows.
+**Residual: the device-context key is the device's, not the person's.** On the OS layout the
+device key is an owner-only file of the daemon account (`tilo-device-identity`), as the blobs
+are, so a process that reads that account's files reads both. What the fix removes is a key kept
+in the store's own directory: a copied or backed-up blob directory opens on no other device.
 
 ---
 
@@ -828,16 +834,21 @@ public key, and it is used as the `PeerIdentityStore` key. 64 bits is collision-
 newer `PeerOrigin` (`crates/desktop/session/src/:109-127`) correctly carries the full base58 peer id —
 the fold is the older path.
 
-**Resolved.** `PeerIdentityStore` keys on `PeerOrigin`. The `u64` that remains on the wire is named
-`peer_liveness_handle`, never reaches an authority decision, and has one derivation shared by the
-actor and the session instead of two copies of `DefaultHasher` — whose output std does not promise
-across Rust releases, so two peers on different toolchains would have stopped recognising each
-other's publishes. Held by
-`crates/desktop/session/src/network/identity.rs::tests::identity_store_keys_entries_per_peer_and_rejects_invalid_ones`
-(phase `distinct_peers_never_share_an_entry`),
-`crates/desktop/network-actor/src/behaviour.rs::tests::device_key_persists_and_is_never_replaced`
-(phase `liveness_and_salt_are_stable`) and
-`crates/core/neighbour-wire/src/lib.rs::tests::peer_handle_is_fnv1a_of_the_device_key`.
+**Resolved.** No identity store keys on the fold. Peers are known by their authenticated
+endpoint (`PeerOrigin` and the full `EndpointId` on every connection), and document authority
+decides on the full device key: `StatePeer::admit_document` requires the op's author to be the
+`[u8; 32]` key the transport authenticated, and its signature to verify against it
+(`crates/core/tilo-peer-state/src/state/admitting.rs`). The `u64` fold survives in
+`neighbour_wire::peer_handle` as a wire handle for presence/liveness and as a local routing key
+(streams, seats, view records); a message carrying the wrong handle is refused, but the handle
+never stands for a key in an authority decision. The one place the fold gated who may act —
+remote input into a shared window — now also requires the input's authenticated endpoint to be
+the endpoint the viewer asked from and the endpoint the person let control the window
+(`window_share::may_act`, `crates/desktop/session/src/window_share.rs`), so another device whose
+key folds alike acts in nothing. Held by
+`crates/core/neighbour-wire/src/lib.rs::tests::peer_handle_is_fnv1a_of_the_device_key` and
+`window_share::window_tracks::a_handle_is_no_membership_and_the_allowed_endpoint_alone_acts`
+(the latter added here; both pass on 2026-12-04).
 
 **Residual, read 2026-12-03.** Frames that carry no signature of their own (content wants,
 liveness, presence) still name their device by the 64-bit handle, and
@@ -860,7 +871,11 @@ The write goes through an atomic write-with-mode, closing the TOCTOU window. The
 longer reads the key at all: its peer ids are folded from the endpoint key, and the device key is
 the device daemon's alone, taken under an exclusive lock that refuses a second process. Tested by
 `crates/core/tilo-device-identity/src/persist.rs::tests::device_keys_are_owner_only_created_once_and_never_rotated_silently`
-and `crates/core/tilo-device-identity/src/persist/one_writer.rs::tests::a_second_process_taking_the_key_is_refused_naming_the_first`.
+and `crates/core/tilo-device-identity/src/persist/one_writer.rs::tests::a_second_process_taking_the_key_is_refused_naming_the_first`
+(the first passes on 2026-12-04; its phase
+`unreadable_device_key_raises_instead_of_rotating` is the exact case, and
+`load_or_create_device_key` creates a key only on `NotFound` and reads an existing one through the
+failing-closed reader).
 
 ## P2-3 — Revocation is modelled but undeliverable
 
@@ -1021,10 +1036,13 @@ The code has no DNS proxy — `dns-only` resolves to `EgressDecision::Blocked`
 The code is correct; the document is stale. Recorded because a stale doc describing a weaker
 mechanism is how a strong one gets "simplified" later.
 
-**Resolved.** `docs/app-model/sandbox.md` now says an address literal never satisfies a hostname
-grant and describes no DNS filtering. The test is now the phase
-`an_address_literal_never_matches_a_hostname_grant` of
-`grants_narrow_but_never_widen_the_manifest_allowlist` in `egress_proxy.rs`.
+**Resolved.** The sandbox document this described has been replaced: `docs/app-model/ush.md`
+("The network") says an address cannot be granted and no address literal gets through, and
+describes the DNS stub and kernel filter the `ush` guest actually runs. In the launcher's
+`egress_proxy.rs` the address-literal rejection is
+asserted in `grants_narrow_but_never_widen_the_manifest_allowlist`, and the phase
+`an_address_grant_is_refused_for_apps` covers the grant path; `off` and `dns-only` resolve to
+`EgressDecision::Blocked`. The test passes on 2026-12-04.
 
 ## P2-5 — `tilo-security-audit` cannot fail
 
@@ -1033,18 +1051,20 @@ grant and describes no DNS filtering. The test is now the phase
 `policy.json` for the string `sigstoreSigned` (`:63-67`) rather than verifying anything.
 
 **Resolved.** Required-invariant failures now accumulate and return a non-zero
-health result. The unit is wanted rather than required, so this remains
-diagnostic and cannot strand the user during boot, but system health, logs and
-agents can no longer mistake a failed audit for success. The image-policy check
-requires the Tilo registry scope, a `sigstoreSigned` rule, the pinned key path
-and the installed non-empty verification key instead of accepting one unrelated
-string. Held by `os/tests/kernel_hardening_invariants.sh`.
+health result. The unit is wanted rather than required, and it no longer lists
+a non-zero status as success, so this remains diagnostic and cannot strand the
+user during boot, but system health, logs and agents can no longer mistake a
+failed audit for success. The image-policy check requires the Tilo registry
+scope, a `sigstoreSigned` rule, the pinned key path and the installed non-empty
+verification key instead of accepting one unrelated string. Held by
+`os/tests/kernel_hardening_invariants.sh`, which passes here on 2026-12-04.
 
 **Residual, resolved.** The image-policy check was three independent `grep -F` matches over
 `policy.json`, not a parse, so a signed `code.tilo.so/tilo/tilo` or
 `registry.tilo.so/tilo/linux-guest` entry would have satisfied it while the
 `registry.tilo.so/tilo/tilo` scope itself accepted anything. The audit now runs
-`os/usr/libexec/tilo-image-policy-check`, which parses the policy and passes only when
+the checker compiled from `crates/os/image-policy-check` and installed at
+`/usr/libexec/tilo-image-policy-check`, which parses the policy and passes only when
 `registry.tilo.so/tilo/tilo` and `code.tilo.so/tilo/tilo` each hold nothing but `sigstoreSigned`
 requirements on `/usr/share/tilo/cosign.pub` with a repository-bound `signedIdentity`, and every
 more specific scope under either Tilo namespace is that or `reject`. An unreadable, malformed or
@@ -1071,7 +1091,10 @@ transparency-logged release signature (the release key until the root ceremony, 
 operational certificate chaining to the offline release root, `keys/README.md`); the `tilo-vm`,
 `tilo-ci` and `tilo-dev` repositories are refused by name; the public registries a person pulls
 from by choice (Docker Hub, Quay, GHCR, GCR, MCR, ECR Public, Fedora, Red Hat, GitLab) are
-admitted for the Containers app, distrobox and `tinker base add`; and the local transports
+admitted by that exact name for the Containers app, distrobox and `tinker base add`, so a grep
+still finds `insecureAcceptAnything` there and nowhere else except the installer's own
+install-source policy (`os/dev/disk-image.sh`), which admits the one repository being installed on
+that run; and the local transports
 (`containers-storage`, `dir`, `docker-archive`, `oci`, `oci-archive`) are admitted because they
 fetch nothing, which keeps the installer's `containers-storage` handoff and the local-model
 `podman load` working. Rootless podman reads `~/.config/containers/policy.json` first, so a
@@ -1170,7 +1193,8 @@ writable grant and the store is bound onto itself (a mount point cannot be renam
 a writable grant holding a symlink on the store's route is bound read-only. Held by
 `workspace_confinement::a_home_grant_never_reaches_tilos_private_configuration` (live bwrap and
 Landlock: unreadable secret and vault key, unwritable trust files, unmovable `~/.config`, Documents
-grant unchanged) and the plan/argv tests in `capabilities.rs` and `sandbox.rs`. The macOS Seatbelt
+grant unchanged; passes on 2026-12-04) and the plan/argv tests in `capabilities.rs` and
+`sandbox.rs`. The macOS Seatbelt
 profile confines the same plan (`launcher_macos::policy::SeatbeltPolicy::resolve`) and, after every
 grant and the chooser's picked-path extension, denies each store outright and every write to each
 directory and symlink its path resolves through, spelled as the disk spells it, so nothing can

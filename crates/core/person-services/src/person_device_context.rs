@@ -26,6 +26,7 @@ use tilo_actions::remote::person_device_context::{
 };
 use tilo_actions::remote::{ActionCallError, Caller, CatalogueRow, InvokeRequest};
 use tilo_lock::MutexRecover as _;
+use zeroize::Zeroizing;
 
 use crate::PersonServices;
 use crate::person_caller::{CallerAuth, PersonCaller, argument_or_default};
@@ -37,6 +38,9 @@ const MAX_DEVICE_SECTIONS_BYTES: usize = 16 * 1024 * 1024;
 const MAX_META_STORE_BYTES: u64 = 512 * 1024;
 const ONBOARDING_HOLD_TTL_MS: i64 = 30 * 60 * 1000;
 const ERR_META_TOO_LARGE: &str = "device context metadata exceeds storage limit";
+/// The context the sealed device-context store's key is derived in: no other key of a device's
+/// is derived in it.
+const DEVICE_CONTEXT_KEY_CONTEXT: &str = "tilo device context store key v1";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,6 +371,19 @@ impl PersonServices {
         self.device_context_blob_dir(person).join("meta.json")
     }
 
+    /// The key the sealed blobs under [`Self::device_context_blob_dir`] are sealed under: derived
+    /// from the key of the device serving this person, which the person's root certified, and
+    /// bound to the person so one host never seals two people's stores under one key. It is kept
+    /// with the device's identity and never written beside the ciphertext, and a device without
+    /// that key reads the directory as empty.
+    fn device_context_key(&self, person: &[u8; 32]) -> accounts::sealed_blob::VaultKey {
+        let device = Zeroizing::new(self.host_key().to_bytes());
+        let mut hasher = blake3::Hasher::new_derive_key(DEVICE_CONTEXT_KEY_CONTEXT);
+        hasher.update(device.as_slice());
+        hasher.update(person);
+        accounts::sealed_blob::key_from_bytes(hasher.finalize().as_bytes())
+    }
+
     fn load_device_context_store(&self, person: &[u8; 32]) -> DeviceContextStore {
         self.inner.device_context.read_or_load(
             person,
@@ -378,7 +395,8 @@ impl PersonServices {
 
     fn read_sealed_sections(&self, person: &[u8; 32], device_id: &str) -> DeviceContextSections {
         let dir = self.device_context_blob_dir(person);
-        match accounts::sealed_blob::read(&dir, device_id, MAX_DEVICE_SECTIONS_BYTES) {
+        let key = self.device_context_key(person);
+        match accounts::sealed_blob::read(&dir, &key, device_id, MAX_DEVICE_SECTIONS_BYTES) {
             Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
                 tracing::warn!("sealed device context payload failed to decode");
                 DeviceContextSections::default()
@@ -404,7 +422,8 @@ impl PersonServices {
         }
         let bytes = serde_json::to_vec(sections).map_err(|e| e.to_string())?;
         let hash = blake3::hash(&bytes).to_hex().to_string();
-        accounts::sealed_blob::write(&dir, device_id, &bytes, MAX_DEVICE_SECTIONS_BYTES)?;
+        let key = self.device_context_key(person);
+        accounts::sealed_blob::write(&dir, &key, device_id, &bytes, MAX_DEVICE_SECTIONS_BYTES)?;
         Ok(hash)
     }
 
@@ -527,8 +546,10 @@ impl PersonServices {
 
     #[must_use]
     pub fn read_device_open_loops(&self, person: &[u8; 32]) -> OpenLoopsBook {
+        let key = self.device_context_key(person);
         match accounts::sealed_blob::read(
             &self.device_context_blob_dir(person),
+            &key,
             open_loops::OPEN_LOOPS_BLOB_KEY,
             open_loops::MAX_OPEN_LOOPS_BYTES,
         ) {
@@ -553,8 +574,10 @@ impl PersonServices {
         book: &OpenLoopsBook,
     ) -> Result<(), String> {
         let bytes = serde_json::to_vec(book).map_err(|e| e.to_string())?;
+        let key = self.device_context_key(person);
         accounts::sealed_blob::write(
             &self.device_context_blob_dir(person),
+            &key,
             open_loops::OPEN_LOOPS_BLOB_KEY,
             &bytes,
             open_loops::MAX_OPEN_LOOPS_BYTES,
@@ -1322,5 +1345,71 @@ mod tests {
             parse_iso_utc_epoch_ms("2026-11-29T14:00:00+02:00")
         );
         assert!(parse_iso_utc_epoch_ms("not-a-date").is_none());
+    }
+
+    fn a_synced_device(device_id: &str) -> SyncDeviceContext {
+        SyncDeviceContext {
+            device_id: device_id.to_owned(),
+            device_name: "Mac".to_owned(),
+            platform: String::new(),
+            os_version: String::new(),
+            content_hash: String::new(),
+            enabled_sources: vec![ContextSource::Notes],
+            clear_disabled: false,
+            sections: DeviceContextSections {
+                notes: Some(vec![person_device_context::NoteItem {
+                    title: "The plan".to_owned(),
+                    folder: "Work".to_owned(),
+                    modified_iso: "2026-11-29T12:00:00Z".to_owned(),
+                    excerpt: "the merger documents".to_owned(),
+                }]),
+                ..DeviceContextSections::default()
+            },
+        }
+    }
+
+    /// A person's device context is sealed under the key of the device serving it, which the
+    /// person's root certified: no key file is written beside the ciphertext, and no other
+    /// device's key opens the blobs.
+    #[tokio::test]
+    async fn a_device_context_store_opens_only_with_the_persons_key_and_writes_none_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = owner.user_public_key;
+
+        services
+            .sync_device_context((&person, None), a_synced_device("mac-1"))
+            .await
+            .expect("the context is kept");
+
+        let blobs = services
+            .person_settings_root(&person)
+            .join("device-context");
+        assert!(blobs.join("mac-1.enc").is_file());
+        assert!(
+            !blobs.join("vault.key").exists(),
+            "no store key is written beside the ciphertext"
+        );
+        assert_eq!(
+            services
+                .read_sealed_sections(&person, "mac-1")
+                .notes
+                .map(|notes| notes.len()),
+            Some(1)
+        );
+
+        // The same person's other device, serving a directory of its own, holds no key that
+        // opens the copied blob: it reads as empty, not as the person's context.
+        let other_dir = tempfile::tempdir().unwrap();
+        let (other_key, other_owner) = crate::fixtures::hosting_device();
+        let other_host =
+            crate::fixtures::test_host(other_dir.path(), &other_key, &other_owner).await;
+        let other = PersonServices::of(other_host.workspaces());
+        let elsewhere = other.person_settings_root(&person).join("device-context");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::copy(blobs.join("mac-1.enc"), elsewhere.join("mac-1.enc")).unwrap();
+        assert!(other.read_sealed_sections(&person, "mac-1").notes.is_none());
     }
 }
