@@ -55,7 +55,7 @@ impl UnlockEnrolment {
         if &self.kept_by != owner
             || verify_device_cert(&self.cert).is_err()
             || self.cert.capabilities != DeviceCapabilities::nothing()
-            || self.sealed_half.sealed.len() > 256
+            || self.sealed_half.sealed.len() != tilo_seal::hpke::sealed_len(crate::half::HALF_LEN)
         {
             return Err("invalid disk-unlock enrolment or setting");
         }

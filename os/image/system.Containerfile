@@ -29,9 +29,10 @@ COPY \
     /usr/local/bin/
 
 # Confine the collaborative filesystem daemon in its own SELinux domain
-# (tilo_fs_t) instead of unconfined_service_t. Shipped permissive so it can't
-# break the working daemon; tightens to enforcing from captured AVCs (see the
-# module header). The drop-in runs fs.service in the domain via SELinuxContext.
+# (tilo_fs_t) instead of unconfined_service_t, enforcing: its allow-set names
+# each access the daemon makes (see the module header), and
+# os/tests/kernel_hardening_invariants.sh refuses a permissive domain. The
+# drop-in runs fs.service in the domain via SELinuxContext.
 COPY os/usr/share/tilo/selinux/tilo-base.cil /usr/share/tilo/selinux/tilo-base.cil
 COPY os/usr/lib/systemd/system/fs.service.d/20-selinux.conf /usr/lib/systemd/system/fs.service.d/20-selinux.conf
 # `libsemanage` writes a sandbox at /etc/selinux/targeted/tmp during

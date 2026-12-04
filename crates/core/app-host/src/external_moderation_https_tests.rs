@@ -278,20 +278,18 @@ mod https_completion {
             let state = AppState::new(storage.clone(), identity.clone());
             let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
             let der = certificate.cert.der().clone();
-            let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![der.clone()],
-                rustls::pki_types::PrivatePkcs8KeyDer::from(
-                    certificate.signing_key.serialize_der(),
+            let tls = rustls::ServerConfig::builder_with_provider(tilo_net::crypto_provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![der.clone()],
+                    rustls::pki_types::PrivatePkcs8KeyDer::from(
+                        certificate.signing_key.serialize_der(),
+                    )
+                    .into(),
                 )
-                .into(),
-            )
-            .unwrap();
+                .unwrap();
             let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
             external_moderation::TEST_ROOTS
                 .lock()

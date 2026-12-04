@@ -35,6 +35,8 @@ tokio = { workspace = true, features = ["macros", "sync"] }
 # system trust bundle and the ring provider.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 rustls.workspace = true
+# The X25519MLKEM768 hybrid key exchange every connection offers first.
+tilo-seal = { version = "0.1.0", path = "../../core/tilo-seal", features = ["tls"] }
 # Resolves to `crates/core/tilo-native-certs` through the workspace patch.
 rustls-native-certs.workspace = true
 # The verifier reqwest uses: the Tilo bundle (through the patched

@@ -49,6 +49,12 @@ answered as before.
 As in `vendor/iroh`: two path builds of a `cdylib` in one Cargo run write
 the same output file. Nothing in Tilo loads the cdylib.
 
+## The default provider offers the hybrid post-quantum key exchange first (`src/tls.rs`, `Cargo.toml`)
+
+`tls::default_provider()`, which every relay client builds its TLS with, is
+`tilo_seal::tls::shared_provider()`: rustls's ring provider with the
+`X25519MLKEM768` hybrid group first, as `vendor/iroh`'s endpoint preset.
+
 ## Upstream
 
 Prepared for upstream issues/PRs against `n0-computer/iroh` (not opened):

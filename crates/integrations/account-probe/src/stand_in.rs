@@ -539,17 +539,15 @@ pub fn tls_for(
         .map_err(no_certificate)?;
     let certificate = authority.certificate.clone();
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(signing_key.serialize_der());
-    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|error| error.to_string())?
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![leaf.der().clone()],
-        rustls::pki_types::PrivateKeyDer::Pkcs8(key),
-    )
-    .map_err(|error| error.to_string())?;
+    let tls = rustls::ServerConfig::builder_with_provider(tilo_net::crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|error| error.to_string())?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key),
+        )
+        .map_err(|error| error.to_string())?;
     Ok((certificate, Arc::new(tls)))
 }
 

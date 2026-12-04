@@ -192,6 +192,18 @@ sockets carried: `send_ip_ios` and `send_ip_datagrams`, `recv_ip_ios` and `recv_
 `tilo-server-client`'s `a_bulk_push_moves_in_batches_of_datagrams` holds a push of 10k files
 of 35 KB over loopback to at least eight datagrams per send and per read.
 
+## The ring provider offers the hybrid post-quantum key exchange first (`src/endpoint/presets.rs`, `Cargo.toml`)
+
+`presets::Minimal` set rustls's plain ring provider, whose key exchanges are
+classical (X25519, P-256, P-384): a QUIC handshake between two devices
+recorded today opens once a quantum computer breaks X25519. The preset now
+takes `tilo_seal::tls::shared_provider()`, the same ring provider with the
+`X25519MLKEM768` hybrid group (`draft-ietf-tls-ecdhe-mlkem`) first, so two
+Tilo endpoints agree on X25519 + ML-KEM-768 and a peer that offers only the
+classical groups still connects. `tls-ring` turns on the optional
+`tilo-seal` dependency. Pinned by `crates/core/tilo-seal/src/tls.rs`'s
+`a_tls_handshake_negotiates_the_hybrid_group`.
+
 ## Upstream
 
 Prepared for an upstream issue/PR against `n0-computer/iroh` (not opened):

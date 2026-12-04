@@ -98,7 +98,6 @@ hayro-syntax = { version = "0.7", features = ["unsafe"] }
 hex = { version = "0.4" }
 hmac = { version = "0.12", default-features = false, features = ["reset"] }
 hpke-rs = { version = "0.7", default-features = false, features = ["experimental", "hazmat", "rustcrypto", "serialization"] }
-hpke-rs-rust-crypto = { version = "0.7", default-features = false, features = ["experimental", "std"] }
 hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "ctutils", "extra-sizes", "subtle", "zeroize"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "server-auto"] }
@@ -130,13 +129,17 @@ mail-builder = { version = "0.4" }
 memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
-ml-kem = { version = "0.3", features = ["hazmat"] }
+ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
+module-lattice = { version = "0.2", default-features = false, features = ["alloc", "ctutils", "zeroize"] }
 moka = { version = "0.12", features = ["sync"] }
 nom = { version = "7" }
 num-bigint = { version = "0.4" }
 num-integer = { version = "0.1", features = ["i128"] }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1", features = ["critical-section"] }
+openmls_basic_credential = { version = "0.6", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "0.6", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = { version = "0.6", features = ["draft-ietf-mls-pq-ciphersuites"] }
 p256-582f2526e08bb6a0 = { package = "p256", version = "0.14", features = ["ecdh"] }
 p256-594e8ee84c453af0 = { package = "p256", version = "0.13", features = ["ecdh"] }
 p384-582f2526e08bb6a0 = { package = "p384", version = "0.14", features = ["ecdh"] }
@@ -215,7 +218,6 @@ thiserror = { version = "2" }
 time = { version = "0.3", features = ["local-offset", "macros", "serde-well-known"] }
 tiny-skia-path = { version = "0.12" }
 tinystr = { version = "0.8", features = ["serde", "zerovec"] }
-tls_codec = { version = "0.5", features = ["derive", "mls", "serde"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
 tokio-stream = { version = "0.1" }
@@ -236,6 +238,7 @@ wasm-encoder = { version = "0.252" }
 web-time = { version = "1", default-features = false, features = ["serde"] }
 winnow = { version = "0.7" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
+x-wing = { version = "0.1", default-features = false, features = ["zeroize"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 yoke = { version = "0.8", features = ["derive", "serde"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }
@@ -332,7 +335,6 @@ hayro-syntax = { version = "0.7", features = ["unsafe"] }
 hex = { version = "0.4" }
 hmac = { version = "0.12", default-features = false, features = ["reset"] }
 hpke-rs = { version = "0.7", default-features = false, features = ["experimental", "hazmat", "rustcrypto", "serialization"] }
-hpke-rs-rust-crypto = { version = "0.7", default-features = false, features = ["experimental", "std"] }
 hybrid-array = { version = "0.4", default-features = false, features = ["alloc", "ctutils", "extra-sizes", "subtle", "zeroize"] }
 hyper = { version = "1", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "server-auto"] }
@@ -364,13 +366,17 @@ mail-builder = { version = "0.4" }
 memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
-ml-kem = { version = "0.3", features = ["hazmat"] }
+ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
+module-lattice = { version = "0.2", default-features = false, features = ["alloc", "ctutils", "zeroize"] }
 moka = { version = "0.12", features = ["sync"] }
 nom = { version = "7" }
 num-bigint = { version = "0.4" }
 num-integer = { version = "0.1", features = ["i128"] }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1", features = ["critical-section"] }
+openmls_basic_credential = { version = "0.6", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "0.6", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = { version = "0.6", features = ["draft-ietf-mls-pq-ciphersuites"] }
 p256-582f2526e08bb6a0 = { package = "p256", version = "0.14", features = ["ecdh"] }
 p256-594e8ee84c453af0 = { package = "p256", version = "0.13", features = ["ecdh"] }
 p384-582f2526e08bb6a0 = { package = "p384", version = "0.14", features = ["ecdh"] }
@@ -452,7 +458,6 @@ time = { version = "0.3", features = ["local-offset", "macros", "serde-well-know
 time-macros = { version = "0.2", default-features = false, features = ["formatting", "parsing", "serde"] }
 tiny-skia-path = { version = "0.12" }
 tinystr = { version = "0.8", features = ["serde", "zerovec"] }
-tls_codec = { version = "0.5", features = ["derive", "mls", "serde"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"] }
 tokio-stream = { version = "0.1" }
@@ -473,6 +478,7 @@ wasm-encoder = { version = "0.252" }
 web-time = { version = "1", default-features = false, features = ["serde"] }
 winnow = { version = "0.7" }
 writeable = { version = "0.6", default-features = false, features = ["alloc"] }
+x-wing = { version = "0.1", default-features = false, features = ["zeroize"] }
 x25519-dalek = { version = "3", features = ["static_secrets"] }
 yoke = { version = "0.8", features = ["derive", "serde"] }
 zerocopy = { version = "0.8", default-features = false, features = ["derive", "simd"] }

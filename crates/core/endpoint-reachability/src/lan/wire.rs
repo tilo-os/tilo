@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use tilo_seal::{Context, Label, PublicKey, SealedBox, SecretKey, SymmetricKey, envelope, hpke};
+use tilo_seal::{Context, Label, SymmetricKey, device_box, envelope};
 use tilo_user_identity::DeviceCert;
 
 /// First bytes of a probe.
@@ -20,8 +20,8 @@ pub const DATAGRAM_LEN: usize = PROBE_HEADER_LEN + SLOTS * SLOT_LEN + BODY_LEN;
 
 const SALT_LEN: usize = 16;
 const PROBE_HEADER_LEN: usize = PROBE_MAGIC.len() + 4 + SALT_LEN;
-/// HPKE sealed-box overhead: version byte, encapsulated key, AEAD tag.
-const SEALED_OVERHEAD: usize = 1 + 32 + 16;
+/// Device-box overhead: version byte, encapsulated key, AEAD tag.
+const SEALED_OVERHEAD: usize = device_box::sealed_len(0);
 /// A slot: the probe's body key sealed to one device.
 const SLOT_LEN: usize = SEALED_OVERHEAD + 32;
 /// Room for the asking device's certificate in the body.
@@ -44,15 +44,16 @@ const REPLY_CONTEXT: &[u8] = b"tilo-lan-reply-v2\0";
 /// The salt that ties a reply to the probe it answers.
 pub type Salt = [u8; SALT_LEN];
 
-/// A device's X25519 sealing keys, derived from its Ed25519 identity the
-/// way the personal device fabric seals to a device.
-pub(crate) fn sealing_secret(device: &SigningKey) -> SecretKey {
-    SecretKey::from_bytes(device.to_scalar_bytes())
+/// A device's X25519 sealing keys, derived from its Ed25519 identity: a
+/// probe names devices by identity key alone, so its boxes are
+/// [`device_box`]es.
+pub(crate) fn sealing_secret(device: &SigningKey) -> [u8; 32] {
+    device.to_scalar_bytes()
 }
 
-pub(crate) fn sealing_public(device: &[u8; 32]) -> Option<PublicKey> {
+pub(crate) fn sealing_public(device: &[u8; 32]) -> Option<[u8; 32]> {
     let key = VerifyingKey::from_bytes(device).ok()?;
-    Some(PublicKey::from_bytes(key.to_montgomery().to_bytes()))
+    Some(key.to_montgomery().to_bytes())
 }
 
 /// Reads a datagram front to back, never past its end.
@@ -105,7 +106,7 @@ pub fn probe(
     for device in asked {
         let recipient = sealing_public(device).ok_or("not a device key")?;
         slots.push(
-            hpke::seal_to_bytes(
+            device_box::seal(
                 &recipient,
                 Label::LanDiscoveryProbe,
                 &header,
@@ -117,12 +118,11 @@ pub fn probe(
     while slots.len() < SLOTS {
         // Indistinguishable from a used slot: a real box to a key nobody
         // holds.
-        let nobody = SecretKey::generate()
-            .and_then(|key| key.public_key())
-            .map_err(|_| "no randomness")?;
+        let scalar: [u8; 32] = random().ok_or("no randomness")?;
+        let nobody = tilo_seal::x25519_public_key(&scalar).map_err(|_| "no randomness")?;
         let filler: [u8; 32] = random().ok_or("no randomness")?;
         slots.push(
-            hpke::seal_to_bytes(&nobody, Label::LanDiscoveryProbe, &header, &filler)
+            device_box::seal(&nobody, Label::LanDiscoveryProbe, &header, &filler)
                 .map_err(|_| "could not seal a slot")?,
         );
     }
@@ -201,8 +201,7 @@ pub fn open_probe(device: &SigningKey, datagram: &[u8]) -> Option<OpenedProbe> {
     let (header, slots) = signed.split_at_checked(PROBE_HEADER_LEN)?;
     let secret = sealing_secret(device);
     let body_key = slots.chunks_exact(SLOT_LEN).find_map(|slot| {
-        let sealed = SealedBox::from_bytes(slot).ok()?;
-        let key = hpke::open(&secret, Label::LanDiscoveryProbe, header, &sealed).ok()?;
+        let key = device_box::open(&secret, Label::LanDiscoveryProbe, header, slot).ok()?;
         SymmetricKey::from_slice(&key).ok()
     })?;
     let body = envelope::open(
@@ -274,7 +273,7 @@ pub fn reply(
     }
     plain.resize(REPLY_PLAIN_LEN, 0);
     let recipient = sealing_public(&asker).ok_or("not a device key")?;
-    let sealed = hpke::seal_to_bytes(
+    let sealed = device_box::seal(
         &recipient,
         Label::LanDiscoveryReply,
         &reply_aad(&probe.salt, &asker),
@@ -316,7 +315,7 @@ pub fn open_reply(device: &SigningKey, sent: &SentProbe, datagram: &[u8]) -> Opt
         return None;
     }
     let asker = device.verifying_key().to_bytes();
-    let plain = hpke::open_bytes(
+    let plain = device_box::open(
         &sealing_secret(device),
         Label::LanDiscoveryReply,
         &reply_aad(&sent.salt, &asker),

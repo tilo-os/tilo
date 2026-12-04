@@ -61,17 +61,19 @@ pub struct Minimal;
 #[cfg(with_crypto_provider)]
 impl Preset for Minimal {
     fn apply(self, mut builder: Builder) -> Builder {
-        use std::sync::Arc;
-
         #[cfg(feature = "tls-ring")]
         {
-            builder = builder.crypto_provider(Arc::new(rustls::crypto::ring::default_provider()));
+            // TILO PATCH: ring with the X25519MLKEM768 hybrid post-quantum
+            // key exchange first (`tilo_seal::tls`), so a recorded QUIC
+            // handshake between devices stays closed once X25519 falls.
+            builder = builder.crypto_provider(tilo_seal::tls::shared_provider());
         }
 
         #[cfg(all(feature = "tls-aws-lc-rs", not(feature = "tls-ring")))]
         {
-            builder =
-                builder.crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+            builder = builder.crypto_provider(std::sync::Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ));
         }
 
         builder

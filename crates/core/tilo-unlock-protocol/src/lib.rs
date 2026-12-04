@@ -76,7 +76,7 @@ pub use wire::{
 /// ALPN of the boot-time unlock exchange. Frozen wire ABI.
 pub const UNLOCK_ALPN: &[u8] = b"tilo-device-unlock/1";
 /// Version carried in every versioned message of this protocol.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Largest frame either side accepts, length prefix excluded.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024;
 /// How long a sibling's challenge stays answerable.

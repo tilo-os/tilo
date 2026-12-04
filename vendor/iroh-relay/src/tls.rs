@@ -227,7 +227,9 @@ pub type ServerCertVerifierBuilder = Arc<
 /// Prefers `ring` over `aws-lc-rs` if both are enabled.
 #[cfg(feature = "tls-ring")]
 pub fn default_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    // TILO PATCH: ring with the X25519MLKEM768 hybrid post-quantum key
+    // exchange first (`tilo_seal::tls`).
+    tilo_seal::tls::shared_provider()
 }
 
 /// Returns the default crypto provider, if enabled via a feature flag.

@@ -37,6 +37,14 @@ aborted it 30 s after accepting it, as it does any connection that never
 became a WebSocket, and logged an error each time. Remove this once upstream
 releases an equivalent.
 
+## iroh's TLS offers the hybrid post-quantum key exchange first
+
+`vendor/iroh`'s endpoint preset and `vendor/iroh-relay`'s default provider
+take `tilo_seal::tls::shared_provider()` instead of rustls's plain ring
+provider: the same provider with `X25519MLKEM768` (X25519 + ML-KEM-768)
+first, so device-to-device QUIC and relay TLS stay confidential once X25519
+alone falls. See each crate's `TILO-PATCH.md`.
+
 ## iroh names its own network when it has no relay
 
 A Tilo endpoint binds an empty relay map until something needs the device

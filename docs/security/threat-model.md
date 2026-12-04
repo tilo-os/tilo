@@ -61,6 +61,11 @@ that preserves secrecy by irrecoverably losing a user's data has failed.
 Cryptographic assumptions are Ed25519, BLAKE3, SHA-256 and the configured disk
 cipher remaining secure; random generation and implementations must also remain
 sound. Side-channel resistance beyond the platform/toolchain is not claimed.
+Public-key confidentiality additionally rests on X25519 *or* ML-KEM-768: sealed
+boxes (`tilo-seal::hpke`, X-Wing), MLS content keys and every rustls connection
+(`X25519MLKEM768`) hold unless both fall. Signatures rest on Ed25519 alone, and
+boxes addressed to a device by its identity key on X25519 alone
+([defects.md](defects.md) P1-14, P2-11).
 
 ## Trust boundaries
 
@@ -145,7 +150,9 @@ delegated admin. “Could not observe” is failure, not skip.
    concurrent edits/grants, restart, partition, revoke, reconnect and stale op.
 6. Execute the TPM2/Secure Boot/PIN/firmware-update/rollback matrix on supported
    hardware; no software-only result closes this item.
-7. Reduce the trusted computing base with broker isolation, syscall/ioctl review,
+7. Give the identity spine ML-DSA-65 halves, so signatures and boxes addressed
+   to a device by its certificate are hybrid post-quantum too (P1-14, P2-11).
+8. Reduce the trusted computing base with broker isolation, syscall/ioctl review,
    memory-safe media/rendering paths and exploit mitigations; commission external
    review and recurring red-team work.
 

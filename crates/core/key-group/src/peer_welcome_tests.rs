@@ -219,6 +219,7 @@ fn made_up_package(named: u8, signature_key: &[u8]) -> crate::KeyPackage {
     use openmls::prelude::{BasicCredential, CredentialWithKey, KeyPackage};
     let forger = MemberKey::generate("forger").unwrap();
     KeyPackage::builder()
+        .leaf_node_capabilities(crate::crypto::capabilities())
         .build(
             crate::CIPHERSUITE,
             &forger.provider,

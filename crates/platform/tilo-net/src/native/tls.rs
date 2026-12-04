@@ -7,8 +7,11 @@ use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme};
 
+/// rustls's ring provider with the `X25519MLKEM768` hybrid post-quantum key
+/// exchange first, so a handshake recorded today stays closed once X25519
+/// alone falls; a server that offers only classical groups still connects.
 pub fn crypto_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    tilo_seal::tls::shared_provider()
 }
 
 /// Install [`crypto_provider`] as the process default: libraries that read
@@ -17,7 +20,7 @@ pub fn crypto_provider() -> Arc<CryptoProvider> {
 pub fn install_crypto_provider() {
     if CryptoProvider::get_default().is_none() {
         // Another installer winning the race installs this same provider.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = tilo_seal::tls::provider().install_default();
     }
 }
 

@@ -1028,7 +1028,8 @@ impl Ceremony {
         let spawned = std::thread::Builder::new()
             .name("tilo-identity".into())
             .spawn(move || {
-                let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                // A panic boundary: a release build aborts on a panic outside one.
+                let done = tilo_rt::panic_boundary::isolate(work)
                     .unwrap_or_else(|_| unstarted("identity work failed".into()));
                 if let Ok(mut outcome) = reported.lock() {
                     *outcome = Some(done);

@@ -50,9 +50,10 @@ pub struct UnlockRequest {
     /// The slot to unlock; the answering device checks it against the
     /// enrolment it recorded.
     pub slot: SlotId,
-    /// X25519 public key drawn for this request alone; the half is released
-    /// sealed to it.
-    pub ephemeral_public: [u8; 32],
+    /// Hybrid X-Wing (X25519 + ML-KEM-768) public key drawn for this request
+    /// alone; the half is released sealed to it.
+    #[serde(with = "serde_bytes")]
+    pub ephemeral_public: Vec<u8>,
     /// The challenge nonce being answered.
     pub nonce: [u8; 32],
     /// A TPM quote over [`crate::attest::qualifying_data`], when the device
@@ -71,7 +72,8 @@ struct RequestView<'a> {
     nonce: &'a [u8; 32],
     boot_id: &'a BootId,
     slot: &'a SlotId,
-    ephemeral_public: &'a [u8; 32],
+    #[serde(with = "serde_bytes")]
+    ephemeral_public: &'a [u8],
     attestation: &'a Option<Quote>,
 }
 
@@ -182,12 +184,12 @@ pub struct Release {
 
 /// Seal `half` to the request's ephemeral key, bound to its digest.
 pub fn seal_release(
-    ephemeral_public: &[u8; 32],
+    ephemeral_public: &[u8],
     request_digest: &[u8; 32],
     half: &Half,
 ) -> Result<Release, tilo_seal::Error> {
     let sealed = tilo_seal::hpke::seal_to_bytes(
-        &PublicKey::from_bytes(*ephemeral_public),
+        &PublicKey::from_slice(ephemeral_public)?,
         Label::UnlockRelease,
         request_digest,
         half.expose(),

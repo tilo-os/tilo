@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use crate::{ArtifactId, ContentRetention, EncryptionMetadata, EncryptionScheme, WorkspaceId};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use tilo_seal::{Label, PublicKey, SealedBox, SecretKey, SymmetricKey};
+use tilo_seal::{Label, SymmetricKey};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::keyring::ContentKeyring;
@@ -467,7 +467,7 @@ struct SenderMediaBoxWire {
     workspace: WorkspaceId,
     epoch: u64,
     sender: [u8; 32],
-    /// `tilo_seal::SealedBox` wire bytes.
+    /// `tilo_seal::device_box` wire bytes.
     sealed: Vec<u8>,
 }
 
@@ -598,7 +598,7 @@ impl SenderMediaKeys {
     pub fn seal_to(&self, device: [u8; 32]) -> Result<Zeroizing<Vec<u8>>> {
         let recipient = box_recipient(device)?;
         let plaintext = self.to_bytes()?;
-        let sealed = tilo_seal::hpke::seal(
+        let sealed = tilo_seal::device_box::seal(
             &recipient,
             Label::SenderMediaKeys,
             &box_aad(self.workspace, self.epoch, &self.sender),
@@ -610,7 +610,7 @@ impl SenderMediaKeys {
             workspace: self.workspace,
             epoch: self.epoch,
             sender: self.sender,
-            sealed: sealed.to_bytes(),
+            sealed,
         })
         .map(Zeroizing::new)
         .map_err(|error| Error::Serialization(error.to_string()))
@@ -640,11 +640,11 @@ impl SenderMediaKeys {
         if wire.sender != sender {
             return Err(Error::ContentCrypto(tilo_seal::Error::Authentication));
         }
-        let opened = tilo_seal::hpke::open(
-            &SecretKey::from_bytes(device.to_scalar_bytes()),
+        let opened = tilo_seal::device_box::open(
+            &device.to_scalar_bytes(),
             Label::SenderMediaKeys,
             &box_aad(wire.workspace, wire.epoch, &wire.sender),
-            &SealedBox::from_bytes(&wire.sealed).map_err(Error::ContentCrypto)?,
+            &wire.sealed,
         )
         .map_err(Error::ContentCrypto)?;
         let keys = Self::from_bytes(&opened)?;
@@ -689,13 +689,11 @@ fn box_aad(workspace: WorkspaceId, epoch: u64, sender: &[u8; 32]) -> Vec<u8> {
     aad
 }
 
-/// The X25519 form of a device's Ed25519 identity key, which is what a box is
-/// addressed to.
-pub fn box_recipient(device: [u8; 32]) -> Result<PublicKey> {
-    Ok(PublicKey::from_bytes(
-        VerifyingKey::from_bytes(&device)
-            .map_err(|_| Error::InvalidState("not an ed25519 public key".into()))?
-            .to_montgomery()
-            .to_bytes(),
-    ))
+/// The X25519 form of a device's Ed25519 identity key, which is what a
+/// [`tilo_seal::device_box`] is addressed to.
+pub fn box_recipient(device: [u8; 32]) -> Result<[u8; 32]> {
+    Ok(VerifyingKey::from_bytes(&device)
+        .map_err(|_| Error::InvalidState("not an ed25519 public key".into()))?
+        .to_montgomery()
+        .to_bytes())
 }

@@ -53,13 +53,16 @@ openmls = "0.9"
 # Rust-Crypto-backed crypto provider for openmls. The provider owns
 # the in-memory key+state storage; we use it for both group state
 # and per-member signing-key persistence (via `SignatureKeyPair::store`).
-openmls_rust_crypto = "0.6"
+openmls_rust_crypto = { version = "0.6", features = ["draft-ietf-mls-pq-ciphersuites"] }
 # Basic credential (= identity name) implementation; we don't ship
 # X.509 credentials.
-openmls_basic_credential = "0.6"
+openmls_basic_credential = { version = "0.6", features = ["draft-ietf-mls-pq-ciphersuites"] }
 # Trait crate — pulled in for the `OpenMlsProvider` trait, needed to
 # call `.storage()` on `OpenMlsRustCrypto`.
-openmls_traits = "0.6"
+# `draft-ietf-mls-pq-ciphersuites` on the trait and provider crates compiles
+# in the hybrid X-Wing suite (`crypto::CIPHERSUITE`). openmls's own feature of
+# that name only forwards to these and to providers Tilo does not build.
+openmls_traits = { version = "0.6", features = ["draft-ietf-mls-pq-ciphersuites"] }
 # TLS-codec for serialising MlsMessage{In,Out}: Welcome bytes ride
 # the wire as TLS-serialised opaque blobs.
 

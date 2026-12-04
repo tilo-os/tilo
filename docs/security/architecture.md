@@ -35,8 +35,8 @@ access when the motherboard fails, so recovery must remain independent of the TP
 ### 2.1 Adversaries
 
 **A1 — Thief with the device.** Has physical possession, unlimited time, can remove the disk, sniff
-the LPC/SPI bus, replace firmware, and attempt evil-maid persistence. Cannot break Ed25519 or
-AES-256.
+the LPC/SPI bus, replace firmware, and attempt evil-maid persistence. Cannot break the
+primitives of §2.4.
 
 **A2 — Malicious or compromised application.** Runs as an app the user tried once. Wants files it
 was not granted, other workspaces' data, key material, network egress, or persistence. Assume
@@ -51,6 +51,10 @@ to a known-vulnerable release, or sign as us.
 
 **A5 — Honest-but-curious host operator.** Runs a server or hosted workspace. Sees ciphertext and
 routing metadata and wants content.
+
+**A6 — Recorder with a future quantum computer.** Records ciphertext and handshakes today (on the
+network, from a host, from a backup) and keeps them until a quantum computer breaks X25519 and
+Ed25519. Wants the content then, or to forge authority once it can.
 
 ### 2.2 Out of scope, stated plainly
 
@@ -74,6 +78,25 @@ routing metadata and wants content.
 | T2 | third-party apps | untrusted code | same, default-deny, no network |
 | T3 | peer-supplied rendering code | **hostile** | out of scope today (§2.2) |
 | T4 | hosted server operator | honest-but-curious | end-to-end encryption; server sees ciphertext + routing metadata |
+
+### 2.4 Cryptography
+
+Everything that keeps a secret over a public key is hybrid: a classical algorithm and a
+post-quantum one from NIST's FIPS 203/204, combined so the result holds unless **both** fall. A
+recording made today does not open to A6, and a flaw found in the young post-quantum
+algorithms does not open it to anyone else.
+
+| Use | Construction |
+|---|---|
+| Sealing to a key (boxes, key slots, the boot-unlock half) | RFC 9180 HPKE with X-Wing (X25519 + ML-KEM-768), HKDF-SHA256, ChaCha20-Poly1305 (`tilo-seal::hpke`) |
+| Workspace content keys | MLS `MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519`: X-Wing for every path secret and Welcome |
+| TLS and QUIC (device links, relays, servers, every HTTPS client) | `X25519MLKEM768` offered and preferred first (`tilo-seal::tls`); classical groups only for a peer that offers nothing else |
+| Signatures that grant authority (root, device certificates, ops, governance, `.tapp`) | Ed25519 and ML-DSA-65 together, both required |
+| At rest and in frames | XChaCha20-Poly1305 or AES-256-GCM under 256-bit keys; BLAKE3, SHA-256 and up; HKDF-SHA256; Argon2id for passwords |
+
+Symmetric keys stay 256-bit, which leaves Grover's search 128 bits of work. A signature needs its
+post-quantum half before a quantum computer exists, not before one is built: unlike a box, a
+recorded signature gives a forger nothing. That order is why key exchange moved first.
 
 ---
 

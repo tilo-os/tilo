@@ -1,13 +1,16 @@
 //! `OpenMLS` provider wiring + per-member key material.
 //!
-//! One ciphersuite — `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` —
-//! with no negotiation: Ed25519 lines up with the rest of Tilo (identity
-//! keys, the FROST threshold crate, Iroh's transport key), so a
-//! different MLS signature scheme would force two key materials per
-//! member; X25519/AES-128-GCM/SHA-256 are the small-ciphersuite MLS
-//! interop defaults (no need for P-384 strength at workspace scale); and
-//! no negotiation removes a class of downgrade attack. A future second
-//! suite can arrive under a versioned handshake.
+//! One ciphersuite — `MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519`
+//! (`draft-ietf-mls-pq-ciphersuites`, code point `0x004E`) — with no
+//! negotiation. Its KEM is X-Wing (X25519 + ML-KEM-768), so every path
+//! secret, Welcome and epoch key a member receives stays confidential
+//! unless both X25519 and ML-KEM-768 fall: workspace content recorded today
+//! does not open to a future quantum computer. AES-256-GCM and SHA-384 keep
+//! the symmetric half at 256-bit strength. The MLS leaf signature stays
+//! Ed25519 so a member's MLS credential is its device key; who may commit
+//! is decided by the signed governance frames that carry every commit
+//! (`peer`), not by the MLS signature alone. No negotiation removes a class
+//! of downgrade attack.
 //!
 //! `openmls::group::MlsGroup` is parameterised over an `OpenMlsProvider`
 //! (storage + crypto). Each `KeyGroup` owns its own provider
@@ -26,7 +29,15 @@ use crate::errors::{Error, Result};
 
 /// The single ciphersuite this crate supports, as a constant so callers
 /// can refer to it without pulling `openmls::prelude` into scope.
-pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+pub const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519;
+
+/// What every leaf says it supports: [`CIPHERSUITE`] alone. Named rather than
+/// left to openmls's default list, which carries the hybrid suites only under
+/// openmls's own `draft-ietf-mls-pq-ciphersuites` feature, and a leaf that
+/// does not list the group's suite is refused.
+pub(crate) fn capabilities() -> Capabilities {
+    Capabilities::new(None, Some(&[CIPHERSUITE]), None, None, None)
+}
 
 /// All key material + storage for one member of one workspace: display
 /// name (for the MLS `BasicCredential`), the Ed25519 signature keypair
@@ -126,6 +137,7 @@ impl MemberKey {
     /// Returns [`Error::OpenMls`] if building the key package fails.
     pub fn fresh_key_package(&self) -> Result<KeyPackage> {
         let bundle = KeyPackage::builder()
+            .leaf_node_capabilities(capabilities())
             .build(
                 CIPHERSUITE,
                 &self.provider,

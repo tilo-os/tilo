@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use tilo_seal::{Label, PublicKey, SealedBox, SecretKey};
+use tilo_seal::Label;
 pub use zeroize::Zeroizing;
 
 const ENVELOPE_VERSION: u8 = 2;
@@ -24,7 +24,7 @@ pub const MAX_RECIPIENTS: usize = 64;
 /// The most bytes the envelopes of one passphrase take.
 const MAX_SEALED_BYTES: usize = 16 * 1024;
 /// HPKE sealed-box overhead: version byte, encapsulated key, AEAD tag.
-const SEALED_BOX_OVERHEAD: usize = 1 + 32 + 16;
+const SEALED_BOX_OVERHEAD: usize = tilo_seal::device_box::sealed_len(0);
 
 /// How a network a passphrase joins is secured: the two kinds a passphrase alone joins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -80,7 +80,7 @@ pub struct Credential {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Envelope {
     recipient: [u8; 32],
-    /// `tilo_seal::SealedBox` wire bytes.
+    /// `tilo_seal::device_box` wire bytes.
     sealed: Vec<u8>,
 }
 
@@ -175,17 +175,14 @@ impl Credential {
         let mut envelopes = Vec::with_capacity(recipients.len());
         for recipient in recipients {
             let aad = aad(&author, &recipient, ssid, security, network_id, nonce);
-            let sealed = tilo_seal::hpke::seal(
+            let sealed = tilo_seal::device_box::seal(
                 &public_key(&recipient)?,
                 Label::DeviceFabricSecret,
                 &aad,
                 password.as_bytes(),
             )
             .map_err(|_| Refused::Invalid)?;
-            envelopes.push(Envelope {
-                recipient,
-                sealed: sealed.to_bytes(),
-            });
+            envelopes.push(Envelope { recipient, sealed });
         }
         let sealed = postcard::to_allocvec(&Bundle {
             version: ENVELOPE_VERSION,
@@ -220,7 +217,6 @@ impl Credential {
             .iter()
             .find(|envelope| envelope.recipient == recipient)
             .ok_or(Refused::NotARecipient)?;
-        let sealed = SealedBox::from_bytes(&envelope.sealed).map_err(|_| Refused::Invalid)?;
         let aad = aad(
             &self.author,
             &recipient,
@@ -229,11 +225,11 @@ impl Credential {
             self.network_id,
             self.nonce,
         );
-        let plaintext = tilo_seal::hpke::open(
-            &SecretKey::from_bytes(key.to_scalar_bytes()),
+        let plaintext = tilo_seal::device_box::open(
+            &key.to_scalar_bytes(),
             Label::DeviceFabricSecret,
             &aad,
-            &sealed,
+            &envelope.sealed,
         )
         .map_err(|_| Refused::DecryptionFailed)?;
         // `plaintext` is zeroized on drop; only the returned copy survives, zeroized in turn.
@@ -259,7 +255,7 @@ fn validate_envelopes(bytes: &[u8]) -> Result<(), Refused> {
         recipients.insert(envelope.recipient)
             && envelope.sealed.len() > SEALED_BOX_OVERHEAD
             && envelope.sealed.len() <= MAX_PASSWORD_BYTES + SEALED_BOX_OVERHEAD
-            && SealedBox::from_bytes(&envelope.sealed).is_ok()
+            && envelope.sealed.first() == Some(&tilo_seal::device_box::DEVICE_BOX_VERSION)
     });
     if valid { Ok(()) } else { Err(Refused::Invalid) }
 }
@@ -276,13 +272,11 @@ fn decode(bytes: &[u8]) -> Result<Bundle, Refused> {
 }
 
 /// The X25519 form of a device's Ed25519 key.
-fn public_key(device: &[u8; 32]) -> Result<PublicKey, Refused> {
-    Ok(PublicKey::from_bytes(
-        VerifyingKey::from_bytes(device)
-            .map_err(|_| Refused::Invalid)?
-            .to_montgomery()
-            .to_bytes(),
-    ))
+fn public_key(device: &[u8; 32]) -> Result<[u8; 32], Refused> {
+    Ok(VerifyingKey::from_bytes(device)
+        .map_err(|_| Refused::Invalid)?
+        .to_montgomery()
+        .to_bytes())
 }
 
 /// The id of the network `ssid` secured by `security`: what its passphrase is kept under.

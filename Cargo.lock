@@ -6632,6 +6632,7 @@ dependencies = [
  "serde",
  "smallvec",
  "strum 0.28.0",
+ "tilo-seal",
  "time",
  "tokio",
  "tokio-stream",
@@ -6812,6 +6813,7 @@ dependencies = [
  "sha1 0.11.0",
  "simdutf8",
  "strum 0.28.0",
+ "tilo-seal",
  "time",
  "tokio",
  "tokio-rustls",
@@ -8558,6 +8560,7 @@ dependencies = [
  "pkcs8 0.11.0",
  "rand_core 0.10.0",
  "sha3 0.11.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -8569,6 +8572,7 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -17226,6 +17230,7 @@ dependencies = [
  "tilo-net-answers",
  "tilo-paths",
  "tilo-process-services",
+ "tilo-rt",
  "tilo-search",
  "tilo-service",
  "tilo-settings-store",
@@ -18915,6 +18920,7 @@ dependencies = [
  "tilo-clock",
  "tilo-lock",
  "tilo-platform-caps",
+ "tilo-seal",
  "tilo-test-env",
  "tilo-test-http",
  "tilo-test-relay",
@@ -19186,6 +19192,7 @@ dependencies = [
  "tilo-identity-client",
  "tilo-paths",
  "tilo-resource",
+ "tilo-rt",
  "tilo-settings-store",
  "tilo-startup-metrics",
  "tilo-taffy",
@@ -19564,6 +19571,7 @@ dependencies = [
  "tilo-process",
  "tilo-process-services",
  "tilo-render-protocol",
+ "tilo-rt",
  "tilo-runtime",
  "tilo-server-protocol",
  "tilo-startup-metrics",
@@ -20536,13 +20544,17 @@ dependencies = [
  "hpke-rs",
  "hpke-rs-crypto",
  "hpke-rs-rust-crypto",
+ "ml-kem",
  "num-bigint 0.4.6",
  "pbkdf2 0.13.0",
+ "rcgen",
+ "rustls",
  "sha1 0.11.0",
  "sha2 0.11.0",
  "subtle",
  "thiserror 2.0.21",
  "workspace-hack",
+ "x-wing",
  "zeroize",
 ]
 
@@ -27696,7 +27708,6 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "hpke-rs",
- "hpke-rs-rust-crypto",
  "hybrid-array",
  "hyper",
  "hyper-rustls",
@@ -27732,6 +27743,7 @@ dependencies = [
  "miniz_oxide",
  "mio",
  "ml-kem",
+ "module-lattice",
  "moka",
  "nix 0.31.4",
  "nom 7.1.3",
@@ -27740,6 +27752,9 @@ dependencies = [
  "num-traits",
  "object 0.39.1",
  "once_cell",
+ "openmls_basic_credential",
+ "openmls_rust_crypto",
+ "openmls_traits",
  "p256 0.13.2",
  "p256 0.14.0",
  "p384 0.13.1",
@@ -27824,7 +27839,6 @@ dependencies = [
  "tiny-skia",
  "tiny-skia-path",
  "tinystr",
- "tls_codec 0.5.0",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
@@ -27846,6 +27860,7 @@ dependencies = [
  "web-time",
  "winnow 0.7.14",
  "writeable",
+ "x-wing",
  "x11rb",
  "x11rb-protocol",
  "x25519-dalek 3.0.0",
@@ -29679,6 +29694,7 @@ dependencies = [
  "sha3 0.12.0",
  "shake",
  "x25519-dalek 3.0.0",
+ "zeroize",
 ]
 
 [[package]]

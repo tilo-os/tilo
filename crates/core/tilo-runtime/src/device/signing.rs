@@ -480,10 +480,12 @@ pub fn release_half(args: &Value, rooted: &Rooted) -> io::Result<Value> {
         .ok()
         .and_then(|digest| digest.try_into().ok())
         .ok_or_else(|| io::Error::other("the request's digest is 32 bytes in hex"))?;
-    let ephemeral: [u8; 32] = hex::decode(entry("ephemeral")?)
+    let ephemeral = hex::decode(entry("ephemeral")?)
         .ok()
-        .and_then(|ephemeral| ephemeral.try_into().ok())
-        .ok_or_else(|| io::Error::other("the boot's ephemeral key is 32 bytes in hex"))?;
+        .filter(|ephemeral| ephemeral.len() == tilo_seal::PUBLIC_KEY_LEN)
+        .ok_or_else(|| {
+            io::Error::other("the boot's ephemeral key is an X-Wing public key in hex")
+        })?;
     let secret_sync = rooted
         .root
         .secret_sync_key()

@@ -1,5 +1,10 @@
-//! Public-key sealing: RFC 9180 HPKE, base mode,
-//! `DHKEM(X25519, HKDF-SHA256)` / `HKDF-SHA256` / `ChaCha20-Poly1305`.
+//! Public-key sealing: RFC 9180 HPKE, base mode, with the X-Wing hybrid KEM
+//! (X25519 + ML-KEM-768, `draft-connolly-cfrg-xwing-kem`) / `HKDF-SHA256` /
+//! `ChaCha20-Poly1305`.
+//!
+//! A box stays closed to anyone who cannot break both X25519 and
+//! ML-KEM-768 (FIPS 203), so ciphertext recorded today does not open once a
+//! quantum computer breaks X25519 alone.
 //!
 //! The [`Label`] is the HPKE `info` string, so a box sealed for one purpose
 //! never opens for another. Optional associated data is authenticated but
@@ -11,17 +16,20 @@ use hpke_rs_rust_crypto::HpkeRustCrypto;
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
-use crate::keys::{KEY_LEN, PublicKey, SecretKey};
+use crate::keys::{PublicKey, SecretKey};
 use crate::label::Label;
 
-pub const SEALED_BOX_VERSION: u8 = 1;
-const ENC_END: usize = 1 + KEY_LEN;
+/// Version 2: the X-Wing suite. Version 1 boxes (DHKEM-X25519) are refused.
+pub const SEALED_BOX_VERSION: u8 = 2;
+/// Length of the KEM ciphertext at the start of a box.
+pub const ENC_LEN: usize = x_wing::CIPHERTEXT_SIZE;
+const ENC_END: usize = 1 + ENC_LEN;
 const TAG_LEN: usize = 16;
 
 fn suite() -> Hpke<HpkeRustCrypto> {
     Hpke::new(
         Mode::Base,
-        KemAlgorithm::DhKem25519,
+        KemAlgorithm::XWingDraft06,
         KdfAlgorithm::HkdfSha256,
         AeadAlgorithm::ChaCha20Poly1305,
     )
@@ -29,7 +37,7 @@ fn suite() -> Hpke<HpkeRustCrypto> {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct SealedBox {
-    enc: [u8; KEY_LEN],
+    enc: Box<[u8; ENC_LEN]>,
     ciphertext: Vec<u8>,
 }
 
@@ -37,7 +45,7 @@ impl SealedBox {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(ENC_END.saturating_add(self.ciphertext.len()));
         out.push(SEALED_BOX_VERSION);
-        out.extend_from_slice(&self.enc);
+        out.extend_from_slice(self.enc.as_slice());
         out.extend_from_slice(&self.ciphertext);
         out
     }
@@ -55,12 +63,12 @@ impl SealedBox {
         if version != SEALED_BOX_VERSION {
             return Err(Error::UnsupportedVersion(version));
         }
-        if rest.len() < KEY_LEN.saturating_add(TAG_LEN) {
+        if rest.len() < ENC_LEN.saturating_add(TAG_LEN) {
             return Err(Error::Malformed("sealed box too short"));
         }
-        let (enc, ciphertext) = rest.split_at(KEY_LEN);
+        let (enc, ciphertext) = rest.split_at(ENC_LEN);
         Ok(Self {
-            enc: <[u8; KEY_LEN]>::try_from(enc).map_err(|_| Error::Malformed("enc"))?,
+            enc: Box::new(<[u8; ENC_LEN]>::try_from(enc).map_err(|_| Error::Malformed("enc"))?),
             ciphertext: ciphertext.to_vec(),
         })
     }
@@ -74,11 +82,17 @@ impl std::fmt::Debug for SealedBox {
     }
 }
 
+/// The wire length of a box around `plaintext_len` bytes.
+#[must_use]
+pub const fn sealed_len(plaintext_len: usize) -> usize {
+    ENC_END + plaintext_len + TAG_LEN
+}
+
 /// Seal `plaintext` to `recipient` for `label`, authenticating `aad`.
 ///
 /// # Errors
 ///
-/// [`Error::InvalidKey`] for a degenerate recipient key,
+/// [`Error::InvalidKey`] for a recipient key that does not decode,
 /// [`Error::Randomness`] when no randomness is available.
 pub fn seal(
     recipient: &PublicKey,
@@ -97,7 +111,7 @@ pub fn seal(
             _ => Error::Seal,
         })?;
     Ok(SealedBox {
-        enc: <[u8; KEY_LEN]>::try_from(enc.as_slice()).map_err(|_| Error::Seal)?,
+        enc: Box::new(<[u8; ENC_LEN]>::try_from(enc.as_slice()).map_err(|_| Error::Seal)?),
         ciphertext,
     })
 }
@@ -117,7 +131,7 @@ pub fn open(
     let sk = HpkePrivateKey::new(recipient.expose_secret().to_vec());
     suite()
         .open(
-            &sealed.enc,
+            sealed.enc.as_slice(),
             &sk,
             label.as_bytes(),
             aad,
@@ -163,7 +177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hpke_boxes_bind_label_aad_and_recipient_and_match_rfc9180() {
+    fn hybrid_boxes_bind_label_aad_and_recipient() {
         {
             let alice = SecretKey::generate().unwrap();
             let bob = SecretKey::generate().unwrap();
@@ -175,6 +189,7 @@ mod tests {
             )
             .unwrap();
             let bytes = sealed.to_bytes();
+            assert_eq!(bytes.len(), sealed_len(5));
             assert_eq!(bytes.first(), Some(&SEALED_BOX_VERSION));
             assert_eq!(
                 &open_bytes(&alice, Label::ServerEnrollOffer, b"aad", &bytes)
@@ -202,14 +217,23 @@ mod tests {
                 open_bytes(&alice, Label::ServerEnrollOffer, b"aad", &tampered),
                 Err(Error::Authentication)
             );
+            let mut classical = bytes.clone();
+            if let Some(first) = classical.first_mut() {
+                *first = 1;
+            }
             assert!(matches!(
-                SealedBox::from_bytes(&[2, 0, 0]),
-                Err(Error::UnsupportedVersion(2))
+                SealedBox::from_bytes(&classical),
+                Err(Error::UnsupportedVersion(1))
             ));
             assert!(SealedBox::from_bytes(&bytes[..20]).is_err());
         }
+        // Phase `a_key_that_is_no_x_wing_key_is_refused`.
         {
-            assert!(seal(&PublicKey::from_bytes([0; 32]), Label::KeyWrap, b"", b"x").is_err());
+            assert!(PublicKey::from_slice(&[0; 32]).is_err());
+            assert!(
+                PublicKey::from_slice(&[0xff; crate::keys::PUBLIC_KEY_LEN]).is_err(),
+                "ML-KEM's modulus check refuses an out-of-range key"
+            );
         }
     }
 }

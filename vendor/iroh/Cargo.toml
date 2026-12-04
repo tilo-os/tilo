@@ -90,6 +90,7 @@ tls-aws-lc-rs = [
     "iroh-dns/tls-aws-lc-rs",
 ]
 tls-ring = [
+    "dep:tilo-seal",
     "noq/ring",
     "iroh-relay/tls-ring",
     "iroh-dns/tls-ring",
@@ -193,6 +194,13 @@ path = "tests/integration.rs"
 [[test]]
 name = "patchbay"
 path = "tests/patchbay.rs"
+
+[dependencies.tilo-seal]
+# TILO PATCH: the X25519MLKEM768 hybrid key exchange of the `tls-ring` provider.
+version = "0.1.0"
+path = "../../crates/core/tilo-seal"
+features = ["tls"]
+optional = true
 
 [dependencies.axum]
 version = "0.8"

@@ -171,7 +171,7 @@ pub fn qualifying_data(
     cert: &DeviceCert,
     challenge: &Challenge,
     boot_id: &BootId,
-    ephemeral_public: &[u8; 32],
+    ephemeral_public: &[u8],
 ) -> Result<[u8; 32], AttestError> {
     let cert = device_cert_signing_digest(cert).map_err(|_| AttestError::NotAQuote)?;
     digest(

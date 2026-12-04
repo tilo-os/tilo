@@ -17,11 +17,17 @@ path = "src/lib.rs"
 # (deny.toml `[bans]`). Every other crate seals
 # through the typed API here.
 [dependencies]
-# RFC 9180 HPKE. The same implementation (and Rust-Crypto backend) OpenMLS
-# already uses, so sealing adds no new cryptographic code to the build.
-hpke-rs = { version = "0.7", default-features = false, features = ["rustcrypto", "std"] }
+# RFC 9180 HPKE over the X-Wing hybrid KEM (X25519 + ML-KEM-768). The same
+# implementation (and Rust-Crypto backend) OpenMLS uses; its `experimental`
+# feature is what compiles the X-Wing and ML-KEM KEMs in.
+hpke-rs = { version = "0.7", default-features = false, features = ["rustcrypto", "std", "experimental"] }
 hpke-rs-crypto = { version = "0.7", default-features = false, features = ["std"] }
-hpke-rs-rust-crypto = { version = "0.7", default-features = false, features = ["std"] }
+hpke-rs-rust-crypto = { version = "0.7", default-features = false, features = ["std", "experimental"] }
+# The X-Wing key schedule, to derive a recipient's public key from its seed.
+x-wing = { version = "0.1", default-features = false, features = ["zeroize"] }
+# ML-KEM-768 for the X25519MLKEM768 TLS key exchange (`tls`).
+ml-kem = { version = "0.3", default-features = false, features = ["hazmat", "zeroize"], optional = true }
+rustls = { workspace = true, optional = true }
 # At-rest AEAD with 192-bit random nonces.
 chacha20poly1305.workspace = true
 # Password-derived keys.
@@ -51,8 +57,16 @@ subtle = "2.6"
 zeroize.workspace = true
 thiserror.workspace = true
 
+[features]
+# The X25519MLKEM768 hybrid key exchange for rustls (`tls`).
+tls = ["dep:rustls", "dep:ml-kem"]
+
 [lints]
 workspace = true
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rustls = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

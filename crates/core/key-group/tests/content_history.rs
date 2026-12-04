@@ -234,19 +234,29 @@ fn joining_transfers_the_current_state_and_keys_not_the_history() {
             host.total_bytes(),
         )
     };
-    let (small_keys, _, _, _) = join_cost(10);
+    let (small_keys, small_join, small_state, small_history) = join_cost(10);
     let (large_keys, join_bytes, state_bytes, history_bytes) = join_cost(1000);
     // Key material depends on the membership epochs, not on the op count.
     assert_eq!(small_keys, large_keys);
     // The join is O(current state + key material): the snapshot plus a
-    // Welcome and a few keys, a fraction of the op history.
+    // Welcome and a few keys.
     assert!(
         join_bytes < state_bytes + 16 * 1024,
         "join {join_bytes} for state {state_bytes}"
     );
+    // A hundred times the ops grows the join by what the state grew, and the
+    // history by far more: the join does not carry the history. Compared as
+    // growth, so the fixed size of a Welcome and its hybrid keys drops out.
+    let join_growth = join_bytes - small_join;
+    let state_growth = state_bytes - small_state;
+    let history_growth = history_bytes - small_history;
     assert!(
-        join_bytes * 5 < history_bytes,
-        "join {join_bytes} vs history {history_bytes}"
+        join_growth <= state_growth + 1024,
+        "join grew {join_growth} for state growth {state_growth}"
+    );
+    assert!(
+        join_growth * 5 < history_growth,
+        "join grew {join_growth} vs history growth {history_growth}"
     );
 }
 

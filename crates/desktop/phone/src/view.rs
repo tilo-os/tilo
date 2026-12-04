@@ -356,8 +356,9 @@ pub fn read_shell() {
             .name("tilo-phone-shell".into())
             .spawn(|| {
                 // A read that panics still ends the wait: the window shows why, never a
-                // loading state that does not end.
-                let read = std::panic::catch_unwind(shell_packages).unwrap_or_else(|_| {
+                // loading state that does not end. A panic boundary, since a release
+                // build aborts on a panic outside one.
+                let read = tilo_rt::panic_boundary::isolate(shell_packages).unwrap_or_else(|_| {
                     Err("reading the shell stopped on an internal failure".to_owned())
                 });
                 let _ = SHELL.set(read.map(Arc::new));

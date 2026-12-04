@@ -36,7 +36,8 @@
 //! production identity service.
 //!
 //! One fixed ciphersuite: [`crypto::CIPHERSUITE`] =
-//! `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519` (rationale in
+//! `MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519`, hybrid post-quantum
+//! (rationale in
 //! [`crypto`]); negotiation is deferred.
 //!
 //! Welcome, commit, and application-message bytes are TLS-CODEC

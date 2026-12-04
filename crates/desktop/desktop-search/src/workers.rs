@@ -245,9 +245,9 @@ impl SearchWorkers {
         let spawned = self.background.spawn("tilo-search", move || {
             let began = tilo_process_services::time::now();
             // A source that panics answers nothing rather than taking the
-            // worker down with it.
-            let hits =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(query)).unwrap_or_default();
+            // worker down with it: a panic boundary, since a release build
+            // aborts on a panic outside one.
+            let hits = tilo_rt::panic_boundary::isolate(query).unwrap_or_default();
             let ended = tilo_process_services::time::now();
             let waited = began.saturating_duration_since(asked_at);
             let took = ended.saturating_duration_since(began);

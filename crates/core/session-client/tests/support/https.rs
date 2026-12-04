@@ -17,17 +17,15 @@ pub struct DevHttps {
 
 impl DevHttps {
     pub fn new(addr: SocketAddr, person: [u8; 32]) -> Arc<Self> {
-        let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .dangerous()
-        .with_custom_certificate_verifier(tilo_runtime::device::keep::web::trusting_person(
-            person,
-            tilo_user_identity::RevocationList::new(),
-        ))
-        .with_no_client_auth();
+        let mut config = rustls::ClientConfig::builder_with_provider(tilo_net::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(tilo_runtime::device::keep::web::trusting_person(
+                person,
+                tilo_user_identity::RevocationList::new(),
+            ))
+            .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Arc::new(Self {
             addr,

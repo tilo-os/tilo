@@ -100,6 +100,7 @@ tls-aws-lc-rs = [
     "iroh-dns/tls-aws-lc-rs",
 ]
 tls-ring = [
+    "dep:tilo-seal",
     "noq/ring",
     "rustls/ring",
     "tokio-rustls/ring",
@@ -129,6 +130,13 @@ path = "tests/relay_hyper.rs"
 [[test]]
 name = "runtime_auth"
 path = "tests/runtime_auth.rs"
+
+[dependencies.tilo-seal]
+# TILO PATCH: the X25519MLKEM768 hybrid key exchange of the `tls-ring` provider.
+version = "0.1.0"
+path = "../../crates/core/tilo-seal"
+features = ["tls"]
+optional = true
 
 [dependencies.blake3]
 version = "1.8.2"

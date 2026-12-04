@@ -154,9 +154,10 @@ pub(crate) fn https_server_config(
     Ok(config)
 }
 
-/// The crypto provider the listener uses.
+/// The crypto provider the listener uses: Tilo's one, with the hybrid
+/// post-quantum key exchange first.
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    tilo_net::crypto_provider()
 }
 
 fn certified(

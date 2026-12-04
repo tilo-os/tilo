@@ -1,9 +1,15 @@
 //! `tilo-seal` — the single reviewed home for Tilo's sealing constructions.
 //!
-//! * [`hpke`]: seal to an X25519 public key with RFC 9180 HPKE (base mode,
-//!   X25519-HKDF-SHA256, ChaCha20-Poly1305). Used for anything addressed to
-//!   a device or member key: enrollment offers, per-device secrets, key
-//!   history for channel joiners.
+//! * [`hpke`]: seal to a hybrid post-quantum public key with RFC 9180 HPKE
+//!   (base mode, X-Wing = X25519 + ML-KEM-768, HKDF-SHA256,
+//!   ChaCha20-Poly1305). Used for anything addressed to a device or member
+//!   key: enrollment offers, per-device secrets, key history for channel
+//!   joiners.
+//! * `tls` (feature `tls`): the `X25519MLKEM768` hybrid key exchange every
+//!   Tilo TLS and QUIC connection offers first.
+//! * [`device_box`]: classical X25519 HPKE to a device known only by its
+//!   Ed25519 identity key, the one public-key seal without a post-quantum
+//!   half.
 //! * [`content`]: content a record references, sealed in chunks under a
 //!   fresh key its reference carries.
 //! * [`envelope`]: at-rest XChaCha20-Poly1305 envelopes under a symmetric
@@ -38,6 +44,7 @@
 
 pub mod compat;
 pub mod content;
+pub mod device_box;
 pub mod discord_voice;
 pub mod envelope;
 pub mod error;
@@ -46,12 +53,16 @@ pub mod keys;
 pub mod label;
 pub mod live;
 pub mod secret_service;
+#[cfg(feature = "tls")]
+pub mod tls;
 pub mod web;
 pub mod wrapped;
 
 pub use envelope::{Context, PasswordParams};
 pub use error::{Error, Result};
 pub use hpke::SealedBox;
-pub use keys::{KeyId, PublicKey, SecretKey, SymmetricKey, fill_random};
+pub use keys::{
+    KeyId, PUBLIC_KEY_LEN, PublicKey, SecretKey, SymmetricKey, fill_random, x25519_public_key,
+};
 pub use label::Label;
 pub use wrapped::{Frame, FrameError, migration_password};

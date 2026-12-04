@@ -109,6 +109,8 @@ pub struct KeyGroup {
 /// does not allow.
 fn group_create_config() -> MlsGroupCreateConfig {
     MlsGroupCreateConfig::builder()
+        .ciphersuite(CIPHERSUITE)
+        .capabilities(crate::crypto::capabilities())
         .use_ratchet_tree_extension(true)
         .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
         .build()
@@ -851,10 +853,15 @@ impl KeyGroup {
         let group = staged
             .into_group(&member.provider)
             .map_err(Error::openmls)?;
-        // Sanity: joined group's ciphersuite must match our fixed
-        // `CIPHERSUITE` — we never negotiate, so a mismatch means a peer
-        // with a different build is on the wire.
-        debug_assert_eq!(group.ciphersuite(), CIPHERSUITE);
+        // The joined group's ciphersuite must be our fixed `CIPHERSUITE`: we
+        // never negotiate, so another one is a peer of another build or a
+        // downgrade to a classical suite, refused in every build.
+        if group.ciphersuite() != CIPHERSUITE {
+            return Err(Error::InvalidState(format!(
+                "a Welcome into a group under {:?}, not the hybrid suite",
+                group.ciphersuite()
+            )));
+        }
         let mut joined = Self {
             workspace,
             member,

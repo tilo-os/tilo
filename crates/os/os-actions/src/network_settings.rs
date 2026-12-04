@@ -748,9 +748,9 @@ pub fn wireguard_public_key(private: &str) -> Result<String, String> {
 }
 
 fn public_of(bytes: [u8; 32]) -> Result<String, String> {
-    tilo_seal::SecretKey::from_bytes(bytes)
-        .public_key()
-        .map(|public| base64_of(public.as_bytes()))
+    // WireGuard fixes plain X25519 peer keys.
+    tilo_seal::x25519_public_key(&bytes)
+        .map(|public| base64_of(&public))
         .map_err(|error| format!("not a WireGuard key: {error}"))
 }
 

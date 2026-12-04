@@ -128,7 +128,7 @@ fn attest_for(
     cert: &DeviceCert,
     challenge: &Challenge,
     boot_id: BootId,
-    ephemeral_public: &[u8; 32],
+    ephemeral_public: &[u8],
     transcript: &mut Transcript,
 ) -> Option<attest::Quote> {
     let Some(source) = source else {

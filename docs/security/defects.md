@@ -16,8 +16,10 @@ was wrong: file:line citations in a description are as found, and the current so
 the status note below it.
 
 Statuses, current paths and regression-test names were last reconciled against source on
-2026-10-14. That reconciliation read code and tests; it ran no installed, booted or deployed
-qualification, and a status note never claims one unless it names the receipt.
+2026-12-03 for P1-3, P1-4, P1-6, P1-8, P1-10, P2-1, P2-3b, P2-3c, P2-7, P2-8 and P2-9, and for the
+cryptographic entries P1-14 and P2-11; the rest were last reconciled on 2026-10-14. Neither pass
+ran an installed, booted or deployed qualification, and a status note never claims one unless it
+names the receipt.
 
 ---
 
@@ -499,19 +501,23 @@ acknowledges the already durable targeted governance outbox. The ciphertext
 document server is intentionally not that adapter; it must never broadcast
 Welcome bytes.
 
-**Production adapter now present.** `crates/core/app-host/src/workspace_keys.rs`
-runs a key holder (`key_group::GroupPeer`) for every workspace a device takes part in: it
+**Production adapter now present.** `key_group::WorkspaceKeys`
+(`crates/core/key-group/src/encryption.rs`, started by the session in
+`crates/core/session-client/src/session.rs`) runs a key holder (`key_group::GroupPeer`,
+`crates/core/key-group/src/peer.rs`) for every workspace a device takes part in: it
 reconciles each MLS group with the workspace's access policy, so an invite, a removal, a role change
 that ends access or a revoked device becomes a commit (`GroupPeer::reconcile`, which stages
 removals and admissions in one commit through `KeyGroup::stage_commit`), and it publishes the
 commit over the workspace transport (`NeighbourMsg::MlsGovernance`) until the transport takes it. Held by
-that module's `an_announced_revocation_is_enforced_at_once_and_idle_groups_park`,
-`a_new_channel_is_encrypted_from_creation_and_follows_the_policy`,
+`crates/core/key-group/src/encryption_tests.rs`:
+`an_announced_revocation_is_enforced_at_once_and_idle_groups_park`,
 `delivery_survives_a_network_outage` and
-`observing_live_keys_never_opens_a_channel_or_rejoins_after_removal`, plus
+`observing_live_keys_never_opens_a_group_or_rejoins_after_removal`, plus
 `key-group/tests/content_history.rs::removed_member_cannot_read_content_sealed_after_removal`.
 Key holders admit per workspace; Read inside a workspace is no key boundary, see `P1-11`.
-Provisioning and recovery UX were not assessed by this reconciliation.
+Provisioning and recovery UX were not assessed by this reconciliation. A session whose key
+state does not open holds no keys (nothing opens, nothing is sealed) and now logs why
+(`session.rs::open_keys`).
 
 ---
 
@@ -529,7 +535,16 @@ in `crates/desktop/session/`, `crates/ui/ui-core/`, or `apps/`. Roles are theref
 `Space` (`crates/core/collab-types/src/space.rs`) has zero consumers outside its own crate and
 tests. A channel-browser widget with no shell call site has since been removed.
 
-**Resolved.** Both production ingress paths now call
+**Resolved; the path differs from the first fix.** The ingress paths named below no longer
+exist, and `collab_admission::validate_admitted_inbound_op` has no production caller. A workspace
+write is checked where every device takes it in:
+`crates/core/tilo-peer-state/src/state/admitting.rs` verifies its signature and time
+(`collab_types::validator::verify_inbound_time`, five minutes of skew for a live write, any age
+for kept history) and its per-author sequence (`validate_log`), after `authorize_document` has
+decided the author's role; `state/joined.rs` refuses an op whose author is not the link's
+device. The paragraph below is the first fix, kept as written.
+
+**First fix.** Both production ingress paths now call
 `validate_admitted_inbound_op` before recording or fanning out an operation.
 The network broker validates the certified route and current workspace role;
 the collaboration broker uses the independently admitted join identity and the
@@ -598,6 +613,15 @@ process and no record.
 
 Identity storage uses the standard libsecret `secret-tool` client when an
 unlocked freedesktop Secret Service is available.
+
+**Still open: the device-context store.** `crates/integrations/accounts/src/sealed_blob.rs`
+seals a person's per-device context under a key it always keeps as an owner-only `vault.key`
+beside the ciphertext (`VaultBackend::LocalFile`), for `person-services`
+(`person_device_context.rs`). Switching it to `VaultBackend::for_session()` does not close it:
+the daemon that runs `person-services` has no Secret Service session, and one keyring item per
+format would be shared by every person on the machine. The fix is a key held by the person: one
+derived from the person's root, as `IdentityRecord::secret_sync_key` is, or sealed to it. The
+same holds for `accounts/src/vault.rs::explicit_root_backend` outside Windows.
 
 ---
 
@@ -737,7 +761,12 @@ since changed to `panic = "unwind"` so the compositor can restart its collaborat
 **Residual:** `OffscreenRenderer::render` still `expect`s internally (`crates/ui/ui-base/src/offscreen.rs`, the
 `render_to_texture` and buffer-map paths). Those were nominally inside the same dead
 `catch_unwind`s, so nothing regressed, but a mid-render driver failure still aborts a release
-build. The `catch_unwind` pair in `crates/core/key-group/src/group.rs:237,379` (now `:523`,
+build. Three later sites repeated the original mistake, a bare `catch_unwind` that a release build
+never reaches because the hook aborts first: a search source
+(`crates/desktop/desktop-search/src/workers.rs`), onboarding's identity work
+(`crates/desktop/onboarding-session/src/ceremony.rs`) and the phone shell's read
+(`crates/desktop/phone/src/view.rs`). Each now runs inside `tilo_rt::panic_boundary::isolate`, so
+its recovery holds in release as it did in debug. The `catch_unwind` pair in `crates/core/key-group/src/group.rs:237,379` (now `:523`,
 `:710`) was checked
 and is *not* the same defect: it absorbs an openmls `debug_assert!(false, …)` that only fires in
 debug builds, which is where `catch_unwind` works.
@@ -809,6 +838,13 @@ other's publishes. Held by
 `crates/desktop/network-actor/src/behaviour.rs::tests::device_key_persists_and_is_never_replaced`
 (phase `liveness_and_salt_are_stable`) and
 `crates/core/neighbour-wire/src/lib.rs::tests::peer_handle_is_fnv1a_of_the_device_key`.
+
+**Residual, read 2026-12-03.** Frames that carry no signature of their own (content wants,
+liveness, presence) still name their device by the 64-bit handle, and
+`crates/core/tilo-peer-state/src/frames.rs::from_device` matches on it. Its one caller,
+`direct.rs::already_theirs`, decides only whether a frame goes back to the device it came from;
+a colliding device misses an echo, and no authority rests on it. The two
+`crates/desktop/session/...` and `network-actor` tests named above went with that code.
 
 ## P2-2 — Corrupt peer-key file silently rotates identity
 
@@ -900,7 +936,10 @@ that handshake's own tests (`a_removed_device_is_told_so_before_its_hello_is_clo
 `a_refusal_that_says_why_is_held_until_its_device_let_go_of_the_stream`), and
 `crates/core/tilo-server-protocol/src/auth.rs::tests::a_refusal_says_why_only_where_the_refusal_already_tells`.
 
-**Not built.** Every other refusal at the handshake is still closed with nothing said: a person
+**Since built.** `HelloRefusal` (`crates/core/tilo-server-protocol/src/auth.rs`) now also says
+`CertificateRejected` and `NotAdmitted`. The paragraph below describes the source before that.
+
+**Not built (at the time).** Every other refusal at the handshake is still closed with nothing said: a person
 the server no longer admits, and a certificate that expired or does not verify. Such a device
 reads a server that is away until it was refused three times in a row, and a page that has not got
 in yet says "Can't reach …" meanwhile.
@@ -910,6 +949,11 @@ certificate where its person is admitted, before any proof of its key. The refus
 told them as much, since nothing else refuses that certificate there.
 
 ## P2-3c — A withdrawn delegation's work is kept by its cut; what a copy took before it heard of the withdrawal stays
+
+**Subject removed, 2026-12-03.** `work_delegation.rs`, `state/work_delegations.rs` and
+`withdrawal_base_tests.rs` no longer exist; nothing in the source names a `WorkDelegation`. An
+agent's standing is withdrawn in `crates/core/tilo-peer-state/src/standing.rs`, which this
+reconciliation did not audit against the gap below. The entry is kept as written.
 
 A member lets a server take their work in a workspace by a delegation their own device signs, and
 takes it back by a withdrawal (`crates/core/collab-types/src/work_delegation.rs`,
@@ -1084,12 +1128,24 @@ and installs polkit (`os/Containerfile`). Recorded as the gap between the design
 not as an exploitable path: who may use either is decided by the image's account and polkit
 configuration, which this entry does not assess.
 
+**Still open, read 2026-12-03.** Beyond the package, `sudo` is a path the image uses: the
+installer re-executes itself through `sudo -n` under a live-medium sudoers drop-in
+(`os/usr/libexec/tilo-install`, `os/usr/share/tilo/installer-sudoers`), and `tilo-power`,
+`tilo-firstboot-user`, `tilo-recovery` and `tilo-deployment` name it too. Removing it means
+moving each to a polkit action or a transient system unit (the installer already runs its
+privileged work in one), then dropping `sudo` from the allowlist; it needs an image build and
+an install proof, so it is not done in source alone.
+
 ## P2-8 — Hardware shadow stacks are an x86-64 property only
 
 [architecture.md](architecture.md) lists hardware shadow stacks in the image-wide Tier 0.
 `os/kernel/config-fragments/x86_64.config` enables `X86_USER_SHADOW_STACK` and `X86_KERNEL_IBT`;
 `aarch64.config` says ARM pointer authentication and BTI are not equivalents and makes no such
 guarantee. ARM64 builds therefore lack this layer.
+
+**Still open, read 2026-12-03.** ARM's Guarded Control Stack (`CONFIG_ARM64_GCS`, Linux 6.13 and
+later, with glibc support) is the counterpart. Enabling it needs the fragment, a line in
+`os/tests/kernel_hardening_invariants.sh`, and a kernel build that proves the symbol resolves.
 
 ## P1-12 — A filesystem grant covering the home directory reaches Tilo's private stores
 
@@ -1215,6 +1271,47 @@ rollback PIN, the disk passphrase and the questions `tilo-boot-signin other-ways
 carries after "Can't sign in" still go through Plymouth's password request.
 
 ---
+
+## P1-14 — Every signature is Ed25519 alone
+
+[architecture.md](architecture.md) §2.4 says a signature that grants authority is Ed25519 and
+ML-DSA-65 together. As built, every one is Ed25519 alone: the person's root and its statements
+(`crates/core/tilo-user-identity`), device certificates (`DeviceCert`, `cert.rs`, a 32-byte
+`device_public_key` and a 64-byte `signature`), signed ops and governance frames
+(`crates/core/collab-types`), MLS leaf credentials (`crates/core/key-group/src/crypto.rs`) and
+`.tapp` publisher roots (`crates/core/tilo-app-package/src/signed.rs`, a fixed 205-byte root).
+A quantum computer that breaks Ed25519 can forge any of them once it exists.
+
+Unlike encryption, a signature is not exposed by being recorded today: a forgery needs the
+quantum computer at the time it is checked. That is why the key exchanges were moved first. The
+fix is one change to the identity spine, since every other signature hangs off a root or device
+key: each key gains an ML-DSA-65 half (derived from the same seed under its own label, so a device
+keeps one secret), certificates carry both public keys, and every signer and verifier requires
+both signatures. The browser's root (`crates/core/tilo-browser-runtime/src/root_identity.rs`)
+holds its key in WebCrypto, which has no ML-DSA, and needs the half in WASM.
+
+## P2-11 — A box addressed to a device by its identity key is X25519 alone
+
+Every box sealed to a recipient's own public key is X-Wing (X25519 + ML-KEM-768,
+`crates/core/tilo-seal/src/hpke.rs`) except those addressed to a device known only by its
+Ed25519 identity key, which a certificate names and nothing else. Those use
+`crates/core/tilo-seal/src/device_box.rs`, HPKE over the key's X25519 form: one sender's media
+keys (`collab-types/src/content_keys/endpoint.rs`), text a hosted browser releases to a window
+(`key-group/src/released_text.rs`), Wi-Fi passphrases shared between a person's devices
+(`tilo-workspace-service/.../person_workspace/wifi.rs`) and LAN discovery probes and replies
+(`endpoint-reachability/src/lan/wire.rs`). A recording of them opens to a quantum computer.
+Closing it needs the certificate to carry the device's X-Wing public key, which is the same
+certificate change as P1-14.
+
+**What is hybrid post-quantum, as of 2026-12-03.** Recorded traffic and stored boxes below stay
+closed unless both X25519 and ML-KEM-768 are broken:
+`tilo_seal::hpke` (X-Wing: backups' key slots, the boot-unlock half and its release, server floor
+keys, the secret-sync key); MLS (`MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519`, so every
+workspace's content keys); and every rustls connection Tilo opens, device QUIC through iroh and
+its relays included (`tilo_seal::tls`, `X25519MLKEM768` first, the classical groups behind it for
+a peer that offers nothing else). Held by `tilo-seal`'s `hybrid_boxes_bind_label_aad_and_recipient`,
+`keys_expand_as_x_wing_and_never_debug_secret_bytes` (the draft's vector) and
+`a_tls_handshake_negotiates_the_hybrid_group`.
 
 ## Not defects, recorded to prevent regression
 

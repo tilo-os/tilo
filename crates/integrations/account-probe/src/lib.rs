@@ -585,17 +585,15 @@ mod tests {
         let cert_der = certified.cert.der().clone();
         let key_der =
             rustls::pki_types::PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der());
-        let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .expect("protocol versions")
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert_der.clone()],
-            rustls::pki_types::PrivateKeyDer::Pkcs8(key_der),
-        )
-        .expect("server certificate");
+        let server = rustls::ServerConfig::builder_with_provider(tilo_net::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![cert_der.clone()],
+                rustls::pki_types::PrivateKeyDer::Pkcs8(key_der),
+            )
+            .expect("server certificate");
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert_der).expect("trust test certificate");
         (server, roots)

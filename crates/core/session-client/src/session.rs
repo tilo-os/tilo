@@ -2925,7 +2925,12 @@ fn open_keys(
         },
         directory(),
     )
-    .unwrap_or_else(|_| key_group::WorkspaceKeys::without_store(directory()))
+    .unwrap_or_else(|error| {
+        // Holding no keys fails closed: nothing opens and nothing is sealed.
+        // Said, so a session that reads no channel says why.
+        tracing::error!(%error, "the channels' key state did not open; this session holds no keys");
+        key_group::WorkspaceKeys::without_store(directory())
+    })
 }
 
 /// The key service of a session beside its device's own that was handed none of the device's

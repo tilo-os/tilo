@@ -101,41 +101,64 @@ impl std::fmt::Debug for KeyId {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PublicKey([u8; KEY_LEN]);
+/// Length of a recipient's public key: an X-Wing encapsulation key, the
+/// ML-KEM-768 encapsulation key followed by the X25519 public key.
+pub const PUBLIC_KEY_LEN: usize = x_wing::ENCAPSULATION_KEY_SIZE;
+
+/// A recipient's public key for [`crate::hpke`]: an X-Wing (X25519 +
+/// ML-KEM-768) encapsulation key. A box sealed to it stays closed unless
+/// both X25519 and ML-KEM-768 are broken.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct PublicKey(Box<[u8; PUBLIC_KEY_LEN]>);
 
 impl PublicKey {
-    /// Wrap 32 public-key bytes.
-    pub const fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
-        Self(bytes)
+    /// Wrap [`PUBLIC_KEY_LEN`] public-key bytes.
+    pub fn from_bytes(bytes: [u8; PUBLIC_KEY_LEN]) -> Self {
+        Self(Box::new(bytes))
     }
 
-    /// Parse a 32-byte slice.
+    /// Parse a slice of exactly [`PUBLIC_KEY_LEN`] bytes that decodes as an
+    /// X-Wing encapsulation key.
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidKey`] for any other length.
+    /// [`Error::InvalidKey`] for another length or an ML-KEM key that fails
+    /// its validity check.
     pub fn from_slice(bytes: &[u8]) -> Result<Self> {
-        <[u8; KEY_LEN]>::try_from(bytes)
-            .map(Self)
+        x_wing::EncapsulationKey::try_from(bytes).map_err(|_| Error::InvalidKey)?;
+        <[u8; PUBLIC_KEY_LEN]>::try_from(bytes)
+            .map(Self::from_bytes)
             .map_err(|_| Error::InvalidKey)
     }
 
-    pub const fn to_bytes(self) -> [u8; KEY_LEN] {
-        self.0
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.to_vec()
     }
 
-    pub const fn as_bytes(&self) -> &[u8; KEY_LEN] {
+    pub fn as_bytes(&self) -> &[u8; PUBLIC_KEY_LEN] {
         &self.0
+    }
+
+    /// A 32-byte digest naming this key, for records and logs that only need
+    /// to tell keys apart.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        use sha2::Digest as _;
+        sha2::Sha256::new()
+            .chain_update(b"tilo-seal/v2/public-key")
+            .chain_update(self.0.as_slice())
+            .finalize()
+            .into()
     }
 }
 
 impl std::fmt::Debug for PublicKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "PublicKey({}..)", hex::encode(&self.0[..4]))
+        write!(f, "PublicKey({}..)", hex::encode(&self.fingerprint()[..4]))
     }
 }
 
+/// A recipient's private key: the 32-byte X-Wing seed, which expands to
+/// both the ML-KEM-768 and the X25519 private keys.
 #[derive(Clone)]
 pub struct SecretKey(Zeroizing<[u8; KEY_LEN]>);
 
@@ -151,13 +174,12 @@ impl SecretKey {
         Ok(Self(key))
     }
 
-    /// Wrap stored private-key bytes (any 32 bytes are a valid X25519
-    /// scalar; clamping happens inside the primitive).
+    /// Wrap a stored seed. Every 32-byte value is a valid X-Wing seed.
     pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self(Zeroizing::new(bytes))
     }
 
-    /// Copy private-key bytes out of a slice of exactly [`KEY_LEN`] bytes.
+    /// Copy a seed out of a slice of exactly [`KEY_LEN`] bytes.
     ///
     /// # Errors
     ///
@@ -174,12 +196,13 @@ impl SecretKey {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidKey`] if the primitive rejects the scalar (it accepts
-    /// every 32-byte value today).
+    /// Never today: every seed expands to a key pair. The `Result` keeps
+    /// callers ready for a KEM whose key generation can refuse.
     pub fn public_key(&self) -> Result<PublicKey> {
-        let public = HpkeRustCrypto::secret_to_public(KemAlgorithm::DhKem25519, self.0.as_ref())
-            .map_err(|_| Error::InvalidKey)?;
-        PublicKey::from_slice(&public)
+        use x_wing::{Decapsulator as _, KeyExport as _};
+        let decapsulation = x_wing::DecapsulationKey::from(*self.0);
+        let encoded = decapsulation.encapsulation_key().to_bytes();
+        PublicKey::from_slice(encoded.as_slice())
     }
 }
 
@@ -200,12 +223,21 @@ impl std::fmt::Debug for SecretKey {
     }
 }
 
+/// The X25519 public key of a 32-byte scalar (RFC 7748), for protocols
+/// whose wire format fixes plain X25519: WireGuard's peer keys and the
+/// like. Sealing never uses it; [`SecretKey`] is the X-Wing key.
+pub fn x25519_public_key(scalar: &[u8; KEY_LEN]) -> Result<[u8; KEY_LEN]> {
+    let public = HpkeRustCrypto::secret_to_public(KemAlgorithm::DhKem25519, scalar)
+        .map_err(|_| Error::InvalidKey)?;
+    <[u8; KEY_LEN]>::try_from(public.as_slice()).map_err(|_| Error::InvalidKey)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SecretKey, SymmetricKey};
+    use super::{PublicKey, SecretKey, SymmetricKey, x25519_public_key};
 
     #[test]
-    fn keys_match_rfc7748_and_never_debug_secret_bytes() {
+    fn keys_expand_as_x_wing_and_never_debug_secret_bytes() {
         {
             let key = SymmetricKey::from_bytes([0xab; 32]);
             let rendered = format!("{key:?}");
@@ -213,6 +245,29 @@ mod tests {
             let secret = SecretKey::from_bytes([0xcd; 32]);
             let rendered = format!("{secret:?}");
             assert!(!rendered.contains("cdcd"), "{rendered}");
+        }
+        // Phase `x_wing_public_key_matches_the_draft_vector`.
+        {
+            use sha2::Digest as _;
+            // draft-connolly-cfrg-xwing-kem, test vector 1: its seed, and the
+            // SHA-256 of its 1216-byte encapsulation key.
+            let seed: [u8; 32] =
+                hex::decode("7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26")
+                    .unwrap()
+                    .try_into()
+                    .unwrap();
+            let public = SecretKey::from_bytes(seed).public_key().unwrap();
+            assert_eq!(
+                hex::encode(sha2::Sha256::digest(public.as_bytes())),
+                "2e816deebcd76c5c80d0cd2d174478871658e8e2ff42bc9d4a6e486372e856bb",
+                "the whole encapsulation key of the draft's vector"
+            );
+            assert_eq!(
+                PublicKey::from_slice(public.as_bytes()).unwrap(),
+                public,
+                "a derived key parses back"
+            );
+            assert!(PublicKey::from_slice(&public.as_bytes()[1..]).is_err());
         }
         // Phase `x25519_public_key_matches_rfc7748_vector`.
         {
@@ -222,9 +277,8 @@ mod tests {
                     .unwrap()
                     .try_into()
                     .unwrap();
-            let pk = SecretKey::from_bytes(sk).public_key().unwrap();
             assert_eq!(
-                hex::encode(pk.to_bytes()),
+                hex::encode(x25519_public_key(&sk).unwrap()),
                 "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
             );
         }

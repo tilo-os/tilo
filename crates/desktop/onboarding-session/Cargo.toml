@@ -11,6 +11,8 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+# `panic_boundary::isolate`: a release build aborts on any panic outside one.
+tilo-rt.workspace = true
 tilo-ui-file-picker = { version = "0.1.0", path = "../../ui/ui-file-picker" }
 anyhow.workspace = true
 automerge.workspace = true

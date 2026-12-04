@@ -371,7 +371,7 @@ impl Unlock {
         published: &MergedUnlock,
         boot_cert_digest: &[u8; 32],
         request_digest: &[u8; 32],
-        ephemeral_public: &[u8; 32],
+        ephemeral_public: &[u8],
     ) -> Option<Release> {
         if !ownership.key_holder {
             return None;
@@ -871,7 +871,7 @@ struct PendingUnlock {
     device_public_key: [u8; 32],
     slot: SlotId,
     boot_id: BootId,
-    ephemeral_public: [u8; 32],
+    ephemeral_public: Vec<u8>,
     expires_at_ns: u64,
 }
 
@@ -1095,7 +1095,7 @@ impl UnlockSibling {
                 device_public_key: device,
                 slot: request.slot,
                 boot_id: request.boot_id,
-                ephemeral_public: request.ephemeral_public,
+                ephemeral_public: request.ephemeral_public.clone(),
                 expires_at_ns: now_ns.saturating_add(APPROVAL_TIMEOUT_NS),
             },
             enrolment,

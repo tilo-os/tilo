@@ -9,7 +9,7 @@
 //! opens for no other, so an answer that is kept and sent again fills no other page.
 
 use ed25519_dalek::SigningKey;
-use tilo_seal::{Label, SealedBox, SecretKey};
+use tilo_seal::Label;
 use zeroize::Zeroizing;
 
 use crate::{Error, Result};
@@ -68,13 +68,12 @@ pub fn seal_released_text(
         ));
     }
     let recipient = box_recipient(device)?;
-    tilo_seal::hpke::seal(
+    tilo_seal::device_box::seal(
         &recipient,
         Label::ReleasedPageText,
         &bound.aad(&device),
         text.as_bytes(),
     )
-    .map(|sealed| sealed.to_bytes())
     .map_err(Error::ContentCrypto)
 }
 
@@ -90,11 +89,11 @@ pub fn open_released_text(
     sealed: &[u8],
 ) -> Result<Zeroizing<String>> {
     let own = device.verifying_key().to_bytes();
-    let opened = tilo_seal::hpke::open(
-        &SecretKey::from_bytes(device.to_scalar_bytes()),
+    let opened = tilo_seal::device_box::open(
+        &device.to_scalar_bytes(),
         Label::ReleasedPageText,
         &bound.aad(&own),
-        &SealedBox::from_bytes(sealed).map_err(Error::ContentCrypto)?,
+        sealed,
     )
     .map_err(Error::ContentCrypto)?;
     std::str::from_utf8(&opened)
