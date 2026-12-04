@@ -92,9 +92,9 @@ view activity(w: Window) {
     }
 }
 
-/// What changed while the person was away: the work sessions told as outcomes, what a model on
-/// this device made of them, where they left off, and the sources this device hears about each
-/// morning.
+/// What changed while the person was away: a return summary grouped by author (AI agents &
+/// sub-agents vs. human workspace members) with resource links and one-click per-action Undo,
+/// work sessions told as outcomes, an on-device summary, where they left off, and morning sources.
 view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last: State<Text>) {
     if let s = h.summary {
         if s.pending {
@@ -103,9 +103,32 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
         // What this device showed as new is seen once the person says so, so a later visit
         // starts from here rather than counting the same changes again.
         let shown = s.briefs.flat_map(brief -> brief.entries)
+        let all_actions = s.briefs.flat_map(brief -> brief.actions)
+        let agent_actions = all_actions.filter(step -> step.author.relation == .software)
+        let human_actions = all_actions.filter(step -> step.author.relation != .software)
         if not shown.is_empty() {
-            ui.Button("Mark as viewed", icon: .check) {
-                on press: history.mark_viewed(history.history, entries: shown, later: false)
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Text("What changed", role: .title)
+                if not agent_actions.is_empty() {
+                    ui.Badge(
+                        if agent_actions.count() == 1 {
+                            "1 by AI agents"
+                        } else { "{agent_actions.count()} by AI agents" },
+                        tone: .info,
+                    )
+                }
+                if not human_actions.is_empty() {
+                    ui.Badge(
+                        if human_actions.count() == 1 {
+                            "1 by members"
+                        } else { "{human_actions.count()} by members" },
+                        tone: .neutral,
+                    )
+                }
+                spacer()
+                ui.Button("Mark as viewed", icon: .check, role: .primary, size: .small) {
+                    on press: history.mark_viewed(history.history, entries: shown, later: false)
+                }
             }
         }
         if let narrative = s.narrative {
@@ -115,7 +138,7 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
         }
         if let resume = s.resume {
             ui.Section("Where you left off") {
-                row(gap: .related, align: .center) {
+                row(gap: .related, align: .center, wrap: true) {
                     ui.Text(resume.target.label, role: .body)
                     let made_in = resume.app ?? resume.target.app_label
                     if let named = made_in {
@@ -123,7 +146,7 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
                     }
                     ui.Text(when(resume.at_ms), role: .caption, secondary: true)
                     let target = resume.target
-                    ui.Button("Resume") {
+                    ui.Button("Resume", size: .small) {
                         on press: history.open(
                             history.history,
                             id: target.id,
@@ -134,18 +157,39 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
                 }
             }
         }
+        // Return view grouped by author: AI agents & sub-agents separately from human members,
+        // each change with its resource link and one-click per-action Undo.
+        if not agent_actions.is_empty() {
+            ui.Section("AI agents and sub-agents") {
+                for group in author_groups(agent_actions) {
+                    author_change_card(group, true, s.mutations)
+                }
+            }
+        }
+        if not human_actions.is_empty() {
+            ui.Section("Workspace members") {
+                for group in author_groups(human_actions) {
+                    author_change_card(group, false, s.mutations)
+                }
+            }
+        }
         // The work sessions told as outcomes, under the words that say why they are here: the
         // catch-up after time away, or the day's work.
         if not s.briefs.is_empty() {
             ui.Section(if s.away { "While you were away" } else { "Work sessions" }) {
                 for brief in s.briefs {
-                    brief_card(brief, place, first, last)
+                    brief_card(brief, s.mutations, place, first, last)
                 }
             }
         } else if not s.pending {
-            ui.Text("You're caught up", role: .body)
-            ui.Button("See history") {
-                on press: set(place, "history")
+            ui.EmptyState(
+                "You're caught up",
+                icon: .circle_check,
+                message: "No new changes since you last looked.",
+                action: "See history",
+                inline: true,
+            ) {
+                on act: set(place, "history")
             }
         }
         if s.sources_available {
@@ -197,9 +241,131 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
     }
 }
 
+/// Changes grouped under one author for the "What changed" return view.
+type AuthorGroup {
+    key: Text
+    name: Text
+    subtitle: Text
+    actions: List<history.BriefAction>
+}
+
+/// Groups `actions` by author, preserving first-seen order.
+fn author_groups(actions: List<history.BriefAction>) -> List<AuthorGroup> {
+    let out: List<AuthorGroup> = []
+    for step in actions {
+        let key = "{step.author.name}:{step.author.identity}"
+        let label = author_display_name(step.author)
+        let sub = author_subtitle(step.author)
+        if out.any(g -> g.key == key) {
+            out = out.map(
+                g -> if g.key == key {
+                    AuthorGroup(
+                        key: g.key,
+                        name: g.name,
+                        subtitle: g.subtitle,
+                        actions: g.actions + [step],
+                    )
+                } else { g },
+            )
+        } else {
+            out = out + [AuthorGroup(key: key, name: label, subtitle: sub, actions: [step])]
+        }
+    }
+    out
+}
+
+/// Human-readable author name ("You" for the reader themselves).
+fn author_display_name(a: history.Author) -> Text {
+    if a.relation == .reader {
+        std.say("You")
+    } else if a.name.trim() == "" { std.say("Unknown") } else { a.name }
+}
+
+/// Subtitle for an author group: who an agent acted for or what task it worked on.
+fn author_subtitle(a: history.Author) -> Text {
+    if a.relation != .software {
+        return ""
+    }
+    if let task = a.task {
+        if task.trim() != "" {
+            return task
+        }
+    }
+    if a.for_reader {
+        std.say("Acting for you")
+    } else if let behalf = a.on_behalf_of {
+        if behalf.trim() != "" { std.say("Acting for {behalf}") } else { "" }
+    } else { "" }
+}
+
+/// One author's card in the "What changed" return view: author badge, change count, and each
+/// change with its resource link and one-click Undo.
+view author_change_card(group: AuthorGroup, is_agent: Bool, can_mutate: Bool) {
+    let count = group.actions.count()
+    ui.Card(title: group.name) {
+        stack(gap: .tight) {
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Badge(
+                    if is_agent { "AI agent" } else { "Member" },
+                    tone: if is_agent { .info } else { .neutral },
+                )
+                ui.Badge(if count == 1 { "1 change" } else { "{count} changes" }, tone: .neutral)
+                if group.subtitle != "" {
+                    ui.Text(group.subtitle, role: .caption, secondary: true)
+                }
+            }
+            for step in group.actions {
+                what_changed_row(step, can_mutate)
+            }
+        }
+    }
+}
+
+/// One action row inside the "What changed" return view: concise description, timestamp, clickable
+/// resource link, and one-click per-action Undo.
+view what_changed_row(step: history.BriefAction, can_mutate: Bool) {
+    ui.ListRow(
+        title: step.summary,
+        secondary: action_place(step),
+        meta: when(step.at_ms),
+        icon: if step.author.relation == .software { .sparkles } else { .history },
+    ) {
+        trailing: {
+            row(gap: .tight, align: .center) {
+                if let target = step.target {
+                    ui.Button(target.label, icon: .arrow_up_right, size: .small, role: .plain) {
+                        on press: history.open(
+                            history.history,
+                            id: target.id,
+                            kind: target.kind,
+                            label: target.label,
+                        )
+                    }
+                }
+                if can_mutate and step.undoable and step.entry != "" {
+                    ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
+                        on press: history.undo(history.history, from: step.entry, to: step.entry)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where a brief action landed (its app name when known).
+fn action_place(step: history.BriefAction) -> Text {
+    if let t = step.target { t.app_label ?? "" } else { "" }
+}
+
 /// One work session: what it achieved, who did it, and the actions it took. Opening it in
 /// History selects the changes it made, not only the place that lists them.
-view brief_card(brief: history.Brief, place: State<Text>, first: State<Text>, last: State<Text>) {
+view brief_card(
+    brief: history.Brief,
+    can_mutate: Bool,
+    place: State<Text>,
+    first: State<Text>,
+    last: State<Text>,
+) {
     ui.Card(title: brief.title) {
         ui.Text(brief.detail, role: .caption, secondary: true)
         ui.Text(
@@ -211,16 +377,11 @@ view brief_card(brief: history.Brief, place: State<Text>, first: State<Text>, la
             ui.Text("No changes in this work session", role: .caption, secondary: true)
         }
         for step in brief.actions {
-            ui.ListRow(
-                title: step.summary,
-                secondary: step.author.name,
-                meta: when(step.at_ms),
-                icon: .history,
-            )
+            what_changed_row(step, can_mutate)
         }
         if let from = brief.entries.first() {
             if let to = brief.entries.last() {
-                ui.Button("Open in History") {
+                ui.Button("Open in History", size: .small, role: .plain) {
                     on press: set(place, "history").then(set(first, from)).then(set(last, to))
                 }
             }

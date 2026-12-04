@@ -92,6 +92,16 @@ pub struct Invoked {
     pub cost: f64,
     /// What it made or revealed, by each resource's published address (`tl:<app>:<id>`).
     pub made: Vec<String>,
+    /// How long it ran, in milliseconds; 0 while running or unknown.
+    pub duration_ms: i64,
+    /// A compact readable summary of what it answered; empty when none.
+    pub output: String,
+    /// How many changes it made to the workspace's records.
+    pub changes: usize,
+    /// How many of its changes were taken back since.
+    pub undone: usize,
+    /// Whether its changes can still be taken back cleanly.
+    pub undoable: bool,
 }
 
 /// A tilolang line the person ran from a window, as `lines_run(r)` reads it (`host.LineRun`).
@@ -2097,6 +2107,11 @@ impl Runtime {
                             .map(|address| Value::resource(&ResourceRef::published(address)))
                             .collect(),
                     ),
+                    Value::Int(i.duration_ms),
+                    Value::Text(i.output.clone()),
+                    Value::Int(i64::try_from(i.changes).unwrap_or(i64::MAX)),
+                    Value::Int(i64::try_from(i.undone).unwrap_or(i64::MAX)),
+                    Value::Bool(i.undoable),
                 ]))
             })
             .map_or_else(Value::none, Value::some);

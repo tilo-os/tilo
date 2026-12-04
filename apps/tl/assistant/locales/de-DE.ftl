@@ -12,11 +12,45 @@ d-diz5denw = Assistent
     }
 
 d-dfa355zv = Den Assistenten fragen
-    .doc = Schreibt `body` an den Assistenten `who`, in der einen Direktunterhaltung mit ihm, die die erste Nachricht beginnt.
+    .doc = Schreibt `body` an den Assistenten des Arbeitsbereichs in der Direktunterhaltung mit ihm.
     .w-type-a-message-first = Schreib zuerst eine Nachricht
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
 
 d-dfa355zv-body = Text
+
+d-4klzdsem = Unterassistenten fragen
+    .doc = Schreibt `body` an den durch `agent_id` benannten Unterassistenten in seiner eigenen Direktunterhaltung.
+    .w-choose-a-sub-agent-first = Zuerst einen Unterassistenten wählen
+    .w-type-a-message-first = Zuerst eine Nachricht eingeben
+    .w-that-sub-agent-could-not-be = Dieser Unterassistent wurde nicht gefunden
+
+d-4klzdsem-agent_id = Unterassistent
+
+d-4klzdsem-body = Nachricht
+
+d-vsn7ukip = Unterassistenten starten
+    .doc = Bittet den Assistenten des Arbeitsbereichs, einen Unterassistenten für `job` zu starten.
+    .w-say-what-the-job-is-first = Zuerst beschreiben, was erledigt werden soll
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+
+d-vsn7ukip-job = Aufgabe
+
+d-gpigwirq = Unterassistenten anhalten
+    .doc = Hält einen laufenden Unterassistenten anhand von `agent_id` an.
+    .w-choose-a-sub-agent-first = Zuerst einen Unterassistenten wählen
+    .w-that-sub-agent-could-not-be = Dieser Unterassistent wurde nicht gefunden
+
+d-gpigwirq-agent_id = Unterassistent
+
+d-53awvjtt = Assistenten pausieren oder fortsetzen
+    .doc = Pausiert den Hauptassistenten des Arbeitsbereichs oder setzt ihn fort.
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+
+d-qc4ei6op = Anweisungen aktualisieren
+    .doc = Aktualisiert die dauerhaften Anweisungen des Assistenten im Arbeitsbereich.
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+
+d-qc4ei6op-instruction = Anweisung
 
 d-uzdmj7my = Assistenten einrichten
     .doc = Richtet den Assistenten des Arbeitsbereichs über dessen eigene Liste seiner Agenten ein, wie es Chat tut: Was schiefging, steht im Fenster, bis ein Versuch klappt.
@@ -24,17 +58,137 @@ d-uzdmj7my = Assistenten einrichten
 d-pgnszmt6 = Modelleinstellungen öffnen
     .doc = Öffnet die Einstellungen, in denen die Modellanbieter und Schlüssel des Arbeitsbereichs liegen.
 
+d-hjrrt35d = Arbeitsbereichs-Berechtigungen öffnen
+    .doc = Öffnet die Berechtigungen und Freigaben des Arbeitsbereichs in den Einstellungen.
+
 d-aiozyv63 = Ideen
     .w-what-s-on-my-plate-today = Was steht heute bei mir an?
     .w-write-a-note-with-my-ideas = Schreib eine Notiz mit meinen Ideen für diese Woche
     .w-what-changed-in-the-workspace-lately = Was hat sich im Arbeitsbereich zuletzt geändert?
     .w-summarize-my-unread-mail-and-messages = Fasse meine ungelesenen Mails und Nachrichten zusammen
 
+d-4jarpeex = Status des Unterassistenten
+    .w-working = Arbeitet
+    .w-needs-you = Braucht dich
+    .w-failed = Fehlgeschlagen
+    .w-stopped = Angehalten
+    .w-done = Fertig
+
+d-usrn4eqr = Durchlauf-Kopfzeile
+    .w-1-step =  · 1 Schritt
+    .w-steps =  · { $steps } Schritte
+
+d-crgbkhdr = Durchlauf-Fortschritt
+    .w-running-step-of = Schritt { $value } von { $total } läuft
+    .w-waiting-for-your-approval = Wartet auf deine Freigabe
+    .w-stopped-with-an-error = Mit Fehler angehalten
+    .w-stopped = Angehalten
+    .w-completed-of-steps = { $finished } von { $total } Schritten abgeschlossen
+
+d-6nlhiyyc = Durchlauf-Status
+    .w-working = Arbeitet…
+    .w-waiting-for-your-answer = Wartet auf deine Antwort
+    .w-failed = Fehlgeschlagen
+    .w-stopped = Angehalten
+    .w-undone = Rückgängig gemacht
+    .w-done = Fertig
+
+d-7wpxobct = Dauer
+    .w-ms = { $ms } ms
+    .w-s = { $secs } s
+    .w-s-2 = { $secs },{ $tenths } s
+
+d-iyttr7wy = Fehlermeldung
+    .w-this-action-needed-your-confirmation-before = Diese Aktion erforderte vor der Ausführung deine Bestätigung.
+    .w-the-workspace-s-permissions-did-not = Die Berechtigungen des Arbeitsbereichs haben diese Aktion nicht erlaubt.
+    .w-this-step-was-stopped-before-it = Dieser Schritt wurde vor dem Abschluss angehalten.
+    .w-this-step-timed-out-before-answering = Dieser Schritt hat das Zeitlimit vor einer Antwort überschritten.
+
+d-pf4fiiif = Schrittbeschreibung
+    .w-used = { $name } verwendet
+    .w-a-step = Ein Schritt
+
 d-6nibwphv = Fragen
+
+d-6hpex3av = Unterassistenten fragen
+
+d-zgdyptfx = Unterassistenten starten
+
+d-i2z3q6do = Unterassistenten anhalten
+
+d-ph2j2n5e = Assistenten pausieren oder fortsetzen
+
+d-fvxwz3bz = Anweisungen aktualisieren
 
 d-k3y3wvcj = Fenster
     .w-assistant = Assistent
     .w-the-workspace-s-agents-could-not = Die Agenten des Arbeitsbereichs konnten nicht gelesen werden
+
+d-t6uhjun5 = Arbeitsbereich
+    .w-sub-agents = Unterassistenten
+    .w-start-a-sub-agent = Unterassistenten starten
+    .w-skills = Fähigkeiten
+    .w-supervision = Übersicht
+    .w-assistant = Assistent
+    .w-paused = Pausiert
+    .w-all-sub-agents = Alle Unterassistenten
+    .w-active = { $active_subs } aktiv
+    .w-manage = Verwalten
+    .w-active-2 = { $active_count } aktiv
+    .w-needs-you = { $waiting_count } warten auf dich
+    .w-sub-agents-work-in-parallel-on = Unterassistenten arbeiten parallel an gezielten Aufgaben und übernehmen deine Arbeitsbereichs-Freigaben.
+    .w-no-sub-agents-yet = Noch keine Unterassistenten
+    .w-start-a-sub-agent-to-delegate = Starte einen Unterassistenten, um Recherchen, Änderungen oder Hintergrundaufgaben auszulagern, ohne den Hauptchat zu verlassen.
+    .w-inspect = Ansehen
+    .w-stop = Anhalten
+    .w-starts-it-in-your-conversation-and = { $name } startet ihn in deiner Unterhaltung und meldet sich dort zurück, sodass du die Arbeit direkt verfolgen kannst.
+    .w-what-the-sub-agent-should-do = Was der Unterassistent tun soll
+    .w-start = Starten
+    .w-cancel = Abbrechen
+    .w-all-skills = Alle Fähigkeiten
+    .w-active-3 = { $count } aktiv
+    .w-skills-define-repeatable-workflows-output-formats = Fähigkeiten beschreiben wiederkehrende Abläufe, Ausgabeformate und bevorzugte Modelle für deinen Assistenten und seine Unterassistenten.
+    .w-active-4 = Aktiv
+    .w-resume-assistant = Assistenten fortsetzen
+    .w-pause-assistant = Assistenten pausieren
+    .w-is-paused = { $name } ist pausiert
+    .w-is-on = { $name } ist aktiv
+    .w-model = Modell
+    .w-chosen-in-settings = In den Einstellungen gewählt
+    .w-change-in-settings = In den Einstellungen ändern
+    .w-spent-today = Heute ausgegeben
+    .w-capabilities-and-grants = Fähigkeiten und Freigaben
+    .w-the-assistant-acts-within-your-workspace = Der Assistent handelt im Rahmen deiner Arbeitsbereichs-Berechtigungen und fragt vor Aktionen nach, die eine Freigabe erfordern.
+    .w-acts-for = Handelt für { $acts_for }
+    .w-up-to-sub-agents = Bis zu { $at_once } Unterassistenten
+    .w-depth = Tiefe { $depth }
+    .w-approved-devices = { $approved_devices } freigegebene Geräte
+    .w-awaiting-approval = { $pending_devices } warten auf Freigabe
+    .w-workspace-permissions = Arbeitsbereichs-Berechtigungen
+    .w-instructions = Anweisungen
+    .w-how-your-assistant-should-work-in = Wie dein Assistent in diesem Arbeitsbereich arbeiten soll
+    .w-save-instructions = Anweisungen speichern
+    .w-using-default-assistant-instructions = Standardanweisungen des Assistenten werden verwendet.
+    .w-edit-instructions = Anweisungen bearbeiten
+    .w-no-sub-agents-running = Keine Unterassistenten aktiv
+    .w-active-of-sub-agents = { $active_subs } aktiv von { $len } Unterassistenten
+    .w-sub-agents-2 = { $len } Unterassistenten
+    .w-view-sub-agents = Unterassistenten ansehen
+    .w-message = Nachricht an { $name }
+    .w-send = Senden
+    .w-it-cannot-read-the-main-chat = Er kann den Hauptchat nicht lesen. Seine Unterhaltung hier gehört ihm allein.
+    .w-no-messages-with-yet = Noch keine Nachrichten mit { $name }
+    .w-send-a-message-below-to-steer = Schreibe unten eine Nachricht, um diesen Unterassistenten zu steuern oder nachzufragen.
+
+d-7l6dljrc = Hauptchat
+
+d-t7yt7tok = Unterassistenten
+
+d-x4izyrux = Unterassistenten starten
+
+d-obsutrni = Fähigkeiten
+
+d-yw4e36n3 = Übersicht
 
 d-zdupooaz = Einrichten
     .w-your-assistant-is-almost-ready = Dein Assistent ist fast bereit
@@ -44,10 +198,33 @@ d-zdupooaz = Einrichten
     .w-try-again = Erneut versuchen
 
 d-upomrvcm = Unterhaltung
+    .w-paused = Pausiert
+    .w-is-paused-and-will-not-answer = { $name } ist pausiert und beantwortet keine neuen Nachrichten.
+    .w-resume = Fortsetzen
     .w-ask-your-assistant = Frag deinen Assistenten
     .w-send = Senden
 
 d-qb53gml6 = Antwort
+
+d-sjvcshki = Durchlauf-Protokoll
+    .w-of-steps = { $finished } von { $total } Schritten
+    .w-turn-output = Ausgabe des Durchlaufs
+    .w-1-workspace-change = 1 Änderung im Arbeitsbereich
+    .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
+    .w-workspace-updated = Arbeitsbereich aktualisiert
+    .w-open = Öffnen
+    .w-undo = Rückgängig
+
+d-5bgkdcjd = Schritt-Karte
+    .w-open = Öffnen
+    .w-1-edit = 1 Änderung
+    .w-edits = { $changes } Änderungen
+    .w-undo = Rückgängig
+    .w-failed = Fehlgeschlagen
+    .w-allow = Erlauben
+    .w-always = Immer
+    .w-deny = Ablehnen
+    .w-output = Ausgabe
 
 d-inu65gie = Arbeitet
     .w-waiting-for-your-answer = Wartet auf deine Antwort
@@ -56,6 +233,7 @@ d-inu65gie = Arbeitet
 
 d-tcbzdi3l = Willkommen
     .w-what-can-i-do-for-you = Was kann ich für dich tun?
+    .w-ask-a-question-draft-a-note = Stell eine Frage, entwirf eine Notiz, ordne Aufgaben oder delegiere Arbeit an einen Unterassistenten.
 
 d-6m2aq7fg = Einrichtung
     .w-choose-the-ai-your-assistant-uses = Wähle die KI für deinen Assistenten
@@ -71,64 +249,3 @@ d-6m2aq7fg = Einrichtung
     .w-sign-in-with-github-copilot = Mit GitHub Copilot anmelden
     .w-use-an-api-key = API-Schlüssel verwenden
     .w-more-choices-in-settings = Mehr Möglichkeiten in den Einstellungen
-
-d-4klzdsem = Unterassistenten fragen
-    .doc = Sendet eine Nachricht an einen laufenden Unterassistenten.
-    .w-choose-a-sub-agent-first = Zuerst einen Unterassistenten wählen
-    .w-type-a-message-first = Zuerst eine Nachricht eingeben
-    .w-that-sub-agent-could-not-be = Dieser Unterassistent wurde nicht gefunden
-
-d-4klzdsem-agent_id = Unterassistent
-
-d-4klzdsem-body = Nachricht
-
-d-vsn7ukip = Unterassistenten starten
-    .doc = Startet einen neuen Unterassistenten mit einer Aufgabe.
-    .w-say-what-the-job-is-first = Zuerst beschreiben, was erledigt werden soll
-    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
-
-d-vsn7ukip-job = Aufgabe
-
-d-6hpex3av = Unterassistenten
-
-d-zgdyptfx = Übersicht
-
-d-t6uhjun5 = Arbeitsbereich
-    .w-start-a-sub-agent = Unterassistenten starten
-    .w-skills = Fähigkeiten
-    .w-supervision = Übersicht
-    .w-assistant = Assistent
-    .w-sub-agents = Unterassistenten
-    .w-manage = Verwalten
-    .w-starts-it-in-your-conversation-and = Startet ihn in deiner Unterhaltung und meldet sich zurück.
-    .w-what-the-sub-agent-should-do = Was der Unterassistent tun soll
-    .w-start = Starten
-    .w-cancel = Abbrechen
-    .w-all-skills = Alle Fähigkeiten
-
-d-7l6dljrc = Hauptchat
-
-d-x4izyrux = Unterassistenten starten
-
-d-obsutrni = Fähigkeiten
-
-d-yw4e36n3 = Übersicht
-
-d-mn3dgmnt = Unterassistenten-Chat
-    .w-message = Nachricht
-    .w-send = Senden
-    .w-it-cannot-read-the-main-chat = Er kann den Hauptchat nicht lesen.
-    .w-no-messages-with-yet = Noch keine Nachrichten mit { $name }
-    .w-send-a-message-below-to-steer = Schreibe unten eine Nachricht, um ihn zu steuern.
-
-d-zhmnao23 = Übersicht
-    .w-supervision = Übersicht
-    .w-is-on = { $name } ist aktiv
-    .w-model = Modell
-    .w-chosen-in-settings = In den Einstellungen gewählt
-    .w-change-in-settings = In den Einstellungen ändern
-    .w-spent-today = Heute ausgegeben
-    .w-instructions = Anweisungen
-    .w-sub-agents = Unterassistenten
-    .w-no-sub-agents-running = Keine Unterassistenten aktiv
-    .w-sub-agents-2 = { $len } Unterassistenten

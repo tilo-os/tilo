@@ -252,6 +252,7 @@ fn invoked(id: &str, state: &str, action: &str, title: &str, calls: &[&str]) -> 
         model: String::new(),
         cost: 0.0,
         made: Vec::new(),
+        ..Invoked::default()
     }
 }
 
@@ -545,4 +546,80 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
         format!("{blank_job:?}").contains("Say what the job is first"),
         "blank sub-agent job should fail legibly: {blank_job:?}"
     );
+}
+
+/// Multi-step assistant turns render an inline plan progress card, typed action calls with
+/// duration and expandable output, and an inline workspace change summary with Undo.
+#[test]
+fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(
+        &input,
+        &Value::Rich(RichValue::from_text("Organize my tasks")),
+    )
+    .expect("composer takes text");
+    open.poll_patches().expect("text stands");
+    open.fire(&input, "submit").expect("submit sends");
+    open.poll_patches().expect("message sent");
+
+    answer(&ada, &answering, "Updated your tasks.", "turn-rich");
+    let runtime = ada.host.runtime();
+    runtime.set_invoked(
+        "turn-rich",
+        Some(&Invoked {
+            duration_ms: 1450,
+            changes: 0,
+            undoable: true,
+            ..invoked(
+                "turn-rich",
+                "running",
+                "agents.agent:assistant#answer",
+                "",
+                &["step-a", "step-b"],
+            )
+        }),
+    );
+    runtime.set_invoked(
+        "step-a",
+        Some(&Invoked {
+            duration_ms: 240,
+            output: "Created task #42".to_owned(),
+            changes: 1,
+            undoable: true,
+            made: vec![MILK.to_owned()],
+            ..invoked(
+                "step-a",
+                "ended",
+                "so.tilo.tasks#new_task",
+                "Added Buy milk",
+                &[],
+            )
+        }),
+    );
+    runtime.set_invoked(
+        "step-b",
+        Some(&Invoked {
+            changes: 1,
+            ..invoked(
+                "step-b",
+                "running",
+                "so.tilo.notes#append",
+                "Updating weekly note",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().expect("rich turn reaches window");
+    assert_shows(&mut open, "1 of 2 steps");
+    assert_shows(&mut open, "so.tilo.tasks#new_task");
+    assert_shows(&mut open, "240 ms");
+    assert_shows(&mut open, "Created task #42");
+    assert_shows(&mut open, "2 workspace changes");
+    assert_shows(&mut open, "Undo");
 }

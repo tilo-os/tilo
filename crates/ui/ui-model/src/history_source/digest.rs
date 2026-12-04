@@ -11,7 +11,7 @@ use tilo_process_services::time::SystemTime;
 use tilo_sort::CompactSort as _;
 use tilo_ui_base::{i18n::widget_format, i18n::widget_text};
 
-use crate::history_source::detail::{contains_opaque_id, human_label};
+use crate::history_source::detail::{HistoryResourceTarget, contains_opaque_id, human_label};
 use crate::widget::history::{HistoryAuthor, HistoryEntry, HistoryEntryId};
 use crate::widget::history_group::{
     GroupingConfig, HistoryGroup, NamedRange, OpFamily, authors_more, authors_pair, group_entries,
@@ -19,9 +19,12 @@ use crate::widget::history_group::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActivityBriefAction {
+    pub entry_id: HistoryEntryId,
     pub author: HistoryAuthor,
     pub summary: String,
     pub timestamp: SystemTime,
+    pub target: Option<HistoryResourceTarget>,
+    pub undoable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,14 +187,35 @@ impl ActivityDigest {
                     changes: group.len(),
                     actions: slice
                         .iter()
-                        .map(|entry| ActivityBriefAction {
-                            author: entry.author.clone(),
-                            summary: if contains_opaque_id(&entry.summary) {
-                                general_outcome_title(&[OpFamily::of(entry.entry_kind)])
-                            } else {
-                                entry.summary.clone()
-                            },
-                            timestamp: entry.timestamp,
+                        .map(|entry| {
+                            let target = entry.context.as_ref().and_then(|context| {
+                                let resource = context.resource.as_ref()?;
+                                let label =
+                                    human_label(&resource.label, resource.id.as_str())?.to_owned();
+                                Some(HistoryResourceTarget {
+                                    app_id: context.app.as_ref().map(|app| app.id.clone()),
+                                    app_label: context
+                                        .app
+                                        .as_ref()
+                                        .and_then(|app| human_label(&app.label, &app.id))
+                                        .map(str::to_owned),
+                                    id: resource.id.clone(),
+                                    kind: resource.kind.clone(),
+                                    label,
+                                })
+                            });
+                            ActivityBriefAction {
+                                entry_id: entry.id,
+                                author: entry.author.clone(),
+                                summary: if contains_opaque_id(&entry.summary) {
+                                    general_outcome_title(&[OpFamily::of(entry.entry_kind)])
+                                } else {
+                                    entry.summary.clone()
+                                },
+                                timestamp: entry.timestamp,
+                                target,
+                                undoable: entry.is_revertible(),
+                            }
                         })
                         .collect(),
                     first_at: group.first_time,

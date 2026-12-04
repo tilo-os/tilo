@@ -426,9 +426,16 @@ pub struct Focus {
 )]
 #[serde(default)]
 pub struct BriefAction {
+    /// Its history id, which `undo` names to take back just this action.
+    pub entry: String,
     pub author: Author,
     pub summary: String,
     pub at_ms: i64,
+    /// The resource this action touched, when one can be opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    /// Whether this action can be taken back cleanly on its own.
+    pub undoable: bool,
 }
 
 /// A work session: related changes told as an outcome.
@@ -490,6 +497,10 @@ pub struct Source {
 }
 
 /// What changed since this device last looked.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "wire JSON schema carries four independent activity state/capability flags"
+)]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
 )]
@@ -510,6 +521,8 @@ pub struct Summary {
     pub sources: Vec<Source>,
     /// The history is still being read.
     pub pending: bool,
+    /// Whether this device can undo or mutate the history here.
+    pub mutations: bool,
 }
 
 /// One group of tabs in a replayed workspace.
@@ -568,6 +581,8 @@ pub struct Replay {
     pub note: Option<String>,
     /// The history is still being read.
     pub pending: bool,
+    /// Whether this device can undo or mutate the history here.
+    pub mutations: bool,
 }
 
 /// A range of changes, by its first and last in feed order.

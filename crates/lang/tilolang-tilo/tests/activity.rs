@@ -1087,3 +1087,113 @@ fn what_this_device_did_reads_the_sessions_own_notices() {
         "an app's notice is the app's, not what this device did: {words:?}"
     );
 }
+
+/// The "What changed" return view groups changes by author (AI agents & sub-agents separately
+/// from human workspace members), with clickable resource links and one-click per-action Undo.
+#[test]
+fn what_changed_return_view_groups_by_author_with_resource_links_and_one_click_undo() {
+    let app = installed(
+        &json!({
+            "summary": {
+                "workspace": "Home",
+                "away": true,
+                "pending": false,
+                "mutations": true,
+                "sources_available": false,
+                "briefs": [{
+                    "title": "Morning updates",
+                    "detail": "2 changes",
+                    "authors": [],
+                    "apps": ["Notes", "Tasks"],
+                    "resources": ["Roadmap", "Launch"],
+                    "changes": 2,
+                    "actions": [
+                        {
+                            "entry": "e101",
+                            "author": {
+                                "name": "Research sub-agent",
+                                "rgb": [90, 120, 200],
+                                "identity": "sub-1",
+                                "relation": "software",
+                                "on_behalf_of": "Ada",
+                                "for_reader": true,
+                                "task": "Draft Q3 summary"
+                            },
+                            "summary": "Added Q3 summary section",
+                            "at_ms": 1_700_000_010_000_i64,
+                            "target": {
+                                "app_id": "so.tilo.notes",
+                                "app_label": "Notes",
+                                "id": "note-roadmap",
+                                "kind": "note",
+                                "label": "Roadmap"
+                            },
+                            "undoable": true
+                        },
+                        {
+                            "entry": "e102",
+                            "author": {
+                                "name": "Mina",
+                                "rgb": [200, 120, 90],
+                                "identity": "mina",
+                                "relation": "person",
+                                "on_behalf_of": null,
+                                "for_reader": false,
+                                "task": null
+                            },
+                            "summary": "Checked off release checklist",
+                            "at_ms": 1_700_000_020_000_i64,
+                            "target": {
+                                "app_id": "so.tilo.tasks",
+                                "app_label": "Tasks",
+                                "id": "task-launch",
+                                "kind": "task",
+                                "label": "Launch"
+                            },
+                            "undoable": true
+                        }
+                    ],
+                    "first_ms": 1_700_000_010_000_i64,
+                    "last_ms": 1_700_000_020_000_i64,
+                    "entries": ["e101", "e102"],
+                }],
+            }
+        })
+        .to_string(),
+    );
+    let mut window = app.window();
+    let words = shown(&window);
+    assert!(words.iter().any(|w| w == "What changed"), "{words:?}");
+    assert!(
+        words.iter().any(|w| w == "AI agents and sub-agents"),
+        "{words:?}"
+    );
+    assert!(words.iter().any(|w| w == "Workspace members"), "{words:?}");
+    assert!(words.iter().any(|w| w == "Research sub-agent"), "{words:?}");
+    assert!(words.iter().any(|w| w == "Mina"), "{words:?}");
+    assert!(words.iter().any(|w| w == "Roadmap"), "{words:?}");
+    assert!(words.iter().any(|w| w == "Launch"), "{words:?}");
+
+    // Clicking the resource link opens the resource via history.open.
+    press(&mut window, "Roadmap");
+    let opened = app.sent.last_args("open");
+    assert!(
+        opened
+            .iter()
+            .any(|(k, v)| k == "id" && *v == Value::text("note-roadmap")),
+        "resource link opens Roadmap: {opened:?}"
+    );
+
+    // Clicking one-click Undo calls history.undo on that single entry.
+    press(&mut window, "Undo");
+    let undone = app.sent.last_args("undo");
+    assert!(
+        undone
+            .iter()
+            .any(|(k, v)| k == "from" && *v == Value::text("e101"))
+            && undone
+                .iter()
+                .any(|(k, v)| k == "to" && *v == Value::text("e101")),
+        "one-click Undo reverts the single action e101: {undone:?}"
+    );
+}

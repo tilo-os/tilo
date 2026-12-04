@@ -593,9 +593,12 @@ impl WorkspaceActivityPane {
                         .actions
                         .iter()
                         .map(|action| wire::BriefAction {
+                            entry: hex(&action.entry_id),
                             author: author(&action.author),
                             summary: action.summary.clone(),
                             at_ms: millis(action.timestamp),
+                            target: action.target.as_ref().map(target),
+                            undoable: action.undoable,
                         })
                         .collect(),
                     first_ms: millis(brief.first_at),
@@ -621,6 +624,7 @@ impl WorkspaceActivityPane {
             sources_available: self.host.morning_sources_available()
                 && self.scope == WorkspaceScope::ThisWorkspace,
             sources,
+            mutations: self.host.mutations_available(),
             ..wire::Summary::default()
         }
     }

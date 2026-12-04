@@ -295,6 +295,7 @@ fn turn_in(workspace: &str, id: &str, state: &str, calls: Vec<String>) -> Invoke
         model: "claude-sonnet-5-5".to_owned(),
         cost: 0.001_2,
         made: Vec::new(),
+        ..Invoked::default()
     }
 }
 
@@ -313,6 +314,7 @@ fn step_in(workspace: &str, id: &str, state: &str, title: &str) -> Invoked {
         model: String::new(),
         cost: 0.0,
         made: Vec::new(),
+        ..Invoked::default()
     }
 }
 

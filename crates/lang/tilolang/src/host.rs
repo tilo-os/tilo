@@ -41,6 +41,8 @@ pub const LISTING: &str = "*";
 pub const CANCEL_ACTION: &str = "cancel";
 /// The action a person runs an invocation again with, on the same arguments.
 pub const RETRY_ACTION: &str = "retry";
+/// The action a person takes back what an invocation changed with.
+pub const UNDO_ACTION: &str = "undo";
 
 /// The ids of the built-in enum `Result<T, E>`: its type, its variants and their payload fields. `try
 /// act(args)` builds one from an invocation's outcome.
@@ -1000,6 +1002,31 @@ pub const VALUE_TYPES: &[ValueType] = &[
                 "List<Resource>",
                 "What it made or revealed, as its answer named it when it ended well: the task a step added, which `session.open` opens in its app.",
             ),
+            (
+                "duration_ms",
+                "Int",
+                "How long it ran, in milliseconds; 0 while running or unknown.",
+            ),
+            (
+                "output",
+                "Text",
+                "A readable summary of what the invocation answered; empty when none.",
+            ),
+            (
+                "changes",
+                "Int",
+                "How many changes it made to the workspace's records.",
+            ),
+            (
+                "undone",
+                "Int",
+                "How many of its changes were taken back since.",
+            ),
+            (
+                "undoable",
+                "Bool",
+                "Whether its changes can still be taken back cleanly.",
+            ),
         ],
     },
     ValueType {
@@ -1225,6 +1252,16 @@ fn retry_action() -> ActionMeta {
     )
 }
 
+/// The action a person takes back what an invocation changed with.
+fn undo_action() -> ActionMeta {
+    record_action(
+        UNDO_ACTION,
+        "Undo",
+        "Take back what this invocation changed in the workspace's records.",
+        Vec::new(),
+    )
+}
+
 pub fn host_meta() -> PackageMeta {
     PackageMeta {
         app: HOST_APP.to_string(),
@@ -1304,7 +1341,7 @@ pub fn host_meta() -> PackageMeta {
             }
         }))
         .collect(),
-        actions: vec![resolve_action(), cancel_action(), retry_action()],
+        actions: vec![resolve_action(), cancel_action(), retry_action(), undo_action()],
         enums: HOST_ENUMS
             .iter()
             .map(|e| EnumMeta {

@@ -579,6 +579,9 @@ fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
         .ok()
         .and_then(|status| status.as_str().map(str::to_owned))
         .unwrap_or_default();
+    let duration_ms = item
+        .ended_ms
+        .map_or(0, |ended| ended.saturating_sub(item.started_ms).max(0));
     Invoked {
         workspace: workspace.to_owned(),
         id: id.to_owned(),
@@ -598,7 +601,47 @@ fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
         model: answered(item, "model", |spend| spend.model.as_deref()),
         cost: cost_of(item),
         made: item.made.clone(),
+        duration_ms,
+        output: format_output(item.output.as_ref()),
+        changes: item.changes,
+        undone: item.undone,
+        undoable: item.undoable,
     }
+}
+
+/// Compact readable text of an invocation's output value, bounded so a large payload never floods
+/// the conversation view.
+fn format_output(output: Option<&Value>) -> String {
+    const MAX_OUTPUT_CHARS: usize = 1200;
+    let Some(value) = output else {
+        return String::new();
+    };
+    let text = match value {
+        Value::Null => return String::new(),
+        Value::String(s) => s.trim().to_owned(),
+        Value::Object(map) => {
+            // Skip pure turn-metadata objects (provider/model/cost_usd only).
+            let visible: serde_json::Map<String, Value> = map
+                .iter()
+                .filter(|(k, _)| !matches!(k.as_str(), "provider" | "model" | "cost_usd"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if visible.is_empty() {
+                return String::new();
+            }
+            serde_json::to_string_pretty(&Value::Object(visible)).unwrap_or_default()
+        }
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    };
+    let mut out = String::new();
+    for (idx, ch) in text.chars().enumerate() {
+        if idx >= MAX_OUTPUT_CHARS {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// What answered the model calls of `item` under `key` (`provider`, `model`): what an agent's
