@@ -676,6 +676,21 @@ d-jl6ovaua = Add element~present
 d-rxioyyxm = Set title~present
 
 d-5al7yk7f = Deck
+    .w-include-in-presentation = In Präsentation einbeziehen
+    .w-skip-slide = Folie überspringen
+    .w-this-slide-is-skipped-during-presentation = Diese Folie wird bei der Präsentation übersprungen
+    .w-unskip = Nicht überspringen
+    .w-position-size = Position & Größe
+    .w-x = X
+    .w-y = Y
+    .w-w = B
+    .w-h = H
+    .w-corner-radius = Eckenradius
+    .w-px = px
+    .w-transition = Übergang
+    .w-duration = Dauer
+    .w-ms = { $ms } ms
+    .w-apply-transition-to-all-slides = Übergang auf alle Folien anwenden
     .w-presentation = Präsentation
     .w-current = Aktuell
     .w-next = Weiter
@@ -857,3 +872,61 @@ d-6u346fsd = Folie auf dem Bildschirm
     .w-ffffff = #FFFFFF
     .w-presentation = Präsentation
     .w-end-of-the-presentation = Ende der Präsentation
+
+d-2awuw6q6 = Übersprungen
+    .doc = Ob diese Folie beim Weiterblättern in der Präsentation übersprungen wird.
+
+d-gsri4enc = Übergang
+    .doc = Wie diese Folie in der Präsentation eingeblendet wird.
+
+d-vgpqajyu = Übergangsdauer (ms)
+    .doc = Dauer des Folienübergangs in Millisekunden.
+
+d-dirubba7-filter-skipped = Übersprungen
+
+d-dirubba7-filter-transition = Übergang
+
+d-dirubba7-filter-transition_ms = Übergangsdauer (ms)
+
+d-upbdl6uv = Übergang
+    .doc = Wie eine Folie beim Weiterblättern in der Präsentation eingeblendet wird.
+
+d-x2ahttwi = Keiner
+
+d-76dmkkrb = Überblenden
+
+d-tomixzij = Schieben
+
+d-pzdacbgv = Zoom
+
+d-5klit56n = Drücken
+
+d-67nra5g7 = Auflösen
+
+d-syaj4sj5 = Folie überspringen
+    .doc = Schaltet um, ob eine Folie in der Präsentation übersprungen wird.
+    .did = Folie überspringen umgeschaltet
+
+d-syaj4sj5-skipped = Übersprungen
+
+d-k7sipg2m = Folienübergang
+    .doc = Legt Übergang und Dauer (ms) für eine Folie fest.
+    .did = Folienübergang geändert
+
+d-k7sipg2m-transition = Übergang
+
+d-k7sipg2m-duration_ms = Dauer (ms)
+
+d-z7miviga = Übergang auf alle Folien anwenden
+    .doc = Wendet den gewählten Übergang und die Dauer auf alle Folien der Präsentation an.
+    .did = Übergang auf alle Folien angewendet
+
+d-z7miviga-transition = Übergang
+
+d-z7miviga-duration_ms = Dauer (ms)
+
+d-jh7njdpo = Vortragsnotizen-Bereich
+    .w-speaker-notes = Vortragsnotizen
+    .w-words = { $words } Wörter
+    .w-s-speaking = ~{ $secs } s Sprechzeit
+    .w-add-speaker-notes-for-this-slide = Vortragsnotizen für diese Folie hinzufügen…

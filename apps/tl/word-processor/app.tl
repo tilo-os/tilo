@@ -167,6 +167,8 @@ fn template_body(kind: Text) -> Text {
         "# [Your Name]\n\n[Email] · [Phone] · [City]\n\n## Summary\n\nOne or two sentences on what you do and what you are looking for.\n\n## Experience\n\n### [Role] — [Company]\n\n[Month Year] – [Month Year]\n\n- What you did, and what it changed.\n\n## Education\n\n### [Degree], [School]\n\n[Year]\n\n## Skills\n\n[Skills]\n"
     } else if kind == "meeting-notes" {
         "# Meeting notes\n\n**Date:** [Date]\n**Present:** [Names]\n\n## Agenda\n\n- What the meeting is for.\n\n## Notes\n\nWhat was said, as it matters.\n\n## Decisions\n\n- What was decided.\n\n## Next steps\n\n- [ ] Who does what, and by when.\n"
+    } else if kind == "proposal" {
+        "# Project Proposal\n\n**Author:** [Your Name]\n**Date:** [Date]\n\n## Problem Statement\n\nDescribe the problem and why it matters now.\n\n## Proposed Solution\n\nOutline the approach, key milestones, and deliverables.\n\n## Timeline & Resources\n\n- Phase 1: Discovery and design\n- Phase 2: Implementation\n- Phase 3: Review and launch\n\n## Risks & Mitigations\n\n- Key risk and how it will be managed.\n"
     } else { "" }
 }
 

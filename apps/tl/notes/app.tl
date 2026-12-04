@@ -21,6 +21,8 @@ type Note (untitled: "Untitled") {
     images: Map<Text>
     parent: Option<Note>
     pinned: Bool = false
+    /// Whether this note is archived out of the active notebook list.
+    archived: Bool = false
     tags: Set<Text>
     /// Who reacted to the note, by emoji: the person and agent each pill in its header stands
     /// for, and whose own reaction a press on it takes back.
@@ -53,6 +55,7 @@ type Note (untitled: "Untitled") {
 
     search {
         filter pinned (icon: .pin)
+        filter archived (icon: .archive)
         filter tags
     }
 }
@@ -157,6 +160,33 @@ action pin(n: Note, pinned: Bool = not n.pinned) (
     on: n.pinned,
 ) {
     n.pinned = pinned
+}
+
+/// Archives or restores a note out of the active notebook list.
+action archive(n: Note, archived: Bool = not n.archived) (
+    label: if archived { "Archive" } else { "Restore" },
+    icon: .archive,
+    on: n.archived,
+) {
+    n.archived = archived
+}
+
+/// Appends a Markdown block snippet (`checklist`, `code`, `quote`, `callout`, `divider`) to `n`.
+action insert_block(n: Note, kind: Text) (
+    icon: .plus,
+    label: "Insert block",
+    did: "inserted a block",
+) {
+    let snippet = if kind == "checklist" {
+        "- [ ] New task"
+    } else if kind == "code" {
+        "```\n\n```"
+    } else if kind == "quote" {
+        "> Quote"
+    } else if kind == "callout" { "> **Note:** Key takeaway" } else { "---" }
+    let current = n.body.markdown(links: Map<Text>(), from: "").trim()
+    let combined = if current == "" { snippet } else { "{current}\n\n{snippet}" }
+    n.body = RichText.from_markdown(combined)
 }
 
 /// Moves a note to a place in the tree: at the end of `parent`'s own, or where `before` stands.
@@ -1390,7 +1420,9 @@ view notebook(nb: Notebook) {
     state heading_lines: List<Text> = []
     state heading_levels: List<Int> = []
     state reveal: Option<Text> = .none
-    on show(x: Note): set(open_note, x)
+    // Sidebar filter: `""` (normal), `pinned`, or `archived`.
+    state filter_mode: Text = ""
+    on show(x: Note): set(open_note, x).then(set(filter_mode, ""))
     std.tree(
         nb,
         nb.notes,
@@ -1413,12 +1445,28 @@ view notebook(nb: Notebook) {
         // What the tree cannot hold: the open note's headings under it, the notebook's tags,
         // and the page beside it.
         below: {
-            note_outline(heading_lines, heading_levels, reveal)
-            notebook_tags(nb, shown_tag, open_note)
+            stack(gap: .related) {
+                row(gap: .tight, wrap: true) {
+                    ui.Chip("Pinned", icon: .pin, selected: filter_mode == "pinned") {
+                        on press: set(filter_mode, "pinned")
+                            .then(set(shown_tag, ""))
+                            .then(set(open_note, .none))
+                    }
+                    ui.Chip("Archived", icon: .archive, selected: filter_mode == "archived") {
+                        on press: set(filter_mode, "archived")
+                            .then(set(shown_tag, ""))
+                            .then(set(open_note, .none))
+                    }
+                }
+                note_outline(heading_lines, heading_levels, reveal)
+                notebook_tags(nb, shown_tag, open_note)
+            }
         }
         doc: {
             if let n = open_note {
                 note_page(n, heading_lines, heading_levels, reveal)
+            } else if filter_mode == "pinned" or filter_mode == "archived" {
+                filtered_notes(nb, filter_mode)
             } else if let t = nb.tags.find(x -> x.name == shown_tag) {
                 notes_tagged(nb, t)
             }
@@ -1457,6 +1505,34 @@ view notebook_tags(nb: Notebook, chosen: State<Text>, open_note: State<Option<No
 /// How many of the notebook's notes carry the tag `t`: what its row beside the tree counts.
 fn tagged_count(nb: Notebook, t: Tag) -> Int {
     nb.notes.filter(n -> n.tags.any(x -> x == t.name)).count()
+}
+
+/// Notes filtered by Pinned or Archived state.
+view filtered_notes(nb: Notebook, mode: Text) {
+    let held = if mode == "archived" {
+        nb.notes.filter(n -> n.archived)
+    } else {
+        nb.notes.filter(n -> n.pinned and not n.archived)
+    }
+    stack(gap: .group) {
+        text(if mode == "archived" { "Archived notes" } else { "Pinned notes" }, role: .title)
+        if held.is_empty() {
+            ui.EmptyState(
+                if mode == "archived" { "No archived notes" } else { "No pinned notes" },
+                icon: if mode == "archived" { .archive } else { .pin },
+            )
+        } else {
+            ui.VirtualList(selection_follows_focus: true, in_column: true) {
+                on select(x: Note): open(x, front: false)
+                on activate(x: Note): open(x)
+                for n in held {
+                    ui.ListItem(item: n) {
+                        note_row(n)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The notes carrying the tag `t`, each opening it: what the window shows when a tag is chosen
@@ -1594,6 +1670,23 @@ template view note_page(
     // one page from the next.
     state page_place: Int = 0
     state page_ask: Int = 0
+    state format_ask: Option<Text> = .none
+    state asked: Int = 0
+    let md_lines = n.body.markdown(links: Map<Text>(), from: "").split("\n")
+    let tasks_done = md_lines
+        .filter(l -> l.trim().starts_with("- [x] ") or l.trim().starts_with("- [X] "))
+        .len()
+    let tasks_open = md_lines.filter(l -> l.trim().starts_with("- [ ] ")).len()
+    let tasks_total = tasks_done + tasks_open
+    let backlinks: List<Note> = if n.title.trim() == "" {
+        []
+    } else {
+        nb.notes.filter(
+            other -> other != n
+                and not other.archived
+                and other.body.text.lower().contains(n.title.trim().lower()),
+        )
+    }
     // The page's blocks are groups of their own, a group gutter apart: the head, the body, what
     // links here and the discussion. The title, where the note stands and what it
     // holds are one head, closer together.
@@ -1603,19 +1696,108 @@ template view note_page(
                 on act: dismiss_notice(nb)
             }
         }
+        if n.archived {
+            ui.Banner("This note is archived", kind: .info, icon: .archive, action: "Restore") {
+                on act: archive(n, false)
+            }
+        }
         stack(gap: .related) {
             ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
             note_details(n)
-            if not n.tags.is_empty() {
-                row(gap: .related, wrap: true) {
-                    for t in n.tags {
-                        // A tag deleted from the notebook is carried by no note any more.
-                        if nb.tags.any(x -> x.name == t) {
-                            ui.Chip(t) {
-                                on remove: untag(n, t)
+            if tasks_total > 0 {
+                let pct = tasks_done * 100 / tasks_total
+                stack(gap: .tight) {
+                    row(gap: .related, align: .center) {
+                        ui.Icon(.circle_check, size: .small, secondary: true)
+                        text(
+                            "Checklist: {tasks_done} of {tasks_total} done ({pct}%)",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                    ui.ProgressBar(
+                        value: tasks_done.to_float() / tasks_total.to_float(),
+                        label: "Checklist progress",
+                    )
+                }
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                for t in n.tags {
+                    // A tag deleted from the notebook is carried by no note any more.
+                    if nb.tags.any(x -> x.name == t) {
+                        ui.Chip(t) {
+                            on remove: untag(n, t)
+                        }
+                    }
+                }
+                if not nb.tags.is_empty() {
+                    ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
+                        for t in nb.tags {
+                            ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
+                                on choose: if n.tags.contains(t.name) {
+                                    untag(n, t.name)
+                                } else { tag(n, t.name) }
                             }
                         }
                     }
+                }
+            }
+            // Rich formatting & block insertion toolbar for quick markdown ergonomics.
+            ui.Toolbar {
+                ui.ToolbarButton("Bold", icon: .bold, key: "Ctrl+B", priority: 20) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
+                }
+                ui.ToolbarButton("Italic", icon: .italic, key: "Ctrl+I", priority: 19) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
+                }
+                ui.ToolbarButton("Strikethrough", icon: .strikethrough, priority: 18) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "strike:{asked + 1}"))
+                }
+                ui.ToolbarSeparator()
+                ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 17) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
+                }
+                ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 16) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
+                }
+                ui.ToolbarButton("Bulleted list", icon: .list, priority: 15) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "bullets:{asked + 1}"))
+                }
+                ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 14) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
+                }
+                ui.ToolbarSeparator()
+                ui.ToolbarButton("Checklist", icon: .circle_check, priority: 13) {
+                    on press: insert_block(n, "checklist")
+                }
+                ui.ToolbarButton("Code block", icon: .code, priority: 12) {
+                    on press: insert_block(n, "code")
+                }
+                ui.ToolbarButton("Quote", icon: .quote, priority: 11) {
+                    on press: insert_block(n, "quote")
+                }
+                ui.ToolbarButton("Callout", icon: .sparkles, priority: 10) {
+                    on press: insert_block(n, "callout")
+                }
+                ui.ToolbarSeparator()
+                ui.ToolbarButton(
+                    if n.pinned { "Unpin" } else { "Pin" },
+                    icon: if n.pinned { .pin_off } else { .pin },
+                    toggled: n.pinned,
+                    priority: 9,
+                ) {
+                    on press: pin(n)
+                }
+                ui.ToolbarButton(
+                    if n.archived { "Restore" } else { "Archive" },
+                    icon: .archive,
+                    toggled: n.archived,
+                    priority: 8,
+                ) {
+                    on press: archive(n)
+                }
+                ui.ToolbarButton("Copy link", icon: .link, priority: 7) {
+                    on press: copy_link(n)
                 }
             }
             // Who reacted to the note, a pill per emoji: a press is the person's own reaction
@@ -1639,6 +1821,7 @@ template view note_page(
             placeholder: "Write something",
             links: if linking { nb.notes.matching(link_text).take(48) } else { [] },
             reveal: reveal,
+            format: format_ask,
             slash: ["image", "page"],
             insert: if n.chosen == "" { .none } else { .some("{n.chosen}:{n.chosen_count}") },
             link: if page_ask == 0 { .none } else { .some("{page_ask}") },
@@ -1664,6 +1847,22 @@ template view note_page(
         }
         for f in refused_pictures(n) {
             ui.StatusLine(f, status: .warning)
+        }
+        if not backlinks.is_empty() {
+            section("Backlinks ({backlinks.len()})") {
+                stack(gap: .tight) {
+                    for b in backlinks {
+                        ui.ListRow(
+                            title: meta(b).title,
+                            secondary: b.body.excerpt,
+                            icon: .link,
+                            dense: true,
+                        ) {
+                            on activate: open(b)
+                        }
+                    }
+                }
+            }
         }
         std.linked(n, compact: true)
         std.after_body {
@@ -1760,10 +1959,16 @@ view note_details(n: Note) {
             }
             // A note nobody has written yet holds no words to count.
             if count > 0 {
+                let mins = (count + 199) / 200
                 if count == 1 {
                     text("1 word", role: .caption, secondary: true)
                 } else {
                     text("{count} words", role: .caption, secondary: true)
+                    text(
+                        if count < 200 { "< 1 min read" } else { "{mins} min read" },
+                        role: .caption,
+                        secondary: true,
+                    )
                 }
             }
         }

@@ -357,6 +357,8 @@ type Session (readers: author) {
     hidden: Bool = false
     /// Whether the listing draws as a grid.
     grid: Bool = false
+    /// Whether the listing draws as Miller columns (parent, current, and selected preview).
+    columns: Bool = false
     /// How large the entries stand: 0 smaller, 1 regular, 2 larger.
     zoom: Int = 1
     /// The places gone before and put away, so back and forward walk the way the person came.
@@ -446,6 +448,7 @@ fn default_places() -> List<Place> {
         Place(label: "Music", path: "~/Music", order: 50),
         Place(label: "Videos", path: "~/Videos", order: 60),
         Place(label: "Trash", path: "trash", order: 70),
+        Place(label: "Shared with me", path: "shared", order: 75),
         Place(label: "Recent", path: "recent", order: 80),
         Place(label: "Applications", path: "applications", group: "Places", order: 90),
         Place(label: "Root", path: "/", group: "This computer", order: 10),
@@ -478,7 +481,7 @@ opened action arrive(f: Files) uses files, time {
 action read_listing(f: Files, place: Text = "") uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     let path = if place == "" { s.here } else { place }
-    if path == "recent" or path == "applications" {
+    if path == "recent" or path == "applications" or path == "shared" {
         return
     }
     if workspace_place(path) {
@@ -1540,11 +1543,28 @@ action arrange(f: Files) {
 action show_grid(f: Files, grid: Bool) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.grid = grid
+    if grid {
+        s.columns = false
+    }
 }
 
-/// Draws the folder the way the segment at place `i` says: the list at 0, the grid at 1.
+/// Draws the folder as Miller columns (parent, current, and selected preview).
+action show_columns(f: Files, columns: Bool) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    s.columns = columns
+    if columns {
+        s.grid = false
+    }
+}
+
+/// Draws the folder the way the segment at place `i` says: the list at 0, the grid at 1, columns at 2.
 action choose_view(f: Files, i: Int) {
-    show_grid(f, i == 1)
+    if i == 2 {
+        show_columns(f, true)
+    } else {
+        show_columns(f, false)
+        show_grid(f, i == 1)
+    }
 }
 
 /// Shows or hides the names that start with a dot. A folder of this device is read again, since
@@ -1555,7 +1575,10 @@ action toggle_hidden(f: Files, hidden: Bool) uses files, time (
 ) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.hidden = hidden
-    if s.here != "recent" and s.here != "applications" and not workspace_place(s.here) {
+    if s.here != "recent"
+        and s.here != "applications"
+        and s.here != "shared"
+        and not workspace_place(s.here) {
         read_listing(f, s.here)
     }
 }
@@ -2035,6 +2058,53 @@ action new_from_template(f: Files, template: Text, typed: Text) uses files, time
         }
         .err(why) => {
             s.notice = "Couldn’t read the template: {why}"
+        }
+    }
+}
+
+/// Makes a starter file from a built-in template (`markdown`, `text`, `csv`, `json`, `html`)
+/// under a non-colliding name in the current folder.
+action new_starter_file(f: Files, kind: Text) uses files, time (icon: .file_plus) {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if not folder_place(s.here) {
+        s.notice = "Open a folder to make a file in it"
+        return
+    }
+    let base = if kind == "markdown" {
+        "Untitled.md"
+    } else if kind == "csv" {
+        "Table.csv"
+    } else if kind == "json" {
+        "data.json"
+    } else if kind == "html" { "index.html" } else { "Notes.txt" }
+    let body = if kind == "markdown" {
+        "# Untitled\n\n"
+    } else if kind == "csv" {
+        "Name,Value,Notes\n"
+    } else if kind == "json" {
+        "[\n]\n"
+    } else if kind == "html" {
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Untitled</title>\n</head>\n<body>\n  <h1>Untitled</h1>\n</body>\n</html>\n"
+    } else { "" }
+    let named = free_name(f, s.here, base)
+    if workspace_place(s.here) {
+        let why = change_tree(
+            f,
+            "write-file",
+            TreeAsk(folder: s.here, name: named, text: .some(body)),
+        )
+        if why != "" {
+            s.notice = "Couldn’t make the file: {why}"
+        }
+        return
+    }
+    match File.write(join(s.here, named), Bytes.from_text(body)) {
+        .ok(_) => {
+            read_listing(f, s.here)
+            note_recent(f, named, join(s.here, named))
+        }
+        .err(why) => {
+            s.notice = "Couldn’t make the file: {why}"
         }
     }
 }
@@ -2607,7 +2677,7 @@ fn home_place() -> Text {
 
 /// Whether `place` is a folder this app can make things in.
 fn folder_place(place: Text) -> Bool {
-    place != "trash" and place != "recent" and place != "applications"
+    place != "trash" and place != "recent" and place != "applications" and place != "shared"
 }
 
 /// Whether `place` names a folder of the workspace's tree: a path in it, from the workspace's own
@@ -2747,6 +2817,8 @@ fn name_of(path: Text) -> Text {
         "Recent"
     } else if path == "applications" {
         "Applications"
+    } else if path == "shared" {
+        "Shared with me"
     } else {
         path.split("/").filter(p -> p != "").last() ?? path
     }
@@ -3028,7 +3100,7 @@ view files(f: Files) {
                 f.recent.len()
             } else if s.here == "applications" {
                 device.apps.installed.len()
-            } else { visible.len() },
+            } else if s.here == "shared" { shared_grants().len() } else { visible.len() },
         ) {
             // A file dragged in from another app lands in the folder shown, under its own name.
             on drop(files: List<File>): import_dropped(f, files)
@@ -3065,8 +3137,40 @@ view files(f: Files) {
                 places(f, s)
             }
             actions: {
+                ui.SearchButton()
                 ui.Button("New folder", icon: .folder_plus, role: .primary) {
                     on press: set(naming, "new").then(set(name, ""))
+                }
+                ui.MenuButton("New file", icon: .file_plus, icon_only: true) {
+                    ui.MenuItem("New empty file…", icon: .file_plus) {
+                        on choose: start_new_file(f)
+                            .then(set(naming, "new-file"))
+                            .then(set(name, ""))
+                    }
+                    ui.MenuSeparator()
+                    ui.MenuItem("Markdown document (.md)", icon: .file_text) {
+                        on choose: new_starter_file(f, "markdown")
+                    }
+                    ui.MenuItem("Plain text (.txt)", icon: .file_text) {
+                        on choose: new_starter_file(f, "text")
+                    }
+                    ui.MenuItem("CSV spreadsheet (.csv)", icon: .file) {
+                        on choose: new_starter_file(f, "csv")
+                    }
+                    ui.MenuItem("JSON file (.json)", icon: .code) {
+                        on choose: new_starter_file(f, "json")
+                    }
+                    ui.MenuItem("HTML page (.html)", icon: .code) {
+                        on choose: new_starter_file(f, "html")
+                    }
+                    if not s.templates.is_empty() {
+                        ui.MenuSeparator()
+                        for template in s.templates {
+                            ui.MenuItem("From “{template}”", icon: .file_plus) {
+                                on choose: new_from_template(f, template, "")
+                            }
+                        }
+                    }
                 }
                 view_options(f, s, naming, name)
             }
@@ -3123,10 +3227,18 @@ view files(f: Files) {
                     if s.running != "" {
                         runners_row(f, s)
                     }
+                    if s.here == "trash" and not visible.is_empty() {
+                        trash_bar(f, s)
+                    } else if folder_place(s.here)
+                        and (not s.chosen.is_empty() or not s.carrying.is_empty()) {
+                        selection_bar(f, s, visible, naming, name)
+                    }
                     if s.here == "recent" {
                         recent_files(f, s)
                     } else if s.here == "applications" {
                         applications(f)
+                    } else if s.here == "shared" {
+                        shared_files(f, s)
                     } else if tree {
                         // A folder that cannot be read says why; one whose reading is still on
                         // its way reads as the folder it has not filled yet.
@@ -3142,6 +3254,8 @@ view files(f: Files) {
                             }
                         } else if visible.is_empty() {
                             ui.EmptyState("This folder is empty", icon: .folder)
+                        } else if s.columns {
+                            entry_columns(f, s, visible, naming, name)
                         } else if s.grid {
                             entry_grid(f, s, visible)
                         } else {
@@ -3179,6 +3293,8 @@ view files(f: Files) {
                             )
                         } else if visible.is_empty() {
                             ui.EmptyState("This folder is empty", icon: .folder)
+                        } else if s.columns {
+                            entry_columns(f, s, visible, naming, name)
                         } else if s.grid {
                             entry_grid(f, s, visible)
                         } else {
@@ -3211,6 +3327,8 @@ view places(f: Files, s: Session) {
                         .home
                     } else if place.path == "trash" {
                         .trash_2
+                    } else if place.path == "shared" {
+                        .users
                     } else if place.path == "recent" {
                         .clock
                     } else if place.path == "applications" {
@@ -3308,6 +3426,8 @@ view places(f: Files, s: Session) {
                         .home
                     } else if place.path == "trash" {
                         .trash_2
+                    } else if place.path == "shared" {
+                        .users
                     } else if place.path == "recent" {
                         .clock
                     } else if place.path == "applications" {
@@ -3339,6 +3459,8 @@ view places(f: Files, s: Session) {
                         .home
                     } else if place.path == "trash" {
                         .trash_2
+                    } else if place.path == "shared" {
+                        .users
                     } else if place.path == "recent" {
                         .clock
                     } else if place.path == "applications" {
@@ -3443,6 +3565,9 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
                     }
                 }
             }
+            ui.Button("Edit path", icon: .pencil, icon_only: true, role: .plain, key: "Ctrl+L") {
+                on press: set(typed, s.here).then(set(typing, true))
+            }
         }
     }
 }
@@ -3450,9 +3575,13 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
 /// How the folder is read: as rows or cards, in which order, and which names show.
 view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
     row(gap: .related, align: .center) {
-        ui.ToggleGroup(selected: if s.grid { 1 } else { 0 }, label: "How the folder shows") {
+        ui.ToggleGroup(
+            selected: if s.columns { 2 } else if s.grid { 1 } else { 0 },
+            label: "How the folder shows",
+        ) {
             ui.Segment("List", icon: .list)
             ui.Segment("Grid", icon: .layout_grid)
+            ui.Segment("Columns", icon: .columns_2)
             on change(i): choose_view(f, i)
         }
         ui.MenuButton("Sort", icon: .arrow_up_down, icon_only: true) {
@@ -4317,16 +4446,329 @@ view recent_files(f: Files, s: Session) {
     }
 }
 
+/// Contextual batch-selection and clipboard action bar above the listing.
+view selection_bar(
+    f: Files,
+    s: Session,
+    entries: List<Entry>,
+    naming: State<Text>,
+    name: State<Text>,
+) {
+    let selected_entries = entries.filter(e -> s.chosen.contains(e.path))
+    let total_bytes = selected_entries.map(e -> e.size).sum()
+    row(gap: .related, align: .center, padding: .related, wrap: true) {
+        if not s.chosen.is_empty() {
+            text(
+                if s.chosen.len() == 1 { "1 selected" } else { "{s.chosen.len()} selected" },
+                role: .label,
+            )
+            if s.chosen.len() > 1 {
+                text(std.size(total_bytes, false), role: .caption, secondary: true)
+            }
+            ui.Button("Copy", icon: .copy, size: .small, role: .plain) {
+                on press: copy(f)
+            }
+            ui.Button("Cut", icon: .scissors, size: .small, role: .plain) {
+                on press: cut(f)
+            }
+            ui.Button("Compress", icon: .file_archive, size: .small, role: .plain) {
+                on press: compress_selection(f, true)
+            }
+            if s.chosen.len() == 1 {
+                if let single = selected_entries.first() {
+                    ui.Button("Rename", icon: .pencil, size: .small, role: .plain) {
+                        on press: set(naming, single.path).then(set(name, single.name))
+                    }
+                }
+            }
+            ui.Button("Move to Trash", icon: .trash_2, size: .small, role: .destructive) {
+                on press: trash_entries(f, acted_on(f))
+            }
+            ui.Button("Clear", icon: .x, size: .small, role: .plain) {
+                on press: clear_selection(f)
+            }
+        }
+        if not s.carrying.is_empty() {
+            ui.Button(
+                if s.cutting {
+                    "Move {s.carrying.len()} here"
+                } else { "Paste {s.carrying.len()} here" },
+                icon: .clipboard_paste,
+                size: .small,
+                role: .primary,
+            ) {
+                on press: paste(f)
+            }
+        }
+    }
+}
+
+/// Action bar shown when viewing Trash: restore selected items or empty Trash permanently.
+view trash_bar(f: Files, s: Session) {
+    row(gap: .related, align: .center, padding: .related, wrap: true) {
+        if s.selected != "" {
+            ui.Button("Restore", icon: .arrow_up_from_line, size: .small, role: .primary) {
+                on press: restore_entry(
+                    f,
+                    if workspace_place(s.selected) { s.selected } else { name_of(s.selected) },
+                )
+            }
+        }
+        ui.Button("Empty Trash", icon: .trash, size: .small, role: .destructive) {
+            on press: empty_trash(f)
+        }
+    }
+}
+
+/// Miller-style multi-column view: parent folder on the left, current folder in the center, and
+/// selected subfolder or file preview on the right.
+view entry_columns(
+    f: Files,
+    s: Session,
+    entries: List<Entry>,
+    naming: State<Text>,
+    name: State<Text>,
+) {
+    let parent = parent_of(s.here)
+    let parent_entries: List<Entry> = if not at_top(f) {
+        if workspace_place(parent) {
+            shown(workspace_entries(parent), s)
+        } else if let l = s.listings.find(x -> x.path == parent) { folder_shown(l) } else { [] }
+    } else { [] }
+    let picked = entries.find(e -> e.path == s.selected)
+    let child_entries: List<Entry> = if let e = picked {
+        if e.folder {
+            if workspace_place(e.path) {
+                shown(workspace_entries(e.path), s)
+            } else if let l = s.listings.find(x -> x.path == e.path) { folder_shown(l) } else { [] }
+        } else { [] }
+    } else { [] }
+    row(gap: .related, fill: 1.0) {
+        if not at_top(f) and not parent_entries.is_empty() {
+            stack(fill: 0.85) {
+                row(padding: .tight) {
+                    text(name_of(parent), role: .caption, secondary: true)
+                }
+                ui.VirtualList(name: "Parent folder", in_column: true) {
+                    for pe in parent_entries {
+                        ui.ListItem(value: pe.path) {
+                            if pe.path == s.here {
+                                ui.ListRow(
+                                    title: pe.name,
+                                    icon: if pe.folder { .folder } else { .file },
+                                    mark: .chevron_right,
+                                    dense: true,
+                                ) {
+                                    on activate: if pe.folder {
+                                        go(f, pe.path)
+                                    } else { open_entry(f, pe.path) }
+                                }
+                            } else {
+                                ui.ListRow(
+                                    title: pe.name,
+                                    icon: if pe.folder { .folder } else { .file },
+                                    dense: true,
+                                ) {
+                                    on activate: if pe.folder {
+                                        go(f, pe.path)
+                                    } else { open_entry(f, pe.path) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        stack(fill: 1.2) {
+            row(padding: .tight) {
+                text(name_of(s.here), role: .caption, secondary: true)
+            }
+            entry_list(f, s, entries, naming, name)
+        }
+        stack(fill: 1.0) {
+            if let e = picked {
+                if e.folder {
+                    row(gap: .tight, align: .center, padding: .tight) {
+                        text(e.name, role: .caption, secondary: true, fill: 1.0)
+                        ui.Button("Open", icon: .folder_open, size: .small, role: .plain) {
+                            on press: go(f, e.path)
+                        }
+                    }
+                    if child_entries.is_empty() {
+                        ui.EmptyState(
+                            "Folder preview",
+                            icon: .folder,
+                            message: "Open to browse contents.",
+                        )
+                    } else {
+                        ui.VirtualList(name: "Selected folder", in_column: true) {
+                            for ce in child_entries {
+                                ui.ListItem(value: ce.path) {
+                                    ui.ListRow(
+                                        title: ce.name,
+                                        icon: if ce.folder { .folder } else { .file },
+                                        value: if ce.folder {
+                                            ""
+                                        } else { std.size(ce.size, false) },
+                                        dense: true,
+                                    ) {
+                                        on activate: if ce.folder {
+                                            go(f, ce.path)
+                                        } else { open_entry(f, ce.path) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    stack(gap: .related, padding: .related) {
+                        text(e.name, role: .label)
+                        row(gap: .tight, align: .center) {
+                            text(kind_of(e), role: .caption, secondary: true)
+                            text(std.size(e.size, false), role: .caption, secondary: true)
+                        }
+                        if let picture = s.preview {
+                            ui.Image(src: picture.url, alt: e.name, fit: .contain)
+                        }
+                        if s.words != "" {
+                            text(s.words, role: .caption)
+                        }
+                        ui.Button("Open", icon: .external_link, role: .primary, size: .small) {
+                            on press: open_entry(f, e.path)
+                        }
+                    }
+                }
+            } else {
+                ui.EmptyState(
+                    "Select an item",
+                    icon: .columns_2,
+                    message: "Choose a file or folder to preview it here.",
+                )
+            }
+        }
+    }
+}
+
+/// Grants others have shared with this person across connected workspaces.
+fn shared_grants() -> List<workspace.AccessEntry> {
+    workspace.access.workspaces
+        .flat_map(w -> w.grants)
+        .filter(entry -> entry.path != "" and not entry.granted_by_you)
+        .sort_by(entry -> entry.path)
+}
+
+/// Files and folders others have shared with you.
+view shared_files(f: Files, s: Session) {
+    let grants = shared_grants()
+    if grants.is_empty() {
+        ui.EmptyState(
+            "Nothing shared with you yet",
+            icon: .users,
+            message: "Files and folders others share with you.",
+        )
+    } else {
+        ui.VirtualList(name: "Shared with me", in_column: true) {
+            for g in grants {
+                ui.ListItem(value: g.id) {
+                    ui.ListRow(
+                        title: name_of(g.path),
+                        secondary: if g.granted_by_name != "" {
+                            "Shared by {g.granted_by_name} ({g.allows})"
+                        } else { g.allows },
+                        icon: .users,
+                        meta: g.path,
+                    ) {
+                        on activate: go(f, parent_of(g.path))
+                        trailing: {
+                            ui.Button(
+                                "Open folder",
+                                icon: .folder_open,
+                                size: .small,
+                                role: .plain,
+                            ) {
+                                on press: go(f, parent_of(g.path))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// What is chosen: its kind, its size, when it changed and where it stands, and the picture or
 /// the first words a file holds. Several chosen show how many, and the entry the inspector shows
 /// last.
 view inspected(f: Files, s: Session, entries: List<Entry>) {
     let picked = entries.find(e -> e.path == s.selected)
-    if let e = picked {
+    let chosen_entries = entries.filter(e -> s.chosen.contains(e.path))
+    if s.chosen.len() > 1 {
+        let total_size = chosen_entries.map(e -> e.size).sum()
+        let folder_count = chosen_entries.filter(e -> e.folder).len()
+        let file_count = chosen_entries.len() - folder_count
+        stack(gap: .group) {
+            text("{s.chosen.len()} items selected", role: .title)
+            ui.PropertyList {
+                ui.Property("Total size", std.size(total_size, false))
+                if folder_count > 0 {
+                    ui.Property("Folders", "{folder_count}")
+                }
+                if file_count > 0 {
+                    ui.Property("Files", "{file_count}")
+                }
+            }
+            if folder_place(s.here) {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.Button("Copy", icon: .copy, size: .small) {
+                        on press: copy(f)
+                    }
+                    ui.Button("Cut", icon: .scissors, size: .small) {
+                        on press: cut(f)
+                    }
+                    ui.Button("Compress ZIP", icon: .file_archive, size: .small) {
+                        on press: compress_selection(f, true)
+                    }
+                    ui.Button("Move to Trash", icon: .trash_2, size: .small, role: .destructive) {
+                        on press: trash_entries(f, acted_on(f))
+                    }
+                }
+            }
+        }
+    } else if let e = picked {
         stack(gap: .group) {
             text(e.name, role: .title)
-            if s.chosen.len() > 1 {
-                text("{s.chosen.len()} selected", role: .caption, secondary: true)
+            row(gap: .tight, align: .center, wrap: true) {
+                if s.here == "trash" {
+                    ui.Button("Restore", icon: .arrow_up_from_line, size: .small, role: .primary) {
+                        on press: restore_entry(
+                            f,
+                            if workspace_place(e.path) { e.path } else { e.name },
+                        )
+                    }
+                    ui.Button(
+                        "Delete permanently",
+                        icon: .trash,
+                        size: .small,
+                        role: .destructive,
+                    ) {
+                        on press: delete_permanently(f, e.path)
+                    }
+                } else {
+                    ui.Button(
+                        if e.folder { "Open folder" } else { "Open" },
+                        icon: if e.folder { .folder_open } else { .external_link },
+                        size: .small,
+                        role: .primary,
+                    ) {
+                        on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
+                    }
+                    ui.Button("Copy", icon: .copy, size: .small) {
+                        on press: carry_row(f, e.path, false)
+                    }
+                    ui.Button("Trash", icon: .trash_2, size: .small, role: .destructive) {
+                        on press: trash_row(f, e.path)
+                    }
+                }
             }
             ui.PropertyList {
                 ui.Property("Type", kind_of(e))

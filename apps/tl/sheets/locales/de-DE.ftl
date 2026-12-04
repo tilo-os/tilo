@@ -695,6 +695,69 @@ d-d3azxjha = Kommentar löschen~present
 d-vodfdztg = Tabelle importieren~present
 
 d-ibft2idy = Arbeitsmappe
+    .w-unmerge-cells = Zellenverbindung aufheben
+    .w-merge-cells = Zellen verbinden
+    .w-wrap-text = Text umbrechen
+    .w-freeze-top-row = Oberste Zeile fixieren
+    .w-freeze-first-column = Erste Spalte fixieren
+    .w-freeze-up-to = Bis { $range_start } fixieren
+    .w-filter-format-panel = Filter- & Formatbereich…
+    .w-insert-function = Funktion einfügen
+    .w-sum-numbers-sum = Zahlen summieren (sum)
+    .w-mean-value-average = Mittelwert (average)
+    .w-count-numbers-count = Zahlen zählen (count)
+    .w-minimum-value-min = Kleinster Wert (min)
+    .w-maximum-value-max = Größter Wert (max)
+    .w-conditional-branch-if = Bedingte Verzweigung (if)
+    .w-conditional-sum-sumif = Bedingte Summe (sumif)
+    .w-conditional-count-countif = Bedingte Anzahl (countif)
+    .w-vertical-lookup-vlookup = Vertikale Suche (vlookup)
+    .w-round-number-round = Zahl runden (round)
+    .w-join-text-concat = Text verbinden (concat)
+    .w-current-date-today = Heutiges Datum (today)
+    .w-value-or-formula-start-with = Wert oder Formel (mit = beginnen)
+    .w-italic = Kursiv
+    .w-money-format = Währungsformat
+    .w-percent-format = Prozentformat
+    .w-format-comments-and-charts = Format, Kommentare und Diagramme
+    .w-filtered-by-column-containing = Gefiltert nach Spalte { $filter_col} mit „{ $filter_value }“
+    .w-clear-filter = Filter zurücksetzen
+    .w-frozen-rows-cols = Fixiert: { $frozen_rows } Zeilen, { $frozen_cols } Spalten
+    .w-unfreeze = Fixierung aufheben
+    .w-selection = Auswahl: { $area }
+    .w-number-format = Zahlenformat
+    .w-style-layout = Stil & Layout
+    .w-wrap = Umbruch
+    .w-unmerge = Trennen
+    .w-merge = Verbinden
+    .w-align = Ausrichtung
+    .w-left = Links
+    .w-center = Zentriert
+    .w-right = Rechts
+    .w-fill-colour = Füllfarbe
+    .w-clear-fill = Füllung entfernen
+    .w-text-colour = Textfarbe
+    .w-default-ink = Standardfarbe
+    .w-borders = Rahmen
+    .w-all = Alle
+    .w-outer = Außen
+    .w-bottom = Unten
+    .w-top = Oben
+    .w-none = Keine
+    .w-freeze-panes = Fenster fixieren
+    .w-top-row = Oberste Zeile
+    .w-first-col = Erste Spalte
+    .w-row-col = Zeile + Spalte
+    .w-filter-rows = Zeilen filtern
+    .w-col-a = Spalte (A)
+    .w-contains = Enthält…
+    .w-apply-filter = Filter anwenden
+    .w-clear = Zurücksetzen
+    .w-count = Anzahl { $len }
+    .w-sum = Summe { $total }
+    .w-avg = Schnitt { $avg }
+    .w-min = Min { $lo }
+    .w-max = Max { $hi }
     .w-go-to-a-cell = Zu einer Zelle springen…
     .w-yes-or-no = Ja oder nein
     .w-comments = Kommentare
@@ -767,19 +830,79 @@ d-ibft2idy = Arbeitsmappe
     .w-sort-the-rows-ascending = Zeilen aufsteigend sortieren
     .w-sort-the-rows-descending = Zeilen absteigend sortieren
     .w-a1 = A1
-    .w-value-or-formula = Wert oder Formel
     .w-bold = Fett
     .w-autosum = AutoSumme
     .w-show-results = Ergebnisse zeigen
     .w-show-formulas = Formeln zeigen
-    .w-comments-and-charts = Kommentare und Diagramme
     .w-document-settings-2 = Dokumenteinstellungen
     .w-money-2 = Währung: { $currency_name }
     .w-edit = Bearbeiten
-    .w-count-sum = Anzahl { $len } · Summe { $total }
     .w-show = { $name } einblenden
 
 d-stzolo66 = Blattfenster
+    .w-unmerge-cells = Zellenverbindung aufheben
+    .w-merge-cells = Zellen verbinden
+    .w-wrap-text = Text umbrechen
+    .w-freeze-top-row = Oberste Zeile fixieren
+    .w-freeze-first-column = Erste Spalte fixieren
+    .w-freeze-up-to = Bis { $range_start } fixieren
+    .w-filter-format-panel = Filter- & Formatbereich…
+    .w-insert-function = Funktion einfügen
+    .w-sum-numbers-sum = Zahlen summieren (sum)
+    .w-mean-value-average = Mittelwert (average)
+    .w-count-numbers-count = Zahlen zählen (count)
+    .w-minimum-value-min = Kleinster Wert (min)
+    .w-maximum-value-max = Größter Wert (max)
+    .w-conditional-branch-if = Bedingte Verzweigung (if)
+    .w-conditional-sum-sumif = Bedingte Summe (sumif)
+    .w-conditional-count-countif = Bedingte Anzahl (countif)
+    .w-vertical-lookup-vlookup = Vertikale Suche (vlookup)
+    .w-round-number-round = Zahl runden (round)
+    .w-join-text-concat = Text verbinden (concat)
+    .w-current-date-today = Heutiges Datum (today)
+    .w-value-or-formula-start-with = Wert oder Formel (mit = beginnen)
+    .w-italic = Kursiv
+    .w-money-format = Währungsformat
+    .w-percent-format = Prozentformat
+    .w-format-comments-and-charts = Format, Kommentare und Diagramme
+    .w-filtered-by-column-containing = Gefiltert nach Spalte { $filter_col} mit „{ $filter_value }“
+    .w-clear-filter = Filter zurücksetzen
+    .w-frozen-rows-cols = Fixiert: { $frozen_rows } Zeilen, { $frozen_cols } Spalten
+    .w-unfreeze = Fixierung aufheben
+    .w-selection = Auswahl: { $area }
+    .w-number-format = Zahlenformat
+    .w-style-layout = Stil & Layout
+    .w-wrap = Umbruch
+    .w-unmerge = Trennen
+    .w-merge = Verbinden
+    .w-align = Ausrichtung
+    .w-left = Links
+    .w-center = Zentriert
+    .w-right = Rechts
+    .w-fill-colour = Füllfarbe
+    .w-clear-fill = Füllung entfernen
+    .w-text-colour = Textfarbe
+    .w-default-ink = Standardfarbe
+    .w-borders = Rahmen
+    .w-all = Alle
+    .w-outer = Außen
+    .w-bottom = Unten
+    .w-top = Oben
+    .w-none = Keine
+    .w-freeze-panes = Fenster fixieren
+    .w-top-row = Oberste Zeile
+    .w-first-col = Erste Spalte
+    .w-row-col = Zeile + Spalte
+    .w-filter-rows = Zeilen filtern
+    .w-col-a = Spalte (A)
+    .w-contains = Enthält…
+    .w-apply-filter = Filter anwenden
+    .w-clear = Zurücksetzen
+    .w-count = Anzahl { $len }
+    .w-sum = Summe { $total }
+    .w-avg = Schnitt { $avg }
+    .w-min = Min { $lo }
+    .w-max = Max { $hi }
     .w-go-to-a-cell = Zu einer Zelle springen…
     .w-yes-or-no = Ja oder nein
     .w-comments = Kommentare
@@ -852,16 +975,13 @@ d-stzolo66 = Blattfenster
     .w-sort-the-rows-ascending = Zeilen aufsteigend sortieren
     .w-sort-the-rows-descending = Zeilen absteigend sortieren
     .w-a1 = A1
-    .w-value-or-formula = Wert oder Formel
     .w-bold = Fett
     .w-autosum = AutoSumme
     .w-show-results = Ergebnisse zeigen
     .w-show-formulas = Formeln zeigen
-    .w-comments-and-charts = Kommentare und Diagramme
     .w-document-settings-2 = Dokumenteinstellungen
     .w-money-2 = Währung: { $currency_name }
     .w-edit = Bearbeiten
-    .w-count-sum = Anzahl { $len } · Summe { $total }
     .w-show = { $name } einblenden
 
 d-b7vdig4c = Blattzeile
@@ -897,3 +1017,143 @@ d-wuzrpfk3 = Nach unten füllen~present
 d-d3esk7xt = Nach rechts füllen~present
 
 d-u5d6cfi4 = Antwort löschen~present
+
+d-4si2bqds = Kursiv
+    .doc = Die kursiv angezeigten Zellen.
+
+d-iqr7tkg4 = Ausrichtung
+    .doc = Horizontale Ausrichtung pro Zelle (`left`, `center`, `right`).
+
+d-nregra5z = Zeilenumbruch
+    .doc = Zellen mit aktiviertem Textumbruch.
+
+d-agatfvjx = Füllungen
+    .doc = Hintergrund-Füllfarbe pro Zelle als Hex-Wert nach A1-Bezug.
+
+d-qsp34aab = Textfarben
+    .doc = Textfarbe pro Zelle als Hex-Wert nach A1-Bezug.
+
+d-yszehqrn = Rahmen
+    .doc = Rahmenstil pro Zelle (`all`, `outer`, `bottom`, `top`, `none`) nach A1-Bezug.
+
+d-epzrr45k = Verbundene Zellen
+    .doc = Verbundene Zellbereiche wie `A1:C1`.
+
+d-66lmf222 = Fixierte Zeilen
+    .doc = Anzahl fixierter Kopfzeilen (0 für keine).
+
+d-k3u6mur7 = Fixierte Spalten
+    .doc = Anzahl fixierter linker Spalten (0 für keine).
+
+d-4rgn73df = Filterspalte
+    .doc = Spaltenbuchstabe des aktiven Filters (leer ohne Filter).
+
+d-hfghxfrz = Filterwert
+    .doc = Filtertext für die Spalte `filter_col`.
+
+d-467wshzc = Kursiv
+    .doc = Schaltet Kursivschrift für alle Zellen in `range` um.
+
+d-467wshzc-s = Blatt
+
+d-467wshzc-range = Bereich
+
+d-ekbgxtle = Zellen ausrichten
+    .doc = Setzt die horizontale Ausrichtung (`left`, `center`, `right`) für alle Zellen in `range`.
+
+d-ekbgxtle-s = Blatt
+
+d-ekbgxtle-range = Bereich
+
+d-ekbgxtle-align = Ausrichtung
+
+d-dhunln2y = Text umbrechen
+    .doc = Schaltet Textumbruch für alle Zellen in `range` um.
+
+d-dhunln2y-s = Blatt
+
+d-dhunln2y-range = Bereich
+
+d-vyfhske4 = Füllfarbe
+    .doc = Setzt oder entfernt die Hintergrundfarbe für alle Zellen in `range`.
+
+d-vyfhske4-s = Blatt
+
+d-vyfhske4-range = Bereich
+
+d-vyfhske4-color = Farbe
+
+d-k7z3d4yv = Füllfarbe
+    .doc = Setzt die Hintergrundfarbe für alle Zellen in `range` anhand des Palettenindex.
+
+d-k7z3d4yv-s = Blatt
+
+d-k7z3d4yv-range = Bereich
+
+d-k7z3d4yv-index = Index
+
+d-sb36lmnx = Textfarbe
+    .doc = Setzt oder entfernt die Textfarbe für alle Zellen in `range`.
+
+d-sb36lmnx-s = Blatt
+
+d-sb36lmnx-range = Bereich
+
+d-sb36lmnx-color = Farbe
+
+d-isdxzpug = Textfarbe
+    .doc = Setzt die Textfarbe für alle Zellen in `range` anhand des Palettenindex.
+
+d-isdxzpug-s = Blatt
+
+d-isdxzpug-range = Bereich
+
+d-isdxzpug-index = Index
+
+d-otgnrpsl = Rahmen
+    .doc = Setzt den Rahmenstil (`all`, `outer`, `bottom`, `top`, `none`) für alle Zellen in `range`.
+
+d-otgnrpsl-s = Blatt
+
+d-otgnrpsl-range = Bereich
+
+d-otgnrpsl-style = Stil
+
+d-adhiodgb = Zellen verbinden
+    .doc = Verbindet oder trennt den Zellbereich `range`.
+
+d-adhiodgb-s = Blatt
+
+d-adhiodgb-range = Bereich
+
+d-vp6a3jb7 = Fenster fixieren
+    .doc = Legt fest, wie viele Zeilen und Spalten beim Scrollen fixiert bleiben.
+
+d-vp6a3jb7-rows = Zeilen
+
+d-vp6a3jb7-cols = Spalten
+
+d-36vmhegp = Spalte filtern
+    .doc = Filtert Zeilen im Blatt nach Zellen in `column`, die `query` enthalten.
+
+d-36vmhegp-column = Spalte
+
+d-36vmhegp-query = Suchtext
+
+d-kjm2zdp3 = Filter zurücksetzen
+    .doc = Hebt den aktiven Spaltenfilter auf.
+
+d-ull44awf = Formelhinweis-Leiste
+    .w-sum-if-range-criteria-sum-range = Summe wenn (Bereich, Kriterium, Summenbereich): summiert passende Zellen
+    .w-sum-range-adds-all-numbers-in = Summe (Bereich): addiert alle Zahlen in einem Bereich
+    .w-average-range-arithmetic-mean-of-numeric = Mittelwert (Bereich): arithmetisches Mittel numerischer Zellen
+    .w-count-if-range-criteria-counts-cells = Zählen wenn (Bereich, Kriterium): zählt passende Zellen
+    .w-count-range-counts-cells-containing-numbers = Anzahl (Bereich): zählt Zellen mit Zahlen
+    .w-minimum-range-smallest-numeric-value = Minimum (Bereich): kleinster Zahlenwert
+    .w-maximum-range-largest-numeric-value = Maximum (Bereich): größter Zahlenwert
+    .w-vertical-lookup-key-range-column-sorted = Vertikale Suche (Schlüssel, Bereich, Spalte, sortiert): sucht einen Wert
+    .w-conditional-condition-if-true-if-false = Bedingung (Prüfung, wenn wahr, wenn falsch): wählt zwischen zwei Werten
+    .w-round-value-places-rounds-a-number = Runden (Wert, Stellen): rundet eine Zahl auf Dezimalstellen
+    .w-concatenate-a-b-joins-text-values = Verketten (a, b): fügt Textwerte zusammen
+    .w-today-returns-the-current-date = Heute: gibt das heutige Datum zurück
+    .w-formula-mode-try-sum-average-count = Formelmodus: sum, average, count, min, max, if, sumif, countif, vlookup, round, concat oder today

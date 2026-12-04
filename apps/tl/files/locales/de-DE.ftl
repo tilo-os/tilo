@@ -447,6 +447,27 @@ d-x6q5wlkw = Einträge in den Papierkorb~present
 d-dkeycb6f = Favorit hinzufügen~present
 
 d-n9jkqy4o = Dateien
+    .w-new-empty-file = Neue leere Datei…
+    .w-markdown-document-md = Markdown-Dokument (.md)
+    .w-plain-text-txt = Klartext (.txt)
+    .w-csv-spreadsheet-csv = CSV-Tabelle (.csv)
+    .w-json-file-json = JSON-Datei (.json)
+    .w-html-page-html = HTML-Seite (.html)
+    .w-from = Aus „{ $template }“
+    .w-columns = Spalten
+    .w-edit-path = Pfad bearbeiten
+    .w-1-selected = 1 ausgewählt
+    .w-selected = { $len } ausgewählt
+    .w-compress = Komprimieren
+    .w-clear = Auswahl aufheben
+    .w-move-here = { $len } hierher verschieben
+    .w-paste-here = { $len } hier einfügen
+    .w-parent-folder = Übergeordneter Ordner
+    .w-folder-preview = Ordnervorschau
+    .w-open-to-browse-contents = Zum Durchsuchen öffnen.
+    .w-selected-folder = Ausgewählter Ordner
+    .w-select-an-item = Eintrag auswählen
+    .w-choose-a-file-or-folder-to = Wähle eine Datei oder einen Ordner für die Vorschau.
     .w-send-to = An { $name } senden
     .w-send-to-nearby-device = An Gerät in der Nähe senden…
     .w-larger = Größer
@@ -546,7 +567,19 @@ d-wsk8uwkt = Zuletzt geöffnete Dateien
     .w-remove = Entfernen
 
 d-qfj1tkgq = Geprüft
-    .w-selected = { $len } ausgewählt
+    .w-items-selected = { $len } Einträge ausgewählt
+    .w-total-size = Gesamtgröße
+    .w-folders = Ordner
+    .w-files = Dateien
+    .w-copy = Kopieren
+    .w-cut = Ausschneiden
+    .w-compress-zip = Als ZIP komprimieren
+    .w-move-to-trash = In den Papierkorb
+    .w-restore = Wiederherstellen
+    .w-delete-permanently = Endgültig löschen
+    .w-open-folder = Ordner öffnen
+    .w-open = Öffnen
+    .w-trash = Papierkorb
     .w-type = Art
     .w-size = Größe
     .w-dimensions = Abmessungen
@@ -625,6 +658,7 @@ d-gcytlgzo = App öffnen
 d-gcytlgzo-app_key = App-Kennung
 
 d-0k4octol = Name von
+    .w-shared-with-me = Mit mir geteilt
     .w-root = Wurzel
     .w-home = Home
     .w-trash = Papierkorb
@@ -1566,3 +1600,29 @@ d-bficmww5-text = Text
 d-bficmww5-replace = Ersetzen
 
 d-2ydrc66v = Datei schreiben~present
+
+d-zp5im73u = Spalten
+    .doc = Ob die Auflistung als Miller-Spalten (übergeordneter Ordner, aktueller Ordner und Vorschau) angezeigt wird.
+
+d-rb1nrssu-filter-columns = Spalten
+
+d-cegkaxna = Spalten anzeigen
+    .doc = Zeigt den Ordner als Miller-Spalten (übergeordneter Ordner, aktueller Ordner und Vorschau).
+
+d-cegkaxna-columns = Spalten
+
+d-es74cuxd = Neue Vorlagendatei
+    .doc = Erstellt eine Datei aus einer integrierten Vorlage (Markdown, Text, CSV, JSON, HTML) im aktuellen Ordner.
+
+d-es74cuxd-kind = Art
+
+d-rq2peb67 = Papierkorb-Leiste
+    .w-restore = Wiederherstellen
+    .w-empty-trash = Papierkorb leeren
+
+d-5d6qdado = Geteilte Dateien
+    .w-nothing-shared-with-you-yet = Noch nichts mit dir geteilt
+    .w-files-and-folders-others-share-with = Dateien und Ordner, die andere mit dir teilen.
+    .w-shared-with-me = Mit mir geteilt
+    .w-shared-by = Geteilt von { $granted_by_name } ({ $allows })
+    .w-open-folder = Ordner öffnen

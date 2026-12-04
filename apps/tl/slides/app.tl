@@ -45,6 +45,16 @@ enum ElementKind {
     image (icon: .image)
 }
 
+/// How a slide transitions in when advancing during a presentation.
+enum Transition {
+    none
+    fade
+    slide
+    zoom
+    push
+    dissolve
+}
+
 /// How a text box sets its words.
 enum Align {
     left
@@ -82,11 +92,17 @@ type Deck (untitled: "Untitled deck") {
     }
 }
 
-/// One slide: its layout, what it stands on, its speaker notes, and the elements drawn on it, back
-/// to front.
+/// One slide: its layout, what it stands on, its transition, whether it is skipped during
+/// presentation, its speaker notes, and the elements drawn on it, back to front.
 type Slide (untitled: "Slide") {
     layout: Layout = .title_content
     background: Background = .surface
+    /// Whether this slide is skipped when advancing during presentation mode.
+    skipped: Bool = false
+    /// How this slide enters when presenting.
+    transition: Transition = .none
+    /// Duration of the slide transition in milliseconds.
+    transition_ms: Int = 400
     /// What the speaker says over this slide.
     notes: RichText
     elements: Collection<Element>
@@ -627,6 +643,38 @@ action set_background(s: Slide, background: Background) (
     did: "changed the slide's background",
 ) {
     s.background = background
+}
+
+/// Skips or unskips a slide during presentation mode.
+action toggle_skip_slide(s: Slide, skipped: Bool = not s.skipped) (
+    icon: .eye_off,
+    label: "Skip slide",
+    did: "toggled slide skip",
+) {
+    s.skipped = skipped
+}
+
+/// Sets the transition and duration (ms) for a slide.
+action set_transition(s: Slide, transition: Transition, duration_ms: Int = 400) (
+    icon: .sparkles,
+    label: "Slide transition",
+    did: "changed a slide's transition",
+) {
+    s.transition = transition
+    s.transition_ms = duration_ms.max(100).min(2000)
+}
+
+/// Applies the given transition and duration to every slide in the deck.
+action apply_transition_to_all(d: Deck, transition: Transition, duration_ms: Int = 400) (
+    icon: .sparkles,
+    label: "Apply transition to all slides",
+    did: "applied a transition to all slides",
+) {
+    let clamped = duration_ms.max(100).min(2000)
+    for s in d.slides {
+        s.transition = transition
+        s.transition_ms = clamped
+    }
 }
 
 /// Sets the deck's accent hue.
@@ -1605,21 +1653,19 @@ view deck(d: Deck) {
                                 }
                                 if let s = shown {
                                     stack(gap: .related, padding: .related, fill) {
-                                        slide_stage(d, s, chosen, zoom, pan, editing)
-                                        insert_tools(s, chosen, editing)
-                                        // A compact window keeps the speaker's words under the
-                                        // slide they are said over, where the inspector's sheet
-                                        // would cover it.
-                                        if space.compact {
-                                            stack(gap: .tight) {
-                                                ui.Text(
-                                                    "Speaker notes",
-                                                    role: .caption,
-                                                    secondary: true,
-                                                )
-                                                ui.BlockEditor(bind: s.notes, placeholder: "Notes")
+                                        if s.skipped {
+                                            ui.Banner(
+                                                "This slide is skipped during presentation",
+                                                kind: .info,
+                                                icon: .eye_off,
+                                                action: "Unskip",
+                                            ) {
+                                                on act: toggle_skip_slide(s)
                                             }
                                         }
+                                        slide_stage(d, s, chosen, zoom, pan, editing)
+                                        insert_tools(s, chosen, editing)
+                                        presenter_notes_pane(s)
                                     }
                                 } else {
                                     ui.EmptyState(
@@ -1742,6 +1788,12 @@ view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
                     ui.MenuItem("Duplicate", icon: .copy) {
                         on choose: duplicate_slide(d, s)
                     }
+                    ui.MenuItem(
+                        if s.skipped { "Include in presentation" } else { "Skip slide" },
+                        icon: if s.skipped { .eye } else { .eye_off },
+                    ) {
+                        on choose: toggle_skip_slide(s)
+                    }
                     ui.MenuItem("Move the slide up", icon: .arrow_up) {
                         on choose: move_slide(d, s, (index - 1).max(0))
                     }
@@ -1753,7 +1805,14 @@ view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
                     }
                 }
                 row(gap: .related, align: .center) {
-                    ui.Text("{index + 1}", role: .caption, secondary: true, numeric: true)
+                    stack(gap: .tight, align: .center) {
+                        ui.Text("{index + 1}", role: .caption, secondary: true, numeric: true)
+                        if s.skipped {
+                            ui.Icon(.eye_off, size: .small, secondary: true)
+                        } else if s.transition != .none {
+                            ui.Icon(.sparkles, size: .small, secondary: true)
+                        }
+                    }
                     layers(fill, aspect: 16.0 / 9.0) {
                         ui.Stage(
                             canvas: [1280, 720],
@@ -1969,6 +2028,23 @@ view inspector(d: Deck, s: Slide, chosen: State<Text>) {
         ui.Text("Properties", role: .subheading)
         if let e = element_in(s, chosen_key(s, chosen)) {
             ui.Text(element_label(e), role: .body)
+            ui.Text("Position & size", role: .caption, secondary: true)
+            row(gap: .tight, wrap: true) {
+                ui.NumberInput(bind: e.x, label: "X", min: 0, max: 1280, step: 4)
+                ui.NumberInput(bind: e.y, label: "Y", min: 0, max: 720, step: 4)
+                ui.NumberInput(bind: e.w, label: "W", min: 16, max: 1280, step: 4)
+                ui.NumberInput(bind: e.h, label: "H", min: 8, max: 720, step: 4)
+            }
+            if e.kind == .rect {
+                ui.NumberInput(
+                    bind: e.radius,
+                    label: "Corner radius",
+                    min: 0.0,
+                    max: 160.0,
+                    step: 2.0,
+                    suffix: "px",
+                )
+            }
             ui.Text("Fill", role: .caption, secondary: true)
             row(gap: .tight, wrap: true) {
                 for role in [
@@ -2113,6 +2189,42 @@ view inspector(d: Deck, s: Slide, chosen: State<Text>) {
                     ui.Button(palette.label(), toggled: d.palette == palette) {
                         on press: set_palette(d, palette)
                     }
+                }
+            }
+            ui.Text("Transition", role: .caption, secondary: true)
+            row(gap: .tight, wrap: true) {
+                for tr in [Transition.none, .fade, .slide, .zoom, .push, .dissolve] {
+                    ui.Button(tr.label(), size: .small, toggled: s.transition == tr) {
+                        on press: set_transition(s, tr, s.transition_ms)
+                    }
+                }
+            }
+            if s.transition != .none {
+                row(gap: .tight, wrap: true) {
+                    ui.Text("Duration", role: .caption, secondary: true)
+                    for ms in [250, 400, 700, 1000] {
+                        ui.Chip("{ms} ms", selected: s.transition_ms == ms) {
+                            on press: set_transition(s, s.transition, ms)
+                        }
+                    }
+                }
+                ui.Button(
+                    "Apply transition to all slides",
+                    icon: .sparkles,
+                    size: .small,
+                    role: .plain,
+                ) {
+                    on press: apply_transition_to_all(d, s.transition, s.transition_ms)
+                }
+            }
+            row(gap: .tight, align: .center) {
+                ui.Button(
+                    if s.skipped { "Include in presentation" } else { "Skip slide" },
+                    icon: if s.skipped { .eye } else { .eye_off },
+                    size: .small,
+                    toggled: s.skipped,
+                ) {
+                    on press: toggle_skip_slide(s)
                 }
             }
         }
@@ -2594,23 +2706,49 @@ fn current_slide(d: Deck, current: Text) -> Option<Slide> {
     if let s = d.slides.find(x -> x.id() == current) { .some(s) } else { d.slides.at(0) }
 }
 
-/// The next slide, wrapping past the last.
+/// Docked speaker notes pane under the slide stage, with word count and estimated speaking time.
+view presenter_notes_pane(s: Slide) {
+    let words = s.notes.text.words()
+    let secs = if words <= 0 { 0 } else { (words * 60 + 129) / 130 }
+    stack(gap: .tight) {
+        row(gap: .related, align: .center) {
+            ui.Text("Speaker notes", role: .caption, secondary: true)
+            if words > 0 {
+                ui.Text("{words} words", role: .caption, secondary: true)
+                ui.Text("~{secs}s speaking", role: .caption, secondary: true)
+            }
+        }
+        ui.BlockEditor(bind: s.notes, placeholder: "Add speaker notes for this slide…")
+    }
+}
+
+/// The active (non-skipped) slides for presentation navigation, falling back to all slides when
+/// every slide is marked skipped.
+fn active_slides(d: Deck) -> List<Slide> {
+    let kept = d.slides.filter(x -> not x.skipped)
+    if kept.is_empty() { d.slides.map(x -> x) } else { kept }
+}
+
+/// The next non-skipped slide, wrapping past the last.
 fn next_slide(d: Deck, current: Text) -> Option<Slide> {
-    let at = if let s = current_slide(d, current) { (d.slides.index_of(s) ?? 0) + 1 } else { 0 }
-    if let after = d.slides.at(at) { .some(after) } else { d.slides.at(0) }
+    let pool = active_slides(d)
+    let at = if let s = pool.find(x -> x.id() == current) { (pool.index_of(s) ?? 0) + 1 } else { 0 }
+    if let after = pool.at(at) { .some(after) } else { pool.at(0) }
 }
 
 /// The slide after the one shown, none after the last: what the speaker shows next.
 fn following_slide(d: Deck, current: Text) -> Option<Slide> {
-    if let s = current_slide(d, current) {
-        d.slides.at((d.slides.index_of(s) ?? 0) + 1)
+    let pool = active_slides(d)
+    if let s = pool.find(x -> x.id() == current) {
+        pool.at((pool.index_of(s) ?? 0) + 1)
     } else { .none }
 }
 
-/// The slide before, wrapping past the first.
+/// The previous non-skipped slide, wrapping past the first.
 fn previous_slide(d: Deck, current: Text) -> Option<Slide> {
-    let at = if let s = current_slide(d, current) { d.slides.index_of(s) ?? 0 } else { 0 }
-    if at > 0 { d.slides.at(at - 1) } else { d.slides.at(d.slides.len() - 1) }
+    let pool = active_slides(d)
+    let at = if let s = pool.find(x -> x.id() == current) { pool.index_of(s) ?? 0 } else { 0 }
+    if at > 0 { pool.at(at - 1) } else { pool.at(pool.len() - 1) }
 }
 
 /// The element of a slide with this key, if it is there.

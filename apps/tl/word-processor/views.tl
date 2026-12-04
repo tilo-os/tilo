@@ -49,6 +49,8 @@ view writer(d: Document) {
     state link_open: Bool = false
     state link_url: Text = ""
     state link_text: Text = ""
+    // Whether the template starter strip on a blank document was dismissed.
+    state hide_templates: Bool = false
     // The panel beside the page opens as a sheet in a window too narrow to dock it, so a person
     // on a phone sees the panel they asked for, and the sheet leaves when they close it.
     ui.NavShell(content_kind: .document, title: meta(d).title, inspector_open: .some(panel != "")) {
@@ -58,13 +60,27 @@ view writer(d: Document) {
             .then(set(asked, asked + 1))
             .then(set(found, words))
         actions: {
-            toolbar(d, format_ask, asked, panel, ruler, outline, zoom, link_open)
+            toolbar(d, format_ask, asked, panel, ruler, outline, zoom, link_open, change_ids.len())
             spacer()
             file_menu(d)
         }
         sidebar: {
             if outline {
-                std.headings("Outline", heading_lines, heading_levels, reveal)
+                stack(gap: .related, fill: 1.0) {
+                    std.headings("Outline", heading_lines, heading_levels, reveal)
+                    if not heading_lines.is_empty() {
+                        row(padding: .related) {
+                            ui.Button(
+                                "Insert Table of Contents",
+                                icon: .list_tree,
+                                size: .small,
+                                role: .plain,
+                            ) {
+                                on press: generate_toc(d)
+                            }
+                        }
+                    }
+                }
             }
         }
         inspector: {
@@ -101,6 +117,21 @@ view writer(d: Document) {
                         kind: .warning,
                     )
                 }
+                if d.record_changes {
+                    ui.Banner(
+                        "Recording changes",
+                        message: if change_ids.is_empty() {
+                            "Edits are tracked as suggestions until accepted or rejected."
+                        } else {
+                            "{change_ids.len()} tracked changes waiting for review."
+                        },
+                        kind: .info,
+                        icon: .message_square,
+                        action: "Review",
+                    ) {
+                        on act: set(panel, "review")
+                    }
+                }
                 if d.notice != "" {
                     ui.Banner(
                         if d.notice.starts_with("Couldn’t save") {
@@ -108,8 +139,51 @@ view writer(d: Document) {
                         } else { "The document could not be opened" },
                         message: d.notice,
                         kind: .warning,
+                        icon: .triangle_alert,
+                        action: if d.notice.starts_with("Couldn’t save") and d.source != "" {
+                            "Retry save"
+                        } else { "Save a copy…" },
                     ) {
+                        on act: if d.notice.starts_with("Couldn’t save") and d.source != "" {
+                            save(d)
+                        } else {
+                            file.save(
+                                export_document(d, saved_format(d)),
+                                name: saved_name(d),
+                                then: saved -> rebound(d, saved, saved_format(d)),
+                            )
+                        }
                         on dismiss: dismiss_notice(d)
+                    }
+                }
+                if d.body.text.trim() == "" and d.title.trim() == "" and not hide_templates {
+                    row(gap: .tight, align: .center, padding: .related, wrap: true) {
+                        text("Start from a template", role: .caption, secondary: true)
+                        ui.Chip("Letter") {
+                            on press: new_document(d, "letter")
+                        }
+                        ui.Chip("Report") {
+                            on press: new_document(d, "report")
+                        }
+                        ui.Chip("Résumé") {
+                            on press: new_document(d, "resume")
+                        }
+                        ui.Chip("Meeting notes") {
+                            on press: new_document(d, "meeting-notes")
+                        }
+                        ui.Chip("Proposal") {
+                            on press: new_document(d, "proposal")
+                        }
+                        spacer()
+                        ui.Button(
+                            "Dismiss",
+                            icon: .x,
+                            icon_only: true,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: set(hide_templates, true)
+                        }
                     }
                 }
                 ui.Scroll(fill_height: true) {
@@ -187,7 +261,7 @@ view writer(d: Document) {
         // measures it at the window's width and keeps the page above it: words and sheets a
         // person reads a line of at any size, never a line the page pushes past its edge.
         band: {
-            status_band(d, page_shown, page_count, zoom)
+            status_band(d, page_shown, page_count, zoom, change_ids.len())
         }
     }
     ui.ModalDialog(
@@ -239,8 +313,21 @@ template view toolbar(
     outline: State<Bool>,
     zoom: State<Float>,
     link_open: State<Bool>,
+    pending_changes: Int,
 ) {
     ui.Toolbar {
+        ui.ToolbarButton("Style", icon: .heading_1, priority: 26) {
+            menu: {
+                for name in d.body.style_names() {
+                    ui.MenuItem(name) {
+                        on choose: set(asked, asked + 1)
+                            .then(
+                                set(format_ask, "style:{name}:{asked + 1}"),
+                            )
+                    }
+                }
+            }
+        }
         ui.ToolbarButton("Bold", icon: .bold, priority: 25) {
             on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
         }
@@ -311,7 +398,13 @@ template view toolbar(
         ) {
             on press: set(panel, if panel == "comments" { "" } else { "comments" })
         }
-        ui.ToolbarButton("Review", icon: .message_square, toggled: panel == "review", priority: 6) {
+        ui.ToolbarButton(
+            "Review",
+            icon: .message_square,
+            toggled: panel == "review",
+            dot: pending_changes > 0,
+            priority: 6,
+        ) {
             on press: set(panel, if panel == "review" { "" } else { "review" })
         }
         ui.ToolbarButton("Ruler", icon: .ruler, toggled: ruler, priority: 5) {
@@ -434,6 +527,11 @@ view file_menu(d: Document) {
                 new_document(d, "meeting-notes")
             } else { set(pending_template, "meeting-notes") }
         }
+        ui.MenuItem("Start from a proposal", icon: .file_text) {
+            on choose: if d.body.text.trim() == "" {
+                new_document(d, "proposal")
+            } else { set(pending_template, "proposal") }
+        }
     }
     ui.ModalDialog(
         title: "Replace this document?",
@@ -452,14 +550,28 @@ view file_menu(d: Document) {
 /// The band over the page while the ruler is on: the margins the page writes between, each set
 /// where it stands, and the page's paper.
 template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: State<Int>) {
+    let page_width = paper_width_pt(d.paper)
+    let text_width = (page_width - d.margin_left - d.margin_right).max(72.0).round()
     stack(gap: .related, padding: .related) {
         row(gap: .group, align: .center, wrap: true) {
             row(gap: .tight, align: .center, wrap: true) {
-                text("Margins in points", role: .caption, secondary: true)
+                text("Margins (pt)", role: .caption, secondary: true)
                 ui.NumberInput(bind: d.margin_left, label: "Left", min: 0.0, max: 288.0)
                 ui.NumberInput(bind: d.margin_top, label: "Top", min: 0.0, max: 288.0)
                 ui.NumberInput(bind: d.margin_right, label: "Right", min: 0.0, max: 288.0)
                 ui.NumberInput(bind: d.margin_bottom, label: "Bottom", min: 0.0, max: 288.0)
+            }
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Presets", role: .caption, secondary: true)
+                ui.Chip("Narrow", selected: d.margin_left == 36.0 and d.margin_right == 36.0) {
+                    on press: set_page_margins(d, 36.0, 36.0, 36.0, 36.0)
+                }
+                ui.Chip("Normal", selected: d.margin_left == 72.0 and d.margin_right == 72.0) {
+                    on press: set_page_margins(d, 72.0, 72.0, 72.0, 72.0)
+                }
+                ui.Chip("Wide", selected: d.margin_left == 108.0 and d.margin_right == 108.0) {
+                    on press: set_page_margins(d, 72.0, 108.0, 72.0, 108.0)
+                }
             }
             row(gap: .tight, align: .center, wrap: true) {
                 text("Paper", role: .caption, secondary: true)
@@ -472,6 +584,8 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
                 ui.Chip("Legal", selected: d.paper == "Legal") {
                     on press: set_paper(d, "Legal")
                 }
+                text("{page_width.round()} pt", role: .caption, secondary: true)
+                text("{text_width} pt text", role: .caption, secondary: true)
             }
         }
         row(gap: .group, align: .center, wrap: true) {
@@ -515,7 +629,7 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
             }
             row(gap: .tight, align: .center, wrap: true) {
                 text("Indent", role: .caption, secondary: true)
-                for step in steps() {
+                for step in indent_steps() {
                     ui.Chip("{step}") {
                         on press: set(asked, asked + 1)
                             .then(
@@ -524,8 +638,29 @@ template view ruler_band(d: Document, format_ask: State<Option<Text>>, asked: St
                     }
                 }
             }
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Spacing", role: .caption, secondary: true)
+                for step in line_spacings() {
+                    ui.Chip("{step}×") {
+                        on press: set(asked, asked + 1)
+                            .then(
+                                set(format_ask, "spacing:{step}:{asked + 1}"),
+                            )
+                    }
+                }
+            }
         }
     }
+}
+
+/// Paper width in PostScript points for the ruler readout.
+fn paper_width_pt(paper: Text) -> Float {
+    if paper == "Letter" or paper == "Legal" { 612.0 } else { 595.0 }
+}
+
+/// Indent stops offered on the ruler, in points.
+fn indent_steps() -> List<Int> {
+    [0, 12, 24, 36, 48, 72]
 }
 
 /// One recorded change's stamp, as the mark that carries it says: who made the change and when.
@@ -1099,14 +1234,29 @@ view review_panel(
     }
 }
 
-/// What stands under the page: how much the document says, which sheet of how many the person
-/// is on, and what the page is set for.
-view status_band(d: Document, page_shown: Int, page_count: Int, zoom: Float) {
-    row(gap: .related, align: .center, padding: .related) {
-        spacer()
-        text("{d.body.text.words()} words", role: .caption, secondary: true)
+/// What stands under the page: how much the document says, estimated reading time, which sheet
+/// of how many the person is on, active review status, paper size, and interactive zoom control.
+view status_band(
+    d: Document,
+    page_shown: Int,
+    page_count: Int,
+    zoom: State<Float>,
+    pending_changes: Int,
+) {
+    let words = d.body.text.words()
+    let read_mins = if words <= 0 { 0 } else { (words + 199) / 200 }
+    row(gap: .related, align: .center, padding: .related, wrap: true) {
+        text("{words} words", role: .caption, secondary: true)
         text("·", role: .caption, secondary: true)
         text("{d.body.text.len()} characters", role: .caption, secondary: true)
+        if words > 0 {
+            text("·", role: .caption, secondary: true)
+            text(
+                if words < 200 { "< 1 min read" } else { "{read_mins} min read" },
+                role: .caption,
+                secondary: true,
+            )
+        }
         if page_count > 0 {
             text("·", role: .caption, secondary: true)
             if page_shown > 0 {
@@ -1115,12 +1265,28 @@ view status_band(d: Document, page_shown: Int, page_count: Int, zoom: Float) {
                 text("{page_count} pages", role: .caption, secondary: true)
             }
         }
-        if zoom != 1.0 {
+        if pending_changes > 0 {
             text("·", role: .caption, secondary: true)
-            text("{zoom_percent(zoom)}%", role: .caption, secondary: true)
+            text("{pending_changes} changes", role: .caption, secondary: true)
         }
         text("·", role: .caption, secondary: true)
         text(d.paper, role: .caption, secondary: true)
+        spacer()
+        row(gap: .tight, align: .center) {
+            ui.Button("Zoom out", icon: .zoom_out, icon_only: true, role: .plain, size: .small) {
+                on press: set(zoom, (zoom * 0.8).clamp(0.4, 3.0))
+            }
+            ui.MenuButton("{zoom_percent(zoom)}%", role: .plain, size: .small) {
+                for step in zoom_steps() {
+                    ui.MenuItem("{zoom_percent(step)}%", checked: zoom == step) {
+                        on choose: set(zoom, step)
+                    }
+                }
+            }
+            ui.Button("Zoom in", icon: .zoom_in, icon_only: true, role: .plain, size: .small) {
+                on press: set(zoom, (zoom * 1.25).clamp(0.4, 3.0))
+            }
+        }
     }
 }
 

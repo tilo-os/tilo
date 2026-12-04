@@ -77,6 +77,28 @@ type Sheet (untitled: "Sheet") {
     formats: Map<Text>
     /// The cells shown bold.
     bold: Set<Text>
+    /// The cells shown italic.
+    italic: Set<Text>
+    /// Horizontal alignment per cell (`left`, `center`, `right`).
+    align: Map<Text>
+    /// Cells with text wrapping enabled.
+    wrap: Set<Text>
+    /// Cell background fill colour hex, by A1 reference.
+    fills: Map<Text>
+    /// Cell text colour hex, by A1 reference.
+    text_colors: Map<Text>
+    /// Cell border style (`all`, `outer`, `bottom`, `top`, `none`), by A1 reference.
+    borders: Map<Text>
+    /// Merged cell ranges, as `A1:C1`.
+    merges: Set<Text>
+    /// Number of frozen header rows (0 for none).
+    frozen_rows: Int = 0
+    /// Number of frozen leading columns (0 for none).
+    frozen_cols: Int = 0
+    /// Column letter currently filtered (empty for no active filter).
+    filter_col: Text = ""
+    /// Filter query text matched against `filter_col`.
+    filter_value: Text = ""
     /// The width in pixels the person gave each column, by its letter.
     widths: Map<Text>
     /// The height in pixels the person gave each row, by its number.
@@ -657,6 +679,133 @@ action format_cells(
 action toggle_bold(w: Workbook, s: Sheet, range: Text) (icon: .bold, label: "Bold", key: "Ctrl+B") {
     let some = s.bold.any(b -> in_range(range, b))
     format_cells(w, s, range, bold: .some(not some))
+}
+
+/// Every A1 reference inside `range`, row by row.
+fn range_refs(range: Text) -> List<Text> {
+    let first_col = column_index(column_of(range_start(range))).max(1)
+    let last_col = column_index(column_of(range_end(range))).max(first_col)
+    let first_row = row_of(range_start(range)).max(1)
+    let last_row = row_of(range_end(range)).max(first_row)
+    let cols = count_up(first_col, last_col)
+    let rows = count_up(first_row, last_row)
+    rows.flat_map(r -> cols.map(c -> "{column_letter(c)}{r}"))
+}
+
+/// Makes the cells in `range` italic, or regular when any one of them already is.
+action toggle_italic(w: Workbook, s: Sheet, range: Text) (
+    icon: .italic,
+    label: "Italic",
+    key: "Ctrl+I",
+) {
+    let some = s.italic.any(i -> in_range(range, i))
+    for ref in range_refs(range) {
+        if some {
+            if s.italic.contains(ref) { s.italic.remove(ref) }
+        } else { s.italic.add(ref) }
+    }
+}
+
+/// Sets horizontal alignment (`left`, `center`, `right`) on every cell in `range`.
+action set_alignment(w: Workbook, s: Sheet, range: Text, align: Text) (
+    icon: .align_left,
+    label: "Align cells",
+) {
+    for ref in range_refs(range) {
+        if align == "" {
+            if s.align.get(ref) != .none { s.align.remove(ref) }
+        } else { s.align.put(ref, align) }
+    }
+}
+
+/// Toggles text wrapping on every cell in `range`.
+action toggle_wrap(w: Workbook, s: Sheet, range: Text) (icon: .wrap_text, label: "Wrap text") {
+    let some = s.wrap.any(x -> in_range(range, x))
+    for ref in range_refs(range) {
+        if some {
+            if s.wrap.contains(ref) { s.wrap.remove(ref) }
+        } else { s.wrap.add(ref) }
+    }
+}
+
+/// Sets or clears background fill colour on every cell in `range`.
+action set_cell_fill(w: Workbook, s: Sheet, range: Text, color: Text) (
+    icon: .paint_bucket,
+    label: "Fill colour",
+) {
+    for ref in range_refs(range) {
+        if color == "" {
+            if s.fills.get(ref) != .none { s.fills.remove(ref) }
+        } else { s.fills.put(ref, color) }
+    }
+}
+
+/// Sets background fill colour on every cell in `range` from the fill palette index.
+action set_cell_fill_swatch(w: Workbook, s: Sheet, range: Text, index: Int) (
+    icon: .paint_bucket,
+    label: "Fill colour",
+) {
+    set_cell_fill(w, s, range, cell_fill_colors().at(index) ?? "")
+}
+
+/// Sets or clears text colour on every cell in `range`.
+action set_cell_text_color(w: Workbook, s: Sheet, range: Text, color: Text) (
+    icon: .palette,
+    label: "Text colour",
+) {
+    for ref in range_refs(range) {
+        if color == "" {
+            if s.text_colors.get(ref) != .none { s.text_colors.remove(ref) }
+        } else { s.text_colors.put(ref, color) }
+    }
+}
+
+/// Sets text colour on every cell in `range` from the palette index.
+action set_cell_text_swatch(w: Workbook, s: Sheet, range: Text, index: Int) (
+    icon: .palette,
+    label: "Text colour",
+) {
+    set_cell_text_color(w, s, range, tab_colors().at(index) ?? "")
+}
+
+/// Sets border style (`all`, `outer`, `bottom`, `top`, `none`) on every cell in `range`.
+action set_cell_borders(w: Workbook, s: Sheet, range: Text, style: Text) (
+    icon: .table,
+    label: "Borders",
+) {
+    for ref in range_refs(range) {
+        if style == "" or style == "none" {
+            if s.borders.get(ref) != .none { s.borders.remove(ref) }
+        } else { s.borders.put(ref, style) }
+    }
+}
+
+/// Merges or unmerges `range` (must span at least 2 cells to merge).
+action toggle_merge(w: Workbook, s: Sheet, range: Text) (icon: .columns_2, label: "Merge cells") {
+    if s.merges.contains(range) {
+        s.merges.remove(range)
+    } else if range.contains(":") { s.merges.add(range) }
+}
+
+/// Sets how many leading rows and columns stay frozen while scrolling.
+action set_freeze(s: Sheet, rows: Int, cols: Int) (icon: .pin, label: "Freeze panes") {
+    s.frozen_rows = rows.max(0).min(20)
+    s.frozen_cols = cols.max(0).min(10)
+}
+
+/// Filters rows in `s` to those whose cell in `column` contains `query` (case-insensitive).
+action set_filter(s: Sheet, column: Text, query: Text) (
+    icon: .list_filter,
+    label: "Filter column",
+) {
+    s.filter_col = column.trim().upper()
+    s.filter_value = query.trim()
+}
+
+/// Clears any active column filter on `s`.
+action clear_filter(s: Sheet) (icon: .x, label: "Clear filter") {
+    s.filter_col = ""
+    s.filter_value = ""
 }
 
 /// Whether a reference falls inside a range.

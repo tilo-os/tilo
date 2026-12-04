@@ -365,7 +365,33 @@ d-xxexkmsk = Writer
     .w-write-a-reply = Antwort schreiben
     .w-send = Senden
     .w-add-a-comment = Kommentar hinzufügen
-    .w-margins-in-points = Ränder in Punkten
+    .w-margins-pt = Ränder (pt)
+    .w-presets = Vorlagen
+    .w-narrow = Schmal
+    .w-normal = Normal
+    .w-wide = Breit
+    .w-pt-text = { $text_width } pt Text
+    .w-spacing = Zeilenabstand
+    .w-style = Stil
+    .w-insert-table-of-contents = Inhaltsverzeichnis einfügen
+    .w-recording-changes = Änderungen werden aufgezeichnet
+    .w-edits-are-tracked-as-suggestions-until = Bearbeitungen werden als Vorschläge protokolliert, bis sie angenommen oder abgelehnt werden.
+    .w-tracked-changes-waiting-for-review = { $len } protokollierte Änderungen warten auf Prüfung.
+    .w-retry-save = Erneut speichern
+    .w-save-a-copy = Kopie speichern…
+    .w-start-from-a-template = Mit einer Vorlage beginnen
+    .w-report = Bericht
+    .w-r-sum = Lebenslauf
+    .w-meeting-notes = Besprechungsnotizen
+    .w-proposal = Vorschlag
+    .w-dismiss = Schließen
+    .w-words = { $words } Wörter
+    .w-characters = { $len } Zeichen
+    .w-1-min-read = < 1 Min. Lesezeit
+    .w-min-read = { $read_mins } Min. Lesezeit
+    .w-page-of = Seite { $page_shown } von { $page_count }
+    .w-pages = { $page_count } Seiten
+    .w-changes = { $pending_changes } Änderungen
     .w-left = Links
     .w-top = Oben
     .w-right = Rechts
@@ -413,22 +439,11 @@ d-qgcdvpjd = Dateimenü
     .w-start-from-a-report = Mit einem Bericht beginnen
     .w-start-from-a-r-sum = Mit einem Lebenslauf beginnen
     .w-start-from-meeting-notes = Mit Besprechungsnotizen beginnen
+    .w-start-from-a-proposal = Mit einem Vorschlag beginnen
     .w-replace-this-document = Dieses Dokument ersetzen?
     .w-replace = Ersetzen
     .w-cancel = Abbrechen
     .w-undo-brings-the-current-document-back = Rückgängig stellt das aktuelle Dokument wieder her.
-
-d-aeni6cqw = Statusleiste
-    .w-words = { $words ->
-        [one] { $words } Wort
-       *[other] { $words } Wörter
-    }
-    .w-characters = { $len } Zeichen
-    .w-pages = { $page_count ->
-        [one] { $page_count } Seite
-       *[other] { $page_count } Seiten
-    }
-    .w-page-of = Seite { $page_shown } von { $page_count }
 
 d-yhubhh7t = In eine Zelle schreiben
     .doc = Schreibt `text` in eine Zelle einer Tabelle des Dokuments, in `row` vom Kopf ab 1 gezählt und `column` von links ab 1: nur die Wörter dieser Zelle ändern sich, wie beim Tippen im Raster des Editors.

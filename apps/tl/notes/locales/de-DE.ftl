@@ -177,6 +177,29 @@ d-v7cub7aw = Notizen
 d-tmqqtkeb = Notizen
 
 d-akcqjax3 = Notizbuch
+    .w-pinned = Angepinnt
+    .w-archived = Archiviert
+    .w-this-note-is-archived = Diese Notiz ist archiviert
+    .w-restore = Wiederherstellen
+    .w-checklist-of-done = Checkliste: { $tasks_done } von { $tasks_total } erledigt ({ $pct }%)
+    .w-checklist-progress = Fortschritt der Checkliste
+    .w-tag = Schlagwort
+    .w-bold = Fett
+    .w-italic = Kursiv
+    .w-strikethrough = Durchgestrichen
+    .w-heading-1 = Überschrift 1
+    .w-heading-2 = Überschrift 2
+    .w-bulleted-list = Aufzählung
+    .w-numbered-list = Nummerierte Liste
+    .w-checklist = Checkliste
+    .w-code-block = Codeblock
+    .w-quote = Zitat
+    .w-callout = Hinweisbox
+    .w-unpin = Loslösen
+    .w-pin = Anpinnen
+    .w-archive = Archivieren
+    .w-copy-link = Link kopieren
+    .w-backlinks = Rückverweise ({ $len })
     .w-outline = Gliederung
     .w-tags = Schlagwörter
     .w-no-tags-yet = Noch keine Schlagwörter
@@ -207,6 +230,27 @@ d-kdl43aw7 = Notizen
 d-xqxkoqbj = Notizzeile
 
 d-6wqou47w = Notizeditor
+    .w-this-note-is-archived = Diese Notiz ist archiviert
+    .w-restore = Wiederherstellen
+    .w-checklist-of-done = Checkliste: { $tasks_done } von { $tasks_total } erledigt ({ $pct }%)
+    .w-checklist-progress = Fortschritt der Checkliste
+    .w-tag = Schlagwort
+    .w-bold = Fett
+    .w-italic = Kursiv
+    .w-strikethrough = Durchgestrichen
+    .w-heading-1 = Überschrift 1
+    .w-heading-2 = Überschrift 2
+    .w-bulleted-list = Aufzählung
+    .w-numbered-list = Nummerierte Liste
+    .w-checklist = Checkliste
+    .w-code-block = Codeblock
+    .w-quote = Zitat
+    .w-callout = Hinweisbox
+    .w-unpin = Loslösen
+    .w-pin = Anpinnen
+    .w-archive = Archivieren
+    .w-copy-link = Link kopieren
+    .w-backlinks = Rückverweise ({ $len })
     .w-reacted-in-the-native-notes = In der nativen Notizen-App reagiert: { $reacted }
     .w-write-something = Etwas schreiben
     .w-image = Bild
@@ -223,6 +267,8 @@ d-nki6assy = Notizangaben
     .w-edited = Bearbeitet
     .w-1-word = 1 Wort
     .w-words = { $count } Wörter
+    .w-1-min-read = < 1 Min. Lesezeit
+    .w-min-read = { $mins } Min. Lesezeit
 
 d-ttq2d5ah = Dateiname
     .w-note = Notiz
@@ -414,3 +460,29 @@ d-hcfwzsp3 = Notizlink kopieren
 
 d-emakj4qz = Schließen
     .doc = Schließt den Hinweis, den die App zuletzt gegeben hat.
+
+d-eyoldxyk = Archiviert
+    .doc = Ob diese Notiz aus der aktiven Notizbuchliste archiviert ist.
+
+d-mavvhka7-filter-archived = Archiviert
+
+d-5ycuc55x = Archivieren
+    .doc = Archiviert eine Notiz oder stellt sie wieder her.
+    .w-archive = Archivieren
+    .w-restore = Wiederherstellen
+
+d-5ycuc55x-archived = Archiviert
+
+d-orfx5yin = Block einfügen
+    .doc = Fügt einen Markdown-Block (Checkliste, Code, Zitat, Hinweisbox oder Trennlinie) an die Notiz an.
+    .did = hat einen Block eingefügt
+
+d-orfx5yin-kind = Art
+
+d-u3wtjlfc = Archivieren~present
+
+d-xbtyf2f5 = Gefilterte Notizen
+    .w-archived-notes = Archivierte Notizen
+    .w-pinned-notes = Angepinnte Notizen
+    .w-no-archived-notes = Keine archivierten Notizen
+    .w-no-pinned-notes = Keine angepinnten Notizen

@@ -53,10 +53,39 @@ template view workbook_page(
             }
             ui.Docked(fill: 1.0) {
                 content: {
-                    row(fill) {
-                        sheet_grid(w, s, area, typed, cells, formulas)
-                        if panel != "" {
-                            side_panel(w, s, area, panel, book)
+                    stack(fill: 1.0) {
+                        if typed.starts_with("=") {
+                            formula_hint_bar(typed)
+                        }
+                        if s.filter_col != "" and s.filter_value != "" {
+                            ui.Banner(
+                                "Filtered by column {s.filter_col} containing “{s.filter_value}”",
+                                kind: .info,
+                                icon: .list_filter,
+                                action: "Clear filter",
+                            ) {
+                                on act: clear_filter(s)
+                            }
+                        }
+                        if s.frozen_rows > 0 or s.frozen_cols > 0 {
+                            row(gap: .related, align: .center, padding: .tight) {
+                                ui.Icon(.pin, size: .small, secondary: true)
+                                text(
+                                    "Frozen: {s.frozen_rows} rows, {s.frozen_cols} cols",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                                spacer()
+                                ui.Button("Unfreeze", icon: .x, size: .small, role: .plain) {
+                                    on press: set_freeze(s, 0, 0)
+                                }
+                            }
+                        }
+                        row(fill) {
+                            sheet_grid(w, s, area, typed, cells, formulas)
+                            if panel != "" {
+                                side_panel(w, s, area, panel, book)
+                            }
                         }
                     }
                 }
@@ -86,7 +115,7 @@ template view workbook_bar(
     settings_open: State<Bool>,
 ) {
     file_menu(w, s, settings_open)
-    format_menu(w, s, area, jumping)
+    format_menu(w, s, area, jumping, panel)
     // The name box, and the entry the window's Ctrl+G opens to type a reference into from
     // anywhere: it takes the keyboard as it stands, and closes as the reference is given.
     if jumping {
@@ -98,12 +127,66 @@ template view workbook_bar(
             on submit(reference): set(area, reference.trim().upper())
         }
     }
-    ui.TextInput(bind: typed, placeholder: "Value or formula") {
+    ui.MenuButton("Insert function", icon: .sparkles, icon_only: true) {
+        ui.MenuItem("Sum numbers (sum)") {
+            on choose: set(typed, "=SUM({area})")
+        }
+        ui.MenuItem("Mean value (average)") {
+            on choose: set(typed, "=AVERAGE({area})")
+        }
+        ui.MenuItem("Count numbers (count)") {
+            on choose: set(typed, "=COUNT({area})")
+        }
+        ui.MenuItem("Minimum value (min)") {
+            on choose: set(typed, "=MIN({area})")
+        }
+        ui.MenuItem("Maximum value (max)") {
+            on choose: set(typed, "=MAX({area})")
+        }
+        ui.MenuSeparator
+        ui.MenuItem("Conditional branch (if)") {
+            on choose: set(typed, "=IF(A1>0, \"Yes\", \"No\")")
+        }
+        ui.MenuItem("Conditional sum (sumif)") {
+            on choose: set(typed, "=SUMIF(A1:A10, \">0\", B1:B10)")
+        }
+        ui.MenuItem("Conditional count (countif)") {
+            on choose: set(typed, "=COUNTIF(A1:A10, \">0\")")
+        }
+        ui.MenuItem("Vertical lookup (vlookup)") {
+            on choose: set(typed, "=VLOOKUP(A1, A2:C10, 2, FALSE)")
+        }
+        ui.MenuItem("Round number (round)") {
+            on choose: set(typed, "=ROUND(A1, 2)")
+        }
+        ui.MenuItem("Join text (concat)") {
+            on choose: set(typed, "=CONCAT(A1, \" \", B1)")
+        }
+        ui.MenuItem("Current date (today)") {
+            on choose: set(typed, "=TODAY()")
+        }
+    }
+    ui.TextInput(bind: typed, placeholder: "Value or formula (start with =)") {
         on submit: write_cells(w, s.name, [range_start(area)], [typed])
     }
     spacer
+    ui.SearchButton()
     ui.Button("Bold", icon: .bold, icon_only: true, toggled: s.bold.any(b -> in_range(area, b))) {
         on press: toggle_bold(w, s, area)
+    }
+    ui.Button(
+        "Italic",
+        icon: .italic,
+        icon_only: true,
+        toggled: s.italic.any(i -> in_range(area, i)),
+    ) {
+        on press: toggle_italic(w, s, area)
+    }
+    ui.Button("Money format", icon: .wallet, icon_only: true) {
+        on press: format_cells(w, s, area, format: currency_format(w))
+    }
+    ui.Button("Percent format", icon: .slash, icon_only: true) {
+        on press: format_cells(w, s, area, format: "percent")
     }
     ui.Button("AutoSum", icon: .plus, icon_only: true) {
         on press: autosum(w, s, range_start(area))
@@ -116,8 +199,13 @@ template view workbook_bar(
     ) {
         on press: set(formulas, not formulas)
     }
-    ui.Button("Comments and charts", icon: .panel_right, icon_only: true, toggled: panel != "") {
-        on press: if panel == "" { set(panel, "comments") } else { set(panel, "") }
+    ui.Button(
+        "Format, comments and charts",
+        icon: .panel_right,
+        icon_only: true,
+        toggled: panel != "",
+    ) {
+        on press: if panel == "" { set(panel, "format") } else { set(panel, "") }
     }
 }
 
@@ -160,7 +248,13 @@ template view file_menu(w: Workbook, s: Sheet, settings_open: State<Bool>) {
 }
 
 /// The formats a cell shows its value in, and the ways to change the cells themselves.
-template view format_menu(w: Workbook, s: Sheet, area: State<Text>, jumping: State<Bool>) {
+template view format_menu(
+    w: Workbook,
+    s: Sheet,
+    area: State<Text>,
+    jumping: State<Bool>,
+    panel: State<Text>,
+) {
     ui.MenuButton("Format", icon: .paint_bucket) {
         ui.MenuItem("Go to a cell…", icon: .corner_down_left, key: "Ctrl+G") {
             on choose: set(jumping, true)
@@ -220,6 +314,68 @@ template view format_menu(w: Workbook, s: Sheet, area: State<Text>, jumping: Sta
         ui.MenuItem("Sort the rows descending", icon: .arrow_up) {
             on choose: sort_rows(w, s, area, column_of(range_start(area)), descending: true)
         }
+        ui.MenuSeparator
+        ui.MenuItem(
+            if s.merges.contains(area) { "Unmerge cells" } else { "Merge cells" },
+            icon: .columns_2,
+        ) {
+            on choose: toggle_merge(w, s, area)
+        }
+        ui.MenuItem("Wrap text", icon: .wrap_text, checked: s.wrap.any(x -> in_range(area, x))) {
+            on choose: toggle_wrap(w, s, area)
+        }
+        ui.MenuItem("Freeze top row", icon: .pin, checked: s.frozen_rows == 1) {
+            on choose: set_freeze(s, if s.frozen_rows == 1 { 0 } else { 1 }, s.frozen_cols)
+        }
+        ui.MenuItem("Freeze first column", icon: .pin, checked: s.frozen_cols == 1) {
+            on choose: set_freeze(s, s.frozen_rows, if s.frozen_cols == 1 { 0 } else { 1 })
+        }
+        ui.MenuItem("Freeze up to {range_start(area)}", icon: .pin) {
+            on choose: set_freeze(
+                s,
+                (row_of(range_start(area)) - 1).max(0),
+                (column_index(column_of(range_start(area))) - 1).max(0),
+            )
+        }
+        ui.MenuItem("Filter & format panel…", icon: .list_filter) {
+            on choose: set(panel, "format")
+        }
+    }
+}
+
+/// Live formula function hint strip shown when typing a formula starting with `=`.
+view formula_hint_bar(typed: Text) {
+    let upper = typed.trim().upper()
+    let hint = if upper.starts_with("=SUMIF") {
+        "Sum if (range, criteria, sum range): sums cells matching a condition"
+    } else if upper.starts_with("=SUM") {
+        "Sum (range): adds all numbers in a range"
+    } else if upper.starts_with("=AVERAGE") or upper.starts_with("=AVG") {
+        "Average (range): arithmetic mean of numeric cells"
+    } else if upper.starts_with("=COUNTIF") {
+        "Count if (range, criteria): counts cells matching a condition"
+    } else if upper.starts_with("=COUNT") {
+        "Count (range): counts cells containing numbers"
+    } else if upper.starts_with("=MIN") {
+        "Minimum (range): smallest numeric value"
+    } else if upper.starts_with("=MAX") {
+        "Maximum (range): largest numeric value"
+    } else if upper.starts_with("=VLOOKUP") {
+        "Vertical lookup (key, range, column, sorted): looks up a value in a table"
+    } else if upper.starts_with("=IF") {
+        "Conditional (condition, if true, if false): chooses between two values"
+    } else if upper.starts_with("=ROUND") {
+        "Round (value, places): rounds a number to decimal places"
+    } else if upper.starts_with("=CONCAT") {
+        "Concatenate (a, b): joins text values together"
+    } else if upper.starts_with("=TODAY") {
+        "Today: returns the current date"
+    } else {
+        "Formula mode: try sum, average, count, min, max, if, sumif, countif, vlookup, round, concat, or today"
+    }
+    row(gap: .tight, align: .center, padding: .tight) {
+        ui.Icon(.sparkles, size: .small, secondary: true)
+        text(hint, role: .caption, secondary: true)
     }
 }
 
@@ -350,8 +506,22 @@ fn shown_count(s: Sheet) -> Extent {
 }
 
 /// The cells a sheet's grid shows: what each holds, and how it reads.
+/// When a column filter is active, non-matching data rows (row > 1) are filtered out.
 fn cells_of(s: Sheet, cells: List<List<Text>>, formulas: Bool) -> List<ui.SheetCell> {
-    cells.map(
+    let active_filter = s.filter_col != "" and s.filter_value != ""
+    let needle = s.filter_value.lower()
+    let visible = if active_filter {
+        let matching_rows = cells
+            .filter(
+                c -> column_of(text_at(c, 1)) == s.filter_col
+                    and text_at(c, 2).lower().contains(needle),
+            )
+            .map(c -> row_of(text_at(c, 1)))
+        cells.filter(
+            c -> row_of(text_at(c, 1)) == 1 or matching_rows.contains(row_of(text_at(c, 1))),
+        )
+    } else { cells }
+    visible.map(
         c -> .cell(
             cell: text_at(c, 1),
             text: if formulas { input_at(s, text_at(c, 1)) } else { text_at(c, 2) },
@@ -464,7 +634,17 @@ template view workbook_tabs(
         }
         spacer
         if nums.len() > 1 {
-            text("Count {nums.len()} · Sum {total}", role: .caption, secondary: true)
+            let sorted = nums.sort_by(x -> x)
+            let avg = total / nums.len().to_float()
+            let lo = sorted.first() ?? 0.0
+            let hi = sorted.last() ?? 0.0
+            row(gap: .related, align: .center) {
+                text("Count {nums.len()}", role: .caption, secondary: true)
+                text("Sum {total}", role: .caption, secondary: true)
+                text("Avg {avg}", role: .caption, secondary: true)
+                text("Min {lo}", role: .caption, secondary: true)
+                text("Max {hi}", role: .caption, secondary: true)
+            }
         }
         ui.MenuButton("Sheet", icon: .more_horizontal, icon_only: true) {
             ui.MenuItem("Rename…", icon: .pencil) {
@@ -509,6 +689,9 @@ template view workbook_tabs(
 template view side_panel(w: Workbook, s: Sheet, area: State<Text>, panel: State<Text>, book: Text) {
     ui.Card {
         row(gap: .tight, align: .center) {
+            ui.Button("Format", size: .small, toggled: panel == "format") {
+                on press: set(panel, "format")
+            }
             ui.Button("Comments", size: .small, toggled: panel == "comments") {
                 on press: set(panel, "comments")
             }
@@ -521,13 +704,179 @@ template view side_panel(w: Workbook, s: Sheet, area: State<Text>, panel: State<
             }
         }
         scroll {
-            if panel == "comments" {
+            if panel == "format" {
+                format_panel(w, s, area)
+            } else if panel == "comments" {
                 comments_panel(w, s, area)
             } else {
                 charts_panel(w, s, area, book)
             }
         }
     }
+}
+
+/// Rich cell formatting, borders, merge, freeze panes, and column filtering panel.
+template view format_panel(w: Workbook, s: Sheet, area: State<Text>) {
+    state filter_col_draft: Text = if s.filter_col == "" {
+        column_of(range_start(area))
+    } else { s.filter_col }
+    state filter_val_draft: Text = s.filter_value
+    let start_ref = range_start(area)
+    let cur_align = s.align.get(start_ref) ?? ""
+    let cur_border = s.borders.get(start_ref) ?? "none"
+    let cur_fill = s.fills.get(start_ref) ?? ""
+    let cur_text_color = s.text_colors.get(start_ref) ?? ""
+    stack(gap: .group) {
+        text("Selection: {area}", role: .caption, secondary: true)
+        section("Number format") {
+            row(gap: .tight, wrap: true) {
+                ui.Chip("General") {
+                    on press: format_cells(w, s, area, format: "general")
+                }
+                ui.Chip("Number") {
+                    on press: format_cells(w, s, area, format: "number")
+                }
+                ui.Chip("Money") {
+                    on press: format_cells(w, s, area, format: currency_format(w))
+                }
+                ui.Chip("Percent") {
+                    on press: format_cells(w, s, area, format: "percent")
+                }
+                ui.Chip("Date") {
+                    on press: format_cells(w, s, area, format: date_format(w))
+                }
+                ui.Chip("Text") {
+                    on press: format_cells(w, s, area, format: "text")
+                }
+            }
+        }
+        section("Style & layout") {
+            row(gap: .tight, wrap: true) {
+                ui.Chip("Bold", selected: s.bold.any(b -> in_range(area, b))) {
+                    on press: toggle_bold(w, s, area)
+                }
+                ui.Chip("Italic", selected: s.italic.any(i -> in_range(area, i))) {
+                    on press: toggle_italic(w, s, area)
+                }
+                ui.Chip("Wrap", selected: s.wrap.any(x -> in_range(area, x))) {
+                    on press: toggle_wrap(w, s, area)
+                }
+                ui.Chip(
+                    if s.merges.contains(area) { "Unmerge" } else { "Merge" },
+                    selected: s.merges.contains(area),
+                ) {
+                    on press: toggle_merge(w, s, area)
+                }
+            }
+            row(gap: .tight, wrap: true) {
+                text("Align", role: .caption, secondary: true)
+                ui.Chip("Left", selected: cur_align == "left") {
+                    on press: set_alignment(w, s, area, "left")
+                }
+                ui.Chip("Center", selected: cur_align == "center") {
+                    on press: set_alignment(w, s, area, "center")
+                }
+                ui.Chip("Right", selected: cur_align == "right") {
+                    on press: set_alignment(w, s, area, "right")
+                }
+            }
+        }
+        section("Fill colour") {
+            ui.ColorSwatchPicker(
+                swatches: cell_fill_colors(),
+                selected: cell_fill_colors().index_of(cur_fill),
+                columns: 6,
+                label: "Fill colour",
+            ) {
+                on change(i): set_cell_fill_swatch(w, s, area, i)
+            }
+            ui.Button("Clear fill", role: .plain, size: .small) {
+                on press: set_cell_fill(w, s, area, "")
+            }
+        }
+        section("Text colour") {
+            ui.ColorSwatchPicker(
+                swatches: tab_colors(),
+                selected: tab_colors().index_of(cur_text_color),
+                columns: 6,
+                label: "Text colour",
+            ) {
+                on change(i): set_cell_text_swatch(w, s, area, i)
+            }
+            ui.Button("Default ink", role: .plain, size: .small) {
+                on press: set_cell_text_color(w, s, area, "")
+            }
+        }
+        section("Borders") {
+            row(gap: .tight, wrap: true) {
+                ui.Chip("All", selected: cur_border == "all") {
+                    on press: set_cell_borders(w, s, area, "all")
+                }
+                ui.Chip("Outer", selected: cur_border == "outer") {
+                    on press: set_cell_borders(w, s, area, "outer")
+                }
+                ui.Chip("Bottom", selected: cur_border == "bottom") {
+                    on press: set_cell_borders(w, s, area, "bottom")
+                }
+                ui.Chip("Top", selected: cur_border == "top") {
+                    on press: set_cell_borders(w, s, area, "top")
+                }
+                ui.Chip("None", selected: cur_border == "none") {
+                    on press: set_cell_borders(w, s, area, "none")
+                }
+            }
+        }
+        section("Freeze panes") {
+            row(gap: .tight, wrap: true) {
+                ui.Chip("Top row", selected: s.frozen_rows == 1 and s.frozen_cols == 0) {
+                    on press: set_freeze(s, 1, 0)
+                }
+                ui.Chip("First col", selected: s.frozen_rows == 0 and s.frozen_cols == 1) {
+                    on press: set_freeze(s, 0, 1)
+                }
+                ui.Chip("Row + col", selected: s.frozen_rows == 1 and s.frozen_cols == 1) {
+                    on press: set_freeze(s, 1, 1)
+                }
+                ui.Chip("None", selected: s.frozen_rows == 0 and s.frozen_cols == 0) {
+                    on press: set_freeze(s, 0, 0)
+                }
+            }
+        }
+        section("Filter rows") {
+            stack(gap: .tight) {
+                row(gap: .tight, align: .center) {
+                    ui.TextInput(bind: filter_col_draft, placeholder: "Col (A)")
+                    ui.TextInput(bind: filter_val_draft, placeholder: "Contains…", fill)
+                }
+                row(gap: .tight) {
+                    ui.Button("Apply filter", icon: .list_filter, size: .small, role: .primary) {
+                        on press: set_filter(s, filter_col_draft, filter_val_draft)
+                    }
+                    ui.Button("Clear", icon: .x, size: .small, role: .plain) {
+                        on press: clear_filter(s).then(set(filter_val_draft, ""))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pale fill colours for highlighting spreadsheet cells while keeping numbers legible.
+fn cell_fill_colors() -> List<Text> {
+    [
+        "#fff8c5",
+        "#ddf4ff",
+        "#dafbe1",
+        "#ffebe9",
+        "#fbefff",
+        "#ffe0c2",
+        "#f6f8fa",
+        "#eaeef2",
+        "#ffd8b5",
+        "#cce5ff",
+        "#d4edda",
+        "#f8d7da",
+    ]
 }
 
 /// What was said about the open sheet, and the field to say something about the cells the person
