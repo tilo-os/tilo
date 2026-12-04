@@ -57,7 +57,11 @@ pub fn seal(
     if enc.len() != KEY_LEN {
         return Err(Error::Seal);
     }
-    let mut out = Vec::with_capacity(1 + KEY_LEN + ciphertext.len());
+    let mut out = Vec::with_capacity(
+        1usize
+            .saturating_add(KEY_LEN)
+            .saturating_add(ciphertext.len()),
+    );
     out.push(DEVICE_BOX_VERSION);
     out.extend_from_slice(&enc);
     out.extend_from_slice(&ciphertext);
@@ -107,7 +111,10 @@ pub fn open(
 /// The length of a device box around `plaintext_len` bytes.
 #[must_use]
 pub const fn sealed_len(plaintext_len: usize) -> usize {
-    1 + KEY_LEN + plaintext_len + TAG_LEN
+    1usize
+        .saturating_add(KEY_LEN)
+        .saturating_add(plaintext_len)
+        .saturating_add(TAG_LEN)
 }
 
 #[cfg(test)]

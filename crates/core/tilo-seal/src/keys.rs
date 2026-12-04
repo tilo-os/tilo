@@ -224,7 +224,7 @@ impl std::fmt::Debug for SecretKey {
 }
 
 /// The X25519 public key of a 32-byte scalar (RFC 7748), for protocols
-/// whose wire format fixes plain X25519: WireGuard's peer keys and the
+/// whose wire format fixes plain X25519: `WireGuard`'s peer keys and the
 /// like. Sealing never uses it; [`SecretKey`] is the X-Wing key.
 pub fn x25519_public_key(scalar: &[u8; KEY_LEN]) -> Result<[u8; KEY_LEN]> {
     let public = HpkeRustCrypto::secret_to_public(KemAlgorithm::DhKem25519, scalar)

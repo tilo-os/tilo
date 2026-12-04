@@ -85,7 +85,9 @@ impl std::fmt::Debug for SealedBox {
 /// The wire length of a box around `plaintext_len` bytes.
 #[must_use]
 pub const fn sealed_len(plaintext_len: usize) -> usize {
-    ENC_END + plaintext_len + TAG_LEN
+    ENC_END
+        .saturating_add(plaintext_len)
+        .saturating_add(TAG_LEN)
 }
 
 /// Seal `plaintext` to `recipient` for `label`, authenticating `aad`.

@@ -108,7 +108,7 @@ impl SupportedKxGroup for X25519MlKem768 {
 }
 
 fn combined(post_quantum: &[u8], classical: &[u8]) -> SharedSecret {
-    let mut secret = Vec::with_capacity(post_quantum.len() + classical.len());
+    let mut secret = Vec::with_capacity(post_quantum.len().saturating_add(classical.len()));
     secret.extend_from_slice(post_quantum);
     secret.extend_from_slice(classical);
     SharedSecret::from(secret)
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(
             client
                 .negotiated_key_exchange_group()
-                .map(|group| group.name()),
+                .map(SupportedKxGroup::name),
             Some(NamedGroup::X25519MLKEM768)
         );
         client.writer().write_all(b"hello").unwrap();
