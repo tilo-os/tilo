@@ -112,7 +112,7 @@ fn parse_uri(uri: Text) -> Option<ParsedAnswer> {
 /// Starts an account from what the person typed, or what a setup link said: what an agent, a
 /// script or the form asks. The vault keeps the seed; the account keeps the words.
 // ---------------------------------------------------------------- keeping the accounts
-primary action add_account(
+action add_account(
     v: Vault,
     issuer: Text,
     label: Text = "",
@@ -485,7 +485,15 @@ view vault_window(v: Vault) {
     state was_digits: Int = 6
     state was_period: Int = 30
     state link: Text = ""
-    ui.NavShell(content_kind: .list, title: window_title(v), count: v.accounts.len()) {
+    ui.NavShell(
+        content_kind: .list,
+        title: if screen == "form" {
+            if editing == .none {
+                "Add account"
+            } else if unkeyed(editing) { "Set up on this device" } else { "Edit account" }
+        } else { window_title(v) },
+        count: if screen == "form" { .none } else { .some(v.accounts.len()) },
+    ) {
         actions: {
             if screen == "list" {
                 ui.Button("Add account", icon: .plus, role: .primary, key: "Ctrl+N") {
@@ -828,7 +836,7 @@ view account_card(
                 if made == .none {
                     // The account is the workspace's; its key is on another device, or nowhere
                     // yet. The form takes it, with the options open where a key is typed.
-                    ui.Button("Set up", icon: .key, role: .primary, size: .small) {
+                    ui.Button("Set up", icon: .key, size: .small) {
                         on press: set(editing, .some(a))
                             .then(set(issuer, a.issuer))
                             .then(set(label, a.label))
@@ -857,7 +865,6 @@ view account_card(
                     ui.Button(
                         "Reveal",
                         icon: .eye,
-                        role: .primary,
                         size: .small,
                         accessible_name: "Reveal code for {a.issuer}",
                     ) {
@@ -1097,7 +1104,7 @@ view account_form(
                         }
                     }
                     ui.Section("Details") {
-                        ui.TextInput(bind: issuer, placeholder: "Service name", title: true)
+                        ui.TextInput(bind: issuer, placeholder: "Service name")
                         ui.TextInput(bind: label, placeholder: "Email or username")
                         ui.TextInput(
                             bind: secret,

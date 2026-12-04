@@ -263,90 +263,161 @@ view library_head(lib: Library) {
 /// The editor: the source, the page it typesets to, and what the typesetter found.
 view editor(d: Document) {
     let lib = root Library
-    std.page(d, canvas: true, fill: true) {
-        header: {
-            // Search inside this document: the same search, narrowed to its source, so a line
-            // found opens here at it.
+    ui.NavShell(content_kind: .document, title: d.name) {
+        actions: {
             ui.SearchButton(item: d, label: d.name)
-            editor_head(d, lib)
+            ui.Button("Open", icon: .folder_open, icon_only: true, role: .plain) {
+                on press: file.choose(open_typ(lib), accept: [".typ", "text/plain"])
+            }
+            ui.Button("Save", icon: .save, icon_only: true, role: .plain) {
+                on press: file.save(save_file(d), name: d.name)
+            }
+            ui.Button("Export PDF", icon: .download, icon_only: true, role: .plain) {
+                on press: file.save(export_pdf(d), name: pdf_name(d))
+            }
+            ui.Button("Typeset", icon: .play, role: .primary) {
+                on press: typeset(d)
+            }
+            ui.Button(
+                "Problems",
+                icon: .triangle_alert,
+                icon_only: true,
+                role: .plain,
+                toggled: d.showing == "problems",
+            ) {
+                on press: problems(d)
+            }
+            ui.Button(
+                "Outline",
+                icon: .list_tree,
+                icon_only: true,
+                role: .plain,
+                toggled: d.showing == "outline",
+            ) {
+                on press: outline(d)
+            }
+            ui.Button(
+                "The source beside the page",
+                icon: .columns_2,
+                icon_only: true,
+                role: .plain,
+                toggled: d.showing == "split",
+            ) {
+                on press: side_by_side(d)
+            }
+            ui.Button(
+                "The source",
+                icon: .file_code,
+                icon_only: true,
+                role: .plain,
+                toggled: d.showing == "editor",
+            ) {
+                on press: editor_view(d)
+            }
+            ui.Button(
+                "The page",
+                icon: .file,
+                icon_only: true,
+                role: .plain,
+                toggled: d.showing == "preview",
+            ) {
+                on press: preview_view(d)
+            }
         }
-        if d.trouble != "" {
-            ui.Banner(
-                if d.stale {
-                    "The page shown is from before this change"
-                } else { "This document does not typeset" },
-                message: d.trouble,
-                kind: .error,
-            )
-        }
-        if d.showing == "editor" {
-            source_pane(d)
-        } else if d.showing == "preview" {
-            preview_pane(d)
-        } else if d.showing == "problems" {
-            problems_panel(d)
-        } else if d.showing == "outline" {
-            outline_panel(d)
-        } else {
-            split(side: .trailing, collapse: .stack) {
-                primary(min: 26rem) {
-                    source_pane(d)
+        content: {
+            stack(gap: .none, fill) {
+                if d.trouble != "" {
+                    ui.Banner(
+                        if d.stale {
+                            "The page shown is from before this change"
+                        } else { "This document does not typeset" },
+                        message: d.trouble,
+                        kind: .error,
+                    )
                 }
-                secondary(min: 22rem) {
+                if d.showing == "editor" {
+                    source_pane(d)
+                } else if d.showing == "preview" {
                     preview_pane(d)
+                } else if d.showing == "problems" {
+                    problems_panel(d)
+                } else if d.showing == "outline" {
+                    outline_panel(d)
+                } else if space.width_class != .wide {
+                    source_pane(d)
+                } else {
+                    split(side: .trailing, collapse: .stack, fill: 1.0) {
+                        primary(min: 22rem) {
+                            source_pane(d)
+                        }
+                        secondary(min: 20rem) {
+                            preview_pane(d)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/// The window's own controls: the file, the typeset, the view, the zoom and the panels.
+/// The window's own controls: the file, the typeset, the view and the panels.
 view editor_head(d: Document, lib: Library) {
-    ui.Toolbar {
-        ui.ToolbarButton("Open", icon: .folder_open) {
-            on press: file.choose(open_typ(lib), accept: [".typ", "text/plain"])
-        }
-        ui.ToolbarButton("Save", icon: .save) {
-            on press: file.save(save_file(d), name: d.name)
-        }
-        ui.ToolbarButton("Export PDF", icon: .download) {
-            on press: file.save(export_pdf(d), name: pdf_name(d))
-        }
-        ui.ToolbarSeparator()
-        ui.ToolbarButton("Typeset", icon: .play) {
-            on press: typeset(d)
-        }
-        ui.ToolbarButton(
-            "Problems",
-            icon: .triangle_alert,
-            toggled: d.showing == "problems",
-            dot: d.problems.filter(p -> p.severity == .error).count() > 0,
-        ) {
-            on press: problems(d)
-        }
-        ui.ToolbarButton("Outline", icon: .list_tree, toggled: d.showing == "outline") {
-            on press: outline(d)
-        }
-        ui.ToolbarButton(
-            "The source beside the page",
-            icon: .columns_2,
-            toggled: d.showing == "split",
-        ) {
-            on press: side_by_side(d)
-        }
-        ui.ToolbarButton("The source", icon: .file_code, toggled: d.showing == "editor") {
-            on press: editor_view(d)
-        }
-        ui.ToolbarButton("The page", icon: .file, toggled: d.showing == "preview") {
-            on press: preview_view(d)
-        }
-        ui.ToolbarSpacer()
-        ui.ToolbarButton("Zoom out", icon: .zoom_out, joined: true) {
-            on press: zoom_out(d)
-        }
-        ui.ToolbarButton("Zoom in", icon: .zoom_in, joined: true) {
-            on press: zoom_in(d)
-        }
+    ui.Button("Open", icon: .folder_open, icon_only: true, role: .plain) {
+        on press: file.choose(open_typ(lib), accept: [".typ", "text/plain"])
+    }
+    ui.Button("Save", icon: .save, icon_only: true, role: .plain) {
+        on press: file.save(save_file(d), name: d.name)
+    }
+    ui.Button("Export PDF", icon: .download, icon_only: true, role: .plain) {
+        on press: file.save(export_pdf(d), name: pdf_name(d))
+    }
+    ui.Button("Typeset", icon: .play, role: .primary) {
+        on press: typeset(d)
+    }
+    ui.Button(
+        "Problems",
+        icon: .triangle_alert,
+        icon_only: true,
+        role: .plain,
+        toggled: d.showing == "problems",
+    ) {
+        on press: problems(d)
+    }
+    ui.Button(
+        "Outline",
+        icon: .list_tree,
+        icon_only: true,
+        role: .plain,
+        toggled: d.showing == "outline",
+    ) {
+        on press: outline(d)
+    }
+    ui.Button(
+        "The source beside the page",
+        icon: .columns_2,
+        icon_only: true,
+        role: .plain,
+        toggled: d.showing == "split",
+    ) {
+        on press: side_by_side(d)
+    }
+    ui.Button(
+        "The source",
+        icon: .file_code,
+        icon_only: true,
+        role: .plain,
+        toggled: d.showing == "editor",
+    ) {
+        on press: editor_view(d)
+    }
+    ui.Button(
+        "The page",
+        icon: .file,
+        icon_only: true,
+        role: .plain,
+        toggled: d.showing == "preview",
+    ) {
+        on press: preview_view(d)
     }
 }
 
@@ -363,12 +434,12 @@ fn width_for(d: Document) -> Int {
 
 /// The source pane: the editor, and under it what the typesetter said.
 view source_pane(d: Document) {
-    ui.Docked {
+    ui.Docked(fill: 1.0) {
         content: {
             ui.CodeEditor(
                 bind: d.source,
                 language: .typst,
-                min_lines: 20,
+                min_lines: 6,
                 placeholder: "Write a Typst document",
                 reveal: if d.reveal == "" { .none } else { .some(d.reveal) },
             )
@@ -382,7 +453,6 @@ view source_pane(d: Document) {
 /// What the editor says of the document: its pages, what the typesetter found and how long it took.
 view status_line(d: Document) {
     row(gap: .related, align: .center, wrap: true) {
-        ui.EditableLabel(bind: d.name, label: "Document name")
         ui.Text(pages_said(d), role: .caption, secondary: true)
         if d.problems.filter(p -> p.severity == .error).count() > 0 {
             ui.Text(problems_said(d), role: .caption, secondary: true)
@@ -390,7 +460,7 @@ view status_line(d: Document) {
         if d.took_ms > 0 {
             ui.Text("typeset in {d.took_ms} ms", role: .caption, secondary: true)
         }
-        ui.Text("{d.source.split("\\n").len()} lines", role: .caption, secondary: true)
+        ui.Text("{d.source.split("\n").len()} lines", role: .caption, secondary: true)
         spacer
         if d.pdf != "" {
             ui.Text("PDF ready", role: .caption, secondary: true)
@@ -404,62 +474,87 @@ view preview_pane(d: Document) {
     state page_at: Int = at_page(d)
     state from: Option<List<Float>> = .none
     state to: Option<List<Float>> = .none
-    state rail: Bool = true
-    stack(gap: .none, fill) {
-        row(gap: .related, align: .center) {
-            ui.Text(
-                if d.pages.is_empty() { "" } else { "Page {page_at + 1} of {d.pages.len()}" },
-                role: .caption,
-                secondary: true,
-            )
-            spacer
-            ui.Text(zoom_of(width_for(d)), role: .caption, secondary: true)
-            ui.Button("Zoom out", icon: .zoom_out, icon_only: true, role: .plain, size: .small) {
-                on press: zoom_out(d)
-            }
-            ui.Button("Zoom in", icon: .zoom_in, icon_only: true, role: .plain, size: .small) {
-                on press: zoom_in(d)
-            }
-            ui.Button("Fit width", icon: .expand, icon_only: true, role: .plain, size: .small) {
-                on press: fit_width(d, (space.width - 32.0).to_int())
-            }
-            ui.Button(
-                "The pages' thumbnails",
-                icon: .panel_left,
-                icon_only: true,
-                role: .plain,
-                size: .small,
-                toggled: rail,
-            ) {
-                on press: set(rail, not rail)
-            }
-        }
-        if d.pages.is_empty() {
-            ui.EmptyState(
-                if d.source != d.typeset {
-                    // A typeset pending is the source that moved past the last one; a document
-                    // typeset to no pages says so instead of claiming it is still typesetting.
-                    "Typesetting the document"
-                } else { "This document lays out no pages" },
-                icon: .file,
-                inline: true,
-            )
-        } else {
-            row(gap: .none, fill) {
-                if rail {
-                    page_rail(d, page_at)
-                }
-                ui.VirtualList(fill, page_column: true, reveal: page_reveal(d, page_at)) {
-                    on select(p: Page): set(page_at, d.pages.index_of(p) ?? 0).then(turn_to(d, p))
-                    for p in d.pages {
-                        ui.ListItem(item: p) {
-                            page_sheet(d, p, page_at, from, to)
+    state rail: Bool = false
+    ui.Docked(fill: 1.0) {
+        content: {
+            if d.pages.is_empty() {
+                ui.EmptyState(
+                    if d.source != d.typeset {
+                        // A typeset pending is the source that moved past the last one; a document
+                        // typeset to no pages says so instead of claiming it is still typesetting.
+                        "Typesetting the document"
+                    } else { "This document lays out no pages" },
+                    icon: .file,
+                    inline: true,
+                )
+            } else {
+                ui.Scroll(fill_height: true) {
+                    row(gap: .related, align: .start) {
+                        if rail {
+                            page_rail(d, page_at)
+                        }
+                        stack(gap: .section, fill: 1.0) {
+                            for p in d.pages {
+                                page_sheet(d, p, page_at, from, to)
+                            }
                         }
                     }
                 }
             }
-            if to != .none {
-                selection_bar(d, page_at, from, to)
+        }
+        foot: {
+            stack(gap: .tight) {
+                if to != .none {
+                    selection_bar(d, page_at, from, to)
+                }
+                row(gap: .related, align: .center) {
+                    ui.Text(
+                        if d.pages.is_empty() {
+                            ""
+                        } else { "Page {page_at + 1} of {d.pages.len()}" },
+                        role: .caption,
+                        secondary: true,
+                    )
+                    spacer
+                    ui.Text(zoom_of(width_for(d)), role: .caption, secondary: true)
+                    ui.Button(
+                        "Zoom out",
+                        icon: .zoom_out,
+                        icon_only: true,
+                        role: .plain,
+                        size: .small,
+                    ) {
+                        on press: zoom_out(d)
+                    }
+                    ui.Button(
+                        "Zoom in",
+                        icon: .zoom_in,
+                        icon_only: true,
+                        role: .plain,
+                        size: .small,
+                    ) {
+                        on press: zoom_in(d)
+                    }
+                    ui.Button(
+                        "Fit width",
+                        icon: .expand,
+                        icon_only: true,
+                        role: .plain,
+                        size: .small,
+                    ) {
+                        on press: fit_width(d, (space.width - 32.0).to_int())
+                    }
+                    ui.Button(
+                        "The pages' thumbnails",
+                        icon: .panel_left,
+                        icon_only: true,
+                        role: .plain,
+                        size: .small,
+                        toggled: rail,
+                    ) {
+                        on press: set(rail, not rail)
+                    }
+                }
             }
         }
     }
@@ -478,7 +573,7 @@ fn page_reveal(d: Document, at: Int) -> Option<Text> {
 
 /// The rail of page thumbnails beside the pages: choosing one turns to it.
 view page_rail(d: Document, page_at: State<Int>) {
-    stack(gap: .related, fill) {
+    stack(gap: .related, max: 9rem) {
         ui.Text("Pages", role: .caption, secondary: true)
         ui.VirtualList(fill, reveal: page_reveal(d, page_at)) {
             on select(p: Page): set(page_at, d.pages.index_of(p) ?? 0).then(turn_to(d, p))
@@ -520,11 +615,11 @@ view page_sheet(
 ) {
     let index = (d.pages.index_of(p) ?? 0) + 1
     let width = if p.picture_width > 0 { p.picture_width.to_float() } else { 600.0 } * 1dp
-    stack(gap: .related) {
-        layers(fill) {
-            if p.picture == "" {
-                ui.Skeleton(.media, aspect: .portrait)
-            } else {
+    stack(gap: .related, max: 380dp) {
+        if p.picture == "" {
+            ui.Skeleton(.media, aspect: .portrait)
+        } else {
+            layers {
                 ui.Scroll(across: true, fill_height: true) {
                     ui.Image(
                         p.picture,
@@ -534,18 +629,18 @@ view page_sheet(
                         max: width,
                     )
                 }
-            }
-            ui.Drawing(
-                selection_shapes(from, to),
-                meaning: .decoration,
-                label: "Page {index}, its words",
-                max: width,
-                aspect: p.width / p.height,
-            ) {
-                on press_at(at: List<Float>): set(from, .some(at))
-                    .then(set(to, .none))
-                    .then(set(page_at, d.pages.index_of(p) ?? 0))
-                on drag_at(at: List<Float>): set(to, .some(at))
+                ui.Drawing(
+                    selection_shapes(from, to),
+                    meaning: .decoration,
+                    label: "Page {index}, its words",
+                    max: width,
+                    aspect: p.width / p.height,
+                ) {
+                    on press_at(at: List<Float>): set(from, .some(at))
+                        .then(set(to, .none))
+                        .then(set(page_at, d.pages.index_of(p) ?? 0))
+                    on drag_at(at: List<Float>): set(to, .some(at))
+                }
             }
         }
         ui.Text("Page {index} of {d.pages.len()}", role: .caption, secondary: true)

@@ -227,7 +227,7 @@ action read_key(p: Publisher) {
 
 /// Opening the app reads this computer's key.
 opened action open_key(p: Publisher) {
-    read_key(p)
+    if p.key == "" { read_key(p) }
 }
 
 /// Makes this computer's publisher key. It signs the person's apps and their requests to the
@@ -471,21 +471,29 @@ action answered(p: Publisher, j: host.Job) uses time {
 /// claim, and what the registry said.
 // ---------------------------------------------------------------- the window
 view publisher_window(p: Publisher) {
-    std.page(p) {
+    ui.NavShell(content_kind: .page, title: "App Publisher") {
         content: {
-            key_section(p)
-            proof_places_section(p)
-            namespaces_section(p)
-            apply_row(p)
-            status_section(p)
-            if p.notice_kind != "" {
-                ui.Banner(
-                    if p.notice_kind == "error" { "That didn’t work" } else { p.notice_title },
-                    message: .some(p.notice_detail),
-                    kind: if p.notice_kind == "success" {
-                        .success
-                    } else if p.notice_kind == "error" { .error } else { .info },
-                )
+            ui.Scroll(fill_height: true) {
+                page {
+                    stack(gap: .section) {
+                        key_section(p)
+                        proof_places_section(p)
+                        namespaces_section(p)
+                        apply_row(p)
+                        status_section(p)
+                        if p.notice_kind != "" {
+                            ui.Banner(
+                                if p.notice_kind == "error" {
+                                    "That didn’t work"
+                                } else { p.notice_title },
+                                message: .some(p.notice_detail),
+                                kind: if p.notice_kind == "success" {
+                                    .success
+                                } else if p.notice_kind == "error" { .error } else { .info },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -580,7 +588,7 @@ view namespaces_section(p: Publisher) {
             role: .caption,
             secondary: true,
         )
-        ui.ControlRow(label: "Domain") {
+        field("Domain") {
             ui.TextInput(
                 bind: p.domain,
                 placeholder: "example.com",
@@ -588,7 +596,7 @@ view namespaces_section(p: Publisher) {
                 fill: 1.0,
             )
         }
-        ui.ControlRow(label: "Forge account") {
+        field("Forge account") {
             ui.TextInput(
                 bind: p.forge_account,
                 placeholder: "github:ada",
@@ -596,7 +604,7 @@ view namespaces_section(p: Publisher) {
                 fill: 1.0,
             )
         }
-        ui.ControlRow(label: "Contact") {
+        field("Contact") {
             ui.TextInput(
                 bind: p.contact,
                 placeholder: "you@example.com",
@@ -604,10 +612,11 @@ view namespaces_section(p: Publisher) {
                 fill: 1.0,
             )
         }
-        ui.ControlRow(label: "Registry") {
+        field("Registry") {
             ui.TextInput(
                 bind: p.registry,
                 placeholder: "https://apps.tilo.so",
+                title: false,
                 message: if not registry_ok(p.registry) {
                     "A registry is reached over credential-free https, or plain http on this machine alone."
                 } else { "" },

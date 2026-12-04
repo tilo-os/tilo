@@ -186,6 +186,7 @@ d-v6mghqnx = Nachweis von
     .w-tilo-publisher = tilo-publisher={ $lower }
 
 d-32nhaxk2 = Fenster der App-Veröffentlichung
+    .w-app-publisher = App-Publisher
     .w-that-didn-t-work = Das hat nicht funktioniert
 
 d-l2p3ionf = Schlüsselbereich

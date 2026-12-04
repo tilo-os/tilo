@@ -651,6 +651,7 @@ d-77ih35sb = Abgefragt
     .doc = Nimmt das Ergebnis einer Anweisung an, mit den Worten, die das Fenster dafür zeigt.
 
 d-yk2y45ko = Fenster
+    .w-databases = Datenbanken
     .w-database = Datenbank
     .w-connections = Verbindungen
     .w-new-connection = Neue Verbindung

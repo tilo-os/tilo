@@ -1186,181 +1186,184 @@ view vault_window(v: Vault) {
     } else if place == "review" {
         "Password review"
     } else if place == "transfer" { "Import and export" } else { "All items" }
-    ui.NavShell(
-        content_kind: .page,
-        sidebar_title: "Passwords",
-        overview_title: title,
-        overview_count: if place == "review" or place == "transfer" {
-            .none
-        } else { .some(found.len()) },
-    ) {
-        on search(q: Text): set(searched, q)
-        sidebar: {
-            ui.NavList(selected: place) {
-                ui.NavItem("all", "All items", icon: .layout_grid, count: all.len()) {
-                    on select: set(place, "all").then(set(opened, all.first()))
-                }
-                ui.NavItem(
-                    "favorites",
-                    "Favorites",
-                    icon: .star,
-                    count: all.filter(i -> i.favorite).len(),
-                ) {
-                    on select: set(place, "favorites").then(set(opened, .none))
-                }
-                ui.NavItem(
-                    "login",
-                    "Logins",
-                    icon: .globe,
-                    count: all.filter(i -> i.kind == .login).len(),
-                ) {
-                    on select: set(place, "login").then(set(opened, .none))
-                }
-                ui.NavItem(
-                    "api_key",
-                    "API keys",
-                    icon: .code,
-                    count: all.filter(i -> i.kind == .api_key).len(),
-                ) {
-                    on select: set(place, "api_key").then(set(opened, .none))
-                }
-                ui.NavItem(
-                    "note",
-                    "Secure notes",
-                    icon: .file_text,
-                    count: all.filter(i -> i.kind == .note).len(),
-                ) {
-                    on select: set(place, "note").then(set(opened, .none))
-                }
-                ui.NavItem(
-                    "wifi",
-                    "Wi-Fi",
-                    icon: .wifi,
-                    count: all.filter(i -> i.kind == .wifi).len(),
-                ) {
-                    on select: set(place, "wifi").then(set(opened, .none))
-                }
-                ui.NavItem(
-                    "secret",
-                    "Other secrets",
-                    icon: .shield,
-                    count: all.filter(i -> i.kind == .secret).len(),
-                ) {
-                    on select: set(place, "secret").then(set(opened, .none))
-                }
-                ui.NavSection("Tools") {
-                    ui.NavItem("review", "Password review", icon: .shield_check) {
-                        on select: set(place, "review").then(set(opened, .none))
-                    }
-                    ui.NavItem("transfer", "Import and export", icon: .arrow_up_down) {
-                        on select: set(place, "transfer").then(set(opened, .none))
-                    }
+    if place == "review" or place == "transfer" {
+        ui.NavShell(content_kind: .page, sidebar_title: "Passwords", title: title) {
+            on search(q: Text): set(searched, q)
+            sidebar: {
+                vault_sidebar(all, place, opened)
+            }
+            content: {
+                if place == "review" {
+                    review_page(v)
+                } else {
+                    transfer_page(v)
                 }
             }
         }
-        overview: {
-            // What the vault said of the item last asked for: keeping it, or why it did not.
-            stack(gap: .tight) {
-                for shown in v.adding {
-                    if shown.state == "failed" {
-                        ui.Banner(
-                            "Passwords couldn't save this login",
-                            message: "Try again.",
-                            kind: .error,
-                        )
-                    } else if shown.state == "waiting" {
-                        ui.Banner(
-                            "Waiting for you to allow it",
-                            message: "Open Notifications to answer.",
-                            kind: .info,
-                        )
-                    } else if shown.state == "saving" {
-                        ui.Banner("Saving the login…", kind: .info)
-                    }
-                }
-                for shown in v.said {
-                    ui.Banner(shown.line, kind: .info)
-                }
-                ui.Docked(fill: 1.0) {
-                    foot: {
-                        // With nothing in the vault the body's state is the one way in; the
-                        // entry that adds to a list comes back once there is a list.
-                        if not all.is_empty() {
-                            stack {
-                                std.add_entry("Add an item…", new_item(v))
-                            }
+    } else {
+        ui.NavShell(
+            content_kind: .page,
+            sidebar_title: "Passwords",
+            overview_title: title,
+            overview_count: .some(found.len()),
+        ) {
+            on search(q: Text): set(searched, q)
+            sidebar: {
+                vault_sidebar(all, place, opened)
+            }
+            overview: {
+                // What the vault said of the item last asked for: keeping it, or why it did not.
+                stack(gap: .tight) {
+                    for shown in v.adding {
+                        if shown.state == "failed" {
+                            ui.Banner(
+                                "Passwords couldn't save this login",
+                                message: "Try again.",
+                                kind: .error,
+                            )
+                        } else if shown.state == "waiting" {
+                            ui.Banner(
+                                "Waiting for you to allow it",
+                                message: "Open Notifications to answer.",
+                                kind: .info,
+                            )
+                        } else if shown.state == "saving" {
+                            ui.Banner("Saving the login…", kind: .info)
                         }
                     }
-                    if place == "review" or place == "transfer" {
-                        text(
-                            "The tool you chose is in the content beside the list.",
-                            role: .caption,
-                            secondary: true,
-                        )
-                    } else if not all.is_empty() and found.is_empty() {
-                        // The vault holds items, just none here: the list says which.
-                        ui.EmptyState(
-                            if place == "favorites" {
-                                "No favorites yet"
-                            } else { "Nothing of this kind yet" },
-                            icon: if place == "favorites" { .star } else { .shield },
-                            inline: true,
-                        )
-                    } else if not found.is_empty() {
-                        ui.VirtualList(
-                            selection_follows_focus: true,
-                            in_column: true,
-                            open: opened,
-                            chosen: if let o = opened { [o] },
-                        ) {
-                            on select(x: Item): set(opened, x)
-                                .then(set(showing, .none))
-                                .then(set(seen, .none))
-                            for i in found {
-                                ui.ListItem(item: i, opens: false) {
-                                    ui.ListRow(
-                                        title: i.title,
-                                        secondary: summary(i),
-                                        item: i,
-                                        icon: i.kind.icon(),
-                                        mark: if i.favorite { .star },
-                                    )
+                    for shown in v.said {
+                        ui.Banner(shown.line, kind: .info)
+                    }
+                    ui.Docked(fill: 1.0) {
+                        foot: {
+                            // With nothing in the vault the body's state is the one way in; the
+                            // entry that adds to a list comes back once there is a list.
+                            if not all.is_empty() {
+                                stack {
+                                    std.add_entry("Add an item…", new_item(v))
+                                }
+                            }
+                        }
+                        if not all.is_empty() and found.is_empty() {
+                            // The vault holds items, just none here: the list says which.
+                            ui.EmptyState(
+                                if place == "favorites" {
+                                    "No favorites yet"
+                                } else { "Nothing of this kind yet" },
+                                icon: if place == "favorites" { .star } else { .shield },
+                                inline: true,
+                            )
+                        } else if not found.is_empty() {
+                            ui.VirtualList(
+                                selection_follows_focus: true,
+                                in_column: true,
+                                open: opened,
+                                chosen: if let o = opened { [o] },
+                            ) {
+                                on select(x: Item): set(opened, x)
+                                    .then(set(showing, .none))
+                                    .then(set(seen, .none))
+                                for i in found {
+                                    ui.ListItem(item: i, opens: false) {
+                                        ui.ListRow(
+                                            title: i.title,
+                                            secondary: summary(i),
+                                            item: i,
+                                            icon: i.kind.icon(),
+                                            mark: if i.favorite { .star },
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        content: {
-            if place == "review" {
-                review_page(v)
-            } else if place == "transfer" {
-                transfer_page(v)
-            } else if let item = opened {
-                if item.entry != "" {
-                    std.document_page {
-                        item_page(v, item, showing, shown, seen, ask_delete)
+            content: {
+                if let item = opened {
+                    if item.entry != "" {
+                        std.document_page {
+                            item_page(v, item, showing, shown, seen, ask_delete, true)
+                        }
+                    } else {
+                        ui.EmptyState("This item is no longer in the vault", icon: .shield)
+                    }
+                } else if all.is_empty() {
+                    // The vault holds nothing yet: this is the window's one empty state. It offers
+                    // the window's primary action (the shell keeps the bar from repeating it) and,
+                    // under it, the way to import from a browser's CSV.
+                    ui.EmptyState(
+                        "Nothing saved yet",
+                        message: .some(
+                            "Logins, secure notes, Wi-Fi passwords and API keys you save are kept here.",
+                        ),
+                        icon: .shield,
+                        hint: "Import passwords",
+                    ) {
+                        on hint_act: file.choose(preview_csv(v), accept: ["text/csv", ".csv"])
                     }
                 } else {
-                    ui.EmptyState("This item is no longer in the vault", icon: .shield)
+                    ui.EmptyState("No item selected", icon: .shield)
                 }
-            } else if all.is_empty() {
-                // The vault holds nothing yet: this is the window's one empty state. It offers
-                // the window's primary action (the shell keeps the bar from repeating it) and,
-                // under it, the way to import from a browser's CSV.
-                ui.EmptyState(
-                    "Nothing saved yet",
-                    message: .some(
-                        "Logins, secure notes, Wi-Fi passwords and API keys you save are kept here.",
-                    ),
-                    icon: .shield,
-                    hint: "Import passwords",
-                ) {
-                    on hint_act: file.choose(preview_csv(v), accept: ["text/csv", ".csv"])
-                }
-            } else {
-                ui.EmptyState("No item selected", icon: .shield)
+            }
+        }
+    }
+}
+
+view vault_sidebar(all: List<Item>, place: State<Text>, opened: State<Option<Item>>) {
+    ui.NavList(selected: place) {
+        ui.NavItem("all", "All items", icon: .layout_grid, count: all.len()) {
+            on select: set(place, "all").then(set(opened, all.first()))
+        }
+        ui.NavItem(
+            "favorites",
+            "Favorites",
+            icon: .star,
+            count: all.filter(i -> i.favorite).len(),
+        ) {
+            on select: set(place, "favorites").then(set(opened, .none))
+        }
+        ui.NavItem(
+            "login",
+            "Logins",
+            icon: .globe,
+            count: all.filter(i -> i.kind == .login).len(),
+        ) {
+            on select: set(place, "login").then(set(opened, .none))
+        }
+        ui.NavItem(
+            "api_key",
+            "API keys",
+            icon: .code,
+            count: all.filter(i -> i.kind == .api_key).len(),
+        ) {
+            on select: set(place, "api_key").then(set(opened, .none))
+        }
+        ui.NavItem(
+            "note",
+            "Secure notes",
+            icon: .file_text,
+            count: all.filter(i -> i.kind == .note).len(),
+        ) {
+            on select: set(place, "note").then(set(opened, .none))
+        }
+        ui.NavItem("wifi", "Wi-Fi", icon: .wifi, count: all.filter(i -> i.kind == .wifi).len()) {
+            on select: set(place, "wifi").then(set(opened, .none))
+        }
+        ui.NavItem(
+            "secret",
+            "Other secrets",
+            icon: .shield,
+            count: all.filter(i -> i.kind == .secret).len(),
+        ) {
+            on select: set(place, "secret").then(set(opened, .none))
+        }
+        ui.NavSection("Tools") {
+            ui.NavItem("review", "Password review", icon: .shield_check) {
+                on select: set(place, "review").then(set(opened, .none))
+            }
+            ui.NavItem("transfer", "Import and export", icon: .arrow_up_down) {
+                on select: set(place, "transfer").then(set(opened, .none))
             }
         }
     }
@@ -1375,7 +1378,7 @@ view item_window(item: Item) {
     let v = root Vault
     if item.entry != "" {
         std.document(item) {
-            item_page(v, item, showing, shown, seen, ask_delete)
+            item_page(v, item, showing, shown, seen, ask_delete, false)
         }
     } else {
         std.document(item) {
@@ -1396,6 +1399,7 @@ view item_page(
     shown: State<Option<Shown>>,
     seen: State<Option<Access>>,
     ask_delete: State<Option<Item>>,
+    show_favorite: Bool,
 ) {
     protect capture
     state draft_title: Text = item.title
@@ -1410,14 +1414,16 @@ view item_page(
             ui.TextInput(bind: draft_title, title: true, placeholder: "What it is called", fill) {
                 on submit(t: Text): rename(item, t)
             }
-            ui.Button(
-                if item.favorite { "Remove from favorites" } else { "Add to favorites" },
-                icon: .star,
-                icon_only: true,
-                role: .plain,
-                toggled: item.favorite,
-            ) {
-                on press: favorite(item)
+            if show_favorite {
+                ui.Button(
+                    if item.favorite { "Remove from favorites" } else { "Add to favorites" },
+                    icon: .star,
+                    icon_only: true,
+                    role: .plain,
+                    toggled: item.favorite,
+                ) {
+                    on press: favorite(item)
+                }
             }
         }
         row(gap: .related, align: .center, wrap: true) {

@@ -822,29 +822,20 @@ d-6z4z4ef7 = Tester
 
 d-a6fjnueq = Adressleiste
     .w-method = Methode
-    .w-request-url = Anfrage-URL
     .w-enter-a-url = Adresse eingeben
 
 d-u5vthwsc = Parameterzeile
-    .w-use-this-parameter = Diesen Parameter nutzen
-    .w-parameter-name = Parametername
     .w-key = Schlüssel
-    .w-parameter-value = Parameterwert
     .w-value = Wert
     .w-delete-parameter = Parameter löschen
 
 d-xira45uc = Kopfzeilenzeile
-    .w-use-this-header = Diese Kopfzeile nutzen
     .w-header-name = Name der Kopfzeile
-    .w-header-value = Wert der Kopfzeile
     .w-value = Wert
     .w-delete-header = Kopfzeile löschen
 
 d-xyfp5r4l = Formularzeile
-    .w-use-this-field = Dieses Feld nutzen
-    .w-field-name = Feldname
     .w-key = Schlüssel
-    .w-field-value = Feldwert
     .w-value = Wert
     .w-delete-field = Feld löschen
 

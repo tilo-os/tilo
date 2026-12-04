@@ -368,7 +368,6 @@ d-bmtl4ylm = Tresorfenster
     .w-open-notifications-to-answer = Öffnen Sie die Benachrichtigungen, um zu antworten.
     .w-saving-the-login = Anmeldung wird gespeichert…
     .w-add-an-item = Eintrag hinzufügen…
-    .w-the-tool-you-chose-is-in = Das gewählte Werkzeug steht im Inhalt neben der Liste.
     .w-import-passwords = Passwörter importieren
     .w-no-favorites-yet = Noch keine Favoriten
     .w-nothing-of-this-kind-yet = Noch nichts dieser Art

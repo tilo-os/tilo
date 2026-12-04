@@ -1316,10 +1316,24 @@ view window(d: Database) {
     let tables = listing(current, asked)
     ui.NavShell(
         content_kind: .document,
+        sidebar_title: "Databases",
         title: current?.name ?? "Database",
         count: if current?.connected ?? false { tables.len() } else { listed.len() },
     ) {
         on search(t: Text): set(found, t)
+        sidebar_actions: {
+            ui.Button("New connection", icon: .plus, icon_only: true) {
+                on press: set(adding, true)
+                    .then(set(new_name, ""))
+                    .then(set(new_engine, 1))
+                    .then(set(new_host, "localhost"))
+                    .then(set(new_port, 5432))
+                    .then(set(new_database, ""))
+                    .then(set(new_user, ""))
+                    .then(set(new_file, ""))
+                    .then(set(new_password, ""))
+            }
+        }
         sidebar: {
             if let s = current {
                 navigator(d, s, listed, tables)
@@ -1339,80 +1353,69 @@ view window(d: Database) {
                 }
             }
         }
-        actions: {
-            ui.Button("New connection", icon: .plus, role: .primary) {
-                on press: set(adding, true)
-                    .then(set(new_name, ""))
-                    .then(set(new_engine, 1))
-                    .then(set(new_host, "localhost"))
-                    .then(set(new_port, 5432))
-                    .then(set(new_database, ""))
-                    .then(set(new_user, ""))
-                    .then(set(new_file, ""))
-                    .then(set(new_password, ""))
-            }
-        }
         content: {
-            stack {
-                if let s = current {
-                    if s.notice != "" {
-                        ui.Banner(
-                            "That did not work",
-                            message: s.notice,
-                            kind: .error,
-                            icon: .triangle_alert,
-                            action: "Dismiss",
-                        ) {
-                            on act: dismiss(d)
+            ui.Scroll(fill_height: true) {
+                stack {
+                    if let s = current {
+                        if s.notice != "" {
+                            ui.Banner(
+                                "That did not work",
+                                message: s.notice,
+                                kind: .error,
+                                icon: .triangle_alert,
+                                action: "Dismiss",
+                            ) {
+                                on act: dismiss(d)
+                            }
                         }
                     }
-                }
-                if d.connections.is_empty() {
-                    ui.EmptyState(
-                        "No connections yet",
-                        icon: .database,
-                        message: "Add a PostgreSQL, MySQL or SQLite database to browse its tables and run queries.",
-                        action: "New connection",
-                    ) {
-                        on act: set(adding, true)
-                    }
-                } else if let s = current {
-                    ui.ViewTabs(selected: tab_index(s.tab), label: "View") {
-                        ui.Segment("Query", icon: .file_code)
-                        ui.Segment("Data", icon: .table)
-                        ui.Segment("Structure", icon: .key)
-                        on change(i): choose_tab(d, i)
-                    }
-                    if s.tab == .query {
-                        query_tab(d, s)
-                    } else if s.tab == .data {
-                        data_tab(d, s)
+                    if d.connections.is_empty() {
+                        ui.EmptyState(
+                            "No connections yet",
+                            icon: .database,
+                            message: "Add a PostgreSQL, MySQL or SQLite database to browse its tables and run queries.",
+                            action: "New connection",
+                        ) {
+                            on act: set(adding, true)
+                        }
+                    } else if let s = current {
+                        ui.ViewTabs(selected: tab_index(s.tab), label: "View") {
+                            ui.Segment("Query", icon: .file_code)
+                            ui.Segment("Data", icon: .table)
+                            ui.Segment("Structure", icon: .key)
+                            on change(i): choose_tab(d, i)
+                        }
+                        if s.tab == .query {
+                            query_tab(d, s)
+                        } else if s.tab == .data {
+                            data_tab(d, s)
+                        } else {
+                            structure_tab(s)
+                        }
+                        if s.confirming {
+                            confirm_dialog(d, s)
+                        }
                     } else {
-                        structure_tab(s)
+                        ui.EmptyState(
+                            "Choose a connection to open",
+                            icon: .plug,
+                            message: "Opening one reads its tables and signs in with what this device keeps.",
+                        )
                     }
-                    if s.confirming {
-                        confirm_dialog(d, s)
+                    if adding {
+                        connect_dialog(
+                            d,
+                            adding,
+                            new_name,
+                            new_engine,
+                            new_host,
+                            new_port,
+                            new_database,
+                            new_user,
+                            new_file,
+                            new_password,
+                        )
                     }
-                } else {
-                    ui.EmptyState(
-                        "Choose a connection to open",
-                        icon: .plug,
-                        message: "Opening one reads its tables and signs in with what this device keeps.",
-                    )
-                }
-                if adding {
-                    connect_dialog(
-                        d,
-                        adding,
-                        new_name,
-                        new_engine,
-                        new_host,
-                        new_port,
-                        new_database,
-                        new_user,
-                        new_file,
-                        new_password,
-                    )
                 }
             }
         }
@@ -1428,55 +1431,57 @@ fn listing(current: Option<Session>, asked: Text) -> List<TableInfo> {
 
 /// The connections, the open catalog, the queries this workspace saved and what this window ran.
 view navigator(d: Database, s: Session, listed: List<Connection>, tables: List<TableInfo>) {
-    ui.NavList(
-        selected: if s.selected_table != "" {
-            s.selected_schema + "." + s.selected_table
-        } else { s.open },
-    ) {
-        ui.NavSection("Connections") {
-            for c in listed {
-                ui.NavItem(
-                    c.id,
-                    c.name,
-                    icon: if c.engine == .sqlite { .hard_drive } else { .globe },
-                ) {
-                    on select: connect(d, c)
-                }
-            }
-        }
-        if s.connected {
-            ui.NavSection(s.name) {
-                if tables.is_empty() {
-                    ui.NavItem("no-tables", "No tables", icon: .table) {
-                        on select: refresh_catalog(d)
-                    }
-                }
-                for t in tables {
+    ui.Scroll(fill_height: true) {
+        ui.NavList(
+            selected: if s.selected_table != "" {
+                s.selected_schema + "." + s.selected_table
+            } else { s.open },
+        ) {
+            ui.NavSection("Connections") {
+                for c in listed {
                     ui.NavItem(
-                        "{t.schema}.{t.name}",
-                        t.name,
-                        icon: if t.kind == "view" { .eye } else { .table },
-                        count: t.row_count ?? 0,
+                        c.id,
+                        c.name,
+                        icon: if c.engine == .sqlite { .hard_drive } else { .globe },
                     ) {
-                        on select: browse(d, t)
+                        on select: connect(d, c)
                     }
                 }
             }
-        }
-        if not d.queries.is_empty() {
-            ui.NavSection("Saved queries") {
-                for q in d.queries {
-                    ui.NavItem(q.id, q.name, icon: .file_code) {
-                        on select: load_query(d, q)
+            if s.connected {
+                ui.NavSection(s.name) {
+                    if tables.is_empty() {
+                        ui.NavItem("no-tables", "No tables", icon: .table) {
+                            on select: refresh_catalog(d)
+                        }
+                    }
+                    for t in tables {
+                        ui.NavItem(
+                            "{t.schema}.{t.name}",
+                            t.name,
+                            icon: if t.kind == "view" { .eye } else { .table },
+                            count: t.row_count ?? 0,
+                        ) {
+                            on select: browse(d, t)
+                        }
                     }
                 }
             }
-        }
-        if not s.history.is_empty() {
-            ui.NavSection("Run in this window") {
-                for r in s.history {
-                    ui.NavItem(r.id, r.summary, icon: .clock) {
-                        on select: rerun(d, r)
+            if not d.queries.is_empty() {
+                ui.NavSection("Saved queries") {
+                    for q in d.queries {
+                        ui.NavItem(q.id, q.name, icon: .file_code) {
+                            on select: load_query(d, q)
+                        }
+                    }
+                }
+            }
+            if not s.history.is_empty() {
+                ui.NavSection("Run in this window") {
+                    for r in s.history {
+                        ui.NavItem(r.id, r.summary, icon: .clock) {
+                            on select: rerun(d, r)
+                        }
                     }
                 }
             }

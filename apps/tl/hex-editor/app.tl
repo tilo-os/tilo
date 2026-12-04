@@ -122,8 +122,10 @@ default view document for Document
 /// A document is opened by whoever opens it: they get their own place in it, and the window
 /// reads the bytes it shows.
 opened action arrive(d: Document) {
-    if d.desks.is_empty() { d.desks.insert(Desk()) }
-    show(d)
+    if d.desks.is_empty() {
+        d.desks.insert(Desk())
+        show(d)
+    } else if let desk = d.desks.first() { if desk.rows.is_empty() { show(d) } }
 }
 
 // ---------------------------------------------------------------- the device's answers
@@ -1326,13 +1328,11 @@ destructive action delete_bytes(d: Document, offset: Int, len: Int) (
 view library(lib: Library) {
     ui.NavShell(content_kind: .list, title: "Hex Editor") {
         actions: {
-            row(gap: .related, align: .center) {
-                ui.Button("Open file", icon: .file_plus, role: .primary) {
-                    on press: file.choose(open_chosen(lib))
-                }
-                ui.Button("New empty file", icon: .plus) {
-                    on press: new_buffer(lib)
-                }
+            ui.Button("Open file", icon: .file_plus, role: .primary) {
+                on press: file.choose(open_chosen(lib))
+            }
+            ui.Button("New empty file", icon: .plus) {
+                on press: new_buffer(lib)
             }
         }
         content: {
@@ -1384,7 +1384,50 @@ view document(d: Document) {
     if let desk = d.desks.first() {
         ui.NavShell(content_kind: .page, title: d.name) {
             actions: {
-                toolbar(d, desk)
+                ui.Button("Save", icon: .save, role: .primary) {
+                    on press: save(d)
+                }
+                ui.Button("Save as", icon: .download) {
+                    on press: file.save(save_bytes(d), name: d.name)
+                }
+                ui.MenuButton("Edit", icon: .pencil) {
+                    ui.MenuItem("Find bytes", icon: .search, key: "Ctrl+F") {
+                        on choose: start_search(d)
+                    }
+                    ui.MenuItem("Find and replace", icon: .arrow_up_down, key: "Ctrl+H") {
+                        on choose: start_replace(d)
+                    }
+                    ui.MenuItem("Go to offset", icon: .arrow_right, key: "Ctrl+G") {
+                        on choose: start_goto(d)
+                    }
+                    ui.MenuSeparator()
+                    ui.MenuItem(
+                        "Copy",
+                        icon: .copy,
+                        key: "Ctrl+C",
+                        disabled: desk.anchor == .none,
+                    ) {
+                        on choose: copy(d)
+                    }
+                    ui.MenuItem(
+                        "Cut",
+                        icon: .scissors,
+                        key: "Ctrl+X",
+                        disabled: desk.anchor == .none,
+                    ) {
+                        on choose: cut(d)
+                    }
+                    ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
+                        on choose: paste(d)
+                    }
+                    ui.MenuItem("Select all", icon: .list, key: "Ctrl+A") {
+                        on choose: select_all(d, desk)
+                    }
+                    ui.MenuSeparator()
+                    ui.MenuItem("Inspector", icon: .panel_right, key: "Ctrl+I") {
+                        on choose: toggle_inspector(d)
+                    }
+                }
             }
             content: {
                 stack(gap: .related, fill: 1.0) {
@@ -1405,6 +1448,24 @@ view document(d: Document) {
                     }
                     if desk.panel == "goto" {
                         goto_row(d, desk, query)
+                    }
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.ToggleGroup(
+                            selected: if desk.mode == "insert" { 1 } else { 0 },
+                            caption: "Edit mode",
+                        ) {
+                            ui.Segment("Overwrite")
+                            ui.Segment("Insert")
+                            on change(i): set_mode(d, i)
+                        }
+                        ui.ToggleGroup(
+                            selected: if desk.column == "ascii" { 1 } else { 0 },
+                            caption: "Keys type",
+                        ) {
+                            ui.Segment("Hex")
+                            ui.Segment("Text")
+                            on change(i): set_column(d, i)
+                        }
                     }
                     ui.HexGrid(
                         rows: desk.rows,
@@ -1441,52 +1502,40 @@ view document(d: Document) {
     }
 }
 
-/// The window's own controls: saving, the edit mode, the strips and the inspector.
+/// The window's own controls: saving, the strips and the inspector.
 view toolbar(d: Document, desk: Desk) {
-    row(gap: .related, align: .center) {
-        ui.Button("Save", icon: .save, role: .primary) {
-            on press: save(d)
+    ui.Button("Save", icon: .save, role: .primary) {
+        on press: save(d)
+    }
+    ui.Button("Save as", icon: .download) {
+        on press: file.save(save_bytes(d), name: d.name)
+    }
+    ui.MenuButton("Edit", icon: .pencil) {
+        ui.MenuItem("Find bytes", icon: .search, key: "Ctrl+F") {
+            on choose: start_search(d)
         }
-        ui.Button("Save as", icon: .download) {
-            on press: file.save(save_bytes(d), name: d.name)
+        ui.MenuItem("Find and replace", icon: .arrow_up_down, key: "Ctrl+H") {
+            on choose: start_replace(d)
         }
-        ui.ToggleGroup(selected: if desk.mode == "insert" { 1 } else { 0 }, caption: "Edit mode") {
-            ui.Segment("Overwrite")
-            ui.Segment("Insert")
-            on change(i): set_mode(d, i)
+        ui.MenuItem("Go to offset", icon: .arrow_right, key: "Ctrl+G") {
+            on choose: start_goto(d)
         }
-        ui.ToggleGroup(selected: if desk.column == "ascii" { 1 } else { 0 }, caption: "Keys type") {
-            ui.Segment("Hex")
-            ui.Segment("Text")
-            on change(i): set_column(d, i)
+        ui.MenuSeparator()
+        ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C", disabled: desk.anchor == .none) {
+            on choose: copy(d)
         }
-        ui.MenuButton("Edit", icon: .pencil) {
-            ui.MenuItem("Find bytes", icon: .search, key: "Ctrl+F") {
-                on choose: start_search(d)
-            }
-            ui.MenuItem("Find and replace", icon: .arrow_up_down, key: "Ctrl+H") {
-                on choose: start_replace(d)
-            }
-            ui.MenuItem("Go to offset", icon: .arrow_right, key: "Ctrl+G") {
-                on choose: start_goto(d)
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C", disabled: desk.anchor == .none) {
-                on choose: copy(d)
-            }
-            ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X", disabled: desk.anchor == .none) {
-                on choose: cut(d)
-            }
-            ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
-                on choose: paste(d)
-            }
-            ui.MenuItem("Select all", icon: .list, key: "Ctrl+A") {
-                on choose: select_all(d, desk)
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Inspector", icon: .panel_right, key: "Ctrl+I") {
-                on choose: toggle_inspector(d)
-            }
+        ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X", disabled: desk.anchor == .none) {
+            on choose: cut(d)
+        }
+        ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
+            on choose: paste(d)
+        }
+        ui.MenuItem("Select all", icon: .list, key: "Ctrl+A") {
+            on choose: select_all(d, desk)
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("Inspector", icon: .panel_right, key: "Ctrl+I") {
+            on choose: toggle_inspector(d)
         }
     }
 }

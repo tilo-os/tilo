@@ -1060,24 +1060,13 @@ fn block_first(s: Session, at: Int) -> Int {
 view library(lib: Library) {
     ui.NavShell(content_kind: .list, title: "Diff & Merge") {
         actions: {
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Compare files", icon: .file_plus, role: .primary) {
-                    on press: new_comparison(lib)
-                }
-                // A person with nothing open sees how a comparison reads without two files at
-                // hand: the sample stands beside the way to compare their own.
-                ui.Button("Load sample", icon: .sparkles) {
-                    on press: load_sample(lib)
-                }
+            ui.Button("Compare files", icon: .file_plus, role: .primary) {
+                on press: new_comparison(lib)
             }
-        }
-        // The sample stays reachable behind the window's one More where the row's
-        // buttons fold to their icons.
-        menu: {
-            ui.ContextMenu {
-                ui.MenuItem("Load sample", icon: .sparkles) {
-                    on choose: load_sample(lib)
-                }
+            // A person with nothing open sees how a comparison reads without two files at
+            // hand: the sample stands beside the way to compare their own.
+            ui.Button("Load sample", icon: .sparkles) {
+                on press: load_sample(lib)
             }
         }
         content: {
@@ -1161,7 +1150,129 @@ view session_window(s: Session) {
         title: if s.name == "" { "Untitled comparison" } else { s.name },
     ) {
         actions: {
-            toolbar(s, mode, at, at_hunk)
+            ui.ToggleGroup(
+                selected: if mode == "merge" { 1 } else if mode == "folders" { 2 } else { 0 },
+            ) {
+                ui.Segment("Diff")
+                ui.Segment("Merge")
+                ui.Segment("Folders")
+                on change(i): set(
+                    mode,
+                    if i == 1 { "merge" } else if i == 2 { "folders" } else { "diff" },
+                )
+            }
+            if mode == "diff" {
+                ui.Button(
+                    "Previous change",
+                    icon: .arrow_up,
+                    icon_only: true,
+                    key: "F7",
+                    enabled: not s.blocks.is_empty(),
+                    description: "the comparison has no change to step through",
+                ) {
+                    on press: set(at, (at - 1).clamp(0, s.blocks.len() - 1))
+                }
+                ui.Button(
+                    "Next change",
+                    icon: .arrow_down,
+                    icon_only: true,
+                    key: "F8",
+                    enabled: not s.blocks.is_empty(),
+                    description: "the comparison has no change to step through",
+                ) {
+                    on press: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
+                }
+            } else if mode == "merge" {
+                ui.Button(
+                    "Previous change",
+                    icon: .arrow_up,
+                    icon_only: true,
+                    key: "F7",
+                    enabled: not s.hunks.is_empty(),
+                    description: "the merge has no change to step through",
+                ) {
+                    on press: set(at_hunk, hunk_step(s, at_hunk, -1))
+                }
+                ui.Button(
+                    "Next change",
+                    icon: .arrow_down,
+                    icon_only: true,
+                    key: "F8",
+                    enabled: not s.hunks.is_empty(),
+                    description: "the merge has no change to step through",
+                ) {
+                    on press: set(at_hunk, hunk_step(s, at_hunk, 1))
+                }
+            }
+            ui.MenuButton("File", icon: .folder_open) {
+                ui.MenuItem("Compare files…", icon: .file_plus, key: "Ctrl+O") {
+                    on choose: file.choose(chosen_left(s))
+                }
+                ui.MenuItem("Choose the right file…", icon: .file_plus) {
+                    on choose: file.choose(chosen_right(s))
+                }
+                ui.MenuItem("Compare folders…", icon: .folder) {
+                    on choose: file.choose_folder(chosen_folder_left(s))
+                }
+                if mode == "merge" {
+                    ui.MenuSeparator()
+                    ui.MenuItem("Save as…", icon: .hard_drive, key: "Ctrl+Shift+S") {
+                        on choose: file.save(
+                            save_bytes(s),
+                            name: save_name(s),
+                            then: outcome -> saved_merged_answered(s, outcome),
+                        )
+                    }
+                }
+                ui.MenuSeparator()
+                ui.MenuItem("Load sample", icon: .sparkles) {
+                    on choose: load_sample(library)
+                }
+            }
+            ui.MenuButton("View", icon: .eye) {
+                ui.MenuItem("Diff", icon: .columns_2, key: "1") {
+                    on choose: set(mode, "diff")
+                }
+                ui.MenuItem("Merge", icon: .arrow_up_down, key: "2") {
+                    on choose: set(mode, "merge")
+                }
+                ui.MenuItem("Folders", icon: .folder, key: "f") {
+                    on choose: set(mode, if mode == "folders" { "diff" } else { "folders" })
+                }
+                if mode == "merge" and not s.hunks.is_empty() {
+                    ui.MenuSeparator()
+                    ui.MenuItem("Previous change", icon: .arrow_up, key: "p") {
+                        on choose: set(at_hunk, hunk_step(s, at_hunk, -1))
+                    }
+                    ui.MenuItem("Next change", icon: .arrow_down, key: "n") {
+                        on choose: set(at_hunk, hunk_step(s, at_hunk, 1))
+                    }
+                } else if not s.blocks.is_empty() {
+                    ui.MenuSeparator()
+                    ui.MenuItem("Previous change", icon: .arrow_up, key: "p") {
+                        on choose: set(at, (at - 1).clamp(0, s.blocks.len() - 1))
+                    }
+                    ui.MenuItem("Next change", icon: .arrow_down, key: "n") {
+                        on choose: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
+                    }
+                }
+            }
+            if mode == "merge" {
+                ui.Button(
+                    if s.saved_path == "" { "Save…" } else { "Save to {s.saved_name}" },
+                    icon: .save,
+                    role: .primary,
+                    key: "Ctrl+S",
+                ) {
+                    on press: if s.saved_path == "" {
+                        file.save(
+                            save_bytes(s),
+                            name: save_name(s),
+                            then: outcome -> saved_merged_answered(s, outcome),
+                        )
+                    } else { save_merged(s, s.saved_path) }
+                }
+            }
         }
         content: {
             stack(gap: .related, fill: 1.0) {
@@ -1199,129 +1310,122 @@ action clear_notice(s: Session) {
 }
 
 view toolbar(s: Session, mode: State<Text>, at: State<Int>, at_hunk: State<Int>) {
-    row(gap: .related, align: .center) {
-        ui.ToggleGroup(
-            selected: if mode == "merge" { 1 } else if mode == "folders" { 2 } else { 0 },
+    ui.ToggleGroup(selected: if mode == "merge" { 1 } else if mode == "folders" { 2 } else { 0 }) {
+        ui.Segment("Diff")
+        ui.Segment("Merge")
+        ui.Segment("Folders")
+        on change(i): set(mode, if i == 1 { "merge" } else if i == 2 { "folders" } else { "diff" })
+    }
+    if mode == "diff" {
+        ui.Button(
+            "Previous change",
+            icon: .arrow_up,
+            icon_only: true,
+            key: "F7",
+            enabled: not s.blocks.is_empty(),
+            description: "the comparison has no change to step through",
         ) {
-            ui.Segment("Diff")
-            ui.Segment("Merge")
-            ui.Segment("Folders")
-            on change(i): set(
-                mode,
-                if i == 1 { "merge" } else if i == 2 { "folders" } else { "diff" },
-            )
+            on press: set(at, (at - 1).clamp(0, s.blocks.len() - 1))
         }
-        if mode == "diff" {
-            ui.Button(
-                "Previous change",
-                icon: .arrow_up,
-                icon_only: true,
-                key: "F7",
-                enabled: not s.blocks.is_empty(),
-                description: "the comparison has no change to step through",
-            ) {
-                on press: set(at, (at - 1).clamp(0, s.blocks.len() - 1))
-            }
-            ui.Button(
-                "Next change",
-                icon: .arrow_down,
-                icon_only: true,
-                key: "F8",
-                enabled: not s.blocks.is_empty(),
-                description: "the comparison has no change to step through",
-            ) {
-                on press: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
-            }
-        } else if mode == "merge" {
-            ui.Button(
-                "Previous change",
-                icon: .arrow_up,
-                icon_only: true,
-                key: "F7",
-                enabled: not s.hunks.is_empty(),
-                description: "the merge has no change to step through",
-            ) {
-                on press: set(at_hunk, hunk_step(s, at_hunk, -1))
-            }
-            ui.Button(
-                "Next change",
-                icon: .arrow_down,
-                icon_only: true,
-                key: "F8",
-                enabled: not s.hunks.is_empty(),
-                description: "the merge has no change to step through",
-            ) {
-                on press: set(at_hunk, hunk_step(s, at_hunk, 1))
-            }
+        ui.Button(
+            "Next change",
+            icon: .arrow_down,
+            icon_only: true,
+            key: "F8",
+            enabled: not s.blocks.is_empty(),
+            description: "the comparison has no change to step through",
+        ) {
+            on press: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
         }
-        ui.MenuButton("File", icon: .folder_open) {
-            ui.MenuItem("Compare files…", icon: .file_plus, key: "Ctrl+O") {
-                on choose: file.choose(chosen_left(s))
-            }
-            ui.MenuItem("Choose the right file…", icon: .file_plus) {
-                on choose: file.choose(chosen_right(s))
-            }
-            ui.MenuItem("Compare folders…", icon: .folder) {
-                on choose: file.choose_folder(chosen_folder_left(s))
-            }
-            if mode == "merge" {
-                ui.MenuSeparator()
-                ui.MenuItem("Save as…", icon: .hard_drive, key: "Ctrl+Shift+S") {
-                    on choose: file.save(
-                        save_bytes(s),
-                        name: save_name(s),
-                        then: outcome -> saved_merged_answered(s, outcome),
-                    )
-                }
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Load sample", icon: .sparkles) {
-                on choose: load_sample(library)
-            }
+    } else if mode == "merge" {
+        ui.Button(
+            "Previous change",
+            icon: .arrow_up,
+            icon_only: true,
+            key: "F7",
+            enabled: not s.hunks.is_empty(),
+            description: "the merge has no change to step through",
+        ) {
+            on press: set(at_hunk, hunk_step(s, at_hunk, -1))
         }
-        ui.MenuButton("View", icon: .eye) {
-            ui.MenuItem("Diff", icon: .columns_2, key: "1") {
-                on choose: set(mode, "diff")
-            }
-            ui.MenuItem("Merge", icon: .arrow_up_down, key: "2") {
-                on choose: set(mode, "merge")
-            }
-            ui.MenuItem("Folders", icon: .folder, key: "f") {
-                on choose: set(mode, if mode == "folders" { "diff" } else { "folders" })
-            }
-            if mode == "merge" and not s.hunks.is_empty() {
-                ui.MenuSeparator()
-                ui.MenuItem("Previous change", icon: .arrow_up, key: "p") {
-                    on choose: set(at_hunk, hunk_step(s, at_hunk, -1))
-                }
-                ui.MenuItem("Next change", icon: .arrow_down, key: "n") {
-                    on choose: set(at_hunk, hunk_step(s, at_hunk, 1))
-                }
-            } else if not s.blocks.is_empty() {
-                ui.MenuSeparator()
-                ui.MenuItem("Previous change", icon: .arrow_up, key: "p") {
-                    on choose: set(at, (at - 1).clamp(0, s.blocks.len() - 1))
-                }
-                ui.MenuItem("Next change", icon: .arrow_down, key: "n") {
-                    on choose: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
-                }
-            }
+        ui.Button(
+            "Next change",
+            icon: .arrow_down,
+            icon_only: true,
+            key: "F8",
+            enabled: not s.hunks.is_empty(),
+            description: "the merge has no change to step through",
+        ) {
+            on press: set(at_hunk, hunk_step(s, at_hunk, 1))
+        }
+    }
+    ui.MenuButton("File", icon: .folder_open) {
+        ui.MenuItem("Compare files…", icon: .file_plus, key: "Ctrl+O") {
+            on choose: file.choose(chosen_left(s))
+        }
+        ui.MenuItem("Choose the right file…", icon: .file_plus) {
+            on choose: file.choose(chosen_right(s))
+        }
+        ui.MenuItem("Compare folders…", icon: .folder) {
+            on choose: file.choose_folder(chosen_folder_left(s))
         }
         if mode == "merge" {
-            ui.Button(
-                if s.saved_path == "" { "Save…" } else { "Save to {s.saved_name}" },
-                icon: .save,
-                role: .primary,
-                key: "Ctrl+S",
-            ) {
-                on press: if s.saved_path == "" {
-                    file.save(
-                        save_bytes(s),
-                        name: save_name(s),
-                        then: outcome -> saved_merged_answered(s, outcome),
-                    )
-                } else { save_merged(s, s.saved_path) }
+            ui.MenuSeparator()
+            ui.MenuItem("Save as…", icon: .hard_drive, key: "Ctrl+Shift+S") {
+                on choose: file.save(
+                    save_bytes(s),
+                    name: save_name(s),
+                    then: outcome -> saved_merged_answered(s, outcome),
+                )
             }
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("Load sample", icon: .sparkles) {
+            on choose: load_sample(library)
+        }
+    }
+    ui.MenuButton("View", icon: .eye) {
+        ui.MenuItem("Diff", icon: .columns_2, key: "1") {
+            on choose: set(mode, "diff")
+        }
+        ui.MenuItem("Merge", icon: .arrow_up_down, key: "2") {
+            on choose: set(mode, "merge")
+        }
+        ui.MenuItem("Folders", icon: .folder, key: "f") {
+            on choose: set(mode, if mode == "folders" { "diff" } else { "folders" })
+        }
+        if mode == "merge" and not s.hunks.is_empty() {
+            ui.MenuSeparator()
+            ui.MenuItem("Previous change", icon: .arrow_up, key: "p") {
+                on choose: set(at_hunk, hunk_step(s, at_hunk, -1))
+            }
+            ui.MenuItem("Next change", icon: .arrow_down, key: "n") {
+                on choose: set(at_hunk, hunk_step(s, at_hunk, 1))
+            }
+        } else if not s.blocks.is_empty() {
+            ui.MenuSeparator()
+            ui.MenuItem("Previous change", icon: .arrow_up, key: "p") {
+                on choose: set(at, (at - 1).clamp(0, s.blocks.len() - 1))
+            }
+            ui.MenuItem("Next change", icon: .arrow_down, key: "n") {
+                on choose: set(at, (at + 1).clamp(0, s.blocks.len() - 1))
+            }
+        }
+    }
+    if mode == "merge" {
+        ui.Button(
+            if s.saved_path == "" { "Save…" } else { "Save to {s.saved_name}" },
+            icon: .save,
+            role: .primary,
+            key: "Ctrl+S",
+        ) {
+            on press: if s.saved_path == "" {
+                file.save(
+                    save_bytes(s),
+                    name: save_name(s),
+                    then: outcome -> saved_merged_answered(s, outcome),
+                )
+            } else { save_merged(s, s.saved_path) }
         }
     }
 }
@@ -1360,7 +1464,7 @@ view comparison_page(s: Session, at: State<Int>, side: State<Text>) {
         }
     } else if space.compact {
         stack(gap: .tight, fill: 1.0) {
-            ui.ToggleGroup(selected: if side == "left" { 0 } else { 1 }, fill: true) {
+            ui.ToggleGroup(selected: if side == "left" { 0 } else { 1 }) {
                 ui.Segment(if s.left_label == "" { "Left" } else { s.left_label })
                 ui.Segment(if s.right_label == "" { "Right" } else { s.right_label })
                 on change(i): set(side, if i == 1 { "right" } else { "left" })

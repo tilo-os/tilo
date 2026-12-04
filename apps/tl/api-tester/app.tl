@@ -1181,20 +1181,6 @@ view tester(w: Workspace) {
     state target_variable: Option<Variable> = .none
     state target_sent: Option<Sent> = .none
     ui.NavShell(content_kind: .document, title: draft_title(w), sidebar_title: "API Tester") {
-        sidebar_actions: {
-            ui.Button("New collection", icon: .plus, icon_only: true) {
-                on press: set(typed_name, "").then(set(sheet, "collection"))
-            }
-            environment_menu(
-                w,
-                sheet,
-                typed_name,
-                typed_key,
-                form_secret,
-                target_variable,
-                target_collection,
-            )
-        }
         sidebar: {
             ui.NavList(selected: selected) {
                 if w.collections.is_empty() {
@@ -1253,6 +1239,15 @@ view tester(w: Workspace) {
         actions: {
             send_or_cancel(w)
             save_menu(w, sheet, target_sent)
+            environment_menu(
+                w,
+                sheet,
+                typed_name,
+                typed_key,
+                form_secret,
+                target_variable,
+                target_collection,
+            )
             request_menu(w, sheet, typed_name, target_sent)
         }
         content: {
@@ -1312,6 +1307,7 @@ view environment_menu(
     ui.MenuButton(
         if let e = w.active_environment { e.name } else { "No environment" },
         icon: .sliders_horizontal,
+        icon_only: true,
     ) {
         for e in w.environments.sort_by(x -> x.name) {
             ui.MenuItem(e.name, checked: w.active_environment == .some(e)) {
@@ -1355,6 +1351,9 @@ view environment_menu(
             }
         }
         ui.MenuSeparator()
+        ui.MenuItem("New collection…", icon: .plus) {
+            on choose: set(typed_name, "").then(set(sheet, "collection"))
+        }
         for c in w.collections.sort_by(x -> x.name) {
             ui.MenuItem("Rename the collection {c.name}…", icon: .pencil) {
                 on choose: set(target_collection, .some(c))
@@ -1399,7 +1398,7 @@ view request_menu(
     typed_name: State<Text>,
     target_sent: State<Option<Sent>>,
 ) {
-    ui.MenuButton("Request actions", icon: .more_horizontal, icon_only: true) {
+    ui.MenuButton("Request actions", icon: .file_text, icon_only: true) {
         ui.MenuItem("New request", icon: .plus) {
             on choose: new_request(w)
         }
@@ -1427,14 +1426,12 @@ view request_menu(
 view url_bar(w: Workspace) {
     row(gap: .related, align: .center) {
         ui.EnumField(bind: w.builder.method, label: "Method")
-        ui.Labelled("Request URL") {
-            ui.TextInput(
-                bind: w.builder.url,
-                placeholder: "Enter a URL",
-                message: variable_hint(w),
-                fill,
-            )
-        }
+        ui.TextInput(
+            bind: w.builder.url,
+            placeholder: "Enter a URL",
+            message: variable_hint(w),
+            fill,
+        )
     }
 }
 
@@ -1481,14 +1478,10 @@ view request_panel(w: Workspace, tab: State<Int>) {
 /// One query parameter: switched on or off, its key, its value, and the control that takes it
 /// off.
 view parameter_row(r: Request, entry: Row) {
-    row(gap: .related, align: .center, wrap: true) {
-        ui.Checkbox(bind: entry.enabled, label: "Use this parameter")
-        ui.Labelled("Parameter name") {
-            ui.TextInput(bind: entry.key, placeholder: "Key", fill)
-        }
-        ui.Labelled("Parameter value") {
-            ui.TextInput(bind: entry.value, placeholder: "Value", fill)
-        }
+    row(gap: .related, align: .center) {
+        ui.Checkbox(bind: entry.enabled)
+        ui.TextInput(bind: entry.key, placeholder: "Key", title: false, fill)
+        ui.TextInput(bind: entry.value, placeholder: "Value", fill)
         ui.Button("Delete parameter", icon: .x, icon_only: true, role: .plain) {
             on press: delete_param(r, entry)
         }
@@ -1497,14 +1490,10 @@ view parameter_row(r: Request, entry: Row) {
 
 /// One header: switched on or off, its name, its value, and the control that takes it off.
 view header_row(r: Request, entry: Row) {
-    row(gap: .related, align: .center, wrap: true) {
-        ui.Checkbox(bind: entry.enabled, label: "Use this header")
-        ui.Labelled("Header name") {
-            ui.TextInput(bind: entry.key, placeholder: "Header name", fill)
-        }
-        ui.Labelled("Header value") {
-            ui.TextInput(bind: entry.value, placeholder: "Value", fill)
-        }
+    row(gap: .related, align: .center) {
+        ui.Checkbox(bind: entry.enabled)
+        ui.TextInput(bind: entry.key, placeholder: "Header name", title: false, fill)
+        ui.TextInput(bind: entry.value, placeholder: "Value", fill)
         ui.Button("Delete header", icon: .x, icon_only: true, role: .plain) {
             on press: delete_header(r, entry)
         }
@@ -1513,14 +1502,10 @@ view header_row(r: Request, entry: Row) {
 
 /// One form field: switched on or off, its key, its value, and the control that takes it off.
 view form_row(r: Request, entry: Row) {
-    row(gap: .related, align: .center, wrap: true) {
-        ui.Checkbox(bind: entry.enabled, label: "Use this field")
-        ui.Labelled("Field name") {
-            ui.TextInput(bind: entry.key, placeholder: "Key", fill)
-        }
-        ui.Labelled("Field value") {
-            ui.TextInput(bind: entry.value, placeholder: "Value", fill)
-        }
+    row(gap: .related, align: .center) {
+        ui.Checkbox(bind: entry.enabled)
+        ui.TextInput(bind: entry.key, placeholder: "Key", title: false, fill)
+        ui.TextInput(bind: entry.value, placeholder: "Value", fill)
         ui.Button("Delete field", icon: .x, icon_only: true, role: .plain) {
             on press: delete_form_field(r, entry)
         }

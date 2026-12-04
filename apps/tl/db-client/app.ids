@@ -214,6 +214,7 @@ run_query@Database = dwesnwpp
 save_query@Database = 2u672vw7
 save_query@Database~present = v5uqe3yc
 say_result = wpkzypzq
+scenario "a connected database" = 4frsvrsl
 session_is_busy = b5pg3w7m
 session_is_connected = wnlijvop
 session_offset = l7o22fcf

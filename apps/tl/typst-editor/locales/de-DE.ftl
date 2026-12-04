@@ -475,6 +475,15 @@ d-ntb4stnt = Bibliotheksleiste
 d-zapqqrte = Editor
     .w-the-page-shown-is-from-before = Die gezeigte Seite stammt von vor dieser Änderung
     .w-this-document-does-not-typeset = Dieses Dokument lässt sich nicht setzen
+    .w-open = Öffnen
+    .w-save = Speichern
+    .w-export-pdf = PDF exportieren
+    .w-typeset = Setzen
+    .w-problems = Probleme
+    .w-outline = Gliederung
+    .w-the-source-beside-the-page = Der Quelltext neben der Seite
+    .w-the-source = Der Quelltext
+    .w-the-page = Die Seite
 
 d-32mzmsd6 = Editorleiste
     .w-open = Öffnen
@@ -486,14 +495,11 @@ d-32mzmsd6 = Editorleiste
     .w-the-source-beside-the-page = Der Quelltext neben der Seite
     .w-the-source = Der Quelltext
     .w-the-page = Die Seite
-    .w-zoom-out = Verkleinern
-    .w-zoom-in = Vergrößern
 
 d-cuwdvehn = Quelltextbereich
     .w-write-a-typst-document = Schreibe ein Typst-Dokument
 
 d-rn3rpf4r = Statuszeile
-    .w-document-name = Dokumentname
     .w-typeset-in-ms = gesetzt in { $took_ms } ms
     .w-lines = { $len } Zeilen
     .w-pdf-ready = PDF bereit
