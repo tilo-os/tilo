@@ -7767,6 +7767,7 @@ impl RuntimeActionProvider {
         if target.provider != tilo_actions::remote::MACHINES_PROVIDER
             || target.address.resource != machines::RESOURCE
             || ![
+                machines::PLAN,
                 machines::LIST,
                 machines::SHOW,
                 machines::SERVERS,
@@ -7776,9 +7777,9 @@ impl RuntimeActionProvider {
         {
             return None;
         }
+        let own_only = matches!(step.as_str(), machines::PLAN | machines::RECOVERY_KEYS);
         let admitted = self.is_the_person(caller)
-            || (self.is_own_client(caller)
-                && (step != machines::RECOVERY_KEYS || caller.is_own_connection()));
+            || (self.is_own_client(caller) && (!own_only || caller.is_own_connection()));
         if !admitted {
             return Some(Pending::ready(Err(ActionCallError::Refused {
                 reason: "only you read your machines, on a device of yours".into(),
