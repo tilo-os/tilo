@@ -55,6 +55,11 @@ impl StoreFiles {
     pub(crate) fn keep_in(&self, workspace: WorkspaceId, log: ChangeLog) {
         self.logs.lock_recover().insert(workspace.to_string(), log);
     }
+
+    /// Release `workspace`'s change log handle when the workspace hibernates or closes.
+    pub(crate) fn forget(&self, workspace: WorkspaceId) {
+        self.logs.lock_recover().remove(&workspace.to_string());
+    }
 }
 
 /// The workspace whose segment `path` is, as the store lays its files out.

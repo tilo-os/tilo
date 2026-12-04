@@ -464,7 +464,7 @@ async fn a_device_without_the_workspace_cannot_send_a_permission_grant() {
             if matches!(heard.message, NeighbourMsg::IdentityHello { .. }) {
                 return seen;
             }
-            seen.push(heard.message);
+            seen.push(heard.message.clone());
         }
     })
     .await
@@ -539,7 +539,7 @@ async fn a_link_without_key_access_joins_no_channel_and_is_heard_asking() {
             if matches!(heard.message, NeighbourMsg::MlsAccessRequest { .. }) {
                 return seen;
             }
-            seen.push(heard.message);
+            seen.push(heard.message.clone());
         }
     })
     .await

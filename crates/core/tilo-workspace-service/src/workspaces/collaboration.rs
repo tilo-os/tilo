@@ -695,7 +695,7 @@ impl Workspaces {
         workspace: &str,
         device: &DeviceCert,
     ) -> Result<(), super::Refusal> {
-        let held = self.inner.workspaces.lock().await.get(workspace).cloned();
+        let held = self.inner.workspaces.get(workspace);
         match held {
             Some(held) => refuse_revoked(&*held.lock().await, device),
             None => Ok(()),

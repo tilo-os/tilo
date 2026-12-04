@@ -142,6 +142,16 @@ fn coverage_answers() -> &'static CoverageAnswers {
     ANSWERS.get_or_init(Mutex::default)
 }
 
+pub(crate) fn clear_caches() {
+    let mut f = forks().lock_recover();
+    f.clear();
+    f.shrink_to_fit();
+    drop(f);
+    let mut a = coverage_answers().lock_recover();
+    a.clear();
+    a.shrink_to_fit();
+}
+
 /// [`only_coverage_since`], answered once for a governance state and the heads a write named.
 fn only_coverage_since_held(doc: &CachedDocument, named: &BTreeSet<[u8; 4]>) -> bool {
     let key = (doc.committed_document().get_heads(), named.clone());

@@ -694,6 +694,12 @@ mod member_list_tests;
 #[path = "state/member_subjects_tests.rs"]
 mod member_subjects_tests;
 mod rebase;
+pub(crate) fn clear_process_caches() {
+    written_under::clear_caches();
+    backend::identities::clear_checked_receipts();
+    checkpoints::clear_caches();
+}
+
 #[cfg(test)]
 #[path = "state/removal_tests.rs"]
 mod removal_tests;

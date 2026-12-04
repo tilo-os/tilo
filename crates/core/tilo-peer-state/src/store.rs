@@ -1493,6 +1493,19 @@ impl Store {
         Ok(replay)
     }
 
+    /// Drop any open segment writer for `workspace`, releasing its file/change-log
+    /// handle when the workspace hibernates. The next append reopens the segment.
+    pub fn close_writer(&self, workspace: WorkspaceId) {
+        let mut held = self.held.lock_recover();
+        let had = held
+            .workspaces
+            .get_mut(&workspace)
+            .and_then(|stored| stored.writer.take());
+        if had.is_some() {
+            held.writers = held.writers.saturating_sub(1);
+        }
+    }
+
     /// Forget `workspace` and every frame the store retains of it: what a
     /// workspace deleted on its host leaves behind, since nothing names it
     /// again. The index entry goes under the lock; its directory, whose files

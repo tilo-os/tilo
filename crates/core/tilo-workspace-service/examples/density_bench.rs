@@ -223,6 +223,36 @@ fn invoke_req(
     }
 }
 
+fn print_mallinfo(label: &str) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        #[repr(C)]
+        struct Mallinfo2 {
+            arena: usize,
+            ordblks: usize,
+            smblks: usize,
+            hblks: usize,
+            hblkhd: usize,
+            usmblks: usize,
+            fsmblks: usize,
+            uordblks: usize,
+            fordblks: usize,
+            keepcost: usize,
+        }
+        unsafe extern "C" {
+            fn mallinfo2() -> Mallinfo2;
+        }
+        let info = unsafe { mallinfo2() };
+        println!(
+            "[mallinfo:{label}] in_use={:.2} MiB | free_in_glibc={:.2} MiB | mmap={:.2} MiB | arena={:.2} MiB",
+            info.uordblks as f64 / (1024.0 * 1024.0),
+            info.fordblks as f64 / (1024.0 * 1024.0),
+            info.hblkhd as f64 / (1024.0 * 1024.0),
+            info.arena as f64 / (1024.0 * 1024.0),
+        );
+    }
+}
+
 fn print_mem(label: &str, m: ProcMetrics, base: ProcMetrics, workspaces: usize) {
     let delta_rss_kb = m.rss_kb.saturating_sub(base.rss_kb);
     let delta_pss_kb = m.pss_kb.saturating_sub(base.pss_kb);
@@ -373,10 +403,10 @@ async fn run_bench() {
         cpu_s1 - cpu_s0,
     );
 
-    // Let background settling quiet down briefly before measuring idle RAM.
+    // Let background settling quiet down briefly before measuring resident idle RAM.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let idle_mem = read_proc_metrics();
-    print_mem("idle-1000ws", idle_mem, base_mem, num_workspaces);
+    print_mem("resident-1000ws", idle_mem, base_mem, num_workspaces);
     print_fd_summary();
 
     // Phase 2: Drive 5 concurrent agents per workspace (5,000 active agents).
@@ -592,10 +622,62 @@ async fn run_bench() {
         (user_cpu + sys_cpu) / secs,
     );
 
-    // Phase 3: Post-load idle memory.
+    // Phase 3: Hibernate all 1,000 idle workspaces to disk and verify <200 KiB/ws.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let post_mem = read_proc_metrics();
-    print_mem("post-load-idle", post_mem, base_mem, num_workspaces);
+    print_mem("post-load-resident", post_mem, base_mem, num_workspaces);
+    let hib_start = tilo_clock::now();
+    let post_evicted = workspaces.hibernate_idle(std::time::Duration::ZERO).await;
+    let hib_elapsed = hib_start.elapsed();
+    let listed_count = workspaces.list().await.len();
+    assert_eq!(
+        listed_count, num_workspaces,
+        "list() must return all hibernated workspaces without waking"
+    );
+    assert_eq!(
+        workspaces.resident_count(),
+        0,
+        "list() must not wake hibernated workspaces"
+    );
+    let post_hib_mem = read_proc_metrics();
+    println!(
+        "[hibernate] evicted={post_evicted} in {:.2}s ({:.1} ws/s) | resident={} hibernated={}",
+        hib_elapsed.as_secs_f64(),
+        post_evicted as f64 / hib_elapsed.as_secs_f64().max(1e-6),
+        workspaces.resident_count(),
+        workspaces.hibernated_count(),
+    );
+    print_mem("hibernated-1000ws", post_hib_mem, base_mem, num_workspaces);
+    print_mallinfo("hibernated-1000ws");
+
+    // Phase 4: Verify transparent wake-on-demand for a sample of hibernated workspaces.
+    let wake_sample = num_workspaces.min(32);
+    let wake_start = tilo_clock::now();
+    for ws_id in ws_ids.iter().take(wake_sample) {
+        let caller = Caller::authenticated(user_pk, dev_pk).in_workspace(ws_id.clone());
+        let req = invoke_req(CONTACTS_KIND, CONTACTS_KIND, "read", json!({}), None);
+        let receipt = workspaces
+            .providers()
+            .invoke(&caller, req)
+            .expect("contacts provider")
+            .await
+            .expect("wake read answer")
+            .expect("wake read taken");
+        assert!(
+            matches!(receipt.status, ReceiptStatus::Completed { .. }),
+            "transparent wake read failed: {:?}",
+            receipt.status
+        );
+    }
+    let wake_elapsed = wake_start.elapsed();
+    println!(
+        "[transparent-wake] woke {} workspaces in {:.2}ms ({:.2} ms/ws) | resident={} hibernated={}",
+        wake_sample,
+        wake_elapsed.as_secs_f64() * 1000.0,
+        (wake_elapsed.as_secs_f64() * 1000.0) / wake_sample as f64,
+        workspaces.resident_count(),
+        workspaces.hibernated_count(),
+    );
 
     drop(workspaces);
     drop(service);

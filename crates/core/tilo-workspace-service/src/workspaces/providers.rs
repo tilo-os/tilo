@@ -1213,9 +1213,8 @@ impl Providers {
                         action.address.resource.as_str(),
                         action.address.action.as_str(),
                     );
-                    let stores = (work.workspaces(), work.surfaces());
                     let decided = permits(
-                        stores,
+                        &work,
                         Some(action),
                         kind,
                         (device, driving.as_ref()),
@@ -1332,7 +1331,7 @@ impl Providers {
             let address = &request.target.address;
             if judged {
                 let permitted = match permits(
-                    (work.workspaces(), work.surfaces()),
+                    &work,
                     declared.as_ref(),
                     resource_kind.as_deref(),
                     (device, driving.as_ref()),
@@ -1646,10 +1645,7 @@ fn driving(
 /// another device's call came through and this device, needs a grant letting that app drive this
 /// device for the action's kind as well, which no answer of its person stands in for.
 async fn permits(
-    (workspaces, surfaces): (
-        &super::device_actions::WorkspacesMap,
-        &collab_types::app_surface::Surfaces,
-    ),
+    work: &super::device_actions::DeviceWork,
     declared: Option<&tilo_actions::ActionDescriptor>,
     resource_kind: Option<&str>,
     (device, driving): ([u8; 32], Option<&(String, [u8; 32])>),
@@ -1657,7 +1653,8 @@ async fn permits(
     app: &str,
     (resource, action): (&str, &str),
 ) -> Result<(), Asks> {
-    let kept = workspaces.lock().await.get(workspace).cloned();
+    let surfaces = work.surfaces();
+    let kept = work.workspace_or_wake(workspace).await;
     let Some(kept) = kept else {
         return Err(Asks::Refused(ActionCallError::Refused {
             reason: "this device does not keep that workspace".into(),

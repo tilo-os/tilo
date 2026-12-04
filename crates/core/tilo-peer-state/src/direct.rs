@@ -903,9 +903,9 @@ pub struct Heard {
 /// the links that bring it back instead.
 pub struct Reader {
     link: DirectSync,
-    heard: broadcast::Receiver<Heard>,
+    heard: broadcast::Receiver<Arc<Heard>>,
     /// The content frames the links bring, none dropped ([`Inner::content_readers`]).
-    content: tokio::sync::mpsc::Receiver<Heard>,
+    content: tokio::sync::mpsc::Receiver<Arc<Heard>>,
     /// Where this reader stands in the workspace's retained history, indexed
     /// by lineage for O(1) live cursor updates.
     cursors: std::collections::HashMap<crate::retained::Lineage, u64>,
@@ -927,7 +927,7 @@ impl Reader {
     /// through the receiver answered, at their own pace, and [`Self::recv`]
     /// brings the workspace's writes alone from here on. A write never waits
     /// behind a crowd of content frames its reader has yet to take in.
-    pub fn take_content(&mut self) -> tokio::sync::mpsc::Receiver<Heard> {
+    pub fn take_content(&mut self) -> tokio::sync::mpsc::Receiver<Arc<Heard>> {
         let (_, closed) = tokio::sync::mpsc::channel(1);
         std::mem::replace(&mut self.content, closed)
     }
@@ -945,7 +945,7 @@ impl Reader {
             let heard = tokio::select! {
                 biased;
                 heard = self.heard.recv() => heard,
-                Some(content) = self.content.recv() => return Some(content),
+                Some(content) = self.content.recv() => return Some(Arc::unwrap_or_clone(content)),
             };
             match heard {
                 Ok(heard) => {
@@ -955,7 +955,7 @@ impl Reader {
                         }
                         self.advance_cursor(frame.lineage, frame.seq);
                     }
-                    return Some(heard);
+                    return Some(Arc::unwrap_or_clone(heard));
                 }
                 Err(broadcast::error::RecvError::Lagged(missed)) => {
                     tracing::info!(
@@ -1084,8 +1084,8 @@ const APPS_PEER_VERSION: u32 = 73;
 pub struct Pairing {
     member: DirectSync,
     holder: DirectSync,
-    live_mine: broadcast::Receiver<Authored>,
-    live_theirs: broadcast::Receiver<Authored>,
+    live_mine: broadcast::Receiver<Arc<Authored>>,
+    live_theirs: broadcast::Receiver<Arc<Authored>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1271,7 +1271,7 @@ pub struct Dialed {
     /// Subscribed when the dial was answered: what this device sends from
     /// then on is the link's to carry, never lost between the dial and the
     /// link running.
-    live: broadcast::Receiver<Authored>,
+    live: broadcast::Receiver<Arc<Authored>>,
 }
 
 impl Dialed {
@@ -1386,8 +1386,8 @@ struct Inner {
     /// device it dialled ([`OtherStore::Dialled`]).
     #[cfg(not(target_arch = "wasm32"))]
     store: Option<Arc<Store>>,
-    outgoing: broadcast::Sender<Authored>,
-    heard: broadcast::Sender<Heard>,
+    outgoing: broadcast::Sender<Arc<Authored>>,
+    heard: broadcast::Sender<Arc<Heard>>,
     /// Each link's queue of content frames ([`ContentLink`]): content travels
     /// apart from the workspace's frames, on a stream of its own per link, so
     /// a bulk transfer never holds a record's write back and no content frame
@@ -1396,7 +1396,7 @@ struct Inner {
     /// Where each [`Reader`] takes the content frames the links bring: every
     /// frame reaches every reader, and a reader that falls behind holds the
     /// links back rather than losing one.
-    content_readers: Arc<std::sync::Mutex<Vec<tokio::sync::mpsc::Sender<Heard>>>>,
+    content_readers: Arc<std::sync::Mutex<Vec<tokio::sync::mpsc::Sender<Arc<Heard>>>>>,
     /// The asks for content no link could carry yet ([`Waiting`]): sent as the
     /// first link that carries content registers.
     content_waiting: Arc<std::sync::Mutex<Vec<Waiting>>>,
@@ -1793,7 +1793,7 @@ impl DirectSync {
             published: false,
         };
         *self.0.apps_told.lock_recover() = Some(told.clone());
-        let _ = self.0.outgoing.send(told);
+        let _ = self.0.outgoing.send(Arc::new(told));
     }
 
     /// Read `authored`, the apps a link brought, as the apps the workspace runs: only from the
@@ -1974,11 +1974,17 @@ impl DirectSync {
         self.0.answered.subscribe()
     }
 
+    /// Whether any peer link is currently connected to this workspace.
+    #[must_use]
+    pub fn has_active_links(&self) -> bool {
+        !self.0.pair_links.borrow().is_empty()
+    }
+
     /// Every frame a link brings this device's engine, in the order the
     /// workspace took them in. A receiver that falls behind loses frames;
     /// [`Self::reader`] does not.
     #[must_use]
-    pub fn heard(&self) -> broadcast::Receiver<Heard> {
+    pub fn heard(&self) -> broadcast::Receiver<Arc<Heard>> {
         self.0.heard.subscribe()
     }
 
@@ -2342,18 +2348,9 @@ impl DirectSync {
             readers.retain(|reader| !reader.is_closed());
             readers.clone()
         };
-        let mut heard = Some(heard);
-        let mut readers = readers.into_iter().peekable();
-        while let Some(reader) = readers.next() {
-            // The last reader takes the frame itself, as the last link does.
-            let told = if readers.peek().is_some() {
-                heard.clone()
-            } else {
-                heard.take()
-            };
-            if let Some(told) = told {
-                let _ = reader.send(told).await;
-            }
+        let heard = Arc::new(heard);
+        for reader in readers {
+            let _ = reader.send(Arc::clone(&heard)).await;
         }
     }
 
@@ -2485,7 +2482,7 @@ impl DirectSync {
         #[cfg(not(target_arch = "wasm32"))]
         self.keep_permissions(&authored);
         let author = authored.from;
-        let links = self.0.outgoing.send(authored).unwrap_or(0);
+        let links = self.0.outgoing.send(Arc::new(authored)).unwrap_or(0);
         tracing::debug!(
             workspace = ?self.workspace().ok(),
             author = %short(&author),
@@ -2552,7 +2549,7 @@ impl DirectSync {
             .get(&request.workspace)
             .cloned();
         for answer in known.unwrap_or_default() {
-            let _ = self.0.outgoing.send(answer);
+            let _ = self.0.outgoing.send(Arc::new(answer));
         }
     }
 
@@ -3156,7 +3153,7 @@ impl DirectSync {
         transport: &dyn Transport,
         dialled: Option<[u8; 32]>,
         control: Control,
-        live: broadcast::Receiver<Authored>,
+        live: broadcast::Receiver<Arc<Authored>>,
         opens: bool,
         admit: LinkAdmit,
     ) -> Result<(), String> {
@@ -5228,7 +5225,7 @@ impl DirectSync {
 
     /// Hand `heard` to this device's engine.
     fn tell(&self, heard: Heard) {
-        let _ = self.0.heard.send(heard);
+        let _ = self.0.heard.send(Arc::new(heard));
     }
 
     /// Carry `message`, `author`'s channel governance, without admitting it:
@@ -5655,6 +5652,12 @@ pub struct Serving {
     /// names, before the link listens ([`Self::admitting`]).
     #[cfg(not(target_arch = "wasm32"))]
     admitting: Option<Arc<Admitting>>,
+    /// Transparently wakes a hibernated workspace when a remote peer dials it.
+    #[cfg(not(target_arch = "wasm32"))]
+    waking: Option<Arc<Waking>>,
+    /// Fallback host identity for proving the connection when all workspaces are hibernated.
+    #[cfg(not(target_arch = "wasm32"))]
+    host_proof: Option<(Arc<dyn DeviceSigner>, tilo_user_identity::DeviceCert)>,
 }
 
 /// A workspace its owner deleted here: the deletion one of their devices signed, and the people
@@ -5694,6 +5697,15 @@ pub type Admitting = dyn Fn([u8; 32], Option<&tilo_user_identity::DeviceCert>, &
     + Send
     + Sync;
 
+/// Async hook installed by [`Serving::waking`] to transparently wake a hibernated
+/// workspace when a remote peer dials it.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Waking = dyn Fn(
+        WorkspaceId,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<DirectSync>> + Send>>
+    + Send
+    + Sync;
+
 impl std::fmt::Debug for Serving {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Serving")
@@ -5719,6 +5731,24 @@ impl Serving {
     pub fn admitting(self, hook: Arc<Admitting>) -> Self {
         Self {
             admitting: Some(hook),
+            ..self
+        }
+    }
+
+    /// Install a wake hook for hibernated workspaces alongside the host's identity
+    /// so connections can still be accepted and proved even when all workspaces are
+    /// hibernated.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn waking(
+        self,
+        signer: impl DeviceSigner + 'static,
+        cert: tilo_user_identity::DeviceCert,
+        hook: Arc<Waking>,
+    ) -> Self {
+        Self {
+            waking: Some(hook),
+            host_proof: Some((Arc::new(signer), cert)),
             ..self
         }
     }
@@ -5805,12 +5835,21 @@ impl Serving {
                 &refusal_of_deleted(by_its_owner.as_deref()),
             ));
         }
-        let link = self.link(dialed.workspace).ok_or_else(|| {
-            refuse(
-                transport,
-                &Refusal::Other("this host holds no such workspace".into()),
-            )
-        })?;
+        let link = if let Some(link) = self.link(dialed.workspace) {
+            link
+        } else {
+            let woken = if let Some(wake) = &self.waking {
+                wake(dialed.workspace).await
+            } else {
+                None
+            };
+            woken.ok_or_else(|| {
+                refuse(
+                    transport,
+                    &Refusal::Other("this host holds no such workspace".into()),
+                )
+            })?
+        };
         let scope = match &self.admitting {
             Some(hook) => {
                 hook(transport.remote(), dialed.certificate.as_ref(), &link).map_err(|refusal| {
@@ -5835,13 +5874,33 @@ impl ProtocolHandler for Serving {
             // Every link this host serves is this device's: any of them proves it, and the dial
             // proves its device before it names the workspace it wants.
             let any = self.links.read_recover().values().next().cloned();
-            let Some(link) = any else {
+            if let Some(link) = any {
+                link.prove_accepted(&connection).await?;
+            } else if let Some((signer, cert)) = &self.host_proof {
+                let (mut send, mut recv) = connection
+                    .accept_bi()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let revocations = tilo_user_identity::RevocationList::default();
+                let proved = crate::link_proof::proved_dialler(
+                    &mut send,
+                    &mut recv,
+                    cert,
+                    signer.as_ref(),
+                    &revocations,
+                )
+                .await?;
+                if proved != Transport::remote(&connection) {
+                    return Err(
+                        "the dialling device proved another key than its connection's".into(),
+                    );
+                }
+            } else {
                 return Err(refuse(
                     &connection,
                     &Refusal::Other("this host holds no such workspace".into()),
                 ));
-            };
-            link.prove_accepted(&connection).await?;
+            }
             self.serve_link(&connection).await
         }
         .await
@@ -5855,7 +5914,7 @@ impl ProtocolHandler for Serving {
 /// does not come back to it. A frame that leaves `device` waiting for
 /// history takes in what `sender` holds, as a link asks for it.
 async fn forward(
-    mut live: broadcast::Receiver<Authored>,
+    mut live: broadcast::Receiver<Arc<Authored>>,
     sender: &DirectSync,
     device: &DirectSync,
     retained: bool,
@@ -5865,7 +5924,7 @@ async fn forward(
             Ok(authored) if already_theirs(&authored, device.device()) => {}
             Ok(authored) => {
                 if device
-                    .admit(authored.from, authored.message, retained)
+                    .admit(authored.from, authored.message.clone(), retained)
                     .await
                 {
                     for state in sender.answer_state_request(true) {
@@ -6278,7 +6337,7 @@ async fn send_authored(
     link: &DirectSync,
     mut send: StreamSend,
     sending: Sending,
-    mut live: broadcast::Receiver<Authored>,
+    mut live: broadcast::Receiver<Arc<Authored>>,
     mut only_here: tokio::sync::mpsc::UnboundedReceiver<OnlyHere>,
 ) -> Result<(), String> {
     let Sending {

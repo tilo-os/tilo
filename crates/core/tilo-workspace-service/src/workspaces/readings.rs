@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use tilo_lock::MutexRecover as _;
+use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 use tilo_server_protocol::WorkspaceId;
 
 use tilo_peer_state::direct::Replica;
@@ -147,7 +147,7 @@ type Listed = std::sync::Weak<tokio::sync::Mutex<HostedWorkspace>>;
 /// that thread queued for a workspace's lock, or for the registry's, would be handed the lock's
 /// next turn and never be polled to take it.
 pub(super) struct Readings(
-    pub(super) std::sync::Mutex<HashMap<WorkspaceId, (Listed, Reading)>>,
+    pub(super) std::sync::RwLock<HashMap<WorkspaceId, (Listed, Reading)>>,
     /// Moves whenever a workspace is held here that was not before, or is hosted here that was
     /// held as a member copy before.
     tokio::sync::watch::Sender<u64>,
@@ -156,7 +156,7 @@ pub(super) struct Readings(
 impl Default for Readings {
     fn default() -> Self {
         Self(
-            std::sync::Mutex::default(),
+            std::sync::RwLock::default(),
             tokio::sync::watch::Sender::new(0),
         )
     }
@@ -170,7 +170,7 @@ impl Readings {
         reading: Reading,
     ) {
         let member = reading.member;
-        let mut known = self.0.lock_recover();
+        let mut known = self.0.write_recover();
         known.retain(|_, (of, _)| of.strong_count() > 0);
         // A member copy handed over in place becomes one this device hosts: what waits on this
         // device serving the workspace hears it then, not at the next workspace taken in.
@@ -204,7 +204,7 @@ impl Readings {
     /// Read `workspace` no more: it is not held here.
     pub(super) fn forget(&self, workspace: &str) {
         if let Some(workspace) = WorkspaceId::parse(workspace) {
-            self.0.lock_recover().remove(&workspace);
+            self.0.write_recover().remove(&workspace);
         }
     }
 
@@ -212,7 +212,7 @@ impl Readings {
     pub(super) fn held(&self, workspace: &str) -> Option<Reading> {
         let (of, reading) = self
             .0
-            .lock_recover()
+            .read_recover()
             .get(&WorkspaceId::parse(workspace)?)?
             .clone();
         (of.strong_count() > 0).then_some(reading)
@@ -222,7 +222,7 @@ impl Readings {
     /// Every workspace held now, with what it is read through.
     fn all(&self) -> Vec<(WorkspaceId, Reading)> {
         self.0
-            .lock_recover()
+            .read_recover()
             .iter()
             .filter(|(_, (of, _))| of.strong_count() > 0)
             .map(|(workspace, (_, reading))| (*workspace, reading.clone()))
@@ -231,7 +231,7 @@ impl Readings {
 
     pub(crate) fn workspaces(&self) -> Vec<String> {
         self.0
-            .lock_recover()
+            .read_recover()
             .iter()
             .filter(|(_, (of, _))| of.strong_count() > 0)
             .map(|(workspace, _)| workspace.to_string())
@@ -373,6 +373,10 @@ impl Workspaces {
     }
 
     /// Keep `state`, [`Self::read_held`] as `workspace`, among the workspaces this service holds.
+    #[allow(
+        clippy::unused_async,
+        reason = "preserves async signature across workspace setup callers"
+    )]
     pub(super) async fn keep_held(
         &self,
         workspace: &str,
@@ -380,8 +384,6 @@ impl Workspaces {
     ) {
         self.inner
             .workspaces
-            .lock()
-            .await
             .insert(workspace.to_owned(), Arc::clone(state));
         // Whoever waits for this workspace to be held hears it only once it is: the map is what
         // every call in the workspace is admitted against.
@@ -401,14 +403,25 @@ impl Workspaces {
     /// This host holds no such workspace.
     pub(super) async fn reading_now(&self, workspace: &str) -> Result<Reading, CollaborationError> {
         if let Some(reading) = self.inner.readings.held(workspace) {
+            self.inner.workspaces.touch(workspace);
             return Ok(reading);
+        }
+        if self.is_hibernated(workspace) {
+            let _ = self
+                .wake(workspace)
+                .await
+                .map_err(CollaborationError::new)?;
+            if let Some(reading) = self.inner.readings.held(workspace) {
+                return Ok(reading);
+            }
         }
         let mut kept = self.inner.readings.holds();
         loop {
             if let Some(reading) = self.inner.readings.held(workspace) {
+                self.inner.workspaces.touch(workspace);
                 return Ok(reading);
             }
-            if !self.inner.workspaces.lock().await.contains_key(workspace) {
+            if !self.inner.workspaces.contains_key(workspace) && !self.is_hibernated(workspace) {
                 return Err(CollaborationError::new(
                     "this device does not have that workspace",
                 ));

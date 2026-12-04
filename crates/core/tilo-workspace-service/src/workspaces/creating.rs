@@ -528,7 +528,8 @@ impl super::Workspaces {
         workspace: Option<&str>,
     ) -> Result<(), String> {
         if let Some(workspace) = workspace
-            && self.inner.workspaces.lock().await.contains_key(workspace)
+            && (self.inner.workspaces.contains_key(workspace)
+                || self.inner.hibernated.contains_key(workspace))
         {
             return Err("this host has that workspace already".into());
         }

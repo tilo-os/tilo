@@ -1440,7 +1440,7 @@ impl Workspaces {
         let name = workspace.to_string();
         let now = tilo_clock::wall();
         let _holding = self.inner.member.holding.lock().await;
-        let held = self.inner.workspaces.lock().await.get(&name).cloned();
+        let held = self.inner.workspaces.get(&name);
         let mut enrolled = 1;
         // Whether this hold enrolls the copy anew, so the runs admitted to it before are over:
         // a copy held again under the admission it kept, through the same serving device, is
@@ -1666,10 +1666,9 @@ impl Workspaces {
         let kept: Vec<WorkspaceId> = self
             .inner
             .workspaces
-            .lock()
-            .await
             .keys()
-            .filter_map(|workspace| WorkspaceId::parse(workspace))
+            .into_iter()
+            .filter_map(|workspace| WorkspaceId::parse(&workspace))
             .collect();
         let mut ids = Vec::new();
         for workspace in kept {
@@ -1687,14 +1686,7 @@ impl Workspaces {
     /// Every workspace kept here, a member copy or one this device hosts,
     /// as its governance describes it ([`describe`]).
     pub async fn described(&self) -> Vec<tilo_desktop_model::Workspace> {
-        let kept: Vec<WorkspaceId> = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .keys()
-            .filter_map(|workspace| WorkspaceId::parse(workspace))
-            .collect();
+        let kept: Vec<WorkspaceId> = self.ids().await;
         let mut described = Vec::new();
         for workspace in kept {
             if let Some(reading) = self.reading(workspace).await {
@@ -1999,7 +1991,7 @@ impl Workspaces {
     /// copy a machine kept as the device it was copied from names that device, not this one.
     pub(crate) async fn holds_as_this_device(&self, workspace: &str) -> bool {
         let own = self.device_cert().device_public_key;
-        let state = self.inner.workspaces.lock().await.get(workspace).cloned();
+        let state = self.inner.workspaces.get(workspace);
         let Some(state) = state else {
             return false;
         };
@@ -2018,14 +2010,7 @@ impl Workspaces {
     /// ([`Self::hold_as_members`]).
     pub(crate) async fn held_as_another_device(&self) -> Vec<(WorkspaceId, TransportHint)> {
         let own = self.device_cert().device_public_key;
-        let held: Vec<_> = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .iter()
-            .map(|(name, state)| (name.clone(), Arc::clone(state)))
-            .collect();
+        let held = self.inner.workspaces.entries();
         let mut entering = Vec::new();
         for (name, state) in held {
             let Some(workspace) = WorkspaceId::parse(&name) else {
@@ -2071,14 +2056,7 @@ impl Workspaces {
     /// # Errors
     /// A copy's file could not be read.
     pub(crate) async fn listing_due(&self) -> Result<Vec<String>, String> {
-        let kept: Vec<_> = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .iter()
-            .map(|(name, state)| (name.clone(), Arc::clone(state)))
-            .collect();
+        let kept = self.inner.workspaces.entries();
         let mut due = Vec::new();
         for (name, state) in kept {
             let hosted = state.lock().await;
@@ -2159,10 +2137,7 @@ impl Workspaces {
         let state = self
             .inner
             .workspaces
-            .lock()
-            .await
             .get(workspace)
-            .cloned()
             .ok_or_else(|| format!("{workspace} is not kept on this device"))?;
         let hosted = state.lock().await;
         let member = hosted
@@ -2986,13 +2961,7 @@ impl Workspaces {
     /// test holding the copy again presents, and what says where a copy of the person's own
     /// workspace is served from ([`crate::workspaces::at_root::Place`]).
     pub(crate) async fn member_hint(&self, workspace: WorkspaceId) -> Option<TransportHint> {
-        let state = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .get(&workspace.to_string())
-            .cloned()?;
+        let state = self.inner.workspaces.get(&workspace.to_string())?;
         let hosted = state.lock().await;
         hosted.member.as_ref().map(|member| member.hint.clone())
     }
@@ -3067,7 +3036,7 @@ impl Workspaces {
     /// holds a member write no operation signed: an older build of Tilo took it in, and every
     /// device the workspace is sent whole to would refuse it. The base holds the workspace as it
     /// stands, so they take in its members as this device holds them.
-    fn start_over_unsigned(&self, workspace: &mut HostedWorkspace) {
+    pub(super) fn start_over_unsigned(&self, workspace: &mut HostedWorkspace) {
         let host = &self.inner.host;
         if workspace.member.is_some()
             || !workspace
@@ -3102,14 +3071,7 @@ impl Workspaces {
     /// with it is served all the same, and dials the devices that keep it with
     /// this one. Passed over, it linked to none of them until its next change.
     pub(super) async fn served_kept(&self) -> Vec<Arc<tokio::sync::Mutex<HostedWorkspace>>> {
-        let states = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let states = self.inner.workspaces.values();
         let mut served = Vec::with_capacity(states.len());
         for state in states {
             if state.lock().await.member.is_none() {
@@ -3121,14 +3083,7 @@ impl Workspaces {
 
     /// Sync every member copy this service opened with the device serving it.
     pub(super) async fn serve_kept_members(&self) {
-        let members = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let members = self.inner.workspaces.values();
         let mut kept = Vec::new();
         for state in members {
             if state.lock().await.member.is_some() {
@@ -3268,9 +3223,10 @@ impl Workspaces {
         let Some(keys) = self.device_keys() else {
             return;
         };
+        let tracked_name = workspace.to_owned();
         let workspace = workspace.to_owned();
         let workspaces = self.downgrade();
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let Some(service) = workspaces.upgrade() else {
                 return;
             };
@@ -3373,6 +3329,7 @@ impl Workspaces {
                 }
             }
         });
+        self.track_workspace_task(&tracked_name, handle.abort_handle());
     }
 
     /// Take in again the writes `workspace`, held here as `held`, kept and could not take in: the

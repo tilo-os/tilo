@@ -133,16 +133,26 @@ fn receipts_checked<R: WorkspaceRead>(
 /// The receipt `bytes`, kept under `key`, reads back as a receipt of that
 /// invitation. Remembered: a receipt never changes, and the workspace's
 /// receipts are read again with every change to its governance.
+static RECEIPTS_CHECKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<Vec<u8>>>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn clear_checked_receipts() {
+    if let Some(checked) = RECEIPTS_CHECKED.get()
+        && let Ok(mut guard) = checked.lock()
+    {
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+}
+
 fn receipt_checked(key: &str, bytes: &[u8]) -> Result<(), ImportError> {
-    use std::collections::HashSet;
-    use std::sync::{Mutex, OnceLock};
-    static CHECKED: OnceLock<Mutex<HashSet<Vec<u8>>>> = OnceLock::new();
+    use std::sync::Mutex;
     /// Room for the receipts of every workspace a host holds.
     const LIMIT: usize = 65_536;
     let mut seen_as = key.as_bytes().to_vec();
     seen_as.push(0);
     seen_as.extend_from_slice(bytes);
-    let checked = CHECKED.get_or_init(Mutex::default);
+    let checked = RECEIPTS_CHECKED.get_or_init(Mutex::default);
     if checked
         .lock()
         .is_ok_and(|checked| checked.contains(&seen_as))

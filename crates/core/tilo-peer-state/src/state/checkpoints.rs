@@ -486,6 +486,16 @@ mod verdicts {
         }
         answered.insert(signature, read.clone());
     }
+
+    pub(crate) fn clear() {
+        let mut guard = answered().lock_recover();
+        guard.clear();
+        guard.shrink_to_fit();
+    }
+}
+
+pub(super) fn clear_caches() {
+    verdicts::clear();
 }
 
 impl StatePeer {

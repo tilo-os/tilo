@@ -546,7 +546,8 @@ impl Workspaces {
         let Some(runtime) = self.record_writes_runtime() else {
             return;
         };
-        runtime.spawn(async move {
+        let tracked_name = workspace.clone();
+        let handle = runtime.spawn(async move {
             let mut look = tokio::time::interval(PUSH_LOOK_EVERY);
             look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
@@ -565,6 +566,7 @@ impl Workspaces {
                 workspaces.push_again(&workspace, all);
             }
         });
+        self.track_workspace_task(&tracked_name, handle.abort_handle());
     }
 
     /// The host of `workspace` said it keeps `hash`, which this device pushed:

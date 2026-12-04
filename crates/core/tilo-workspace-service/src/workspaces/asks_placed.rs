@@ -235,13 +235,9 @@ impl Workspaces {
         .await
         .map_err(|error| format!("this site could not certify its asked calls: {error}"))?;
         let held = self
-            .inner
-            .workspaces
-            .lock()
+            .workspace(workspace)
             .await
-            .get(workspace)
-            .cloned()
-            .ok_or("this site does not keep the workspace")?;
+            .map_err(|_| "this site does not keep the workspace".to_owned())?;
         let (state, workspace_id) = {
             let held = held.lock().await;
             (held.peer.clone(), held.workspace_id())

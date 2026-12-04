@@ -57,10 +57,10 @@ fn value(peer: &StatePeer, keys: &ContentKeys, key: &str) -> Option<String> {
 
 /// The next frame `heard` brings that is `message`.
 async fn hears(
-    heard: &mut tokio::sync::broadcast::Receiver<Heard>,
+    heard: &mut tokio::sync::broadcast::Receiver<std::sync::Arc<Heard>>,
     message: &NeighbourMsg,
     step: &str,
-) -> Heard {
+) -> std::sync::Arc<Heard> {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let frame = heard.recv().await.unwrap();
@@ -225,7 +225,7 @@ async fn a_write_before_the_change_it_builds_on_merges_once_that_change_comes() 
         Some("2"),
         "the write that waited merges once what it built on came"
     );
-    let report = released.report.unwrap();
+    let report = released.report.as_ref().unwrap();
     let taken: Vec<&NeighbourMsg> = report
         .released()
         .iter()

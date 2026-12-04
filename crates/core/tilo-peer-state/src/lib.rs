@@ -134,5 +134,19 @@ pub use admission::{
 };
 pub(crate) use admission::{CopiedDevice, DocumentAdmission};
 pub(crate) use state::{CHECKPOINT_CHECKS_KEY, SealCheckpoint, keeping_devices_of};
+
+/// Evict process-wide governance replay and policy caches for a hibernated workspace.
+pub fn evict_workspace_caches(workspace: &str) {
+    members::replay::evict(workspace);
+    workspace::policy::evict(workspace);
+}
+
+/// Clear transient process-wide verification and fork caches after bulk hibernation
+/// so scattered small allocations do not pin allocator pages in RSS/PSS.
+pub fn trim_process_caches() {
+    members::op::clear_verified_ops();
+    state::clear_process_caches();
+}
+
 #[cfg(test)]
 pub(crate) use state::{ImportedHistory, UnmergedWrite, seed_workspace_at};

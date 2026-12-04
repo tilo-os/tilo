@@ -706,6 +706,10 @@ impl Workspaces {
     /// is theirs afterwards; `false` when it belongs to another person or this host does not keep
     /// it.
     #[must_use]
+    #[allow(
+        clippy::unused_async,
+        reason = "preserves public async API after sharding WorkspacesMap"
+    )]
     pub async fn claim_own(&self, person: &[u8; 32], workspace: &str) -> bool {
         let Some(own) = self.own() else {
             return false;
@@ -716,7 +720,7 @@ impl Workspaces {
         if own.is_of(person, workspace) {
             return true;
         }
-        if !self.inner.workspaces.lock().await.contains_key(workspace) {
+        if !self.inner.workspaces.contains_key(workspace) {
             return false;
         }
         own.record(person, workspace).is_ok()

@@ -25,7 +25,8 @@ pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Messages published while a link is writing; a link further behind than
 /// this ends, and the next connection catches up from the checkpoint.
-pub(crate) const OUTGOING: usize = 64;
+/// Payloads are `Arc`-boxed so 256 slots cost only ~2 KiB per channel.
+pub(crate) const OUTGOING: usize = 256;
 
 /// Endings a link may fall behind before it reads the devices whose links
 /// ended from the state that keeps them, rather than from the channel.

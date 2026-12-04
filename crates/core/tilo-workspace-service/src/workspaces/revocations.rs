@@ -69,14 +69,7 @@ impl Workspaces {
     /// certified by another root, is another person's key, which the entry's
     /// root has no say over: it is dropped.
     pub async fn take_revocations(&self, entries: Vec<RevocationEntry>) -> Result<(), String> {
-        let workspaces = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let workspaces = self.inner.workspaces.values();
         let mut known = vec![self.inner.host.cert.clone()];
         for workspace in &workspaces {
             known.extend(workspace.lock().await.peer().certificates());

@@ -802,8 +802,9 @@ impl Workspaces {
         let mut content = reader.take_content();
         let (content_intake, content_asks) = (intake.clone(), asks.clone());
         let (asked_name, asked_of) = (name.clone(), workspaces.clone());
-        tokio::spawn(async move {
+        let content_task = tokio::spawn(async move {
             while let Some(frame) = content.recv().await {
+                let frame = Arc::unwrap_or_clone(frame);
                 // An ask to make a write again is this device's to answer when it wrote it.
                 if matches!(frame.message, NeighbourMsg::WriteRemakeWanted { .. }) {
                     let Some(workspaces) = asked_of.upgrade() else {
@@ -820,12 +821,14 @@ impl Workspaces {
                 }
             }
         });
+        self.track_workspace_task(&name, content_task.abort_handle());
         let (follower, mut asked) = tokio::sync::mpsc::unbounded_channel();
         self.inner
             .followers
             .lock_recover()
             .insert(name.clone(), follower);
-        tokio::spawn(async move {
+        let tracked_name = name.clone();
+        let follower_task = tokio::spawn(async move {
             loop {
                 // An ask is answered only while no frame waits: every frame told before it is in.
                 let frame = tokio::select! {
@@ -892,6 +895,7 @@ impl Workspaces {
                 }
             }
         });
+        self.track_workspace_task(&tracked_name, follower_task.abort_handle());
     }
 
     /// Wait until the follower of `workspace`'s link took in every frame the link told it so far:
@@ -1106,7 +1110,7 @@ impl Workspaces {
         if certificate.capabilities.records.is_none() {
             return false;
         }
-        let held = self.inner.workspaces.lock().await.get(workspace).cloned();
+        let held = self.inner.workspaces.get(workspace);
         let Some(held) = held else {
             return false;
         };

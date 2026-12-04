@@ -219,39 +219,64 @@ mod remembered {
     use crate::cached_document::PolicyData;
     use crate::kept_states::KeptStates;
 
+    /// Number of lock shards for cached policy projections.
+    const SHARDS: usize = 32;
     /// How many states of one workspace are kept: the one a write starts
     /// from, the write's own, and the ones a few readers between them hold.
-    const STATES: usize = 4;
-    /// The workspaces whose states are kept at once: a host's busy ones.
-    const WORKSPACES: usize = 256;
+    const STATES: usize = 2;
+    /// The workspaces whose states are kept per shard (32 * 64 = 2,048 total).
+    const WORKSPACES_PER_SHARD: usize = 64;
 
     type Kept = Mutex<KeptStates<Arc<PolicyData>>>;
 
-    fn kept() -> &'static Kept {
-        static KEPT: OnceLock<Kept> = OnceLock::new();
-        KEPT.get_or_init(|| Mutex::new(KeptStates::new(STATES, WORKSPACES)))
+    fn shards() -> &'static [Kept; SHARDS] {
+        static KEPT: OnceLock<[Kept; SHARDS]> = OnceLock::new();
+        KEPT.get_or_init(|| {
+            std::array::from_fn(|_| Mutex::new(KeptStates::new(STATES, WORKSPACES_PER_SHARD)))
+        })
+    }
+
+    fn kept(workspace: &str) -> &'static Kept {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in workspace.as_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        let idx = usize::try_from(hash & ((SHARDS as u64).saturating_sub(1))).unwrap_or(0);
+        #[expect(clippy::indexing_slicing, reason = "idx is bit-masked to 0..SHARDS")]
+        &shards()[idx]
     }
 
     pub(super) fn recall(
         workspace: &str,
         heads: &[automerge::ChangeHash],
     ) -> Option<Arc<PolicyData>> {
-        kept().lock().ok()?.recall(workspace, heads)
+        kept(workspace).lock().ok()?.recall(workspace, heads)
     }
 
     /// Every kept state of `workspace`, the newest first.
     pub(super) fn all(workspace: &str) -> Vec<(Vec<automerge::ChangeHash>, Arc<PolicyData>)> {
-        kept()
+        kept(workspace)
             .lock()
             .map(|kept| kept.all(workspace))
             .unwrap_or_default()
     }
 
     pub(super) fn keep(workspace: &str, heads: Vec<automerge::ChangeHash>, read: Arc<PolicyData>) {
-        if let Ok(mut kept) = kept().lock() {
+        if let Ok(mut kept) = kept(workspace).lock() {
             kept.keep(workspace, heads, read);
         }
     }
+
+    pub(crate) fn evict(workspace: &str) {
+        if let Ok(mut kept) = kept(workspace).lock() {
+            kept.evict(workspace);
+        }
+    }
+}
+
+pub(crate) fn evict(workspace: &str) {
+    remembered::evict(workspace);
 }
 
 /// [`whole`], uncounted: a test's check of a derived reading.

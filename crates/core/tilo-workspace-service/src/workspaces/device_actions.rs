@@ -24,7 +24,6 @@
 //! workspace's policy
 //! decide them ([`AppActionServer`](crate::app_serving::AppActionServer)).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -54,9 +53,184 @@ mod own_record_tests;
 /// they wait in their asked records for their person's yes.
 pub(crate) const DEVICE_CALLS_DISPATCH: &str = "device-calls";
 
+/// Number of lock shards in [`WorkspacesMap`], chosen so thousands of concurrent
+/// agents querying and invoking across workspaces do not contend on a single outer lock.
+const WORKSPACE_SHARDS: usize = 64;
+
+/// One resident workspace entry in [`WorkspacesMap`], paired with a relaxed
+/// last-activity timestamp (unix ms) for zero-contention idle hibernation tracking.
+pub(crate) struct ResidentEntry {
+    pub(crate) workspace: Arc<AsyncMutex<HostedWorkspace>>,
+    last_active_ms: std::sync::atomic::AtomicU64,
+}
+
+impl ResidentEntry {
+    fn new(workspace: Arc<AsyncMutex<HostedWorkspace>>) -> Self {
+        Self {
+            workspace,
+            last_active_ms: std::sync::atomic::AtomicU64::new(tilo_clock::unix_now_ms()),
+        }
+    }
+
+    fn touch(&self) {
+        self.last_active_ms.store(
+            tilo_clock::unix_now_ms(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    fn last_active_ms(&self) -> u64 {
+        self.last_active_ms
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// The workspaces a host serves, by workspace: what [`Workspaces`](super::Workspaces)
 /// keeps and this action service reads.
-pub(crate) type WorkspacesMap = AsyncMutex<BTreeMap<String, Arc<AsyncMutex<HostedWorkspace>>>>;
+///
+/// Sharded across [`WORKSPACE_SHARDS`] `RwLock` buckets so concurrent lookups scale
+/// linearly without an outer async mutex bottleneck.
+pub(crate) struct WorkspacesMap {
+    shards: [std::sync::RwLock<std::collections::HashMap<String, ResidentEntry>>; WORKSPACE_SHARDS],
+}
+
+impl Default for WorkspacesMap {
+    fn default() -> Self {
+        Self {
+            shards: std::array::from_fn(|_| {
+                std::sync::RwLock::new(std::collections::HashMap::new())
+            }),
+        }
+    }
+}
+
+impl WorkspacesMap {
+    fn shard(
+        &self,
+        key: &str,
+    ) -> &std::sync::RwLock<std::collections::HashMap<String, ResidentEntry>> {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for &byte in key.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        let idx =
+            usize::try_from(hash & ((WORKSPACE_SHARDS as u64).saturating_sub(1))).unwrap_or(0);
+        // `idx` is masked to `0..WORKSPACE_SHARDS`; `get` avoids slice-indexing lints.
+        #[expect(
+            clippy::indexing_slicing,
+            reason = "idx is bit-masked to 0..WORKSPACE_SHARDS"
+        )]
+        &self.shards[idx]
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<Arc<AsyncMutex<HostedWorkspace>>> {
+        let shard = self.shard(key).read_recover();
+        let ws = shard.get(key).map(|entry| {
+            entry.touch();
+            Arc::clone(&entry.workspace)
+        });
+        drop(shard);
+        ws
+    }
+
+    /// Look up a resident workspace without updating its last-activity timestamp
+    /// (used by idle-hibernation sweeps and administrative inspection).
+    pub(crate) fn get_passive(&self, key: &str) -> Option<Arc<AsyncMutex<HostedWorkspace>>> {
+        self.shard(key)
+            .read_recover()
+            .get(key)
+            .map(|entry| Arc::clone(&entry.workspace))
+    }
+
+    pub(crate) fn touch(&self, key: &str) {
+        if let Some(entry) = self.shard(key).read_recover().get(key) {
+            entry.touch();
+        }
+    }
+
+    pub(crate) fn idle_keys(&self, cutoff_ms: u64) -> Vec<String> {
+        let mut out = Vec::new();
+        for shard in &self.shards {
+            let guard = shard.read_recover();
+            for (key, entry) in guard.iter() {
+                if entry.last_active_ms() <= cutoff_ms {
+                    out.push(key.clone());
+                }
+            }
+        }
+        out
+    }
+
+    pub(crate) fn contains_key(&self, key: &str) -> bool {
+        self.shard(key).read_recover().contains_key(key)
+    }
+
+    pub(crate) fn insert(
+        &self,
+        key: String,
+        value: Arc<AsyncMutex<HostedWorkspace>>,
+    ) -> Option<Arc<AsyncMutex<HostedWorkspace>>> {
+        let shard = self.shard(&key);
+        shard
+            .write_recover()
+            .insert(key, ResidentEntry::new(value))
+            .map(|old| old.workspace)
+    }
+
+    pub(crate) fn remove(&self, key: &str) -> Option<Arc<AsyncMutex<HostedWorkspace>>> {
+        self.shard(key)
+            .write_recover()
+            .remove(key)
+            .map(|old| old.workspace)
+    }
+
+    pub(crate) fn values(&self) -> Vec<Arc<AsyncMutex<HostedWorkspace>>> {
+        let mut out = Vec::new();
+        for shard in &self.shards {
+            out.extend(
+                shard
+                    .read_recover()
+                    .values()
+                    .map(|entry| Arc::clone(&entry.workspace)),
+            );
+        }
+        out
+    }
+
+    pub(crate) fn keys(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for shard in &self.shards {
+            out.extend(shard.read_recover().keys().cloned());
+        }
+        out
+    }
+
+    pub(crate) fn entries(&self) -> Vec<(String, Arc<AsyncMutex<HostedWorkspace>>)> {
+        let mut out = Vec::new();
+        for shard in &self.shards {
+            out.extend(
+                shard
+                    .read_recover()
+                    .iter()
+                    .map(|(k, entry)| (k.clone(), Arc::clone(&entry.workspace))),
+            );
+        }
+        out
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.shards.iter().map(|s| s.read_recover().len()).sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn write_lock_shard(
+        &self,
+        key: &str,
+    ) -> std::sync::RwLockWriteGuard<'_, std::collections::HashMap<String, ResidentEntry>> {
+        self.shard(key).write_recover()
+    }
+}
 
 /// The work this device takes for the devices of its workspaces, shared by the
 /// action service that answers them.
@@ -397,8 +571,16 @@ impl DeviceWork {
     }
 
     /// The workspaces this device holds, as its calls are decided by.
-    pub(super) fn workspaces(&self) -> &WorkspacesMap {
-        &self.workspaces
+    /// Look up `workspace` in the resident map, transparently waking it if hibernated.
+    pub(super) async fn workspace_or_wake(
+        &self,
+        workspace: &str,
+    ) -> Option<Arc<AsyncMutex<HostedWorkspace>>> {
+        if let Some(kept) = self.workspaces.get(workspace) {
+            return Some(kept);
+        }
+        let workspaces = self.turns.get()?.upgrade()?;
+        workspaces.wake(workspace).await.ok().flatten()
     }
 
     /// The app surfaces this device knows.
@@ -1087,7 +1269,7 @@ pub(crate) async fn certificate_of(
     workspace: &str,
     device: [u8; 32],
 ) -> Option<tilo_user_identity::DeviceCert> {
-    let kept = workspaces.lock().await.get(workspace).cloned()?;
+    let kept = workspaces.get(workspace)?;
     let kept = kept.lock().await;
     let peer = kept.peer();
     // A device placed for records is listed in no roster: the certificate it proved itself with
@@ -1119,7 +1301,18 @@ impl Workspaces for HeldWorkspaces {
         read: &'a mut (dyn FnMut(&StatePeer) + Send),
     ) -> ReadFuture<'a> {
         Box::pin(async move {
-            let held = self.held.lock().await.get(workspace).cloned();
+            let held = match self.held.get(workspace) {
+                Some(held) => Some(held),
+                None => match self
+                    .work
+                    .turns
+                    .get()
+                    .and_then(super::WeakWorkspaces::upgrade)
+                {
+                    Some(workspaces) => workspaces.wake(workspace).await.ok().flatten(),
+                    None => None,
+                },
+            };
             // A workspace this device does not hold is one it is no member of:
             // there is no state here to answer from.
             let Some(held) = held else {
@@ -1609,7 +1802,7 @@ impl super::Workspaces {
             .jobs
             .providers
             .declared_need(app, &tilo_actions::ActionAddress::new(resource, action));
-        let kept = self.inner.workspaces.lock().await.get(workspace).cloned();
+        let kept = self.inner.workspaces.get(workspace);
         let Some(kept) = kept else {
             return false;
         };
@@ -2157,7 +2350,13 @@ async fn app_may(
     (app, target_app): (&str, &str),
     request: &InvokeRequest,
 ) -> Result<(), ActionCallError> {
-    let kept = work.workspaces.lock().await.get(workspace).cloned();
+    let kept = match work.workspaces.get(workspace) {
+        Some(kept) => Some(kept),
+        None => match work.turns.get().and_then(super::WeakWorkspaces::upgrade) {
+            Some(workspaces) => workspaces.wake(workspace).await.ok().flatten(),
+            None => None,
+        },
+    };
     let kept = kept.ok_or_else(|| ActionCallError::Refused {
         reason: "this device does not keep that workspace".into(),
     })?;

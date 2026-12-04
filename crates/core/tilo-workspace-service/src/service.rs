@@ -104,6 +104,9 @@ pub struct ServiceConfig {
     /// they open, before any call reaches them: their providers on the one actions registry.
     /// A service whose embedder names none answers the core's own actions alone.
     pub registers: Vec<crate::workspaces::Register>,
+    /// Evict cold hosted workspaces from RAM to disk after this idle duration
+    /// (`None` disables automatic background sweeping).
+    pub idle_hibernation: Option<std::time::Duration>,
 }
 
 impl ServiceConfig {
@@ -131,6 +134,7 @@ impl ServiceConfig {
             #[cfg(not(target_arch = "wasm32"))]
             tilolang: None,
             registers: Vec::new(),
+            idle_hibernation: Some(std::time::Duration::from_secs(300)),
         }
     }
 }
@@ -228,6 +232,7 @@ impl ServiceSessions {
     ///
     /// The identity is invalid; the state root cannot be created; or the workspaces cannot be
     /// opened.
+    #[allow(clippy::too_many_lines, reason = "service bootstrap wiring")]
     pub async fn open(
         cfg: ServiceConfig,
         identity: ServiceIdentity,
@@ -321,6 +326,9 @@ impl ServiceSessions {
         ))
         .await
         .map_err(ServiceError::Workspaces)?;
+        if let Some(idle_for) = cfg.idle_hibernation {
+            workspaces.start_idle_hibernation(idle_for);
+        }
         // The language runtime the program mounted, on the workspaces it opened: their own roles
         // read and change the records of the tilolang apps built into the build through it, and
         // offer the styles the device's installed packages declare.

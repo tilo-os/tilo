@@ -294,6 +294,13 @@ fn verified_ops() -> &'static VerifiedOps {
     SEEN.get_or_init(VerifiedOps::default)
 }
 
+pub(crate) fn clear_verified_ops() {
+    if let Ok(mut seen) = verified_ops().lock() {
+        seen.clear();
+        seen.shrink_to_fit();
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests_support {
     use super::*;

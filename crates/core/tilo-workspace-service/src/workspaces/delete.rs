@@ -72,14 +72,13 @@ impl Workspaces {
             .own()
             .and_then(|own| own.owner_of(workspace))
             .unwrap_or_else(|| self.device_cert().user_public_key);
-        let hosted = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .get(workspace)
-            .cloned()
-            .ok_or("this device does not have that workspace")?;
+        let hosted = match self.inner.workspaces.get(workspace) {
+            Some(hosted) => hosted,
+            None => self
+                .wake(workspace)
+                .await?
+                .ok_or("this device does not have that workspace")?,
+        };
         // Before the workspace is held: its machine's host enters it to be
         // asked, which takes the workspace's lock.
         self.delete_machine(workspace).await?;
@@ -123,7 +122,9 @@ impl Workspaces {
         })
         .await
         .map_err(|error| error.to_string())??;
-        self.inner.workspaces.lock().await.remove(workspace);
+        self.inner.workspaces.remove(workspace);
+        self.inner.hibernated.remove(workspace);
+        self.abort_workspace_tasks(workspace);
         self.inner.readings.forget(workspace);
         // A workspace gone from here admits nobody at the handshake either.
         self.inner.memberships.forget(workspace);
@@ -183,14 +184,7 @@ impl Workspaces {
             .into_iter()
             .map(|deletion| Ended::Deleted(Box::new(deletion)))
             .collect();
-        let states: Vec<_> = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect();
+        let states: Vec<_> = self.inner.workspaces.values();
         for state in states {
             let hosted = state.lock().await;
             let workspace = hosted.workspace_id();
@@ -222,16 +216,22 @@ impl Workspaces {
         workspace: &str,
         workspace_id: WorkspaceId,
     ) -> Result<(), String> {
-        let hosted = self.inner.workspaces.lock().await.get(workspace).cloned();
+        let hosted = self.inner.workspaces.get(workspace);
         if let Some(hosted) = hosted {
             let hosted = hosted.lock().await;
-            self.inner.workspaces.lock().await.remove(workspace);
+            self.inner.workspaces.remove(workspace);
+            self.abort_workspace_tasks(workspace);
             self.inner.readings.forget(workspace);
             self.inner.memberships.forget(workspace);
             // Served no more, and not refused as deleted: it can come again.
             self.inner.direct.release(workspace_id);
             self.stop_serving(workspace_id).await;
             drop(hosted);
+        } else if self.inner.hibernated.remove(workspace).is_some() {
+            self.abort_workspace_tasks(workspace);
+            self.inner.memberships.forget(workspace);
+            self.inner.direct.release(workspace_id);
+            self.stop_serving(workspace_id).await;
         }
         self.forget_deleted(workspace, workspace_id).await;
         Ok(())
@@ -414,7 +414,7 @@ impl Workspaces {
     /// Something here holds `branch` already, or the marker could not be written.
     pub(super) async fn begin_branch(&self, branch: &str) -> Result<(), String> {
         let record = self.inner.dir.join(branch);
-        let held = self.inner.workspaces.lock().await.contains_key(branch)
+        let held = self.inner.workspaces.contains_key(branch)
             || ["workspace", DELETED, super::RELEASED]
                 .iter()
                 .any(|extension| record.with_extension(extension).exists());

@@ -330,8 +330,11 @@ impl Workspaces {
         &self,
         workspace: WorkspaceId,
     ) -> Option<Arc<tokio::sync::Mutex<super::HostedWorkspace>>> {
-        let held = self.inner.workspaces.lock().await;
-        held.get(&workspace.to_string()).cloned()
+        let name = workspace.to_string();
+        if let Some(held) = self.inner.workspaces.get(&name) {
+            return Some(held);
+        }
+        Box::pin(self.wake(&name)).await.ok().flatten()
     }
 
     /// The name of the workspace hosted here whose channels are
@@ -619,8 +622,9 @@ impl Workspaces {
         let (sender, mut receiver) =
             tokio::sync::mpsc::channel(2 * neighbour_wire::content::PIECES_PER_ANSWER);
         let workspaces = self.downgrade();
+        let tracked_name = workspace.to_owned();
         let workspace = workspace.to_owned();
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             while let Some(first) = receiver.recv().await {
                 let mut run = vec![first];
                 while let Ok(next) = receiver.try_recv() {
@@ -646,6 +650,7 @@ impl Workspaces {
                 }
             }
         });
+        self.track_workspace_task(&tracked_name, handle.abort_handle());
         sender
     }
 
@@ -666,8 +671,9 @@ impl Workspaces {
     ) -> tokio::sync::mpsc::UnboundedSender<([u8; 32], Vec<u8>)> {
         let (sender, mut asks) = tokio::sync::mpsc::unbounded_channel::<([u8; 32], Vec<u8>)>();
         let workspaces = self.downgrade();
+        let tracked_name = workspace.to_owned();
         let (workspace, link) = (workspace.to_owned(), link.clone());
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let mut answering: HashMap<[u8; 32], tokio::sync::mpsc::UnboundedSender<Vec<u8>>> =
                 HashMap::new();
             while let Some((asker, body)) = asks.recv().await {
@@ -682,6 +688,7 @@ impl Workspaces {
                 }
             }
         });
+        self.track_workspace_task(&tracked_name, handle.abort_handle());
         sender
     }
 

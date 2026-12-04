@@ -70,6 +70,11 @@ impl<T: Clone> KeptStates<T> {
         }
         states.push_back((heads, value));
     }
+
+    /// Evict all cached states for `workspace` (e.g., when the workspace hibernates).
+    pub(crate) fn evict(&mut self, workspace: &str) {
+        self.kept.remove(workspace);
+    }
 }
 
 #[cfg(test)]

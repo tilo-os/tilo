@@ -96,14 +96,7 @@ impl Workspaces {
 
     /// The workspaces this server's person administers.
     pub(super) async fn administered_ids(&self) -> Vec<String> {
-        let held: Vec<_> = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .iter()
-            .map(|(id, workspace)| (id.clone(), workspace.clone()))
-            .collect();
+        let held = self.inner.workspaces.entries();
         let mut hosted = Vec::with_capacity(held.len());
         for (id, workspace) in held {
             if self.administers(&*workspace.lock().await) {

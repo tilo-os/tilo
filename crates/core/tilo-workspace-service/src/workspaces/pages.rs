@@ -456,12 +456,15 @@ impl Workspaces {
                 "only a person names themself, in a workspace they are a member of",
             ));
         }
-        let named_in: Vec<String> = {
-            let held = self.inner.workspaces.lock().await;
-            std::iter::once(workspace.to_owned())
-                .chain(held.keys().filter(|other| *other != workspace).cloned())
-                .collect()
-        };
+        let named_in: Vec<String> = std::iter::once(workspace.to_owned())
+            .chain(
+                self.inner
+                    .workspaces
+                    .keys()
+                    .into_iter()
+                    .filter(|other| other != workspace),
+            )
+            .collect();
         let command = WorkspaceMembershipCommand::NameSelf { name: name.clone() };
         let mut signed = ask.signed;
         for named in &named_in {
@@ -505,12 +508,15 @@ impl Workspaces {
                 "only a person says where their own work runs, in a workspace they are a member of",
             ));
         }
-        let said_in: Vec<String> = {
-            let held = self.inner.workspaces.lock().await;
-            std::iter::once(workspace.to_owned())
-                .chain(held.keys().filter(|other| *other != workspace).cloned())
-                .collect()
-        };
+        let said_in: Vec<String> = std::iter::once(workspace.to_owned())
+            .chain(
+                self.inner
+                    .workspaces
+                    .keys()
+                    .into_iter()
+                    .filter(|other| other != workspace),
+            )
+            .collect();
         let command = WorkspaceMembershipCommand::Member {
             change: tilo_action_policy::Change::SetDeviceWork {
                 person: person.clone(),
@@ -760,10 +766,10 @@ impl Workspaces {
             WorkspaceOp::Host(ServiceOperation::CreateWorkspace),
             now,
         )?;
-        if !self.inner.workspaces.lock().await.contains_key(workspace)
+        if !self.inner.workspaces.contains_key(workspace)
             && let Err(error) = self.create_workspace_keeping_its_apps(name, workspace).await
             // Another device of the person placed it meanwhile.
-            && !self.inner.workspaces.lock().await.contains_key(workspace)
+            && !self.inner.workspaces.contains_key(workspace)
         {
             return Err(error.into());
         }
@@ -786,14 +792,7 @@ impl Workspaces {
             WorkspaceOp::Host(ServiceOperation::ListWorkspaces),
             now,
         )?;
-        let workspaces = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let workspaces = self.inner.workspaces.values();
         let mut listed = Vec::with_capacity(workspaces.len());
         for workspace in workspaces {
             let workspace = workspace.lock().await;

@@ -331,14 +331,7 @@ impl Workspaces {
     /// after where it answers changed: what their governance names is where
     /// members and invitees dial this host.
     pub(super) async fn name_own_hosts(&self) {
-        let workspaces = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let workspaces = self.inner.workspaces.values();
         for workspace in workspaces {
             let mut workspace = workspace.lock().await;
             if let Err(error) = self.name_own_host(&mut workspace).await {
@@ -2119,14 +2112,7 @@ impl Workspaces {
         if changed {
             self.name_own_hosts().await;
         }
-        let workspaces = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let workspaces = self.inner.workspaces.values();
         let mut waiting = Vec::new();
         for workspace in workspaces {
             let hosted = workspace.lock().await;

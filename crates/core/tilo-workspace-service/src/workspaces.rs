@@ -100,6 +100,7 @@ mod work_tests;
 pub use follow::ResourceWrite;
 #[cfg(test)]
 mod device_rejoin_tests;
+mod hibernation;
 mod holding;
 #[cfg(test)]
 mod member_action_tests;
@@ -1391,6 +1392,14 @@ struct WorkspacesInner {
     /// The workspaces hosted here, each under its id spelled out: the one
     /// id a workspace has, which its channels carry too ([`Workspaces::held`]).
     workspaces: Arc<device_actions::WorkspacesMap>,
+    /// Cold workspaces evicted from RAM to disk, retaining only a compact
+    /// routing stub + metadata summary until woken on demand.
+    hibernated: hibernation::HibernatedMap,
+    /// Coalesces concurrent wake requests for the same hibernated workspace.
+    waking: hibernation::WakingSlots,
+    /// Per-workspace background task abort handles (follower, content, push,
+    /// surface tasks) aborted on hibernation or teardown.
+    workspace_tasks: hibernation::WorkspaceTasks,
     /// The app releases whose roots this device confirmed, so a bring-over opens each release's
     /// record once.
     roots_confirmed: std::sync::Mutex<std::collections::BTreeSet<installed_apps::RootedRelease>>,
@@ -2116,8 +2125,13 @@ impl Workspaces {
         // they exist, the [`Serving`](tilo_peer_state::direct::Serving) being
         // built before them.
         let admitting = Arc::new(std::sync::OnceLock::new());
-        let direct =
-            tilo_peer_state::direct::Serving::new().admitting(Workspaces::admitting(&admitting));
+        let direct = tilo_peer_state::direct::Serving::new()
+            .admitting(Workspaces::admitting(&admitting))
+            .waking(
+                host.key.clone(),
+                host.cert.clone(),
+                Workspaces::waking_hook(&admitting),
+            );
         let records = crate::workspace_documents::WorkspaceDocuments::new(
             host.workspaces.clone(),
             Arc::clone(&store),
@@ -2173,6 +2187,9 @@ impl Workspaces {
                 reads: std::sync::OnceLock::new(),
                 applications: std::sync::RwLock::new(host.apps.clone()),
                 workspaces,
+                hibernated: hibernation::HibernatedMap::default(),
+                waking: hibernation::WakingSlots::default(),
+                workspace_tasks: hibernation::WorkspaceTasks::default(),
                 readings: readings::Readings::default(),
                 once_claims: once_grants::OnceClaims::default(),
                 own_opened: reads::OwnOpened::default(),
@@ -2467,14 +2484,13 @@ impl Workspaces {
             ));
         }
         let _releasing = self.inner.releasing.lock().await;
-        let hosted = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .get(workspace)
-            .cloned()
-            .ok_or("this device does not have that workspace")?;
+        let hosted = match self.inner.workspaces.get(workspace) {
+            Some(hosted) => hosted,
+            None => self
+                .wake(workspace)
+                .await?
+                .ok_or("this device does not have that workspace")?,
+        };
         let mut hosted = hosted.lock().await;
         // Every write it answered is on disk, and none made after lands: a copy that holds it
         // here again reads the same files.
@@ -2485,7 +2501,8 @@ impl Workspaces {
         // Recorded first: a host stopped halfway keeps it released.
         let marker = hosted.path.with_extension(RELEASED);
         tilo_files::native::atomic::write(&marker, b"").map_err(|error| error.to_string())?;
-        self.inner.workspaces.lock().await.remove(workspace);
+        self.inner.workspaces.remove(workspace);
+        self.abort_workspace_tasks(workspace);
         // The receipts of the calls this host admitted there are signed no longer.
         tilo_invocation_journal::closed(workspace);
         self.inner.readings.forget(workspace);
@@ -2524,14 +2541,26 @@ impl Workspaces {
     }
 
     /// Every workspace kept here, served from here or taken part in.
+    #[allow(
+        clippy::unused_async,
+        reason = "preserves public async API after sharding WorkspacesMap"
+    )]
     pub async fn ids(&self) -> Vec<WorkspaceId> {
-        self.inner
+        let mut ids: Vec<WorkspaceId> = self
+            .inner
             .workspaces
-            .lock()
-            .await
             .keys()
-            .filter_map(|workspace| WorkspaceId::parse(workspace))
-            .collect()
+            .into_iter()
+            .filter_map(|workspace| WorkspaceId::parse(&workspace))
+            .collect();
+        for workspace in self.inner.hibernated.keys() {
+            if let Some(id) = WorkspaceId::parse(&workspace)
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     /// The workspaces hosted here whose signed governance has `person` as a member now: who
@@ -2561,18 +2590,22 @@ impl Workspaces {
 
     /// Every workspace this server hosts.
     pub async fn list(&self) -> Vec<WorkspaceSummary> {
-        let workspaces = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut summaries = Vec::with_capacity(workspaces.len());
+        let workspaces = self.inner.workspaces.values();
+        let hibernated = self.inner.hibernated.values();
+        let mut summaries = Vec::with_capacity(workspaces.len().saturating_add(hibernated.len()));
+        let mut seen = std::collections::HashSet::with_capacity(workspaces.len());
         for workspace in workspaces {
-            let workspace = workspace.lock().await;
-            summaries.push(self.people(&workspace));
+            let (name, summary) = {
+                let guard = workspace.lock().await;
+                (guard.workspace().to_owned(), self.people(&guard))
+            };
+            seen.insert(name);
+            summaries.push(summary);
+        }
+        for stub in hibernated {
+            if !seen.contains(&stub.workspace) {
+                summaries.push(stub.summary);
+            }
         }
         summaries
     }
@@ -2907,7 +2940,7 @@ impl Workspaces {
     pub async fn workspace_kept(&self, workspace: &str) -> Result<(), String> {
         let mut kept = self.inner.kept_workspaces.subscribe();
         loop {
-            if self.inner.workspaces.lock().await.contains_key(workspace) {
+            if self.inner.workspaces.contains_key(workspace) {
                 return Ok(());
             }
             if self.stopped() {
@@ -3496,6 +3529,13 @@ impl Workspaces {
         Some(reading.replica.read(StatePeer::clone))
     }
 
+    /// Cheap `Arc`-shared snapshot of `workspace`'s [`StatePeer`] without deep-cloning
+    /// the Automerge document on every read-only authorization check.
+    pub(super) async fn state_snapshot(&self, workspace: &str) -> Option<Arc<StatePeer>> {
+        let reading = self.reading_now(workspace).await.ok()?;
+        Some(reading.replica.snapshot())
+    }
+
     /// `workspace` as governance records it now.
     ///
     /// # Errors
@@ -3800,9 +3840,16 @@ impl Workspaces {
                 "this device's workspace service has stopped; its next part holds it",
             ));
         }
-        let held = self.inner.workspaces.lock().await.get(workspace).cloned();
+        let held = self.inner.workspaces.get(workspace);
         if let Some(held) = held {
             return Ok(held);
+        }
+        if let Some(woken) = self
+            .wake(workspace)
+            .await
+            .map_err(CollaborationError::new)?
+        {
+            return Ok(woken);
         }
         // A workspace this service did not open because its record did not read is not one it
         // never had: whoever asks for it hears why it stays closed.
@@ -3859,7 +3906,8 @@ impl Workspaces {
         let workspaces = Arc::downgrade(&self.inner);
         let mut arrivals = crate::surfaces::arrivals();
         arrivals.mark_unchanged();
-        tokio::spawn(async move {
+        let name = workspace.clone();
+        let handle = tokio::spawn(async move {
             while arrivals.changed().await.is_ok() {
                 let Some(inner) = workspaces.upgrade() else {
                     break;
@@ -3867,6 +3915,7 @@ impl Workspaces {
                 (Self { inner }).replay_soon(workspace.clone());
             }
         });
+        self.track_workspace_task(&name, handle.abort_handle());
     }
 
     /// Replay what the server retains for `workspace` into the host's

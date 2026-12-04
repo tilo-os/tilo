@@ -81,7 +81,8 @@ impl Workspaces {
         let Some(runtime) = self.record_writes_runtime() else {
             return;
         };
-        runtime.spawn(async move {
+        let tracked_name = workspace.clone();
+        let handle = runtime.spawn(async move {
             while linked.changed().await.is_ok() {
                 let Some(workspaces) = workspaces.upgrade() else {
                     return;
@@ -89,6 +90,7 @@ impl Workspaces {
                 workspaces.ask_missing_surfaces(&workspace).await;
             }
         });
+        self.track_workspace_task(&tracked_name, handle.abort_handle());
     }
 
     /// Ask `workspace`'s members for every surface this host lacks there: what it asked already

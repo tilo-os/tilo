@@ -10,6 +10,7 @@
 //! modules are compiled for native targets alone, and a page build names only
 //! the document vocabulary ([`workspace_documents`]).
 #![deny(rust_2018_idioms)]
+#![recursion_limit = "256"]
 #![cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
     allow(

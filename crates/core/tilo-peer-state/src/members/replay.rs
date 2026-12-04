@@ -176,31 +176,59 @@ fn subjects_of(op: &SignedMembershipOp) -> Vec<Subject> {
     }
 }
 
-/// The document states whose membership was read, by workspace and heads.
-type States = std::sync::Mutex<crate::kept_states::KeptStates<std::sync::Arc<Replayed>>>;
+/// Number of lock shards for cached membership replay states so concurrent
+/// readers across many workspaces do not contend on a single mutex.
+const STATE_SHARDS: usize = 32;
+/// The states of one workspace a write and the admissions after it read
+/// again.
+const REMEMBERED: usize = 2;
+/// The workspaces whose states are kept per shard (32 * 64 = 2,048 total).
+const WORKSPACES_PER_SHARD: usize = 64;
 
-fn states() -> &'static States {
-    static STATES: std::sync::OnceLock<States> = std::sync::OnceLock::new();
+/// The document states whose membership was read, by workspace and heads.
+type Shard = std::sync::Mutex<crate::kept_states::KeptStates<std::sync::Arc<Replayed>>>;
+
+fn states() -> &'static [Shard; STATE_SHARDS] {
+    static STATES: std::sync::OnceLock<[Shard; STATE_SHARDS]> = std::sync::OnceLock::new();
     STATES.get_or_init(|| {
-        std::sync::Mutex::new(crate::kept_states::KeptStates::new(REMEMBERED, WORKSPACES))
+        std::array::from_fn(|_| {
+            std::sync::Mutex::new(crate::kept_states::KeptStates::new(
+                REMEMBERED,
+                WORKSPACES_PER_SHARD,
+            ))
+        })
     })
 }
 
-/// The states of one workspace a write and the admissions after it read
-/// again.
-const REMEMBERED: usize = 8;
-/// The workspaces whose states are kept at once: a host's busy ones.
-const WORKSPACES: usize = 256;
+fn shard_for(workspace: &str) -> &'static Shard {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in workspace.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    let idx = usize::try_from(hash & ((STATE_SHARDS as u64).saturating_sub(1))).unwrap_or(0);
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "idx is bit-masked to 0..STATE_SHARDS"
+    )]
+    &states()[idx]
+}
+
+pub(crate) fn evict(workspace: &str) {
+    if let Ok(mut states) = shard_for(workspace).lock() {
+        states.evict(workspace);
+    }
+}
 
 fn recall(workspace: &str, heads: &[automerge::ChangeHash]) -> Option<std::sync::Arc<Replayed>> {
-    states()
+    shard_for(workspace)
         .lock()
         .ok()
         .and_then(|mut states| states.recall(workspace, heads))
 }
 
 fn keep(workspace: &str, heads: Vec<automerge::ChangeHash>, replayed: std::sync::Arc<Replayed>) {
-    if let Ok(mut states) = states().lock() {
+    if let Ok(mut states) = shard_for(workspace).lock() {
         states.keep(workspace, heads, replayed);
     }
 }

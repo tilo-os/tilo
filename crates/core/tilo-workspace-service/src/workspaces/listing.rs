@@ -420,19 +420,25 @@ impl Workspaces {
     pub async fn published_workspaces(&self) -> Vec<String> {
         // Each workspace is waited for with the others let go: holding them
         // all kept every read of any workspace waiting for the busiest one.
-        let held: Vec<_> = self
-            .inner
-            .workspaces
-            .lock()
-            .await
-            .values()
-            .cloned()
-            .collect();
+        let held: Vec<_> = self.inner.workspaces.values();
         let mut listed = Vec::new();
+        let mut seen = std::collections::HashSet::with_capacity(held.len());
         for workspace in held {
-            let workspace = workspace.lock().await;
-            if Self::entry_of(&workspace).is_listed() {
-                listed.push(workspace.workspace().to_owned());
+            let (name, is_listed) = {
+                let guard = workspace.lock().await;
+                (
+                    guard.workspace().to_owned(),
+                    Self::entry_of(&guard).is_listed(),
+                )
+            };
+            seen.insert(name.clone());
+            if is_listed {
+                listed.push(name);
+            }
+        }
+        for stub in self.inner.hibernated.values() {
+            if stub.published && !seen.contains(&stub.workspace) {
+                listed.push(stub.workspace);
             }
         }
         listed
@@ -2397,17 +2403,22 @@ impl Workspaces {
         &self,
         wanted: &std::collections::HashSet<String>,
     ) -> std::collections::HashMap<String, WorkspaceListing> {
-        let held = self.inner.workspaces.lock().await;
-        let named: Vec<(String, Arc<tokio::sync::Mutex<HostedWorkspace>>)> = held
-            .iter()
-            .filter(|(workspace, _)| wanted.contains(*workspace))
-            .map(|(workspace, held)| (workspace.clone(), Arc::clone(held)))
+        let named: Vec<(String, Arc<tokio::sync::Mutex<HostedWorkspace>>)> = self
+            .inner
+            .workspaces
+            .entries()
+            .into_iter()
+            .filter(|(workspace, _)| wanted.contains(workspace))
             .collect();
-        drop(held);
         let mut listings = std::collections::HashMap::with_capacity(named.len());
         for (workspace, held) in named {
             let listing = held.lock().await.listing();
             listings.insert(workspace, listing);
+        }
+        for stub in self.inner.hibernated.values() {
+            if wanted.contains(&stub.workspace) && !listings.contains_key(&stub.workspace) {
+                listings.insert(stub.workspace, stub.listing);
+            }
         }
         listings
     }

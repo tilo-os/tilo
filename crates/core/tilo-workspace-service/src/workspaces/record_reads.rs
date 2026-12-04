@@ -927,9 +927,9 @@ impl RecordReads {
 
     /// The workspace `address` names as this device holds it, when it does and this reader still
     /// reaches the device's workspaces.
-    async fn held_state(&self, address: &ResourceAddress) -> Option<StatePeer> {
+    async fn held_state(&self, address: &ResourceAddress) -> Option<Arc<StatePeer>> {
         let workspaces = self.workspaces.as_ref()?.upgrade()?;
-        workspaces.state(&address.workspace).await
+        workspaces.state_snapshot(&address.workspace).await
     }
 
     /// Who reads `address` for `caller`: this device, for a workspace it holds, once that
@@ -940,7 +940,7 @@ impl RecordReads {
         address: &ResourceAddress,
     ) -> Result<Route, ActionCallError> {
         if let Some(workspaces) = self.workspaces.as_ref().and_then(WeakWorkspaces::upgrade)
-            && let Some(state) = workspaces.state(&address.workspace).await
+            && let Some(state) = workspaces.state_snapshot(&address.workspace).await
         {
             self.decides(&state, caller, address, ActionKind::Read)?;
             return Ok(Route::Held(workspaces));
@@ -1157,7 +1157,10 @@ impl RecordReads {
         {
             return reads.list(caller, workspace, app).await;
         }
-        let state = workspaces.state(workspace).await.ok_or_else(refused)?;
+        let state = workspaces
+            .state_snapshot(workspace)
+            .await
+            .ok_or_else(refused)?;
         let listed = workspaces
             .own_listing(workspace)
             .map_err(|reason| ActionCallError::Unavailable { reason })?;

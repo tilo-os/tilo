@@ -251,7 +251,7 @@ impl Workspaces {
         let reading = match self.reading_now(workspace).await {
             Ok(reading) => reading,
             Err(error) => {
-                if self.inner.workspaces.lock().await.contains_key(workspace) {
+                if self.inner.workspaces.contains_key(workspace) {
                     return Err(error.to_string());
                 }
                 return Ok(Reply::RecordChanges {
@@ -2567,7 +2567,7 @@ mod tests {
         let mut note = automerge::AutoCommit::new();
         note.put(automerge::ROOT, "title", title).unwrap();
         commit(&mut note, &typed_by(by));
-        write(workspaces, workspace, record, note.save())
+        Box::pin(write(workspaces, workspace, record, note.save()))
             .await
             .expect("the note is founded");
         note

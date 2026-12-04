@@ -403,7 +403,7 @@ async fn a_newcomer_joins_each_channel_from_what_its_host_kept_at_its_store() {
                 break;
             };
             if frame.message.governance_workspace().is_some() {
-                handed.push(frame.message);
+                handed.push(frame.message.clone());
             }
         }
     })
@@ -479,7 +479,7 @@ async fn a_device_is_never_handed_back_its_own_key_group_frames() {
                     break;
                 };
                 if frame.message.governance_workspace().is_some() {
-                    handed.push(frame.message);
+                    handed.push(frame.message.clone());
                 }
             }
         })

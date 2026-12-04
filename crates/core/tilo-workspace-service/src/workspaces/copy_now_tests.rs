@@ -17,7 +17,7 @@ async fn a_workspace_kept_here_reads_while_its_lock_and_the_registry_are_held() 
 
     // Held as a long change holds them: the workspace's own lock and the service's list.
     let hosted = state.lock().await;
-    let listed = workspaces.inner.workspaces.lock().await;
+    let listed = workspaces.inner.workspaces.write_lock_shard(&workspace);
     let copy = workspaces
         .copy_now(id)
         .expect("the workspace reads while its lock is held");

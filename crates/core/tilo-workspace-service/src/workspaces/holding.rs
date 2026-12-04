@@ -332,7 +332,7 @@ impl Workspaces {
         // that arrive together take the workspace in once, and the second finds the first's copy
         // rather than adopting a second one that writes as the same device.
         let holding = self.inner.member.holding.lock().await;
-        let held = self.inner.workspaces.lock().await.get(&workspace).cloned();
+        let held = self.inner.workspaces.get(&workspace);
         let state = if let Some(held) = held {
             let member = {
                 let copy = held.lock().await;
