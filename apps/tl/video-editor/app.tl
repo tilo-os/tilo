@@ -150,6 +150,9 @@ type Clip (title: name, untitled: "Clip") {
     crop_right: Float = 0.0
     crop_top: Float = 0.0
     crop_bottom: Float = 0.0
+    corner_radius: Float = 0.0
+    shadow_opacity: Float = 0.0
+    border_width: Float = 0.0
     effects: Collection<Effect>
     key_enabled: Bool = false
     key_tolerance: Float = 0.22
@@ -446,6 +449,9 @@ type ShotClip {
     crop_right: Float
     crop_top: Float
     crop_bottom: Float
+    corner_radius: Float
+    shadow_opacity: Float
+    border_width: Float
     /// One JSON text an effect, in stack order.
     effects: List<Text>
     /// One channel's tone curve: its points' x and y, each 0..1, in ascending x.
@@ -599,6 +605,9 @@ type SavedClip {
     crop_right: Float = 0.0
     crop_top: Float = 0.0
     crop_bottom: Float = 0.0
+    corner_radius: Float = 0.0
+    shadow_opacity: Float = 0.0
+    border_width: Float = 0.0
     key_enabled: Bool = false
     key_tolerance: Float = 0.22
     key_softness: Float = 0.1
@@ -784,6 +793,9 @@ fn shot_clip(c: Clip) -> ShotClip {
         crop_right: c.crop_right,
         crop_top: c.crop_top,
         crop_bottom: c.crop_bottom,
+        corner_radius: c.corner_radius,
+        shadow_opacity: c.shadow_opacity,
+        border_width: c.border_width,
         effects: c.effects.map(
             e -> json.encode(ShotEffect(effect_id: e.id(), form: e.form, amount: e.amount)),
         ),
@@ -906,6 +918,9 @@ fn saved_clip(p: Project, c: Clip) -> SavedClip {
         crop_right: c.crop_right,
         crop_top: c.crop_top,
         crop_bottom: c.crop_bottom,
+        corner_radius: c.corner_radius,
+        shadow_opacity: c.shadow_opacity,
+        border_width: c.border_width,
         key_enabled: c.key_enabled,
         key_tolerance: c.key_tolerance,
         key_softness: c.key_softness,
@@ -983,6 +998,9 @@ action restore_clip(
             crop_right: c.crop_right,
             crop_top: c.crop_top,
             crop_bottom: c.crop_bottom,
+            corner_radius: c.corner_radius,
+            shadow_opacity: c.shadow_opacity,
+            border_width: c.border_width,
             key_enabled: c.key_enabled,
             key_tolerance: c.key_tolerance,
             key_softness: c.key_softness,
@@ -1391,6 +1409,9 @@ fn one_source(m: Media) -> Shot {
                     crop_right: 0.0,
                     crop_top: 0.0,
                     crop_bottom: 0.0,
+                    corner_radius: 0.0,
+                    shadow_opacity: 0.0,
+                    border_width: 0.0,
                     effects: [],
                     keys: [],
                     key_enabled: false,
@@ -1431,7 +1452,7 @@ action hear(m: Media) {
 
 /// The frame the preview shows at `at`, drawn by the engine.
 action draw_still(p: Project, at: Float) {
-    let width = 640
+    let width = 960
     let height = (width.to_float() * p.height.to_float() / p.width.to_float().max(1.0))
         .round()
         .max(16)
@@ -1613,17 +1634,26 @@ action open_project_file(e: Editor, file: File) -> Project (
             return p
         }
     }
+    import_project_json(e, text)
+}
+
+/// Opens a saved `.tlvp` project from its JSON text: one undoable edit that makes the cut it holds.
+action import_project_json(e: Editor, text: Text) -> Project (
+    icon: .file_plus,
+    label: "Import project JSON",
+    did: "opened a project",
+) {
     let cut = match json.decode<Saved>(text) {
         .ok(cut) => cut,
         .err(why) => {
-            let p = e.projects.insert(Project(name: file.name))
+            let p = e.projects.insert(Project(name: std.say("Untitled project")))
             trouble(p, why)
             return p
         }
     }
     let p = e.projects.insert(
         Project(
-            name: if cut.name == "" { file.name } else { cut.name },
+            name: if cut.name == "" { std.say("Untitled project") } else { cut.name },
             fps: cut.fps,
             width: cut.width,
             height: cut.height,
@@ -2300,6 +2330,9 @@ enum Look {
     crop_right
     crop_top
     crop_bottom
+    corner_radius
+    shadow_opacity
+    border_width
     key_tolerance
     key_softness
     key_spill
@@ -2366,6 +2399,15 @@ action set_look(c: Clip, look: Look, value: Float) (did: "changed a clip's look"
         }
         .crop_bottom => {
             c.crop_bottom = value.clamp(0.0, 0.95)
+        }
+        .corner_radius => {
+            c.corner_radius = value.clamp(0.0, 0.5)
+        }
+        .shadow_opacity => {
+            c.shadow_opacity = value.clamp(0.0, 1.0)
+        }
+        .border_width => {
+            c.border_width = value.clamp(0.0, 0.02)
         }
         .key_tolerance => {
             c.key_tolerance = value.clamp(0.0, 1.0)
@@ -2464,6 +2506,9 @@ fn plain_frame(c: Clip) -> Bool {
         and c.crop_right == 0.0
         and c.crop_top == 0.0
         and c.crop_bottom == 0.0
+        and c.corner_radius == 0.0
+        and c.shadow_opacity == 0.0
+        and c.border_width == 0.0
 }
 
 /// Fills the frame with the picture as it comes: every crop, scaling, turn and move taken
@@ -2481,6 +2526,9 @@ action fill_frame(c: Clip) (icon: .maximize, label: "Fill frame") {
     c.crop_right = 0.0
     c.crop_top = 0.0
     c.crop_bottom = 0.0
+    c.corner_radius = 0.0
+    c.shadow_opacity = 0.0
+    c.border_width = 0.0
     redraw_clip(c)
 }
 
@@ -2800,7 +2848,15 @@ action set_interp(k: Key, interp: Text) {
 fn interp_words(name: Text) -> Text {
     if name == "hold" {
         std.say("Hold")
-    } else if name == "ease" { std.say("Ease") } else { std.say("Linear") }
+    } else if name == "ease" {
+        std.say("Ease")
+    } else if name == "ease_in" {
+        std.say("Ease in")
+    } else if name == "ease_out" {
+        std.say("Ease out")
+    } else if name == "ease_in_out" {
+        std.say("Ease in & out")
+    } else if name == "ease_out_expo" { std.say("Ease out expo") } else { std.say("Linear") }
 }
 
 /// Takes the colour of the cut's frame where the person pointed, as the key that removes it.
@@ -3602,14 +3658,15 @@ template view editor_workspace(e: Editor, p: Project) {
                 on press: file.choose(
                     import_one(p),
                     accept: [
-                        "video/mp4",
-                        "video/quicktime",
-                        "video/x-matroska",
-                        "video/webm",
-                        "audio/mpeg",
-                        "audio/wav",
-                        "image/png",
-                        "image/jpeg",
+                        ".mp4",
+                        ".mov",
+                        ".mkv",
+                        ".webm",
+                        ".mp3",
+                        ".wav",
+                        ".png",
+                        ".jpg",
+                        ".jpeg",
                     ],
                 )
             }
@@ -3663,14 +3720,15 @@ template view editor_workspace(e: Editor, p: Project) {
                         on choose: file.choose(
                             import_one(p),
                             accept: [
-                                "video/mp4",
-                                "video/quicktime",
-                                "video/x-matroska",
-                                "video/webm",
-                                "audio/mpeg",
-                                "audio/wav",
-                                "image/png",
-                                "image/jpeg",
+                                ".mp4",
+                                ".mov",
+                                ".mkv",
+                                ".webm",
+                                ".mp3",
+                                ".wav",
+                                ".png",
+                                ".jpg",
+                                ".jpeg",
                             ],
                         )
                     }
@@ -3769,17 +3827,11 @@ template view editor_workspace(e: Editor, p: Project) {
             stack(gap: .related, padding: .related, fill) {
                 // The preview monitor: live composited stream while playing, still frame when
                 // paused, or a clean prompt to add footage when empty.
-                stack(gap: .tight, align: .center, fill) {
+                stack(gap: .tight, fill) {
                     if p.live != "" {
-                        ui.Image(
-                            "tilo-live://{p.live}",
-                            alt: p.name,
-                            fit: .contain,
-                            min: 12rem,
-                            max: 26rem,
-                        )
+                        ui.Image("tilo-live://{p.live}", alt: p.name, fit: .contain, fill)
                     } else if p.still != "" {
-                        ui.Image(p.still, alt: p.name, fit: .contain, min: 12rem, max: 26rem)
+                        ui.Image(p.still, alt: p.name, fit: .contain, fill)
                     } else {
                         ui.EmptyState(
                             std.say("Nothing to show yet"),
@@ -4712,6 +4764,36 @@ template view inspector(
                 ) {
                     on change(v): set_look(c, .crop_bottom, v)
                 }
+                ui.Slider(
+                    bind: c.corner_radius,
+                    label: std.say("Corner radius"),
+                    min: 0.0,
+                    max: 0.25,
+                    step: 0.005,
+                    shows_value: true,
+                ) {
+                    on change(v): set_look(c, .corner_radius, v)
+                }
+                ui.Slider(
+                    bind: c.shadow_opacity,
+                    label: std.say("Elevation shadow"),
+                    min: 0.0,
+                    max: 1.0,
+                    step: 0.02,
+                    shows_value: true,
+                ) {
+                    on change(v): set_look(c, .shadow_opacity, v)
+                }
+                ui.Slider(
+                    bind: c.border_width,
+                    label: std.say("Hairline border"),
+                    min: 0.0,
+                    max: 0.01,
+                    step: 0.0005,
+                    shows_value: true,
+                ) {
+                    on change(v): set_look(c, .border_width, v)
+                }
                 // The way back: the picture as the source comes, filling what the frame gives
                 // it. Offered only where there is something to take back.
                 ui.Button(std.say("Fill frame"), icon: .maximize) {
@@ -4916,6 +4998,24 @@ template view inspector(
                             }
                             ui.MenuItem(std.say("Ease"), checked: k.interp == "ease") {
                                 on choose: set_interp(k, "ease")
+                            }
+                            ui.MenuItem(std.say("Ease in"), checked: k.interp == "ease_in") {
+                                on choose: set_interp(k, "ease_in")
+                            }
+                            ui.MenuItem(std.say("Ease out"), checked: k.interp == "ease_out") {
+                                on choose: set_interp(k, "ease_out")
+                            }
+                            ui.MenuItem(
+                                std.say("Ease in & out"),
+                                checked: k.interp == "ease_in_out",
+                            ) {
+                                on choose: set_interp(k, "ease_in_out")
+                            }
+                            ui.MenuItem(
+                                std.say("Ease out expo"),
+                                checked: k.interp == "ease_out_expo",
+                            ) {
+                                on choose: set_interp(k, "ease_out_expo")
                             }
                         }
                         ui.Button(

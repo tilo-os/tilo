@@ -236,8 +236,13 @@ fn still(device: &Device, input: &str) -> Result<String, String> {
         height: ask.height.clamp(16, 4096),
     };
     let png = video_picture::render::render_still(&project, &settings)?;
-    let kept = device.keep_content("frame.png", "image/png", &png)?;
-    Ok(serde_json::json!({ "url": format!("tilo-blob://{}", kept.hash) }).to_string())
+    let url = if png.len() <= 512 * 1024 {
+        format!("data:image/png;base64,{}", encode_base64(&png))
+    } else {
+        let kept = device.keep_content("frame.png", "image/png", &png)?;
+        format!("tilo-blob://{}", kept.hash)
+    };
+    Ok(serde_json::json!({ "url": url }).to_string())
 }
 
 /// One source's picture at `at`, kept as a picture in the content store: a bin swatch or a
@@ -989,6 +994,18 @@ fn next_job_id() -> String {
 fn scratch_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
+        // Inside the app sandbox, Landlock grants writes under
+        // $TILO_TILOLANG_PROCESS_STORAGE (background worker) or
+        // $XDG_RUNTIME_DIR (window process), not /tmp.
+        for key in ["TILO_TILOLANG_PROCESS_STORAGE", "XDG_RUNTIME_DIR"] {
+            if let Some(base) = std::env::var_os(key).filter(|v| !v.is_empty()) {
+                let dir =
+                    PathBuf::from(base).join(format!("tilo-video-engine-{}", std::process::id()));
+                if std::fs::create_dir_all(&dir).is_ok() {
+                    return dir;
+                }
+            }
+        }
         let dir = std::env::temp_dir().join(format!("tilo-video-engine-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir
@@ -1000,9 +1017,88 @@ fn reads<T: for<'de> Deserialize<'de>>(input: &str) -> Result<T, String> {
     serde_json::from_str(input).map_err(|error| format!("the request does not read: {error}"))
 }
 
+/// Detect a media file extension from leading magic bytes so decoders that
+/// switch on extension (like still PNG/JPEG loaders) recognize laid-out blobs.
+fn sniff_ext(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        ".png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        ".jpg"
+    } else if bytes.get(0..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
+        ".wav"
+    } else if bytes.get(4..8) == Some(b"ftyp") {
+        ".mp4"
+    } else {
+        ""
+    }
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len().saturating_mul(3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u32 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => u32::from(b.saturating_sub(b'A')),
+            b'a'..=b'z' => u32::from(b.saturating_sub(b'a').saturating_add(26)),
+            b'0'..=b'9' => u32::from(b.saturating_sub(b'0').saturating_add(52)),
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return Err("invalid base64 data URI".to_owned()),
+        };
+        buf = (buf << 6) | val;
+        bits = bits.saturating_add(6);
+        if bits >= 8 {
+            bits = bits.saturating_sub(8);
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
+    let enc = |idx: u32| -> char {
+        TABLE
+            .get((idx & 0x3F) as usize)
+            .copied()
+            .map_or('=', char::from)
+    };
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk.first().copied().unwrap_or(0));
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(enc(n >> 18));
+        out.push(enc(n >> 12));
+        out.push(if chunk.len() > 1 { enc(n >> 6) } else { '=' });
+        out.push(if chunk.len() > 2 { enc(n) } else { '=' });
+    }
+    out
+}
+
 /// A source's bytes as a file this device can decode: what a `tilo-blob://` address names,
-/// laid out once, or a path already here.
+/// an inline `data:` URI laid out once, or a path already here.
 fn media_path(device: &Device, url: &str) -> Result<PathBuf, String> {
+    if let Some(rest) = url.strip_prefix("data:")
+        && let Some((_, b64)) = rest.split_once(";base64,")
+    {
+        let bytes = decode_base64(b64)?;
+        let ext = sniff_ext(&bytes);
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in &bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        let file = scratch_dir().join(format!("data-{h:016x}{ext}"));
+        if !file.exists() {
+            std::fs::write(&file, &bytes)
+                .map_err(|error| format!("the source cannot be laid out: {error}"))?;
+        }
+        return Ok(file);
+    }
     let hash = url.strip_prefix("tilo-blob://");
     let Some(hash) = hash else {
         let path = Path::new(url);
@@ -1012,15 +1108,15 @@ fn media_path(device: &Device, url: &str) -> Result<PathBuf, String> {
         return Err(format!("`{url}` is not a file on this device"));
     };
     let dir = scratch_dir();
-    let file = dir.join(format!("source-{hash}"));
-    if file.exists() {
-        return Ok(file);
-    }
     let bytes = device
         .read(url)
         .map_err(|_| "that source's bytes are not on this device yet".to_owned())?;
-    std::fs::write(&file, bytes)
-        .map_err(|error| format!("the source cannot be laid out: {error}"))?;
+    let ext = sniff_ext(&bytes);
+    let file = dir.join(format!("source-{hash}{ext}"));
+    if !file.exists() {
+        std::fs::write(&file, bytes)
+            .map_err(|error| format!("the source cannot be laid out: {error}"))?;
+    }
     Ok(file)
 }
 
@@ -1105,6 +1201,26 @@ struct ShotMedia {
     italic: bool,
     #[serde(default)]
     backdrop: f64,
+    #[serde(default)]
+    weight: u16,
+    #[serde(default)]
+    tracking: f64,
+    #[serde(default)]
+    line_height: f64,
+    #[serde(default = "backdrop_color_default")]
+    backdrop_color: [f64; 4],
+    #[serde(default)]
+    plate_padding: f64,
+    #[serde(default = "plate_radius_default")]
+    plate_radius: f64,
+}
+
+fn backdrop_color_default() -> [f64; 4] {
+    [0.0, 0.0, 0.0, 1.0]
+}
+
+fn plate_radius_default() -> f64 {
+    0.012
 }
 
 fn kind_video() -> String {
@@ -1208,6 +1324,18 @@ struct ShotClip {
     crop_top: Option<f64>,
     #[serde(default)]
     crop_bottom: Option<f64>,
+    #[serde(default)]
+    corner_radius: Option<f64>,
+    #[serde(default)]
+    shadow_opacity: Option<f64>,
+    #[serde(default)]
+    shadow_blur: Option<f64>,
+    #[serde(default)]
+    shadow_offset_y: Option<f64>,
+    #[serde(default)]
+    border_width: Option<f64>,
+    #[serde(default)]
+    border_color: Option<[f64; 4]>,
     #[serde(default)]
     effects: Vec<String>,
     /// One channel's tone curve: its points' x and y, each 0..1, in ascending x.
@@ -1435,6 +1563,12 @@ fn media_item(media: ShotMedia, device: Option<&Device>) -> model::MediaItem {
             bold: media.bold,
             italic: media.italic,
             backdrop: media.backdrop,
+            weight: media.weight,
+            tracking: media.tracking,
+            line_height: media.line_height,
+            backdrop_color: media.backdrop_color,
+            plate_padding: media.plate_padding,
+            plate_radius: media.plate_radius,
         }),
         has_audio: media.has_audio,
     }
@@ -1517,6 +1651,12 @@ fn clip_of(clip: ShotClip) -> Result<model::Clip, String> {
             crop_right: clip.crop_right.unwrap_or(0.0),
             crop_top: clip.crop_top.unwrap_or(0.0),
             crop_bottom: clip.crop_bottom.unwrap_or(0.0),
+            corner_radius: clip.corner_radius.unwrap_or(0.0),
+            shadow_opacity: clip.shadow_opacity.unwrap_or(0.0),
+            shadow_blur: clip.shadow_blur.unwrap_or(0.035),
+            shadow_offset_y: clip.shadow_offset_y.unwrap_or(0.012),
+            border_width: clip.border_width.unwrap_or(0.0),
+            border_color: clip.border_color.unwrap_or([1.0, 1.0, 1.0, 0.14]),
         },
         speed: model::Speed {
             rate: clip

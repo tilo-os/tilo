@@ -182,6 +182,38 @@ pub struct Transform {
     pub crop_right: f64,
     pub crop_top: f64,
     pub crop_bottom: f64,
+    /// Rounded corner radius as a fraction of the layer's shorter displayed
+    /// edge (`0.0` = sharp rectangle, `0.025` ≈ 18 px on a 720p window).
+    #[serde(default)]
+    pub corner_radius: f64,
+    /// Soft elevation shadow opacity behind the layer's rounded frame (`0.0` = off).
+    #[serde(default)]
+    pub shadow_opacity: f64,
+    /// Softness of the elevation shadow as a fraction of the frame height.
+    #[serde(default = "default_shadow_blur")]
+    pub shadow_blur: f64,
+    /// Vertical offset of the elevation shadow as a fraction of the frame height.
+    #[serde(default = "default_shadow_offset_y")]
+    pub shadow_offset_y: f64,
+    /// Architectural hairline border width along the rounded frame, as a fraction
+    /// of the frame height (`0.0` = off).
+    #[serde(default)]
+    pub border_width: f64,
+    /// Straight RGBA colour of the hairline border.
+    #[serde(default = "default_border_color")]
+    pub border_color: [f64; 4],
+}
+
+fn default_shadow_blur() -> f64 {
+    0.035
+}
+
+fn default_shadow_offset_y() -> f64 {
+    0.012
+}
+
+fn default_border_color() -> [f64; 4] {
+    [1.0, 1.0, 1.0, 0.14]
 }
 
 impl Default for Transform {
@@ -198,6 +230,12 @@ impl Default for Transform {
             crop_right: 0.0,
             crop_top: 0.0,
             crop_bottom: 0.0,
+            corner_radius: 0.0,
+            shadow_opacity: 0.0,
+            shadow_blur: default_shadow_blur(),
+            shadow_offset_y: default_shadow_offset_y(),
+            border_width: 0.0,
+            border_color: default_border_color(),
         }
     }
 }
@@ -215,6 +253,9 @@ impl Transform {
             && (self.anchor_x - 0.5).abs() < 1e-9
             && (self.anchor_y - 0.5).abs() < 1e-9
             && !self.is_cropped()
+            && self.corner_radius.abs() < 1e-9
+            && self.shadow_opacity.abs() < 1e-9
+            && self.border_width.abs() < 1e-9
     }
 
     pub fn is_cropped(&self) -> bool {
@@ -261,6 +302,40 @@ impl Transform {
             scale_y: s,
             pos_x: corner.0.clamp(-1.0, 1.0) * off,
             pos_y: corner.1.clamp(-1.0, 1.0) * off,
+            ..Self::default()
+        }
+    }
+
+    /// Camera zoom-to-rect: scales and pans a full-frame source so the
+    /// normalised sub-rectangle `(left, top, right, bottom)` (in `0..=1`)
+    /// fills the output frame uniformly.
+    pub fn zoom_to_rect(left: f64, top: f64, right: f64, bottom: f64) -> Self {
+        let w = (right - left).abs().max(1e-4);
+        let h = (bottom - top).abs().max(1e-4);
+        let scale = (1.0 / w).min(1.0 / h);
+        let cx = (left + right) * 0.5;
+        let cy = (top + bottom) * 0.5;
+        Self {
+            scale_x: scale,
+            scale_y: scale,
+            pos_x: (0.5 - cx) * scale,
+            pos_y: (0.5 - cy) * scale,
+            ..Self::default()
+        }
+    }
+
+    /// Inverse of `zoom_to_rect`: scales and positions the full source so it
+    /// sits inside the normalised target viewport rectangle `(left, top, right, bottom)`.
+    pub fn fit_into_rect(left: f64, top: f64, right: f64, bottom: f64) -> Self {
+        let w = (right - left).abs().clamp(1e-4, 1.0);
+        let h = (bottom - top).abs().clamp(1e-4, 1.0);
+        let cx = (left + right) * 0.5;
+        let cy = (top + bottom) * 0.5;
+        Self {
+            scale_x: w,
+            scale_y: h,
+            pos_x: cx - 0.5,
+            pos_y: cy - 0.5,
             ..Self::default()
         }
     }
@@ -559,6 +634,22 @@ impl Mask {
         self.shape != MaskShape::None
     }
 
+    /// Crisp zero-feather clip-rect mask in normalised frame coordinates `(left, top, right, bottom)`.
+    pub fn clip_rect(left: f64, top: f64, right: f64, bottom: f64) -> Self {
+        let w = (right - left).clamp(0.0, 1.0);
+        let h = (bottom - top).clamp(0.0, 1.0);
+        Self {
+            shape: MaskShape::Rect,
+            x: (left + right) * 0.5 - 0.5,
+            y: (top + bottom) * 0.5 - 0.5,
+            w,
+            h,
+            rotation: 0.0,
+            feather: 0.0,
+            invert: false,
+        }
+    }
+
     /// For a source of aspect `src_aspect` inside a frame of aspect `frame_aspect`. This is
     /// what makes "round off my picture-in-picture" one click.
     pub fn over(
@@ -712,9 +803,40 @@ pub struct TextSource {
     pub bold: bool,
     #[serde(default)]
     pub italic: bool,
-    /// Opacity of a full-frame backing plate behind the text, 0 = none.
+    /// Opacity of a backing plate behind the text, 0 = none.
+    /// When `plate_padding > 0`, draws a tight rounded plate around the text
+    /// block; otherwise covers the full frame.
     #[serde(default)]
     pub backdrop: f64,
+    /// Optional explicit font weight (400 regular, 500 medium, 600 semibold,
+    /// 700 bold). `0` falls back to `bold` (700 when true, 400 when false).
+    #[serde(default)]
+    pub weight: u16,
+    /// Letter-spacing in `em` (e.g. `-0.035` for tight display headlines,
+    /// `0.06` for spaced mono kickers).
+    #[serde(default)]
+    pub tracking: f64,
+    /// Line-height multiplier (`<= 0.0` defaults to `1.25`).
+    #[serde(default)]
+    pub line_height: f64,
+    /// Straight RGBA colour of the backdrop or backing plate (defaults to black).
+    #[serde(default = "default_backdrop_color")]
+    pub backdrop_color: [f64; 4],
+    /// Padding around the text block when drawing a fitted backing plate, as a
+    /// fraction of the frame height (`0.0` = full-frame backdrop).
+    #[serde(default)]
+    pub plate_padding: f64,
+    /// Corner radius of the fitted backing plate, as a fraction of the frame height.
+    #[serde(default = "default_plate_radius")]
+    pub plate_radius: f64,
+}
+
+fn default_backdrop_color() -> [f64; 4] {
+    [0.0, 0.0, 0.0, 1.0]
+}
+
+fn default_plate_radius() -> f64 {
+    0.012
 }
 
 impl Default for TextSource {
@@ -728,6 +850,12 @@ impl Default for TextSource {
             bold: true,
             italic: false,
             backdrop: 0.0,
+            weight: 0,
+            tracking: 0.0,
+            line_height: 0.0,
+            backdrop_color: default_backdrop_color(),
+            plate_padding: 0.0,
+            plate_radius: default_plate_radius(),
         }
     }
 }
@@ -743,7 +871,7 @@ impl TextSource {
     /// The frame size is the caller's to add.
     pub fn raster_key(&self) -> String {
         format!(
-            "{}|{:.5}|{:?}|{}|{}|{}|{}|{:.4}",
+            "{}|{:.5}|{:?}|{}|{}|{}|{}|{:.4}|{}|{:.4}|{:.4}|{:?}|{:.4}|{:.4}",
             self.content,
             self.size,
             self.color,
@@ -752,6 +880,12 @@ impl TextSource {
             self.bold,
             self.italic,
             self.backdrop,
+            self.weight,
+            self.tracking,
+            self.line_height,
+            self.backdrop_color,
+            self.plate_padding,
+            self.plate_radius,
         )
     }
 }
@@ -4440,6 +4574,25 @@ mod link_tests {
                 let copy = p.paste_clip(clip, track, 30.0);
                 assert!(p.clip(copy).expect("the copy").link.is_none());
                 assert!(!p.is_linked(copy));
+            }
+            {
+                // Motion-design camera helpers: zoom_to_rect, fit_into_rect, and clip_rect.
+                let z = Transform::zoom_to_rect(0.25, 0.25, 0.75, 0.75);
+                assert!((z.scale_x - 2.0).abs() < 1e-9);
+                assert!((z.scale_y - 2.0).abs() < 1e-9);
+                assert!(z.pos_x.abs() < 1e-9 && z.pos_y.abs() < 1e-9);
+
+                let f = Transform::fit_into_rect(0.1, 0.2, 0.7, 0.6);
+                assert!((f.scale_x - 0.6).abs() < 1e-9);
+                assert!((f.scale_y - 0.4).abs() < 1e-9);
+                assert!((f.pos_x - (-0.1)).abs() < 1e-9);
+                assert!((f.pos_y - (-0.1)).abs() < 1e-9);
+
+                let m = Mask::clip_rect(0.0, 0.2, 1.0, 0.8);
+                assert_eq!(m.shape, MaskShape::Rect);
+                assert!((m.w - 1.0).abs() < 1e-9);
+                assert!((m.h - 0.6).abs() < 1e-9);
+                assert!(m.feather.abs() < 1e-9);
             }
         }
     }

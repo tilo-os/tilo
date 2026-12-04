@@ -56,8 +56,14 @@ struct Params {
     // x/y: full extent as a fraction of the frame, z: feather, w: invert
     mask_b: vec4<f32>,
     // Tone curve — x: 1 when this layer has a baked table, y: which row of
-    // the LUT texture is this layer's. z/w unused.
+    // the LUT texture is this layer's, z: hairline border width (frame height fraction), w: unused.
     lut: vec4<f32>,
+    // Layer framing — x: corner radius (fraction of shorter displayed edge),
+    // y: elevation shadow opacity, z: shadow blur (frame height fraction),
+    // w: shadow vertical offset (frame height fraction).
+    frame_style: vec4<f32>,
+    // Hairline border straight RGBA.
+    border_color: vec4<f32>,
     // per effect — x: kind, y: amount
     effects: array<vec4<f32>, 8>,
 };
@@ -275,6 +281,13 @@ fn wipe_mask(uv: vec2<f32>, dir: f32, progress: f32, soft: f32) -> f32 {
     return 1.0 - smoothstep(edge - s, edge + s, axis);
 }
 
+// Exact signed distance to a rounded rectangle centred at the origin,
+// with half-extents `b` and corner radius `r`, in isotropic frame-height units.
+fn sd_rounded_box(pt: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(pt) - b + vec2<f32>(r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
+}
+
 @compute @workgroup_size(8, 8)
 fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     let w = u32(p.frame.x);
@@ -332,10 +345,52 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
                             sign_nz(denom.y) * max(abs(denom.y), 1e-6))
         + p.xform_b.yz;
 
+    // Layer framing: rounded corners, elevation shadow, and architectural hairline.
+    let corner_r_frac = clamp(p.frame_style.x, 0.0, 0.5);
+    let shadow_op = clamp(p.frame_style.y, 0.0, 1.0);
+    let border_w = max(p.lut.z, 0.0);
+    let has_framing = corner_r_frac > 1e-5 || shadow_op > 1e-5 || border_w > 1e-5;
+    let px_h = 1.0 / max(f32(h), 1.0);
+    let aa = px_h * 0.85;
+
+    var sd_box = -1.0;
+    var layer_shape_cov = 1.0;
+    if (has_framing && abs(denom.x) >= 1e-6 && abs(denom.y) >= 1e-6) {
+        let disp_w = abs(denom.x) * fa;
+        let disp_h = abs(denom.y);
+        let crop_center = vec2<f32>((p.crop.x + p.crop.z) * 0.5, (p.crop.y + p.crop.w) * 0.5);
+        let crop_half_uv = vec2<f32>((p.crop.z - p.crop.x) * 0.5, (p.crop.w - p.crop.y) * 0.5);
+        let box_half = vec2<f32>(crop_half_uv.x * disp_w, crop_half_uv.y * disp_h);
+        let p_local = vec2<f32>((fit.x - crop_center.x) * disp_w, (fit.y - crop_center.y) * disp_h);
+        let min_side = min(box_half.x, box_half.y) * 2.0;
+        let radius = corner_r_frac * min_side;
+        sd_box = sd_rounded_box(p_local, box_half, radius);
+
+        if (shadow_op > 1e-5) {
+            let s_blur = max(p.frame_style.z, px_h * 2.0);
+            let s_off = p.frame_style.w;
+            let sd_s = sd_rounded_box(p_local - vec2<f32>(0.0, s_off), box_half, radius);
+            let s_falloff = exp(-max(sd_s, 0.0) * 2.6 / s_blur)
+                          * smoothstep(s_blur * 2.2, -s_blur * 0.25, sd_s);
+            var shadow_cov = shadow_op * s_falloff * clamp(p.grade.w, 0.0, 1.0);
+            shadow_cov = shadow_cov * mask_cover(uv, fa);
+            if (p.src.z > 0.5) {
+                shadow_cov = shadow_cov * wipe_mask(uv, p.src.w, p.wipe.x, p.wipe.y);
+            }
+            base = mix(base, vec3<f32>(0.0), clamp(shadow_cov, 0.0, 1.0));
+        }
+
+        if (corner_r_frac > 1e-5 || border_w > 1e-5) {
+            layer_shape_cov = 1.0 - smoothstep(-aa, aa, sd_box);
+        }
+    }
+
     // Outside the source, or outside the crop rect, the layer contributes
     // nothing — so lower layers, or the letterbox black, stay visible.
     if (fit.x < p.crop.x || fit.x > p.crop.z || fit.y < p.crop.y || fit.y > p.crop.w) {
         cov = 0.0;
+    } else if (has_framing) {
+        cov = cov * layer_shape_cov;
     }
 
     var col: vec3<f32>;
@@ -367,6 +422,11 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     let n = min(i32(p.palette.w + 0.5), MAX_EFFECTS);
     for (var i = 0; i < n; i = i + 1) {
         col = apply_effect(col, p.effects[i].x, p.effects[i].y, uv);
+    }
+    if (border_w > 1e-5 && has_framing) {
+        let inner = smoothstep(-border_w - aa, -border_w + aa, sd_box);
+        let border_a = clamp(inner * p.border_color.a, 0.0, 1.0);
+        col = mix(col, p.border_color.rgb, border_a);
     }
     // The shape mask is the last thing to cut coverage before the
     // transition's own: it limits where this layer lands in the frame,

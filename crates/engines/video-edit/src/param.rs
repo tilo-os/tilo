@@ -14,17 +14,42 @@ pub enum Interp {
     Linear,
     /// Hold this key's value until the next key, then jump.
     Hold,
+    /// Smoothstep: zero slope at both ends.
     Ease,
+    /// Cubic ease-in: gentle start, crisp exit.
+    EaseIn,
+    /// Cubic ease-out: crisp arrival, quiet settle.
+    EaseOut,
+    /// Cubic S-curve: stronger deceleration at both ends than smoothstep.
+    EaseInOut,
+    /// Normalized exponential ease-out: architectural snap-and-settle.
+    EaseOutExpo,
+    /// Underdamped spring: crisp pop with subtle tactile overshoot, normalized to f(0)=0, f(1)=1.
+    Spring,
 }
 
 impl Interp {
-    pub const ALL: [Interp; 3] = [Interp::Linear, Interp::Hold, Interp::Ease];
+    pub const ALL: [Interp; 8] = [
+        Interp::Linear,
+        Interp::Hold,
+        Interp::Ease,
+        Interp::EaseIn,
+        Interp::EaseOut,
+        Interp::EaseInOut,
+        Interp::EaseOutExpo,
+        Interp::Spring,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Interp::Linear => "linear",
             Interp::Hold => "hold",
             Interp::Ease => "ease",
+            Interp::EaseIn => "ease_in",
+            Interp::EaseOut => "ease_out",
+            Interp::EaseInOut => "ease_in_out",
+            Interp::EaseOutExpo => "ease_out_expo",
+            Interp::Spring => "spring",
         }
     }
     pub fn message(self) -> &'static str {
@@ -32,14 +57,29 @@ impl Interp {
             Interp::Linear => "video-editor-interp-linear",
             Interp::Hold => "video-editor-interp-hold",
             Interp::Ease => "video-editor-interp-ease",
+            Interp::EaseIn => "video-editor-interp-ease-in",
+            Interp::EaseOut => "video-editor-interp-ease-out",
+            Interp::EaseInOut => "video-editor-interp-ease-in-out",
+            Interp::EaseOutExpo => "video-editor-interp-ease-out-expo",
+            Interp::Spring => "video-editor-interp-spring",
         }
     }
     pub fn from_name(s: &str) -> Self {
         match s {
             "hold" | "step" | "constant" => Interp::Hold,
             "ease" | "smooth" => Interp::Ease,
+            "ease_in" | "ease-in" | "in" => Interp::EaseIn,
+            "ease_out" | "ease-out" | "out" => Interp::EaseOut,
+            "ease_in_out" | "ease-in-out" | "in_out" => Interp::EaseInOut,
+            "ease_out_expo" | "ease-out-expo" | "expo" => Interp::EaseOutExpo,
+            "spring" | "bounce" | "overshoot" => Interp::Spring,
             _ => Interp::Linear,
         }
+    }
+
+    /// Evaluate the normalized curve for `u` in `0..=1`.
+    pub fn eval(self, u: f64) -> f64 {
+        self.shape(u)
     }
 
     fn shape(self, u: f64) -> f64 {
@@ -49,6 +89,38 @@ impl Interp {
             Interp::Hold => 0.0,
             // smoothstep: zero slope at both ends.
             Interp::Ease => u * u * (3.0 - 2.0 * u),
+            Interp::EaseIn => u * u * u,
+            Interp::EaseOut => {
+                let inv = 1.0 - u;
+                1.0 - inv * inv * inv
+            }
+            Interp::EaseInOut => {
+                if u < 0.5 {
+                    4.0 * u * u * u
+                } else {
+                    let inv = -2.0 * u + 2.0;
+                    1.0 - (inv * inv * inv) * 0.5
+                }
+            }
+            Interp::EaseOutExpo => {
+                // Normalised so f(0) = 0 and f(1) = 1 exactly.
+                const NORM: f64 = 1.0 - 0.000_976_562_5; // 1 - 2^-10
+                (1.0 - 2.0_f64.powf(-10.0 * u)) / NORM
+            }
+            Interp::Spring => {
+                if u <= 0.0 {
+                    return 0.0;
+                }
+                if u >= 1.0 {
+                    return 1.0;
+                }
+                // Underdamped harmonic oscillator (zeta ~ 0.65, omega ~ 7.6):
+                // ~4.5% overshoot around u = 0.52, settling cleanly at 1.0.
+                let decay = (-6.2 * u).exp();
+                let raw = 1.0 - decay * ((7.6 * u).cos() + 0.55 * (7.6 * u).sin());
+                let end = 1.0 - (-6.2_f64).exp() * (7.6_f64.cos() + 0.55 * 7.6_f64.sin());
+                raw / end
+            }
         }
     }
 }
@@ -590,7 +662,29 @@ mod tests {
             {
                 for i in Interp::ALL {
                     assert_eq!(Interp::from_name(i.as_str()), i);
+                    assert!(
+                        (i.shape(0.0) - 0.0).abs() < 1e-9,
+                        "{i:?} starts at 0, got {}",
+                        i.shape(0.0)
+                    );
+                    if i != Interp::Hold {
+                        assert!(
+                            (i.shape(1.0) - 1.0).abs() < 1e-9,
+                            "{i:?} ends at 1, got {}",
+                            i.shape(1.0)
+                        );
+                    }
                 }
+                // EaseOut and EaseOutExpo arrive quickly and decelerate into 1.0.
+                assert!(Interp::EaseOut.shape(0.25) > 0.5);
+                assert!(Interp::EaseOutExpo.shape(0.25) > Interp::EaseOut.shape(0.25));
+                // EaseIn starts slowly and accelerates.
+                assert!(Interp::EaseIn.shape(0.25) < 0.05);
+                // EaseInOut is symmetric around 0.5.
+                assert!((Interp::EaseInOut.shape(0.5) - 0.5).abs() < 1e-9);
+                // Spring overshoots slightly past 1.0 mid-flight and settles at 1.0.
+                assert!(Interp::Spring.eval(0.5) > 1.01);
+                assert!((Interp::Spring.eval(1.0) - 1.0).abs() < 1e-9);
             }
         }
     }

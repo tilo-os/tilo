@@ -973,6 +973,89 @@ pub(crate) fn encode_to(
     gst_pipeline::encode_with(project, encode, &state)
 }
 
+/// Encode a procedural sequence of raw RGBA frames directly into a video file
+/// (video-only MP4/H.264) using the same `GStreamer` pipeline as [`render_to`].
+#[cfg(feature = "gst")]
+pub fn encode_rgba_clip(
+    destination: &std::path::Path,
+    settings: ExportSettings,
+    total_frames: u64,
+    mut draw_frame: impl FnMut(u64) -> Vec<u8>,
+) -> Result<u64, String> {
+    use media::encode::graph::Graph;
+
+    tilo_files::file_at(destination)
+        .map_err(|e| format!("Cannot write to this output path: {e}"))?;
+    let (w, h) = settings.resolution.dims();
+    let fps = settings.frame_rate.fps();
+    if let Some(parent) = destination.parent() {
+        video_edit::files::create_dir_all(parent);
+    }
+    let out_str = destination.to_string_lossy().into_owned();
+    let desc = pipeline_desc_with_audio(&settings, w, h, &out_str, false);
+    let graph = Graph::start(&desc, false, fps)?;
+    let frame_bytes = (w * h * 4) as usize;
+    for i in 0..total_frames {
+        let rgba = draw_frame(i);
+        debug_assert_eq!(rgba.len(), frame_bytes);
+        graph.push(i, &rgba, None)?;
+    }
+    graph.finish(|_| Ok(()))?;
+    Ok(total_frames)
+}
+
+/// Encode `total_frames` RGBA frames together with 48 kHz stereo s16le PCM audio
+/// through the video editor's `GStreamer` pipeline into `destination`.
+#[cfg(feature = "gst")]
+pub fn encode_rgba_clip_with_audio(
+    destination: &std::path::Path,
+    settings: ExportSettings,
+    total_frames: u64,
+    pcm_s16le_stereo_48k: &[u8],
+    mut draw_frame: impl FnMut(u64) -> Vec<u8>,
+) -> Result<u64, String> {
+    use media::encode::graph::Graph;
+
+    tilo_files::file_at(destination)
+        .map_err(|e| format!("Cannot write to this output path: {e}"))?;
+    let (w, h) = settings.resolution.dims();
+    let fps = settings.frame_rate.fps();
+    if let Some(parent) = destination.parent() {
+        video_edit::files::create_dir_all(parent);
+    }
+    let out_str = destination.to_string_lossy().into_owned();
+    let with_audio = !pcm_s16le_stereo_48k.is_empty();
+    let desc = pipeline_desc_with_audio(&settings, w, h, &out_str, with_audio);
+    let graph = Graph::start(&desc, with_audio, fps)?;
+    let frame_bytes = (w * h * 4) as usize;
+    let mut audio_cursor = 0usize;
+    for i in 0..total_frames {
+        let rgba = draw_frame(i);
+        debug_assert_eq!(rgba.len(), frame_bytes);
+        let audio_chunk = if with_audio {
+            let need_bytes = audio_frames_for(i, fps) * 4;
+            let end = (audio_cursor + need_bytes).min(pcm_s16le_stereo_48k.len());
+            let mut buf = vec![0u8; need_bytes];
+            if audio_cursor < end {
+                let avail = end - audio_cursor;
+                if let (Some(dst_slice), Some(src_slice)) = (
+                    buf.get_mut(..avail),
+                    pcm_s16le_stereo_48k.get(audio_cursor..end),
+                ) {
+                    dst_slice.copy_from_slice(src_slice);
+                }
+            }
+            audio_cursor += need_bytes;
+            Some(buf)
+        } else {
+            None
+        };
+        graph.push(i, &rgba, audio_chunk.as_deref())?;
+    }
+    graph.finish(|_| Ok(()))?;
+    Ok(total_frames)
+}
+
 #[cfg(feature = "gst")]
 mod gst_pipeline {
     #[allow(

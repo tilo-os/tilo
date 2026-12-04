@@ -1780,6 +1780,10 @@ d-d4536bfd = Verlaufsworte
     .w-hold = Halten
     .w-ease = Weich
     .w-linear = Linear
+    .w-ease-in = Langsam starten
+    .w-ease-out = Langsam enden
+    .w-ease-in-out = Sanft ein- und ausblenden
+    .w-ease-out-expo = Exponentiell auslaufen
 
 d-kga7o3ur = Fenster
     .w-edit = Bearbeiten
@@ -2039,6 +2043,13 @@ d-kga7o3ur = Fenster
     .w-zoom-out-zoom-in-fit-timeline = Herauszoomen, Hineinzoomen, Zeitleiste einpassen
     .w-ctrl-o-ctrl-e = Strg+O, Strg+E
     .w-import-media-open-export = Medien importieren, Export öffnen
+    .w-corner-radius = Eckenradius
+    .w-elevation-shadow = Schatten
+    .w-hairline-border = Feiner Rahmen
+    .w-ease-in = Langsam starten
+    .w-ease-out = Langsam enden
+    .w-ease-in-out = Sanft ein- und ausblenden
+    .w-ease-out-expo = Exponentiell auslaufen
 
 
 d-kfetalt5 = Schnittzeile
@@ -2951,6 +2962,13 @@ d-bi2ut6h2 = Schnittbereich
     .w-zoom-out-zoom-in-fit-timeline = Herauszoomen, Hineinzoomen, Zeitleiste einpassen
     .w-ctrl-o-ctrl-e = Strg+O, Strg+E
     .w-import-media-open-export = Medien importieren, Export öffnen
+    .w-corner-radius = Eckenradius
+    .w-elevation-shadow = Schatten
+    .w-hairline-border = Feiner Rahmen
+    .w-ease-in = Langsam starten
+    .w-ease-out = Langsam enden
+    .w-ease-in-out = Sanft ein- und ausblenden
+    .w-ease-out-expo = Exponentiell auslaufen
 
 d-spt3udre = Hinweis schließen
 
@@ -2963,3 +2981,52 @@ d-ycvc3vuc-width = Breite
 d-ycvc3vuc-height = Höhe
 
 d-ycvc3vuc-fps = Bilder pro Sekunde
+
+d-kbpgbl22 = Eckenradius
+
+d-qkpxmy4s = Schatten
+
+d-zcnsuo5x = Feiner Rahmen
+
+d-aj2coyre-filter-corner_radius = Eckenradius
+
+d-aj2coyre-filter-shadow_opacity = Schatten
+
+d-aj2coyre-filter-border_width = Feiner Rahmen
+
+d-4mcku7sy = Eckenradius
+
+d-f5numze3 = Schatten
+
+d-ut7bcqhx = Feiner Rahmen
+
+d-twd6225m-filter-corner_radius = Eckenradius
+
+d-twd6225m-filter-shadow_opacity = Schatten
+
+d-twd6225m-filter-border_width = Feiner Rahmen
+
+d-lojufxtv = Eckenradius
+
+d-ed56355q = Schatten
+
+d-ug2ogrnn = Feiner Rahmen
+
+d-werb5t7p-filter-corner_radius = Eckenradius
+
+d-werb5t7p-filter-shadow_opacity = Schatten
+
+d-werb5t7p-filter-border_width = Feiner Rahmen
+
+d-ovjqb2oc = Eckenradius
+
+d-pe46nrml = Schatten
+
+d-ffduxmcq = Feiner Rahmen
+
+d-b4gui2rx = Projekt-JSON importieren
+    .doc = Öffnet ein gespeichertes `.tlvp`-Projekt aus seinem JSON-Text als rückgängig machbare Bearbeitung.
+    .did = öffnete ein Projekt
+    .w-untitled-project = Unbenanntes Projekt
+
+d-b4gui2rx-text = Projekt-JSON

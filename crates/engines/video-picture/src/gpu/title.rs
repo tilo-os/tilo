@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use tilo_ui_base::text_render::{TextRenderer, TextStyle};
 use vello::Scene;
-use vello::kurbo::{Affine, Rect};
+use vello::kurbo::{Affine, Rect, RoundedRect};
 use vello::peniko::{Color, Fill};
 
 use video_edit::model::{TextAlign, TextSource};
@@ -56,6 +56,10 @@ impl TitleRaster {
         Some(rgba)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "title rasterizer lays out lines, backdrop, and stroke in one pass"
+    )]
     fn draw(&mut self, text: &TextSource, width: u32, height: u32) -> Option<Vec<u8>> {
         if self.renderer.is_none() || self.size != (width, height) {
             match tilo_ui_base::offscreen::OffscreenRenderer::try_new(width, height) {
@@ -74,16 +78,6 @@ impl TitleRaster {
         let tr = self.text.get_or_insert_with(TextRenderer::new);
         let mut scene = Scene::new();
 
-        if text.backdrop > 1e-3 {
-            scene.fill(
-                Fill::NonZero,
-                Affine::IDENTITY,
-                Color::new([0.0, 0.0, 0.0, text.backdrop.clamp(0.0, 1.0) as f32]),
-                None,
-                &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
-            );
-        }
-
         let size = (text.size.clamp(0.005, 2.0) * f64::from(height)) as f32;
         let color = Color::new([
             text.color[0].clamp(0.0, 1.0) as f32,
@@ -91,10 +85,18 @@ impl TitleRaster {
             text.color[2].clamp(0.0, 1.0) as f32,
             text.color[3].clamp(0.0, 1.0) as f32,
         ]);
-        let weight = if text.bold {
-            tilo_ui_base::text_render::TextWeight::Bold
-        } else {
-            tilo_ui_base::text_render::TextWeight::Regular
+        let weight = match text.weight {
+            1..=449 => tilo_ui_base::text_render::TextWeight::Regular,
+            450..=549 => tilo_ui_base::text_render::TextWeight::Medium,
+            550..=649 => tilo_ui_base::text_render::TextWeight::Semibold,
+            650.. => tilo_ui_base::text_render::TextWeight::Bold,
+            0 => {
+                if text.bold {
+                    tilo_ui_base::text_render::TextWeight::Bold
+                } else {
+                    tilo_ui_base::text_render::TextWeight::Regular
+                }
+            }
         };
         // An empty family name means "whatever this machine calls sans", the only
         // honest default on a box whose fonts we do not know.
@@ -103,6 +105,13 @@ impl TitleRaster {
         } else {
             tilo_ui_base::text_render::FontChoice::Named(text.font.clone())
         };
+        let mut style = TextStyle::new(size)
+            .with_weight(weight)
+            .with_italic(text.italic)
+            .with_family(family);
+        if text.tracking.abs() > 1e-6 {
+            style = style.with_tracking(text.tracking as f32);
+        }
 
         // Lines are laid out from the block's centre, so a multi-line title stays
         // centred on the frame. Where the block sits on the frame is the clip
@@ -116,39 +125,88 @@ impl TitleRaster {
         let lines: Vec<String> = text
             .content
             .lines()
-            .flat_map(|line| {
-                wrap_to(
-                    tr,
-                    line,
-                    size,
-                    weight,
-                    text.italic,
-                    &family,
-                    safe,
-                    f64::from(width),
-                )
+            .flat_map(|line| wrap_to_style(tr, line, &style, safe, f64::from(width)))
+            .collect();
+        let line_mult = if text.line_height > 0.1 {
+            text.line_height.clamp(0.8, 3.0)
+        } else {
+            1.25
+        };
+        let leading = f64::from(size) * line_mult;
+        let measured: Vec<(f64, f64, f64)> = lines
+            .iter()
+            .map(|line| {
+                let (w, h) = tr.measure_style(line.as_str(), None, &style);
+                let w = f64::from(w);
+                let h = f64::from(h).max(f64::from(size));
+                let x = match text.align {
+                    TextAlign::Left => f64::from(width) * 0.08,
+                    TextAlign::Center => (f64::from(width) - w) * 0.5,
+                    TextAlign::Right => f64::from(width) * 0.92 - w,
+                };
+                (x, w, h)
             })
             .collect();
-        let leading = f64::from(size) * 1.25;
-        let block = leading * lines.len().max(1) as f64;
-        let mut y = f64::from(height) * 0.5 - block * 0.5;
-        for line in &lines {
-            let (w, _h) = tr.measure_font(line.as_str(), size, None, weight, text.italic, &family);
-            let x = match text.align {
-                TextAlign::Left => f64::from(width) * 0.08,
-                TextAlign::Center => (f64::from(width) - f64::from(w)) * 0.5,
-                TextAlign::Right => f64::from(width) * 0.92 - f64::from(w),
-            };
+        let last_h = measured
+            .last()
+            .map_or_else(|| f64::from(size), |(_, _, h)| *h);
+        let visual_block = if lines.len() <= 1 {
+            last_h
+        } else {
+            leading * (lines.len() - 1) as f64 + last_h
+        };
+        let start_y = f64::from(height) * 0.5 - visual_block * 0.5;
+
+        if text.backdrop > 1e-3 {
+            let plate_color = Color::new([
+                text.backdrop_color[0].clamp(0.0, 1.0) as f32,
+                text.backdrop_color[1].clamp(0.0, 1.0) as f32,
+                text.backdrop_color[2].clamp(0.0, 1.0) as f32,
+                (text.backdrop.clamp(0.0, 1.0) * text.backdrop_color[3].clamp(0.0, 1.0)) as f32,
+            ]);
+            if text.plate_padding > 1e-4 && !measured.is_empty() {
+                let pad_y = text.plate_padding * f64::from(height);
+                let pad_x = pad_y * 1.65;
+                let min_x = measured
+                    .iter()
+                    .map(|(x, _, _)| *x)
+                    .fold(f64::INFINITY, f64::min);
+                let max_x = measured
+                    .iter()
+                    .map(|(x, w, _)| x + w)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if min_x.is_finite() && max_x.is_finite() {
+                    let r = (text.plate_radius.max(0.0) * f64::from(height))
+                        .min(pad_y + visual_block * 0.5);
+                    let plate = RoundedRect::new(
+                        (min_x - pad_x).max(0.0),
+                        (start_y - pad_y).max(0.0),
+                        (max_x + pad_x).min(f64::from(width)),
+                        (start_y + visual_block + pad_y).min(f64::from(height)),
+                        r,
+                    );
+                    scene.fill(Fill::NonZero, Affine::IDENTITY, plate_color, None, &plate);
+                }
+            } else {
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    plate_color,
+                    None,
+                    &Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+                );
+            }
+        }
+
+        let mut y = start_y;
+        for (line, (x, _w, _h)) in lines.iter().zip(&measured) {
             tr.draw_style(
                 &mut scene,
                 line.as_str(),
                 color,
-                Affine::translate((x, y)),
+                Affine::translate((*x, y)),
                 None,
-                &TextStyle::new(size)
-                    .with_weight(weight)
-                    .with_italic(text.italic)
-                    .with_family(family.clone()),
+                &style,
             );
             y += leading;
         }
@@ -158,33 +216,22 @@ impl TitleRaster {
     }
 }
 
-/// Greedy on word boundaries. A single word too long for the frame is broken by
-/// character rather than allowed to run off the edge, since the part outside is
-/// simply gone from the exported file.
-///
-/// Measured through the same `measure_font` the drawing uses, so the wrap and the
-/// paint agree about what fits. Called only when a raster is rebuilt.
-fn wrap_to(
+/// Greedy on word boundaries, measured through `measure_style` so tracking,
+/// weight, and font family agree between wrapping and painting.
+fn wrap_to_style(
     tr: &mut tilo_ui_base::text_render::TextRenderer,
     line: &str,
-    size: f32,
-    weight: tilo_ui_base::text_render::TextWeight,
-    italic: bool,
-    family: &tilo_ui_base::text_render::FontChoice,
+    style: &TextStyle,
     max_w: f64,
     frame_w: f64,
 ) -> Vec<String> {
     let fits = |tr: &mut tilo_ui_base::text_render::TextRenderer, s: &str| -> bool {
-        f64::from(tr.measure_font(s, size, None, weight, italic, family).0) <= max_w
+        f64::from(tr.measure_style(s, None, style).0) <= max_w
     };
-    // Mid-letter breaking is measured against the **frame**, not the title-safe box:
-    // safe-area is a placement margin, and "HELLO" chopped to "HELL" / "O" is worse
-    // than a title sitting slightly wider than broadcast-safe.
     let fits_frame = |tr: &mut tilo_ui_base::text_render::TextRenderer, s: &str| -> bool {
-        f64::from(tr.measure_font(s, size, None, weight, italic, family).0) <= frame_w
+        f64::from(tr.measure_style(s, None, style).0) <= frame_w
     };
 
-    // An empty line is a deliberate blank line.
     if line.trim().is_empty() {
         return vec![String::new()];
     }
@@ -229,6 +276,24 @@ fn wrap_to(
     } else {
         out
     }
+}
+
+#[cfg(test)]
+fn wrap_to(
+    tr: &mut tilo_ui_base::text_render::TextRenderer,
+    line: &str,
+    size: f32,
+    weight: tilo_ui_base::text_render::TextWeight,
+    italic: bool,
+    family: &tilo_ui_base::text_render::FontChoice,
+    max_w: f64,
+    frame_w: f64,
+) -> Vec<String> {
+    let style = TextStyle::new(size)
+        .with_weight(weight)
+        .with_italic(italic)
+        .with_family(family.clone());
+    wrap_to_style(tr, line, &style, max_w, frame_w)
 }
 
 #[cfg(test)]
@@ -379,6 +444,33 @@ mod tests {
                 corner[3] > 150,
                 "the plate covers the whole field, corner alpha was {}",
                 corner[3],
+            );
+        }
+        {
+            // Fitted backing plate keeps corners transparent while filling behind the text.
+            let mut raster = TitleRaster::default();
+            let t = TextSource {
+                content: "tilo".into(),
+                size: 0.25,
+                backdrop: 0.9,
+                backdrop_color: [0.07, 0.07, 0.06, 1.0],
+                plate_padding: 0.04,
+                plate_radius: 0.02,
+                weight: 600,
+                tracking: -0.03,
+                line_height: 1.08,
+                ..TextSource::default()
+            };
+            let rgba = raster.raster(&t, 160, 80).expect("needs a wgpu adapter");
+            let corner = &rgba[0..4];
+            assert_eq!(
+                corner[3], 0,
+                "fitted plate leaves outer frame corners transparent",
+            );
+            let center_idx = (40 * 160 + 80) * 4;
+            assert!(
+                rgba[center_idx + 3] > 200,
+                "fitted plate fills behind centred text",
             );
         }
         {

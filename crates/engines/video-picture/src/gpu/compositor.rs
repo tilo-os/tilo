@@ -17,7 +17,7 @@ use super::{FrameSource, SourceTexture};
 /// fixed-size array.
 pub const MAX_SHADER_EFFECTS: usize = 8;
 
-const PARAMS_BYTES: usize = (13 + MAX_SHADER_EFFECTS) * 16;
+const PARAMS_BYTES: usize = (15 + MAX_SHADER_EFFECTS) * 16;
 
 struct Gpu {
     layer_pipeline: wgpu::ComputePipeline,
@@ -538,8 +538,22 @@ fn layer_params(
     }
     // An identity curve is left inactive, so the shader takes no lookup at all.
     if has_lut && !layer.curve.is_identity() {
-        params.lut = [1.0, i as f32, 0.0, 0.0];
+        params.lut[0] = 1.0;
+        params.lut[1] = i as f32;
     }
+    params.lut[2] = xf.border_width.max(0.0) as f32;
+    params.frame_style = [
+        xf.corner_radius.clamp(0.0, 0.5) as f32,
+        xf.shadow_opacity.clamp(0.0, 1.0) as f32,
+        xf.shadow_blur.max(0.0) as f32,
+        xf.shadow_offset_y as f32,
+    ];
+    params.border_color = [
+        xf.border_color[0].clamp(0.0, 1.0) as f32,
+        xf.border_color[1].clamp(0.0, 1.0) as f32,
+        xf.border_color[2].clamp(0.0, 1.0) as f32,
+        xf.border_color[3].clamp(0.0, 1.0) as f32,
+    ];
     if layer.mask.is_active() {
         let mask = &layer.mask;
         params.mask_a = [
@@ -585,6 +599,8 @@ struct Params {
     mask_a: [f32; 4],
     mask_b: [f32; 4],
     lut: [f32; 4],
+    frame_style: [f32; 4],
+    border_color: [f32; 4],
     effects: [[f32; 4]; MAX_SHADER_EFFECTS],
 }
 
@@ -604,6 +620,8 @@ impl Default for Params {
             mask_a: [0.0; 4],
             mask_b: [0.0; 4],
             lut: [0.0; 4],
+            frame_style: [0.0; 4],
+            border_color: [1.0, 1.0, 1.0, 0.14],
             effects: [[0.0; 4]; MAX_SHADER_EFFECTS],
         }
     }
@@ -625,6 +643,8 @@ impl Params {
             self.mask_a,
             self.mask_b,
             self.lut,
+            self.frame_style,
+            self.border_color,
         ]
         .into_iter()
         .chain(self.effects);
@@ -878,4 +898,112 @@ pub fn upload_rgba(
         width: w,
         height: h,
     })
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use vello::wgpu;
+    use video_edit::model::{MediaId, MediaItem, MediaKind, Project, Track, TrackKind, Transform};
+
+    use crate::gpu::{FrameSource, HeadlessCompositor, SourceTexture};
+
+    struct NoFrames;
+    impl FrameSource for NoFrames {
+        fn resolve(
+            &mut self,
+            _device: &wgpu::Device,
+            _queue: &wgpu::Queue,
+            _media: MediaId,
+            _source_time: f64,
+        ) -> Option<SourceTexture> {
+            None
+        }
+    }
+
+    #[test]
+    fn rounded_corners_and_elevation_shadow_composite_over_background() {
+        let mut comp = HeadlessCompositor::new().expect("needs a wgpu adapter");
+        let mut p = Project::new("framing");
+        let bg_m = uuid::Uuid::new_v4();
+        let fg_m = uuid::Uuid::new_v4();
+        p.media.push(MediaItem {
+            id: bg_m,
+            name: "bg".into(),
+            kind: MediaKind::Video,
+            duration: 5.0,
+            palette: 3, // bright warm yellow-amber backdrop
+            ..Default::default()
+        });
+        p.media.push(MediaItem {
+            id: fg_m,
+            name: "fg".into(),
+            kind: MediaKind::Video,
+            duration: 5.0,
+            palette: 0, // blue foreground card
+            ..Default::default()
+        });
+        let v1 = uuid::Uuid::new_v4();
+        let v2 = uuid::Uuid::new_v4();
+        p.tracks.push(Track {
+            id: v1,
+            name: "V1".into(),
+            kind: TrackKind::Video,
+            index: 1,
+            ..Default::default()
+        });
+        p.tracks.push(Track {
+            id: v2,
+            name: "V2".into(),
+            kind: TrackKind::Video,
+            index: 2,
+            ..Default::default()
+        });
+        let c1 = p.add_clip(v1, bg_m, 0.0).expect("bg clip");
+        p.clip_mut(c1).expect("bg").out_point = 5.0;
+        let c2 = p.add_clip(v2, fg_m, 0.0).expect("fg clip");
+        {
+            let fg = p.clip_mut(c2).expect("fg");
+            fg.out_point = 5.0;
+            fg.transform = Transform {
+                scale_x: 0.6,
+                scale_y: 0.6,
+                corner_radius: 0.18,
+                shadow_opacity: 0.85,
+                shadow_blur: 0.08,
+                shadow_offset_y: 0.04,
+                border_width: 0.006,
+                border_color: [1.0, 1.0, 1.0, 0.9],
+                ..Transform::default()
+            };
+        }
+
+        let (w, h) = (160u32, 100u32);
+        let rgba = comp.frame(&p, 1.0, w, h, &mut NoFrames);
+        let px = |x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * w + x) * 4) as usize;
+            [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
+        };
+
+        // Top-left corner of the 60%-scaled box sits at (32, 20): with corner_radius = 0.18,
+        // that corner pixel must be cut away, showing the warm backdrop (R > B) rather than blue.
+        let corner = px(33, 21);
+        assert!(
+            corner[0] > corner[2],
+            "rounded corner exposes warm backdrop, got {corner:?}"
+        );
+        // Centre of the card (80, 50) shows the blue foreground (B > R).
+        let center = px(80, 50);
+        assert!(
+            center[2] > center[0],
+            "centre of framed card is blue foreground, got {center:?}"
+        );
+        // Just below the bottom edge (y = 83, x = 80) is darkened by the elevation shadow
+        // compared to an unshadowed backdrop pixel near the top-left corner (5, 5).
+        let under = px(80, 83);
+        let far_bg = px(5, 5);
+        assert!(
+            under[0] < far_bg[0],
+            "elevation shadow darkens backdrop under card: under={under:?}, far_bg={far_bg:?}"
+        );
+    }
 }

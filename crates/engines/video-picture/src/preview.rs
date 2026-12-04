@@ -453,33 +453,36 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
                 )
             })
         };
+        let s = t * t * (3.0 - 2.0 * t);
         match kind {
-            // lerp(black, B, t) — nothing beneath, so B simply rises out
+            // lerp(black, B, s) — nothing beneath, so B rises smoothly out
             // of the letterbox black.
-            Transition::FadeIn => out.push(mk(base * t, None)),
-            // lerp(A, B, t) — both clips are sampled, B fades up over A.
+            Transition::FadeIn => out.push(mk(base * s, None)),
+            // lerp(A, B, s) — both clips are sampled, B fades smoothly up over A.
             Transition::CrossDissolve => {
                 out.extend(a_layer(1.0));
-                out.push(mk(base * t, None));
+                out.push(mk(base * s, None));
             }
-            // A → black → B: A dims away over the first half, B rises
-            // out of black over the second.
+            // A → black → B: A dims smoothly away over the first half, B rises
+            // smoothly out of black over the second.
             Transition::DipToBlack => {
                 if t < 0.5 {
-                    out.extend(a_layer(1.0 - 2.0 * t));
+                    let u = (1.0 - 2.0 * t).clamp(0.0, 1.0);
+                    out.extend(a_layer(u * u * (3.0 - 2.0 * u)));
                 } else {
-                    out.push(mk(base * (2.0 * t - 1.0), None));
+                    let u = (2.0 * t - 1.0).clamp(0.0, 1.0);
+                    out.push(mk(base * (u * u * (3.0 - 2.0 * u)), None));
                 }
             }
-            // Real geometry: B is revealed behind a travelling soft edge,
-            // with A intact everywhere the edge has not reached.
+            // Real geometry: B is revealed behind a smoothly eased travelling
+            // soft edge, with A intact everywhere the edge has not reached.
             Transition::Wipe => {
                 out.extend(a_layer(1.0));
                 out.push(mk(
                     base,
                     Some(Wipe {
                         dir: WipeDir::LeftToRight,
-                        progress: t,
+                        progress: s,
                         softness: 0.06,
                     }),
                 ));
@@ -878,8 +881,9 @@ mod tests {
 
                 p.clip_mut(incoming).unwrap().transition_duration = TRANSITION_SECS * 2.0;
                 let slower = plan_layers(&p, at_default_mid);
+                // Smoothstep at t = 0.25 is 0.25^2 * (3 - 0.5) = 0.15625.
                 assert!(
-                    (slower[1].alpha - 0.25).abs() < 0.02,
+                    (slower[1].alpha - 0.15625).abs() < 0.02,
                     "a longer transition is less far along at the same instant: {}",
                     slower[1].alpha,
                 );
