@@ -467,9 +467,16 @@ d-yyin4m4b = Bibliothek
     .w-songs = Songs
     .w-albums = Albums
     .w-artists = Artists
-    .w-yours = Yours
-    .w-playlists = Playlists
-    .w-liked = Liked
+    .w-yours = Deine Musik
+    .w-now-playing = Aktuelle Wiedergabe
+    .w-queue = Warteschlange
+    .w-catalogue-playlists = Katalog-Playlists
+    .w-mixtapes = Mixtapes
+    .w-source = Quelle: { $catalogue_label }
+    .w-spotify = Spotify
+    .w-local-files-only = Nur lokale Dateien
+    .w-add-audio-file = Audiodatei hinzufügen
+    .w-liked = Gefällt mir
     .w-downloads = Downloads
     .w-youtube-music = YouTube Music
     .w-can-t-save-what-fetched = Can't save what { $name } fetched
@@ -588,19 +595,8 @@ d-6tpcfsjw = Empfehlungen
     .w-play-here = Hier abspielen
 
 d-osqkr7ab = Warteschlange
-    .w-queue = Warteschlange
-    .w-nothing-queued = Nichts in der Warteschlange
-    .w-move-up-in-the-queue = In der Warteschlange nach oben
-    .w-this-item-is-already-first-in = Dieser Eintrag steht schon am Anfang der Warteschlange
-    .w-move-down-in-the-queue = In der Warteschlange nach unten
-    .w-this-item-is-already-last-in = Dieser Eintrag steht schon am Ende der Warteschlange
-    .w-remove-from-queue = Aus der Warteschlange entfernen
 
 d-pf6yvngz = Songtext
-    .w-no-lyrics-yet = No lyrics yet
-    .w-ask-the-catalogue-for-the-words = Ask the catalogue for the words of what plays.
-    .w-find-lyrics = Find lyrics
-    .w-nothing-playing = Nothing playing
 
 d-6oildalu = Suchen~present
 
@@ -816,3 +812,121 @@ d-xa6fx7du = Spotify-Playlist aus der Bibliothek entfernen
 d-xa6fx7du-pl = Playlist
 
 d-lufkkccb = Playlist entfernen~present
+
+d-j3qaxkvb = Wiedergabeverlauf-Eintrag
+    .doc = Ein in dieser Bibliothek abgespielter Titel, in Hörreihenfolge gespeichert.
+    .noun = { $count ->
+        [one] Verlaufseintrag
+       *[other] Verlaufseinträge
+    }
+
+d-guc5enr7 = Titel-ID
+d-oo35tw4v = Titel
+d-o6otcynx = Künstler
+d-nmcyuxds = Cover
+d-yk75nsyz = Abgespielt am
+d-j3qaxkvb-filter-played_at = Abgespielt am
+
+d-3dgkpfyn = Verlauf
+d-ytotkyfm = Wiedergabegeschwindigkeit
+    .doc = Geschwindigkeitsfaktor zwischen 0,5 und 2,0.
+d-ry6yqlfp = Equalizer-Voreinstellung
+    .doc = Equalizer-Voreinstellung: `flat`, `bass_boost`, `vocal`, `acoustic`, `electronic` oder `late_night`.
+d-aymfw7yu-filter-playback_rate = Wiedergabegeschwindigkeit
+
+d-zcckss2n = Wiedergabegeschwindigkeit setzen
+    .doc = Setzt den Geschwindigkeitsfaktor (0,5× bis 2,0×).
+    .did = änderte die Wiedergabegeschwindigkeit
+d-zcckss2n-rate = Geschwindigkeit
+
+d-x7c5k4bl = Equalizer-Voreinstellung setzen
+    .doc = Setzt die Equalizer-Voreinstellung (`flat`, `bass_boost`, `vocal`, `acoustic`, `electronic`, `late_night`).
+    .did = änderte die Equalizer-Voreinstellung
+    .w-unknown-equalizer-preset = Unbekannte Equalizer-Voreinstellung
+d-x7c5k4bl-preset = Voreinstellung
+
+d-d7rzquvg = Warteschlange leeren
+    .doc = Entfernt alle Titel aus der Warteschlange.
+    .did = leerte die Warteschlange
+    .w-the-queue-is-already-empty = Die Warteschlange ist bereits leer
+d-d7rzquvg-p = Sitzung
+
+d-j5o32fyy = Verlauf aufzeichnen
+    .doc = Speichert `t` im Hörverlauf der Bibliothek.
+d-j5o32fyy-t = Titel
+
+d-qmbg3osg = Verlauf löschen
+    .doc = Löscht alle Einträge aus dem Hörverlauf.
+    .did = löschte den Hörverlauf
+
+d-6i6qgae4 = Aus Verlauf abspielen
+    .doc = Spielt einen Titel aus dem Hörverlauf ab.
+d-6i6qgae4-entry = Eintrag
+
+d-lqxh5qcm = Katalogname
+    .w-spotify = Spotify
+    .w-local-files = Lokale Dateien
+    .w-youtube-music = YouTube Music
+
+d-4abtyhxf = Equalizer-Name
+    .w-bass-boost = Bassverstärkung
+    .w-vocal = Gesang
+    .w-acoustic = Akustik
+    .w-electronic = Elektronik
+    .w-late-night = Nachtmodus
+    .w-flat = Linear
+
+d-47jhlepr = Wiederholungsmodus
+    .w-all = Alle
+    .w-one = Einzeln
+    .w-off = Aus
+
+d-tu6inqnh = Katalog-Playlists
+    .w-no-catalogue-playlists-yet = Noch keine Katalog-Playlists
+    .w-refresh-or-search-your-music-source = Aktualisiere oder durchsuche deine Musikquelle, um Playlists zu laden.
+
+d-taut22ff = Aktuelle Wiedergabe
+    .w-nothing-playing = Nichts wird abgespielt
+    .w-pick-a-song-from-your-library = Wähle einen Titel aus deiner Bibliothek oder Suche aus, um zu hören.
+    .w-kept-offline = Offline gespeichert
+    .w-liked = Gefällt mir
+    .w-like = Gefällt mir
+    .w-keep-offline = Offline speichern
+    .w-add-to-mixtape = Zu Mixtape hinzufügen
+    .w-refresh-lyrics = Songtext aktualisieren
+
+d-oknmy3qg = Audiosteuerung
+    .w-audio-controls = Audiosteuerung
+    .w-speed = Geschwindigkeit
+    .w-equalizer = Equalizer
+    .w-flat = Linear
+    .w-bass-boost = Bassverstärkung
+    .w-vocal = Gesang
+    .w-acoustic = Akustik
+    .w-electronic = Elektronik
+    .w-late-night = Nachtmodus
+
+d-6femxvdx = Songtextbereich
+    .w-lyrics = Songtext
+    .w-no-lyrics-yet = Noch kein Songtext
+    .w-ask-the-catalogue-for-the-words = Frage den Katalog nach dem Text des aktuellen Titels.
+    .w-find-lyrics = Songtext suchen
+    .w-no-track-selected = Kein Titel ausgewählt.
+
+d-jbq7i7mc = Warteschlange
+    .w-up-next = Als Nächstes
+    .w-shuffle = Zufallswiedergabe
+    .w-repeat = Wiederholen: { $repeat_label }
+    .w-clear-queue = Warteschlange leeren
+    .w-nothing-queued = Nichts in der Warteschlange
+    .w-move-up-in-the-queue = In der Warteschlange nach oben
+    .w-this-item-is-already-first-in = Dieser Eintrag steht schon am Anfang der Warteschlange
+    .w-move-down-in-the-queue = In der Warteschlange nach unten
+    .w-this-item-is-already-last-in = Dieser Eintrag steht schon am Ende der Warteschlange
+    .w-remove-from-queue = Aus der Warteschlange entfernen
+    .w-listening-history = Hörverlauf
+    .w-songs-you-play-will-appear-here = Abgespielte Titel erscheinen hier.
+    .w-clear-history = Verlauf löschen
+
+d-hvtbb6jk = Equalizer-Voreinstellung setzen~present
+d-mggbysie = Warteschlange leeren~present

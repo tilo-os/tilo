@@ -484,6 +484,7 @@ d-yseykhty = Bibliothek
     .w-no-books-yet = Noch keine Bücher
     .w-open-an-epub-file-and-it = Öffne eine EPUB-Datei; sie steht dann hier und merkt sich deine Stelle beim Lesen.
     .w-added-last = Zuletzt hinzugefügt
+    .w-last-read = Zuletzt gelesen
     .w-by-author = Nach Autor
     .w-by-title = Nach Titel
     .w-hide-finished = Beendete ausblenden
@@ -495,6 +496,14 @@ d-cmr5ibgv = Leseeinstellungen
     .w-text-size = Textgröße
     .w-line-spacing = Zeilenabstand
     .w-justified-paragraphs = Absätze im Blocksatz
+    .w-page-margins = Seitenränder
+    .w-narrow = Schmal
+    .w-medium = Mittel
+    .w-wide = Breit
+    .w-reading-layout = Leselayout
+    .w-one-page = Eine Seite
+    .w-two-pages = Zwei Seiten
+    .w-scrolled = Fortlaufend
     .w-reading-faces = Schriftarten
     .w-at = { $family } auf { $size }×
     .w-hide = Ausblenden
@@ -548,18 +557,45 @@ d-tntic6tx = Buchseite
     .w-write-a-note-on-the-passage = Schreib eine Notiz zu dieser Stelle
     .w-save-note = Notiz speichern
     .w-previous = Zurück
-    .w-page-of = Seite { $value } von { $pages }
+    .w-page-of-ch = Seite { $value } von { $pages } · Kap. { $value2 }/{ $total_chapters } · { $book_pct }%
     .w-next = Weiter
     .w-reading-options = Leseoptionen
     .w-smaller-text = Kleinerer Text
     .w-larger-text = Größerer Text
-    .w-change-the-page-palette = Seitenfarben wechseln
     .w-pages = Seiten
     .w-one-page = Eine Seite
     .w-two-pages = Zwei Seiten
     .w-scrolled = Fortlaufend
     .w-bookmark-this-page = Lesezeichen für diese Seite
-    .w-how-far-through-this-chapter = Wie weit durch dieses Kapitel
+    .w-reading-progress = Lesefortschritt
+    .w-annotations = Anmerkungen
+    .w-theme = Farbschema
+    .w-layout = Layout
+    .w-reading-layout = Leselayout
+    .w-margins = Ränder
+    .w-page-margins = Seitenränder
+    .w-narrow = Schmal
+    .w-medium = Mittel
+    .w-wide = Breit
+    .w-text-size = Textgröße
+    .w-line-height = Zeilenhöhe
+    .w-font = Schriftart: { $font_family_title }
+    .w-all-settings = Alle Einstellungen
+    .w-done = Fertig
+    .w-filter-annotations = Anmerkungen filtern
+    .w-all = Alle
+    .w-highlights = Markierungen
+    .w-close = Schließen
+    .w-no-annotations-yet-select-a-passage = Noch keine Anmerkungen. Wähle eine Textstelle aus, um sie zu markieren oder eine Notiz zu schreiben.
+    .w-highlight-colour = Markierungsfarbe
+    .w-note-colour = Notizfarbe
+    .w-already-at-the-beginning-of-the = Bereits am Anfang des Buches
+    .w-already-at-the-end-of-the = Bereits am Ende des Buches
+    .w-previous-chapter = Vorheriges Kapitel
+    .w-already-at-the-first-chapter = Bereits beim ersten Kapitel
+    .w-chapter-of = Kapitel { $value } von { $total_chapters } · { $book_pct }%
+    .w-next-chapter = Nächstes Kapitel
+    .w-already-at-the-last-chapter = Bereits beim letzten Kapitel
     .w-this-chapter-s-marks = Markierungen dieses Kapitels
     .w-chapter = Kapitel { $value }
     .w-comment = Kommentieren
@@ -746,3 +782,38 @@ d-vyxg67tn = Titel setzen
 d-64m3byry = Sprache setzen
 d-ujf5rwrf = Schriftart hinzufügen
 d-o5nk6k7i = Schriftart entfernen
+
+d-tqm7ii7z = Seitenränder
+    .doc = Breite der Seitenränder: `narrow`, `medium` oder `wide`.
+
+d-ronvjhop = Leselayout
+    .doc = Standard-Leselayout: `paged`, `two_up` oder `continuous`.
+
+d-glvlmx3v = Seitenränder setzen
+    .doc = Setzt die Breite der Seitenränder: `narrow`, `medium` oder `wide`.
+    .did = änderte die Seitenränder
+    .w-margins-are-narrow-medium-or-wide = Seitenränder sind schmal, mittel oder breit
+
+d-glvlmx3v-margin = Seitenränder
+
+d-n5pr4yuh = Seitenränder nach Index setzen
+    .doc = Setzt die Breite der Seitenränder per Auswahlindex (0 = schmal, 1 = mittel, 2 = breit).
+    .did = änderte die Seitenränder
+
+d-n5pr4yuh-index = Index
+
+d-vtwwj6hs = Leselayout setzen
+    .doc = Setzt das Leselayout: `paged` (eine Seite), `two_up` (zwei Spalten) oder `continuous` (fortlaufend).
+    .did = änderte das Leselayout
+    .w-reading-layout-is-paged-two-up = Das Leselayout ist eine Seite, zwei Seiten oder fortlaufend
+
+d-vtwwj6hs-mode = Modus
+
+d-mdv7i2qx = Leselayout nach Index setzen
+    .doc = Setzt das Leselayout per Auswahlindex (0 = eine Seite, 1 = zwei Seiten, 2 = fortlaufend).
+    .did = änderte das Leselayout
+
+d-mdv7i2qx-index = Index
+
+d-7eewzssh = Seitenränder setzen~present
+d-q33bgrfq = Leselayout setzen~present

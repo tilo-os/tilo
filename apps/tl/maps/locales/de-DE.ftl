@@ -616,9 +616,6 @@ d-mdesjj5a = Verkehrsart
     .w-cycle = Rad
     .w-walk = Zu Fuß
 
-d-r4czgqve = Basiskarte
-    .w-https-tile-openstreetmap-org-z-x = https://tile.openstreetmap.org/%z/%x/%y.png
-
 d-m7wrwwy3 = Ort gespeichert
 
 d-sb4mqylm = Aktionen am Ort
@@ -667,22 +664,21 @@ d-baw44icl = Verkehrslage
     .w-standstill = Stillstand
 
 d-dnrz2rhj = Fußzeile
-    .w-openstreetmap-contributors = © OpenStreetMap contributors
     .w-traffic = Verkehrslage
     .w-scale = Maßstab
-    .w-no-traffic-data = No traffic data
+    .w-no-traffic-data = Keine Verkehrsdaten
 
 d-zrj5mbzs = Wegbeschreibung
-    .w-directions = Directions
+    .w-directions = Wegbeschreibung
     .w-from = Von
     .w-to-2 = Nach
     .w-swap-from-and-to = Von und nach tauschen
     .w-get-directions = Route berechnen
     .w-fit-the-map = Karte einpassen
-    .w-to = to { $to_name }
-    .w-another-route = Another route
-    .w-route-of = Route { $value } of { $len }
-    .w-end-navigation = End navigation
+    .w-to = nach { $to_name }
+    .w-route-alternatives = Routenalternativen
+    .w-route = Route { $value }: { $duration_text }
+    .w-end-navigation = Navigation beenden
     .w-start-navigation = Start navigation
     .w-clear-route = Clear route
     .w-turns = Turns
@@ -913,10 +909,23 @@ d-oeeojlox = Karte
     .w-offline-maps = Offline maps
     .w-attribution = Attribution
     .w-dismiss = Dismiss
-    .w-close-place-details = Close place details
-    .w-remove-from-saved-places = Aus gespeicherten Orten entfernen
-    .w-save-place = Ort speichern
-    .w-directions = Directions
+    .w-close-place-details = Ortsdetails schließen
+    .w-saved = Gespeichert
+    .w-save = Speichern
+    .w-collection = Sammlung
+    .w-none = Keine
+    .w-copy-coords = Koordinaten kopieren
+    .w-all = Alle
+    .w-new-collection = Neue Sammlung
+    .w-add = Hinzufügen
+    .w-measurement = Messung
+    .w-map-layers = Kartenebenen
+    .w-standard = Standard
+    .w-satellite = Satellit
+    .w-terrain = Gelände
+    .w-transit = ÖPNV
+    .w-measure-distance = Entfernung messen
+    .w-directions = Wegbeschreibung
     .w-rename = Umbenennen
     .w-close-offline-maps = Close offline maps
     .w-fewer-zoom-levels = Fewer zoom levels
@@ -1008,5 +1017,114 @@ d-bmcrzcpz-most_zoom = Größte Stufe
 
 d-g2c2z6xq = Gespeicherte Größen lesen
     .doc = Liest, was jedes gespeicherte Gebiet auf diesem Gerät einnimmt, wie der Kachelmotor seine Bilder misst.
+
+d-yvxr3bjz = Sammlung
+    .doc = Optionale Sammlung für gespeicherte Orte.
+
+d-gmjyywos = Orts-Sammlung
+    .doc = Eine benutzerdefinierte Sammlung gespeicherter Orte.
+    .noun = { $count ->
+        [one] Sammlung
+       *[other] Sammlungen
+    }
+
+d-uvy5umkm = Name
+
+d-urvznmsn = Kartenebene
+    .doc = Aktiver Kartenstil (`standard`, `satellite`, `terrain`, `transit`).
+
+d-aoj4zbxy = Sammlungen
+    .doc = Benannte Sammlungen zur Organisation gespeicherter Orte.
+
+d-rj2emdep = Messen
+    .doc = Ob das Entfernungs- und Koordinaten-Messwerkzeug aktiv ist.
+
+d-bp5qf43b = Messpunkte
+    .doc = Messpunkte als Liste `[lat, lon, lat, lon, ...]`.
+
+d-ikao5jao = Kartenebene
+    .doc = Visueller Kartenstil: Standard, Satellit, Gelände oder ÖPNV.
+
+d-s2vflgyj = Standardkarte (OpenStreetMap)
+    .doc = Standardkarte (OpenStreetMap).
+
+d-7tlk3kyc = Hochauflösende Satellitenbilder
+    .doc = Hochauflösende Satellitenbilder.
+
+d-7j3c5vog = Topografische Geländekarte mit Höhenlinien
+    .doc = Topografische Geländekarte mit Höhenlinien.
+
+d-yloznkr5 = Öffentliche Verkehrslinien und Haltestellen
+    .doc = Öffentliche Verkehrslinien und Haltestellen.
+
+d-4qpnxs2u = Kartenebene
+    .doc = Setzt den aktiven Kartenstil (`standard`, `satellite`, `terrain` oder `transit`).
+    .did = änderte die Kartenebene
+d-4qpnxs2u-layer = Ebene
+
+d-aiey5p5y = Neue Sammlung
+    .doc = Erstellt eine neue Sammlung für gespeicherte Orte.
+    .did = erstellte eine Orts-Sammlung
+    .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
+d-aiey5p5y-name = Name
+
+d-6hnbxxpb = Sammlung festlegen
+    .doc = Ordnet `p` einer Sammlung zu (oder entfernt die Zuordnung) und speichert den Ort.
+    .did = ordnete einen gespeicherten Ort ein
+d-6hnbxxpb-collection = Sammlung
+
+d-fpqqsps4 = Koordinaten kopieren
+    .doc = Kopiert die formatierten Koordinaten eines Orts in die Zwischenablage.
+
+d-gybjl7sz = Koordinaten kopieren
+    .doc = Kopiert die Koordinaten der aktuellen Kartenmitte in die Zwischenablage.
+d-gybjl7sz-latitude = Breitengrad
+d-gybjl7sz-longitude = Längengrad
+
+d-kkv34g3g = Entfernung messen
+    .doc = Schaltet das interaktive Entfernungs- und Koordinaten-Messwerkzeug um.
+d-kkv34g3g-measuring = Messen
+
+d-35azuunu = Messpunkt hinzufügen
+    .doc = Fügt eine angeklickte Kartenkoordinate `[lat, lon]` zur aktiven Messlinie hinzu.
+d-35azuunu-coords = Koordinaten
+
+d-i6uyt2y3 = Messung löschen
+    .doc = Löscht alle Punkte aus dem Entfernungsmesswerkzeug.
+
+d-xnipzqsq = Karte verschieben
+    .doc = Verschiebt die Kartenkamera schrittweise relativ zur aktuellen Zoomstufe.
+d-xnipzqsq-dlat = Delta-Breitengrad
+d-xnipzqsq-dlon = Delta-Längengrad
+
+d-ae75qvvz = Ebenenname
+    .w-satellite = Satellit
+    .w-terrain = Gelände
+    .w-transit = ÖPNV
+    .w-standard = Standard
+
+d-24ba5bdt = Quellenangabe der Ebene
+    .w-esri-world-imagery = © Esri World Imagery
+    .w-opentopomap-cc-by-sa = © OpenTopoMap (CC-BY-SA)
+    .w-openstreetmap-pnvkarte = © OpenStreetMap · ÖPNVKarte
+    .w-openstreetmap-contributors = © OpenStreetMap-Mitwirkende
+
+d-my2gyxjf = Basiskarte für Ebene
+    .w-https-server-arcgisonline-com-arcgis-rest = https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%z/%y/%x
+    .w-https-tile-opentopomap-org-z-x = https://tile.opentopomap.org/%z/%x/%y.png
+    .w-https-tileserver-memomaps-de-tilegen-z = https://tileserver.memomaps.de/tilegen/%z/%x/%y.png
+    .w-https-tile-openstreetmap-org-z-x = https://tile.openstreetmap.org/%z/%x/%y.png
+
+d-rb3wai7p = Sammlung hinzufügen~present
+
+d-ovqymmcx = Messkarte
+    .w-distance-coordinates = Entfernung & Koordinaten
+    .w-close-measurement = Messung schließen
+    .w-centre = Mitte: { $lat }, { $lon }
+    .w-click-points-on-the-map-to = Klicke Punkte auf der Karte an, um die Entfernung zu messen.
+    .w-points = { $vertices } Punkte · { $distance_text }
+    .w-add-centre-point = Mittelpunkt hinzufügen
+    .w-copy-coordinates = Koordinaten kopieren
+    .w-clear = Leeren
 
 

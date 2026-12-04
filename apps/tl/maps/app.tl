@@ -3,7 +3,7 @@ app so.tilo.maps "Maps" (
     category: .utility,
     tagline: "Finds places and plans routes on OpenStreetMap",
     keywords: ["map", "navigation", "directions", "route", "openstreetmap", "osm", "location", "places", "navigate", "apple maps", "gnome maps", "marble", "karte", "karten", "wegbeschreibung", "routenplaner", "stadtplan", "ort", "orte", "standort", "navi", "wege", "landkarte", "anfahrt"],
-    web: ["tile.openstreetmap.org", "nominatim.openstreetmap.org", "overpass-api.de", "router.project-osrm.org", "api.transitous.org"],
+    web: ["tile.openstreetmap.org", "server.arcgisonline.com", "tile.opentopomap.org", "tileserver.memomaps.de", "nominatim.openstreetmap.org", "overpass-api.de", "router.project-osrm.org", "api.transitous.org"],
     schemes: "geo",
 )
 
@@ -38,6 +38,18 @@ enum Category {
     hospital (icon: .hospital)
     /// Anything else.
     other (icon: .map_pin)
+}
+
+/// Visual map tile style: standard street map, satellite imagery, topographic terrain, or transit overlay.
+enum MapLayer {
+    /// Standard street map (OpenStreetMap).
+    standard (icon: .map)
+    /// High-resolution satellite imagery.
+    satellite (icon: .globe)
+    /// Topographic terrain with contour lines.
+    terrain (icon: .trees)
+    /// Public transit lines and stops.
+    transit (icon: .bus)
 }
 
 /// How directions travel.
@@ -97,6 +109,8 @@ type Place (title: name, untitled: "Place") {
     kept: Bool (label: "Kept in your places") = false
     /// Whether the last search found it, rather than the person having kept it.
     found: Bool = false
+    /// Optional saved collection name (e.g. Favorites, Work, Travel).
+    collection: Text = ""
 
     search {
         filter kept "Saved places"
@@ -259,6 +273,11 @@ type Estimate {
     why: Text = ""
 }
 
+/// A user-defined collection of saved places.
+type PlaceCollection (title: name) {
+    name: Text
+}
+
 /// The workspace's map: the places it knows, the searches it made and the directions it found.
 /// People, agents and other apps read and change it through this package's actions. The areas a
 /// device keeps offline are the device's own (the `kept` root).
@@ -298,6 +317,14 @@ type Atlas {
     estimate_bytes: Int = 0
     /// Whether the person is following a route: the live card says the turn ahead.
     navigating: Bool = false
+    /// Active map tile style (`standard`, `satellite`, `terrain`, `transit`).
+    layer: MapLayer = .standard
+    /// Named collections for organizing saved places.
+    collections: Collection<PlaceCollection>
+    /// Whether the distance & coordinate measurement tool is active.
+    measuring: Bool = false
+    /// Measurement vertices as interleaved `[lat, lon, lat, lon, ...]`.
+    measure_points: List<Float>
 
     // Live while a route is followed: the bar and the lock screen of every device show its
     // `live` view until the person ends it.
@@ -1937,6 +1964,128 @@ action read_kept_sizes() {
     }
 }
 
+/// Sets the active map tile style (`standard`, `satellite`, `terrain`, or `transit`).
+action set_layer(a: Atlas, layer: MapLayer) (
+    icon: .layers,
+    label: "Map layer",
+    did: "changed map layer",
+) {
+    a.layer = layer
+}
+
+/// Creates a new saved places collection.
+action add_collection(a: Atlas, name: Text) (
+    icon: .folder_plus,
+    label: "New collection",
+    did: "created a place collection",
+) {
+    require name.trim() != "" "A collection needs a name"
+    let trimmed = name.trim()
+    if a.collections.any(c -> c.name == trimmed) {
+        return
+    }
+    a.collections.insert(PlaceCollection(name: trimmed))
+}
+
+/// Assigns `p` to a saved collection (or clears it when empty) and keeps the place saved.
+action set_place_collection(p: Place, collection: Text) (
+    icon: .folder,
+    label: "Set collection",
+    did: "organized a saved place",
+) {
+    p.collection = collection.trim()
+    if p.collection != "" {
+        p.kept = true
+    }
+}
+
+/// Copies a place's formatted coordinates to the clipboard.
+action copy_coordinates(p: Place) uses clipboard (icon: .copy, label: "Copy coordinates") {
+    clipboard.copy("{p.latitude}, {p.longitude}")
+}
+
+/// Copies the current map centre coordinates to the clipboard.
+action copy_centre_coords(latitude: Float, longitude: Float) uses clipboard (
+    icon: .copy,
+    label: "Copy coordinates",
+) {
+    clipboard.copy("{latitude}, {longitude}")
+}
+
+/// Toggles the interactive distance & coordinate measurement tool.
+action toggle_measure(a: Atlas, measuring: Bool = not a.measuring) (
+    icon: .ruler,
+    label: "Measure distance",
+) {
+    a.measuring = measuring
+}
+
+/// Appends a clicked map coordinate `[lat, lon]` to the active measurement line.
+action add_measure_point(a: Atlas, coords: List<Float>) {
+    if not a.measuring or coords.len() < 2 {
+        return
+    }
+    let lat = coords.at(0) ?? 0.0
+    let lon = coords.at(1) ?? 0.0
+    a.measure_points = [a.measure_points, [lat, lon]].flat_map(x -> x)
+}
+
+/// Clears all points from the distance measurement tool.
+action clear_measure(a: Atlas) (icon: .x, label: "Clear measurement") {
+    a.measure_points = []
+}
+
+/// Pans the map camera smoothly by a keyboard step relative to the current zoom.
+action pan_map(a: Atlas, dlat: Float, dlon: Float) {
+    a.centre_latitude = (a.centre_latitude + dlat).clamp(-85.0, 85.0)
+    a.centre_longitude = (a.centre_longitude + dlon).clamp(-180.0, 180.0)
+}
+
+/// Total great-circle distance in metres across interleaved `[lat, lon, ...]` measurement vertices.
+fn measured_metres(points: List<Float>) -> Float {
+    measured_from(points, 0)
+}
+
+fn measured_from(points: List<Float>, at: Int) -> Float {
+    if let lat1 = points.at(at),
+        lon1 = points.at(at + 1),
+        lat2 = points.at(at + 2),
+        lon2 = points.at(at + 3) {
+        metres_between(lat1, lon1, lat2, lon2) + measured_from(points, at + 2)
+    } else { 0.0 }
+}
+
+fn layer_name(layer: MapLayer) -> Text {
+    if layer == .satellite {
+        "Satellite"
+    } else if layer == .terrain {
+        "Terrain"
+    } else if layer == .transit { "Transit" } else { "Standard" }
+}
+
+fn layer_attribution(layer: MapLayer) -> Text {
+    if layer == .satellite {
+        "© Esri World Imagery"
+    } else if layer == .terrain {
+        "© OpenTopoMap (CC-BY-SA)"
+    } else if layer == .transit {
+        "© OpenStreetMap · ÖPNVKarte"
+    } else { "© OpenStreetMap contributors" }
+}
+
+/// The address the map's imagery comes from for a given layer style.
+fn basemap_for(layer: MapLayer) -> Text {
+    if layer == .satellite {
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%z/%y/%x"
+    } else if layer == .terrain {
+        "https://tile.opentopomap.org/%z/%x/%y.png"
+    } else if layer == .transit {
+        "https://tileserver.memomaps.de/tilegen/%z/%x/%y.png"
+    } else {
+        "https://tile.openstreetmap.org/%z/%x/%y.png"
+    }
+}
+
 /// The address the map's imagery comes from: the basemap's own `%z`, `%x` and `%y` stand for a
 /// tile's level, column and row.
 fn basemap() -> Text {
@@ -2283,6 +2432,11 @@ view map(a: Atlas) {
                             )
                         }
                     }
+                    if a.measuring {
+                        stack(at: .top, fill, padding: .related) {
+                            measure_card(a, seen)
+                        }
+                    }
                     if a.navigating {
                         stack(at: .bottom, fill, padding: .related) {
                             turn_card(a)
@@ -2290,10 +2444,16 @@ view map(a: Atlas) {
                     }
                     if let picked = a.places.find(p -> p.name == chosen) {
                         stack(at: .bottom, fill, padding: .related) {
-                            place_card(picked, chosen)
+                            place_card(a, picked, chosen, seen)
                         }
                     }
-                    footer(a, seen.at(0) ?? a.centre_latitude, seen.at(2) ?? a.centre_zoom, traffic)
+                    footer(
+                        a,
+                        seen.at(0) ?? a.centre_latitude,
+                        seen.at(1) ?? a.centre_longitude,
+                        seen.at(2) ?? a.centre_zoom,
+                        traffic,
+                    )
                 }
             }
         }
@@ -2314,10 +2474,11 @@ view map_pane(a: Atlas, chosen: State<Text>, seen: State<List<Float>>, imagery: 
         latitude: a.centre_latitude,
         longitude: a.centre_longitude,
         zoom: a.centre_zoom,
-        basemap: basemap(),
+        basemap: basemap_for(a.layer),
         hint: "Search for a place to see it on the map",
     ) {
         on marker(name: Text): set(chosen, name).then(open_place(atlas, name))
+        on at(coords: List<Float>): add_measure_point(a, coords)
         on rest(at: List<Float>): set(seen, at)
         on fault(at: List<Int>): set(imagery, at)
         markers: {
@@ -2379,6 +2540,15 @@ view map_pane(a: Atlas, chosen: State<Text>, seen: State<List<Float>>, imagery: 
             }
         }
         tracks: {
+            if a.measure_points.len() >= 4 {
+                ui.MapTrack(
+                    name: "Measurement",
+                    points: a.measure_points,
+                    tone: .walk,
+                    width: 3.0,
+                    dashed: true,
+                )
+            }
             if let route = shown_route(a) {
                 ui.MapTrack(name: route.to_name, points: route.geometry, tone: .route, width: 4.0)
             }
@@ -2404,6 +2574,8 @@ view map_pane(a: Atlas, chosen: State<Text>, seen: State<List<Float>>, imagery: 
 view places_side(a: Atlas, chosen: State<Text>, seen: List<Float>, directions: Bool) {
     state place: Text = "found"
     state words: Text = ""
+    state active_collection: Text = ""
+    state new_collection: Text = ""
     ui.Docked {
         foot: {
             directions_panel(a, directions)
@@ -2469,17 +2641,43 @@ view places_side(a: Atlas, chosen: State<Text>, seen: List<Float>, directions: B
                     }
                 }
             } else if place == "saved" {
-                if a.places.filter(p -> p.kept).is_empty() {
-                    ui.EmptyState(
-                        "No saved places yet",
-                        message: "Save a place to find it here.",
-                        icon: .star,
-                    )
-                } else {
-                    // The kept places stand as the results do, each a row a press opens.
-                    stack(gap: .tight) {
-                        for kept in a.places.filter(p -> p.kept) {
-                            place_row(kept, chosen, seen)
+                let saved = a.places.filter(
+                    p -> p.kept and (active_collection == "" or p.collection == active_collection),
+                )
+                stack(gap: .related) {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Button("All", size: .small, toggled: active_collection == "") {
+                            on press: set(active_collection, "")
+                        }
+                        for col in a.collections.sort_by(.name) {
+                            ui.Button(
+                                col.name,
+                                size: .small,
+                                toggled: active_collection == col.name,
+                            ) {
+                                on press: set(active_collection, col.name)
+                            }
+                        }
+                    }
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(bind: new_collection, placeholder: "New collection", fill)
+                        ui.Button("Add", icon: .folder_plus, size: .small) {
+                            on press: add_collection(a, new_collection)
+                                .then(set(new_collection, ""))
+                        }
+                    }
+                    if saved.is_empty() {
+                        ui.EmptyState(
+                            "No saved places yet",
+                            message: "Save a place to find it here.",
+                            icon: .star,
+                        )
+                    } else {
+                        // The kept places stand as the results do, each a row a press opens.
+                        stack(gap: .tight) {
+                            for kept in saved {
+                                place_row(kept, chosen, seen)
+                            }
                         }
                     }
                 }
@@ -2543,15 +2741,20 @@ view place_acts(place: Place) {
     }
 }
 
-/// The place the person chose on the map, as a card over it: what it is, where it is, and what
-/// they do next.
-view place_card(place: Place, chosen: State<Text>) {
-    ui.FloatingPanel(width: 340.0) {
+/// The place the person chose on the map, as a detailed inspector card over it.
+view place_card(a: Atlas, place: Place, chosen: State<Text>, seen: List<Float>) {
+    ui.FloatingPanel(width: 300.0) {
         row(distribute: .between, align: .center) {
             row(gap: .related, align: .center) {
                 ui.Icon(place.category.icon(), size: .large)
                 stack(gap: .tight) {
                     ui.Text(place.name, role: .subheading)
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Chip(category_name(place.category), tone: .neutral)
+                        if place.collection != "" {
+                            ui.Chip(place.collection, icon: .folder, tone: .neutral)
+                        }
+                    }
                     if place.address != "" {
                         ui.Text(place.address, role: .caption, secondary: true, lines: 2)
                     }
@@ -2567,16 +2770,31 @@ view place_card(place: Place, chosen: State<Text>) {
                 on press: set(chosen, "")
             }
         }
-        row(gap: .tight) {
-            ui.Button(
-                if place.kept { "Remove from saved places" } else { "Save place" },
-                icon: .star,
-                toggled: place.kept,
-            ) {
+        ui.Facts {
+            ui.Fact("{place.latitude}, {place.longitude}", icon: .map_pin)
+            if distance_from(seen, place.latitude, place.longitude) != "" {
+                ui.Fact(distance_from(seen, place.latitude, place.longitude), icon: .ruler)
+            }
+        }
+        row(gap: .tight, wrap: true) {
+            ui.Button(if place.kept { "Saved" } else { "Save" }, icon: .star, toggled: place.kept) {
                 on press: save_place(place)
             }
             ui.Button("Directions", icon: .route, role: .primary) {
                 on press: directions(atlas, from_words: "", to_words: place.name)
+            }
+            ui.MenuButton("Collection", icon: .folder) {
+                ui.MenuItem("None", checked: place.collection == "") {
+                    on choose: set_place_collection(place, "")
+                }
+                for col in a.collections.sort_by(.name) {
+                    ui.MenuItem(col.name, checked: place.collection == col.name) {
+                        on choose: set_place_collection(place, col.name)
+                    }
+                }
+            }
+            ui.Button("Copy coords", icon: .copy) {
+                on press: copy_coordinates(place)
             }
             if place.kept {
                 ui.Button("Rename", icon: .pencil) {
@@ -2595,6 +2813,44 @@ view place_card(place: Place, chosen: State<Text>) {
                     ui.ListRow(title: place.website, icon: .globe, meta: "Website") {
                         on activate: open_site(place)
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Interactive coordinate & distance measurement tool overlay.
+view measure_card(a: Atlas, seen: List<Float>) {
+    let lat = seen.at(0) ?? a.centre_latitude
+    let lon = seen.at(1) ?? a.centre_longitude
+    let vertices = a.measure_points.len() / 2
+    let total_m = measured_metres(a.measure_points)
+    ui.FloatingPanel(width: 300.0) {
+        row(distribute: .between, align: .center) {
+            row(gap: .tight, align: .center) {
+                ui.Icon(.ruler, size: .regular)
+                ui.Text("Distance & coordinates", role: .subheading)
+            }
+            ui.Button("Close measurement", icon: .x, icon_only: true, role: .plain) {
+                on press: toggle_measure(a)
+            }
+        }
+        ui.Text("Centre: {lat}, {lon}", role: .caption, secondary: true, numeric: true)
+        if vertices == 0 {
+            ui.Text("Click points on the map to measure distance.", role: .caption, secondary: true)
+        } else {
+            ui.Text("{vertices} points · {distance_text(total_m)}", role: .body, numeric: true)
+        }
+        row(gap: .tight, wrap: true) {
+            ui.Button("Add centre point", icon: .map_pin, size: .small) {
+                on press: add_measure_point(a, [lat, lon])
+            }
+            ui.Button("Copy coordinates", icon: .copy, size: .small) {
+                on press: copy_centre_coords(lat, lon)
+            }
+            if vertices > 0 {
+                ui.Button("Clear", icon: .trash_2, size: .small) {
+                    on press: clear_measure(a)
                 }
             }
         }
@@ -2644,6 +2900,20 @@ view map_controls(
         ui.Button("Directions", icon: .route, icon_only: true, toggled: directions, keys: ["2"]) {
             on press: set(show_places, true).then(set_directions(a, true))
         }
+        ui.MenuButton("Map layers", icon: .layers, icon_only: true) {
+            ui.MenuItem("Standard", icon: .map, checked: a.layer == .standard) {
+                on choose: set_layer(a, .standard)
+            }
+            ui.MenuItem("Satellite", icon: .globe, checked: a.layer == .satellite) {
+                on choose: set_layer(a, .satellite)
+            }
+            ui.MenuItem("Terrain", icon: .trees, checked: a.layer == .terrain) {
+                on choose: set_layer(a, .terrain)
+            }
+            ui.MenuItem("Transit", icon: .bus, checked: a.layer == .transit) {
+                on choose: set_layer(a, .transit)
+            }
+        }
         ui.Button("Zoom in", icon: .plus, icon_only: true, keys: ["+", "="]) {
             on press: zoom_map(a, 1.0)
         }
@@ -2655,6 +2925,15 @@ view map_controls(
         }
         ui.Button("What is nearby", icon: .compass, icon_only: true) {
             on press: find_nearby(a)
+        }
+        ui.Button(
+            "Measure distance",
+            icon: .ruler,
+            icon_only: true,
+            toggled: a.measuring,
+            keys: ["r"],
+        ) {
+            on press: toggle_measure(a)
         }
         ui.Button("Show traffic", icon: .route, icon_only: true, toggled: traffic, keys: ["t"]) {
             on press: set(traffic, not traffic)
@@ -2674,9 +2953,9 @@ view map_controls(
     }
 }
 
-/// What the map is: its credits, how far the bar at its own scale stands for, and the zoom it
+/// What the map is: its credits, coordinates, how far the bar at its own scale stands for, and the zoom it
 /// shows. The scale is read where the camera rests, so it follows the person's own pan and zoom.
-view footer(a: Atlas, latitude: Float, zoom: Float, traffic: Bool) {
+view footer(a: Atlas, latitude: Float, longitude: Float, zoom: Float, traffic: Bool) {
     let scale = scale_of(latitude, zoom, 96.0)
     stack(at: .bottom, fill, padding: .related, gap: .tight) {
         if traffic {
@@ -2687,8 +2966,19 @@ view footer(a: Atlas, latitude: Float, zoom: Float, traffic: Bool) {
             }
         }
         row(distribute: .between, align: .center) {
-            ui.Text("© OpenStreetMap contributors", role: .caption, secondary: true)
+            row(gap: .related, align: .center) {
+                ui.Text(layer_attribution(a.layer), role: .caption, secondary: true)
+                ui.Text(layer_name(a.layer), role: .caption, secondary: true)
+            }
             row(gap: .tight, align: .center) {
+                if space.width >= 32.0 {
+                    ui.Text(
+                        "{latitude}, {longitude}",
+                        role: .caption,
+                        secondary: true,
+                        numeric: true,
+                    )
+                }
                 ui.Text(scale.label, role: .caption, secondary: true, numeric: true)
                 ui.Rule(length: scale.pixels, ticks: true, label: "Scale")
             }
@@ -2724,7 +3014,7 @@ view directions_panel(a: Atlas, showing: Bool) {
             for mode in modes() {
                 ui.Button(
                     mode_name(mode),
-                    icon: .route,
+                    icon: mode.icon(),
                     toggled: a.mode == mode,
                     role: .plain,
                     keys: mode_keys(mode),
@@ -2760,11 +3050,18 @@ view directions_panel(a: Atlas, showing: Bool) {
                 )
                 ui.Text("to {route.to_name}", secondary: true)
                 if a.routes.len() > 1 {
-                    row(gap: .tight, align: .center) {
-                        ui.Button("Another route", icon: .route) {
-                            on press: another_route(a)
+                    ui.Section(title: "Route alternatives") {
+                        for alt in a.routes {
+                            let idx = a.routes.index_of(alt) ?? 0
+                            ui.ListRow(
+                                title: "Route {idx + 1}: {duration_text(alt.duration_s)}",
+                                secondary: distance_text(alt.distance_m),
+                                icon: .route,
+                                selected: idx == a.route_at,
+                            ) {
+                                on activate: another_route(a, idx)
+                            }
                         }
-                        ui.Text("Route {a.route_at + 1} of {a.routes.len()}", secondary: true)
                     }
                 }
                 row(gap: .tight) {

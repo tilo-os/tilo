@@ -172,6 +172,15 @@ type Taste {
     hidden: Set<Text>
 }
 
+/// One song played in this library, kept in listening order so the person can jump back to it.
+type PlayHistoryEntry (title: title) {
+    track_id: Text
+    title: Text
+    artist: Text
+    cover: Text = ""
+    played_at: Time
+}
+
 /// The workspace's music: the songs and the catalogue's pages, what the person made, what they
 /// like, what plays, and how the catalogue's fetch stands.
 type Library (title: name) {
@@ -183,7 +192,12 @@ type Library (title: name) {
     suggestions: Collection<Suggestion>
     sections: Collection<Section>
     mixtapes: Collection<Mixtape>
+    history: Collection<PlayHistoryEntry>
     taste: Taste
+    /// Playback speed multiplier between 0.5 and 2.0.
+    playback_rate: Float = 1.0
+    /// Equalizer preset: `flat`, `bass_boost`, `vocal`, `acoustic`, `electronic`, or `late_night`.
+    eq_preset: Text = "flat"
     /// What plays, and where it stands: the shared session Music and Video keep, once this app
     /// played. The player and the shell's live card read the same record.
     playing: Option<playback.Playback>
@@ -268,26 +282,46 @@ view library(lib: Library) {
     state place: Text = "home"
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
+    let queued_count = if let p = lib.playing { p.queue.len() } else { 0 }
     ui.NavShell(content_kind: .list, sidebar_title: "Music") {
         sidebar: {
             ui.NavList(selected: place) {
+                ui.NavItem("now_playing", "Now playing", icon: .disc_3) {
+                    on select: set(place, "now_playing")
+                }
                 ui.NavItem("home", "Home", icon: .home) {
                     on select: set(place, "home")
                 }
                 ui.NavItem("search", "Search", icon: .search) {
                     on select: set(place, "search")
                 }
-                ui.NavItem("songs", "Songs", icon: .list, count: lib.tracks.len()) {
+                ui.NavItem("queue", "Queue", icon: .list_music, count: queued_count) {
+                    on select: set(place, "queue")
+                }
+                ui.NavItem("songs", "Songs", icon: .music, count: lib.tracks.len()) {
                     on select: set(place, "songs")
                 }
-                ui.NavItem("albums", "Albums", icon: .music, count: lib.albums.len()) {
+                ui.NavItem("albums", "Albums", icon: .disc_3, count: lib.albums.len()) {
                     on select: set(place, "albums")
                 }
                 ui.NavItem("artists", "Artists", icon: .users, count: lib.artists.len()) {
                     on select: set(place, "artists")
                 }
+                ui.NavItem(
+                    "playlists",
+                    "Catalogue playlists",
+                    icon: .list,
+                    count: lib.playlists.len(),
+                ) {
+                    on select: set(place, "playlists")
+                }
                 ui.NavSection("Yours", collapsible: true) {
-                    ui.NavItem("mixtapes", "Playlists", icon: .list, count: lib.mixtapes.len()) {
+                    ui.NavItem(
+                        "mixtapes",
+                        "Mixtapes",
+                        icon: .list_music,
+                        count: lib.mixtapes.len(),
+                    ) {
                         on select: set(place, "mixtapes")
                     }
                     ui.NavItem("liked", "Liked", icon: .heart, count: liked.len()) {
@@ -306,18 +340,37 @@ view library(lib: Library) {
             band(lib)
         }
         actions: {
+            ui.SearchButton()
+            ui.MenuButton("Source: {catalogue_label(lib.catalogue)}", icon: .radio) {
+                ui.MenuItem("YouTube Music", checked: lib.catalogue == "youtube") {
+                    on choose: set_catalogue(lib, "youtube")
+                }
+                ui.MenuItem("Spotify", checked: lib.catalogue == "spotify") {
+                    on choose: set_catalogue(lib, "spotify")
+                }
+                ui.MenuItem("Local files only", checked: lib.catalogue == "off") {
+                    on choose: set_catalogue(lib, "off")
+                }
+            }
+            ui.Button("Add audio file", icon: .file_plus) {
+                on press: file.choose(open_audio_file(lib), accept: audio_kinds())
+            }
             std.header
         }
         content: {
             scroll {
                 page(full) {
                     std.service_banner(
-                        "YouTube Music",
+                        catalogue_label(lib.catalogue),
                         lib.online,
                         lib.trouble,
                         retry: refresh(lib),
                     )
-                    if place == "search" {
+                    if place == "now_playing" {
+                        now_playing_page(lib)
+                    } else if place == "queue" {
+                        queue_page(lib)
+                    } else if place == "search" {
                         search_page(lib)
                     } else if place == "songs" {
                         track_list(lib, lib.tracks.sort_by(.title, asc), "")
@@ -325,6 +378,8 @@ view library(lib: Library) {
                         album_grid(lib, lib.albums.sort_by(.title, asc))
                     } else if place == "artists" {
                         artist_grid(lib, lib.artists.sort_by(.name, asc))
+                    } else if place == "playlists" {
+                        catalogue_playlists(lib)
                     } else if place == "mixtapes" {
                         mixtape_list(lib)
                     } else if place == "liked" {
@@ -367,7 +422,7 @@ view band(lib: Library) {
                 liked: if let s = lib.tracks.find(t -> t.id == p.track) {
                     s.liked
                 } else { false },
-                lyrics: false,
+                lyrics: true,
                 queue: true,
                 source: playing_source(lib, p),
                 fill,
@@ -879,6 +934,308 @@ view artist_grid(lib: Library, artists: List<Artist>) {
     }
 }
 
+/// Catalogue playlists fetched from the active streaming source.
+view catalogue_playlists(lib: Library) {
+    stack(gap: .related) {
+        if lib.playlists.is_empty() {
+            ui.EmptyState(
+                "No catalogue playlists yet",
+                message: "Refresh or search your music source to load playlists.",
+                icon: .list,
+            )
+        } else {
+            ui.MediaGrid {
+                for pl in lib.playlists.sort_by(.title, asc) {
+                    ui.MediaCard(
+                        pl,
+                        title: pl.title,
+                        picture: pl.cover,
+                        meta: [pl.subtitle, count_text(pl.track_count)],
+                    ) {
+                        on activate: open(pl)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Full Now Playing view with large album art, metadata, audio speed/EQ controls, and synced/unsynced lyrics.
+view now_playing_page(lib: Library) {
+    stack(gap: .group) {
+        if let p = lib.playing {
+            if p.track == "" {
+                ui.EmptyState(
+                    "Nothing playing",
+                    message: "Pick a song from your library or search to start listening.",
+                    icon: .disc_3,
+                )
+            } else {
+                let song = lib.tracks.find(t -> t.id == p.track)
+                row(gap: .group, align: .start, wrap: true) {
+                    if p.cover != "" {
+                        ui.Image(p.cover, alt: p.title, fit: .cover)
+                    }
+                    stack(gap: .related, fill) {
+                        text(p.title, role: .title)
+                        text(p.artist, role: .subheading, secondary: true)
+                        ui.Facts {
+                            if let s = song {
+                                if s.album != "" {
+                                    ui.Fact(s.album, icon: .disc_3)
+                                }
+                                if s.seconds > 0 {
+                                    ui.Fact(clock(s.seconds), icon: .clock)
+                                }
+                                if s.offline != "" {
+                                    ui.Fact("Kept offline", icon: .download)
+                                }
+                            }
+                            ui.Fact(catalogue_label(lib.catalogue), icon: .radio)
+                            ui.Fact(
+                                "{lib.playback_rate}× · {eq_label(lib.eq_preset)}",
+                                icon: .sliders_horizontal,
+                            )
+                        }
+                        if let s = song {
+                            row(gap: .related, align: .center, wrap: true) {
+                                ui.Button(
+                                    if s.liked { "Liked" } else { "Like" },
+                                    icon: .heart,
+                                    toggled: s.liked,
+                                ) {
+                                    on press: like(s)
+                                }
+                                ui.Button("Keep offline", icon: .download) {
+                                    on press: keep_offline(s)
+                                }
+                                ui.MenuButton("Add to mixtape", icon: .list_music) {
+                                    for m in lib.mixtapes {
+                                        ui.MenuItem(m.name) {
+                                            on choose: mixtape_add(m, s)
+                                        }
+                                    }
+                                }
+                                ui.Button("Refresh lyrics", icon: .quote) {
+                                    on press: lyrics_of(lib, p)
+                                }
+                            }
+                        }
+                    }
+                }
+                audio_controls_section(lib)
+                lyrics_panel(lib, p)
+            }
+        } else {
+            ui.EmptyState(
+                "Nothing playing",
+                message: "Pick a song from your library or search to start listening.",
+                icon: .disc_3,
+            )
+        }
+    }
+}
+
+/// Audio playback speed and equalizer preset controls.
+view audio_controls_section(lib: Library) {
+    ui.Section("Audio controls") {
+        stack(gap: .related) {
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Speed", role: .caption, secondary: true)
+                ui.Button("0.75×", size: .small, toggled: lib.playback_rate == 0.75) {
+                    on press: set_playback_rate(lib, 0.75)
+                }
+                ui.Button("1×", size: .small, toggled: lib.playback_rate == 1.0) {
+                    on press: set_playback_rate(lib, 1.0)
+                }
+                ui.Button("1.25×", size: .small, toggled: lib.playback_rate == 1.25) {
+                    on press: set_playback_rate(lib, 1.25)
+                }
+                ui.Button("1.5×", size: .small, toggled: lib.playback_rate == 1.5) {
+                    on press: set_playback_rate(lib, 1.5)
+                }
+                ui.Button("2×", size: .small, toggled: lib.playback_rate == 2.0) {
+                    on press: set_playback_rate(lib, 2.0)
+                }
+            }
+            row(gap: .tight, align: .center, wrap: true) {
+                text("Equalizer", role: .caption, secondary: true)
+                ui.Button("Flat", size: .small, toggled: lib.eq_preset == "flat") {
+                    on press: set_eq_preset(lib, "flat")
+                }
+                ui.Button("Bass boost", size: .small, toggled: lib.eq_preset == "bass_boost") {
+                    on press: set_eq_preset(lib, "bass_boost")
+                }
+                ui.Button("Vocal", size: .small, toggled: lib.eq_preset == "vocal") {
+                    on press: set_eq_preset(lib, "vocal")
+                }
+                ui.Button("Acoustic", size: .small, toggled: lib.eq_preset == "acoustic") {
+                    on press: set_eq_preset(lib, "acoustic")
+                }
+                ui.Button("Electronic", size: .small, toggled: lib.eq_preset == "electronic") {
+                    on press: set_eq_preset(lib, "electronic")
+                }
+                ui.Button("Late night", size: .small, toggled: lib.eq_preset == "late_night") {
+                    on press: set_eq_preset(lib, "late_night")
+                }
+            }
+        }
+    }
+}
+
+/// Synced LRC or unsynced lyrics panel for the active playback session.
+view lyrics_panel(lib: Library, p: playback.Playback) {
+    ui.Section("Lyrics") {
+        if let song = lib.tracks.find(t -> t.id == p.track) {
+            if song.lyrics != "" {
+                if has_lrc_lines(song.lyrics) {
+                    let lines = song.lyrics.split("\n").filter(l -> l.trim() != "")
+                    let active_sec = active_lrc_second(lines, p.at)
+                    stack(gap: .tight) {
+                        for line in lines {
+                            let sec = lrc_seconds(line)
+                            let words = lrc_words(line)
+                            if words != "" {
+                                ui.ListRow(
+                                    title: words,
+                                    secondary: if sec >= 0.0 { clock(sec.to_int()) } else { "" },
+                                    selected: sec >= 0.0 and sec == active_sec,
+                                    icon: if sec >= 0.0 and sec == active_sec {
+                                        .volume_2
+                                    } else { .quote },
+                                ) {
+                                    on activate: if sec >= 0.0 and p.length > 0.0 {
+                                        playback.seek(p, place: (sec / p.length).clamp(0.0, 1.0))
+                                    } else { playback.toggle(p) }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    text(song.lyrics, role: .reading)
+                }
+            } else {
+                ui.EmptyState(
+                    "No lyrics yet",
+                    message: "Ask the catalogue for the words of what plays.",
+                    icon: .quote,
+                    action: "Find lyrics",
+                    inline: true,
+                ) {
+                    on act: lyrics_of(lib, p)
+                }
+            }
+        } else {
+            text("No track selected.", role: .caption, secondary: true)
+        }
+    }
+}
+
+/// Queue & listening history page inside the library shell.
+view queue_page(lib: Library) {
+    stack(gap: .group) {
+        if let p = lib.playing {
+            let songs = p.queue.flat_map(item -> lib.tracks.filter(t -> t.id == item.ref))
+            row(gap: .related, align: .center, wrap: true) {
+                text("Up next", role: .title)
+                spacer()
+                ui.Button("Shuffle", icon: .shuffle, toggled: p.shuffle, size: .small) {
+                    on press: playback.shuffle_toggle(p)
+                }
+                ui.Button(
+                    "Repeat: {repeat_label(p.repeat)}",
+                    icon: .repeat,
+                    toggled: p.repeat != "off",
+                    size: .small,
+                ) {
+                    on press: playback.cycle_repeat(p)
+                }
+                ui.Button("Clear queue", icon: .trash, size: .small) {
+                    on press: clear_queue(p)
+                }
+            }
+            if songs.is_empty() {
+                ui.EmptyState("Nothing queued", icon: .list_music, inline: true)
+            } else {
+                ui.VirtualList(selection_follows_focus: true, in_column: true) {
+                    on reorder(ids: List<Text>): queue_moved(p, ids)
+                    on activate(x: Track): play_queued(lib, x)
+                    for song in songs {
+                        ui.ListItem(item: song) {
+                            row(gap: .tight, align: .center) {
+                                ui.ListRow(
+                                    title: song.title,
+                                    secondary: song.artist,
+                                    icon: if p.track == song.id { .speaker } else { .music },
+                                )
+                                ui.Button(
+                                    "Move up in the queue",
+                                    icon: .arrow_up,
+                                    icon_only: true,
+                                    role: .plain,
+                                    enabled: (p.queue.index_of(item_of(song)) ?? 0) > 0,
+                                    description: "This item is already first in the queue",
+                                ) {
+                                    on press: playback.queue_up(
+                                        p,
+                                        p.queue.index_of(item_of(song)) ?? 0,
+                                    )
+                                }
+                                ui.Button(
+                                    "Move down in the queue",
+                                    icon: .arrow_down,
+                                    icon_only: true,
+                                    role: .plain,
+                                    enabled: (p.queue.index_of(item_of(song)) ?? 0)
+                                        < p.queue.len() - 1,
+                                    description: "This item is already last in the queue",
+                                ) {
+                                    on press: playback.queue_down(
+                                        p,
+                                        p.queue.index_of(item_of(song)) ?? 0,
+                                    )
+                                }
+                                ui.Button(
+                                    "Remove from queue",
+                                    icon: .x,
+                                    icon_only: true,
+                                    role: .plain,
+                                ) {
+                                    on press: playback.queue_remove(
+                                        p,
+                                        p.queue.index_of(item_of(song)) ?? 0,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            ui.EmptyState("Nothing queued", icon: .list_music, inline: true)
+        }
+        ui.Section("Listening history") {
+            if lib.history.is_empty() {
+                text("Songs you play will appear here.", role: .caption, secondary: true)
+            } else {
+                stack(gap: .tight) {
+                    row(gap: .related, align: .center) {
+                        spacer()
+                        ui.Button("Clear history", icon: .trash, size: .small) {
+                            on press: clear_history(lib)
+                        }
+                    }
+                    for entry in lib.history.sort_by(.played_at, desc).take(25) {
+                        ui.ListRow(title: entry.title, secondary: entry.artist, icon: .history) {
+                            on activate: play_from_history(lib, entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The person's playlists, made from the library.
 view mixtape_list(lib: Library) {
     stack(gap: .related) {
@@ -1150,14 +1507,80 @@ fn item_of(t: Track) -> playback.Item {
 
 /// Plays one song, alone: what a row's press does. The place is the shared session's own
 /// record, so the song continues on this device or another.
-action play_song(t: Track) (icon: .play) {
+action play_song(t: Track) uses time (icon: .play) {
     let lib = root Library
     lib.player_trouble = ""
+    record_history(lib, t)
     if t.stream.starts_with("spotify:") {
         outside("music.spotify", ["play", t.stream])
     } else {
         playback.play_list(session(lib), [item_of(t)], at: 0)
     }
+}
+
+/// Sets the playback rate multiplier (0.5× to 2.0×).
+action set_playback_rate(lib: Library, rate: Float) (icon: .gauge, did: "changed playback speed") {
+    lib.playback_rate = rate.clamp(0.5, 2.0)
+}
+
+/// Sets the equalizer preset (`flat`, `bass_boost`, `vocal`, `acoustic`, `electronic`, `late_night`).
+action set_eq_preset(lib: Library, preset: Text) (
+    icon: .sliders_horizontal,
+    did: "changed equalizer preset",
+) {
+    require preset == "flat"
+        or preset == "bass_boost"
+        or preset == "vocal"
+        or preset == "acoustic"
+        or preset == "electronic"
+        or preset == "late_night" "Unknown equalizer preset"
+    lib.eq_preset = preset
+}
+
+/// Clears every song from the playback queue.
+action clear_queue(p: playback.Playback) (
+    icon: .trash,
+    label: "Clear queue",
+    did: "cleared the queue",
+) {
+    require not p.queue.is_empty() "The queue is already empty"
+    for item in p.queue.map(i -> i) {
+        playback.queue_remove(p, 0)
+    }
+}
+
+/// Records `t` in the library's listening history.
+action record_history(lib: Library, t: Track) uses time {
+    if let existing = lib.history.find(h -> h.track_id == t.id) {
+        existing.played_at = now
+        return
+    }
+    lib.history.insert(
+        PlayHistoryEntry(
+            track_id: t.id,
+            title: t.title,
+            artist: t.artist,
+            cover: t.cover,
+            played_at: now,
+        ),
+    )
+}
+
+/// Clears all listening history entries.
+destructive action clear_history(lib: Library) (
+    icon: .trash,
+    label: "Clear history",
+    did: "cleared listening history",
+) {
+    let held = lib.history.map(h -> h)
+    for h in held {
+        lib.history.remove(h)
+    }
+}
+
+/// Plays a track from the listening history.
+action play_from_history(lib: Library, entry: PlayHistoryEntry) uses time (icon: .play) {
+    if let song = lib.tracks.find(t -> t.id == entry.track_id) { play_song(song) }
 }
 
 /// Plays an album's songs from the top.
@@ -1216,95 +1639,16 @@ action open_link(lib: Library, link: Text) -> host.Resource {
 /// its item there, and the session's own action keeps the order.
 view queue(p: playback.Playback) {
     let lib = root Library
-    let songs = p.queue.flat_map(item -> lib.tracks.filter(t -> t.id == item.ref))
     std.page(p) {
-        stack(gap: .related) {
-            text("Queue", role: .title)
-            if songs.is_empty() {
-                ui.EmptyState("Nothing queued")
-            } else {
-                ui.VirtualList(selection_follows_focus: true, in_column: false) {
-                    on reorder(ids: List<Text>): queue_moved(p, ids)
-                    on activate(x: Track): play_queued(lib, x)
-                    for song in songs {
-                        ui.ListItem(item: song) {
-                            row(gap: .tight, align: .center) {
-                                ui.ListRow(
-                                    title: song.title,
-                                    secondary: song.artist,
-                                    icon: if p.track == song.id { .speaker } else { .music },
-                                )
-                                ui.Button(
-                                    "Move up in the queue",
-                                    icon: .arrow_up,
-                                    icon_only: true,
-                                    role: .plain,
-                                    enabled: (p.queue.index_of(item_of(song)) ?? 0) > 0,
-                                    description: "This item is already first in the queue",
-                                ) {
-                                    on press: playback.queue_up(
-                                        p,
-                                        p.queue.index_of(item_of(song)) ?? 0,
-                                    )
-                                }
-                                ui.Button(
-                                    "Move down in the queue",
-                                    icon: .arrow_down,
-                                    icon_only: true,
-                                    role: .plain,
-                                    enabled: (p.queue.index_of(item_of(song)) ?? 0)
-                                        < p.queue.len() - 1,
-                                    description: "This item is already last in the queue",
-                                ) {
-                                    on press: playback.queue_down(
-                                        p,
-                                        p.queue.index_of(item_of(song)) ?? 0,
-                                    )
-                                }
-                                ui.Button(
-                                    "Remove from queue",
-                                    icon: .x,
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    on press: playback.queue_remove(
-                                        p,
-                                        p.queue.index_of(item_of(song)) ?? 0,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        queue_page(lib)
     }
 }
 
-/// The words of what plays: the song's own lyrics, or what it takes to ask for them.
+/// The words of what plays: the song's own lyrics, album art, audio controls, or what it takes to ask for them.
 view lyrics(p: playback.Playback) {
     let lib = root Library
     std.page(p) {
-        stack(gap: .related) {
-            if let song = lib.tracks.find(t -> t.id == p.track) {
-                text(song.title, role: .title)
-                text(song.artist, role: .subheading)
-                if song.lyrics != "" {
-                    text(song.lyrics, role: .reading)
-                } else {
-                    ui.EmptyState(
-                        "No lyrics yet",
-                        message: "Ask the catalogue for the words of what plays.",
-                        icon: .quote,
-                        action: "Find lyrics",
-                    ) {
-                        on act: lyrics_of(lib, p)
-                    }
-                }
-            } else {
-                ui.EmptyState("Nothing playing", icon: .quote)
-            }
-        }
+        now_playing_page(lib)
     }
 }
 
@@ -1865,6 +2209,66 @@ fn count_text(n: Int) -> Text {
 }
 
 /// An artist's listeners as people read them.
+fn catalogue_label(which: Text) -> Text {
+    if which == "spotify" {
+        "Spotify"
+    } else if which == "off" { "Local files" } else { "YouTube Music" }
+}
+
+fn eq_label(preset: Text) -> Text {
+    if preset == "bass_boost" {
+        "Bass boost"
+    } else if preset == "vocal" {
+        "Vocal"
+    } else if preset == "acoustic" {
+        "Acoustic"
+    } else if preset == "electronic" {
+        "Electronic"
+    } else if preset == "late_night" { "Late night" } else { "Flat" }
+}
+
+fn repeat_label(mode: Text) -> Text {
+    if mode == "all" { "All" } else if mode == "one" { "One" } else { "Off" }
+}
+
+/// Whether `lyrics` contains LRC-formatted `[mm:ss]` timestamps.
+fn has_lrc_lines(lyrics: Text) -> Bool {
+    lyrics.split("\n").any(l -> lrc_seconds(l) >= 0.0)
+}
+
+/// Parses an LRC `[mm:ss]` or `[mm:ss.xx]` prefix into seconds, or `-1.0` if none.
+fn lrc_seconds(line: Text) -> Float {
+    let trimmed = line.trim()
+    if not trimmed.starts_with("[") or not trimmed.contains("]") {
+        return -1.0
+    }
+    let stamp = trimmed.split("]").first() ?? ""
+    let inner = stamp.slice(1, stamp.len())
+    let parts = inner.split(":")
+    if parts.len() != 2 {
+        return -1.0
+    }
+    let mins = (parts.at(0) ?? "").to_int() ?? -1
+    let sec_part = (parts.at(1) ?? "").split(".").first() ?? ""
+    let secs = sec_part.to_int() ?? -1
+    if mins < 0 or secs < 0 { -1.0 } else { (mins * 60 + secs).to_float() }
+}
+
+/// Returns the lyric text after any leading `[mm:ss]` LRC tag.
+fn lrc_words(line: Text) -> Text {
+    let trimmed = line.trim()
+    if trimmed.starts_with("[") and trimmed.contains("]") {
+        let parts = trimmed.split("]")
+        (parts.at(1) ?? "").trim()
+    } else { trimmed }
+}
+
+/// Returns the timestamp of the currently active LRC line at playback position `at` seconds.
+fn active_lrc_second(lines: List<Text>, at: Float) -> Float {
+    let past = lines.map(l -> lrc_seconds(l)).filter(s -> s >= 0.0 and s <= at)
+    past.last() ?? -1.0
+}
+
 fn listeners(n: Int) -> Text {
     if n >= 1000000 {
         "{n / 1000000}M monthly listeners"

@@ -244,6 +244,8 @@ type PlaybackPrefs {
     /// How fast the player here plays a video, kept with the member so the next video starts at
     /// the same speed.
     speed: Float = 1.0
+    /// Preferred player layout: `standard`, `theatre`, or `mini`.
+    player_mode: Text = "standard"
 }
 
 /// One video the person watched: when, and where they left off. Watched again, it moves to the
@@ -1236,6 +1238,110 @@ action set_speed(yt: YouTube, speed: Float) (icon: .gauge, label: "Playback spee
     }
 }
 
+/// Sets the preferred player layout (`standard`, `theatre`, or `mini`).
+action set_player_mode(yt: YouTube, mode: Text) (
+    icon: .maximize,
+    label: "Player layout",
+    did: "changed player layout",
+) {
+    require mode == "standard" or mode == "theatre" or mode == "mini" "Player layout is standard, theatre or mini"
+    let mine = invoker
+    if let held = yt.playback.find(p -> p.member == mine) {
+        held.player_mode = mode
+    } else {
+        let made = yt.playback.insert(PlaybackPrefs(member: mine))
+        made.player_mode = mode
+    }
+}
+
+/// Sets the preferred player layout by segmented index (0 = standard, 1 = theatre, 2 = mini).
+action set_player_mode_index(yt: YouTube, index: Int) (did: "changed player layout") {
+    let mode = player_mode_for(index)
+    let mine = invoker
+    if let held = yt.playback.find(p -> p.member == mine) {
+        held.player_mode = mode
+    } else {
+        let made = yt.playback.insert(PlaybackPrefs(member: mine))
+        made.player_mode = mode
+    }
+}
+
+/// Seeks the active playback session to a chapter's timestamp in seconds.
+action seek_chapter(v: Video, seconds: Float) uses time (
+    icon: .bookmark,
+    label: "Jump to chapter",
+) {
+    let yt = root YouTube
+    if v.duration <= 0 {
+        return
+    }
+    let share = (seconds / v.duration.to_float()).clamp(0.0, 1.0)
+    let p = session(yt)
+    if p.track != v.key { play(v) }
+    playback.seek(p, place: share)
+    progress(v, share)
+}
+
+/// Clears all videos from the Watch Later queue.
+destructive action clear_watch_queue(yt: YouTube) (
+    icon: .trash,
+    label: "Clear queue",
+    did: "cleared watch later queue",
+) {
+    require not yt.queue.is_empty() "The watch queue is already empty"
+    let held = yt.queue.map(q -> q)
+    for q in held {
+        yt.queue.remove(q)
+    }
+}
+
+fn player_mode_index(mode: Text) -> Int {
+    if mode == "theatre" { 1 } else if mode == "mini" { 2 } else { 0 }
+}
+
+fn player_mode_for(index: Int) -> Text {
+    if index == 1 { "theatre" } else if index == 2 { "mini" } else { "standard" }
+}
+
+/// Extracts chapter lines (lines starting with `mm:ss` or `hh:mm:ss`) from a video description.
+fn description_chapters(description: Text) -> List<Text> {
+    description.split("\n").map(l -> l.trim()).filter(l -> chapter_seconds(l) >= 0.0)
+}
+
+/// Parses a leading `mm:ss` or `hh:mm:ss` timestamp from a chapter line into seconds, or `-1.0`.
+fn chapter_seconds(line: Text) -> Float {
+    let token = line.trim().split(" ").first() ?? ""
+    let parts = token.split(":")
+    if parts.len() == 2 {
+        let m = (parts.at(0) ?? "").to_int() ?? -1
+        let s = (parts.at(1) ?? "").to_int() ?? -1
+        if m >= 0 and s >= 0 and s < 60 { (m * 60 + s).to_float() } else { -1.0 }
+    } else if parts.len() == 3 {
+        let h = (parts.at(0) ?? "").to_int() ?? -1
+        let m = (parts.at(1) ?? "").to_int() ?? -1
+        let s = (parts.at(2) ?? "").to_int() ?? -1
+        if h >= 0 and m >= 0 and m < 60 and s >= 0 and s < 60 {
+            (h * 3600 + m * 60 + s).to_float()
+        } else { -1.0 }
+    } else { -1.0 }
+}
+
+/// Returns the human-readable title after the leading timestamp in a chapter line.
+fn chapter_title(line: Text) -> Text {
+    let trimmed = line.trim()
+    let token = trimmed.split(" ").first() ?? ""
+    let rest = trimmed.slice(token.len(), trimmed.len()).trim()
+    if rest.starts_with("-") or rest.starts_with("–") or rest.starts_with("—") {
+        rest.slice(1, rest.len()).trim()
+    } else if rest == "" { token } else { rest }
+}
+
+/// Returns the start second of the chapter currently playing at `at` seconds.
+fn active_chapter_second(lines: List<Text>, at: Float) -> Float {
+    let past = lines.map(l -> chapter_seconds(l)).filter(s -> s >= 0.0 and s <= at)
+    past.last() ?? -1.0
+}
+
 /// Pairs a Grayjay device from the invite its Sync screen shows. The invite carries where the
 /// device answers and the one-time code that opens the pairing; the device is recorded waiting
 /// for the person's approval, which is what lets it read and write anything here.
@@ -1724,6 +1830,9 @@ view feed(yt: YouTube) {
                     ui.NavItem("later", "Watch later", icon: .bookmark, count: later.len()) {
                         on select: set(place, "later").then(end_search(yt))
                     }
+                    ui.NavItem("playlists", "Playlists", icon: .list, count: yt.playlists.len()) {
+                        on select: set(place, "playlists").then(end_search(yt))
+                    }
                     ui.NavItem("liked", "Liked videos", icon: .thumbs_up, count: liked.len()) {
                         on select: set(place, "liked").then(end_search(yt))
                     }
@@ -1751,6 +1860,7 @@ view feed(yt: YouTube) {
             }
         }
         actions: {
+            ui.SearchButton()
             std.header {
                 // What was opened lately is the system's, as search is: the button opens the
                 // shell's history narrowed to this app, and the app keeps no list of it.
@@ -1820,9 +1930,32 @@ view feed(yt: YouTube) {
                                         ui.Button("Play all", icon: .play, role: .primary) {
                                             on press: play_queue(yt).then(open(first))
                                         }
+                                        ui.Button("Clear queue", icon: .trash) {
+                                            on press: clear_watch_queue(yt)
+                                        }
                                     }
                                 }
                                 video_grid(later, "")
+                            }
+                        }
+                    } else if here == "playlists" {
+                        if yt.playlists.is_empty() {
+                            ui.EmptyState(
+                                "No playlists yet",
+                                message: "Playlists you open from channels or search appear here.",
+                                icon: .list,
+                            )
+                        } else {
+                            ui.MediaGrid {
+                                for pl in yt.playlists.sort_by(.title) {
+                                    ui.MediaCard(
+                                        pl,
+                                        title: pl.title,
+                                        picture: pl.thumbnail,
+                                        meta: [pl.channel_name, "{pl.video_count} videos"],
+                                        aspect: .wide,
+                                    )
+                                }
                             }
                         }
                     } else if here == "settings" {
@@ -2142,6 +2275,8 @@ view video_page(v: Video) {
     // the workspace, so the composer stays beside the comment until it is sent.
     state reply_to: Option<Text> = .none
     state reply_text: Text = ""
+    // Active details drawer tab: 0 = Description, 1 = Chapters, 2 = Comments, 3 = Up next.
+    state drawer_tab: Int = 0
     let yt = root YouTube
     let mine = invoker
     let p = yt.playing
@@ -2150,20 +2285,21 @@ view video_page(v: Video) {
     let channel = yt.channels.find(c -> c.key == v.channel_key)
     let left = if let h = watched_before(yt, mine, v) { left_at(h, v) } else { 0.0 }
     let speed = if rate > 0.0 { rate } else { prefs_for(yt, mine)?.speed ?? 1.0 }
+    let player_mode = prefs_for(yt, mine)?.player_mode ?? "standard"
     let shows_comments = prefs_for(yt, mine)?.comments ?? true
+    let chapters = description_chapters(v.description)
+    let current_at = if let playing = p { if held { playing.at } else { left } } else { left }
+    let active_chap = active_chapter_second(chapters, current_at)
+    let player_aspect = if player_mode == "theatre" {
+        21.0 / 9.0
+    } else if player_mode == "mini" { 3.2 } else { 16.0 / 9.0 }
     std.page(v, canvas: true) {
         header: {
             button(like(v)) as like
             button(watch_later(v)) as later
             button(copy_link(v)) as copy_link
         }
-        // The player is the picture: 16:9, as wide as the page's column gives it, and the page
-        // scrolls under it. The page is not a filling canvas (`fill: true`), which lays its own
-        // parts out from the page gutter and drops the side gutters the reading column has;
-        // the ratio gives the box its height, so the canvas height `fill` was there for is not
-        // needed. Until the service answered with where the bytes play from, the poster and
-        // Play stand in the same box.
-        layers(fill, aspect: 16.0 / 9.0) {
+        layers(fill, aspect: player_aspect) {
             if v.stream == "" {
                 let poster = shown_picture(yt, v, invoker)
                 if poster != "" {
@@ -2257,6 +2393,95 @@ view video_page(v: Video) {
                 }
             }
         }
+        // Quick playback controls bar: layout mode (Standard / Theatre / Mini), speed, quality,
+        // captions, and resume from last watched position.
+        row(gap: .related, align: .center, wrap: true) {
+            ui.ToggleGroup(selected: player_mode_index(player_mode), label: "Player layout") {
+                ui.Segment("Standard")
+                ui.Segment("Theatre")
+                ui.Segment("Mini")
+                on change(i): set_player_mode_index(yt, i)
+            }
+            ui.MenuButton("Speed {speed}×", icon: .gauge, size: .small) {
+                ui.MenuItem("0.5×", checked: speed == 0.5) {
+                    on choose: set(rate, 0.5).then(set_speed(yt, 0.5))
+                }
+                ui.MenuItem("0.75×", checked: speed == 0.75) {
+                    on choose: set(rate, 0.75).then(set_speed(yt, 0.75))
+                }
+                ui.MenuItem("1×", checked: speed == 1.0) {
+                    on choose: set(rate, 1.0).then(set_speed(yt, 1.0))
+                }
+                ui.MenuItem("1.25×", checked: speed == 1.25) {
+                    on choose: set(rate, 1.25).then(set_speed(yt, 1.25))
+                }
+                ui.MenuItem("1.5×", checked: speed == 1.5) {
+                    on choose: set(rate, 1.5).then(set_speed(yt, 1.5))
+                }
+                ui.MenuItem("1.75×", checked: speed == 1.75) {
+                    on choose: set(rate, 1.75).then(set_speed(yt, 1.75))
+                }
+                ui.MenuItem("2×", checked: speed == 2.0) {
+                    on choose: set(rate, 2.0).then(set_speed(yt, 2.0))
+                }
+            }
+            ui.MenuButton("Quality: {quality_of(yt, mine)}", icon: .settings, size: .small) {
+                ui.MenuItem("auto", checked: quality_of(yt, mine) == "auto") {
+                    on choose: play_at_quality(v, "auto")
+                }
+                ui.MenuItem("1080p", checked: quality_of(yt, mine) == "1080p") {
+                    on choose: play_at_quality(v, "1080p")
+                }
+                ui.MenuItem("720p", checked: quality_of(yt, mine) == "720p") {
+                    on choose: play_at_quality(v, "720p")
+                }
+                ui.MenuItem("480p", checked: quality_of(yt, mine) == "480p") {
+                    on choose: play_at_quality(v, "480p")
+                }
+            }
+            ui.MenuButton(
+                if caption_language == "" {
+                    "Captions: Off"
+                } else { "Captions: {caption_language}" },
+                icon: .captions,
+                size: .small,
+            ) {
+                ui.MenuItem("Off", checked: caption_language == "") {
+                    on choose: set(caption_language, "").then(choose_captions(v, ""))
+                }
+                for cap in yt.captions.filter(c -> c.video_key == v.key) {
+                    ui.MenuItem(cap.label, checked: caption_language == cap.language) {
+                        on choose: set(caption_language, cap.language)
+                            .then(choose_captions(v, cap.language))
+                    }
+                }
+            }
+            if left > 0.0 and not held {
+                ui.Button(
+                    "Resume from {clock(left.to_int())}",
+                    icon: .play,
+                    size: .small,
+                    role: .primary,
+                ) {
+                    on press: resume(v)
+                }
+            }
+        }
+        // Interactive chapters scrubber strip when the video has timestamped chapters.
+        if not chapters.is_empty() {
+            row(gap: .tight, align: .center, wrap: true) {
+                for ch in chapters.take(12) {
+                    let sec = chapter_seconds(ch)
+                    ui.Button(
+                        "{clock(sec.to_int())} {chapter_title(ch)}",
+                        size: .small,
+                        toggled: sec == active_chap,
+                    ) {
+                        on press: seek_chapter(v, sec)
+                    }
+                }
+            }
+        }
         // The player could not show the video: where it stopped and what the engine said, and one
         // press to ask the service for the address again and play on from that place.
         if failed != "" {
@@ -2324,33 +2549,70 @@ view video_page(v: Video) {
                 }
                 ui.Fact(clock(v.duration), icon: .clock)
             }
-            ui.Section("Description") {
-                text(v.description, role: .reading)
+            ui.ToggleGroup(selected: drawer_tab, label: "Video details") {
+                ui.Segment("All")
+                ui.Segment("Description")
+                ui.Segment("Chapters ({chapters.len()})")
+                ui.Segment("Comments ({comments_of(yt, v.key).len()})")
+                ui.Segment("Up next")
+                on change(i): set(drawer_tab, i)
             }
-            // What YouTube plays after this one, in its own order, and the switch that plays the
-            // next one on its own when this ends.
-            if not plays_next(yt, v).is_empty() {
-                ui.Section("Up next") {
-                    ui.Toggle(shown: prefs_for(yt, invoker)?.autoplay ?? false, label: "Autoplay") {
-                        on check(on): set_autoplay(yt, on)
-                    }
-                    ui.MediaGrid(size: .small) {
-                        for next in plays_next(yt, v).take(6) {
-                            ui.MediaCard(
-                                next,
-                                title: shown_title(yt, next, invoker),
-                                picture: shown_picture(yt, next, invoker),
-                                meta: [next.channel_name, views_text(next.views)],
-                                aspect: .wide,
-                            )
+            if drawer_tab == 0 or drawer_tab == 1 {
+                ui.Section("Description") {
+                    text(v.description, role: .reading)
+                }
+            }
+            if drawer_tab == 2 or drawer_tab == 0 and not chapters.is_empty() {
+                ui.Section("Chapters") {
+                    if chapters.is_empty() {
+                        text(
+                            "No chapters in this video's description.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    } else {
+                        for ch in chapters {
+                            let sec = chapter_seconds(ch)
+                            ui.ListRow(
+                                title: chapter_title(ch),
+                                secondary: clock(sec.to_int()),
+                                icon: if sec == active_chap { .play } else { .bookmark },
+                                selected: sec == active_chap,
+                            ) {
+                                on activate: seek_chapter(v, sec)
+                            }
                         }
                     }
                 }
             }
-            if shows_comments {
-                comments_section(yt, v, reply_to, reply_text)
-            } else {
-                text("Comments are turned off in Settings.", role: .caption, secondary: true)
+            if drawer_tab == 4 or drawer_tab == 0 and not plays_next(yt, v).is_empty() {
+                ui.Section("Up next") {
+                    ui.Toggle(shown: prefs_for(yt, invoker)?.autoplay ?? false, label: "Autoplay") {
+                        on check(on): set_autoplay(yt, on)
+                    }
+                    if plays_next(yt, v).is_empty() {
+                        text("No upcoming videos queued.", role: .caption, secondary: true)
+                    } else {
+                        ui.MediaGrid(size: .small) {
+                            for next in plays_next(yt, v).take(8) {
+                                ui.MediaCard(
+                                    next,
+                                    title: shown_title(yt, next, invoker),
+                                    picture: shown_picture(yt, next, invoker),
+                                    meta: [next.channel_name, views_text(next.views)],
+                                    aspect: .wide,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if drawer_tab == 0 or drawer_tab == 3 {
+                if shows_comments {
+                    comments_section(yt, v, reply_to, reply_text)
+                } else {
+                    text("Comments are turned off in Settings.", role: .caption, secondary: true)
+                }
             }
             if v.found_for != "" {
                 ui.Chip("Found for {v.found_for}", icon: .search)

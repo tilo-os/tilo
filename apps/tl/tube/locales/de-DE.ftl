@@ -309,6 +309,11 @@ d-mufcicuu = Feed
     .w-videos-oldest-first = { $len } Videos, älteste zuerst
     .w-videos-you-keep-for-later-wait = Videos, die du für später behältst, warten hier, älteste zuerst
     .w-settings = Einstellungen
+    .w-playlists = Wiedergabelisten
+    .w-clear-queue = Warteschlange leeren
+    .w-no-playlists-yet = Noch keine Wiedergabelisten
+    .w-playlists-you-open-from-channels-or = Wiedergabelisten, die du aus Kanälen oder der Suche öffnest, erscheinen hier.
+    .w-videos = { $video_count } Videos
 
 d-dfz6u5sa = Videoraster
 
@@ -405,6 +410,23 @@ d-w7mpbzm4 = Videoseite
     .w-comments-are-turned-off-in-settings = Kommentare sind in den Einstellungen ausgeschaltet.
     .w-up-next = Als Nächstes
     .w-autoplay = Automatisch abspielen
+    .w-player-layout = Player-Layout
+    .w-standard = Standard
+    .w-theatre = Kino
+    .w-mini = Mini
+    .w-speed = Tempo { $speed }×
+    .w-quality = Qualität: { $quality_of }
+    .w-captions-off = Untertitel: Aus
+    .w-captions = Untertitel: { $caption_language }
+    .w-off = Aus
+    .w-resume-from = Fortsetzen bei { $clock }
+    .w-video-details = Videodetails
+    .w-all = Alle
+    .w-chapters = Kapitel ({ $len })
+    .w-chapters-2 = Kapitel
+    .w-no-chapters-in-this-video-s = Keine Kapitel in der Videobeschreibung.
+    .w-comments-2 = Kommentare
+    .w-no-upcoming-videos-queued = Keine weiteren Videos in der Warteschlange.
 
 d-eijjevst = Wiedergabelistenseite
     .w-videos = { $video_count } Videos
@@ -1081,3 +1103,29 @@ d-2anhbknb = Untertitel benannt
     .w-could-not-be-loaded = konnten nicht geladen werden
     .w-loading = werden geladen…
     .w-not-offered-by-this-video = von diesem Video nicht angeboten
+
+d-ocohip4j = Player-Layout
+    .doc = Bevorzugtes Player-Layout: `standard`, `theatre` oder `mini`.
+
+d-lu3fqhdi = Player-Layout
+    .doc = Setzt das bevorzugte Player-Layout (`standard`, `theatre` oder `mini`).
+    .did = änderte das Player-Layout
+    .w-player-layout-is-standard-theatre-or = Das Player-Layout ist Standard, Kino oder Mini
+d-lu3fqhdi-mode = Modus
+
+d-mhgffcnp = Player-Layout nach Index setzen
+    .doc = Setzt das bevorzugte Player-Layout per Auswahlindex (0 = Standard, 1 = Kino, 2 = Mini).
+    .did = änderte das Player-Layout
+d-mhgffcnp-index = Index
+
+d-ja3hohpo = Zu Kapitel springen
+    .doc = Spult die aktive Wiedergabe zum Zeitstempel eines Kapitels in Sekunden.
+d-ja3hohpo-seconds = Sekunden
+
+d-p2ts6zmb = Warteschlange leeren
+    .doc = Entfernt alle Videos aus der Liste „Später ansehen“.
+    .did = leerte die Warteschlange „Später ansehen“
+    .w-the-watch-queue-is-already-empty = Die Warteschlange ist bereits leer
+
+d-b6jrrbht = Player-Layout setzen~present
+d-s464luex = Warteschlange leeren~present
