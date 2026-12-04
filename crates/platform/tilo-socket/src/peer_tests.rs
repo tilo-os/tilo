@@ -80,6 +80,33 @@ fn the_pin_is_the_process_that_connected_until_it_ends() {
 }
 
 #[test]
+fn two_pins_of_one_process_are_the_same_and_another_is_not() {
+    let (_dir, path, listener) = listener();
+    let (mut first, stream) = connected(&listener, &path);
+    let (mut second, other_stream) = connected(&listener, &path);
+    let one = Pinned::of(&stream).unwrap();
+    let again = Pinned::of(&stream).unwrap();
+    let other = Pinned::of(&other_stream).unwrap();
+    assert!(one.same(&again), "the same process, pinned twice");
+    assert!(!one.same(&other), "another process");
+    // Two reads that failed name no file, and a pidfd naming pid 0 names no process to pin.
+    assert!(!same_inode(None, None), "two failed reads are not one file");
+    #[cfg(target_os = "linux")]
+    assert_eq!(imp::pinned_pid("Pid: 0"), None, "pid zero is no process");
+    // Another process's pidfd under this process's pid is still another process.
+    #[cfg(target_os = "linux")]
+    let (pid, pidfd) = (one.0.pid, other.0.pidfd.clone());
+    #[cfg(target_os = "linux")]
+    assert!(!one.same(&Pinned(Arc::new(imp::Pin { pidfd, pid }))));
+    first.kill().unwrap();
+    first.wait().unwrap();
+    assert!(!one.same(&again), "an ended process is nobody the same");
+    assert!(!again.same(&one), "either way");
+    second.kill().unwrap();
+    second.wait().unwrap();
+}
+
+#[test]
 fn another_process_that_connects_is_not_the_pinned_one() {
     let (_dir, path, listener) = listener();
     let (mut first, first_stream) = connected(&listener, &path);

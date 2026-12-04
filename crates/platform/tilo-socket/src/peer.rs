@@ -92,6 +92,14 @@ impl Pinned {
         self.0.pid == pid && imp::start_of(pid) == Some(start) && self.0.is_started(start)
     }
 
+    /// Whether `other` pins the same process this does. Both pins must be live: a pid names no
+    /// other process while it runs. On Linux each pidfd also names the process itself, and that
+    /// must agree.
+    #[must_use]
+    pub fn same(&self, other: &Self) -> bool {
+        self.pid() == other.pid() && self.alive() && other.alive() && same_file(&self.0, &other.0)
+    }
+
     /// Resolves once the pinned process has ended, or at once when its end cannot be watched:
     /// a process this cannot watch is treated as gone, never as running forever.
     #[cfg(feature = "tokio")]
@@ -130,6 +138,35 @@ async fn readable(fd: &std::sync::Arc<std::os::fd::OwnedFd>) {
     }
 }
 
+/// Whether the two pins name one process's own file: on a kernel whose pidfds are per process,
+/// the inode behind a pidfd is that process, whatever pid it was opened by. Elsewhere the live
+/// pins' pids are the whole of it.
+#[cfg(target_os = "linux")]
+fn same_file(a: &imp::Pin, b: &imp::Pin) -> bool {
+    same_inode(inode(a), inode(b))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn same_file(a: &imp::Pin, b: &imp::Pin) -> bool {
+    same_inode(Some(u64::from(a.pid)), Some(u64::from(b.pid)))
+}
+
+/// Whether two inodes name one file. Both must have been read: two reads that failed know
+/// nothing of each other.
+fn same_inode(a: Option<u64>, b: Option<u64>) -> bool {
+    matches!((a, b), (Some(a), Some(b)) if a == b)
+}
+
+/// The file a pidfd names: its inode.
+#[cfg(target_os = "linux")]
+fn inode(pin: &imp::Pin) -> Option<u64> {
+    use std::os::fd::AsRawFd as _;
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `fstat` fills a `stat` this owns for a live descriptor.
+    (unsafe { libc::fstat(pin.pidfd.as_raw_fd(), stat.as_mut_ptr()) } == 0)
+        .then(|| unsafe { stat.assume_init() }.st_ino)
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use std::io;
@@ -152,17 +189,12 @@ mod imp {
 
         pub(super) fn from_pidfd(pidfd: OwnedFd) -> io::Result<Self> {
             let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd()))?;
-            // A pidfd whose process has ended reads `Pid: -1`, which parses as no pid.
-            let pid = info
-                .lines()
-                .find_map(|line| line.strip_prefix("Pid:"))
-                .and_then(|pid| pid.trim().parse::<u32>().ok());
-            match pid {
+            match pinned_pid(&info) {
                 Some(pid) if super::quiet(pidfd.as_fd()) => Ok(Self {
                     pidfd: Arc::new(pidfd),
                     pid,
                 }),
-                _ => Err(io::Error::other("the pinned process has already ended")),
+                _ => Err(io::Error::other("the pidfd names no process to pin")),
             }
         }
 
@@ -179,6 +211,13 @@ mod imp {
         pub(super) async fn exited(&self) {
             super::readable(&self.pidfd).await;
         }
+    }
+
+    /// The pid a pidfd's fdinfo names, when that is a process: an ended one reads `Pid: -1`,
+    /// and one another pid namespace owns reads `Pid: 0`.
+    pub(super) fn pinned_pid(info: &str) -> Option<u32> {
+        let pid = info.lines().find_map(|line| line.strip_prefix("Pid:"))?;
+        pid.trim().parse::<u32>().ok().filter(|pid| *pid > 0)
     }
 
     /// The start of the process `pid` now, in clock ticks since boot (`/proc/<pid>/stat`'s 22nd
