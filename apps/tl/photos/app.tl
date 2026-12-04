@@ -675,6 +675,32 @@ fn text_languages() -> List<Text> {
     ["eng", "deu", "fra", "spa", "ita", "por", "nld", "pol", "rus", "tur", "chi_sim", "jpn", "kor"]
 }
 
+fn text_language_label(code: Text) -> Text {
+    if code == "eng" {
+        "English"
+    } else if code == "deu" {
+        "Deutsch"
+    } else if code == "fra" {
+        "Français"
+    } else if code == "spa" {
+        "Español"
+    } else if code == "ita" {
+        "Italiano"
+    } else if code == "por" {
+        "Português"
+    } else if code == "nld" {
+        "Nederlands"
+    } else if code == "pol" {
+        "Polski"
+    } else if code == "rus" {
+        "Русский"
+    } else if code == "tur" {
+        "Türkçe"
+    } else if code == "chi_sim" {
+        "中文"
+    } else if code == "jpn" { "日本語" } else if code == "kor" { "한국어" } else { code }
+}
+
 /// The words in the photograph, read on this device in the library's text language and kept with
 /// the photo, so the library finds it by what it says. Needs no model: a device without one still
 /// reads its text. A caller that names a language reads these words in it, so one photo of a
@@ -1630,6 +1656,8 @@ fn place_title(lib: Library, place: Text) -> Text {
         "Folders"
     } else if place == "places" {
         "Places"
+    } else if place == "analysis" {
+        "Analysis"
     } else if let person = lib.people.find(x -> x.id == place) {
         person.name
     } else if let album = lib.albums.find(a -> a.id == place) { album.name } else { "Photos" }
@@ -1767,7 +1795,6 @@ view library(lib: Library) {
                 ui.Button(
                     if big { "Smaller thumbnails" } else { "Larger thumbnails" },
                     icon: if big { .layout_grid } else { .maximize },
-                    icon_only: true,
                 ) {
                     on press: set(big, not big)
                 }
@@ -1849,7 +1876,7 @@ view library(lib: Library) {
             }
         }
         content: {
-            stack(gap: .related, fill) {
+            stack(padding: .group, gap: .related, fill) {
                 // What the last import did: what arrived, and what could not, so a folder of a
                 // thousand pictures says at once how many of them the library has.
                 if lib.import_job != "" {
@@ -2067,102 +2094,102 @@ view people_list(lib: Library, place: State<Text>, viewing: State<Text>) {
     state show_hidden: Bool = false
     let waiting = lib.suggestions.filter(s -> not s.hidden and not s.sent)
     let set_aside = lib.suggestions.filter(s -> s.hidden and not s.sent)
-    stack(gap: .section, fill) {
-        face_recognition(lib)
-        // The faces nobody has named: each is this device's own until its name is approved, so
-        // another member's suggestions never appear here.
-        if not waiting.is_empty() {
-            ui.Section("Faces to name") {
-                for s in waiting {
-                    stack(gap: .tight) {
-                        row(gap: .tight, align: .center) {
-                            ui.Avatar(name: s.name)
-                            ui.TextInput(bind: s.name, placeholder: "Name this person", fill)
-                            ui.Button("Approve", icon: .check, role: .primary) {
-                                on press: approve_suggestion(lib, s, s.name)
-                            }
-                            if not lib.people.is_empty() {
-                                ui.MenuButton("Merge", icon: .users) {
-                                    for person in lib.people {
-                                        ui.MenuItem(person.name) {
-                                            on choose: merge_suggestion(lib, s, person)
+    ui.Scroll(fill_height: true) {
+        stack(gap: .section) {
+            face_recognition(lib)
+            // The faces nobody has named: each is this device's own until its name is approved, so
+            // another member's suggestions never appear here.
+            if not waiting.is_empty() {
+                ui.Section("Faces to name") {
+                    for s in waiting {
+                        stack(gap: .tight) {
+                            row(gap: .tight, align: .center) {
+                                ui.Avatar(name: s.name)
+                                ui.TextInput(bind: s.name, placeholder: "Name this person", fill)
+                                ui.Button("Approve", icon: .check, role: .primary) {
+                                    on press: approve_suggestion(lib, s, s.name)
+                                }
+                                if not lib.people.is_empty() {
+                                    ui.MenuButton("Merge", icon: .users) {
+                                        for person in lib.people {
+                                            ui.MenuItem(person.name) {
+                                                on choose: merge_suggestion(lib, s, person)
+                                            }
                                         }
                                     }
                                 }
+                                ui.Button(
+                                    "Hide",
+                                    icon: .eye_off,
+                                    icon_only: true,
+                                    accessible_name: "Hide the suggestion",
+                                ) {
+                                    on press: hide_suggestion(lib, s)
+                                }
+                                ui.Button(
+                                    "Reject",
+                                    icon: .x,
+                                    icon_only: true,
+                                    role: .destructive,
+                                    accessible_name: "Reject suggestion",
+                                ) {
+                                    on press: reject_suggestion(lib, s)
+                                }
                             }
-                            ui.Button(
-                                "Hide",
-                                icon: .eye_off,
-                                icon_only: true,
-                                accessible_name: "Hide the suggestion",
-                            ) {
-                                on press: hide_suggestion(lib, s)
-                            }
-                            ui.Button(
-                                "Reject",
-                                icon: .x,
-                                icon_only: true,
-                                role: .destructive,
-                                accessible_name: "Reject suggestion",
-                            ) {
-                                on press: reject_suggestion(lib, s)
-                            }
-                        }
-                        ui.Text(
-                            "{s.photos.len()} photos suggested on this device, shared only once you name it.",
-                            role: .caption,
-                            secondary: true,
-                        )
-                    }
-                }
-            }
-        }
-        // The faces set aside: kept, and out of the way, until the person asks for them again.
-        if not set_aside.is_empty() {
-            ui.Section("Hidden faces") {
-                ui.Button(
-                    if show_hidden { "Hide them again" } else { "Show hidden faces" },
-                    icon: if show_hidden { .eye_off } else { .eye },
-                ) {
-                    on press: set(show_hidden, not show_hidden)
-                }
-                if show_hidden {
-                    for s in set_aside {
-                        row(gap: .tight, align: .center) {
-                            ui.Avatar(name: s.name)
-                            ui.TextInput(bind: s.name, placeholder: "Name this person", fill)
-                            ui.Button("Approve", icon: .check, role: .primary) {
-                                on press: approve_suggestion(lib, s, s.name)
-                            }
-                            ui.Button("Show again", icon: .eye) {
-                                on press: restore_suggestion(lib, s)
-                            }
-                            ui.Button(
-                                "Reject",
-                                icon: .x,
-                                icon_only: true,
-                                role: .destructive,
-                                accessible_name: "Reject suggestion",
-                            ) {
-                                on press: reject_suggestion(lib, s)
-                            }
+                            ui.Text(
+                                "{s.photos.len()} photos suggested on this device, shared only once you name it.",
+                                role: .caption,
+                                secondary: true,
+                            )
                         }
                     }
                 }
             }
-        }
-        if lib.people.is_empty() and waiting.is_empty() and set_aside.is_empty() {
-            ui.EmptyState(
-                "No people yet",
-                message: "The vision service proposes the people in your photos; name them, merge them and split them here.",
-                icon: .users,
-            )
-        } else if not lib.people.is_empty() {
-            ui.VirtualList(selection_follows_focus: true, fill) {
-                on select(person: Person): set(place, person.id).then(set(viewing, ""))
+            // The faces set aside: kept, and out of the way, until the person asks for them again.
+            if not set_aside.is_empty() {
+                ui.Section("Hidden faces") {
+                    ui.Button(
+                        if show_hidden { "Hide them again" } else { "Show hidden faces" },
+                        icon: if show_hidden { .eye_off } else { .eye },
+                    ) {
+                        on press: set(show_hidden, not show_hidden)
+                    }
+                    if show_hidden {
+                        for s in set_aside {
+                            row(gap: .tight, align: .center) {
+                                ui.Avatar(name: s.name)
+                                ui.TextInput(bind: s.name, placeholder: "Name this person", fill)
+                                ui.Button("Approve", icon: .check, role: .primary) {
+                                    on press: approve_suggestion(lib, s, s.name)
+                                }
+                                ui.Button("Show again", icon: .eye) {
+                                    on press: restore_suggestion(lib, s)
+                                }
+                                ui.Button(
+                                    "Reject",
+                                    icon: .x,
+                                    icon_only: true,
+                                    role: .destructive,
+                                    accessible_name: "Reject suggestion",
+                                ) {
+                                    on press: reject_suggestion(lib, s)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if lib.people.is_empty() and waiting.is_empty() and set_aside.is_empty() {
+                ui.EmptyState(
+                    "No people yet",
+                    message: "The vision service proposes the people in your photos; name them, merge them and split them here.",
+                    icon: .users,
+                    inline: true,
+                )
+            } else if not lib.people.is_empty() {
                 for person in lib.people {
-                    ui.ListItem(item: person) {
-                        person_row(person)
+                    ui.ListRow(title: person.name, secondary: "{person.photos.len()} photos") {
+                        on activate: set(place, person.id).then(set(viewing, ""))
                     }
                 }
             }
@@ -3138,9 +3165,9 @@ view analysis_page(lib: Library) {
             }
         }
         ui.Section("Reading text") {
-            ui.MenuButton("Text language: {lib.text_language}", icon: .globe) {
+            ui.MenuButton("Text language: {text_language_label(lib.text_language)}", icon: .globe) {
                 for language in text_languages() {
-                    ui.MenuItem(language) {
+                    ui.MenuItem(text_language_label(language)) {
                         on choose: set_text_language(lib, language)
                     }
                 }
@@ -3339,7 +3366,9 @@ view photo(p: Photo) {
                             error: true,
                         )
                     } else {
-                        ui.ImageViewer(shown_picture(p), alt: p.name, aspect: 1.5, zoom: zoom)
+                        stack(max: 680dp) {
+                            ui.ImageViewer(shown_picture(p), alt: p.name, aspect: 1.5, zoom: zoom)
+                        }
                     }
                     ui.Text(p.name, role: .title)
                     if p.captured_at != "" {

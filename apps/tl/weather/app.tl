@@ -1187,7 +1187,7 @@ view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
         ui.Text("No hour-by-hour forecast yet.", role: .caption, secondary: true)
     } else {
         scroll(axis: .horizontal) {
-            row(gap: .related) {
+            row(gap: .related, padding: .related) {
                 for hour in here.hours {
                     hour_tile(hour, imperial, now_at)
                 }
@@ -1429,6 +1429,7 @@ view place_page(place: Place) {
                             smooth: true,
                             filled: true,
                             leading_dot: scaled(here.current.temperature, imperial),
+                            fill,
                         )
                         hours_strip(here, imperial, here.current.at)
                     }

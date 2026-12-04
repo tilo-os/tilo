@@ -132,7 +132,7 @@ view catalogue(s: Store) {
 /// page, and go back to the apps.
 view catalogue_actions(s: Store, page: State<Text>) {
     ui.SearchButton()
-    ui.Button("Refresh apps", icon: .refresh, icon_only: true, keys: ["Ctrl+R"]) {
+    ui.Button("Refresh apps", icon: .refresh, keys: ["Ctrl+R"]) {
         on press: refresh(s)
     }
     if page == "apps" {
@@ -253,8 +253,12 @@ view discover(s: Store) {
                     }
                 }
             }
-            ui.Section("All apps") {
+            if featured.is_empty() and recent.is_empty() {
                 app_list(fresh, s)
+            } else {
+                ui.Section("All apps") {
+                    app_list(fresh, s)
+                }
             }
         }
     }
@@ -339,7 +343,7 @@ view app_page(a: App) {
     let why = refusal(a, s.flatpak)
     let report = s.reports.find(r -> r.identity == a.identity)
     ui.Scroll(fill_height: true) {
-        stack(gap: .section) {
+        stack(padding: .group, gap: .section) {
             ui.ObjectHeader(
                 a.name,
                 caption: origin_words(a),

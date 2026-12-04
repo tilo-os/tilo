@@ -878,6 +878,8 @@ d-l4j52bmq-area = Bereich
 d-l4j52bmq-j = Auftrag
 
 d-oeeojlox = Karte
+    .w-map-tools = Kartenwerkzeuge
+    .w-more = Mehr
     .w-about-to-download = Etwa { $size } zum Herunterladen
     .w-search-places = Search places
     .w-results = Results

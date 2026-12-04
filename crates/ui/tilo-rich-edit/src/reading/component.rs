@@ -205,6 +205,22 @@ impl Reading {
         }
     }
 
+    /// The box the words sit inside: inset from `self.rect` when `paper` paints a sheet behind
+    /// them so lines never touch the paper's edge.
+    fn content_rect(&self) -> Rect {
+        if self.paper.is_none() {
+            return self.rect;
+        }
+        let pad_x = 24.0_f64.min((self.rect.width() / 6.0).max(0.0));
+        let pad_y = 20.0_f64.min((self.rect.height() / 6.0).max(0.0));
+        Rect::new(
+            self.rect.x0 + pad_x,
+            self.rect.y0 + pad_y,
+            (self.rect.x1 - pad_x).max(self.rect.x0 + pad_x),
+            (self.rect.y1 - pad_y).max(self.rect.y0 + pad_y),
+        )
+    }
+
     /// The size the text is laid out at, for a page box `width` × `height`.
     fn layout_size(&self, width: f32, height: f32) -> (f32, f32) {
         match self.mode {
@@ -438,13 +454,14 @@ impl Reading {
     /// The word under `point`, as a band: presses and drags select whole words.
     fn word_at(&self, point: vello::kurbo::Point) -> Option<Band> {
         let laid = self.laid.as_ref()?;
+        let content = self.content_rect();
         let mut block = None;
         for b in &laid.layout.blocks {
             let first = b.lines.first()?;
             let last = b.lines.last()?;
             let top = f64::from(first.y - self.offset(laid));
             let bottom = f64::from(last.y + b.line_height - self.offset(laid));
-            if point.y >= self.rect.y0 + top && point.y <= self.rect.y0 + bottom {
+            if point.y >= content.y0 + top && point.y <= content.y0 + bottom {
                 block = Some((b, top));
                 break;
             }
@@ -454,11 +471,11 @@ impl Reading {
             .lines
             .iter()
             .find(|l| {
-                let ly = self.rect.y0 + f64::from(l.y - self.offset(laid));
+                let ly = content.y0 + f64::from(l.y - self.offset(laid));
                 point.y >= ly && point.y <= ly + f64::from(b.line_height)
             })
             .or_else(|| b.lines.first())?;
-        let x = point.x - self.rect.x0 - f64::from(b.indent);
+        let x = point.x - content.x0 - f64::from(b.indent);
         let mut chars = 0usize;
         for run in &line.runs {
             let start = run.char_start;
@@ -539,8 +556,8 @@ impl Reading {
     fn offset(&self, laid: &Laid) -> f32 {
         match self.mode {
             ReadingMode::Continuous => {
-                let head =
-                    laid.layout.total_height - tilo_ui_base::num::f32_of_f64(self.rect.height());
+                let head = laid.layout.total_height
+                    - tilo_ui_base::num::f32_of_f64(self.content_rect().height());
                 head.max(0.0) * tilo_ui_base::num::f32_of_f64(self.place).clamp(0.0, 1.0)
             }
             _ => 0.0,
@@ -568,13 +585,11 @@ impl Reading {
         let ink = self.ink.unwrap_or(colors.text_primary);
         let ink_dim = self.ink.map_or(colors.text_dim, |ink| ink.with_alpha(0.6));
         if let Some(paper) = self.paper {
-            scene.fill(
-                vello::peniko::Fill::NonZero,
-                transform,
-                paper,
-                None,
-                &self.rect,
+            let sheet = vello::kurbo::RoundedRect::from_rect(
+                self.rect,
+                f64::from(theme.tokens.radii.panel),
             );
+            scene.fill(vello::peniko::Fill::NonZero, transform, paper, None, &sheet);
         }
         let bands = self.bands(ink);
         let face = self.face_choice();
@@ -675,16 +690,17 @@ impl Reading {
                 &clip,
             );
         }
+        let content = self.content_rect();
         match self.mode {
             ReadingMode::TwoUp => {
                 let gap = 24.0;
-                let half = self.rect.width() / 2.0;
+                let half = content.width() / 2.0;
                 for (side, page) in [(0.0, start), (half + gap, start + 1)] {
                     let rect = Rect::new(
-                        self.rect.x0 + side,
-                        self.rect.y0,
-                        self.rect.x0 + side + half - gap,
-                        self.rect.y1,
+                        content.x0 + side,
+                        content.y0,
+                        content.x0 + side + half - gap,
+                        content.y1,
                     );
                     draw_blocks(
                         scene,
@@ -711,7 +727,7 @@ impl Reading {
                 &laid.layout,
                 start,
                 &PagePaint {
-                    rect: self.rect,
+                    rect: content,
                     paper: None,
                     ink: paint.ink,
                     ink_dim: paint.ink_dim,
@@ -727,7 +743,7 @@ impl Reading {
                 &laid.layout,
                 usize::MAX,
                 &PagePaint {
-                    rect: self.rect,
+                    rect: content,
                     paper: None,
                     ink: paint.ink,
                     ink_dim: paint.ink_dim,
@@ -946,10 +962,10 @@ impl Widget for Reading {
     fn draw(&mut self, ctx: &mut tilo_ui_base::DrawCtx<'_>) {
         #[allow(unused_variables, reason = "a draw binds only the parts it uses")]
         let (scene, transform, text, theme, env) = ctx.parts();
-        let rect = self.rect;
+        let content = self.content_rect();
         self.lay_out(
-            tilo_ui_base::num::f32_of_f64(rect.width()),
-            tilo_ui_base::num::f32_of_f64(rect.height()),
+            tilo_ui_base::num::f32_of_f64(content.width()),
+            tilo_ui_base::num::f32_of_f64(content.height()),
             text,
         );
         self.paint(scene, transform, text, theme);
@@ -988,9 +1004,10 @@ impl Widget for Reading {
     }
 
     fn is_layout_dirty(&self) -> bool {
+        let content = self.content_rect();
         let (width, height) = self.layout_size(
-            tilo_ui_base::num::f32_of_f64(self.rect.width()),
-            tilo_ui_base::num::f32_of_f64(self.rect.height()),
+            tilo_ui_base::num::f32_of_f64(content.width()),
+            tilo_ui_base::num::f32_of_f64(content.height()),
         );
         self.laid.as_ref().is_none_or(|laid| {
             (laid.width - width).abs() > 0.5 || (laid.height - height).abs() > 0.5
@@ -1210,14 +1227,10 @@ impl Widget for Reading {
             .filter(|block| !block.text.trim().is_empty())
             .nth(*path.first()?)?;
         let offset = self.offset(laid);
-        let top = self.rect.y0 + f64::from(block.top - offset);
-        let bottom = self.rect.y0 + f64::from(block.bottom - offset);
-        Some(vello::kurbo::Rect::new(
-            self.rect.x0,
-            top,
-            self.rect.x1,
-            bottom,
-        ))
+        let content = self.content_rect();
+        let top = content.y0 + f64::from(block.top - offset);
+        let bottom = content.y0 + f64::from(block.bottom - offset);
+        Some(vello::kurbo::Rect::new(content.x0, top, content.x1, bottom))
     }
 }
 

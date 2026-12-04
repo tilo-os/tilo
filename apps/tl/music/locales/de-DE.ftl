@@ -542,7 +542,7 @@ d-wnohn7ep = Startseite
 d-x2xe6gcf = Suche
     .w-search-youtube-music = Search YouTube Music
     .w-search-the-catalogue = Search the catalogue
-    .w-find-songs-albums-and-artists-with = Find songs, albums and artists with the system's search.
+    .w-type-a-song-album-or-artist = Gib oben einen Song, ein Album oder einen Künstler ein, um den Katalog zu durchsuchen.
     .w-searching = Searching…
     .w-the-catalogue-did-not-answer = The catalogue did not answer
     .w-albums = Albums
@@ -930,3 +930,18 @@ d-jbq7i7mc = Warteschlange
 
 d-hvtbb6jk = Equalizer-Voreinstellung setzen~present
 d-mggbysie = Warteschlange leeren~present
+
+d-cphhme2b = Ortstitel
+    .w-now-playing = Aktuelle Wiedergabe
+    .w-home = Start
+    .w-search = Suche
+    .w-queue = Warteschlange
+    .w-songs = Titel
+    .w-albums = Alben
+    .w-artists = Künstler
+    .w-catalogue-playlists = Katalog-Playlists
+    .w-mixtapes = Mixtapes
+    .w-liked = Gefällt mir
+    .w-downloads = Downloads
+    .w-recommendations = Empfehlungen
+    .w-music = Musik

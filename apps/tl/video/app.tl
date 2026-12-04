@@ -11,7 +11,7 @@ use so.tilo.session as session
 /// A video a person opened: what it is called and where its bytes play from. It stands in the
 /// library so opening the same file again opens the clip it already made, with the history it
 /// has, rather than a second one.
-type Clip (untitled: "Untitled video") {
+type Clip (title: title, untitled: "Untitled video") {
     /// The video's name: the file it was opened as, extension included, so the player reads
     /// the container it holds.
     title: Text
@@ -60,7 +60,7 @@ type Library {
     playlists: Collection<Playlist>
     entries: Collection<PlaylistEntry>
     /// Videos kept to watch later.
-    watch_later: Collection<Clip>
+    watch_later: List<Clip>
     bookmarks: Collection<Bookmark>
     /// What plays, and where it stands: the shared session Video and Music keep, once this app
     /// played. The player page and the shell's live card read the same record.
@@ -183,7 +183,9 @@ action add_to_playlist(lib: Library, pl: Playlist, c: Clip) (icon: .list) {
 
 /// Keeps `c` to watch later, once.
 action add_to_watch_later(lib: Library, c: Clip) (icon: .bookmark) {
-    if lib.watch_later.find(k -> k == c) == .none { lib.watch_later.insert(c) }
+    if lib.watch_later.find(k -> k == c) == .none {
+        lib.watch_later = [lib.watch_later, [c]].flat_map(x -> x)
+    }
 }
 
 /// Bookmarks the moment `at` of `c`, with `text` when the person wrote something.
@@ -416,7 +418,7 @@ view library(lib: Library) {
                             on activate: open(clip)
                         }
                     }
-                    ui.Button("Open video", icon: .folder_open, key: "Ctrl+O") {
+                    ui.Button("Open video", icon: .folder_open, role: .primary, key: "Ctrl+O") {
                         on press: file.choose(open_video(lib), accept: video_kinds())
                     }
                 }
@@ -511,7 +513,7 @@ view video(c: Clip) {
                         }
                     }
                 } else {
-                    stack(gap: .related) {
+                    stack(gap: .related, padding: .section) {
                         text("Playlists", role: .subheading)
                         for pl in lib.playlists {
                             row(gap: .tight, align: .center) {
@@ -567,74 +569,76 @@ view video(c: Clip) {
                 }
             }
         }
-        layers(fill, aspect: 16.0 / 9.0) {
-            if let p = lib.playing {
-                if p.track == c.id {
-                    ui.VideoPlayer(
-                        title: c.title,
-                        source: c.source,
-                        playing: p.state == .playing,
-                        position: p.at,
-                        seek_to: if jump_seq > 0 { .some(jump) } else { .none },
-                        seek_to_seq: jump_seq,
-                        volume: p.volume,
-                        muted: p.volume <= 0.0,
-                        rate: setup.rate,
-                        repeat: setup.repeat_video,
-                        audio_track: c.audio,
-                        subtitle_track: c.subtitle,
-                        fill,
-                    ) {
-                        on set_playing(now_playing: Bool): playback.set_playing(p, now_playing)
-                        on set_volume(level: Float): playback.set_volume(p, level)
-                        on set_rate(rate: Float): set_speed(setup, rate)
-                        on progress(share: Float): record_progress(lib, c, share)
-                        on length(seconds: Float): playback.set_length(p, seconds)
-                        on seek(place: Float): playback.seek(p, place)
-                        on audio_tracks(labels: List<Text>): found_tracks(
-                            c,
-                            audio: labels,
-                            subtitles: c.subtitle_tracks,
-                            chapters: c.chapters,
-                            times: c.chapter_times,
-                        )
-                        on subtitle_tracks(labels: List<Text>): found_tracks(
-                            c,
-                            audio: c.audio_tracks,
-                            subtitles: labels,
-                            chapters: c.chapters,
-                            times: c.chapter_times,
-                        )
-                        on chapters(labels: List<Text>): found_tracks(
-                            c,
-                            audio: c.audio_tracks,
-                            subtitles: c.subtitle_tracks,
-                            chapters: labels,
-                            times: c.chapter_times,
-                        )
-                        on chapter_times(times: List<Float>): found_tracks(
-                            c,
-                            audio: c.audio_tracks,
-                            subtitles: c.subtitle_tracks,
-                            chapters: c.chapters,
-                            times: times,
-                        )
-                        on fail(what: Text, at: Float): set(
-                            trouble,
-                            "Stopped after {at.max(0.0).to_int()} seconds: {what}",
-                        )
+        stack(fill, align: .center) {
+            layers(fill, aspect: 16.0 / 9.0, max: 860dp) {
+                if let p = lib.playing {
+                    if p.track == c.id {
+                        ui.VideoPlayer(
+                            title: c.title,
+                            source: c.source,
+                            playing: p.state == .playing,
+                            position: p.at,
+                            seek_to: if jump_seq > 0 { .some(jump) } else { .none },
+                            seek_to_seq: jump_seq,
+                            volume: p.volume,
+                            muted: p.volume <= 0.0,
+                            rate: setup.rate,
+                            repeat: setup.repeat_video,
+                            audio_track: c.audio,
+                            subtitle_track: c.subtitle,
+                            fill,
+                        ) {
+                            on set_playing(now_playing: Bool): playback.set_playing(p, now_playing)
+                            on set_volume(level: Float): playback.set_volume(p, level)
+                            on set_rate(rate: Float): set_speed(setup, rate)
+                            on progress(share: Float): record_progress(lib, c, share)
+                            on length(seconds: Float): playback.set_length(p, seconds)
+                            on seek(place: Float): playback.seek(p, place)
+                            on audio_tracks(labels: List<Text>): found_tracks(
+                                c,
+                                audio: labels,
+                                subtitles: c.subtitle_tracks,
+                                chapters: c.chapters,
+                                times: c.chapter_times,
+                            )
+                            on subtitle_tracks(labels: List<Text>): found_tracks(
+                                c,
+                                audio: c.audio_tracks,
+                                subtitles: labels,
+                                chapters: c.chapters,
+                                times: c.chapter_times,
+                            )
+                            on chapters(labels: List<Text>): found_tracks(
+                                c,
+                                audio: c.audio_tracks,
+                                subtitles: c.subtitle_tracks,
+                                chapters: labels,
+                                times: c.chapter_times,
+                            )
+                            on chapter_times(times: List<Float>): found_tracks(
+                                c,
+                                audio: c.audio_tracks,
+                                subtitles: c.subtitle_tracks,
+                                chapters: c.chapters,
+                                times: times,
+                            )
+                            on fail(what: Text, at: Float): set(
+                                trouble,
+                                "Stopped after {at.max(0.0).to_int()} seconds: {what}",
+                            )
+                        }
+                    } else {
+                        row(fill, align: .center, distribute: .center) {
+                            ui.Button("Play", icon: .play, role: .primary) {
+                                on press: play_clip(lib, c)
+                            }
+                        }
                     }
                 } else {
                     row(fill, align: .center, distribute: .center) {
                         ui.Button("Play", icon: .play, role: .primary) {
                             on press: play_clip(lib, c)
                         }
-                    }
-                }
-            } else {
-                row(fill, align: .center, distribute: .center) {
-                    ui.Button("Play", icon: .play, role: .primary) {
-                        on press: play_clip(lib, c)
                     }
                 }
             }
@@ -651,7 +655,7 @@ view video(c: Clip) {
                 on act: open_formats()
             }
         }
-        stack(gap: .related) {
+        stack(gap: .related, padding: .section) {
             text(c.title, role: .title)
             row(gap: .related, align: .center, wrap: true) {
                 ui.Toggle(shown: setup.autoplay, label: "Play a video when it opens") {

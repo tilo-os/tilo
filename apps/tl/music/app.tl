@@ -11,7 +11,7 @@ use so.tilo.playback as playback
 /// A song: one the person opened from a device, or one the catalogue named. The music origin
 /// keeps the catalogue's own fields in step; what the person did with the song, that they like
 /// it, that they kept it offline, is theirs, and no answer writes over it.
-type Track (origin: music.track, untitled: "Unknown song") {
+type Track (origin: music.track, title: title, untitled: "Unknown song") {
     key: Text
     title: Text
     artist: Text = ""
@@ -40,7 +40,7 @@ type Track (origin: music.track, untitled: "Unknown song") {
 }
 
 /// An album the catalogue named.
-type Album (origin: music.album, untitled: "Unknown album") {
+type Album (origin: music.album, title: title, untitled: "Unknown album") {
     key: Text
     title: Text
     artist: Text = ""
@@ -59,7 +59,7 @@ type Album (origin: music.album, untitled: "Unknown album") {
 }
 
 /// An artist the catalogue named.
-type Artist (origin: music.artist, untitled: "Unknown artist") {
+type Artist (origin: music.artist, title: name, untitled: "Unknown artist") {
     key: Text
     name: Text
     subscribers: Int = 0
@@ -76,7 +76,7 @@ type Artist (origin: music.artist, untitled: "Unknown artist") {
 }
 
 /// A playlist the catalogue publishes.
-type Playlist (origin: music.playlist, untitled: "Untitled playlist") {
+type Playlist (origin: music.playlist, title: title, untitled: "Untitled playlist") {
     key: Text
     title: Text
     subtitle: Text = ""
@@ -89,7 +89,7 @@ type Playlist (origin: music.playlist, untitled: "Untitled playlist") {
 
 /// A place Spotify plays on: a phone, a computer, a speaker or the person's browser. What plays
 /// can be moved to it, and steered while it is there.
-type SpotifyDevice (origin: music.device, untitled: "Unknown device") {
+type SpotifyDevice (origin: music.device, title: name, untitled: "Unknown device") {
     /// The device's id, as Spotify names it.
     key: Text
     name: Text
@@ -278,12 +278,38 @@ default view device for SpotifyDevice
 
 /// The app's window: the places of the library, the songs, the catalogue's pages, and the
 /// player under them.
+fn place_title(place: Text) -> Text {
+    if place == "now_playing" {
+        "Now playing"
+    } else if place == "home" {
+        "Home"
+    } else if place == "search" {
+        "Search"
+    } else if place == "queue" {
+        "Queue"
+    } else if place == "songs" {
+        "Songs"
+    } else if place == "albums" {
+        "Albums"
+    } else if place == "artists" {
+        "Artists"
+    } else if place == "playlists" {
+        "Catalogue playlists"
+    } else if place == "mixtapes" {
+        "Mixtapes"
+    } else if place == "liked" {
+        "Liked"
+    } else if place == "downloads" {
+        "Downloads"
+    } else if place == "recommendations" { "Recommendations" } else { "Music" }
+}
+
 view library(lib: Library) {
     state place: Text = "home"
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
     let queued_count = if let p = lib.playing { p.queue.len() } else { 0 }
-    ui.NavShell(content_kind: .list, sidebar_title: "Music") {
+    ui.NavShell(content_kind: .list, title: place_title(place), sidebar_title: "Music") {
         sidebar: {
             ui.NavList(selected: place) {
                 ui.NavItem("now_playing", "Now playing", icon: .disc_3) {
@@ -738,8 +764,10 @@ view home_page(lib: Library) {
             ) {
                 on act: file.choose(open_audio_file(lib), accept: audio_kinds())
             }
-            ui.Button("Refresh", icon: .refresh) {
-                on press: refresh(lib)
+            row(align: .center, distribute: .center) {
+                ui.Button("Refresh", icon: .refresh) {
+                    on press: refresh(lib)
+                }
             }
         } else {
             row(gap: .tight) {
@@ -833,7 +861,7 @@ view search_page(lib: Library) {
         if lib.search_state == "" {
             ui.EmptyState(
                 "Search the catalogue",
-                message: "Find songs, albums and artists with the system's search.",
+                message: "Type a song, album, or artist above to search the catalogue.",
                 icon: .search,
             )
         } else if lib.search_state == "searching" {

@@ -610,7 +610,23 @@ d-7tb3xlhh = Ortstitel
     .w-tags = Tags
     .w-folders = Ordner
     .w-places = Orte
+    .w-analysis = Analyse
     .w-photos = Fotos
+
+d-3zqhyyp7 = Textsprache
+    .w-english = English
+    .w-deutsch = Deutsch
+    .w-fran-ais = Français
+    .w-espa-ol = Español
+    .w-italiano = Italiano
+    .w-portugu-s = Português
+    .w-nederlands = Nederlands
+    .w-polski = Polski
+    .w-text = Русский
+    .w-t-rk-e = Türkçe
+    .w-text-2 = 中文
+    .w-text-3 = 日本語
+    .w-text-4 = 한국어
 
 d-v2p3fpqt = Auswahl bearbeiten~present
 

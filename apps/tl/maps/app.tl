@@ -2392,28 +2392,25 @@ view map(a: Atlas) {
     on show directions "Directions" (icon: .route): set(show_places, true)
         .then(set(directions, true))
     layers(fill) {
-        split(side: .leading) {
-            primary(min: 20rem) {
-                if show_places {
-                    places_side(a, chosen, seen, directions)
-                }
-            }
-            secondary(min: 22rem) {
-                layers(fill) {
-                    map_pane(a, chosen, seen, imagery)
-                    map_controls(
-                        a,
-                        chosen,
-                        show_places,
-                        directions,
-                        traffic,
-                        sheet,
-                        least_zoom,
-                        most_zoom,
-                        seen,
-                    )
-                    if a.status != "" {
-                        stack(at: .top, fill, padding: .related) {
+        if space.compact and show_places and chosen == "" {
+            places_side(a, chosen, seen, directions)
+        } else if space.compact {
+            layers(fill) {
+                map_pane(a, chosen, seen, imagery)
+                map_controls(
+                    a,
+                    chosen,
+                    show_places,
+                    directions,
+                    traffic,
+                    sheet,
+                    least_zoom,
+                    most_zoom,
+                    seen,
+                )
+                if a.status != "" or imagery_failed(imagery) or a.measuring {
+                    stack(at: .top, fill, padding: .related, gap: .group) {
+                        if a.status != "" {
                             row(gap: .tight, align: .center) {
                                 ui.StatusLine(text: a.status)
                                 ui.Button("Dismiss", icon: .x, icon_only: true, role: .plain) {
@@ -2421,9 +2418,7 @@ view map(a: Atlas) {
                                 }
                             }
                         }
-                    }
-                    if imagery_failed(imagery) {
-                        stack(at: .top, fill, padding: .section) {
+                        if imagery_failed(imagery) {
                             ui.Banner(
                                 "Map imagery can't be loaded right now",
                                 message: "The map shows what it can until the tiles arrive.",
@@ -2431,29 +2426,96 @@ view map(a: Atlas) {
                                 bare: true,
                             )
                         }
-                    }
-                    if a.measuring {
-                        stack(at: .top, fill, padding: .related) {
+                        if a.measuring {
                             measure_card(a, seen)
                         }
                     }
-                    if a.navigating {
-                        stack(at: .bottom, fill, padding: .related) {
-                            turn_card(a)
-                        }
+                }
+                if a.navigating {
+                    stack(at: .bottom, fill, padding: .related) {
+                        turn_card(a)
                     }
-                    if let picked = a.places.find(p -> p.name == chosen) {
-                        stack(at: .bottom, fill, padding: .related) {
-                            place_card(a, picked, chosen, seen)
-                        }
+                }
+                if let picked = a.places.find(p -> p.name == chosen) {
+                    stack(at: .bottom, fill, padding: .related) {
+                        place_card(a, picked, chosen, seen)
                     }
-                    footer(
-                        a,
-                        seen.at(0) ?? a.centre_latitude,
-                        seen.at(1) ?? a.centre_longitude,
-                        seen.at(2) ?? a.centre_zoom,
-                        traffic,
-                    )
+                }
+                footer(
+                    a,
+                    seen.at(0) ?? a.centre_latitude,
+                    seen.at(1) ?? a.centre_longitude,
+                    seen.at(2) ?? a.centre_zoom,
+                    traffic,
+                )
+            }
+        } else {
+            split(side: .leading) {
+                primary(min: 20rem) {
+                    if show_places {
+                        places_side(a, chosen, seen, directions)
+                    }
+                }
+                secondary(min: 22rem) {
+                    layers(fill) {
+                        map_pane(a, chosen, seen, imagery)
+                        map_controls(
+                            a,
+                            chosen,
+                            show_places,
+                            directions,
+                            traffic,
+                            sheet,
+                            least_zoom,
+                            most_zoom,
+                            seen,
+                        )
+                        if a.status != "" or imagery_failed(imagery) or a.measuring {
+                            stack(at: .top, fill, padding: .related, gap: .group) {
+                                if a.status != "" {
+                                    row(gap: .tight, align: .center) {
+                                        ui.StatusLine(text: a.status)
+                                        ui.Button(
+                                            "Dismiss",
+                                            icon: .x,
+                                            icon_only: true,
+                                            role: .plain,
+                                        ) {
+                                            on press: clear_search(a)
+                                        }
+                                    }
+                                }
+                                if imagery_failed(imagery) {
+                                    ui.Banner(
+                                        "Map imagery can't be loaded right now",
+                                        message: "The map shows what it can until the tiles arrive.",
+                                        kind: .neutral,
+                                        bare: true,
+                                    )
+                                }
+                                if a.measuring {
+                                    measure_card(a, seen)
+                                }
+                            }
+                        }
+                        if a.navigating {
+                            stack(at: .bottom, fill, padding: .related) {
+                                turn_card(a)
+                            }
+                        }
+                        if let picked = a.places.find(p -> p.name == chosen) {
+                            stack(at: .bottom, fill, padding: .related) {
+                                place_card(a, picked, chosen, seen)
+                            }
+                        }
+                        footer(
+                            a,
+                            seen.at(0) ?? a.centre_latitude,
+                            seen.at(1) ?? a.centre_longitude,
+                            seen.at(2) ?? a.centre_zoom,
+                            traffic,
+                        )
+                    }
                 }
             }
         }
@@ -2475,7 +2537,9 @@ view map_pane(a: Atlas, chosen: State<Text>, seen: State<List<Float>>, imagery: 
         longitude: a.centre_longitude,
         zoom: a.centre_zoom,
         basemap: basemap_for(a.layer),
-        hint: "Search for a place to see it on the map",
+        hint: if a.places.is_empty() {
+            "Search for a place to see it on the map"
+        } else { "" },
     ) {
         on marker(name: Text): set(chosen, name).then(open_place(atlas, name))
         on at(coords: List<Float>): add_measure_point(a, coords)
@@ -2580,120 +2644,127 @@ view places_side(a: Atlas, chosen: State<Text>, seen: List<Float>, directions: B
         foot: {
             directions_panel(a, directions)
         }
-        stack(gap: .related, fill, padding: .related) {
-            row(gap: .tight, align: .center) {
-                ui.TextInput(bind: words, placeholder: "Search places", fill) {
-                    on submit(text: Text): search(a, text)
+        ui.Scroll(fill_height: true) {
+            stack(gap: .related, padding: .group) {
+                row(gap: .tight, align: .center) {
+                    ui.TextInput(bind: words, placeholder: "Search places", fill) {
+                        on submit(text: Text): search(a, text)
+                    }
+                    ui.SearchButton {
+                    }
                 }
-                ui.SearchButton {
+                ui.ToggleGroup(
+                    selected: if place == "found" {
+                        0
+                    } else if place == "nearby" { 1 } else if place == "saved" { 2 } else { 3 },
+                ) {
+                    on change(at: Int): set(
+                        place,
+                        if at == 0 {
+                            "found"
+                        } else if at == 1 {
+                            "nearby"
+                        } else if at == 2 { "saved" } else { "recents" },
+                    )
+                    ui.Segment("Results")
+                    ui.Segment("Nearby")
+                    ui.Segment("Saved places")
+                    ui.Segment("Recent")
                 }
-            }
-            ui.ToggleGroup(
-                selected: if place == "found" {
-                    0
-                } else if place == "nearby" { 1 } else if place == "saved" { 2 } else { 3 },
-            ) {
-                on change(at: Int): set(
-                    place,
-                    if at == 0 {
-                        "found"
-                    } else if at == 1 { "nearby" } else if at == 2 { "saved" } else { "recents" },
-                )
-                ui.Segment("Results")
-                ui.Segment("Nearby")
-                ui.Segment("Saved places")
-                ui.Segment("Recent")
-            }
-            if place == "found" {
-                // Places a search or another app took in stand here whether or not this window
-                // typed a search: they are what was found, and an agent hands them over to be
-                // seen.
-                if a.places.filter(p -> p.found).is_empty() {
-                    if a.query == "" {
-                        ui.EmptyState(
-                            "Search for a place or an address to see it here.",
-                            icon: .search,
-                        )
+                if place == "found" {
+                    // Places a search or another app took in stand here whether or not this window
+                    // typed a search: they are what was found, and an agent hands them over to be
+                    // seen.
+                    if a.places.filter(p -> p.found).is_empty() {
+                        if a.query == "" {
+                            ui.EmptyState(
+                                "Search for a place or an address to see it here.",
+                                icon: .search,
+                            )
+                        } else {
+                            ui.EmptyState("No places found", icon: .search)
+                        }
                     } else {
-                        ui.EmptyState("No places found", icon: .search)
-                    }
-                } else {
-                    stack(gap: .tight) {
-                        for found in a.places.filter(p -> p.found) {
-                            place_row(found, chosen, seen)
-                        }
-                    }
-                }
-            } else if place == "nearby" {
-                if a.pois.is_empty() {
-                    ui.EmptyState(
-                        "Nothing nearby yet",
-                        message: "Look for what stands around the map.",
-                        icon: .compass,
-                    ) {
-                        on act: find_nearby(a)
-                    }
-                } else {
-                    stack(gap: .tight) {
-                        for found in a.pois {
-                            poi_row(found)
-                        }
-                    }
-                }
-            } else if place == "saved" {
-                let saved = a.places.filter(
-                    p -> p.kept and (active_collection == "" or p.collection == active_collection),
-                )
-                stack(gap: .related) {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Button("All", size: .small, toggled: active_collection == "") {
-                            on press: set(active_collection, "")
-                        }
-                        for col in a.collections.sort_by(.name) {
-                            ui.Button(
-                                col.name,
-                                size: .small,
-                                toggled: active_collection == col.name,
-                            ) {
-                                on press: set(active_collection, col.name)
-                            }
-                        }
-                    }
-                    row(gap: .tight, align: .center) {
-                        ui.TextInput(bind: new_collection, placeholder: "New collection", fill)
-                        ui.Button("Add", icon: .folder_plus, size: .small) {
-                            on press: add_collection(a, new_collection)
-                                .then(set(new_collection, ""))
-                        }
-                    }
-                    if saved.is_empty() {
-                        ui.EmptyState(
-                            "No saved places yet",
-                            message: "Save a place to find it here.",
-                            icon: .star,
-                        )
-                    } else {
-                        // The kept places stand as the results do, each a row a press opens.
                         stack(gap: .tight) {
-                            for kept in saved {
-                                place_row(kept, chosen, seen)
+                            for found in a.places.filter(p -> p.found) {
+                                place_row(found, chosen, seen)
                             }
                         }
                     }
-                }
-            } else if a.recents.is_empty() {
-                ui.EmptyState("No recent searches yet", icon: .history)
-            } else {
-                stack(gap: .tight) {
-                    row(distribute: .between, align: .center) {
-                        ui.Text("Recent searches", role: .subheading)
-                        ui.Button("Clear", role: .plain) {
-                            on press: clear_recents(a)
+                } else if place == "nearby" {
+                    if a.pois.is_empty() {
+                        ui.EmptyState(
+                            "Nothing nearby yet",
+                            message: "Look for what stands around the map.",
+                            icon: .compass,
+                        ) {
+                            on act: find_nearby(a)
+                        }
+                    } else {
+                        stack(gap: .tight) {
+                            for found in a.pois {
+                                poi_row(found)
+                            }
                         }
                     }
-                    for recent in a.recents {
-                        ui.ListRow(title: recent.query, icon: .history) {
-                            on activate: search(a, recent.query)
+                } else if place == "saved" {
+                    let saved = a.places.filter(
+                        p -> p.kept
+                            and (active_collection == "" or p.collection == active_collection),
+                    )
+                    stack(gap: .related) {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Button("All", size: .small, toggled: active_collection == "") {
+                                on press: set(active_collection, "")
+                            }
+                            for col in a.collections.sort_by(.name) {
+                                ui.Button(
+                                    col.name,
+                                    size: .small,
+                                    toggled: active_collection == col.name,
+                                ) {
+                                    on press: set(active_collection, col.name)
+                                }
+                            }
+                        }
+                        row(gap: .tight, align: .center) {
+                            ui.TextInput(bind: new_collection, placeholder: "New collection", fill)
+                            ui.Button("Add", icon: .folder_plus, size: .small) {
+                                on press: add_collection(a, new_collection)
+                                    .then(
+                                        set(new_collection, ""),
+                                    )
+                            }
+                        }
+                        if saved.is_empty() {
+                            ui.EmptyState(
+                                "No saved places yet",
+                                message: "Save a place to find it here.",
+                                icon: .star,
+                            )
+                        } else {
+                            // The kept places stand as the results do, each a row a press opens.
+                            stack(gap: .tight) {
+                                for kept in saved {
+                                    place_row(kept, chosen, seen)
+                                }
+                            }
+                        }
+                    }
+                } else if a.recents.is_empty() {
+                    ui.EmptyState("No recent searches yet", icon: .history)
+                } else {
+                    stack(gap: .tight) {
+                        row(distribute: .between, align: .center) {
+                            ui.Text("Recent searches", role: .subheading)
+                            ui.Button("Clear", role: .plain) {
+                                on press: clear_recents(a)
+                            }
+                        }
+                        for recent in a.recents {
+                            ui.ListRow(title: recent.query, icon: .history) {
+                                on activate: search(a, recent.query)
+                            }
                         }
                     }
                 }
@@ -2793,25 +2864,23 @@ view place_card(a: Atlas, place: Place, chosen: State<Text>, seen: List<Float>) 
                     }
                 }
             }
-            ui.Button("Copy coords", icon: .copy) {
-                on press: copy_coordinates(place)
-            }
-            if place.kept {
-                ui.Button("Rename", icon: .pencil) {
-                    on press: rename_place(place)
+            ui.MenuButton("More", icon: .ellipsis, icon_only: true) {
+                ui.MenuItem("Copy coords", icon: .copy) {
+                    on choose: copy_coordinates(place)
                 }
-            }
-        }
-        if place.phone != "" or place.website != "" {
-            stack(gap: .tight) {
+                if place.kept {
+                    ui.MenuItem("Rename", icon: .pencil) {
+                        on choose: rename_place(place)
+                    }
+                }
                 if place.phone != "" {
-                    ui.ListRow(title: place.phone, icon: .phone, meta: "Call") {
-                        on activate: call_place(place)
+                    ui.MenuItem("Call {place.phone}", icon: .phone) {
+                        on choose: call_place(place)
                     }
                 }
                 if place.website != "" {
-                    ui.ListRow(title: place.website, icon: .globe, meta: "Website") {
-                        on activate: open_site(place)
+                    ui.MenuItem("Website", icon: .globe) {
+                        on choose: open_site(place)
                     }
                 }
             }
@@ -2897,9 +2966,6 @@ view map_controls(
         ) {
             on press: set(show_places, not show_places)
         }
-        ui.Button("Directions", icon: .route, icon_only: true, toggled: directions, keys: ["2"]) {
-            on press: set(show_places, true).then(set_directions(a, true))
-        }
         ui.MenuButton("Map layers", icon: .layers, icon_only: true) {
             ui.MenuItem("Standard", icon: .map, checked: a.layer == .standard) {
                 on choose: set_layer(a, .standard)
@@ -2923,32 +2989,25 @@ view map_controls(
         ui.Button("Use my location", icon: .locate_fixed, icon_only: true, keys: ["l"]) {
             on press: locate(a)
         }
-        ui.Button("What is nearby", icon: .compass, icon_only: true) {
-            on press: find_nearby(a)
-        }
-        ui.Button(
-            "Measure distance",
-            icon: .ruler,
-            icon_only: true,
-            toggled: a.measuring,
-            keys: ["r"],
-        ) {
-            on press: toggle_measure(a)
-        }
-        ui.Button("Show traffic", icon: .route, icon_only: true, toggled: traffic, keys: ["t"]) {
-            on press: set(traffic, not traffic)
-        }
-        ui.Button(
-            "Offline maps",
-            icon: .cloud_download,
-            icon_only: true,
-            toggled: sheet == "offline",
-            keys: ["m"],
-        ) {
-            on press: set(sheet, if sheet == "offline" { "" } else { "offline" })
-        }
-        ui.Button("Attribution", icon: .info, icon_only: true) {
-            on press: set(sheet, "info")
+        ui.MenuButton("Map tools", icon: .ellipsis, icon_only: true) {
+            ui.MenuItem("Directions", icon: .route, checked: directions) {
+                on choose: set(show_places, true).then(set_directions(a, true))
+            }
+            ui.MenuItem("What is nearby", icon: .compass) {
+                on choose: find_nearby(a)
+            }
+            ui.MenuItem("Measure distance", icon: .ruler, checked: a.measuring) {
+                on choose: toggle_measure(a)
+            }
+            ui.MenuItem("Show traffic", icon: .route, checked: traffic) {
+                on choose: set(traffic, not traffic)
+            }
+            ui.MenuItem("Offline maps", icon: .cloud_download, checked: sheet == "offline") {
+                on choose: set(sheet, if sheet == "offline" { "" } else { "offline" })
+            }
+            ui.MenuItem("Attribution", icon: .info) {
+                on choose: set(sheet, "info")
+            }
         }
     }
 }
@@ -2965,22 +3024,29 @@ view footer(a: Atlas, latitude: Float, longitude: Float, zoom: Float, traffic: B
                 ui.Text("No traffic data", role: .caption, secondary: true)
             }
         }
-        row(distribute: .between, align: .center) {
-            row(gap: .related, align: .center) {
-                ui.Text(layer_attribution(a.layer), role: .caption, secondary: true)
-                ui.Text(layer_name(a.layer), role: .caption, secondary: true)
-            }
-            row(gap: .tight, align: .center) {
-                if space.width >= 32.0 {
-                    ui.Text(
-                        "{latitude}, {longitude}",
-                        role: .caption,
-                        secondary: true,
-                        numeric: true,
-                    )
+        row(distribute: .between, align: .center, wrap: true) {
+            ui.Text(
+                if space.compact {
+                    layer_attribution(a.layer)
+                } else {
+                    "{layer_attribution(a.layer)} · {layer_name(a.layer)}"
+                },
+                role: .caption,
+                secondary: true,
+            )
+            if not space.compact {
+                row(gap: .tight, align: .center) {
+                    if space.width >= 32.0 {
+                        ui.Text(
+                            "{latitude}, {longitude}",
+                            role: .caption,
+                            secondary: true,
+                            numeric: true,
+                        )
+                    }
+                    ui.Text(scale.label, role: .caption, secondary: true, numeric: true)
+                    ui.Rule(length: scale.pixels, ticks: true, label: "Scale")
                 }
-                ui.Text(scale.label, role: .caption, secondary: true, numeric: true)
-                ui.Rule(length: scale.pixels, ticks: true, label: "Scale")
             }
         }
     }

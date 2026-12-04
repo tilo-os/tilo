@@ -1129,3 +1129,14 @@ d-p2ts6zmb = Warteschlange leeren
 
 d-b6jrrbht = Player-Layout setzen~present
 d-s464luex = Warteschlange leeren~present
+
+d-2fxva6tg = Bereichstitel
+    .w-search-youtube = YouTube durchsuchen
+    .w-subscriptions = Abos
+    .w-trending = Trends
+    .w-watch-later = Später ansehen
+    .w-playlists = Playlists
+    .w-liked-videos = Positive Bewertungen
+    .w-history = Verlauf
+    .w-settings = Einstellungen
+    .w-youtube = YouTube

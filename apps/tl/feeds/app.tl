@@ -849,7 +849,7 @@ view feeds(lib: Library) {
     let shown = if found.is_empty() { listed } else { listed.matching(found) }
     ui.NavShell(
         content_kind: .reading,
-        title: place_label(lib, place),
+        title: if let a = shown.first() { a.feed.name } else { place_label(lib, place) },
         sidebar_title: "Feeds",
         overview_title: place_label(lib, place),
         overview_count: shown.len(),
@@ -1139,8 +1139,8 @@ view article_page(a: Article) {
     ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
-                row(gap: .related, wrap: true) {
-                    row(gap: .tight, wrap: true) {
+                row(gap: .related, align: .center, wrap: true) {
+                    row(gap: .related, align: .center, wrap: true) {
                         ui.Button(
                             if a.starred { "Remove star" } else { "Star article" },
                             icon: .star,

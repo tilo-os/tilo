@@ -63,6 +63,7 @@ record_progress@Library = zcglai7s
 remove_queued@Library = huzntei4
 rename_playlist@Playlist = xmkzcyb7
 restart_clip@Library = 4hyldob5
+scenario "a library with videos" = s2s3dz5v
 set_autoplay@PlayerSetup = cm6w76ww
 set_repeat@PlayerSetup = uesjgphy
 set_speed@PlayerSetup = ulr5rpw5

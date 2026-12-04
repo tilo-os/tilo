@@ -377,6 +377,10 @@ d-qnk3hupn = Hinweis schließen
     .doc = Schließt den Hinweis, den eine Person gelesen hat.
 
 d-ocgibcwg = Bibliothek
+    .w-all-artworks = Alle Bilder
+    .w-study = Studie
+    .w-chart = Diagramm
+    .w-strokes = Striche
     .w-no-artwork-yet = Noch kein Bild
     .w-new-artwork-starts-one = Neues Bild beginnt eines
     .w-new-artwork = Neues Bild

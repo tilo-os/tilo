@@ -1803,6 +1803,26 @@ action like_comment(yt: YouTube, c: Comment, liked: Bool = not yt.liked_comments
 
 /// The app's window: the person's subscriptions, trending, what they kept and what they watched,
 /// with search over the service's catalogue.
+fn feed_place_title(yt: YouTube, here: Text) -> Text {
+    if here == "search" {
+        "Search YouTube"
+    } else if here == "subscriptions" {
+        "Subscriptions"
+    } else if here == "trending" {
+        "Trending"
+    } else if here == "later" {
+        "Watch later"
+    } else if here == "playlists" {
+        "Playlists"
+    } else if here == "liked" {
+        "Liked videos"
+    } else if here == "history" {
+        "History"
+    } else if here == "settings" {
+        "Settings"
+    } else if let ch = yt.channels.find(c -> c.key == here) { ch.name } else { "YouTube" }
+}
+
 view feed(yt: YouTube) {
     state place: Text = "subscriptions"
     let subs = subscribed_videos(yt)
@@ -1814,7 +1834,7 @@ view feed(yt: YouTube) {
     // search (`end_search`), so the feed they pick is the one that shows.
     let searched = yt.search_state != ""
     let here = if searched { "search" } else { place }
-    ui.NavShell(content_kind: .grid, sidebar_title: "YouTube") {
+    ui.NavShell(content_kind: .grid, title: feed_place_title(yt, here), sidebar_title: "YouTube") {
         sidebar: {
             ui.NavList(selected: here) {
                 ui.NavItem("search", "Search YouTube", icon: .search) {
@@ -2396,11 +2416,31 @@ view video_page(v: Video) {
         // Quick playback controls bar: layout mode (Standard / Theatre / Mini), speed, quality,
         // captions, and resume from last watched position.
         row(gap: .related, align: .center, wrap: true) {
-            ui.ToggleGroup(selected: player_mode_index(player_mode), label: "Player layout") {
-                ui.Segment("Standard")
-                ui.Segment("Theatre")
-                ui.Segment("Mini")
-                on change(i): set_player_mode_index(yt, i)
+            if space.compact {
+                ui.MenuButton(
+                    if player_mode == "theatre" {
+                        "Theatre"
+                    } else if player_mode == "mini" { "Mini" } else { "Standard" },
+                    icon: .maximize,
+                    size: .small,
+                ) {
+                    ui.MenuItem("Standard", checked: player_mode_index(player_mode) == 0) {
+                        on choose: set_player_mode_index(yt, 0)
+                    }
+                    ui.MenuItem("Theatre", checked: player_mode_index(player_mode) == 1) {
+                        on choose: set_player_mode_index(yt, 1)
+                    }
+                    ui.MenuItem("Mini", checked: player_mode_index(player_mode) == 2) {
+                        on choose: set_player_mode_index(yt, 2)
+                    }
+                }
+            } else {
+                ui.ToggleGroup(selected: player_mode_index(player_mode), label: "Player layout") {
+                    ui.Segment("Standard")
+                    ui.Segment("Theatre")
+                    ui.Segment("Mini")
+                    on change(i): set_player_mode_index(yt, i)
+                }
             }
             ui.MenuButton("Speed {speed}×", icon: .gauge, size: .small) {
                 ui.MenuItem("0.5×", checked: speed == 0.5) {
@@ -2456,7 +2496,7 @@ view video_page(v: Video) {
                     }
                 }
             }
-            if left > 0.0 and not held {
+            if left >= 1.0 and not held {
                 ui.Button(
                     "Resume from {clock(left.to_int())}",
                     icon: .play,

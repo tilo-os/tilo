@@ -476,114 +476,134 @@ root library: Library
 default view library for Library
 
 view library(lib: Library) {
-    stack(gap: .related) {
-        row(gap: .related, align: .center) {
-            // A blank artwork at the size a person usually starts: a sheet on paper.
-            ui.Button("New artwork", icon: .plus, key: "Ctrl+N") {
-                on press: new_artwork(lib, "Untitled artwork", 1024.0, 768.0)
-            }
-            ui.Button("Open an artwork…", icon: .file_plus, key: "Ctrl+O") {
-                on press: file.choose(
-                    open_artwork(lib),
-                    accept: ["application/vnd.tilo.artwork+zip", ".artwork"],
-                )
-            }
-        }
-        ui.MenuButton("Start from", icon: .palette) {
-            ui.MenuItem("Paper") {
-                on choose: new_artwork(lib, "Untitled artwork", 1024.0, 768.0)
-            }
-            ui.MenuItem("White") {
-                on choose: new_artwork(lib, "Untitled artwork", 1024.0, 768.0, "smooth", "#ffffff")
-            }
-            ui.MenuItem("Dark") {
-                on choose: new_artwork(lib, "Untitled artwork", 1024.0, 768.0, "smooth", "#1d1b19")
-            }
-            ui.MenuItem("Oil") {
-                on choose: new_artwork(
-                    lib,
-                    "Untitled artwork",
-                    1024.0,
-                    768.0,
-                    "linen",
-                    "#f4efe3",
-                    "oil",
-                )
-            }
-            ui.MenuItem("Watercolour") {
-                on choose: new_artwork(
-                    lib,
-                    "Untitled artwork",
-                    1024.0,
-                    768.0,
-                    "cold-press",
-                    "#f4efe3",
-                    "watercolour",
-                )
-            }
-            ui.MenuItem("Transparent") {
-                on choose: new_artwork(
-                    lib,
-                    "Untitled artwork",
-                    1024.0,
-                    768.0,
-                    "smooth",
-                    "#00000000",
-                )
-            }
-            ui.MenuSeparator()
-            // The sizes an artwork starts at, as a print shop or a screen hands them out.
-            ui.MenuItem("Screen, 1920 × 1080") {
-                on choose: new_artwork(lib, "Untitled artwork", 1920.0, 1080.0)
-            }
-            ui.MenuItem("A4, 2480 × 3508") {
-                on choose: new_artwork(lib, "Untitled artwork", 2480.0, 3508.0)
-            }
-            ui.MenuItem("Letter, 2550 × 3300") {
-                on choose: new_artwork(lib, "Untitled artwork", 2550.0, 3300.0)
-            }
-            ui.MenuItem("Square, 2048 × 2048") {
-                on choose: new_artwork(lib, "Untitled artwork", 2048.0, 2048.0)
-            }
-            ui.MenuItem("Poster, 3600 × 5400") {
-                on choose: new_artwork(lib, "Untitled artwork", 3600.0, 5400.0)
-            }
-            ui.MenuItem("Icon, 1024 × 1024") {
-                on choose: new_artwork(lib, "Untitled artwork", 1024.0, 1024.0)
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Sprite, 32 × 32") {
-                on choose: new_artwork(lib, "Untitled artwork", 32.0, 32.0)
-            }
-            ui.MenuItem("Sprite, 64 × 64") {
-                on choose: new_artwork(lib, "Untitled artwork", 64.0, 64.0)
-            }
-            ui.MenuItem("Scene, 128 × 128") {
-                on choose: new_artwork(lib, "Untitled artwork", 128.0, 128.0)
-            }
-        }
-        ui.MenuButton("Samples", icon: .sparkles) {
-            for kind in ["study", "chart", "strokes"] {
-                ui.MenuItem(kind) {
-                    on choose: add_sample(lib, kind)
+    std.page(lib) {
+        stack(gap: .section) {
+            row(gap: .related, align: .center, wrap: true) {
+                // A blank artwork at the size a person usually starts: a sheet on paper.
+                ui.Button("New artwork", icon: .plus, role: .primary, key: "Ctrl+N") {
+                    on press: new_artwork(lib, "Untitled artwork", 1024.0, 768.0)
                 }
-            }
-        }
-        if not lib.recent.is_empty() {
-            ui.Section("Recent") {
-                for id in lib.recent {
-                    if let art = lib.artworks.find(x -> x.id() == id) {
-                        ui.ListRow(title: art.title, icon: .history, item: art)
+                ui.Button("Open an artwork…", icon: .file_plus, key: "Ctrl+O") {
+                    on press: file.choose(
+                        open_artwork(lib),
+                        accept: ["application/vnd.tilo.artwork+zip", ".artwork"],
+                    )
+                }
+                ui.MenuButton("Start from", icon: .palette) {
+                    ui.MenuItem("Paper") {
+                        on choose: new_artwork(lib, "Untitled artwork", 1024.0, 768.0)
+                    }
+                    ui.MenuItem("White") {
+                        on choose: new_artwork(
+                            lib,
+                            "Untitled artwork",
+                            1024.0,
+                            768.0,
+                            "smooth",
+                            "#ffffff",
+                        )
+                    }
+                    ui.MenuItem("Dark") {
+                        on choose: new_artwork(
+                            lib,
+                            "Untitled artwork",
+                            1024.0,
+                            768.0,
+                            "smooth",
+                            "#1d1b19",
+                        )
+                    }
+                    ui.MenuItem("Oil") {
+                        on choose: new_artwork(
+                            lib,
+                            "Untitled artwork",
+                            1024.0,
+                            768.0,
+                            "linen",
+                            "#f4efe3",
+                            "oil",
+                        )
+                    }
+                    ui.MenuItem("Watercolour") {
+                        on choose: new_artwork(
+                            lib,
+                            "Untitled artwork",
+                            1024.0,
+                            768.0,
+                            "cold-press",
+                            "#f4efe3",
+                            "watercolour",
+                        )
+                    }
+                    ui.MenuItem("Transparent") {
+                        on choose: new_artwork(
+                            lib,
+                            "Untitled artwork",
+                            1024.0,
+                            768.0,
+                            "smooth",
+                            "#00000000",
+                        )
+                    }
+                    ui.MenuSeparator()
+                    // The sizes an artwork starts at, as a print shop or a screen hands them out.
+                    ui.MenuItem("Screen, 1920 × 1080") {
+                        on choose: new_artwork(lib, "Untitled artwork", 1920.0, 1080.0)
+                    }
+                    ui.MenuItem("A4, 2480 × 3508") {
+                        on choose: new_artwork(lib, "Untitled artwork", 2480.0, 3508.0)
+                    }
+                    ui.MenuItem("Letter, 2550 × 3300") {
+                        on choose: new_artwork(lib, "Untitled artwork", 2550.0, 3300.0)
+                    }
+                    ui.MenuItem("Square, 2048 × 2048") {
+                        on choose: new_artwork(lib, "Untitled artwork", 2048.0, 2048.0)
+                    }
+                    ui.MenuItem("Poster, 3600 × 5400") {
+                        on choose: new_artwork(lib, "Untitled artwork", 3600.0, 5400.0)
+                    }
+                    ui.MenuItem("Icon, 1024 × 1024") {
+                        on choose: new_artwork(lib, "Untitled artwork", 1024.0, 1024.0)
+                    }
+                    ui.MenuSeparator()
+                    ui.MenuItem("Sprite, 32 × 32") {
+                        on choose: new_artwork(lib, "Untitled artwork", 32.0, 32.0)
+                    }
+                    ui.MenuItem("Sprite, 64 × 64") {
+                        on choose: new_artwork(lib, "Untitled artwork", 64.0, 64.0)
+                    }
+                    ui.MenuItem("Scene, 128 × 128") {
+                        on choose: new_artwork(lib, "Untitled artwork", 128.0, 128.0)
+                    }
+                }
+                ui.MenuButton("Samples", icon: .sparkles) {
+                    ui.MenuItem("Study") {
+                        on choose: add_sample(lib, "study")
+                    }
+                    ui.MenuItem("Chart") {
+                        on choose: add_sample(lib, "chart")
+                    }
+                    ui.MenuItem("Strokes") {
+                        on choose: add_sample(lib, "strokes")
                     }
                 }
             }
-        }
-        if lib.artworks.is_empty() {
-            ui.EmptyState("No artwork yet", message: "New artwork starts one", icon: .image)
-        } else {
-            stack {
-                for art in lib.artworks {
-                    ui.ListRow(title: art.title, icon: .image, item: art)
+            if not lib.recent.is_empty() {
+                ui.Section("Recent") {
+                    for id in lib.recent {
+                        if let art = lib.artworks.find(x -> x.id() == id) {
+                            ui.ListRow(title: art.title, icon: .history, item: art)
+                        }
+                    }
+                }
+            }
+            if lib.artworks.is_empty() {
+                ui.EmptyState("No artwork yet", message: "New artwork starts one", icon: .image)
+            } else {
+                ui.Section("All artworks") {
+                    for art in lib.artworks {
+                        ui.ListRow(title: art.title, icon: .image, item: art)
+                    }
                 }
             }
         }
@@ -4490,7 +4510,7 @@ view artwork(a: Artwork) {
     state size: Float = 6.0
     state colour: Text = "#1d1b19"
     state chosen: Option<Layer> = .none
-    state show_layers: Bool = true
+    state show_layers: Bool = false
     // Where the drag a shape is drawn with began, as `[x, y]`: the new stroke's start while a
     // brush is out, and the first corner of the shape while a shape tool is.
     state shape_from: List<Float> = []
@@ -4525,7 +4545,7 @@ view artwork(a: Artwork) {
         let py = pointer.at(1) ?? 0.0
         presence(a, px, py, px, py, 0.0, 0.0)
     }
-    std.page(a, canvas: true, fill: true) {
+    std.page(a, canvas: true, fill: not space.compact) {
         header: {
             artwork_head(a, show_layers, chart_open, help, exporting)
         }
@@ -4553,6 +4573,7 @@ view artwork(a: Artwork) {
                     pan: [pan_x, pan_y],
                     peers: peers_in(a),
                     label: a.title,
+                    fill,
                 ) {
                     on hover(p: List<Float>): set(pointer, p)
                     on stroke_start(p: List<Float>): set(
@@ -4631,41 +4652,32 @@ view artwork_head(
     help: State<Bool>,
     exporting: State<Bool>,
 ) {
-    ui.Toolbar {
-        ui.ToolbarButton("New artwork", icon: .plus, priority: 6) {
-            on press: new_artwork(root Library, "Untitled artwork", 1024.0, 768.0)
-        }
-        ui.ToolbarButton("Add layer", icon: .layers, priority: 5) {
-            on press: add_layer(a, "")
-        }
-        ui.ToolbarButton("Place a picture", icon: .image_plus, priority: 4) {
-            on press: file.choose(
-                place_picture(a),
-                accept: ["image/png", "image/jpeg", "image/webp"],
-            )
-        }
-        ui.ToolbarButton("Set the reference", icon: .image, priority: 3) {
-            on press: file.choose(
-                set_reference(a),
-                accept: ["image/png", "image/jpeg", "image/webp"],
-            )
-        }
-        ui.ToolbarButton("Chart", icon: .bar_chart, priority: 4) {
-            on press: set(chart_open, true)
-        }
-        ui.ToolbarButton("Export", icon: .download, priority: 4) {
-            on press: set(exporting, true)
-        }
-        ui.ToolbarButton("Look", icon: .eye, priority: 2) {
-            on press: draw_look(a)
-        }
-        ui.ToolbarSpacer()
-        ui.ToolbarButton("Keyboard shortcuts", icon: .circle_help, priority: 1) {
-            on press: set(help, true)
-        }
-        ui.ToolbarButton("Layers", icon: .panel_left, toggled: show_layers, priority: 6) {
-            on press: set(show_layers, not show_layers)
-        }
+    ui.Button("New artwork", icon: .plus) {
+        on press: new_artwork(root Library, "Untitled artwork", 1024.0, 768.0)
+    }
+    ui.Button("Add layer", icon: .layers) {
+        on press: add_layer(a, "")
+    }
+    ui.Button("Place a picture", icon: .image_plus) {
+        on press: file.choose(place_picture(a), accept: ["image/png", "image/jpeg", "image/webp"])
+    }
+    ui.Button("Set the reference", icon: .image) {
+        on press: file.choose(set_reference(a), accept: ["image/png", "image/jpeg", "image/webp"])
+    }
+    ui.Button("Chart", icon: .bar_chart) {
+        on press: set(chart_open, true)
+    }
+    ui.Button("Export", icon: .download) {
+        on press: set(exporting, true)
+    }
+    ui.Button("Look", icon: .eye) {
+        on press: draw_look(a)
+    }
+    ui.Button("Keyboard shortcuts", icon: .circle_help) {
+        on press: set(help, true)
+    }
+    ui.Button("Layers", icon: .panel_left, toggled: show_layers) {
+        on press: set(show_layers, not show_layers)
     }
 }
 
@@ -4823,385 +4835,437 @@ view layers_rail(
     state art_title: Text = ""
     state art_width: Text = ""
     state art_height: Text = ""
-    stack(gap: .related, fill) {
-        ui.Text("Layers", role: .heading)
-        stack(gap: .group) {
-            for layer in a.layers {
-                stack(gap: .tight) {
+    stack(max: 280dp, fill) {
+        ui.Scroll(fill_height: true) {
+            stack(padding: .related, gap: .related) {
+                ui.Text("Layers", role: .heading)
+                stack(gap: .group) {
+                    for layer in a.layers {
+                        stack(gap: .tight) {
+                            row(gap: .tight, align: .center) {
+                                ui.Button(
+                                    if layer.visible {
+                                        "Hide the layer"
+                                    } else { "Show the layer" },
+                                    icon: if layer.visible { .eye } else { .eye_off },
+                                    icon_only: true,
+                                ) {
+                                    on press: show_layer(a, layer, not layer.visible)
+                                }
+                                ui.ListRow(
+                                    title: layer.name,
+                                    selected: chosen == .some(layer),
+                                    icon: if layer.locked { .lock } else { .image },
+                                    note: layer.medium,
+                                ) {
+                                    on activate: set(chosen, .some(layer))
+                                }
+                                ui.MenuButton(
+                                    "Layer actions",
+                                    icon: .ellipsis,
+                                    icon_only: true,
+                                    target: layer,
+                                )
+                            }
+                            row(gap: .tight, align: .center) {
+                                ui.Text("Opacity", role: .caption, secondary: true)
+                                ui.Slider(bind: layer.opacity, label: "Opacity", min: 0.0, max: 1.0)
+                                ui.Button("Up", role: .plain, icon: .chevron_up, icon_only: true) {
+                                    on press: move_layer_up(a, layer)
+                                }
+                                ui.Button(
+                                    "Down",
+                                    role: .plain,
+                                    icon: .chevron_down,
+                                    icon_only: true,
+                                ) {
+                                    on press: move_layer_down(a, layer)
+                                }
+                            }
+                        }
+                    }
+                }
+                if let layer = chosen {
                     row(gap: .tight, align: .center) {
+                        if let mask = a.layers.find(m -> m.mask_of == layer.name) {
+                            ui.Button(
+                                if mask.invert { "Light hides" } else { "Light shows" },
+                                icon: .contrast,
+                            ) {
+                                on press: set_mask(a, mask, invert: not mask.invert)
+                            }
+                            ui.Button("Remove the mask", icon: .trash) {
+                                on press: remove_layer(a, mask)
+                            }
+                        } else if layer.mask_of == "" {
+                            ui.Button("Add a mask", icon: .contrast) {
+                                on press: add_mask(a, layer)
+                            }
+                        }
+                        ui.Button(if layer.locked { "Unlock" } else { "Lock" }, icon: .lock) {
+                            on press: lock_layer(a, layer)
+                        }
                         ui.Button(
-                            if layer.visible { "Hide the layer" } else { "Show the layer" },
-                            icon: if layer.visible { .eye } else { .eye_off },
-                            icon_only: true,
+                            if layer.clip { "Unclip" } else { "Clip to below" },
+                            icon: .scissors,
                         ) {
-                            on press: show_layer(a, layer, not layer.visible)
+                            on press: clip_layer(a, layer)
                         }
-                        ui.ListRow(
-                            title: layer.name,
-                            selected: chosen == .some(layer),
-                            icon: if layer.locked { .lock } else { .image },
-                            note: layer.medium,
-                        ) {
-                            on activate: set(chosen, .some(layer))
+                    }
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Button("Duplicate layer", icon: .copy) {
+                            on press: duplicate_layer(a, layer)
                         }
-                        ui.MenuButton(
-                            "Layer actions",
-                            icon: .ellipsis,
+                        if (a.layers.index_of(layer) ?? 0) > 0 {
+                            ui.Button("Merge down", icon: .layers) {
+                                on press: merge_layer_down(a, layer)
+                            }
+                        }
+                    }
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(bind: renaming, placeholder: "Layer name")
+                        ui.Button("Rename", icon: .pencil) {
+                            on press: rename_layer(a, layer, renaming)
+                        }
+                    }
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(
+                            bind: folder_name,
+                            placeholder: if layer.group != "" { layer.group } else { "Folder" },
+                        )
+                        ui.Button("Set folder", icon: .folder) {
+                            on press: set_layer_group(layer, folder_name)
+                        }
+                    }
+                    ui.Section("Adjust the layer") {
+                        ui.Slider(bind: layer.exposure, label: "Exposure", min: -3.0, max: 3.0)
+                        ui.Slider(bind: layer.contrast, label: "Contrast", min: -1.0, max: 1.0)
+                        ui.Slider(bind: layer.saturation, label: "Saturation", min: -1.0, max: 1.0)
+                        ui.Slider(bind: layer.blur, label: "Blur", min: 0.0, max: 40.0)
+                        row(gap: .tight) {
+                            ui.Button(
+                                if layer.adjust_grayscale { "Colour" } else { "Black and white" },
+                            ) {
+                                on press: adjust_layer(layer, grayscale: not layer.adjust_grayscale)
+                            }
+                            ui.Button(if layer.adjust_invert { "Un-invert" } else { "Invert" }) {
+                                on press: adjust_layer(layer, invert: not layer.adjust_invert)
+                            }
+                        }
+                    }
+                    ui.MenuButton("Medium: {medium_said(layer.medium)}", icon: .droplet) {
+                        ui.MenuItem("Plain paint") {
+                            on choose: set_medium(a, layer, "")
+                        }
+                        ui.MenuItem("Oil") {
+                            on choose: set_medium(a, layer, "oil")
+                        }
+                        ui.MenuItem("Watercolour") {
+                            on choose: set_medium(a, layer, "watercolour")
+                        }
+                        for m in a.media {
+                            ui.MenuItem(m.label) {
+                                on choose: set_medium(a, layer, m.key)
+                            }
+                        }
+                    }
+                    let shapes = marks_on(a, layer)
+                    if shapes.len() >= 2 {
+                        ui.MenuButton("Combine", icon: .layers) {
+                            ui.MenuItem("Unite") {
+                                on choose: combine_marks(a, shapes, "union")
+                            }
+                            ui.MenuItem("Subtract") {
+                                on choose: combine_marks(a, shapes, "subtract")
+                            }
+                            ui.MenuItem("Intersect") {
+                                on choose: combine_marks(a, shapes, "intersect")
+                            }
+                            ui.MenuItem("Exclude") {
+                                on choose: combine_marks(a, shapes, "exclude")
+                            }
+                        }
+                    }
+                    let marks = marks_on(a, layer)
+                    if marks.len() > 0 {
+                        ui.Button("Measure", icon: .sliders_horizontal) {
+                            on press: measure_marks(a, marks)
+                        }
+                        ui.Button("Pick", icon: .check) {
+                            on press: pick_marks(a, marks)
+                        }
+                    }
+                }
+                if a.picked.len() > 0 {
+                    ui.Text("{a.picked.len()} picked", role: .caption, secondary: true)
+                    row(gap: .tight, align: .center) {
+                        ui.Text("Nudge", role: .caption, secondary: true)
+                        ui.Button(
+                            "Left",
+                            role: .plain,
+                            icon: .arrow_left,
                             icon_only: true,
-                            target: layer,
+                            keys: ["ArrowLeft"],
+                        ) {
+                            on press: nudge_picked(a, -1.0, 0.0)
+                        }
+                        ui.Button(
+                            "Up",
+                            role: .plain,
+                            icon: .arrow_up,
+                            icon_only: true,
+                            keys: ["ArrowUp"],
+                        ) {
+                            on press: nudge_picked(a, 0.0, -1.0)
+                        }
+                        ui.Button(
+                            "Down",
+                            role: .plain,
+                            icon: .arrow_down,
+                            icon_only: true,
+                            keys: ["ArrowDown"],
+                        ) {
+                            on press: nudge_picked(a, 0.0, 1.0)
+                        }
+                        ui.Button(
+                            "Right",
+                            role: .plain,
+                            icon: .arrow_right,
+                            icon_only: true,
+                            keys: ["ArrowRight"],
+                        ) {
+                            on press: nudge_picked(a, 1.0, 0.0)
+                        }
+                    }
+                    if a.picked.len() >= 2 {
+                        ui.MenuButton("Align", icon: .align_start_horizontal) {
+                            ui.MenuItem("Align left edges") {
+                                on choose: align_marks(a, a.picked, "left")
+                            }
+                            ui.MenuItem("Align centres") {
+                                on choose: align_marks(a, a.picked, "center")
+                            }
+                            ui.MenuItem("Align right edges") {
+                                on choose: align_marks(a, a.picked, "right")
+                            }
+                            ui.MenuItem("Align top edges") {
+                                on choose: align_marks(a, a.picked, "top")
+                            }
+                            ui.MenuItem("Align middles") {
+                                on choose: align_marks(a, a.picked, "middle")
+                            }
+                            ui.MenuItem("Align bottom edges") {
+                                on choose: align_marks(a, a.picked, "bottom")
+                            }
+                            ui.MenuSeparator()
+                            ui.MenuItem("Space evenly across") {
+                                on choose: align_marks(a, a.picked, distribute: "horizontal")
+                            }
+                            ui.MenuItem("Space evenly down") {
+                                on choose: align_marks(a, a.picked, distribute: "vertical")
+                            }
+                        }
+                    }
+                    ui.MenuButton("Align on the artwork", icon: .maximize) {
+                        ui.MenuItem("Centre across the artwork") {
+                            on choose: align_marks(a, a.picked, "center", to_artwork: true)
+                        }
+                        ui.MenuItem("Centre down the artwork") {
+                            on choose: align_marks(a, a.picked, "middle", to_artwork: true)
+                        }
+                        ui.MenuItem("Left edge of the artwork") {
+                            on choose: align_marks(a, a.picked, "left", to_artwork: true)
+                        }
+                        ui.MenuItem("Right edge of the artwork") {
+                            on choose: align_marks(a, a.picked, "right", to_artwork: true)
+                        }
+                        ui.MenuItem("Top edge of the artwork") {
+                            on choose: align_marks(a, a.picked, "top", to_artwork: true)
+                        }
+                        ui.MenuItem("Bottom edge of the artwork") {
+                            on choose: align_marks(a, a.picked, "bottom", to_artwork: true)
+                        }
+                    }
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Button("Copy", icon: .copy, keys: ["Ctrl+C"]) {
+                            on press: copy_picked(root Library, a)
+                        }
+                        ui.Button("Cut", icon: .scissors, keys: ["Ctrl+X"]) {
+                            on press: cut_picked(root Library, a)
+                        }
+                        ui.Button("Duplicate", icon: .copy, keys: ["Ctrl+D"]) {
+                            on press: duplicate_picked(a)
+                        }
+                    }
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Button("Group", icon: .folder, keys: ["Ctrl+G"]) {
+                            on press: group_picked(a, "Group {a.marks.len()}")
+                        }
+                        ui.Button("Ungroup", icon: .folder_open, keys: ["Ctrl+Shift+G"]) {
+                            on press: ungroup_picked(a)
+                        }
+                    }
+                    if let first_picked = a.picked.at(0) {
+                        ui.MenuButton("Transform", icon: .rotate_cw) {
+                            ui.MenuItem("Rotate 90° clockwise") {
+                                on choose: rotate_mark(
+                                    first_picked,
+                                    a.width / 2.0,
+                                    a.height / 2.0,
+                                    90.0,
+                                )
+                            }
+                            ui.MenuItem("Rotate 90° counter-clockwise") {
+                                on choose: rotate_mark(
+                                    first_picked,
+                                    a.width / 2.0,
+                                    a.height / 2.0,
+                                    -90.0,
+                                )
+                            }
+                            ui.MenuItem("Scale up (125%)") {
+                                on choose: scale_mark(
+                                    first_picked,
+                                    a.width / 2.0,
+                                    a.height / 2.0,
+                                    1.25,
+                                )
+                            }
+                            ui.MenuItem("Scale down (80%)") {
+                                on choose: scale_mark(
+                                    first_picked,
+                                    a.width / 2.0,
+                                    a.height / 2.0,
+                                    0.8,
+                                )
+                            }
+                            ui.MenuItem("Recolour with current paint") {
+                                on choose: recolour(a, first_picked, colour)
+                            }
+                        }
+                    }
+                    ui.Button(
+                        "Delete the picked marks",
+                        icon: .trash,
+                        role: .destructive,
+                        keys: ["Delete"],
+                    ) {
+                        on press: delete_picked(a)
+                    }
+                    ui.Button("Let the picks go", icon: .x, keys: ["Escape"]) {
+                        on press: clear_picked(a)
+                    }
+                }
+                if let m = a.marks.last() {
+                    ui.Section("Brush dynamics") {
+                        ui.Slider(
+                            value: m.params.get("flow") ?? 1.0,
+                            label: "Flow",
+                            min: 0.0,
+                            max: 1.0,
+                        ) {
+                            on change(v): set_dynamics(m, flow: v)
+                        }
+                        ui.Slider(
+                            value: m.params.get("hardness") ?? 1.0,
+                            label: "Hardness",
+                            min: 0.0,
+                            max: 1.0,
+                        ) {
+                            on change(v): set_dynamics(m, hardness: v)
+                        }
+                        ui.Slider(
+                            value: m.params.get("spacing") ?? 0.0,
+                            label: "Spacing",
+                            min: 0.0,
+                            max: 1.0,
+                        ) {
+                            on change(v): set_dynamics(m, spacing: v)
+                        }
+                        ui.Slider(
+                            value: m.params.get("smoothing") ?? 0.0,
+                            label: "Smoothing",
+                            min: 0.0,
+                            max: 1.0,
+                        ) {
+                            on change(v): set_dynamics(m, smoothing: v)
+                        }
+                        ui.Slider(
+                            value: m.params.get("taper") ?? 0.0,
+                            label: "Taper",
+                            min: 0.0,
+                            max: 1.0,
+                        ) {
+                            on change(v): set_dynamics(m, taper: v)
+                        }
+                    }
+                    ui.Section("Outline") {
+                        row(gap: .tight, align: .center) {
+                            ui.Button("Solid", toggled: m.dash.is_empty()) {
+                                on press: set_dash(m, [])
+                            }
+                            ui.Button("Dashed", toggled: m.dash == [8.0, 4.0]) {
+                                on press: set_dash(m, [8.0, 4.0])
+                            }
+                            ui.Button("Dotted", toggled: m.dash == [1.0, 3.0]) {
+                                on press: set_dash(m, [1.0, 3.0])
+                            }
+                        }
+                        ui.Slider(bind: m.stroke_width, label: "Outline width", min: 0.0, max: 24.0)
+                        ui.MenuButton("Outline colour", icon: .droplet) {
+                            for ink in inks() {
+                                ui.MenuItem(ink) {
+                                    on choose: set_outline(
+                                        m,
+                                        ink,
+                                        if m.stroke_width > 0.0 { m.stroke_width } else { 2.0 },
+                                    )
+                                }
+                            }
+                            ui.MenuItem("No outline") {
+                                on choose: set_outline(m, "", 0.0)
+                            }
+                        }
+                    }
+                }
+                if a.media.len() > 0 {
+                    ui.MenuButton("Saved media", icon: .save) {
+                        for m in a.media {
+                            ui.MenuItem("Remove {m.label}") {
+                                on choose: remove_medium(a, m)
+                            }
+                        }
+                    }
+                }
+                ui.Button("Paste marks", icon: .clipboard_paste, keys: ["Ctrl+V"]) {
+                    on press: paste_marks(a, root Library)
+                }
+                ui.Button("Add layer", icon: .plus, role: .plain, size: .small) {
+                    on press: add_layer(a, "")
+                }
+                ui.Section("Artwork") {
+                    ui.TextInput(bind: art_title, placeholder: a.title)
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(bind: art_width, placeholder: "{a.width.to_int()}")
+                        ui.Text("×", role: .caption, secondary: true)
+                        ui.TextInput(bind: art_height, placeholder: "{a.height.to_int()}")
+                    }
+                    ui.Button("Update artwork", icon: .check) {
+                        on press: set_artwork(
+                            a,
+                            art_title,
+                            art_width.trim().to_float() ?? 0.0,
+                            art_height.trim().to_float() ?? 0.0,
                         )
                     }
-                    row(gap: .tight, align: .center) {
-                        ui.Text("Opacity", role: .caption, secondary: true)
-                        ui.Slider(bind: layer.opacity, label: "Opacity", min: 0.0, max: 1.0)
-                        ui.Button("Up", role: .plain, icon: .chevron_up, icon_only: true) {
-                            on press: move_layer_up(a, layer)
-                        }
-                        ui.Button("Down", role: .plain, icon: .chevron_down, icon_only: true) {
-                            on press: move_layer_down(a, layer)
-                        }
-                    }
+                }
+                if let p = last_picture(a) {
+                    picture_panel(p)
+                }
+                if let t = last_text(a) {
+                    text_panel(t)
                 }
             }
-        }
-        if let layer = chosen {
-            row(gap: .tight, align: .center) {
-                if let mask = a.layers.find(m -> m.mask_of == layer.name) {
-                    ui.Button(
-                        if mask.invert { "Light hides" } else { "Light shows" },
-                        icon: .contrast,
-                    ) {
-                        on press: set_mask(a, mask, invert: not mask.invert)
-                    }
-                    ui.Button("Remove the mask", icon: .trash) {
-                        on press: remove_layer(a, mask)
-                    }
-                } else if layer.mask_of == "" {
-                    ui.Button("Add a mask", icon: .contrast) {
-                        on press: add_mask(a, layer)
-                    }
-                }
-                ui.Button(if layer.locked { "Unlock" } else { "Lock" }, icon: .lock) {
-                    on press: lock_layer(a, layer)
-                }
-                ui.Button(if layer.clip { "Unclip" } else { "Clip to below" }, icon: .scissors) {
-                    on press: clip_layer(a, layer)
-                }
-            }
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Button("Duplicate layer", icon: .copy) {
-                    on press: duplicate_layer(a, layer)
-                }
-                if (a.layers.index_of(layer) ?? 0) > 0 {
-                    ui.Button("Merge down", icon: .layers) {
-                        on press: merge_layer_down(a, layer)
-                    }
-                }
-            }
-            row(gap: .tight, align: .center) {
-                ui.TextInput(bind: renaming, placeholder: "Layer name")
-                ui.Button("Rename", icon: .pencil) {
-                    on press: rename_layer(a, layer, renaming)
-                }
-            }
-            row(gap: .tight, align: .center) {
-                ui.TextInput(
-                    bind: folder_name,
-                    placeholder: if layer.group != "" { layer.group } else { "Folder" },
-                )
-                ui.Button("Set folder", icon: .folder) {
-                    on press: set_layer_group(layer, folder_name)
-                }
-            }
-            ui.Section("Adjust the layer") {
-                ui.Slider(bind: layer.exposure, label: "Exposure", min: -3.0, max: 3.0)
-                ui.Slider(bind: layer.contrast, label: "Contrast", min: -1.0, max: 1.0)
-                ui.Slider(bind: layer.saturation, label: "Saturation", min: -1.0, max: 1.0)
-                ui.Slider(bind: layer.blur, label: "Blur", min: 0.0, max: 40.0)
-                row(gap: .tight) {
-                    ui.Button(if layer.adjust_grayscale { "Colour" } else { "Black and white" }) {
-                        on press: adjust_layer(layer, grayscale: not layer.adjust_grayscale)
-                    }
-                    ui.Button(if layer.adjust_invert { "Un-invert" } else { "Invert" }) {
-                        on press: adjust_layer(layer, invert: not layer.adjust_invert)
-                    }
-                }
-            }
-            ui.MenuButton("Medium: {medium_said(layer.medium)}", icon: .droplet) {
-                ui.MenuItem("Plain paint") {
-                    on choose: set_medium(a, layer, "")
-                }
-                ui.MenuItem("Oil") {
-                    on choose: set_medium(a, layer, "oil")
-                }
-                ui.MenuItem("Watercolour") {
-                    on choose: set_medium(a, layer, "watercolour")
-                }
-                for m in a.media {
-                    ui.MenuItem(m.label) {
-                        on choose: set_medium(a, layer, m.key)
-                    }
-                }
-            }
-            let shapes = marks_on(a, layer)
-            if shapes.len() >= 2 {
-                ui.MenuButton("Combine", icon: .layers) {
-                    ui.MenuItem("Unite") {
-                        on choose: combine_marks(a, shapes, "union")
-                    }
-                    ui.MenuItem("Subtract") {
-                        on choose: combine_marks(a, shapes, "subtract")
-                    }
-                    ui.MenuItem("Intersect") {
-                        on choose: combine_marks(a, shapes, "intersect")
-                    }
-                    ui.MenuItem("Exclude") {
-                        on choose: combine_marks(a, shapes, "exclude")
-                    }
-                }
-            }
-            let marks = marks_on(a, layer)
-            if marks.len() > 0 {
-                ui.Button("Measure", icon: .sliders_horizontal) {
-                    on press: measure_marks(a, marks)
-                }
-                ui.Button("Pick", icon: .check) {
-                    on press: pick_marks(a, marks)
-                }
-            }
-        }
-        if a.picked.len() > 0 {
-            ui.Text("{a.picked.len()} picked", role: .caption, secondary: true)
-            row(gap: .tight, align: .center) {
-                ui.Text("Nudge", role: .caption, secondary: true)
-                ui.Button(
-                    "Left",
-                    role: .plain,
-                    icon: .arrow_left,
-                    icon_only: true,
-                    keys: ["ArrowLeft"],
-                ) {
-                    on press: nudge_picked(a, -1.0, 0.0)
-                }
-                ui.Button("Up", role: .plain, icon: .arrow_up, icon_only: true, keys: ["ArrowUp"]) {
-                    on press: nudge_picked(a, 0.0, -1.0)
-                }
-                ui.Button(
-                    "Down",
-                    role: .plain,
-                    icon: .arrow_down,
-                    icon_only: true,
-                    keys: ["ArrowDown"],
-                ) {
-                    on press: nudge_picked(a, 0.0, 1.0)
-                }
-                ui.Button(
-                    "Right",
-                    role: .plain,
-                    icon: .arrow_right,
-                    icon_only: true,
-                    keys: ["ArrowRight"],
-                ) {
-                    on press: nudge_picked(a, 1.0, 0.0)
-                }
-            }
-            if a.picked.len() >= 2 {
-                ui.MenuButton("Align", icon: .align_start_horizontal) {
-                    ui.MenuItem("Align left edges") {
-                        on choose: align_marks(a, a.picked, "left")
-                    }
-                    ui.MenuItem("Align centres") {
-                        on choose: align_marks(a, a.picked, "center")
-                    }
-                    ui.MenuItem("Align right edges") {
-                        on choose: align_marks(a, a.picked, "right")
-                    }
-                    ui.MenuItem("Align top edges") {
-                        on choose: align_marks(a, a.picked, "top")
-                    }
-                    ui.MenuItem("Align middles") {
-                        on choose: align_marks(a, a.picked, "middle")
-                    }
-                    ui.MenuItem("Align bottom edges") {
-                        on choose: align_marks(a, a.picked, "bottom")
-                    }
-                    ui.MenuSeparator()
-                    ui.MenuItem("Space evenly across") {
-                        on choose: align_marks(a, a.picked, distribute: "horizontal")
-                    }
-                    ui.MenuItem("Space evenly down") {
-                        on choose: align_marks(a, a.picked, distribute: "vertical")
-                    }
-                }
-            }
-            ui.MenuButton("Align on the artwork", icon: .maximize) {
-                ui.MenuItem("Centre across the artwork") {
-                    on choose: align_marks(a, a.picked, "center", to_artwork: true)
-                }
-                ui.MenuItem("Centre down the artwork") {
-                    on choose: align_marks(a, a.picked, "middle", to_artwork: true)
-                }
-                ui.MenuItem("Left edge of the artwork") {
-                    on choose: align_marks(a, a.picked, "left", to_artwork: true)
-                }
-                ui.MenuItem("Right edge of the artwork") {
-                    on choose: align_marks(a, a.picked, "right", to_artwork: true)
-                }
-                ui.MenuItem("Top edge of the artwork") {
-                    on choose: align_marks(a, a.picked, "top", to_artwork: true)
-                }
-                ui.MenuItem("Bottom edge of the artwork") {
-                    on choose: align_marks(a, a.picked, "bottom", to_artwork: true)
-                }
-            }
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Button("Copy", icon: .copy, keys: ["Ctrl+C"]) {
-                    on press: copy_picked(root Library, a)
-                }
-                ui.Button("Cut", icon: .scissors, keys: ["Ctrl+X"]) {
-                    on press: cut_picked(root Library, a)
-                }
-                ui.Button("Duplicate", icon: .copy, keys: ["Ctrl+D"]) {
-                    on press: duplicate_picked(a)
-                }
-            }
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Button("Group", icon: .folder, keys: ["Ctrl+G"]) {
-                    on press: group_picked(a, "Group {a.marks.len()}")
-                }
-                ui.Button("Ungroup", icon: .folder_open, keys: ["Ctrl+Shift+G"]) {
-                    on press: ungroup_picked(a)
-                }
-            }
-            if let first_picked = a.picked.at(0) {
-                ui.MenuButton("Transform", icon: .rotate_cw) {
-                    ui.MenuItem("Rotate 90° clockwise") {
-                        on choose: rotate_mark(first_picked, a.width / 2.0, a.height / 2.0, 90.0)
-                    }
-                    ui.MenuItem("Rotate 90° counter-clockwise") {
-                        on choose: rotate_mark(first_picked, a.width / 2.0, a.height / 2.0, -90.0)
-                    }
-                    ui.MenuItem("Scale up (125%)") {
-                        on choose: scale_mark(first_picked, a.width / 2.0, a.height / 2.0, 1.25)
-                    }
-                    ui.MenuItem("Scale down (80%)") {
-                        on choose: scale_mark(first_picked, a.width / 2.0, a.height / 2.0, 0.8)
-                    }
-                    ui.MenuItem("Recolour with current paint") {
-                        on choose: recolour(a, first_picked, colour)
-                    }
-                }
-            }
-            ui.Button(
-                "Delete the picked marks",
-                icon: .trash,
-                role: .destructive,
-                keys: ["Delete"],
-            ) {
-                on press: delete_picked(a)
-            }
-            ui.Button("Let the picks go", icon: .x, keys: ["Escape"]) {
-                on press: clear_picked(a)
-            }
-        }
-        if let m = a.marks.last() {
-            ui.Section("Brush dynamics") {
-                ui.Slider(value: m.params.get("flow") ?? 1.0, label: "Flow", min: 0.0, max: 1.0) {
-                    on change(v): set_dynamics(m, flow: v)
-                }
-                ui.Slider(
-                    value: m.params.get("hardness") ?? 1.0,
-                    label: "Hardness",
-                    min: 0.0,
-                    max: 1.0,
-                ) {
-                    on change(v): set_dynamics(m, hardness: v)
-                }
-                ui.Slider(
-                    value: m.params.get("spacing") ?? 0.0,
-                    label: "Spacing",
-                    min: 0.0,
-                    max: 1.0,
-                ) {
-                    on change(v): set_dynamics(m, spacing: v)
-                }
-                ui.Slider(
-                    value: m.params.get("smoothing") ?? 0.0,
-                    label: "Smoothing",
-                    min: 0.0,
-                    max: 1.0,
-                ) {
-                    on change(v): set_dynamics(m, smoothing: v)
-                }
-                ui.Slider(value: m.params.get("taper") ?? 0.0, label: "Taper", min: 0.0, max: 1.0) {
-                    on change(v): set_dynamics(m, taper: v)
-                }
-            }
-            ui.Section("Outline") {
-                row(gap: .tight, align: .center) {
-                    ui.Button("Solid", toggled: m.dash.is_empty()) {
-                        on press: set_dash(m, [])
-                    }
-                    ui.Button("Dashed", toggled: m.dash == [8.0, 4.0]) {
-                        on press: set_dash(m, [8.0, 4.0])
-                    }
-                    ui.Button("Dotted", toggled: m.dash == [1.0, 3.0]) {
-                        on press: set_dash(m, [1.0, 3.0])
-                    }
-                }
-                ui.Slider(bind: m.stroke_width, label: "Outline width", min: 0.0, max: 24.0)
-                ui.MenuButton("Outline colour", icon: .droplet) {
-                    for ink in inks() {
-                        ui.MenuItem(ink) {
-                            on choose: set_outline(
-                                m,
-                                ink,
-                                if m.stroke_width > 0.0 { m.stroke_width } else { 2.0 },
-                            )
-                        }
-                    }
-                    ui.MenuItem("No outline") {
-                        on choose: set_outline(m, "", 0.0)
-                    }
-                }
-            }
-        }
-        if a.media.len() > 0 {
-            ui.MenuButton("Saved media", icon: .save) {
-                for m in a.media {
-                    ui.MenuItem("Remove {m.label}") {
-                        on choose: remove_medium(a, m)
-                    }
-                }
-            }
-        }
-        ui.Button("Paste marks", icon: .clipboard_paste, keys: ["Ctrl+V"]) {
-            on press: paste_marks(a, root Library)
-        }
-        ui.Button("Add layer", icon: .plus, role: .plain, size: .small) {
-            on press: add_layer(a, "")
-        }
-        ui.Section("Artwork") {
-            ui.TextInput(bind: art_title, placeholder: a.title)
-            row(gap: .tight, align: .center) {
-                ui.TextInput(bind: art_width, placeholder: "{a.width.to_int()}")
-                ui.Text("×", role: .caption, secondary: true)
-                ui.TextInput(bind: art_height, placeholder: "{a.height.to_int()}")
-            }
-            ui.Button("Update artwork", icon: .check) {
-                on press: set_artwork(
-                    a,
-                    art_title,
-                    art_width.trim().to_float() ?? 0.0,
-                    art_height.trim().to_float() ?? 0.0,
-                )
-            }
-        }
-        if let p = last_picture(a) {
-            picture_panel(p)
-        }
-        if let t = last_text(a) {
-            text_panel(t)
         }
     }
 }
@@ -5319,438 +5383,449 @@ view well(
     workspace: State<Text>,
     exporting: State<Bool>,
 ) {
+    state show_colour: Bool = false
     // The part of the artwork the surface shows, read from the space the window offers it.
     let visible = [pan_x, pan_y, (space.width / zoom).max(1.0), (space.height / zoom).max(1.0)]
-    row(gap: .related, align: .center, wrap: true) {
-        // The tools, each answering its letter while the artwork has the window.
-        row(gap: .tight, align: .center, wrap: true) {
-            ui.Button(
-                "Brush",
-                role: .plain,
-                icon: .pencil,
-                icon_only: true,
-                toggled: tool == "brush",
-                keys: ["b"],
-            ) {
-                on press: set(tool, "brush")
-            }
-            ui.Button(
-                "Eraser",
-                role: .plain,
-                icon: .eraser,
-                icon_only: true,
-                toggled: tool == "eraser",
-                keys: ["x"],
-            ) {
-                on press: set(tool, "eraser")
-            }
-            ui.Button(
-                "Eyedropper",
-                role: .plain,
-                icon: .pipette,
-                icon_only: true,
-                toggled: tool == "eyedropper",
-                keys: ["i"],
-            ) {
-                on press: set(tool, "eyedropper")
-            }
-            ui.Button(
-                "Rectangle",
-                role: .plain,
-                icon: .square,
-                icon_only: true,
-                toggled: tool == "rect",
-                keys: ["r"],
-            ) {
-                on press: set(tool, "rect")
-            }
-            ui.Button(
-                "Ellipse",
-                role: .plain,
-                icon: .circle,
-                icon_only: true,
-                toggled: tool == "ellipse",
-                keys: ["e"],
-            ) {
-                on press: set(tool, "ellipse")
-            }
-            ui.Button(
-                "Line",
-                role: .plain,
-                icon: .minus,
-                icon_only: true,
-                toggled: tool == "line",
-                keys: ["l"],
-            ) {
-                on press: set(tool, "line")
-            }
-            ui.Button(
-                "Pen",
-                role: .plain,
-                icon: .pen_tool,
-                icon_only: true,
-                toggled: tool == "pen",
-                keys: ["p"],
-            ) {
-                on press: set(tool, "pen").then(set(pen, []))
-            }
-            ui.Button(
-                "Marquee",
-                role: .plain,
-                icon: .square_dashed,
-                icon_only: true,
-                toggled: tool == "marquee",
-                keys: ["m"],
-            ) {
-                on press: set(tool, "marquee")
-            }
-            ui.Button(
-                "Oval",
-                role: .plain,
-                icon: .circle_dashed,
-                icon_only: true,
-                toggled: tool == "oval",
-                keys: ["o"],
-            ) {
-                on press: set(tool, "oval")
-            }
-            ui.Button(
-                "Bucket",
-                role: .plain,
-                icon: .paint_bucket,
-                icon_only: true,
-                toggled: tool == "bucket",
-                keys: ["g"],
-            ) {
-                on press: set(tool, "bucket")
-            }
-            ui.Button(
-                "Straighten",
-                role: .plain,
-                icon: .rotate_cw,
-                icon_only: true,
-                toggled: tool == "straighten",
-                keys: ["s"],
-            ) {
-                on press: set(tool, "straighten")
-            }
-            ui.Button(
-                "Crop",
-                role: .plain,
-                icon: .crop,
-                icon_only: true,
-                toggled: tool == "crop",
-                keys: ["c"],
-            ) {
-                on press: set(tool, "crop")
-            }
-            ui.Button(
-                "Select",
-                role: .plain,
-                icon: .circle_dashed,
-                icon_only: true,
-                toggled: tool == "select",
-                keys: ["v"],
-            ) {
-                on press: set(tool, "select")
-            }
-            ui.Button(
-                "Lasso",
-                role: .plain,
-                icon: .lasso,
-                icon_only: true,
-                toggled: tool == "lasso",
-                keys: ["q"],
-            ) {
-                on press: set(tool, "lasso")
-            }
-            ui.Button(
-                "Wand",
-                role: .plain,
-                icon: .wand_sparkles,
-                icon_only: true,
-                toggled: tool == "wand",
-                keys: ["w"],
-            ) {
-                on press: set(tool, "wand")
-            }
-            ui.Button(
-                "Text",
-                role: .plain,
-                icon: .type,
-                icon_only: true,
-                toggled: tool == "text",
-                keys: ["t"],
-            ) {
-                on press: set(tool, "text")
-            }
+    stack(padding: .related, gap: .tight) {
+        if show_colour {
+            ui.ColorPicker(bind: colour, swatches: inks(), columns: 7, label: "Paint")
         }
-        ui.MenuButton("Workspace: {workspace}", icon: .layout_grid) {
-            ui.MenuItem("Auto") {
-                on choose: set(workspace, "auto")
-            }
-            ui.MenuItem("Vector") {
-                on choose: set(workspace, "vector").then(set(tool, "select"))
-            }
-            ui.MenuItem("Painting") {
-                on choose: set(workspace, "painting")
-                    .then(set(tool, "brush"))
-                    .then(set(brush, "round"))
-            }
-            ui.MenuItem("Photo") {
-                on choose: set(workspace, "photo").then(set(tool, "select"))
-            }
-            ui.MenuItem("Pixel") {
-                on choose: set(workspace, "pixel")
-                    .then(set(tool, "brush"))
-                    .then(set(brush, "pixel"))
-                    .then(set(size, 8.0))
-            }
-        }
-        ui.MenuButton("Brush: {brush}", icon: .pencil) {
-            for preset in brushes() {
-                ui.MenuItem(preset) {
-                    on choose: set(brush, preset)
+        row(gap: .related, align: .center, wrap: true) {
+            // The tools, each answering its letter while the artwork has the window.
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Button(
+                    "Brush",
+                    role: .plain,
+                    icon: .pencil,
+                    icon_only: true,
+                    toggled: tool == "brush",
+                    keys: ["b"],
+                ) {
+                    on press: set(tool, "brush")
+                }
+                ui.Button(
+                    "Eraser",
+                    role: .plain,
+                    icon: .eraser,
+                    icon_only: true,
+                    toggled: tool == "eraser",
+                    keys: ["x"],
+                ) {
+                    on press: set(tool, "eraser")
+                }
+                ui.Button(
+                    "Eyedropper",
+                    role: .plain,
+                    icon: .pipette,
+                    icon_only: true,
+                    toggled: tool == "eyedropper",
+                    keys: ["i"],
+                ) {
+                    on press: set(tool, "eyedropper")
+                }
+                ui.Button(
+                    "Rectangle",
+                    role: .plain,
+                    icon: .square,
+                    icon_only: true,
+                    toggled: tool == "rect",
+                    keys: ["r"],
+                ) {
+                    on press: set(tool, "rect")
+                }
+                ui.Button(
+                    "Ellipse",
+                    role: .plain,
+                    icon: .circle,
+                    icon_only: true,
+                    toggled: tool == "ellipse",
+                    keys: ["e"],
+                ) {
+                    on press: set(tool, "ellipse")
+                }
+                ui.Button(
+                    "Line",
+                    role: .plain,
+                    icon: .minus,
+                    icon_only: true,
+                    toggled: tool == "line",
+                    keys: ["l"],
+                ) {
+                    on press: set(tool, "line")
+                }
+                ui.Button(
+                    "Pen",
+                    role: .plain,
+                    icon: .pen_tool,
+                    icon_only: true,
+                    toggled: tool == "pen",
+                    keys: ["p"],
+                ) {
+                    on press: set(tool, "pen").then(set(pen, []))
+                }
+                ui.Button(
+                    "Marquee",
+                    role: .plain,
+                    icon: .square_dashed,
+                    icon_only: true,
+                    toggled: tool == "marquee",
+                    keys: ["m"],
+                ) {
+                    on press: set(tool, "marquee")
+                }
+                ui.Button(
+                    "Oval",
+                    role: .plain,
+                    icon: .circle_dashed,
+                    icon_only: true,
+                    toggled: tool == "oval",
+                    keys: ["o"],
+                ) {
+                    on press: set(tool, "oval")
+                }
+                ui.Button(
+                    "Bucket",
+                    role: .plain,
+                    icon: .paint_bucket,
+                    icon_only: true,
+                    toggled: tool == "bucket",
+                    keys: ["g"],
+                ) {
+                    on press: set(tool, "bucket")
+                }
+                ui.Button(
+                    "Straighten",
+                    role: .plain,
+                    icon: .rotate_cw,
+                    icon_only: true,
+                    toggled: tool == "straighten",
+                    keys: ["s"],
+                ) {
+                    on press: set(tool, "straighten")
+                }
+                ui.Button(
+                    "Crop",
+                    role: .plain,
+                    icon: .crop,
+                    icon_only: true,
+                    toggled: tool == "crop",
+                    keys: ["c"],
+                ) {
+                    on press: set(tool, "crop")
+                }
+                ui.Button(
+                    "Select",
+                    role: .plain,
+                    icon: .circle_dashed,
+                    icon_only: true,
+                    toggled: tool == "select",
+                    keys: ["v"],
+                ) {
+                    on press: set(tool, "select")
+                }
+                ui.Button(
+                    "Lasso",
+                    role: .plain,
+                    icon: .lasso,
+                    icon_only: true,
+                    toggled: tool == "lasso",
+                    keys: ["q"],
+                ) {
+                    on press: set(tool, "lasso")
+                }
+                ui.Button(
+                    "Wand",
+                    role: .plain,
+                    icon: .wand_sparkles,
+                    icon_only: true,
+                    toggled: tool == "wand",
+                    keys: ["w"],
+                ) {
+                    on press: set(tool, "wand")
+                }
+                ui.Button(
+                    "Text",
+                    role: .plain,
+                    icon: .type,
+                    icon_only: true,
+                    toggled: tool == "text",
+                    keys: ["t"],
+                ) {
+                    on press: set(tool, "text")
                 }
             }
-        }
-        // What the next stroke lays down: the brush, its size and the paint, drawn as they change.
-        ui.StrokePreview(paint_brush(tool, brush), size: size, colour: colour)
-        ui.Button("Smaller brush", role: .plain, icon: .minus, icon_only: true, keys: ["["]) {
-            on press: set(size, (size - 1.0).max(1.0))
-        }
-        ui.Slider(bind: size, label: "Size", min: 1.0, max: 128.0, fill)
-        ui.Button("Larger brush", role: .plain, icon: .plus, icon_only: true, keys: ["]"]) {
-            on press: set(size, (size + 1.0).min(128.0))
-        }
-        ui.ColorPicker(bind: colour, swatches: inks(), columns: 7, label: "Paint")
-        if let layer = chosen {
-            if let medium = a.media.find(m -> m.key == layer.medium) {
-                if medium.palette.len() > 0 {
-                    ui.MenuButton("Pigment", icon: .droplet) {
-                        for p in medium.palette {
-                            ui.MenuItem(p.name) {
-                                on choose: set(colour, p.colour)
-                            }
-                        }
+            ui.MenuButton("Workspace: {workspace}", icon: .layout_grid) {
+                ui.MenuItem("Auto") {
+                    on choose: set(workspace, "auto")
+                }
+                ui.MenuItem("Vector") {
+                    on choose: set(workspace, "vector").then(set(tool, "select"))
+                }
+                ui.MenuItem("Painting") {
+                    on choose: set(workspace, "painting")
+                        .then(set(tool, "brush"))
+                        .then(set(brush, "round"))
+                }
+                ui.MenuItem("Photo") {
+                    on choose: set(workspace, "photo").then(set(tool, "select"))
+                }
+                ui.MenuItem("Pixel") {
+                    on choose: set(workspace, "pixel")
+                        .then(set(tool, "brush"))
+                        .then(set(brush, "pixel"))
+                        .then(set(size, 8.0))
+                }
+            }
+            ui.MenuButton("Brush: {brush}", icon: .pencil) {
+                for preset in brushes() {
+                    ui.MenuItem(preset) {
+                        on choose: set(brush, preset)
                     }
                 }
             }
-        }
-        if tool == "pen" and pen.len() >= 2 {
-            ui.Button("Close the path", icon: .check, keys: ["Enter"]) {
-                on press: close_pen(a, pen, chosen, colour).then(set(pen, []))
+            // What the next stroke lays down: the brush, its size and the paint, drawn as they change.
+            ui.StrokePreview(paint_brush(tool, brush), size: size, colour: colour)
+            ui.Button("Smaller brush", role: .plain, icon: .minus, icon_only: true, keys: ["["]) {
+                on press: set(size, (size - 1.0).max(1.0))
             }
-            ui.Button("Drop the points", icon: .x, keys: ["Escape"]) {
-                on press: set(pen, [])
+            ui.Slider(bind: size, label: "Size", min: 1.0, max: 128.0, fill)
+            ui.Button("Larger brush", role: .plain, icon: .plus, icon_only: true, keys: ["]"]) {
+                on press: set(size, (size + 1.0).min(128.0))
             }
-        }
-        if tool == "select"
-            or tool == "marquee"
-            or tool == "oval"
-            or tool == "lasso"
-            or tool == "wand" {
-            if last_picture(a) != .none {
-                ui.Button("Select subject", icon: .sparkles) {
-                    on press: select_subject(a)
-                }
+            ui.Button("Colour", icon: .palette, toggled: show_colour) {
+                on press: set(show_colour, not show_colour)
             }
-            ui.Button("Fill the selection", icon: .paint_bucket) {
-                on press: fill_selection(a, .none, colour)
-            }
-            if a.selection != .none {
-                ui.Button("Outline the selection", icon: .circle_dashed) {
-                    on press: outline_selection(a, .none, colour, 2.0)
-                }
-                ui.Button("Invert selection", icon: .contrast, keys: ["Ctrl+Shift+I"]) {
-                    on press: invert_selection(a)
-                }
-                ui.MenuButton("Modify selection", icon: .sliders_horizontal) {
-                    ui.MenuItem("Refine edge") {
-                        on choose: refine_selection(a)
-                    }
-                    ui.MenuItem("Grow by 4 px") {
-                        on choose: grow_selection(a, 4.0)
-                    }
-                    ui.MenuItem("Shrink by 4 px") {
-                        on choose: grow_selection(a, -4.0)
-                    }
-                }
-                if let layer = chosen {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Button("Show the selection on the mask", icon: .contrast) {
-                            on press: paint_mask(a, layer, "#ffffff")
-                        }
-                        ui.Button("Clear the selection", icon: .eraser) {
-                            on press: clear_in_selection(a, layer)
-                        }
-                    }
-                }
-            }
-            if a.picked.len() > 0 and a.selection != .none {
-                ui.Button("Clip the picks to the selection", icon: .scissors) {
-                    on press: clip_picks_to_selection(a)
-                }
-            }
-            ui.Button("Deselect", icon: .circle_dashed, keys: ["Escape"]) {
-                on press: clear_selection(a)
-            }
-        }
-        ui.MenuButton("File", icon: .save) {
-            ui.MenuItem("Import SVG…", icon: .file_plus) {
-                on choose: file.choose(import_svg_file(a), accept: ["image/svg+xml", ".svg"])
-            }
-            ui.MenuItem("Export…", icon: .download) {
-                on choose: set(exporting, true)
-            }
-            ui.MenuItem("PNG of the view") {
-                on choose: file.save(
-                    export_picture(a, "png", 1.0, false, false, visible),
-                    name: "View.png",
-                )
-            }
-            ui.MenuItem("Save the artwork", icon: .save, key: "Ctrl+S") {
-                on choose: save_artwork(a)
-            }
-            ui.MenuItem("PNG, full size", key: "Ctrl+Shift+E") {
-                on choose: file.save(export_picture(a, "png", 1.0), name: "Artwork.png")
-            }
-            if a.selection != .none {
-                ui.MenuItem("PNG of the selection") {
-                    on choose: file.save(export_picture(a, "png", 1.0, true), name: "Selection.png")
-                }
-            }
-            ui.MenuItem("PNG, twice the size") {
-                on choose: file.save(export_picture(a, "png", 2.0), name: "Artwork.png")
-            }
-            ui.MenuItem("JPEG, full size") {
-                on choose: file.save(export_picture(a, "jpeg", 1.0), name: "Artwork.jpg")
-            }
-            ui.MenuItem("WebP, full size") {
-                on choose: file.save(export_picture(a, "webp", 1.0), name: "Artwork.webp")
-            }
-            ui.MenuItem("SVG") {
-                on choose: file.save(export_svg(a), name: "Artwork.svg")
-            }
-        }
-        if let shape = last_shape(a) {
-            ui.MenuButton("Gradient", icon: .droplet) {
-                ui.MenuItem("Linear, into the paint") {
-                    on choose: fill_gradient(
-                        shape,
-                        "linear",
-                        0.0,
-                        0.0,
-                        a.width,
-                        a.height,
-                        [0.0, 1.0],
-                        [colour, "{colour}00"],
-                    )
-                }
-                ui.MenuItem("Radial, from the centre") {
-                    on choose: fill_gradient(
-                        shape,
-                        "radial",
-                        a.width / 2.0,
-                        a.height / 2.0,
-                        a.width,
-                        a.height,
-                        [0.0, 1.0],
-                        [colour, "{colour}00"],
-                    )
-                }
-                ui.MenuItem("Clear the gradient") {
-                    on choose: clear_gradient(shape)
-                }
-            }
-        }
-        if let shape = last_shape(a) {
-            if shape.gradient != "" {
-                ui.Section("Gradient stops") {
-                    let offsets = shape.gradient_offsets ?? []
-                    let colours = shape.gradient_colours ?? []
-                    for i in offsets.map((o, i) -> i) {
-                        row(gap: .tight, align: .center) {
-                            ui.Slider(
-                                value: offsets.at(i) ?? 0.0,
-                                label: "Stop {i + 1}",
-                                min: 0.0,
-                                max: 1.0,
-                            ) {
-                                on change(v): set_gradient_offset(shape, i, v)
-                            }
-                            ui.MenuButton(stop_colour(colours, i), icon: .droplet) {
-                                for ink in inks() {
-                                    ui.MenuItem(ink) {
-                                        on choose: set_gradient_colour(shape, i, ink)
-                                    }
+            if let layer = chosen {
+                if let medium = a.media.find(m -> m.key == layer.medium) {
+                    if medium.palette.len() > 0 {
+                        ui.MenuButton("Pigment", icon: .droplet) {
+                            for p in medium.palette {
+                                ui.MenuItem(p.name) {
+                                    on choose: set(colour, p.colour)
                                 }
                             }
                         }
                     }
-                    row(gap: .tight, align: .center) {
-                        ui.Button("Add a stop", icon: .plus) {
-                            on press: add_gradient_stop(shape)
+                }
+            }
+            if tool == "pen" and pen.len() >= 2 {
+                ui.Button("Close the path", icon: .check, keys: ["Enter"]) {
+                    on press: close_pen(a, pen, chosen, colour).then(set(pen, []))
+                }
+                ui.Button("Drop the points", icon: .x, keys: ["Escape"]) {
+                    on press: set(pen, [])
+                }
+            }
+            if tool == "select"
+                or tool == "marquee"
+                or tool == "oval"
+                or tool == "lasso"
+                or tool == "wand" {
+                if last_picture(a) != .none {
+                    ui.Button("Select subject", icon: .sparkles) {
+                        on press: select_subject(a)
+                    }
+                }
+                ui.Button("Fill the selection", icon: .paint_bucket) {
+                    on press: fill_selection(a, .none, colour)
+                }
+                if a.selection != .none {
+                    ui.Button("Outline the selection", icon: .circle_dashed) {
+                        on press: outline_selection(a, .none, colour, 2.0)
+                    }
+                    ui.Button("Invert selection", icon: .contrast, keys: ["Ctrl+Shift+I"]) {
+                        on press: invert_selection(a)
+                    }
+                    ui.MenuButton("Modify selection", icon: .sliders_horizontal) {
+                        ui.MenuItem("Refine edge") {
+                            on choose: refine_selection(a)
                         }
-                        ui.Button("Remove a stop", icon: .minus) {
-                            on press: remove_gradient_stop(shape, (offsets.len() - 1).max(0))
+                        ui.MenuItem("Grow by 4 px") {
+                            on choose: grow_selection(a, 4.0)
+                        }
+                        ui.MenuItem("Shrink by 4 px") {
+                            on choose: grow_selection(a, -4.0)
+                        }
+                    }
+                    if let layer = chosen {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Button("Show the selection on the mask", icon: .contrast) {
+                                on press: paint_mask(a, layer, "#ffffff")
+                            }
+                            ui.Button("Clear the selection", icon: .eraser) {
+                                on press: clear_in_selection(a, layer)
+                            }
+                        }
+                    }
+                }
+                if a.picked.len() > 0 and a.selection != .none {
+                    ui.Button("Clip the picks to the selection", icon: .scissors) {
+                        on press: clip_picks_to_selection(a)
+                    }
+                }
+                ui.Button("Deselect", icon: .circle_dashed, keys: ["Escape"]) {
+                    on press: clear_selection(a)
+                }
+            }
+            ui.MenuButton("File", icon: .save) {
+                ui.MenuItem("Import SVG…", icon: .file_plus) {
+                    on choose: file.choose(import_svg_file(a), accept: ["image/svg+xml", ".svg"])
+                }
+                ui.MenuItem("Export…", icon: .download) {
+                    on choose: set(exporting, true)
+                }
+                ui.MenuItem("PNG of the view") {
+                    on choose: file.save(
+                        export_picture(a, "png", 1.0, false, false, visible),
+                        name: "View.png",
+                    )
+                }
+                ui.MenuItem("Save the artwork", icon: .save, key: "Ctrl+S") {
+                    on choose: save_artwork(a)
+                }
+                ui.MenuItem("PNG, full size", key: "Ctrl+Shift+E") {
+                    on choose: file.save(export_picture(a, "png", 1.0), name: "Artwork.png")
+                }
+                if a.selection != .none {
+                    ui.MenuItem("PNG of the selection") {
+                        on choose: file.save(
+                            export_picture(a, "png", 1.0, true),
+                            name: "Selection.png",
+                        )
+                    }
+                }
+                ui.MenuItem("PNG, twice the size") {
+                    on choose: file.save(export_picture(a, "png", 2.0), name: "Artwork.png")
+                }
+                ui.MenuItem("JPEG, full size") {
+                    on choose: file.save(export_picture(a, "jpeg", 1.0), name: "Artwork.jpg")
+                }
+                ui.MenuItem("WebP, full size") {
+                    on choose: file.save(export_picture(a, "webp", 1.0), name: "Artwork.webp")
+                }
+                ui.MenuItem("SVG") {
+                    on choose: file.save(export_svg(a), name: "Artwork.svg")
+                }
+            }
+            if let shape = last_shape(a) {
+                ui.MenuButton("Gradient", icon: .droplet) {
+                    ui.MenuItem("Linear, into the paint") {
+                        on choose: fill_gradient(
+                            shape,
+                            "linear",
+                            0.0,
+                            0.0,
+                            a.width,
+                            a.height,
+                            [0.0, 1.0],
+                            [colour, "{colour}00"],
+                        )
+                    }
+                    ui.MenuItem("Radial, from the centre") {
+                        on choose: fill_gradient(
+                            shape,
+                            "radial",
+                            a.width / 2.0,
+                            a.height / 2.0,
+                            a.width,
+                            a.height,
+                            [0.0, 1.0],
+                            [colour, "{colour}00"],
+                        )
+                    }
+                    ui.MenuItem("Clear the gradient") {
+                        on choose: clear_gradient(shape)
+                    }
+                }
+            }
+            if let shape = last_shape(a) {
+                if shape.gradient != "" {
+                    ui.Section("Gradient stops") {
+                        let offsets = shape.gradient_offsets ?? []
+                        let colours = shape.gradient_colours ?? []
+                        for i in offsets.map((o, i) -> i) {
+                            row(gap: .tight, align: .center) {
+                                ui.Slider(
+                                    value: offsets.at(i) ?? 0.0,
+                                    label: "Stop {i + 1}",
+                                    min: 0.0,
+                                    max: 1.0,
+                                ) {
+                                    on change(v): set_gradient_offset(shape, i, v)
+                                }
+                                ui.MenuButton(stop_colour(colours, i), icon: .droplet) {
+                                    for ink in inks() {
+                                        ui.MenuItem(ink) {
+                                            on choose: set_gradient_colour(shape, i, ink)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        row(gap: .tight, align: .center) {
+                            ui.Button("Add a stop", icon: .plus) {
+                                on press: add_gradient_stop(shape)
+                            }
+                            ui.Button("Remove a stop", icon: .minus) {
+                                on press: remove_gradient_stop(shape, (offsets.len() - 1).max(0))
+                            }
                         }
                     }
                 }
             }
-        }
-        if a.reference != .none {
-            ui.MenuButton("Reference", icon: .image) {
-                ui.MenuItem("Side by side") {
-                    on choose: compare_reference(a, "side-by-side", 640)
-                }
-                ui.MenuItem("Overlay") {
-                    on choose: compare_reference(a, "overlay", 640)
-                }
-                ui.MenuItem("Difference") {
-                    on choose: compare_reference(a, "difference", 640)
-                }
-                ui.MenuItem("Clear the reference") {
-                    on choose: clear_reference(a)
+            if a.reference != .none {
+                ui.MenuButton("Reference", icon: .image) {
+                    ui.MenuItem("Side by side") {
+                        on choose: compare_reference(a, "side-by-side", 640)
+                    }
+                    ui.MenuItem("Overlay") {
+                        on choose: compare_reference(a, "overlay", 640)
+                    }
+                    ui.MenuItem("Difference") {
+                        on choose: compare_reference(a, "difference", 640)
+                    }
+                    ui.MenuItem("Clear the reference") {
+                        on choose: clear_reference(a)
+                    }
                 }
             }
-        }
-        if a.comparison != "" {
-            ui.ImageViewer(a.comparison, alt: "The artwork against its reference", aspect: 1.5)
-        }
-        ui.Button("Zoom out", role: .plain, icon: .zoom_out, icon_only: true, keys: ["-"]) {
-            on press: set(zoom, (zoom / 1.25).max(0.05))
-        }
-        ui.Text("{zoomed_said(zoom)}", role: .caption, secondary: true)
-        ui.Button("Zoom in", role: .plain, icon: .zoom_in, icon_only: true, keys: ["+"]) {
-            on press: set(zoom, (zoom * 1.25).min(64.0))
-        }
-        ui.Button(
-            "Actual size",
-            role: .plain,
-            icon: .layout_grid,
-            icon_only: true,
-            keys: ["Shift+0"],
-        ) {
-            on press: set(zoom, 1.0)
-        }
-        ui.Button(
-            "Fit the view",
-            role: .plain,
-            icon: .maximize,
-            icon_only: true,
-            keys: ["Shift+1"],
-        ) {
-            on press: set(zoom, 1.0).then(set(pan_x, 0.0)).then(set(pan_y, 0.0))
-        }
-        ui.Button(
-            "Keyboard shortcuts",
-            role: .plain,
-            icon: .circle_help,
-            icon_only: true,
-            keys: ["?"],
-        ) {
-            on press: set(help, true)
+            if a.comparison != "" {
+                ui.ImageViewer(a.comparison, alt: "The artwork against its reference", aspect: 1.5)
+            }
+            ui.Button("Zoom out", role: .plain, icon: .zoom_out, icon_only: true, keys: ["-"]) {
+                on press: set(zoom, (zoom / 1.25).max(0.05))
+            }
+            ui.Text("{zoomed_said(zoom)}", role: .caption, secondary: true)
+            ui.Button("Zoom in", role: .plain, icon: .zoom_in, icon_only: true, keys: ["+"]) {
+                on press: set(zoom, (zoom * 1.25).min(64.0))
+            }
+            ui.Button(
+                "Actual size",
+                role: .plain,
+                icon: .layout_grid,
+                icon_only: true,
+                keys: ["Shift+0"],
+            ) {
+                on press: set(zoom, 1.0)
+            }
+            ui.Button(
+                "Fit the view",
+                role: .plain,
+                icon: .maximize,
+                icon_only: true,
+                keys: ["Shift+1"],
+            ) {
+                on press: set(zoom, 1.0).then(set(pan_x, 0.0)).then(set(pan_y, 0.0))
+            }
+            ui.Button(
+                "Keyboard shortcuts",
+                role: .plain,
+                icon: .circle_help,
+                icon_only: true,
+                keys: ["?"],
+            ) {
+                on press: set(help, true)
+            }
         }
     }
 }
