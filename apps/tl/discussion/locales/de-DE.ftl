@@ -60,10 +60,6 @@ d-tovzcpp5 = Übernommen
 
 d-kj3aantt-filter-by_agent = Von einem Agenten
 
-d-kj3aantt-filter-origin = Herkunft
-
-d-kj3aantt-filter-incorporated = Übernommen
-
 d-d6k3e7fz = Kommentare
     .doc = Jeder Kommentar des Arbeitsbereichs, in der Reihenfolge, in der sie gemacht wurden.
     .noun = { $count ->
@@ -109,6 +105,8 @@ d-kflwfuct = Gelöscht
 
 d-upy33rnt = Thread
     .w-discussion = Diskussion
+    .w-agent = Agent
+    .w-resolved = Erledigt
     .w-edit-comment = Kommentar bearbeiten
     .w-cancel = Abbrechen
     .w-save = Speichern
@@ -124,19 +122,30 @@ d-nsv2jvpu = Geschrieben
     .w-edited = bearbeitet
 
 d-vp5uwkal = Kürzlich
+    .w-all-comments = Alle Kommentare
     .w-nothing-said-yet = Noch nichts gesagt
 
 d-3666szuv = Kommentarseite
+    .w-agent = Agent
+    .w-resolved = Erledigt
+    .w-edit-comment = Kommentar bearbeiten
+    .w-cancel = Abbrechen
+    .w-save = Speichern
+    .w-edit = Bearbeiten
+    .w-reply = Antworten
+    .w-open-again = Wieder öffnen
+    .w-resolve = Erledigen
+    .w-write-a-reply = Antwort schreiben
+    .w-send = Senden
 
 d-jxt3set4 = Bemerkung
+    .w-resolved = Erledigt
 
 d-ng7oourf = Antwort auf
     .doc = Der Kommentar, den er beantwortet, wenn er einen beantwortet: eine Antwort steht unter der Bemerkung, die sie beantwortet.
 
 d-lz4a7tbk = Erledigt
     .doc = Ob das Verlangte getan ist: eine erledigte Bemerkung klappt zusammen, und ihr Autor oder wer sie liest kann sie wieder öffnen.
-
-d-kj3aantt-filter-reply_to = Antwort auf
 
 d-kj3aantt-filter-resolved = Erledigt
 

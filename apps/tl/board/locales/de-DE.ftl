@@ -75,13 +75,36 @@ d-yjwm6mjf = Spalte umbenennen
 
 d-yjwm6mjf-title = Titel
 
+d-yc5mriq2 = Spalte löschen
+    .doc = Löscht eine Spalte und ihre Karten vom Board.
+
+d-yc5mriq2-col = Spalte
+
+d-pvsykvea = Startspalten erstellen
+    .doc = Richtet ein Board mit drei Startspalten ein: Zu tun, In Arbeit und Erledigt.
+    .w-board-already-has-columns = Das Board hat bereits Spalten
+    .w-to-do = Zu tun
+    .w-doing = In Arbeit
+    .w-done = Erledigt
+
+d-eos3jq22 = Startspalten erstellen~present
+
 d-t5kjcxjq = Board
+    .w-create-starter-columns = Startspalten erstellen
+    .w-untitled = Ohne Titel
     .w-new-card = Neue Karte
+    .w-column-name = Spaltenname
+    .w-done = Fertig
+    .w-rename = Umbenennen
+    .w-delete-column = Spalte löschen
 
 d-ufycrk6s = Kartenkachel
+    .w-untitled = Ohne Titel
     .w-move-to = Nach { $title } verschieben
+    .w-delete = Löschen
 
 d-aa76g3qb = Kartenzeile
+    .w-untitled-card = Unbenannte Karte
 
 d-zzww2gmr = Kartenseite
     .w-title = Titel

@@ -1209,10 +1209,13 @@ d-f4dklcup = Aussehen
     .w-custom-based-on-gnome = Eigene, basierend auf GNOME
     .w-custom-based-on-the-traditional-desktop = Eigene, basierend auf dem traditionellen Desktop
     .w-custom-based-on-minimal = Eigene, basierend auf Minimal
+
+d-ye5kpa4r = Vorlagentitel
     .w-tilo = Tilo
     .w-like-macos = Wie macOS
     .w-like-windows = Wie Windows
     .w-like-gnome = Wie GNOME
+    .w-traditional-desktop = Traditioneller Desktop
     .w-minimal = Minimal
 
 d-3rrz5qxq = Beschreibung

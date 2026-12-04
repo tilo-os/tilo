@@ -10,10 +10,12 @@ Column = 7jmgbfub
 Column.cards = k24oebin
 Column.title = 3vw7cjrp
 board = t5kjcxjq
+board.renaming = enhbh2wa
 card_page = zzww2gmr
 card_row = aa76g3qb
 card_tile = ufycrk6s
 delete_card@Column = jx22rl4l
+delete_column@Board = yc5mriq2
 move_before@Column = xsmkgxl2
 move_to@Card = yp6qgach
 new_card@Column = dw7khkq2
@@ -21,6 +23,8 @@ new_column@Board = 2lxgfocl
 place_cards@Board = pf6eoju5
 rename_column@Column = yjwm6mjf
 scenario "a release board" = w2awzeqx
+setup_starter_board@Board = pvsykvea
+setup_starter_board@Board~present = eos3jq22
 
 # retired
 cards_of = ekyp2psl

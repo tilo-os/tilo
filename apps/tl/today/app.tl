@@ -16,7 +16,10 @@ default view today for Today
 /// Clears the finished tasks, when there are any, and files a note saying how many were done.
 /// Both changes are the Tasks and Notes apps' own, asked at their action APIs: what they did comes
 /// back as their resources' next readings.
-action morning_cleanup(list: todo.Tasks, nb: notes.Notebook) -> Int {
+action morning_cleanup(list: todo.Tasks, nb: notes.Notebook) -> Int (
+    icon: .sparkles,
+    label: "Morning cleanup",
+) {
     let n = list.items.count(x -> x.done)
     // The clear is refused while nothing is done, so it is asked only then.
     if n > 0 { todo.clear_done(list) }
@@ -24,28 +27,42 @@ action morning_cleanup(list: todo.Tasks, nb: notes.Notebook) -> Int {
     n
 }
 
-/// Today's window: one card per app, each that app's own place — the tasks its Today place
-/// holds, the notes Pinned holds, the conversations Chat's Unread place finds — named as the app
-/// names it, with its rows and its count, and opening the app for the rest. Today holds no place
-/// of its own: a place is where its app keeps it, so the word and what it finds are the app's.
+/// Today's window: live summary facts and one card per app, each that app's own place — the tasks
+/// its Today place holds, the notes Pinned holds, the conversations Chat's Unread place finds —
+/// named as the app names it, with its rows and its count, and opening the app for the rest.
 view today(t: Today) {
     let todos = todo.tasks
+    let nb = notes.notebook
+    let today_tasks = todos.items.matching(todo.Task.today)
+    let done_count = todos.items.count(x -> x.done)
+    let pinned_notes = nb.notes.matching(notes.Note.pinned)
     std.page(t, canvas: true) {
         header: {
-            button(morning_cleanup(todos, notes.notebook)) as morning
+            ui.Button("New task", icon: .plus, size: .small) {
+                on press: todo.new_task(todos)
+            }
+            ui.Button("New note", icon: .file_text, size: .small) {
+                on press: notes.new_note(nb)
+            }
+            button(morning_cleanup(todos, nb)) as morning
         }
-        grid(min: 22rem) {
-            std.place(todos, todo.Task.today.label, todos.items.matching(todo.Task.today)) { item ->
-                show(item, row: true)
+        stack(gap: .section) {
+            ui.Facts {
+                ui.Fact("{today_tasks.len()} due today", icon: .circle_check)
+                if done_count > 0 {
+                    ui.Fact("{done_count} done", icon: .check)
+                }
+                ui.Fact("{pinned_notes.len()} pinned", icon: .pin)
             }
-            std.place(
-                notes.notebook,
-                notes.Note.pinned.label,
-                notes.notebook.notes.matching(notes.Note.pinned),
-            ) { n ->
-                show(n, row: true)
+            grid(min: 22rem) {
+                std.place(todos, todo.Task.today.label, today_tasks) { item ->
+                    show(item, row: true)
+                }
+                std.place(nb, notes.Note.pinned.label, pinned_notes) { n ->
+                    show(n, row: true)
+                }
+                chat.unread(chat.conversations)
             }
-            chat.unread(chat.conversations)
         }
     }
 }

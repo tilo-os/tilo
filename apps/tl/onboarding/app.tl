@@ -174,7 +174,7 @@ fn codecs_progress_shows(s: session.Setup) -> Bool {
 // ---------------------------------------------------------------- the view
 /// Setup as the person goes through it: the trusted ground with the step's card on it, or the
 /// tour's card over the desktop it teaches.
-view setup(s: session.Setup) {
+view setup(s: session.Setup) screen "Setup" {
     // What is typed into setup's fields, each sent to the ceremony as it changes.
     state backup_passphrase: Text = ""
     // The backup file's path as typed, and how many picks in the system's picker it has taken in.

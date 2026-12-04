@@ -48,6 +48,11 @@ type Comment {
     lookup: Text = ""
     /// Whether a later session's words folded it into the resource's note.
     incorporated: Bool = false
+
+    search {
+        filter resolved (icon: .circle_check)
+        filter by_agent (icon: .bot)
+    }
 }
 
 /// Every comment of the workspace, in the order they were made.
@@ -237,9 +242,15 @@ view comment_row(
         // What the comment holds, under the line naming who said it: the face stands beside the
         // whole of it rather than over it.
         stack(gap: .tight, fill: 1.0) {
-            row(gap: .tight) {
+            row(gap: .tight, align: .center) {
                 if let who = made?.who {
                     text(who.name() ?? phrase("tilolang-unnamed-member"), role: .label)
+                }
+                if c.by_agent {
+                    ui.Badge("Agent", tone: .info)
+                }
+                if c.resolved {
+                    ui.Badge("Resolved", tone: .success)
                 }
                 if let at = made?.at {
                     ui.Time(at, role: .caption, secondary: true)
@@ -285,30 +296,48 @@ view written(c: Comment) {
 /// beside them as the thread it stands in: the window of the app itself, where a thread is found
 /// by what it is about and opens it.
 view recently(all: Comments) {
-    std.browse(all, all.items, empty: "Nothing said yet", opens: false) { c ->
+    std.browse(
+        all,
+        all.items,
+        places: [Comment.resolved, Comment.by_agent],
+        everything: "All comments",
+        empty: "Nothing said yet",
+        opens: false,
+    ) { c ->
         remark(c)
     }
 }
 
 /// A comment's window: where it was said, which opens, and the thread it stands in — the same
-/// thread that stands under what it is about. A comment made from nothing says what it says.
+/// thread that stands under what it is about. A standalone comment still renders its full thread,
+/// replies, and actions (reply, resolve, edit, delete).
 view comment_page(c: Comment) {
+    state editing: Option<Comment> = .none
+    state revised: RichText = RichText("")
     let about = created(c)?.from
+    let root_comment = if let parent = c.reply_to { parent } else { c }
+    let replies = comments.items.filter(r -> r.reply_to == .some(root_comment))
+    let spoke = speakers([root_comment])
     std.document(c) {
         std.origin(c)
         if let at = about {
             thread(at)
-        }
-        if about == .none {
-            written(c)
+        } else {
+            comment_thread(root_comment, replies, spoke, editing, revised)
         }
     }
 }
 
-/// One comment as a row: what was said, under the thread it answers.
+/// One comment as a row: what was said, under the resource or thread it answers.
 view remark(c: Comment) {
+    let context = if let about = created(c)?.from {
+        meta(about).title
+    } else if let parent = c.reply_to {
+        meta(parent).title
+    } else if c.resolved { std.say("Resolved") } else { "" }
     ui.ListRow(
         meta(c).title,
-        secondary: if let about = created(c)?.from { meta(about).title } else { "" },
+        secondary: context,
+        icon: if c.resolved { .circle_check } else if c.by_agent { .bot } else { .message_square },
     )
 }

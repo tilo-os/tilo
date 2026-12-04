@@ -306,10 +306,10 @@ template view band(content: View) {
                     // band it stands in.
                     surface(fill)
                 } else {
-                    // A surface of the shell's own over the places, as a page: the launcher
+                    // A surface of the shell's own over the places, as a page: the overview
                     // and the workspaces scroll as a page does.
                     scroll(fill) {
-                        surface(fill)
+                        surface()
                     }
                 }
             }
@@ -662,11 +662,17 @@ view surface() {
     // edges the person reaches for.
     if device.overlays.here == "people" {
         people(fill)
+    } else if device.overlays.here == "overview" {
+        stack(padding: if space.compact { .section } else { .none }) {
+            overview()
+        }
+    } else if device.overlays.here == "workspaces" {
+        stack(padding: if space.compact { .section } else { .none }) {
+            workspaces()
+        }
     } else {
         stack(fill, padding: if space.compact { .section } else { .none }) {
-            if device.overlays.here == "overview" {
-                overview()
-            } else if device.overlays.here == "switcher" {
+            if device.overlays.here == "switcher" {
                 switcher(fill)
             } else if device.overlays.here == "launcher" {
                 launcher(fill)
@@ -674,8 +680,6 @@ view surface() {
                 notices(fill)
             } else if device.overlays.here == "quick-settings" {
                 quick_settings(fill)
-            } else if device.overlays.here == "workspaces" {
-                workspaces()
             } else if device.overlays.here == "history" {
                 history(fill)
             }

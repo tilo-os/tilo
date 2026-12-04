@@ -79,7 +79,11 @@ d-rgftdohw-definition = Definition
 
 d-rgftdohw-shows = Zeigt
 
-d-dif5k2ju = Neue Ansicht
+d-w22dnqon = Neue Ansicht
+    .doc = Erstellt eine neue bearbeitbare Ansicht, aufbewahrt unter den eigenen der Person.
+    .w-untitled-view = Unbenannte Ansicht
+
+d-dif5k2ju = Ansicht schreiben
     .doc = Eine Ansicht, die die Person schreibt, unter ihren eigenen aufbewahrt.
 
 d-dif5k2ju-title = Titel
@@ -128,5 +132,18 @@ d-2dc3zfxw = Ansichtenliste
     .w-no-views-yet = Noch keine Ansichten
 
 d-unwqgbdt = Ansichtszeile
+    .w-untitled-view = Unbenannte Ansicht
+    .w-standalone-view = Eigenständige Ansicht
 
 d-p33c52uw = Ansichtsseite
+    .w-keep = Behalten
+    .w-done-editing = Bearbeitung beenden
+    .w-edit-code = Code bearbeiten
+    .w-use-as-default = Als Standard verwenden
+    .w-kept = Behalten
+    .w-view-definition = Ansichtsdefinition
+    .w-view-title = Titel der Ansicht
+    .w-resource-type-optional-e-g-tasks = Ressourcentyp (optional, z. B. tasks.Task)
+    .w-view-my-view = view meine_ansicht() {"{"} ... {"}"}
+    .w-no-view-code-yet = Noch kein Ansichtscode
+    .w-write-a-tilolang-view-to-show = Schreibe eine tilolang-Ansicht, um Live-Daten aus jeder installierten App anzuzeigen.

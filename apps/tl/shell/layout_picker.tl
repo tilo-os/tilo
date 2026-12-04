@@ -39,20 +39,27 @@ fn access(s: Shell) -> Text {
         } else if s.based_on == .windows_desktop {
             "Custom, based on the traditional desktop"
         } else { "Custom, based on Minimal" }
-    } else if s.preset == .tilo {
+    } else { preset_title(s.preset) }
+}
+
+/// Short, crisp display name for each layout preset card.
+fn preset_title(preset: ChromePreset) -> Text {
+    if preset == .tilo {
         "Tilo"
-    } else if s.preset == .macos {
+    } else if preset == .macos {
         "Like macOS"
-    } else if s.preset == .windows {
+    } else if preset == .windows {
         "Like Windows"
-    } else if s.preset == .gnome { "Like GNOME" } else { "Minimal" }
+    } else if preset == .gnome {
+        "Like GNOME"
+    } else if preset == .windows_desktop { "Traditional desktop" } else { "Minimal" }
 }
 
 /// One preset's card: its name, what it is, and a miniature of the shell it makes, drawn
 /// from the preset's own settings rather than pictured.
 view layout_card(s: Shell, preset: ChromePreset) {
     let chosen = s.preset == preset and not s.tuned
-    ui.Card(title: preset.label(), selected: chosen) {
+    ui.Card(title: preset_title(preset), selected: chosen) {
         body: {
             preview(preset)
             ui.Text(describe(preset), role: .caption, secondary: true)
@@ -85,21 +92,24 @@ fn describe(preset: ChromePreset) -> Text {
 /// A preset's shell in miniature: where its bar and dock stand, how they sit, and what they hold,
 /// drawn with the same views the shell itself uses at the size a card gives them.
 view preview(preset: ChromePreset) {
-    layers {
-        row(fill, align: .center, padding: .tight) {
-            if preset == .tilo
-                or preset == .macos
-                or preset == .gnome
-                or preset == .minimal
-                or preset == .windows_desktop {
+    let has_bar = preset == .tilo
+        or preset == .macos
+        or preset == .gnome
+        or preset == .minimal
+        or preset == .windows_desktop
+    let has_dock = preset == .tilo
+        or preset == .macos
+        or preset == .windows
+        or preset == .windows_desktop
+    stack(gap: .tight, height: 4.5rem) {
+        if has_bar {
+            row(align: .center, padding: .tight) {
                 preview_bar(preset)
             }
         }
-        row(at: .bottom, fill, align: .center, padding: .tight) {
-            if preset == .tilo
-                or preset == .macos
-                or preset == .windows
-                or preset == .windows_desktop {
+        spacer
+        if has_dock {
+            row(align: .center, distribute: .center, padding: .tight) {
                 preview_dock(preset)
             }
         }

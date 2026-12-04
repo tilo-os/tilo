@@ -861,7 +861,7 @@ impl Env {
 }
 
 pub fn default_alias(app: &str) -> String {
-    app.rsplit('.').next().unwrap_or(app).to_string()
+    app.rsplit('.').next().unwrap_or(app).replace('-', "_")
 }
 
 struct Resolver<'a> {

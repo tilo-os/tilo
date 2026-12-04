@@ -81,10 +81,17 @@ action answer(
     )
 }
 
+/// Creates a new editable view, kept among the person's own.
+primary action new_view(all: Views) -> WrittenView (icon: .plus, label: "New view") {
+    all.items.insert(
+        WrittenView(title: std.say("Untitled view"), definition: "", author: invoker, kept: true),
+    )
+}
+
 /// A view the person writes, kept among their own.
 action write(all: Views, title: Text, definition: Text, shows: Text = "") -> WrittenView (
     icon: .plus,
-    label: "New view",
+    label: "Write view",
 ) {
     all.items.insert(
         WrittenView(
@@ -154,15 +161,84 @@ view views_list(all: Views) {
     }
 }
 
-/// One view in a list: its title, and what was asked.
+/// One view in a list: its title, what was asked or what type it shows, and whether it is kept.
 view view_row(v: WrittenView) {
-    row(v.title, secondary: v.question, icon: .eye)
+    let title = if v.title != "" { v.title } else { std.say("Untitled view") }
+    let subtitle = if v.question != "" {
+        v.question
+    } else if v.shows != "" { v.shows } else { std.say("Standalone view") }
+    row(title, secondary: subtitle, icon: if v.kept { .bookmark } else { .eye })
 }
 
-/// A view's window: the view itself, live, under its title and its actions.
+/// A view's window: live rendered view with keep, default, and inline code editing controls.
 view view_page(v: WrittenView) {
+    state editing: Bool = false
     std.page(v, canvas: true) {
-        embed(v.definition, author: v.author, invocation: .none)
+        header: {
+            if not v.kept {
+                ui.Button("Keep", icon: .bookmark, role: .primary) {
+                    on press: keep(v)
+                }
+            }
+            ui.Button(
+                if editing { "Done editing" } else { "Edit code" },
+                icon: if editing { .check } else { .code },
+                toggled: editing,
+            ) {
+                on press: set(editing, not editing)
+            }
+            if v.shows != "" {
+                ui.Button("Use as default", icon: .star) {
+                    on press: make_default(views, v)
+                }
+            }
+        }
+        stack(gap: .section) {
+            ui.Facts {
+                if v.question != "" {
+                    ui.Fact(v.question, icon: .message_square)
+                }
+                if v.shows != "" {
+                    ui.Fact(v.shows, icon: .layers)
+                }
+                ui.Fact(v.author.name() ?? phrase("tilolang-unnamed-member"), icon: .user)
+                if v.kept {
+                    ui.Fact("Kept", icon: .bookmark)
+                }
+            }
+            if editing {
+                ui.Card(title: "View definition") {
+                    stack(gap: .related) {
+                        ui.TextInput(bind: v.title, placeholder: "View title")
+                        ui.TextInput(
+                            bind: v.shows,
+                            placeholder: "Resource type (optional, e.g. tasks.Task)",
+                        )
+                        ui.CodeEditor(
+                            bind: v.definition,
+                            language: .plain_text,
+                            placeholder: "view my_view() \{ ... \}",
+                            min_lines: 8,
+                            max_lines: 18,
+                            gutter: true,
+                        )
+                    }
+                }
+            }
+            if v.definition != "" {
+                embed(v.definition, author: v.author, invocation: .none)
+            } else if not editing {
+                ui.EmptyState(
+                    "No view code yet",
+                    message: "Write a tilolang view to show live data from any installed app.",
+                    icon: .code,
+                    action: "Edit code",
+                    inline: true,
+                ) {
+                    on act: set(editing, true)
+                }
+            }
+        }
     }
 }
 

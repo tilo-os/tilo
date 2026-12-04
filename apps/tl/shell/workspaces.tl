@@ -33,7 +33,7 @@ view workspaces() {
                     }
                     row(gap: .related, align: .end, wrap: true) {
                         ui.Button("Create", icon: .plus, role: .primary) {
-                            on press: session.new_workspace(name: name)
+                            on press: session.new_workspace(name: name).then(set(name, ""))
                         }
                         ui.Button("Join a workspace", icon: .users) {
                             on press: session.join_workspace()
@@ -46,7 +46,7 @@ view workspaces() {
                         on submit: session.new_workspace(name: name).then(set(name, ""))
                     }
                     ui.Button("Create", icon: .plus, role: .primary) {
-                        on press: session.new_workspace(name: name)
+                        on press: session.new_workspace(name: name).then(set(name, ""))
                     }
                     ui.Button("Join a workspace", icon: .users) {
                         on press: session.join_workspace()
