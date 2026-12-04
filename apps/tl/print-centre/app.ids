@@ -149,6 +149,7 @@ scan_page_count = xj5s3ssv
 scan_pane = 2wtc2zsm
 scanned_page = itclkrz6
 scanning = qaefmzo6
+scenario "printers and jobs ready" = hgrrkg6w
 send_to_printer@PrintCentre = khrlaoyo
 set_ocr_language@PrintCentre = zsi6rne6
 set_print_option@PrintCentre = gypszybb

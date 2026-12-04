@@ -444,48 +444,54 @@ view containers_page(
     tab: State<Text>,
     confirm: State<Text>,
 ) {
-    for pull in c.pulls {
-        pull_banner(c, pull)
-    }
-    split(side: .leading, collapse: .stack) {
-        primary(min: 16rem) {
-            if engine_now.containers.is_empty() {
-                ui.EmptyState(
-                    "No containers",
-                    message: "Create a container from an image to run it here.",
-                    icon: .box,
-                )
+    let active = if chosen != "" and engine_now.containers.find(x -> x.id == chosen) != .none {
+        chosen
+    } else if let first = engine_now.containers.first() { first.id } else { "" }
+    ui.Scroll(fill_height: true) {
+        stack(gap: .none) {
+            for pull in c.pulls {
+                pull_banner(c, pull)
             }
-            scroll {
-                stack(gap: .none) {
-                    for item in engine_now.containers {
-                        ui.ListRow(
-                            item.name,
-                            secondary: item.image,
-                            value: state_words(item.state),
-                            meta_tone: if item.state == .running {
-                                .success
-                            } else if item.state == .paused or item.state == .restarting {
-                                .warning
-                            } else if item.state == .dead { .danger } else { .neutral },
+            split(side: .leading, collapse: .stack) {
+                primary(min: 16rem) {
+                    if engine_now.containers.is_empty() {
+                        ui.EmptyState(
+                            "No containers",
+                            message: "Create a container from an image to run it here.",
                             icon: .box,
-                            selected: chosen == item.id,
-                        ) {
-                            on activate: set(chosen, item.id)
+                        )
+                    } else {
+                        stack(gap: .none, padding: .group) {
+                            for item in engine_now.containers {
+                                ui.ListRow(
+                                    item.name,
+                                    secondary: item.image,
+                                    value: state_words(item.state),
+                                    meta_tone: if item.state == .running {
+                                        .success
+                                    } else if item.state == .paused or item.state == .restarting {
+                                        .warning
+                                    } else if item.state == .dead { .danger } else { .neutral },
+                                    icon: .box,
+                                    selected: active == item.id,
+                                ) {
+                                    on activate: set(chosen, item.id)
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-        secondary(min: 20rem) {
-            if let item = engine_now.containers.find(x -> x.id == chosen) {
-                container_detail(item, tab, confirm)
-            } else {
-                ui.EmptyState(
-                    "No container selected",
-                    message: "Choose a container to see its logs, usage and settings.",
-                    icon: .box,
-                )
+                secondary(min: 20rem) {
+                    if let item = engine_now.containers.find(x -> x.id == active) {
+                        container_detail(item, tab, confirm)
+                    } else {
+                        ui.EmptyState(
+                            "No container selected",
+                            message: "Choose a container to see its logs, usage and settings.",
+                            icon: .box,
+                        )
+                    }
+                }
             }
         }
     }
@@ -493,38 +499,42 @@ view containers_page(
 
 /// The chosen container: what it is, its verbs, and one detail tab.
 view container_detail(item: device.Container, tab: State<Text>, confirm: State<Text>) {
-    ui.ObjectHeader(item.name, caption: item.image, icon: .box)
-    row(gap: .tight, wrap: true) {
-        ui.Badge(
-            state_words(item.state),
-            tone: if item.state == .running {
-                .success
-            } else if item.state == .paused or item.state == .restarting {
-                .warning
-            } else if item.state == .dead { .danger } else { .neutral },
-        )
-        ui.Text(item.status_detail, role: .caption, secondary: true)
-        spacer
-        lifecycle_buttons(item)
-        ui.Button("Remove", icon: .trash, role: .destructive) {
-            on press: set(confirm, "container:{item.id}")
+    ui.Scroll(label: "Container details", fill_height: true) {
+        stack(gap: .group, padding: .group) {
+            ui.ObjectHeader(item.name, caption: item.image, icon: .box)
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Badge(
+                    state_words(item.state),
+                    tone: if item.state == .running {
+                        .success
+                    } else if item.state == .paused or item.state == .restarting {
+                        .warning
+                    } else if item.state == .dead { .danger } else { .neutral },
+                )
+                ui.Text(item.status_detail, role: .caption, secondary: true)
+                spacer
+                lifecycle_buttons(item)
+                ui.Button("Delete", icon: .trash, role: .destructive) {
+                    on press: set(confirm, "container:{item.id}")
+                }
+            }
+            ui.ViewTabs(selected: tab_index(tab), label: "Detail") {
+                ui.Segment("Logs")
+                ui.Segment("Stats")
+                ui.Segment("Inspect")
+                ui.Segment("Terminal")
+                on change(i): set(tab, tab_key(i))
+            }
+            if tab == "logs" {
+                logs_pane(item)
+            } else if tab == "stats" {
+                stats_pane(item)
+            } else if tab == "inspect" {
+                inspect_pane(item)
+            } else {
+                terminal_pane(item)
+            }
         }
-    }
-    ui.ViewTabs(selected: tab_index(tab), label: "Detail") {
-        ui.Segment("Logs")
-        ui.Segment("Stats")
-        ui.Segment("Inspect")
-        ui.Segment("Terminal")
-        on change(i): set(tab, tab_key(i))
-    }
-    if tab == "logs" {
-        logs_pane(item)
-    } else if tab == "stats" {
-        stats_pane(item)
-    } else if tab == "inspect" {
-        inspect_pane(item)
-    } else {
-        terminal_pane(item)
     }
 }
 
@@ -740,42 +750,62 @@ view pull_banner(c: Containers, pull: Pull) {
 
 /// The images, each with what it can do: pull it again, tag it, remove it.
 view images_page(c: Containers, engine_now: device.Containers, prompt: State<Text>) {
-    if engine_now.images.is_empty() {
-        ui.EmptyState(
-            "No images",
-            message: "Pull an image to create containers from it.",
-            icon: .layers,
-        )
-    } else {
-        ui.Text(
-            images_summary(engine_now.images.len(), image_bytes(engine_now.images, 0)),
-            role: .caption,
-            secondary: true,
-        )
-        stack(gap: .none) {
-            for image in engine_now.images {
-                ui.ListRow(
-                    reference_of(image),
-                    secondary: used_by(image.in_use_by),
-                    meta: std.size(image.size_bytes, false),
-                    icon: .layers,
-                ) {
-                    trailing: {
-                        row(gap: .tight) {
-                            ui.Button("Pull again", size: .small) {
-                                on press: begin_pull(c, reference_of(image))
-                            }
-                            ui.Button("Add a tag", size: .small) {
-                                on press: set(prompt, "tag:{reference_of(image)}")
-                            }
-                            ui.Button(
-                                "Remove",
-                                icon: .trash,
-                                icon_only: true,
-                                role: .destructive,
-                                size: .small,
+    ui.Scroll(label: "Images", fill_height: true) {
+        page {
+            stack(gap: .group) {
+                row(gap: .tight, align: .center) {
+                    if not engine_now.images.is_empty() {
+                        ui.Text(
+                            images_summary(
+                                engine_now.images.len(),
+                                image_bytes(engine_now.images, 0),
+                            ),
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                    spacer
+                    ui.Button("Pull an image", icon: .download) {
+                        on press: set(prompt, "pull")
+                    } as pull_image
+                }
+                if engine_now.images.is_empty() {
+                    ui.EmptyState(
+                        "No images",
+                        message: "Pull an image to create containers from it.",
+                        icon: .layers,
+                    )
+                } else {
+                    stack(gap: .none) {
+                        for image in engine_now.images {
+                            ui.ListRow(
+                                reference_of(image),
+                                secondary: used_by(image.in_use_by),
+                                meta: std.size(image.size_bytes, false),
+                                icon: .layers,
                             ) {
-                                on press: set(prompt, "remove-image:{reference_of(image)}")
+                                trailing: {
+                                    row(gap: .tight) {
+                                        ui.Button("Pull again", size: .small) {
+                                            on press: begin_pull(c, reference_of(image))
+                                        }
+                                        ui.Button("Add a tag", size: .small) {
+                                            on press: set(prompt, "tag:{reference_of(image)}")
+                                        }
+                                        ui.Button(
+                                            "Delete",
+                                            icon: .trash,
+                                            icon_only: true,
+                                            role: .destructive,
+                                            size: .small,
+                                        ) {
+                                            on press: set(
+                                                prompt,
+                                                "remove-image:{reference_of(image)}",
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -783,73 +813,86 @@ view images_page(c: Containers, engine_now: device.Containers, prompt: State<Tex
             }
         }
     }
-    row(gap: .tight) {
-        ui.Button("Pull an image", icon: .download, role: .primary) {
-            on press: set(prompt, "pull")
-        } as pull_image
-    }
 }
 
 /// The volumes, each with what it can do.
 view volumes_page(c: Containers, engine_now: device.Containers, prompt: State<Text>) {
-    if engine_now.volumes.is_empty() {
-        ui.EmptyState(
-            "No volumes",
-            message: "A volume keeps a container's data when the container is removed.",
-            icon: .hard_drive,
-        )
-    } else {
-        ui.Text(volumes_summary(engine_now.volumes), role: .caption, secondary: true)
-    }
-    stack(gap: .none) {
-        for volume in engine_now.volumes {
-            ui.ListRow(
-                volume.name,
-                secondary: "{volume.driver}, {used_by(volume.in_use_by)}",
-                meta: volume.mountpoint,
-                icon: .hard_drive,
-            ) {
-                trailing: {
-                    ui.Button(
-                        "Remove",
-                        icon: .trash,
-                        icon_only: true,
-                        role: .destructive,
-                        size: .small,
-                    ) {
-                        on press: set(prompt, "remove-volume:{volume.name}")
+    ui.Scroll(label: "Volumes", fill_height: true) {
+        page {
+            stack(gap: .group) {
+                row(gap: .tight, align: .center) {
+                    if not engine_now.volumes.is_empty() {
+                        ui.Text(
+                            volumes_summary(engine_now.volumes),
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                    spacer
+                    ui.Button("New volume", icon: .plus) {
+                        on press: set(prompt, "volume")
+                    }
+                }
+                if engine_now.volumes.is_empty() {
+                    ui.EmptyState(
+                        "No volumes",
+                        message: "A volume keeps a container's data when the container is removed.",
+                        icon: .hard_drive,
+                    )
+                } else {
+                    stack(gap: .none) {
+                        for volume in engine_now.volumes {
+                            ui.ListRow(
+                                volume.name,
+                                secondary: "{volume.driver}, {used_by(volume.in_use_by)}",
+                                meta: volume.mountpoint,
+                                icon: .hard_drive,
+                            ) {
+                                trailing: {
+                                    ui.Button(
+                                        "Delete",
+                                        icon: .trash,
+                                        icon_only: true,
+                                        role: .destructive,
+                                        size: .small,
+                                    ) {
+                                        on press: set(prompt, "remove-volume:{volume.name}")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
-    row(gap: .tight) {
-        ui.Button("New volume", icon: .plus, role: .primary) {
-            on press: set(prompt, "volume")
         }
     }
 }
 
 /// The distroboxes on this computer, each one press from its shell.
 view distrobox_page(engine_now: device.Containers) {
-    if engine_now.distroboxes.is_empty() {
-        ui.EmptyState(
-            "No distroboxes",
-            message: "Create a box with distrobox to run it here.",
-            icon: .terminal,
-        )
-    }
-    stack(gap: .none) {
-        for box in engine_now.distroboxes {
-            ui.ListRow(
-                box.name,
-                secondary: box.image,
-                value: state_words(box.state),
-                icon: .terminal,
-            ) {
-                trailing: {
-                    ui.Button("Enter", icon: .terminal, size: .small) {
-                        on press: enter_box(box.name)
+    ui.Scroll(label: "Distrobox", fill_height: true) {
+        page {
+            if engine_now.distroboxes.is_empty() {
+                ui.EmptyState(
+                    "No distroboxes",
+                    message: "Create a box with distrobox to run it here.",
+                    icon: .terminal,
+                )
+            } else {
+                stack(gap: .none) {
+                    for box in engine_now.distroboxes {
+                        ui.ListRow(
+                            box.name,
+                            secondary: box.image,
+                            value: state_words(box.state),
+                            icon: .terminal,
+                        ) {
+                            trailing: {
+                                ui.Button("Enter", icon: .terminal, size: .small) {
+                                    on press: enter_box(box.name)
+                                }
+                            }
+                        }
                     }
                 }
             }

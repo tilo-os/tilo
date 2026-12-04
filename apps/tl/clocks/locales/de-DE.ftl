@@ -368,7 +368,6 @@ d-inqk2nou = Weckerseite
     .w-new-alarm = Neuer Wecker
     .w-add-alarm = Wecker hinzufügen
     .w-rings-on = Klingelt am
-    .w-repeat-on = Wiederholen am { $day_name }
     .w-repeat-days = Wiederholungstage
     .w-this-device = Dieses Gerät
     .w-every-device = Jedes Gerät

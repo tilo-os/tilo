@@ -82,7 +82,6 @@ d-sxr42pgj = Sprache
     .doc = Die Art von Text, in der ein Textbaustein geschrieben ist: sein Zeichen in der Liste und die Farben seines Inhalts.
 
 d-clowkhig = Etwas, das nur Worte ist
-    .doc = Etwas, das nur Worte ist.
 
 d-4tycb6j2 = Shell
 

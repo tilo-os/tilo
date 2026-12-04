@@ -1056,7 +1056,7 @@ view zone_page(
     let allow = rule_count(zone, true)
     let deny = rule_count(zone, false)
     let zone_label = zone_title(zone.kind)
-    stack(gap: .group) {
+    stack(gap: .group, padding: .group) {
         if zone.kind != f.default_zone {
             row(gap: .tight) {
                 ui.Button("Make active zone", icon: .circle_check) {
@@ -1077,7 +1077,6 @@ view zone_page(
                         value: targets().find(x -> x == zone.target) ?? "default",
                         options: targets().map(x -> target_words(x)),
                         values: targets(),
-                        caption: "Unmatched traffic",
                     ) {
                         on change(target: Text): set_target(f, zone.kind, target)
                     }
@@ -1195,11 +1194,12 @@ view rules_page(
                         ui.Text("{protocol} · {source}", role: .caption, secondary: true)
                     }
                     spacer
-                    ui.Toggle(
-                        shown: rule.enabled,
-                        label: if rule.enabled { "On" } else { "Off" },
-                        accessible_name: "Enable the {name} rule",
-                    ) {
+                    ui.Text(
+                        if rule.enabled { "On" } else { "Off" },
+                        role: .caption,
+                        secondary: true,
+                    )
+                    ui.Toggle(shown: rule.enabled, accessible_name: "Enable the {name} rule") {
                         on check(on): toggle_rule(f, zone.kind, rule.id(), on)
                     }
                     ui.Button("Edit {name}", icon: .pencil, icon_only: true) {
@@ -1256,11 +1256,13 @@ view services_page(f: Firewall, zone: Zone) {
                     )
                 }
                 spacer
+                ui.Text(
+                    if zone.services.contains(service.key) { "Allowed" } else { "Blocked" },
+                    role: .caption,
+                    secondary: true,
+                )
                 ui.Toggle(
                     shown: zone.services.contains(service.key),
-                    label: if zone.services.contains(service.key) {
-                        "Allowed"
-                    } else { "Blocked" },
                     accessible_name: "Allow {service.name}",
                 ) {
                     on check(on): allow_service(f, zone.kind, service.key, on)
@@ -1282,7 +1284,7 @@ view blocked_page(now: device.Firewall) {
             on act: load_blocked()
         }
     } else if now.blocked_read_at_ms == 0 {
-        stack(gap: .group) {
+        stack(gap: .group, padding: .group) {
             ui.Text(
                 "Read what the kernel dropped in the last hour from this device's journal.",
                 role: .body,
@@ -1293,7 +1295,7 @@ view blocked_page(now: device.Firewall) {
             }
         }
     } else {
-        stack(gap: .group) {
+        stack(gap: .group, padding: .group) {
             if now.pending.contains("read-blocked") {
                 ui.Text(
                     "Reading dropped traffic from the system journal…",

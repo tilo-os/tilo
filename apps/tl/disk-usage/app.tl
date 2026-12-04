@@ -490,7 +490,7 @@ view places_page(a: Analyzer) {
     let recent = a.recents.sort_by(r -> r.seen, desc).filter(r -> not a_place(r.path)).take(5)
     std.page(a) {
         content: {
-            row(gap: .tight, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
                 ui.Button("Choose a folder", icon: .folder_open, role: .primary) {
                     on press: file.choose_folder(measure_choice(a))
                 } as choose_folder
@@ -555,11 +555,11 @@ view measuring_page(a: Analyzer) {
 view trouble_page(a: Analyzer) {
     std.page(a) {
         content: {
-            row(gap: .tight, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
                 ui.Button("Back", icon: .arrow_left) {
                     on press: back(a)
                 }
-                ui.Button("Places", icon: .home, role: .plain) {
+                ui.Button("Places", icon: .home) {
                     on press: home(a)
                 }
             }
@@ -585,14 +585,14 @@ view measured_page(a: Analyzer) {
     let shown = largest(a)
     std.page(a) {
         content: {
-            row(gap: .tight, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
                 ui.Button("Back", icon: .arrow_left) {
                     on press: back(a)
                 }
                 ui.Button("Choose a folder", icon: .folder_open) {
                     on press: file.choose_folder(measure_choice(a))
                 }
-                ui.Button("Open Disks", icon: .hard_drive, role: .plain) {
+                ui.Button("Open Disks", icon: .hard_drive) {
                     on press: open_disks()
                 }
             }

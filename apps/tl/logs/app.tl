@@ -157,6 +157,11 @@ fn unit_options(entries: List<device.JournalEntry>) -> List<Text> {
     names
 }
 
+/// A boot id shortened for the filter list, keeping the full id in the value.
+fn short_boot(id: Text) -> Text {
+    if id.len() > 8 { id.slice(0, 8) } else { id }
+}
+
 /// The boots the records name, each once, by id.
 fn boot_options(entries: List<device.JournalEntry>) -> List<Text> {
     let ids: List<Text> = []
@@ -310,7 +315,7 @@ view window(l: Logs) {
         // beside it.
         on search(words: Text): set_search(l, words)
         sidebar: {
-            stack(gap: .group) {
+            stack(gap: .group, padding: .group) {
                 ui.Section("Filter") {
                     // The words a person chooses by, each standing for the level it sets: what
                     // the filter keeps is what the option says.
@@ -346,7 +351,8 @@ view window(l: Logs) {
                     )
                     ui.Dropdown(
                         bind: l.boot,
-                        options: ["All boots"] + boot_options(now.entries),
+                        options: ["All boots"]
+                            + boot_options(now.entries).map(id -> short_boot(id)),
                         values: [""] + boot_options(now.entries),
                         caption: "Boot",
                     )
@@ -364,8 +370,12 @@ view window(l: Logs) {
         }
         actions: {
             if now.serving {
-                ui.Toggle(shown: l.following, label: "Follow live") {
-                    on check(on): follow(l, on)
+                ui.Button(
+                    if l.following { "Pause live" } else { "Follow live" },
+                    icon: if l.following { .pause } else { .play },
+                    icon_only: true,
+                ) {
+                    on press: follow(l, not l.following)
                 }
                 ui.Button("Refresh journal", icon: .rotate_cw, icon_only: true) {
                     on press: refresh(l)
@@ -430,58 +440,49 @@ view journal_page(l: Logs, now: device.Journal, entries: List<device.JournalEntr
             on act: clear_filters(l)
         }
     } else {
-        split(side: .trailing, collapse: .stack) {
-            primary(min: 24rem) {
-                ui.Text(
-                    "{entries.len()} records of {now.entries.len()}",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.Scroll(label: "Journal entries", fill_height: true) {
-                    stack(gap: .none) {
-                        for entry in entries {
-                            let key = entry_key(entry)
-                            row(gap: .related, align: .center) {
-                                ui.Badge(
-                                    severity_words(entry.priority),
-                                    tone: if entry.priority <= 3 {
-                                        .danger
-                                    } else if entry.priority == 4 {
-                                        .warning
-                                    } else if entry.priority == 5 { .info } else { .neutral },
-                                )
-                                stack(gap: .none) {
-                                    ui.Text(entry.message, role: .body, lines: 2)
-                                    ui.Text(
-                                        "{entry.time} · {short_unit(entry.unit)} · {entry.identifier}",
-                                        role: .caption,
-                                        secondary: true,
-                                    )
-                                }
-                                spacer
-                                ui.Button(
-                                    "Show this record",
-                                    icon: .chevron_right,
-                                    icon_only: true,
-                                ) {
-                                    on press: choose(l, key)
+        scroll(fill) {
+            stack(gap: .none) {
+                split(side: .leading, collapse: .stack) {
+                    primary(min: 24rem) {
+                        stack(gap: .tight, padding: .group) {
+                            ui.Text(
+                                "{entries.len()} records of {now.entries.len()}",
+                                role: .caption,
+                                secondary: true,
+                            )
+                            stack(gap: .none) {
+                                for entry in entries {
+                                    let key = entry_key(entry)
+                                    ui.ListRow(
+                                        entry.message,
+                                        secondary: "{entry.time} · {short_unit(entry.unit)} · {entry.identifier}",
+                                        meta: severity_words(entry.priority),
+                                        meta_tone: if entry.priority <= 3 {
+                                            .danger
+                                        } else if entry.priority == 4 {
+                                            .warning
+                                        } else if entry.priority == 5 { .info } else { .neutral },
+                                        selected: key == chosen,
+                                    ) {
+                                        on activate: choose(l, key)
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
-            secondary(min: 18rem) {
-                if let entry = entry_at(entries, chosen) {
-                    entry_detail(entry)
-                } else if let first = entries.first() {
-                    entry_detail(first)
-                } else {
-                    ui.EmptyState(
-                        "No record selected",
-                        message: "Choose a record to see its fields.",
-                        icon: .file_text,
-                    )
+                    secondary(min: 18rem) {
+                        if let entry = entry_at(entries, chosen) {
+                            entry_detail(entry)
+                        } else if let first = entries.first() {
+                            entry_detail(first)
+                        } else {
+                            ui.EmptyState(
+                                "No record selected",
+                                message: "Choose a record to see its fields.",
+                                icon: .file_text,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -491,7 +492,7 @@ view journal_page(l: Logs, now: device.Journal, entries: List<device.JournalEntr
 /// One record's fields and its copy verbs.
 view entry_detail(entry: device.JournalEntry) {
     let pid_words = if let pid = entry.pid { "{pid}" } else { "None" }
-    stack(gap: .group) {
+    stack(gap: .group, padding: .group) {
         ui.Text(entry.message, role: .body)
         ui.Section("Record") {
             ui.PropertyList {
@@ -514,7 +515,7 @@ view entry_detail(entry: device.JournalEntry) {
                 }
             }
         }
-        row(gap: .tight) {
+        row(gap: .tight, wrap: true) {
             ui.Button("Copy message", icon: .copy) {
                 on press: copy_message(entry)
             }

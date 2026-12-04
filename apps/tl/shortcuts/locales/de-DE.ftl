@@ -1395,7 +1395,7 @@ d-hufpezjj = Fenster
     .w-drafts = Entwürfe
     .w-saved-shortcuts = Gespeicherte Kurzbefehle
     .w-that-could-not-be-done = Das ließ sich nicht tun
-    .w-dismiss = Verwerfen
+    .w-updated-in-this-workspace = In diesem Arbeitsbereich aktualisiert.
     .w-nothing-open = Nichts geöffnet
 
 d-5mjt7ow2 = Übersicht
@@ -1420,7 +1420,7 @@ d-fghe6gsm = Editor
     .w-add-step = Schritt hinzufügen
     .w-review-and-save = Prüfen und speichern …
     .w-duplicate = Duplizieren
-    .w-discard = Verwerfen
+    .w-delete = Löschen
     .w-program-text = Programmtext
     .w-switch-back-to-blocks-to-change = Wechsle zurück zu den Bausteinen, um die Schritte zu ändern.
     .w-steps = Schritte

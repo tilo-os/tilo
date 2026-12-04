@@ -106,6 +106,7 @@ d-cdzfm53h = Verschlüsselung
 d-zns5ikhm = Laufwerk benennen~present
 
 d-iq7enjwf = Fenster
+    .w-drive-details = Laufwerksdetails
     .w-disks = Laufwerke
     .w-drives = Drives
     .w-loading = Wird gelesen
@@ -139,7 +140,7 @@ d-iq7enjwf = Fenster
     .w-choose-a-drive = Wähle ein Laufwerk
     .w-pick-a-drive-on-the-left = Wähle links ein Laufwerk, um seine Karte, seine Gesundheit und seine Partitionen zu sehen.
     .w-erase-2 = { $erase_name } löschen?
-    .w-erase-3 = Löschen
+    .w-delete = Löschen…
     .w-cancel = Abbrechen
     .w-it-is-erased-and-a-new = Es wird gelöscht und ein neues Dateisystem { $filesystem } darauf geschrieben.
 

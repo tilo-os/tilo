@@ -169,6 +169,7 @@ d-mlcrwk6s = Schwellenwerte
     .w-all-levels = Alle Stufen
 
 d-yij3luub = Fenster
+    .w-pause-live = Live pausieren
     .w-logs = Logs
     .w-filter = Filter
     .w-emergency-only = Nur Notfälle
@@ -221,8 +222,6 @@ d-4fs7ti3h = Journal
     .w-no-records-match = Keine Einträge passen
     .w-the-filter-hides-every-record-this = Der Filter verbirgt jeden Eintrag dieses Journals.
     .w-records-of = { $len } von { $len2 } Einträgen
-    .w-journal-entries = Journaleinträge
-    .w-show-this-record = Diesen Eintrag zeigen
     .w-no-record-selected = Kein Eintrag ausgewählt
     .w-choose-a-record-to-see-its = Wähle einen Eintrag, um seine Felder zu sehen.
 

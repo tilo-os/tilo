@@ -9,7 +9,7 @@ app so.tilo.snippets "Snippets" (
 /// The kind of text a snippet is written in: its badge in the list and the colours its body is
 /// shown with.
 enum Language {
-    /// Anything that is only words.
+    /// Plain text
     text
     shell
     rust
@@ -584,9 +584,11 @@ view snippet_list(lib: Library, place: Text, shown: List<Snippet>, opened: State
 /// rows of the sidebar and chips on its page; the folder has no other way back to its place.
 view filed_under(snippet: Snippet, place: State<Text>, opened: State<Option<Snippet>>) {
     if snippet.folder != "" {
-        row(gap: .tight, wrap: true, align: .center) {
-            ui.Chip(snippet.folder, icon: .folder) {
-                on press: set(place, "folder:{snippet.folder}").then(set(opened, .none))
+        page {
+            row(gap: .tight, wrap: true, align: .center) {
+                ui.Chip(snippet.folder, icon: .folder) {
+                    on press: set(place, "folder:{snippet.folder}").then(set(opened, .none))
+                }
             }
         }
     }
@@ -600,16 +602,15 @@ view snippet_page(snippet: Snippet) {
     let has_variables = variables > 0
     page {
         stack(gap: .group) {
-            row(gap: .tight, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
                 ui.Button(
                     if snippet.favorite { "Remove star" } else { "Star it" },
                     icon: .star,
-                    role: .plain,
                     toggled: snippet.favorite,
                 ) {
                     on press: star(snippet)
                 }
-                ui.Button("Duplicate", icon: .copy, role: .plain) {
+                ui.Button("Duplicate", icon: .copy) {
                     on press: duplicate(lib, snippet)
                 }
                 ui.Button("Delete", icon: .trash_2, role: .destructive) {

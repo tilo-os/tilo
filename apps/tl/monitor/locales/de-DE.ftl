@@ -97,6 +97,7 @@ d-prvlvs67 = Engine fehlt
     .w-try-again = Erneut versuchen
 
 d-rbjilrpa = Prozessdetails
+    .w-process-details = Prozessdetails
     .w-command-line = Kommandozeile
     .w-open-files = Offene Dateien
     .w-cpu-with-children = CPU mit Unterprozessen

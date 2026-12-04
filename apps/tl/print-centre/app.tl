@@ -801,7 +801,21 @@ view window(p: PrintCentre) {
     on show diagnostics "Printer diagnostics": set(place, "diagnostics").then(leave_handed(p))
     on show discover "Find printers": set(place, "discover").then(leave_handed(p))
     on show scan "Scanner": set(place, "scan").then(leave_handed(p))
-    ui.NavShell(content_kind: .page, title: "Print Centre", sidebar_title: "Print Centre") {
+    ui.NavShell(
+        content_kind: .page,
+        title: if here == "queue" {
+            "Queue"
+        } else if here == "history" {
+            "History"
+        } else if here == "print" {
+            "Print a document"
+        } else if here == "diagnostics" {
+            "Diagnostics"
+        } else if here == "discover" {
+            "Find printers"
+        } else if here == "scan" { "Scan" } else { "Overview" },
+        sidebar_title: "Print Centre",
+    ) {
         sidebar: {
             stack {
                 ui.NavList(selected: here) {
@@ -847,7 +861,7 @@ view window(p: PrintCentre) {
                     on press: send_to_printer(p)
                 }
             }
-            if here == "scan" {
+            if here == "scan" and scan_page_count(p) > 0 {
                 ui.Button("Scan a page", icon: .scan_line, role: .primary) {
                     on press: scan_page(p)
                 }
@@ -858,39 +872,47 @@ view window(p: PrintCentre) {
                 }
             }
         }
-        stack(gap: .group) {
-            if let problem = printers.problem {
-                ui.Banner("The printer service refused that", message: problem, kind: .error)
-            }
-            if printers.pending.contains("find") {
-                ui.StatusLine("Looking for printers on your network.", status: .active)
-            }
-            if not printers.serving {
-                ui.EmptyState(
-                    "No printer service",
-                    message: "This computer cannot print: no printer service is answering.",
-                    icon: .printer,
-                )
-            } else if here == "dashboard" {
-                dashboard(p, printers, scanners, cancel_job)
-            } else if here == "queue" {
-                queue_pane(printers, cancel_job)
-            } else if here == "history" {
-                history_pane(printers, cancel_job)
-            } else if here == "diagnostics" {
-                diagnostics_pane(printers, scanners)
-            } else if here == "discover" {
-                discover_pane(printers)
-            } else if here == "print" {
-                if let doc = p.documents.first() {
-                    print_pane(p, doc, printers)
-                } else {
-                    print_form(p, printers)
+        ui.Scroll(fill_height: true) {
+            page {
+                stack(gap: .group) {
+                    if let problem = printers.problem {
+                        ui.Banner(
+                            "The printer service refused that",
+                            message: problem,
+                            kind: .error,
+                        )
+                    }
+                    if printers.pending.contains("find") {
+                        ui.StatusLine("Looking for printers on your network.", status: .active)
+                    }
+                    if not printers.serving {
+                        ui.EmptyState(
+                            "No printer service",
+                            message: "This computer cannot print: no printer service is answering.",
+                            icon: .printer,
+                        )
+                    } else if here == "dashboard" {
+                        dashboard(p, printers, scanners, cancel_job)
+                    } else if here == "queue" {
+                        queue_pane(printers, cancel_job)
+                    } else if here == "history" {
+                        history_pane(printers, cancel_job)
+                    } else if here == "diagnostics" {
+                        diagnostics_pane(printers, scanners)
+                    } else if here == "discover" {
+                        discover_pane(printers)
+                    } else if here == "print" {
+                        if let doc = p.documents.first() {
+                            print_pane(p, doc, printers)
+                        } else {
+                            print_form(p, printers)
+                        }
+                    } else if let scan = p.scans.first() {
+                        scan_pane(p, scan, scanners, cropping, crop_edges)
+                    } else {
+                        scan_form(p, scanners)
+                    }
                 }
-            } else if let scan = p.scans.first() {
-                scan_pane(p, scan, scanners, cropping, crop_edges)
-            } else {
-                scan_form(p, scanners)
             }
         }
     }
@@ -1022,7 +1044,7 @@ view printer_card(queue: device.PrinterQueue, printers: device.Printers) {
             ui.Button("Check printer", icon: .refresh, size: .small) {
                 on press: device.find(device.printers)
             }
-            ui.Button("Remove", icon: .trash, icon_only: true, role: .destructive, size: .small) {
+            ui.Button("Delete", icon: .trash, icon_only: true, role: .destructive, size: .small) {
                 on press: device.remove(device.printers, printer: queue.name)
             }
         }
@@ -1625,7 +1647,7 @@ view scanned_page(
             ui.Button("Save this page", icon: .download) {
                 on press: file.save(page_to_save(page), name: page.file.name)
             }
-            ui.Button("Remove", icon: .trash, icon_only: true, role: .destructive, size: .small) {
+            ui.Button("Delete", icon: .trash, icon_only: true, role: .destructive, size: .small) {
                 on press: remove_page(p, page)
             }
         }

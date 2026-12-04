@@ -454,6 +454,7 @@ d-thmurafr = Host-Schlüssel vertrauen~present
 d-tqrxlxsy = Host-Schlüssel vergessen~present
 
 d-bccnijkx = Fenster
+    .w-remote = Entfernter Desktop
     .w-all = Alle
     .w-pinned = Angeheftet
     .w-session = Sitzung
@@ -696,3 +697,6 @@ d-x2ic3x3i-resource = Ressource
 d-x2ic3x3i-step = Schritt
 
 d-x2ic3x3i-label = Bezeichnung
+
+d-efsyzjac = Adresse
+    .w-tilo-device = Tilo-Gerät

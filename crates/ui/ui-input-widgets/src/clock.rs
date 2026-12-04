@@ -101,7 +101,10 @@ fn offset_text(there: &jiff::Zoned, here: &jiff::Zoned) -> String {
     };
     widget_format(
         &format!("clock-{unit}-{side}"),
-        &[("count", ArgValue::Text(count.to_string()))],
+        &[(
+            "count",
+            ArgValue::Number(f64::from(i32::try_from(count).unwrap_or(0))),
+        )],
     )
 }
 

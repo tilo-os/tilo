@@ -227,9 +227,13 @@ view window(d: Disks) {
     // A root the device did not answer reads as unreadable, not as a computer with no
     // drives: the window says so and keeps its way to read them again.
     std.readable(of: d, message: "This computer's drives could not be read") {
-        ui.NavShell(content_kind: .page, title: "Disks", sidebar_title: "Drives") {
+        ui.NavShell(
+            content_kind: .page,
+            title: if let drive = drive { drive_name(d, drive) } else { "Disks" },
+            sidebar_title: "Drives",
+        ) {
             sidebar: {
-                stack {
+                stack(padding: .group) {
                     if let error = disks.read_error {
                         ui.StatusLine(error, status: .error)
                     } else if not disks.serving {
@@ -325,23 +329,29 @@ view drive_detail(
     formatting: State<Text>,
     chosen_part: State<Text>,
 ) {
-    ui.ObjectHeader(
-        drive_name(d, drive),
-        caption: "{drive.name}, {std.size(drive.size_bytes, false)}",
-        icon: .hard_drive,
-    )
-    ui.ViewTabs(selected: tab_index(tab), label: "Drive") {
-        ui.Segment("Overview")
-        ui.Segment("Health")
-        ui.Segment("Partitions")
-        on change(index): set(tab, tab_key(index))
-    }
-    if tab == "health" {
-        health_pane(drive)
-    } else if tab == "partitions" {
-        partitions_pane(d, drive, formatting)
-    } else {
-        overview_pane(d, disks, drive, formatting, chosen_part)
+    ui.Scroll(label: "Drive details", fill_height: true) {
+        page {
+            stack(gap: .group) {
+                ui.ObjectHeader(
+                    drive_name(d, drive),
+                    caption: "{drive.name}, {std.size(drive.size_bytes, false)}",
+                    icon: .hard_drive,
+                )
+                ui.ViewTabs(selected: tab_index(tab), label: "Drive") {
+                    ui.Segment("Overview")
+                    ui.Segment("Health")
+                    ui.Segment("Partitions")
+                    on change(index): set(tab, tab_key(index))
+                }
+                if tab == "health" {
+                    health_pane(drive)
+                } else if tab == "partitions" {
+                    partitions_pane(d, drive, formatting)
+                } else {
+                    overview_pane(d, disks, drive, formatting, chosen_part)
+                }
+            }
+        }
     }
 }
 
@@ -452,7 +462,7 @@ view overview_pane(
         }
         let refused = erase_reason(drive, chosen_part)
         ui.Button(
-            "Erase…",
+            "Delete…",
             icon: .trash,
             role: .destructive,
             enabled: refused == "",
@@ -575,9 +585,8 @@ view partition_block(partition: device.Partition, share: Int, chosen_part: State
         ],
         meaning: .picture,
         label: "{partition.name}: {partition_words(partition)}",
-        width: share.to_float(),
         height: 12.0,
-        fill,
+        fill: share.to_float().max(1.0),
     ) {
         on press: set(chosen_part, partition.name)
     }
@@ -589,9 +598,8 @@ view free_block(share: Int) {
         [ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .some(.track))],
         meaning: .decoration,
         label: "",
-        width: share.to_float(),
         height: 12.0,
-        fill,
+        fill: share.to_float().max(1.0),
     )
 }
 
@@ -752,7 +760,7 @@ view partitions_pane(d: Disks, drive: device.Drive, formatting: State<Text>) {
                             }
                         }
                         ui.Button(
-                            "Erase…",
+                            "Delete…",
                             icon: .trash,
                             icon_only: true,
                             role: .destructive,

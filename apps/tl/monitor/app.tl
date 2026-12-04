@@ -488,7 +488,7 @@ view processes_pane(
     }
     ui.StatGroup {
         ui.StatTile("CPU", "{machine.cpu.total.round()}", unit: "%", samples: machine.cpu.history) {
-            on activate: set(chosen, "")
+            on activate: set(tab, "resources")
         }
         ui.StatTile(
             "Memory in use",
@@ -512,28 +512,32 @@ view processes_pane(
             on activate: set(tab, "resources")
         }
     }
-    split(side: .trailing, collapse: .stack) {
+    let rows = if tree {
+        tree_rows(
+            now.processes,
+            0,
+            0,
+            now.processes.len() + 1,
+            sort,
+            descending,
+            kernel,
+            filter,
+            with_children,
+            closed,
+        )
+    } else {
+        flat_rows(now.processes, sort, descending, kernel, filter)
+    }
+    let active_key = if chosen != ""
+        and now.processes.find(item -> lifetime(item) == chosen) != .none {
+        chosen
+    } else if let first = rows.first() { lifetime(first.process) } else { "" }
+    split(side: .leading, collapse: .stack) {
         primary(min: 24rem) {
             row(gap: .related, align: .center) {
                 ui.Text("{now.processes.len()} processes", role: .caption, secondary: true)
                 spacer
                 ui.Text("CPU · Memory · Threads · PID", role: .caption, secondary: true)
-            }
-            let rows = if tree {
-                tree_rows(
-                    now.processes,
-                    0,
-                    0,
-                    now.processes.len() + 1,
-                    sort,
-                    descending,
-                    kernel,
-                    filter,
-                    with_children,
-                    closed,
-                )
-            } else {
-                flat_rows(now.processes, sort, descending, kernel, filter)
             }
             if rows.is_empty() {
                 ui.EmptyState("No processes match the search", icon: .activity)
@@ -541,14 +545,14 @@ view processes_pane(
                 ui.Scroll(label: "Processes", fill_height: true) {
                     stack(gap: .none) {
                         for line in rows {
-                            process_row(line, chosen, closed)
+                            process_row(line, chosen, active_key, closed)
                         }
                     }
                 }
             }
         }
         secondary(min: 18rem) {
-            if let process = now.processes.find(item -> lifetime(item) == chosen) {
+            if let process = now.processes.find(item -> lifetime(item) == active_key) {
                 process_detail(process, now, with_children)
             } else {
                 ui.EmptyState("No process selected", icon: .activity)
@@ -559,16 +563,16 @@ view processes_pane(
 
 /// One process in the list: its name and user, and what it uses. Its menu ends it, copies its
 /// number and folds what stands under it.
-view process_row(line: Row, chosen: State<Text>, closed: State<List<Int>>) {
+view process_row(line: Row, chosen: State<Text>, active_key: Text, closed: State<List<Int>>) {
     let process = line.process
     let branch = if not line.has_children { "" } else if line.expanded { "▾ " } else { "▸ " }
     ui.ListRow(
         indent(line.depth) + branch + process.name,
         secondary: process.user,
-        value: percent_words(line.cpu),
-        meta: std.size(line.memory_bytes, true),
+        value: std.size(line.memory_bytes, true),
+        meta: percent_words(line.cpu),
         dense: true,
-        selected: chosen == lifetime(process),
+        selected: active_key == lifetime(process),
     ) {
         trailing: {
             row(gap: .related) {
@@ -610,56 +614,65 @@ view process_row(line: Row, chosen: State<Text>, closed: State<List<Int>>) {
 
 /// The chosen process: what it uses, what it is, and the verbs that end it.
 view process_detail(process: device.Process, now: device.Processes, with_children: Bool) {
-    ui.ObjectHeader(process.name, caption: process.user, icon: .activity)
-    ui.StatGroup {
-        ui.StatTile("CPU", "{process.cpu.to_int()}", unit: "%", samples: process.cpu_history)
-        ui.StatTile("Memory (RSS)", std.size(process.memory_bytes, true))
-    }
-    ui.PropertyList {
-        if with_children and has_descendants(now.processes, process) {
-            ui.Property(
-                "CPU with children",
-                percent_words(process.cpu + subtree_cpu(now.processes, process.pid, 0)),
-            )
-            ui.Property(
-                "Memory with children",
-                std.size(
-                    process.memory_bytes + subtree_memory(now.processes, process.pid, 0),
-                    true,
-                ),
-            )
-        }
-        ui.Property("PID", "{process.pid}", copyable: true)
-        ui.Property("User", process.user)
-        ui.Property("Status", state_words(process.state))
-        if let app_id = process.app_id {
-            ui.Property("App", app_id)
-        }
-        if let parent = now.processes.find(item -> item.pid == (process.ppid ?? 0)) {
-            ui.Property("Parent", parent.name)
-        }
-        ui.Property("Threads", "{process.threads}")
-        ui.Property("Virtual memory", std.size(process.virtual_bytes, true))
-        ui.Property("Running for", uptime_words(process.run_secs))
-        if let cmd = process.cmd {
-            ui.Property("Command line", cmd, copyable: true)
-        }
-        if let files = process.open_files {
-            ui.Property("Open files", "{files}")
-        }
-    }
-    row(gap: .tight, wrap: true) {
-        if process.endable {
-            ui.Button("End process", icon: .square) {
-                on press: end_process(process)
+    ui.Scroll(label: "Process details", fill_height: true) {
+        stack(gap: .group, padding: .group) {
+            ui.ObjectHeader(process.name, caption: process.user, icon: .activity)
+            ui.StatGroup {
+                ui.StatTile(
+                    "CPU",
+                    "{process.cpu.to_int()}",
+                    unit: "%",
+                    samples: process.cpu_history,
+                )
+                ui.StatTile("Memory (RSS)", std.size(process.memory_bytes, true))
             }
-            ui.Button("Kill process", icon: .x, role: .destructive) {
-                on press: kill_process(process)
+            ui.PropertyList {
+                if with_children and has_descendants(now.processes, process) {
+                    ui.Property(
+                        "CPU with children",
+                        percent_words(process.cpu + subtree_cpu(now.processes, process.pid, 0)),
+                    )
+                    ui.Property(
+                        "Memory with children",
+                        std.size(
+                            process.memory_bytes + subtree_memory(now.processes, process.pid, 0),
+                            true,
+                        ),
+                    )
+                }
+                ui.Property("PID", "{process.pid}", copyable: true)
+                ui.Property("User", process.user)
+                ui.Property("Status", state_words(process.state))
+                if let app_id = process.app_id {
+                    ui.Property("App", app_id)
+                }
+                if let parent = now.processes.find(item -> item.pid == (process.ppid ?? 0)) {
+                    ui.Property("Parent", parent.name)
+                }
+                ui.Property("Threads", "{process.threads}")
+                ui.Property("Virtual memory", std.size(process.virtual_bytes, true))
+                ui.Property("Running for", uptime_words(process.run_secs))
+                if let cmd = process.cmd {
+                    ui.Property("Command line", cmd, copyable: true)
+                }
+                if let files = process.open_files {
+                    ui.Property("Open files", "{files}")
+                }
             }
-        }
-        if let app_id = process.app_id {
-            ui.Button("End app", icon: .square, role: .destructive) {
-                on press: end_app(app_id)
+            row(gap: .tight, wrap: true) {
+                if process.endable {
+                    ui.Button("End process", icon: .square) {
+                        on press: end_process(process)
+                    }
+                    ui.Button("Kill process", icon: .x, role: .destructive) {
+                        on press: kill_process(process)
+                    }
+                }
+                if let app_id = process.app_id {
+                    ui.Button("End app", icon: .square, role: .destructive) {
+                        on press: end_app(app_id)
+                    }
+                }
             }
         }
     }

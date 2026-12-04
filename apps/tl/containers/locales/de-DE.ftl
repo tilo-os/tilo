@@ -244,6 +244,8 @@ d-ecmxyqle = Image taggen~present
 d-6sqyauxv = Download beginnen~present
 
 d-khvbvqhn = Fenster
+    .w-delete = Löschen
+    .w-container-details = Containerdetails
     .w-containers = Container
     .w-this-computer = Dieser Computer
     .w-images = Images
@@ -350,6 +352,7 @@ d-72k7h2qu = Download-Banner
     .w-close = Schließen
 
 d-vrra64ga = Distrobox-Seite
+    .w-distrobox = Distrobox
     .w-no-distroboxes = Keine Distroboxen
     .w-create-a-box-with-distrobox-to = Lege mit distrobox eine Box an, um sie hier auszuführen.
     .w-enter = Betreten

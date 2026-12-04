@@ -365,7 +365,7 @@ view calculator_face(
             .then(set(answer, value))
             .then(set(fresh, true))
     } else { set(fresh, fresh) }
-    split(side: .trailing, ratio: 0.62, collapse: .stack) {
+    split(side: .leading, ratio: 0.62, collapse: .stack) {
         // A wide window gives the calculator the room its two grids stand in; a narrower one
         // keeps the pane at a hand's width, with the history beside it rather than under it.
         primary(min: if space.width_class == .wide { 704dp } else { 360dp }) {
@@ -868,7 +868,7 @@ view graph2d_face(
     let xmax = centre + width
     let ymin = up - height
     let ymax = up + height
-    split(side: .trailing, collapse: .stack) {
+    split(side: .leading, collapse: .stack) {
         primary(min: 18rem) {
             stack(gap: .related) {
                 ui.Drawing(
@@ -969,7 +969,7 @@ view graph3d_face(
     // A graph with nothing stored yet draws the surface most people start from; the first
     // surface added replaces it.
     let starter = c.surfaces.is_empty()
-    split(side: .trailing, collapse: .stack) {
+    split(side: .leading, collapse: .stack) {
         primary(min: 18rem) {
             stack(gap: .related) {
                 ui.Drawing(

@@ -691,17 +691,12 @@ view alarms_place(c: Clocks) {
                         }
                         row(gap: .tight, wrap: true) {
                             for d in weekdays() {
-                                ui.Button(
-                                    day_name(d),
-                                    role: .plain,
-                                    toggled: a.days.contains(d),
-                                    accessible_name: "Repeat on {day_name(d)}",
-                                ) {
+                                ui.Chip(day_name(d), selected: a.days.contains(d)) {
                                     on press: toggle_day(a, d)
                                 }
                             }
                         }
-                        row(gap: .related) {
+                        row(gap: .related, wrap: true) {
                             button(
                                 label: "Edit",
                                 on: set(edit_label, a.label)
@@ -751,12 +746,7 @@ view alarms_place(c: Clocks) {
                         ui.Text("Repeat days", role: .caption, secondary: true)
                         row(gap: .tight, wrap: true) {
                             for d in weekdays() {
-                                ui.Button(
-                                    day_name(d),
-                                    role: .plain,
-                                    toggled: edit_days.contains(d),
-                                    accessible_name: "Repeat on {day_name(d)}",
-                                ) {
+                                ui.Chip(day_name(d), selected: edit_days.contains(d)) {
                                     on press: set(edit_days, toggled_day(edit_days, d))
                                 }
                             }
@@ -801,14 +791,9 @@ view alarms_place(c: Clocks) {
                         )
                     }
                     ui.Text("Repeat days", role: .caption, secondary: true)
-                    row(gap: .tight) {
+                    row(gap: .tight, wrap: true) {
                         for d in weekdays() {
-                            ui.Button(
-                                day_name(d),
-                                role: .plain,
-                                toggled: draft_days.contains(d),
-                                accessible_name: "Repeat on {day_name(d)}",
-                            ) {
+                            ui.Chip(day_name(d), selected: draft_days.contains(d)) {
                                 on press: set(draft_days, toggled_day(draft_days, d))
                             }
                         }
@@ -852,7 +837,7 @@ view timers_place(c: Clocks) {
                             text(left_text(t.left), role: .display)
                             text(if done(t) { "Done" } else { "Paused" }, secondary: true)
                         }
-                        row(gap: .related) {
+                        row(gap: .related, wrap: true) {
                             ui.Button("+1 min") {
                                 on press: add_minute(t)
                             }

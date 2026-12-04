@@ -3432,7 +3432,7 @@ fn trigger_detail(t: Trigger) -> Text {
     } else if t.kind == .app_opened {
         app_words(t.app_id)
     } else if t.kind == .schedule_day {
-        "{t.hour.to_int()}:{t.minute.to_int()} {weekday_words(t.weekdays)}"
+        "{two_digits(t.hour.to_int())}:{two_digits(t.minute.to_int())} {weekday_words(t.weekdays)}"
     } else if t.kind == .schedule_every {
         "Every {t.period_secs.to_int()} seconds"
     } else if t.kind == .once {
@@ -3467,8 +3467,34 @@ fn commas(text: Text) -> List<Text> {
     text.split(",").map(one -> one.trim()).filter(one -> one != "")
 }
 
+fn two_digits(n: Int) -> Text {
+    if n < 10 { "0{n}" } else { "{n}" }
+}
+
+fn weekday_name(day: Text) -> Text {
+    let lower = day.trim().lower()
+    if lower == "monday" or lower == "mon" {
+        "Monday"
+    } else if lower == "tuesday" or lower == "tue" {
+        "Tuesday"
+    } else if lower == "wednesday" or lower == "wed" {
+        "Wednesday"
+    } else if lower == "thursday" or lower == "thu" {
+        "Thursday"
+    } else if lower == "friday" or lower == "fri" {
+        "Friday"
+    } else if lower == "saturday" or lower == "sat" {
+        "Saturday"
+    } else if lower == "sunday" or lower == "sun" { "Sunday" } else { day }
+}
+
 fn weekday_words(days: List<Text>) -> Text {
-    if days.is_empty() { "every day" } else { "on " + days.join(", ") }
+    if days.is_empty() {
+        "every day"
+    } else {
+        let joined = days.map(day -> weekday_name(day)).join(", ")
+        "on {joined}"
+    }
 }
 
 fn problem_line(problem: Problem) -> Text {
@@ -3625,7 +3651,7 @@ view window(w: Workbench) {
         actions: {
             // New shortcut stands once: the window's own primary action draws it in the bar,
             // and its draft opens the window because the draft it made is the one it shows.
-            ui.Button("Reload shortcuts", icon: .refresh, role: .plain) {
+            ui.Button("Reload shortcuts", icon: .refresh, icon_only: true) {
                 on press: refresh(w)
             }
         }
@@ -3661,19 +3687,16 @@ view window(w: Workbench) {
                 page {
                     stack(gap: .group) {
                         if w.failure != "" {
-                            ui.Banner(
-                                "That could not be done",
-                                message: w.failure,
-                                kind: .error,
-                                action: "Dismiss",
-                            ) {
-                                on act: dismiss_notice(w)
+                            ui.Banner("That could not be done", message: w.failure, kind: .error) {
                                 on dismiss: dismiss_notice(w)
                             }
                         }
                         if w.notice != "" {
-                            ui.Banner(w.notice, kind: .success, action: "Dismiss") {
-                                on act: dismiss_notice(w)
+                            ui.Banner(
+                                w.notice,
+                                message: "Updated in this workspace.",
+                                kind: .success,
+                            ) {
                                 on dismiss: dismiss_notice(w)
                             }
                         }
@@ -3714,10 +3737,10 @@ view overview(w: Workbench) {
                 text(heard_words(heard_step))
             }
             row(gap: .related, align: .center) {
-                ui.Button("Open as a draft", icon: .plus, role: .primary) {
+                ui.Button("Open as a draft", icon: .plus) {
                     on press: draft_proposal(w, proposal_program(noticed))
                 }
-                ui.Button("Not this", role: .plain) {
+                ui.Button("Not this") {
                     on press: ignore_proposal(w, key_of(noticed.steps))
                 }
             }
@@ -3727,7 +3750,7 @@ view overview(w: Workbench) {
         ui.TextInput(bind: w.description, placeholder: "Tidy my inbox every morning", lines: 3)
         // Draft it waits on what `describe` requires: with the field empty it stands dimmed,
         // saying what to write, rather than answering the press with an error.
-        ui.Button("Draft it", icon: .wand_sparkles, role: .primary) {
+        ui.Button("Draft it", icon: .wand_sparkles) {
             on press: describe(w, w.description)
         }
     }
@@ -3740,10 +3763,10 @@ view overview(w: Workbench) {
                 text(problem, role: .caption, secondary: true)
             }
             row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Open as a draft", icon: .arrow_right, role: .primary) {
+                ui.Button("Open as a draft", icon: .arrow_right) {
                     on press: open_suggested(w, made)
                 }
-                ui.Button("Put it away", role: .plain) {
+                ui.Button("Put it away") {
                     on press: dismiss_suggested(w, made)
                 }
             }
@@ -3812,13 +3835,13 @@ view editor(w: Workbench, d: Draft) {
         ui.Button("Add step", icon: .plus) {
             on press: open_picker(w, d, "")
         }
-        ui.Button("Review and save…", icon: .check, role: .primary) {
+        ui.Button("Review and save…", icon: .check) {
             on press: review(d).then(show_sheet(w, "save"))
         }
-        ui.Button("Duplicate", icon: .copy, role: .plain) {
+        ui.Button("Duplicate", icon: .copy) {
             on press: duplicate_draft(w, d)
         }
-        ui.Button("Discard", role: .plain) {
+        ui.Button("Delete", icon: .trash, role: .destructive) {
             on press: discard(w, d)
         }
     }
@@ -4055,11 +4078,7 @@ view triggers_section(w: Workbench, d: Draft) {
         }
         ui.TextInput(bind: w.form.filter, placeholder: "A filter, as JSON: field equals value")
         row(gap: .related, align: .center) {
-            ui.Button(
-                if is_editing(w) { "Apply" } else { "Add trigger" },
-                icon: .check,
-                role: .primary,
-            ) {
+            ui.Button(if is_editing(w) { "Apply" } else { "Add trigger" }, icon: .check) {
                 on press: apply_form(w, d)
             }
             if is_editing(w) {

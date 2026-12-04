@@ -1246,7 +1246,7 @@ view setup_sheet(b: Backups) {
             // What the step asks, above the list: a person who scrolls the list to the apps far
             // down it keeps the step's heading in sight.
             "Choose what to back up"
-        } else if b.step == "where" { "Connected storage" } else { "" },
+        } else { "" },
         icon: .archive,
         open: true,
         primary: if b.changing != "" or b.step == "long" { "Done" } else { "Next" },
@@ -1422,11 +1422,11 @@ view setup_sheet(b: Backups) {
                     draft_row(b, "daily", "Daily runs to keep", b.draft_daily)
                     draft_row(b, "weekly", "Weekly runs to keep", b.draft_weekly)
                     draft_row(b, "monthly", "Monthly runs to keep", b.draft_monthly)
-                    ui.Facts {
-                        ui.Fact(
-                            "It keeps at most {b.draft_hourly + b.draft_daily + b.draft_weekly + b.draft_monthly} runs; older ones go, and what only they held is collected",
-                        )
-                    }
+                    ui.Text(
+                        "It keeps at most {b.draft_hourly + b.draft_daily + b.draft_weekly + b.draft_monthly} runs; older ones go, and what only they held is collected",
+                        role: .caption,
+                        secondary: true,
+                    )
                 }
             }
             if b.trouble != "" {

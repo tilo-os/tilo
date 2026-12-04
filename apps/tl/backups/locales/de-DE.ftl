@@ -492,7 +492,6 @@ d-7lta4opr = Einrichtungsblatt
     .w-monthly-runs-to-keep = Monatliche Läufe behalten
     .w-it-keeps-at-most-runs-older = Sie behält höchstens { $value } Läufe; ältere fallen weg, und was nur sie enthielten, wird eingesammelt
     .w-that-could-not-be-done = Das ging nicht
-    .w-connected-storage = Verbundener Speicher
     .w-drives = Laufwerke
     .w-no-drive-plugged-in = Kein Laufwerk eingesteckt
     .w-plug-in-a-usb-drive-or = Stecke einen USB-Stick oder eine Festplatte ein, um die Sicherung darauf abzulegen.

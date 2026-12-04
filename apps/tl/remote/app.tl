@@ -254,6 +254,9 @@ fn secret_purpose(kind: ConnectionKind, auth: AuthMethod) -> Text {
 /// Where a connection goes, as a row says it: `user@host:port`, the port left out where it is the
 /// protocol's own.
 fn address(c: Connection) -> Text {
+    if c.kind == .tilo {
+        return "Tilo device"
+    }
     let at = if c.port == 0 or c.port == default_port(c.kind) {
         c.host
     } else { "{c.host}:{c.port}" }
@@ -735,6 +738,7 @@ view window(r: Remote) {
     let rows = listed(r, place, found)
     ui.NavShell(
         content_kind: .list,
+        sidebar_title: "Remote",
         title: window_title(screen, place, editing, shown),
         count: if screen == "list" and place != "session" { rows.len() } else { 0 },
         can_go_back: screen == "form",

@@ -786,35 +786,60 @@ impl PlotMarks for PieMarks {
                 }
             }
         }
-        let title_style = theme.text(TextRole::LargeTitle);
-        let (w, h) = tr.measure_style(
-            &self.center_title,
-            None,
-            &title_style.clone().with_weight(TextWeight::Bold),
-        );
-        tr.draw_style(
-            scene,
-            &self.center_title,
-            theme.tokens.colors.text_primary,
-            transform
-                * Affine::translate((
-                    base_center.x - f64::from(w) / 2.0,
-                    base_center.y - f64::from(h),
-                )),
-            None,
-            &title_style.clone().with_weight(TextWeight::Bold),
-        );
-        let sub_style = theme.text(TextRole::Caption);
-        let (sw, _) = tr.measure_style(&self.center_subtitle, None, &sub_style);
-        tr.draw_style(
-            scene,
-            &self.center_subtitle,
-            theme.tokens.colors.text_dim,
-            transform
-                * Affine::translate((base_center.x - f64::from(sw) / 2.0, base_center.y + 8.0)),
-            None,
-            &sub_style,
-        );
+        if !self.center_title.is_empty() {
+            let max_w = if inner > 0.0 {
+                inner * 1.72
+            } else {
+                f64::INFINITY
+            };
+            let mut title_style = theme
+                .text(TextRole::LargeTitle)
+                .with_weight(TextWeight::Bold);
+            let mut measured = tr.measure_style(&self.center_title, None, &title_style);
+            if f64::from(measured.0) > max_w {
+                for role in [
+                    TextRole::Title,
+                    TextRole::Heading,
+                    TextRole::Body,
+                    TextRole::Caption,
+                ] {
+                    let candidate = theme.text(role).with_weight(TextWeight::Bold);
+                    let m = tr.measure_style(&self.center_title, None, &candidate);
+                    title_style = candidate;
+                    measured = m;
+                    if f64::from(measured.0) <= max_w {
+                        break;
+                    }
+                }
+            }
+            let (w, h) = measured;
+            let title_y = if self.center_subtitle.is_empty() {
+                base_center.y - f64::from(h) / 2.0
+            } else {
+                base_center.y - f64::from(h)
+            };
+            tr.draw_style(
+                scene,
+                &self.center_title,
+                theme.tokens.colors.text_primary,
+                transform * Affine::translate((base_center.x - f64::from(w) / 2.0, title_y)),
+                None,
+                &title_style,
+            );
+        }
+        if !self.center_subtitle.is_empty() {
+            let sub_style = theme.text(TextRole::Caption);
+            let (sw, _) = tr.measure_style(&self.center_subtitle, None, &sub_style);
+            tr.draw_style(
+                scene,
+                &self.center_subtitle,
+                theme.tokens.colors.text_dim,
+                transform
+                    * Affine::translate((base_center.x - f64::from(sw) / 2.0, base_center.y + 4.0)),
+                None,
+                &sub_style,
+            );
+        }
     }
 }
 

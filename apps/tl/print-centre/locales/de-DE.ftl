@@ -534,7 +534,7 @@ d-m2njqkkd = Fenster
     .w-read-its-text = Ihren Text lesen
     .w-copy-the-text = Den Text kopieren
     .w-save-this-page = Diese Seite speichern
-    .w-remove = Entfernen
+    .w-delete = Löschen
     .w-crop = Zuschneiden
     .w-apply-crop = Zuschnitt anwenden
     .w-cancel-crop = Zuschnitt abbrechen
@@ -579,7 +579,7 @@ d-homrycev = Druckerkarte
     .w-resume = Fortsetzen
     .w-pause = Pausieren
     .w-check-printer = Drucker prüfen
-    .w-remove = Entfernen
+    .w-delete = Löschen
 
 d-j5jydnqh = Diagnosebereich
     .w-printers-responding = Antwortende Drucker
