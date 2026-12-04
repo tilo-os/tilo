@@ -10,6 +10,8 @@
 //! * [`device_box`]: classical X25519 HPKE to a device known only by its
 //!   Ed25519 identity key, the one public-key seal without a post-quantum
 //!   half.
+//! * [`sign`]: hybrid Ed25519 + ML-DSA-65 signatures from one seed, and
+//!   the X-Wing key a device opens its boxes with, derived from that seed.
 //! * [`content`]: content a record references, sealed in chunks under a
 //!   fresh key its reference carries.
 //! * [`envelope`]: at-rest XChaCha20-Poly1305 envelopes under a symmetric
@@ -53,6 +55,7 @@ pub mod keys;
 pub mod label;
 pub mod live;
 pub mod secret_service;
+pub mod sign;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod web;

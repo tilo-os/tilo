@@ -16,8 +16,8 @@ was wrong: file:line citations in a description are as found, and the current so
 the status note below it.
 
 Statuses, current paths and regression-test names were last reconciled against source on
-2026-12-03 for P1-3, P1-4, P1-6, P1-8, P1-10, P2-1, P2-3b, P2-3c, P2-7, P2-8 and P2-9, and for the
-cryptographic entries P1-14 and P2-11; the rest were last reconciled on 2026-10-14. Neither pass
+2026-12-03 for P1-3, P1-4, P1-6, P1-8, P1-10, P2-1, P2-3b, P2-3c, P2-7, P2-8 and P2-9, and on
+2026-12-04 for the cryptographic entries P1-14 and P2-11; the rest were last reconciled on 2026-10-14. Neither pass
 ran an installed, booted or deployed qualification, and a status note never claims one unless it
 names the receipt.
 
@@ -1290,6 +1290,45 @@ keeps one secret), certificates carry both public keys, and every signer and ver
 both signatures. The browser's root (`crates/core/tilo-browser-runtime/src/root_identity.rs`)
 holds its key in WebCrypto, which has no ML-DSA, and needs the half in WASM.
 
+**Primitive built, 2026-12-04; no signer or verifier uses it yet.** `tilo_seal::sign` makes a
+`HybridSigningKey` from the 32-byte seed a key already is: the Ed25519 key of that seed, and an
+ML-DSA-65 key from `blake3::derive_key` of it under its own label. Both halves sign the message
+behind one domain prefix, so neither half verifies outside the pair, and
+`HybridPublicKey::verify` requires both (Ed25519 strictly). `HybridPublicKey::name` is a 32-byte
+commitment to both halves. Held by `sign::tests::a_hybrid_signature_needs_both_halves_from_one_seed`.
+Measured in a release build on one x86-64 core: signing takes 400 µs (Ed25519 alone: 13 µs),
+verifying 145 µs, and deriving the ML-DSA key from a seed 171 µs. A signature is 3,373 bytes and a
+public key 1,984.
+
+**What closing it takes.** Four changes:
+
+1. *A pinned name must commit to the ML-DSA half.* A person is named by their root's Ed25519
+   key wherever something pins them (workspace membership and authority, a server's accounts,
+   about 340 comparisons in production code). If a certificate carried the root's ML-DSA key
+   beside that name, a forger who breaks Ed25519 would put their own ML-DSA key there and sign
+   with it. So a person's name becomes the root's `HybridPublicKey::name`, and every statement
+   the root signs carries both of its public keys. Every pin then holds the ML-DSA half without
+   changing shape. A device keeps its Ed25519 key as its name, because the transport
+   authenticates it and peers dial it; its ML-DSA and X-Wing keys are read only from a certificate
+   its root signed.
+2. *A device's signature is checked with the key its certificate names.* The code that decides a
+   signer's authority already resolves its certificate. `verify_op` and the other device-signature
+   checks take the author's ML-DSA key from it. Every signed op then grows by 3,309 bytes, which
+   makes a typical edit about thirty times larger on the wire and in history, and costs about
+   400 µs more to sign.
+3. *Formats.* The device certificate (a new binary layout: both public keys of the device and the
+   root, the device's X-Wing key, a hybrid signature; about 8.5 KB, twice that with an issuer),
+   `SignedOp`, governance frames, revocations, root statements, and the `.tapp` signed root
+   (`SIGNED_ROOT_LEN` 205 bytes today). MLS ciphersuites sign with Ed25519 alone and none
+   OpenMLS offers has ML-DSA, so a commit or key package counts only inside the hybrid-signed
+   governance frame that carries it, and a leaf's credential carries its device certificate.
+4. *The browser.* A page's root and device keys are non-extractable WebCrypto Ed25519 keys and
+   WebCrypto has no ML-DSA, so the page keeps the ML-DSA seed wrapped under a non-extractable
+   WebCrypto AES-GCM key and signs that half with `tilo_seal::sign` in WASM.
+
+About 395 places build a `DeviceCert` and 516 compute a root's name from its Ed25519 key, most
+of them tests; the change reaches every crate that signs or verifies.
+
 ## P2-11 — A box addressed to a device by its identity key is X25519 alone
 
 Every box sealed to a recipient's own public key is X-Wing (X25519 + ML-KEM-768,
@@ -1302,6 +1341,15 @@ keys (`collab-types/src/content_keys/endpoint.rs`), text a hosted browser releas
 (`endpoint-reachability/src/lan/wire.rs`). A recording of them opens to a quantum computer.
 Closing it needs the certificate to carry the device's X-Wing public key, which is the same
 certificate change as P1-14.
+
+**Key built, 2026-12-04.** A device's X-Wing key now has its source:
+`tilo_seal::sign::kem_secret_key` derives it from the seed the device's signing key is made from,
+so the device stores nothing new (held by
+`sign::tests::a_device_opens_what_is_sealed_to_the_kem_key_of_its_seed`). A sender still cannot
+seal to it until the certificate carries its public key (P1-14, part 3). LAN discovery also
+changes shape then: an X-Wing ciphertext is 1,120 bytes, so a probe's eight fixed slots
+(`endpoint-reachability/src/lan/wire.rs`, 648 bytes of boxes today) grow to about 9.4 KB and no
+longer fit one unfragmented datagram.
 
 **What is hybrid post-quantum, as of 2026-12-03.** Recorded traffic and stored boxes below stay
 closed unless both X25519 and ML-KEM-768 are broken:

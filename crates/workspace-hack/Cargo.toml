@@ -129,6 +129,7 @@ mail-builder = { version = "0.4" }
 memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
+ml-dsa = { version = "0.1" }
 ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 module-lattice = { version = "0.2", default-features = false, features = ["alloc", "ctutils", "zeroize"] }
 moka = { version = "0.12", features = ["sync"] }
@@ -366,6 +367,7 @@ mail-builder = { version = "0.4" }
 memchr = { version = "2" }
 miniz_oxide = { version = "0.8", features = ["simd"] }
 mio = { version = "1", features = ["net", "os-ext"] }
+ml-dsa = { version = "0.1" }
 ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 module-lattice = { version = "0.2", default-features = false, features = ["alloc", "ctutils", "zeroize"] }
 moka = { version = "0.12", features = ["sync"] }

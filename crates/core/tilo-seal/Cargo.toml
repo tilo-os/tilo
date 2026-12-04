@@ -25,6 +25,11 @@ hpke-rs-crypto = { version = "0.7", default-features = false, features = ["std"]
 hpke-rs-rust-crypto = { version = "0.7", default-features = false, features = ["std", "experimental"] }
 # The X-Wing key schedule, to derive a recipient's public key from its seed.
 x-wing = { version = "0.1", default-features = false, features = ["zeroize"] }
+# Hybrid signatures (`sign`): Ed25519 beside ML-DSA-65 (FIPS 204), both
+# from one seed; BLAKE3 derives the ML-DSA and X-Wing seeds and key names.
+ed25519-dalek.workspace = true
+ml-dsa = { version = "0.1", default-features = false }
+blake3.workspace = true
 # ML-KEM-768 for the X25519MLKEM768 TLS key exchange (`tls`).
 ml-kem = { version = "0.3", default-features = false, features = ["hazmat", "zeroize"], optional = true }
 rustls = { workspace = true, optional = true }
