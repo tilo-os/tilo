@@ -1215,6 +1215,13 @@ d-nd2mftjh = Window
     .w-esc = Esc
     .w-close-a-sheet-or-a-menu = Ein Blatt oder ein Menü schließen
     .w-show-this-reference = Diese Übersicht zeigen
+    .w-mini-month = Monatsübersicht
+    .w-show-all-calendars = Alle Kalender anzeigen
+    .w-connect-icloud-mail-and-calendar = iCloud Mail und Kalender verbinden
+    .w-connect-an-email-account = Ein E-Mail-Konto verbinden
+    .w-edit-the-account = Konto bearbeiten
+    .w-edit-2 = { $name } bearbeiten
+    .w-sign-in-to-again = Erneut bei { $signing_again } anmelden
 d-li3ayrd7 = Woche
 
 d-dykpzvq6 = Monat
@@ -1287,7 +1294,6 @@ d-jd6ftqrt = Moment page
     .w-every-year = Every year
     .w-does-not-repeat = Does not repeat
     .w-remind = Remind
-    .w-reminder-set = Reminder set
     .w-at-the-start = At the start
     .w-5-minutes-before = 5 minutes before
     .w-10-minutes-before = 10 minutes before
@@ -1322,6 +1328,9 @@ d-jd6ftqrt = Moment page
     .w-remove-guest = Remove guest
     .w-from-contacts = Aus den Kontakten
     .w-invite-by-email-address = Invite by email address
+    .w-join-link = Link öffnen
+    .w-min-before = { $remind_min } Min. vorher
+    .w-accepted-maybe-declined-awaiting = { $yes } zugesagt · { $maybe } vielleicht · { $no } abgesagt · { $pending } offen
 
 d-qy4w4m3w = Event page
     .w-this-event-is-still-empty = Dieser Termin ist noch leer
@@ -1351,7 +1360,6 @@ d-qy4w4m3w = Event page
     .w-every-year = Every year
     .w-does-not-repeat = Does not repeat
     .w-remind = Remind
-    .w-reminder-set = Reminder set
     .w-at-the-start = At the start
     .w-5-minutes-before = 5 minutes before
     .w-10-minutes-before = 10 minutes before
@@ -1386,6 +1394,9 @@ d-qy4w4m3w = Event page
     .w-remove-guest = Remove guest
     .w-from-contacts = Aus den Kontakten
     .w-invite-by-email-address = Invite by email address
+    .w-join-link = Link öffnen
+    .w-min-before = { $remind_min } Min. vorher
+    .w-accepted-maybe-declined-awaiting = { $yes } zugesagt · { $maybe } vielleicht · { $no } abgesagt · { $pending } offen
 
 d-vajspafs = Ausladen~present
 
@@ -1573,3 +1584,6 @@ d-k7e6vscz-start = Beginn
 d-k7e6vscz-end = Ende
 
 d-pv6zy5fc = Neu planen~present
+d-jhqpptyy = Alle Kalender anzeigen
+    .doc = Zeigt alle ausgeblendeten Kalender im Fenster wieder an.
+    .did = hat alle Kalender im Fenster wieder eingeblendet

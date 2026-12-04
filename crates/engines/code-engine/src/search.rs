@@ -333,6 +333,90 @@ pub fn relative_display(root: &Path, path: &Path) -> String {
     )
 }
 
+/// Summary of a project-wide find-and-replace pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ReplaceSummary {
+    pub files_changed: usize,
+    pub replacements: usize,
+    pub changed_paths: Vec<String>,
+}
+
+/// Replace every match of `query` with `replacement` across all text files under `root`,
+/// skipping ignored/VCS/binary files using the same rules as project search.
+pub fn replace_in_project(root: &Path, query: &Query, replacement: &str) -> ReplaceSummary {
+    let mut summary = ReplaceSummary::default();
+    if query.is_empty() {
+        return summary;
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut matched_files: Vec<PathBuf> = Vec::new();
+    walk(root, query, &cancel, &mut |msg| {
+        if let Msg::Hits(hits) = msg {
+            for hit in hits {
+                if matched_files.last() != Some(&hit.path) && !matched_files.contains(&hit.path) {
+                    matched_files.push(hit.path);
+                }
+            }
+        }
+        true
+    });
+
+    for path in matched_files {
+        let Ok(loaded) = disk::load(&path) else {
+            continue;
+        };
+        let (updated, count) = replace_text(&loaded.text, query, replacement);
+        if count == 0 {
+            continue;
+        }
+        if disk::save(&path, &updated, Some(&loaded.stamp)).is_ok() {
+            summary.files_changed += 1;
+            summary.replacements += count;
+            summary.changed_paths.push(relative_display(root, &path));
+        }
+    }
+    summary
+}
+
+/// Replace all matches of `query` in `text`, preserving original line endings.
+#[must_use]
+pub fn replace_text(text: &str, query: &Query, replacement: &str) -> (String, usize) {
+    if query.is_empty() {
+        return (text.to_owned(), 0);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut total = 0usize;
+    for chunk in text.split_inclusive('\n') {
+        let (line_body, ending) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+        let matches = line_matches(line_body, query);
+        if matches.is_empty() {
+            out.push_str(chunk);
+            continue;
+        }
+        let chars: Vec<char> = line_body.chars().collect();
+        let mut cursor = 0usize;
+        for (col, len) in matches {
+            for &ch in chars.get(cursor..col).unwrap_or(&[]) {
+                out.push(ch);
+            }
+            out.push_str(replacement);
+            cursor = col + len;
+            total += 1;
+        }
+        for &ch in chars.get(cursor..).unwrap_or(&[]) {
+            out.push(ch);
+        }
+        out.push_str(ending);
+    }
+    (out, total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

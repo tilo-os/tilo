@@ -1306,6 +1306,16 @@ action show_calendar(c: Calendars, k: Calendar) (
     d.hidden = shown_again(d.hidden, k.id())
 }
 
+/// Shows every hidden calendar in the person's window again.
+action show_all_calendars(c: Calendars) (
+    icon: .eye,
+    label: "Show all calendars",
+    did: "showed all calendars in the window",
+) {
+    let d = c.displays.first() ?? c.displays.insert(Display())
+    d.hidden = ""
+}
+
 /// Which calendars the person's window keeps out, as their ids: empty for a window that keeps
 /// none out.
 fn hidden_ids(c: Calendars) -> Text {
@@ -2843,108 +2853,122 @@ view window(c: Calendars) {
             ui.SearchButton()
         }
         sidebar: {
-            ui.NavList(selected: place) {
-                ui.NavItem("week", std.say("Week"), icon: .columns_2) {
-                    on select: set(place, "week")
+            stack(gap: .related, fill: true) {
+                ui.DatePicker(
+                    bind: picked,
+                    label: std.say("Mini month"),
+                    marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
+                ) {
+                    on change(at): go_to_day(c, at)
                 }
-                ui.NavItem("month", std.say("Month"), icon: .calendar) {
-                    on select: set(place, "month")
-                }
-                ui.NavItem("agenda", std.say("Agenda"), icon: .list) {
-                    on select: set(place, "agenda")
-                }
-                ui.NavItem("day", std.say("Day"), icon: .calendar) {
-                    on select: set(place, "day")
-                }
-                ui.NavItem("tasks", std.say("Tasks"), icon: .list_checks) {
-                    on select: set(place, "tasks")
-                }
-                if place == "tasks" {
-                    ui.NavSection(std.say("Task lists")) {
-                        ui.NavItem(
-                            "inbox",
-                            std.say("Inbox"),
-                            icon: .inbox,
-                            count: c.tasks.matching(Task.inbox).len(),
-                        ) {
-                            on select: set(smart, "inbox").then(set(task_project, .none))
-                        }
-                        ui.NavItem(
-                            "today",
-                            std.say("Today"),
-                            icon: .star,
-                            count: c.tasks.matching(Task.today).len(),
-                        ) {
-                            on select: set(smart, "today").then(set(task_project, .none))
-                        }
-                        ui.NavItem(
-                            "upcoming",
-                            std.say("Upcoming"),
-                            icon: .calendar,
-                            count: c.tasks.matching(Task.upcoming).len(),
-                        ) {
-                            on select: set(smart, "upcoming").then(set(task_project, .none))
-                        }
-                        ui.NavItem("done", std.say("Done"), icon: .circle_check) {
-                            on select: set(smart, "done").then(set(task_project, .none))
-                        }
+                ui.NavList(selected: place) {
+                    ui.NavItem("week", std.say("Week"), icon: .columns_2) {
+                        on select: set(place, "week")
                     }
-                    ui.NavSection(std.say("Projects"), add: new_project(c)) {
-                        for p in c.projects.sort_by(x -> x.order) {
+                    ui.NavItem("month", std.say("Month"), icon: .calendar) {
+                        on select: set(place, "month")
+                    }
+                    ui.NavItem("agenda", std.say("Agenda"), icon: .list) {
+                        on select: set(place, "agenda")
+                    }
+                    ui.NavItem("day", std.say("Day"), icon: .calendar) {
+                        on select: set(place, "day")
+                    }
+                    ui.NavItem("tasks", std.say("Tasks"), icon: .list_checks) {
+                        on select: set(place, "tasks")
+                    }
+                    if place == "tasks" {
+                        ui.NavSection(std.say("Task lists")) {
                             ui.NavItem(
-                                p.id(),
-                                p.name,
-                                icon: .folder,
-                                item: p,
-                                count: open_in(c, p),
+                                "inbox",
+                                std.say("Inbox"),
+                                icon: .inbox,
+                                count: c.tasks.matching(Task.inbox).len(),
                             ) {
-                                on select: set(task_project, .some(p))
+                                on select: set(smart, "inbox").then(set(task_project, .none))
+                            }
+                            ui.NavItem(
+                                "today",
+                                std.say("Today"),
+                                icon: .star,
+                                count: c.tasks.matching(Task.today).len(),
+                            ) {
+                                on select: set(smart, "today").then(set(task_project, .none))
+                            }
+                            ui.NavItem(
+                                "upcoming",
+                                std.say("Upcoming"),
+                                icon: .calendar,
+                                count: c.tasks.matching(Task.upcoming).len(),
+                            ) {
+                                on select: set(smart, "upcoming").then(set(task_project, .none))
+                            }
+                            ui.NavItem("done", std.say("Done"), icon: .circle_check) {
+                                on select: set(smart, "done").then(set(task_project, .none))
+                            }
+                        }
+                        ui.NavSection(std.say("Projects"), add: new_project(c)) {
+                            for p in c.projects.sort_by(x -> x.order) {
+                                ui.NavItem(
+                                    p.id(),
+                                    p.name,
+                                    icon: .folder,
+                                    item: p,
+                                    count: open_in(c, p),
+                                ) {
+                                    on select: set(task_project, .some(p))
+                                }
                             }
                         }
                     }
-                }
-                // The calendars: the workspace's own under their own heading, each account's
-                // under the account it comes from, so a window of several accounts says which
-                // calendar is whose. A calendar kept out of the window says so under its name,
-                // and its menu shows it again.
-                ui.NavSection(std.say("Calendars"), add: new_calendar(c)) {
-                    ui.NavItem("all", std.say("All calendars"), icon: .calendar) {
-                        on select: set(chosen, .none)
-                    }
-                    for k in c.calendars.filter(k -> k.account == "") {
-                        calendar_place(c, k, chosen, hidden)
-                    }
-                }
-                for a in c.accounts {
-                    // The account's heading wears the colour of the first calendar it holds, so
-                    // a window of several accounts says which colour is whose. A toolkit prop's
-                    // enum has no name in the language, so the chain is written here too.
-                    let first_color = c.calendars.find(k -> k.account == a.key)?.color ?? ""
-                    ui.NavSection(
-                        account_heading(a),
-                        tone: if first_color == "emerald" {
-                            .second
-                        } else if first_color == "amber" {
-                            .third
-                        } else if first_color == "red" {
-                            .fourth
-                        } else if first_color == "blue" {
-                            .fifth
-                        } else if first_color == "violet" {
-                            .sixth
-                        } else if first_color == "slate" {
-                            .seventh
-                        } else if first_color == "indigo" { .first } else { .neutral },
-                    ) {
-                        for k in c.calendars.filter(k -> k.account == a.key) {
+                    // The calendars: the workspace's own under their own heading, each account's
+                    // under the account it comes from, so a window of several accounts says which
+                    // calendar is whose. A calendar kept out of the window says so under its name,
+                    // and its menu shows it again.
+                    ui.NavSection(std.say("Calendars"), add: new_calendar(c)) {
+                        ui.NavItem("all", std.say("All calendars"), icon: .calendar) {
+                            on select: set(chosen, .none)
+                        }
+                        for k in c.calendars.filter(k -> k.account == "") {
                             calendar_place(c, k, chosen, hidden)
                         }
                     }
-                }
-                // The accounts' own settings stand here, in the window they feed: a calendar
-                // account is added, signed in again or removed without leaving Calendar.
-                ui.NavItem("accounts", std.say("Calendar accounts"), icon: .settings) {
-                    on select: set(place, "accounts")
+                    for a in c.accounts {
+                        // The account's heading wears the colour of the first calendar it holds, so
+                        // a window of several accounts says which colour is whose. A toolkit prop's
+                        // enum has no name in the language, so the chain is written here too.
+                        let first_color = c.calendars.find(k -> k.account == a.key)?.color ?? ""
+                        ui.NavSection(
+                            account_heading(a),
+                            tone: if first_color == "emerald" {
+                                .second
+                            } else if first_color == "amber" {
+                                .third
+                            } else if first_color == "red" {
+                                .fourth
+                            } else if first_color == "blue" {
+                                .fifth
+                            } else if first_color == "violet" {
+                                .sixth
+                            } else if first_color == "slate" {
+                                .seventh
+                            } else if first_color == "indigo" { .first } else { .neutral },
+                        ) {
+                            for k in c.calendars.filter(k -> k.account == a.key) {
+                                calendar_place(c, k, chosen, hidden)
+                            }
+                        }
+                    }
+                    // The accounts' own settings stand here, in the window they feed: a calendar
+                    // account is added, signed in again or removed without leaving Calendar.
+                    ui.NavItem("accounts", std.say("Calendar accounts"), icon: .settings) {
+                        on select: set(place, "accounts")
+                    }
+                    if hidden != "" {
+                        ui.NavItem("show-all", std.say("Show all calendars"), icon: .eye) {
+                            on select: show_all_calendars(c)
+                        }
+                    }
                 }
             }
         }
@@ -3026,6 +3050,12 @@ template view calendar_place(
             if k.account != "" {
                 ui.MenuItem(std.say("Sync this calendar"), icon: .refresh) {
                     on choose: sync_calendar(k)
+                }
+            }
+            ui.MenuSeparator()
+            for tone in ["indigo", "emerald", "amber", "red", "blue", "violet", "slate"] {
+                ui.MenuItem(color_label(tone), icon: .palette, checked: k.color == tone) {
+                    on choose: set_calendar_color(k, color_of(tone))
                 }
             }
         }
@@ -3243,6 +3273,21 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
                 marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
             ) {
                 on change(at): go_to_day(c, at)
+            }
+        }
+        if not space.compact {
+            spacer()
+            ui.Chip(std.say("Day"), selected: place == "day") {
+                on press: set(place, "day")
+            }
+            ui.Chip(std.say("Week"), selected: place == "week") {
+                on press: set(place, "week")
+            }
+            ui.Chip(std.say("Month"), selected: place == "month") {
+                on press: set(place, "month")
+            }
+            ui.Chip(std.say("Agenda"), selected: place == "agenda") {
+                on press: set(place, "agenda")
             }
         }
     }
@@ -3961,6 +4006,9 @@ template view event_body(e: Event) {
                 // calendar and project it is filed under, and what else is done with it.
                 row(gap: .tight, align: .center, wrap: true) {
                     ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
+                    if e.location.starts_with("https://") or e.location.starts_with("http://") {
+                        ui.Link(e.location, label: std.say("Join link"))
+                    }
                     ui.MenuButton(zone_label(e), icon: .globe) {
                         ui.MenuItem(
                             std.say("Local time"),
@@ -4030,7 +4078,18 @@ template view event_body(e: Event) {
                             }
                         }
                     }
-                    ui.MenuButton(std.say("Repeat"), icon: .repeat) {
+                    ui.MenuButton(
+                        if e.repeat == .daily {
+                            std.say("Every day")
+                        } else if e.repeat == .weekly {
+                            std.say("Every week")
+                        } else if e.repeat == .monthly {
+                            std.say("Every month")
+                        } else if e.repeat == .yearly {
+                            std.say("Every year")
+                        } else { std.say("Repeat") },
+                        icon: .repeat,
+                    ) {
                         ui.MenuItem(
                             std.say("Every day"),
                             icon: .repeat,
@@ -4066,7 +4125,13 @@ template view event_body(e: Event) {
                     ui.MenuButton(
                         if e.remind_min < 0 {
                             std.say("Remind")
-                        } else { std.say("Reminder set") },
+                        } else if e.remind_min == 0 {
+                            std.say("At the start")
+                        } else if e.remind_min == 60 {
+                            std.say("An hour before")
+                        } else if e.remind_min == 1440 {
+                            std.say("A day before")
+                        } else { std.say("{e.remind_min} min before") },
                         icon: .bell,
                     ) {
                         ui.MenuItem(
@@ -4205,6 +4270,19 @@ template view event_body(e: Event) {
                 }
             }
             section(std.say("Guests")) {
+                if not e.attendees.is_empty() {
+                    let yes = e.attendees.filter(g -> g.status == "accepted").len()
+                    let maybe = e.attendees.filter(g -> g.status == "tentative").len()
+                    let no = e.attendees.filter(g -> g.status == "declined").len()
+                    let pending = e.attendees.len() - yes - maybe - no
+                    ui.Text(
+                        std.say(
+                            "{yes} accepted · {maybe} maybe · {no} declined · {pending} awaiting",
+                        ),
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
                 // Who called the meeting stands with the people it is called to, not with what
                 // the event is filed under.
                 ui.TextInput(bind: organiser, placeholder: std.say("Organiser's email address")) {

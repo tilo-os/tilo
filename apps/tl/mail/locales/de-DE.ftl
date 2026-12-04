@@ -650,6 +650,11 @@ d-4fjgzcq6 = Zusammengeführt
     .w-show-this-reference = Diese Übersicht anzeigen
     .w-esc = Esc
     .w-close-this-list = Diese Liste schließen
+    .w-rename-label = Label umbenennen
+    .w-delete-label = Label löschen
+    .w-j = J
+    .w-k = K
+    .w-next-or-previous-conversation = Nächste oder vorherige Unterhaltung
 
 d-3k7hkyhl = Übernommene Mail
     .w-nothing-here = Nichts hier
@@ -710,6 +715,9 @@ d-gka45our = Postfächer
     .w-show-this-reference = Diese Übersicht anzeigen
     .w-esc = Esc
     .w-close-this-list = Diese Liste schließen
+    .w-j = J
+    .w-k = K
+    .w-next-or-previous-conversation = Nächste oder vorherige Unterhaltung
 
 d-zp2cy2sc = Posteingang
     .w-is = is:{ $key }
@@ -741,6 +749,12 @@ d-bbuecgsi = Unterhaltung
     .w-mute = Stumm schalten
     .w-unmute = Nicht mehr stumm
     .w-delete = Löschen
+    .w-snooze = Zurückstellen
+    .w-snooze-until-next-week = Bis nächste Woche zurückstellen
+    .w-collapse-older = Ältere einklappen
+    .w-expand-all = Alle aufklappen
+    .w-snoozed = Zurückgestellt
+    .w-this-conversation-will-return-to-your = Diese Unterhaltung kehrt in den Posteingang zurück, sobald die Zurückstellung endet.
 
 d-krn2y5tw = Nachrichten der Unterhaltung
 
@@ -819,6 +833,9 @@ d-oqpazwvc = Senden
     .w-send = Senden
     .w-add-an-account-to-send = Konto zum Senden hinzufügen
     .w-save-in-drafts = In Entwürfen speichern
+    .w-send-later = Später senden
+    .w-send-tomorrow-morning = Morgen früh senden
+    .w-cancel-scheduled-send = Geplanten Versand abbrechen
 
 d-xnczt27x-filter-latest = Empfangen
 
@@ -1067,3 +1084,18 @@ d-zxrowfbf-has_attachment = Mit Anhang
 d-mwweagkm = Nur Text~present
 
 d-lnhvmglv-notes = Notizen
+d-cfpnrazg = Bis nächste Woche zurückstellen
+    .doc = Stellt die Unterhaltung bis nächste Woche Montag um neun Uhr zurück.
+
+d-genqxxmf = Neues Label
+    .doc = Erstellt ein neues Arbeitsbereich-Label, unter dem Unterhaltungen abgelegt werden können.
+    .w-a-label-needs-a-name = Ein Label braucht einen Namen
+    .w-you-have-a-label = Es gibt bereits ein Label { $name }
+
+d-genqxxmf-name = Name
+
+d-ddkoe3c5 = Neues Label~present
+
+d-tucm6dnb = Einklappbare Nachricht
+    .w-collapse-message = Nachricht einklappen
+    .w-expand-message = Nachricht aufklappen

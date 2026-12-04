@@ -986,6 +986,38 @@ fn unread_of(d: Direct) -> Int {
     } else { 0 }
 }
 
+/// How many of `c`'s messages the person looking has not seen.
+fn unread_of_channel(c: TextChannel) -> Int {
+    if let first = first_unseen(c) {
+        c.messages.len() - c.messages.filter(m -> made_before(m, first)).len()
+    } else { 0 }
+}
+
+/// Total unread conversations across channels and direct messages.
+fn total_unread(all: Conversations, me: Actor) -> Int {
+    all.channels
+        .flat_map(
+            x -> match x {
+                c: Category => unread_in(c),
+                ch: TextChannel => if not ch.archived and first_unseen(ch) != .none {
+                    [ch]
+                } else { [] },
+                v: VoiceChannel => [],
+                d: Direct => if d.people.contains(me) and first_unseen(d) != .none {
+                    [d]
+                } else { [] },
+            },
+        )
+        .len()
+}
+
+/// Appends a formatting snippet (such as a code block or quote) into the draft being written.
+action insert_formatting(d: Draft, snippet: Text) (icon: .code, label: "Insert formatting") {
+    let cur = d.body.markdown
+    let next = if cur.trim() == "" { snippet } else { "{cur}\n{snippet}" }
+    d.body = RichText(next)
+}
+
 /// What the person is half-way through writing in `t`, as its row in the sidebar says it: the
 /// first line of their draft, and nothing for a conversation with no draft of theirs.
 fn draft_line(writing: List<Draft>, t: TextChannel | Thread | Direct) -> Option<Text> {
@@ -2269,10 +2301,13 @@ action open_model_settings(all: Conversations) (icon: .settings, label: "Open th
 /// rename keeps the place chosen and two conversations called the same stay apart.
 view sidebar(all: Conversations) {
     state shown: Text = ""
+    // Whether the keyboard reference is open.
+    state help: Bool = false
     // What the person is writing and has not sent, read once: each conversation's row says the
     // first line of its draft, so a half-written message is found again rather than lost in a
     // composer the person has to remember to open.
     let writing = all.drafts.filter(d -> writes_in(d, invoker))
+    let unread_total = total_unread(all, invoker)
     // Choosing a person makes their conversation and shows it here: the window opens what the
     // action made as a conversation of its own.
     on show(d: Direct): open(d)
@@ -2302,12 +2337,29 @@ view sidebar(all: Conversations) {
     on show supervision "Supervision": set(shown, "/assistant/supervision")
         .then(open(all, view: supervision))
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
+        sidebar_actions: {
+            ui.Button("New channel", icon: .plus, icon_only: true, key: "Ctrl+Shift+N") {
+                on press: new_channel(all)
+            }
+            ui.Button(
+                "",
+                icon: .circle_help,
+                icon_only: true,
+                accessible_name: std.say("Keyboard shortcuts"),
+                keys: ["?"],
+            ) {
+                on press: set(help, true)
+            }
+        }
         sidebar: {
             // The places: the workspace's conversations and, under them, its agent and what is
             // done here. A workspace holding no conversation yet says so where one would stand,
             // in the content: the places keep the agent, which a person reaches from the first
             // day.
             ui.NavList(selected: shown) {
+                ui.NavItem("/unread", "Unread", icon: .inbox, count: unread_total) {
+                    on select: set(shown, "/unread").then(open(all, view: unread))
+                }
                 for item in all.channels {
                     match item {
                         c: Category => {
@@ -2355,6 +2407,7 @@ view sidebar(all: Conversations) {
                                                         ch.name,
                                                         icon: .hash,
                                                         item: ch,
+                                                        count: unread_of_channel(ch),
                                                         secondary: draft_line(writing, ch),
                                                         mentions: mentions(ch),
                                                     ) {
@@ -2423,6 +2476,7 @@ view sidebar(all: Conversations) {
                                     ch.name,
                                     icon: .hash,
                                     item: ch,
+                                    count: unread_of_channel(ch),
                                     secondary: draft_line(writing, ch),
                                     mentions: mentions(ch),
                                 ) {
@@ -2478,6 +2532,7 @@ view sidebar(all: Conversations) {
                                         other.name() ?? phrase("tilolang-unnamed-member"),
                                         person: other,
                                         item: d,
+                                        count: unread_of(d),
                                         secondary: draft_line(writing, d),
                                         mentions: mentions(d),
                                     ) {
@@ -2489,6 +2544,7 @@ view sidebar(all: Conversations) {
                                         "Notes to self",
                                         icon: .bookmark,
                                         item: d,
+                                        count: unread_of(d),
                                         secondary: draft_line(writing, d),
                                         mentions: mentions(d),
                                     ) {
@@ -2564,26 +2620,196 @@ view sidebar(all: Conversations) {
             }
         }
     }
+    if help {
+        shortcuts_sheet(help)
+    }
 }
 
-/// A text channel: its messages, and a composer that can answer one of them.
+/// The keyboard reference: what a press does in Chat.
+view shortcuts_sheet(open: State<Bool>) {
+    ui.ModalDialog(
+        title: "Keyboard shortcuts",
+        icon: .circle_help,
+        open: open,
+        secondary: "Close",
+    ) {
+        on act_secondary: set(open, false)
+        on dismiss: set(open, false)
+        stack(gap: .related, padding: .related) {
+            ui.KeyHints {
+                ui.KeyHint(["Ctrl+Shift+N"], "New channel")
+                ui.KeyHint(["Ctrl+Shift+T"], "Toggle threads drawer")
+                ui.KeyHint(["Ctrl+Shift+P"], "Toggle pinned messages")
+                ui.KeyHint(["Ctrl+Shift+I"], "Toggle channel members")
+                ui.KeyHint(["Ctrl+Shift+M"], "Mute or unmute in a voice call")
+                ui.KeyHint(["Enter"], "Send message")
+                ui.KeyHint(["Shift+Enter"], "New line")
+                ui.KeyHint(["@"], "Mention someone")
+                ui.KeyHint(["?"], "Show this reference")
+                ui.KeyHint(["Esc"], "Close this list")
+            }
+        }
+    }
+}
+
+/// A text channel: its messages, a header for pins/threads/members, a docked inspector drawer
+/// for threaded replies, pins, and member presence, and a composer that can answer any message.
 view channel(c: TextChannel) {
     state replying: Option<Message> = .none
     state editing: Option<Message> = .none
     state revised: RichText = RichText("")
+    // What the channel's trailing drawer shows: "", "threads", "pins", or "members".
+    state drawer: Text = ""
+    // The thread currently open inside the trailing drawer.
+    state active_thread: Option<Thread> = .none
+    state thread_replying: Option<Message> = .none
     let all = root Conversations
-    std.transcript_by(c, c.messages, author: m -> writer_of(m), unread: first_unseen(c)) { m ->
-        channel_message(c, m, c.messages, replying, editing, revised)
-        composer: {
-            typing_here(c)
-            // The side conversations its messages started, each counted and opening where it
-            // was branched: a thread is found here without scrolling back to the message that
-            // began it.
-            if not c.threads.is_empty() {
-                section(
-                    if c.threads.len() == 1 { "1 thread" } else { "{c.threads.len()} threads" },
-                    collapsible: true,
+    let pinned_count = c.messages.filter(m -> m.pinned).len()
+    let reader_count = members(c).len()
+    ui.NavShell(
+        content_kind: .page,
+        title: meta(c).title,
+        inspector_collapse: .drawer,
+        inspector_open: drawer != "",
+    ) {
+        actions: {
+            ui.Button(
+                if c.threads.is_empty() { "Threads" } else { "Threads ({c.threads.len()})" },
+                icon: .message_square,
+                role: .plain,
+                toggled: drawer == "threads",
+                key: "Ctrl+Shift+T",
+            ) {
+                on press: set(drawer, if drawer == "threads" { "" } else { "threads" })
+            }
+            ui.Button(
+                if pinned_count == 0 { "Pins" } else { "Pins ({pinned_count})" },
+                icon: .pin,
+                role: .plain,
+                toggled: drawer == "pins",
+                key: "Ctrl+Shift+P",
+            ) {
+                on press: set(drawer, if drawer == "pins" { "" } else { "pins" })
+            }
+            ui.Button(
+                "Members ({reader_count})",
+                icon: .users,
+                role: .plain,
+                toggled: drawer == "members",
+                key: "Ctrl+Shift+I",
+            ) {
+                on press: set(drawer, if drawer == "members" { "" } else { "members" })
+            }
+            ui.SearchButton()
+        }
+        menu: {
+            ui.ContextMenu {
+                ui.MenuItem("Rename channel", icon: .pencil) {
+                    on choose: rename_channel(c)
+                }
+                ui.MenuItem("Set the topic", icon: .file_text) {
+                    on choose: set_topic(c)
+                }
+                ui.MenuItem(
+                    if c.archived { "Restore channel" } else { "Archive channel" },
+                    icon: .archive,
                 ) {
+                    on choose: archive_channel(c, archived: not c.archived)
+                }
+                if moderates(invoker) {
+                    ui.MenuSeparator()
+                    ui.MenuItem("Move up", icon: .arrow_up) {
+                        on choose: move_channel(all, c, at: (all.channels.index_of(c) ?? 0) - 1)
+                    }
+                    ui.MenuItem("Move down", icon: .arrow_down) {
+                        on choose: move_channel(all, c, at: (all.channels.index_of(c) ?? 0) + 1)
+                    }
+                    ui.MenuItem("Delete channel", icon: .trash, destructive: true) {
+                        on choose: delete_channel(all, c)
+                    }
+                }
+            }
+        }
+        content: {
+            ui.Docked {
+                foot: {
+                    stack {
+                        typing_here(c)
+                        if c.topic != "" {
+                            row(gap: .related, align: .center) {
+                                text(c.topic, role: .caption, secondary: true, fill: 1.0, truncate)
+                            }
+                        }
+                        if let d = all.drafts.find(
+                                x -> x.conversation == c and writes_in(x, invoker),
+                            ) {
+                            composer(c, c.messages, d, replying, "Message #{c.name}")
+                        }
+                    }
+                }
+                ui.VirtualList(follow_end: true, page_column: true, unseen_from: first_unseen(c)) {
+                    for m in c.messages {
+                        let made = created(m)
+                        ui.ListItem(
+                            item: m,
+                            author: writer_of(m),
+                            time: made?.at,
+                            read_by: seen_by(c, m),
+                        ) {
+                            channel_message(c, m, c.messages, replying, editing, revised)
+                        }
+                    }
+                }
+            }
+        }
+        inspector: {
+            channel_drawer(c, drawer, active_thread, thread_replying)
+        }
+    }
+}
+
+/// The trailing drawer for a text channel: threaded replies, pinned messages, or member presence.
+template view channel_drawer(
+    c: TextChannel,
+    drawer: State<Text>,
+    active_thread: State<Option<Thread>>,
+    thread_replying: State<Option<Message>>,
+) {
+    let all = root Conversations
+    ui.Scroll(fill_height: true) {
+        stack(padding: .group, gap: .related) {
+            if drawer == "threads" {
+                if let t = active_thread {
+                    row(gap: .tight, align: .center) {
+                        ui.Button("All threads", icon: .arrow_left, role: .plain, size: .small) {
+                            on press: set(active_thread, .none)
+                        }
+                        spacer()
+                        ui.Button(
+                            "Open full page",
+                            icon: .external_link,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: open(t)
+                        }
+                    }
+                    text(t.name, role: .heading)
+                    for m in t.messages {
+                        ui.Card(item: m, title: meta(m).title) {
+                            said(m)
+                        }
+                    }
+                    if let td = all.drafts.find(x -> x.conversation == t and writes_in(x, invoker)) {
+                        composer(t, t.messages, td, thread_replying, "Reply in thread")
+                    }
+                } else if c.threads.is_empty() {
+                    ui.EmptyState(
+                        "No threads yet",
+                        icon: .message_square,
+                        message: "Start a thread from any message to keep side discussions focused.",
+                    )
+                } else {
                     for t in c.threads {
                         ui.ListRow(
                             t.name,
@@ -2593,64 +2819,55 @@ view channel(c: TextChannel) {
                             icon: .message_square,
                             item: t,
                         ) {
-                            on activate: open(t)
+                            on activate: set(active_thread, .some(t))
                         }
                     }
                 }
-            }
-            // What can be done to the channel itself: its name, what it is for, the page its
-            // pins stand on, and setting it aside. A press that needs words opens the form that
-            // asks for them. What the channel is about stands beside them, so everyone reading
-            // it sees the topic without opening the menu that set it.
-            row(distribute: .end, gap: .related, align: .center, wrap: true) {
-                if c.topic != "" {
-                    text(c.topic, role: .caption, secondary: true, fill: 1.0, truncate)
-                }
-                if c.messages.any(m -> m.pinned) {
-                    ui.Button("Pinned messages", icon: .pin, size: .small, role: .plain) {
-                        on press: open(c, view: pins)
-                    }
-                }
-                // The same commands the channel's row in the sidebar offers, so either way
-                // reaches one change, and, for a moderator, where it stands among the places
-                // of the sidebar and taking it away.
-                ui.MenuButton("Channel", icon: .more_horizontal, icon_only: true) {
-                    ui.MenuItem("Rename channel", icon: .pencil) {
-                        on choose: rename_channel(c)
-                    }
-                    ui.MenuItem("Set the topic", icon: .file_text) {
-                        on choose: set_topic(c)
-                    }
-                    ui.MenuItem(
-                        if c.archived { "Restore channel" } else { "Archive channel" },
-                        icon: .archive,
-                    ) {
-                        on choose: archive_channel(c, archived: not c.archived)
-                    }
-                    if c.messages.any(m -> m.pinned) {
-                        ui.MenuItem("Pinned messages", icon: .pin) {
-                            on choose: open(c, view: pins)
-                        }
-                    }
-                    ui.MenuItem("Members", icon: .users) {
-                        on choose: open(c, view: channel_members)
-                    }
-                    if moderates(invoker) {
-                        ui.MenuSeparator
-                        ui.MenuItem("Move up", icon: .arrow_up) {
-                            on choose: move_channel(all, c, at: (all.channels.index_of(c) ?? 0) - 1)
-                        }
-                        ui.MenuItem("Move down", icon: .arrow_down) {
-                            on choose: move_channel(all, c, at: (all.channels.index_of(c) ?? 0) + 1)
-                        }
-                        ui.MenuItem("Delete channel", icon: .trash, destructive: true) {
-                            on choose: delete_channel(all, c)
+            } else if drawer == "pins" {
+                let pinned = c.messages.filter(m -> m.pinned)
+                if pinned.is_empty() {
+                    ui.EmptyState(
+                        "Nothing pinned yet",
+                        icon: .pin,
+                        message: "Pin a message from its menu to keep it here for everyone.",
+                    )
+                } else {
+                    for m in pinned {
+                        ui.Card(item: m, title: meta(m).title) {
+                            stack(gap: .tight) {
+                                for f in m.attachments {
+                                    ui.Link(f.blob, label: f.name)
+                                }
+                                said(m)
+                            }
                         }
                     }
                 }
-            }
-            if let d = all.drafts.find(x -> x.conversation == c and writes_in(x, invoker)) {
-                composer(c, c.messages, d, replying, "Message #{c.name}")
+            } else if drawer == "members" {
+                let readers = members(c)
+                ui.Section("Members ({readers.len()})") {
+                    for p in readers {
+                        row(gap: .related, align: .center) {
+                            avatar(p)
+                            stack(fill: 1.0, gap: .none) {
+                                text(p.name() ?? phrase("tilolang-unnamed-member"), role: .label)
+                                if p.kind() == .agent {
+                                    text("Agent", role: .caption, secondary: true)
+                                }
+                            }
+                            if p != invoker {
+                                ui.Button(
+                                    "Message",
+                                    icon: .message_square,
+                                    icon_only: true,
+                                    role: .plain,
+                                ) {
+                                    on press: message_person(all, p)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -3256,7 +3473,25 @@ view composer(
     let stop: Option<Action> = if let t = working_turn(said) {
         .some(host.cancel(t.record))
     } else { .none }
-    share_menu(to)
+    row(gap: .tight, align: .center, wrap: true) {
+        ui.Button("Bold", icon: .bold, icon_only: true, role: .plain, size: .small) {
+            on press: insert_formatting(draft, "**bold**")
+        }
+        ui.Button("Italic", icon: .italic, icon_only: true, role: .plain, size: .small) {
+            on press: insert_formatting(draft, "*italic*")
+        }
+        ui.Button("Inline code", icon: .code, icon_only: true, role: .plain, size: .small) {
+            on press: insert_formatting(draft, "`code`")
+        }
+        ui.Button("Code block", icon: .file_code, icon_only: true, role: .plain, size: .small) {
+            on press: insert_formatting(draft, "```\n\n```")
+        }
+        ui.Button("Quote", icon: .quote, icon_only: true, role: .plain, size: .small) {
+            on press: insert_formatting(draft, "> ")
+        }
+        spacer()
+        share_menu(to)
+    }
     std.composer_draft(
         draft,
         placeholder,

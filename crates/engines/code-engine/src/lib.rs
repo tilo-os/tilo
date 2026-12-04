@@ -72,6 +72,7 @@ use serde_json::{Value, json};
 use tilolang_engine::{JobOp, JobSink, Needs, State};
 
 pub mod disk;
+pub mod git;
 pub mod held;
 mod lang;
 mod listing;
@@ -154,6 +155,23 @@ struct SearchAsk {
 }
 
 #[derive(Deserialize)]
+struct ReplaceAsk {
+    root: String,
+    needle: String,
+    replacement: String,
+    #[serde(default)]
+    case_sensitive: bool,
+    #[serde(default)]
+    whole_word: bool,
+}
+
+#[derive(Deserialize)]
+struct GitDiffAsk {
+    root: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
 struct RunAsk {
     command: String,
     #[serde(default)]
@@ -211,6 +229,25 @@ impl tilolang_engine::Provider for CodeEngine {
                 let ask: PathAsk = read_ask(input)?;
                 let listing = read_folder(&expand(&ask.path)).map_err(|error| error.to_string())?;
                 Ok(json!({ "entries": listing_entries(&listing) }).to_string())
+            }
+            "git_status" => {
+                let ask: PathAsk = read_ask(input)?;
+                let st = git::status(&expand(&ask.path));
+                serde_json::to_string(&st).map_err(|error| error.to_string())
+            }
+            "git_diff" => {
+                let ask: GitDiffAsk = read_ask(input)?;
+                let diff = git::diff_file(&expand(&ask.root), &expand(&ask.path));
+                serde_json::to_string(&diff).map_err(|error| error.to_string())
+            }
+            "replace_project" => {
+                let ask: ReplaceAsk = read_ask(input)?;
+                let query = search::Query::new(&ask.needle)
+                    .case_sensitive(ask.case_sensitive)
+                    .whole_word(ask.whole_word);
+                let summary =
+                    search::replace_in_project(&expand(&ask.root), &query, &ask.replacement);
+                serde_json::to_string(&summary).map_err(|error| error.to_string())
             }
             other => Err(format!("`{other}` is no op this engine answers")),
         }

@@ -12,6 +12,9 @@ op "load"
 op "save"
 op "run"
 op "search"
+op "git_status"
+op "git_diff"
+op "replace_project"
 
 /// What an entry of the project is: code that is written, or a place that holds entries.
 enum EntryKind {
@@ -212,6 +215,51 @@ type SearchAsk {
     whole_word: Bool = false
 }
 
+type ReplaceProjectAsk {
+    root: Text
+    needle: Text
+    replacement: Text
+    case_sensitive: Bool = false
+    whole_word: Bool = false
+}
+
+type ReplaceProjectResult {
+    files_changed: Int = 0
+    replacements: Int = 0
+    changed_paths: List<Text>
+}
+
+type GitFileStatus {
+    path: Text = ""
+    status: Text = ""
+}
+
+type GitStatus {
+    is_repo: Bool = false
+    branch: Text = ""
+    ahead: Int = 0
+    behind: Int = 0
+    files: List<GitFileStatus>
+}
+
+type GitDiffAsk {
+    root: Text
+    path: Text
+}
+
+type GitDiffHunk {
+    kind: Text = ""
+    line: Int = 0
+    count: Int = 0
+    summary: Text = ""
+}
+
+type GitDiff {
+    added: Int = 0
+    deleted: Int = 0
+    hunks: List<GitDiffHunk>
+}
+
 type RunAsk {
     command: Text
     cwd: Text
@@ -353,6 +401,17 @@ type Project (title: folder, untitled: "Untitled project") {
     search_truncated: Bool = false
     /// What the find row of the open file last found.
     found: List<Found>
+    /// Git repository status for the project folder.
+    git_is_repo: Bool = false
+    git_branch: Text = ""
+    git_ahead: Int = 0
+    git_behind: Int = 0
+    git_files: List<GitFileStatus>
+    /// Git diff hunks for the currently inspected file.
+    git_diff_path: Text = ""
+    git_diff_added: Int = 0
+    git_diff_deleted: Int = 0
+    git_diff_hunks: List<GitDiffHunk>
     /// What the last thing the app did came to, where a person reads it.
     trouble: Text = ""
     /// Each member's own settings: a person's window, never shared.
@@ -2149,6 +2208,131 @@ fn zoom_said(p: Project) -> Text {
 
 /// One file or folder in the tree: its icon says what it is.
 // ---------------------------------------------------------------- views
+/// Refreshes Git branch and file status for the project folder on disk.
+action refresh_git(p: Project) (icon: .git_branch, label: "Refresh Git status") {
+    if p.folder == "" {
+        p.git_is_repo = false
+        p.git_branch = ""
+        p.git_ahead = 0
+        p.git_behind = 0
+        p.git_files = []
+        return
+    }
+    let ask = DiskAsk(path: p.folder)
+    match engine.call("git_status", json.encode(ask)) {
+        .ok(raw) => match json.decode<GitStatus>(raw) {
+            .ok(st) => {
+                p.git_is_repo = st.is_repo
+                p.git_branch = st.branch
+                p.git_ahead = st.ahead
+                p.git_behind = st.behind
+                p.git_files = st.files
+            }
+            .err(_) => {}
+        },
+        .err(_) => {}
+    }
+}
+
+/// Loads Git diff hunks for `entry` so changed lines show as gutter/diff indicators.
+action diff_entry(p: Project, entry: Entry) (icon: .git_branch, label: "Show Git changes") {
+    if p.folder == "" or entry.disk == "" {
+        p.git_diff_path = ""
+        p.git_diff_added = 0
+        p.git_diff_deleted = 0
+        p.git_diff_hunks = []
+        return
+    }
+    let ask = GitDiffAsk(root: p.folder, path: entry.disk)
+    match engine.call("git_diff", json.encode(ask)) {
+        .ok(raw) => match json.decode<GitDiff>(raw) {
+            .ok(d) => {
+                p.git_diff_path = entry.disk
+                p.git_diff_added = d.added
+                p.git_diff_deleted = d.deleted
+                p.git_diff_hunks = d.hunks
+            }
+            .err(_) => {}
+        },
+        .err(_) => {}
+    }
+}
+
+/// Replaces every match across all project files on disk and updates open buffers.
+action replace_in_project(
+    p: Project,
+    needle: Text,
+    replacement: Text,
+    case: Bool = false,
+    word: Bool = false,
+) uses files (icon: .pencil, label: "Replace in project") {
+    require needle != "" "Type what to find first"
+    if p.folder != "" {
+        let ask = ReplaceProjectAsk(
+            root: p.folder,
+            needle: needle,
+            replacement: replacement,
+            case_sensitive: case,
+            whole_word: word,
+        )
+        match engine.call("replace_project", json.encode(ask)) {
+            .ok(raw) => match json.decode<ReplaceProjectResult>(raw) {
+                .ok(res) => {
+                    p.trouble = "Replaced {res.replacements} matches in {res.files_changed} files"
+                }
+                .err(_) => {}
+            },
+            .err(_) => {}
+        }
+    }
+    for e in p.files.filter(x -> x.kind == .file) {
+        if e.text.contains(needle) {
+            e.text = e.text.replace(needle, replacement)
+            if p.folder != "" and e.disk != "" {
+                e.written = e.text
+            }
+        }
+    }
+}
+
+/// Detects whether a file uses CRLF or LF line endings.
+fn line_ending_of(e: Entry) -> Text {
+    if e.text.contains("\r\n") { "CRLF" } else { "LF" }
+}
+
+/// Converts a file's line endings between LF and CRLF.
+action set_line_ending(e: Entry, crlf: Bool) (icon: .file_text, label: "Line endings") {
+    let lf = e.text.replace("\r\n", "\n")
+    e.text = if crlf { lf.replace("\n", "\r\n") } else { lf }
+}
+
+/// Detects whether a file is indented with tabs, 2 spaces, or 4 spaces.
+fn indent_label_of(e: Entry) -> Text {
+    for line in e.text.split("\n").take(80) {
+        if line.starts_with("\t") {
+            return "Tabs"
+        }
+        if line.starts_with("    ") {
+            return "Spaces: 4"
+        }
+        if line.starts_with("  ") and not line.starts_with("   ") {
+            return "Spaces: 2"
+        }
+    }
+    "Spaces: 4"
+}
+
+/// Returns the Git status code (`M`, `A`, `?`, etc.) for `entry`, or empty if clean.
+fn git_status_of(p: Project, e: Entry) -> Text {
+    let rel = path_of(e)
+    for f in p.git_files {
+        if f.path == rel or f.path.ends_with("/{e.name}") {
+            return f.status
+        }
+    }
+    ""
+}
+
 view file_row(e: Entry) {
     ui.TreeViewRow(icon: if e.kind == .folder { .folder } else { .file_text }, tone: .secondary)
 }
@@ -2221,11 +2405,14 @@ view project(p: Project) {
     // The file the window shows: the first of the tree until a person chooses another, and the
     // one a search result or a problem opens.
     state opened: Option<Entry> = p.files.filter(e -> e.kind == .file).first()
-    // What stands under the code: the problems of the open file, the terminal, or the search's
-    // places.
+    // What stands under the code: problems, git changes, terminal, or search results.
     state panel: Text = "problems"
     // The line the page's go-to row holds, counted from 1 as the status line shows it.
     state goto: Text = ""
+    // Command palette and keyboard shortcuts reference dialogs.
+    state palette: Bool = false
+    state palette_query: Text = ""
+    state help: Bool = false
     std.tree(
         p,
         p.files,
@@ -2244,11 +2431,11 @@ view project(p: Project) {
         drop_files: files -> import_dropped(p, files),
     ) {
         below: {
-            explorer_footer(p)
+            explorer_footer(p, opened)
         }
         doc: {
             if let e = opened {
-                file_page(p, e, panel, goto)
+                file_page(p, e, panel, goto, palette, help)
             } else {
                 stack(gap: .related, align: .center) {
                     ui.EmptyState(
@@ -2271,11 +2458,55 @@ view project(p: Project) {
             }
         }
     }
+    if palette {
+        command_palette_sheet(p, opened, panel, palette, palette_query)
+    }
+    if help {
+        shortcuts_sheet(help)
+    }
 }
 
-/// What stands under the tree: the project's folder on this device and what it came to.
-view explorer_footer(p: Project) {
+/// What stands under the tree: symbols/outline of the open file, Git branch status, and the
+/// project's folder on this device.
+view explorer_footer(p: Project, opened: Option<Entry>) {
     stack(gap: .related) {
+        if let e = opened {
+            let syms = symbols_in(e)
+            if not syms.is_empty() {
+                ui.Section("Outline ({syms.len()})") {
+                    for sym in syms.take(40) {
+                        ui.ListRow(title: sym.words, meta: ":{sym.line + 1}", icon: .code) {
+                            on activate: reveal_line(e, sym.line, 0)
+                        }
+                    }
+                }
+            }
+        }
+        if p.git_is_repo {
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Icon(.git_branch, size: .small, secondary: true)
+                text(p.git_branch, role: .caption)
+                if not p.git_files.is_empty() {
+                    ui.Badge("{p.git_files.len()} changed", tone: .warning)
+                }
+                spacer()
+                ui.Button(
+                    "Refresh Git",
+                    icon: .refresh,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: refresh_git(p)
+                }
+            }
+        } else if p.folder != "" {
+            row(gap: .tight, align: .center) {
+                ui.Button("Check Git status", icon: .git_branch, role: .plain, size: .small) {
+                    on press: refresh_git(p)
+                }
+            }
+        }
         if p.trouble != "" {
             text(p.trouble, role: .caption, secondary: true)
         }
@@ -2287,10 +2518,25 @@ view explorer_footer(p: Project) {
     }
 }
 
-/// The open file's page: its name and state, its code, and the panel under it.
-template view file_page(p: Project, e: Entry, panel: State<Text>, goto: State<Text>) {
+/// The open file's page: breadcrumbs, its name and state, its code, and the panel under it.
+template view file_page(
+    p: Project,
+    e: Entry,
+    panel: State<Text>,
+    goto: State<Text>,
+    palette: State<Bool>,
+    help: State<Bool>,
+) {
+    let segments = path_of(e).split("/").filter(s -> s != "")
     stack(gap: .related) {
-        file_head(p, e, panel, goto)
+        if not segments.is_empty() {
+            ui.Breadcrumb(root_icon: .folder) {
+                for seg in segments {
+                    ui.BreadcrumbSegment(seg)
+                }
+            }
+        }
+        file_head(p, e, panel, goto, palette, help)
         file_code(p, e)
         if not p.found.is_empty() {
             found_list(p, e)
@@ -2298,7 +2544,7 @@ template view file_page(p: Project, e: Entry, panel: State<Text>, goto: State<Te
         if panel != "" {
             file_panel(p, e, panel)
         }
-        status_line(p, e)
+        status_line(p, e, panel)
     }
 }
 
@@ -2357,11 +2603,22 @@ template view file_code(p: Project, e: Entry) {
 
 /// The file's own line: its name, whether it changed here, what it is written in, and what can
 /// be done with it.
-template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Text>) {
+template view file_head(
+    p: Project,
+    e: Entry,
+    panel: State<Text>,
+    goto: State<Text>,
+    palette: State<Bool>,
+    help: State<Bool>,
+) {
     state replace_with: Text = ""
     let dirty = e.text != e.written
+    let git_st = git_status_of(p, e)
     row(gap: .related, align: .center, fill: 0.0, wrap: true) {
         ui.EditableLabel(bind: e.name)
+        if git_st != "" {
+            ui.Badge("Git {git_st}", tone: if git_st == "?" { .info } else { .warning })
+        }
         if dirty {
             ui.Badge("Unsaved", tone: .warning)
             ui.Button("Save", icon: .save, role: .primary, size: .small, key: "Ctrl+S") {
@@ -2442,6 +2699,9 @@ template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Te
             ui.MenuItem("Problems", icon: .triangle_alert, checked: panel == "problems") {
                 on choose: set(panel, "problems")
             }
+            ui.MenuItem("Git changes", icon: .git_branch, checked: panel == "git") {
+                on choose: diff_entry(p, e).then(set(panel, "git"))
+            }
             ui.MenuItem("Terminal", icon: .terminal, checked: panel == "terminal") {
                 on choose: set(panel, "terminal")
             }
@@ -2455,6 +2715,20 @@ template view file_head(p: Project, e: Entry, panel: State<Text>, goto: State<Te
                 on choose: toggle_bottom_panel(p)
             }
         }
+        ui.Button("Commands", icon: .terminal, icon_only: true, role: .plain, key: "Ctrl+Shift+P") {
+            on press: set(palette, true)
+        }
+        ui.Button(
+            "",
+            icon: .circle_help,
+            icon_only: true,
+            role: .plain,
+            accessible_name: std.say("Keyboard shortcuts"),
+            keys: ["?"],
+        ) {
+            on press: set(help, true)
+        }
+        ui.SearchButton()
         // The code's own text size, as the person chose it: the menu reads the setting and each
         // item is the action the same key runs.
         ui.MenuButton(zoom_said(p), icon: .zoom_in, role: .plain) {
@@ -2487,14 +2761,53 @@ view found_list(p: Project, e: Entry) {
 template view file_panel(p: Project, e: Entry, panel: State<Text>) {
     let named = if panel == "problems" {
         "Problems"
+    } else if panel == "git" {
+        "Git changes"
     } else if panel == "terminal" { "Terminal" } else { "Search results" }
     ui.Section(named) {
         if panel == "problems" {
             problems_panel(p, e)
+        } else if panel == "git" {
+            git_diff_panel(p, e)
         } else if panel == "terminal" {
             terminal_panel(p, panel)
         } else {
             search_panel(p)
+        }
+    }
+}
+
+/// Per-file Git diff gutter/hunk indicators: jump directly to any added, modified, or deleted hunk.
+view git_diff_panel(p: Project, e: Entry) {
+    stack(gap: .related) {
+        row(gap: .related, align: .center, wrap: true) {
+            ui.Button("Refresh diff", icon: .refresh, size: .small) {
+                on press: refresh_git(p).then(diff_entry(p, e))
+            }
+            if p.git_diff_path == e.disk and (p.git_diff_added > 0 or p.git_diff_deleted > 0) {
+                ui.Badge("+{p.git_diff_added}", tone: .success)
+                ui.Badge("-{p.git_diff_deleted}", tone: .danger)
+            }
+        }
+        if p.git_diff_path != e.disk or p.git_diff_hunks.is_empty() {
+            ui.EmptyState("No uncommitted changes in this file", icon: .git_branch, inline: true)
+        } else {
+            for hunk in p.git_diff_hunks {
+                ui.ListRow(
+                    title: if hunk.summary != "" {
+                        hunk.summary
+                    } else { "{hunk.kind} ({hunk.count} lines)" },
+                    meta: "line {hunk.line + 1} · {hunk.kind}",
+                    icon: if hunk.kind == "added" {
+                        .plus
+                    } else if hunk.kind == "deleted" { .minus } else { .pencil },
+                    tone: if hunk.kind == "added" {
+                        .success
+                    } else if hunk.kind == "deleted" { .danger } else { .warning },
+                ) {
+                    on activate: reveal_line(e, hunk.line, 0)
+                }
+            }
         }
     }
 }
@@ -2595,6 +2908,7 @@ fn command_said(c: Command) -> Text {
 /// The project search: what the window's search found across the project's files, and how far
 /// it got.
 view search_panel(p: Project) {
+    state project_replace: Text = ""
     stack(gap: .related) {
         row(gap: .related, align: .center, wrap: true) {
             ui.Button("Match case", toggled: p.search_case, size: .small) {
@@ -2609,6 +2923,32 @@ view search_panel(p: Project) {
                 }
             }
         }
+        if p.search_text != "" {
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.TextInput(
+                    bind: project_replace,
+                    placeholder: "Replace across project",
+                    min: 12rem,
+                ) {
+                    on submit(rep): replace_in_project(
+                        p,
+                        p.search_text,
+                        rep,
+                        p.search_case,
+                        p.search_word,
+                    )
+                }
+                ui.Button("Replace all in project", icon: .pencil, size: .small) {
+                    on press: replace_in_project(
+                        p,
+                        p.search_text,
+                        project_replace,
+                        p.search_case,
+                        p.search_word,
+                    )
+                }
+            }
+        }
         text(search_said(p), role: .caption, secondary: true)
         for hit in p.search_hits.take(200) {
             ui.ListRow(title: hit.preview, meta: "{hit.rel}:{hit.line + 1}", icon: .search) {
@@ -2618,19 +2958,37 @@ view search_panel(p: Project) {
     }
 }
 
-/// The line under the code: what the file is, where the caret stands, and what is wrong.
-template view status_line(p: Project, e: Entry) {
+/// The line under the code: Git branch, language, encoding, line endings, indentation, caret
+/// position, and diagnostics.
+template view status_line(p: Project, e: Entry, panel: State<Text>) {
     row(gap: .related, align: .center, fill: 0.0, wrap: true) {
+        if p.git_is_repo and p.git_branch != "" {
+            ui.Button(p.git_branch, icon: .git_branch, role: .plain, size: .small) {
+                on press: diff_entry(p, e).then(set(panel, "git"))
+            }
+        }
         if e.language != "" {
             text(e.language, role: .caption, secondary: true)
         }
+        text("UTF-8", role: .caption, secondary: true)
+        ui.MenuButton(line_ending_of(e), role: .plain) {
+            ui.MenuItem("LF", checked: line_ending_of(e) == "LF") {
+                on choose: set_line_ending(e, false)
+            }
+            ui.MenuItem("CRLF", checked: line_ending_of(e) == "CRLF") {
+                on choose: set_line_ending(e, true)
+            }
+        }
+        text(indent_label_of(e), role: .caption, secondary: true)
         if e.text != e.written {
             text("Unsaved changes", role: .caption, secondary: true)
         }
         let problems = file_problems(p, e)
         if not problems.is_empty() {
             let count = if problems.len() == 1 { "1 problem" } else { "{problems.len()} problems" }
-            text(count, role: .caption, secondary: true)
+            ui.Button(count, icon: .triangle_alert, role: .plain, size: .small) {
+                on press: set(panel, "problems")
+            }
         }
         let progress = server_progress(p)
         if progress != "" {
@@ -2645,6 +3003,7 @@ template view status_line(p: Project, e: Entry) {
                 }
             }
         }
+        spacer()
         text("Ln {p.answer_line + 1}, Col {p.answer_column + 1}", role: .caption, secondary: true)
     }
     let offered = suggestions(p)
@@ -2682,12 +3041,143 @@ view file_view(e: Entry) {
     // them: a file shown as a page of its own is the page the project shows beside its tree.
     state panel: Text = "problems"
     state goto: Text = ""
+    state palette: Bool = false
+    state help: Bool = false
     ui.NavShell(content_kind: .page, title: e.name) {
         content: {
             ui.Scroll(fill_height: true) {
                 page {
-                    file_page(p, e, panel, goto)
+                    file_page(p, e, panel, goto, palette, help)
                 }
+            }
+        }
+    }
+    if help {
+        shortcuts_sheet(help)
+    }
+}
+
+/// Command palette modal for running any editor or project action by keyboard.
+view command_palette_sheet(
+    p: Project,
+    opened: Option<Entry>,
+    panel: State<Text>,
+    open: State<Bool>,
+    query: State<Text>,
+) {
+    let q = query.trim().lower()
+    ui.ModalDialog(title: "Command palette", icon: .terminal, open: open, secondary: "Close") {
+        on act_secondary: set(open, false)
+        on dismiss: set(open, false)
+        stack(gap: .related, padding: .related) {
+            ui.TextInput(bind: query, placeholder: "Filter commands…")
+            if q == "" or "new file".contains(q) {
+                ui.ListRow(title: "New file", icon: .file_plus) {
+                    on activate: new_file(p).then(set(open, false))
+                }
+            }
+            if q == "" or "new folder".contains(q) {
+                ui.ListRow(title: "New folder", icon: .folder_plus) {
+                    on activate: new_folder(p).then(set(open, false))
+                }
+            }
+            if q == "" or "save all".contains(q) {
+                ui.ListRow(title: "Save all", meta: "Ctrl+Alt+S", icon: .hard_drive) {
+                    on activate: save_all(p).then(set(open, false))
+                }
+            }
+            if let e = opened {
+                if q == "" or "save".contains(q) {
+                    ui.ListRow(title: "Save file", meta: "Ctrl+S", icon: .save) {
+                        on activate: save(p, e).then(set(open, false))
+                    }
+                }
+                if q == "" or "format".contains(q) {
+                    ui.ListRow(title: "Format file", meta: "Ctrl+Shift+I", icon: .wand_sparkles) {
+                        on activate: format_file(p, e).then(set(open, false))
+                    }
+                }
+                if q == "" or "check".contains(q) or "lint".contains(q) {
+                    ui.ListRow(title: "Check file", icon: .check) {
+                        on activate: check(p, e).then(set(open, false))
+                    }
+                }
+                if q == "" or "comment".contains(q) {
+                    ui.ListRow(title: "Toggle comment", meta: "Ctrl+/", icon: .slash) {
+                        on activate: toggle_comment(e, p.answer_line).then(set(open, false))
+                    }
+                }
+                if q == "" or "git".contains(q) or "diff".contains(q) {
+                    ui.ListRow(title: "Show Git changes", icon: .git_branch) {
+                        on activate: refresh_git(p)
+                            .then(diff_entry(p, e))
+                            .then(set(panel, "git"))
+                            .then(set(open, false))
+                    }
+                }
+            }
+            if q == "" or "problems".contains(q) {
+                ui.ListRow(
+                    title: "Show Problems panel",
+                    meta: "Ctrl+Shift+M",
+                    icon: .triangle_alert,
+                ) {
+                    on activate: set(panel, "problems").then(set(open, false))
+                }
+            }
+            if q == "" or "search".contains(q) {
+                ui.ListRow(title: "Show Search panel", meta: "Ctrl+Shift+F", icon: .search) {
+                    on activate: set(panel, "search").then(set(open, false))
+                }
+            }
+            if q == "" or "terminal".contains(q) {
+                ui.ListRow(title: "Show Terminal panel", icon: .terminal) {
+                    on activate: set(panel, "terminal").then(set(open, false))
+                }
+            }
+            if q == "" or "zoom".contains(q) {
+                ui.ListRow(title: "Zoom in", meta: "Ctrl+=", icon: .zoom_in) {
+                    on activate: zoom_in(p).then(set(open, false))
+                }
+                ui.ListRow(title: "Zoom out", meta: "Ctrl+-", icon: .zoom_out) {
+                    on activate: zoom_out(p).then(set(open, false))
+                }
+                ui.ListRow(title: "Actual size", meta: "Ctrl+0", icon: .maximize) {
+                    on activate: zoom_reset(p).then(set(open, false))
+                }
+            }
+        }
+    }
+}
+
+/// The keyboard reference: what a press does in Code Editor.
+view shortcuts_sheet(open: State<Bool>) {
+    ui.ModalDialog(
+        title: "Keyboard shortcuts",
+        icon: .circle_help,
+        open: open,
+        secondary: "Close",
+    ) {
+        on act_secondary: set(open, false)
+        on dismiss: set(open, false)
+        stack(gap: .related, padding: .related) {
+            ui.KeyHints {
+                ui.KeyHint(["Ctrl+Shift+P"], "Command palette")
+                ui.KeyHint(["Ctrl+S"], "Save file")
+                ui.KeyHint(["Ctrl+Alt+S"], "Save all files")
+                ui.KeyHint(["Ctrl+G"], "Go to line")
+                ui.KeyHint(["Ctrl+Shift+F"], "Search project")
+                ui.KeyHint(["Ctrl+Shift+M"], "Show problems")
+                ui.KeyHint(["Ctrl+J"], "Toggle bottom panel")
+                ui.KeyHint(["Ctrl+/"], "Toggle comment")
+                ui.KeyHint(["Alt+Up", "Alt+Down"], "Move line up or down")
+                ui.KeyHint(["Shift+Alt+Down"], "Duplicate line")
+                ui.KeyHint(["Ctrl+Shift+K"], "Delete line")
+                ui.KeyHint(["Ctrl+Space"], "Code suggestions")
+                ui.KeyHint(["F12"], "Go to definition")
+                ui.KeyHint(["Ctrl+Shift+I"], "Format file")
+                ui.KeyHint(["Ctrl+=", "Ctrl+-", "Ctrl+0"], "Zoom in, out, or reset")
+                ui.KeyHint(["?"], "Show this reference")
             }
         }
     }

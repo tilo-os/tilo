@@ -1219,9 +1219,58 @@ d-744hb56m = Projekt
     .w-open-a-folder = Ordner öffnen…
     .w-new-file = Neue Datei
     .w-open-a-file = Datei öffnen…
+    .w-git = Git { $git_st }
+    .w-git-changes = Git-Änderungen
+    .w-commands = Befehle
+    .w-keyboard-shortcuts = Tastenkürzel
+    .w-utf-8 = UTF-8
+    .w-lf = LF
+    .w-crlf = CRLF
+    .w-command-palette = Befehlspalette
+    .w-close = Schließen
+    .w-filter-commands = Befehle filtern…
+    .w-new-folder = Neuer Ordner
+    .w-save-all = Alle speichern
+    .w-ctrl-alt-s = Strg+Alt+S
+    .w-save-file = Datei speichern
+    .w-ctrl-s = Strg+S
+    .w-format-file = Datei formatieren
+    .w-ctrl-shift-i = Strg+Umschalt+I
+    .w-check-file = Datei prüfen
+    .w-ctrl = Strg+/
+    .w-show-git-changes = Git-Änderungen anzeigen
+    .w-show-problems-panel = Problem-Bereich anzeigen
+    .w-ctrl-shift-m = Strg+Umschalt+M
+    .w-show-search-panel = Suchbereich anzeigen
+    .w-ctrl-shift-f = Strg+Umschalt+F
+    .w-show-terminal-panel = Terminalbereich anzeigen
+    .w-ctrl-2 = Strg+=
+    .w-ctrl-3 = Strg+-
+    .w-ctrl-0 = Strg+0
+    .w-ctrl-shift-p = Strg+Umschalt+P
+    .w-save-all-files = Alle Dateien speichern
+    .w-ctrl-g = Strg+G
+    .w-search-project = Projekt durchsuchen
+    .w-show-problems = Probleme anzeigen
+    .w-ctrl-j = Strg+J
+    .w-toggle-bottom-panel = Unteren Bereich umschalten
+    .w-alt-up = Alt+Auf
+    .w-alt-down = Alt+Ab
+    .w-move-line-up-or-down = Zeile nach oben oder unten verschieben
+    .w-shift-alt-down = Umschalt+Alt+Ab
+    .w-ctrl-shift-k = Strg+Umschalt+K
+    .w-ctrl-space = Strg+Leertaste
+    .w-code-suggestions = Codevorschläge
+    .w-f12 = F12
+    .w-zoom-in-out-or-reset = Vergrößern, verkleinern oder zurücksetzen
+    .w-show-this-reference = Diese Übersicht anzeigen
 
 d-6jwzz6bh = Explorer footer
     .w-a-project-in-the-workspace-alone = A project in the workspace alone
+    .w-outline = Gliederung ({ $len })
+    .w-changed = { $len } geändert
+    .w-refresh-git = Git aktualisieren
+    .w-check-git-status = Git-Status prüfen
 
 d-7yzd7qdh = Probleme panel
     .w-this-file-has-not-been-checked = This file has not been checked yet
@@ -1233,6 +1282,8 @@ d-2lxnmz5v = Suchen panel
     .w-stop = Stopp
     .w-match-case = Groß-/Kleinschreibung
     .w-whole-word = Ganzes Wort
+    .w-replace-across-project = Im gesamten Projekt ersetzen
+    .w-replace-all-in-project = Alle im Projekt ersetzen
 
 d-d3ucmsac = Gefunden
     .w-found-in-this-file = In dieser Datei gefunden
@@ -1285,6 +1336,43 @@ d-bbheeez5 = Dateiansicht
     .w-line-2 = Zeile { $value }
     .w-reload = Neu laden
     .w-replace-with = Ersetzen durch
+    .w-git = Git { $git_st }
+    .w-git-changes = Git-Änderungen
+    .w-commands = Befehle
+    .w-keyboard-shortcuts = Tastenkürzel
+    .w-utf-8 = UTF-8
+    .w-lf = LF
+    .w-crlf = CRLF
+    .w-close = Schließen
+    .w-ctrl-shift-p = Strg+Umschalt+P
+    .w-command-palette = Befehlspalette
+    .w-ctrl-s = Strg+S
+    .w-save-file = Datei speichern
+    .w-ctrl-alt-s = Strg+Alt+S
+    .w-save-all-files = Alle Dateien speichern
+    .w-ctrl-g = Strg+G
+    .w-ctrl-shift-f = Strg+Umschalt+F
+    .w-search-project = Projekt durchsuchen
+    .w-ctrl-shift-m = Strg+Umschalt+M
+    .w-show-problems = Probleme anzeigen
+    .w-ctrl-j = Strg+J
+    .w-toggle-bottom-panel = Unteren Bereich umschalten
+    .w-ctrl = Strg+/
+    .w-alt-up = Alt+Auf
+    .w-alt-down = Alt+Ab
+    .w-move-line-up-or-down = Zeile nach oben oder unten verschieben
+    .w-shift-alt-down = Umschalt+Alt+Ab
+    .w-ctrl-shift-k = Strg+Umschalt+K
+    .w-ctrl-space = Strg+Leertaste
+    .w-code-suggestions = Codevorschläge
+    .w-f12 = F12
+    .w-ctrl-shift-i = Strg+Umschalt+I
+    .w-format-file = Datei formatieren
+    .w-ctrl-2 = Strg+=
+    .w-ctrl-3 = Strg+-
+    .w-ctrl-0 = Strg+0
+    .w-zoom-in-out-or-reset = Vergrößern, verkleinern oder zurücksetzen
+    .w-show-this-reference = Diese Übersicht anzeigen
 
 d-seqze3hc = Dateis
     .w-no-files-yet = Noch keine Dateien
@@ -1360,3 +1448,186 @@ d-gswg4r75 = Bereich
 
 d-qi5bn6hf = Unteren Bereich umschalten
     .doc = Zeigt den Bereich unter dem Code wieder, wenn er verborgen ist, oder nimmt ihn weg, wenn er steht: das Umschalten des Fensters, wie es Strg+J ist.
+d-grwacanf = Projekt-Ersetzungsanfrage
+    .noun = { $count ->
+        [one] Projekt-Ersetzungsanfrage
+       *[other] Projekt-Ersetzungsanfragen
+    }
+
+d-jasejjrj = Stammordner
+
+d-wu5drs5e = Suchbegriff
+
+d-wtwwsfkf = Ersetzung
+
+d-sh5w6vvc = Groß-/Kleinschreibung beachten
+
+d-3ql26agh = Ganzes Wort
+
+d-grwacanf-filter-case_sensitive = Groß-/Kleinschreibung beachten
+
+d-grwacanf-filter-whole_word = Ganzes Wort
+
+d-s3swuvzs = Projekt-Ersetzungsergebnis
+    .noun = { $count ->
+        [one] Projekt-Ersetzungsergebnis
+       *[other] Projekt-Ersetzungsergebnisse
+    }
+
+d-7nsvqxem = Geänderte Dateien
+
+d-3hcfubs5 = Ersetzungen
+
+d-72n3njqt = Geänderte Pfade
+
+d-s3swuvzs-filter-files_changed = Geänderte Dateien
+
+d-s3swuvzs-filter-replacements = Ersetzungen
+
+d-ajgd5bnt = Git-Dateistatus
+    .noun = { $count ->
+        [one] Git-Dateistatus
+       *[other] Git-Dateistatus
+    }
+
+d-kr3worbv = Pfad
+
+d-mo7ucr2t = Status
+
+d-7zm7y3lq = Git-Status
+    .noun = { $count ->
+        [one] Git-Status
+       *[other] Git-Status
+    }
+
+d-5pzyjvq7 = Ist Git-Repository
+
+d-5yyagl7q = Branch
+
+d-ebudb4hj = Voraus
+
+d-a5gqdor4 = Zurück
+
+d-uijixwfh = Dateien
+
+d-7zm7y3lq-filter-is_repo = Ist Git-Repository
+
+d-7zm7y3lq-filter-ahead = Voraus
+
+d-7zm7y3lq-filter-behind = Zurück
+
+d-opzdka2w = Git-Diff-Anfrage
+    .noun = { $count ->
+        [one] Git-Diff-Anfrage
+       *[other] Git-Diff-Anfragen
+    }
+
+d-ywav2csg = Stammordner
+
+d-p564nhx2 = Pfad
+
+d-mkrqvwbz = Git-Diff-Abschnitt
+    .noun = { $count ->
+        [one] Git-Diff-Abschnitt
+       *[other] Git-Diff-Abschnitte
+    }
+
+d-lvx4d53u = Art
+
+d-7ibkovvm = Zeile
+
+d-rlkirf3p = Anzahl
+
+d-yfxl5amt = Zusammenfassung
+
+d-mkrqvwbz-filter-line = Zeile
+
+d-mkrqvwbz-filter-count = Anzahl
+
+d-744oqvgv = Git-Diff
+    .noun = { $count ->
+        [one] Git-Diff
+       *[other] Git-Diffs
+    }
+
+d-j6xourg7 = Hinzugefügt
+
+d-fddr5usb = Gelöscht
+
+d-vn37thbn = Abschnitte
+
+d-744oqvgv-filter-added = Hinzugefügt
+
+d-744oqvgv-filter-deleted = Gelöscht
+
+d-rbbzdimw = Git-Repository
+    .doc = Git-Repository-Status für den Projektordner.
+
+d-xfwusjm6 = Git-Branch
+
+d-esc2izif = Git voraus
+
+d-u3s5qxca = Git zurück
+
+d-gr5rwpvk = Git-Dateien
+
+d-micyvevb = Git-Diff-Pfad
+    .doc = Git-Diff-Abschnitte für die aktuell betrachtete Datei.
+
+d-b2kkdpww = Git hinzugefügt
+
+d-aqk4fg5o = Git gelöscht
+
+d-rlemwyd2 = Git-Diff-Abschnitte
+
+d-a34gxw47-filter-git_is_repo = Git-Repository
+
+d-a34gxw47-filter-git_ahead = Git voraus
+
+d-a34gxw47-filter-git_behind = Git zurück
+
+d-a34gxw47-filter-git_diff_added = Git hinzugefügt
+
+d-a34gxw47-filter-git_diff_deleted = Git gelöscht
+
+d-bo6zx7rk = Git-Status aktualisieren
+    .doc = Aktualisiert Branch- und Dateistatus für den Projektordner.
+
+d-4c5mqhak = Git-Änderungen anzeigen
+    .doc = Lädt Git-Diff-Abschnitte für die geöffnete Datei als Änderungsindikatoren.
+
+d-4c5mqhak-entry = Eintrag
+
+d-b2xtkoqx = Im Projekt ersetzen
+    .doc = Ersetzt alle Treffer in allen Projektdateien und aktualisiert offene Puffer.
+    .w-type-what-to-find-first = Zuerst einen Suchbegriff eingeben
+
+d-b2xtkoqx-needle = Suchbegriff
+
+d-b2xtkoqx-replacement = Ersetzung
+
+d-b2xtkoqx-case = Groß-/Kleinschreibung
+
+d-b2xtkoqx-word = Ganzes Wort
+
+d-36wjkqib = Zeilenenden
+    .doc = Wandelt die Zeilenenden einer Datei zwischen LF und CRLF um.
+
+d-36wjkqib-crlf = CRLF
+
+d-743mpgsy = Zeilenende
+    .w-crlf = CRLF
+    .w-lf = LF
+
+d-kj56c6wd = Einrückung
+    .w-tabs = Tabs
+    .w-spaces-4 = Leerzeichen: 4
+    .w-spaces-2 = Leerzeichen: 2
+
+d-w7r6lr5m = Im Projekt ersetzen~present
+
+d-6sjegenm = Git-Änderungen
+    .w-refresh-diff = Diff aktualisieren
+    .w-no-uncommitted-changes-in-this-file = Keine ungespeicherten Git-Änderungen in dieser Datei
+    .w-lines = { $kind } ({ $count } Zeilen)
+    .w-line = Zeile { $value } · { $kind }

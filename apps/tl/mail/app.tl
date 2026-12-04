@@ -1545,9 +1545,21 @@ action snooze_until_tomorrow(t: Thread) uses time (icon: .clock, label: "Snooze 
     snooze(t, Time.parse("tomorrow 9am", near: now) ?? now + 18h)
 }
 
+/// Puts the conversation away until next week, Monday morning at nine.
+action snooze_next_week(t: Thread) uses time (icon: .clock, label: "Snooze until next week") {
+    snooze(t, now + 7d)
+}
+
 /// Brings a snoozed conversation back now, whatever its moment was: it is in the inbox again.
 action unsnooze(t: Thread) (icon: .inbox, label: "Bring back") {
     t.snoozed_until = Time("1970-01-01T00:00:00Z")
+}
+
+/// Creates a new workspace label so conversations can be filed under it.
+action new_label(m: Mail, name: Text) (icon: .tag, label: "New label") {
+    require name != "" "A label needs a name"
+    require not m.labels.any(x -> x.name == name) "You have a label {name}"
+    m.labels.insert(Label(name: name))
 }
 
 /// Gives the conversation a label, or takes one away: `on` says which. The label joins the
@@ -2249,16 +2261,22 @@ view unified(m: Mail) {
                         on select: set(query, "outbox")
                     }
                 }
-                if not m.labels.is_empty() {
-                    ui.NavSection("Labels") {
-                        for l in m.labels {
-                            ui.NavItem(
-                                label_query(l.name),
-                                l.name,
-                                icon: .tag,
-                                count: everywhere(m, label_query(l.name)).len(),
-                            ) {
-                                on select: set(query, label_query(l.name))
+                ui.NavSection("Labels", add: new_label(m)) {
+                    for l in m.labels {
+                        ui.NavItem(
+                            label_query(l.name),
+                            l.name,
+                            icon: .tag,
+                            count: everywhere(m, label_query(l.name)).len(),
+                        ) {
+                            on select: set(query, label_query(l.name))
+                            menu: {
+                                ui.MenuItem("Rename label", icon: .pencil) {
+                                    on choose: rename_label(m, l)
+                                }
+                                ui.MenuItem("Delete label", icon: .trash, destructive: true) {
+                                    on choose: delete_label(m, l)
+                                }
                             }
                         }
                     }
@@ -2319,6 +2337,7 @@ view shortcuts_sheet(open: State<Bool>) {
         on dismiss: set(open, false)
         stack(gap: .related, padding: .related) {
             ui.KeyHints {
+                ui.KeyHint(["J", "K"], "Next or previous conversation")
                 ui.KeyHint(["C"], "New message")
                 ui.KeyHint(["R"], "Reply")
                 ui.KeyHint(["A"], "Reply all")
@@ -2912,10 +2931,14 @@ fn unfiled(d: Draft) -> Text {
 /// in the trash offers to delete it permanently, behind a confirmation, since nothing undoes it.
 view conversation(t: Thread) {
     state draft: Text
+    // When a conversation holds several messages, older ones start folded so the latest stands
+    // ready; this toggle opens every message at once or folds the older ones back.
+    state all_expanded: Bool = false
     let m = root Mail
     // A conversation no account of this workspace sent has nothing to reply from, so its window
     // keeps no reply bar rather than an empty one.
     let answered = can_answer(t)
+    let is_snoozed = t.snoozed_until > Time("1970-01-01T00:00:00Z")
     ui.NavShell(content_kind: .page, title: t.subject) {
         // What a person does with the conversation while reading it: the same presses the list's
         // menus offer for a chosen row, at the window's header where the reading is.
@@ -2955,6 +2978,33 @@ view conversation(t: Thread) {
             ) {
                 on press: mark_read(t, not t.unread)
             }
+            ui.MenuButton("Snooze", icon: .clock, icon_only: true) {
+                ui.MenuItem("Snooze an hour", icon: .clock) {
+                    on choose: snooze_an_hour(t)
+                }
+                ui.MenuItem("Snooze until tomorrow", icon: .clock) {
+                    on choose: snooze_until_tomorrow(t)
+                }
+                ui.MenuItem("Snooze until next week", icon: .clock) {
+                    on choose: snooze_next_week(t)
+                }
+                if is_snoozed {
+                    ui.MenuSeparator()
+                    ui.MenuItem("Bring back", icon: .inbox) {
+                        on choose: unsnooze(t)
+                    }
+                }
+            }
+            if t.messages.len() > 1 {
+                ui.Button(
+                    if all_expanded { "Collapse older" } else { "Expand all" },
+                    icon: if all_expanded { .chevron_up } else { .chevron_down },
+                    icon_only: true,
+                    toggled: all_expanded,
+                ) {
+                    on press: set(all_expanded, not all_expanded)
+                }
+            }
         }
         // The conversation's own commands wait behind the window's one More: its rows
         // stand first, the header's overflow under them.
@@ -2977,7 +3027,10 @@ view conversation(t: Thread) {
                 ui.MenuItem("Snooze until tomorrow", icon: .clock) {
                     on choose: snooze_until_tomorrow(t)
                 }
-                if t.snoozed_until > Time("1970-01-01T00:00:00Z") {
+                ui.MenuItem("Snooze until next week", icon: .clock) {
+                    on choose: snooze_next_week(t)
+                }
+                if is_snoozed {
                     ui.MenuItem("Bring back", icon: .inbox) {
                         on choose: unsnooze(t)
                     }
@@ -3011,14 +3064,44 @@ view conversation(t: Thread) {
                             reply_bar(t, draft)
                         }
                     }
-                    conversation_messages(t)
+                    stack(fill, gap: .none) {
+                        conversation_meta(t, is_snoozed)
+                        expandable_messages(t, all_expanded)
+                    }
                 }
             } else {
                 stack(fill, gap: .none) {
                     if t.boxes.any(b -> b == "trash") {
                         trash_offer(t)
                     }
-                    conversation_messages(t)
+                    conversation_meta(t, is_snoozed)
+                    expandable_messages(t, all_expanded)
+                }
+            }
+        }
+    }
+}
+
+/// Snooze notice and label chips for an open conversation, shown only when present.
+template view conversation_meta(t: Thread, is_snoozed: Bool) {
+    if is_snoozed {
+        stack(padding: .related) {
+            ui.Banner(
+                "Snoozed",
+                message: "This conversation will return to your inbox when its snooze ends.",
+                kind: .info,
+                icon: .clock,
+                action: "Bring back",
+            ) {
+                on act: unsnooze(t)
+            }
+        }
+    }
+    if not t.labels.is_empty() {
+        row(gap: .tight, padding: .related, wrap: true) {
+            for name in t.labels {
+                ui.Chip(name, icon: .tag) {
+                    on remove: label(t, name, false)
                 }
             }
         }
@@ -3059,6 +3142,63 @@ view conversation_messages(t: Thread) {
         for m in t.messages {
             ui.ListItem(item: m) {
                 message(m)
+            }
+        }
+    }
+}
+
+/// Multi-message conversation list where earlier messages start folded to a compact header row
+/// and expand on click, while the newest message starts expanded.
+template view expandable_messages(t: Thread, all_expanded: Bool) {
+    let newest = t.messages.last()
+    let collapsible = t.messages.len() > 1
+    ui.VirtualList(page_column: true, at_measure: true) {
+        for m in t.messages {
+            let start_open = all_expanded or not collapsible or newest == .some(m)
+            ui.ListItem(item: m) {
+                if collapsible {
+                    foldable_message(m, start_open)
+                } else {
+                    message(m)
+                }
+            }
+        }
+    }
+}
+
+/// A message inside a multi-message conversation that can fold to a compact sender + preview row.
+view foldable_message(m: Message, initially_open: Bool) {
+    state toggled: Bool = false
+    let is_open = if toggled { not initially_open } else { initially_open }
+    if is_open {
+        stack(gap: .tight) {
+            row(distribute: .end) {
+                ui.Button("Collapse message", icon: .chevron_up, role: .plain, size: .small) {
+                    on press: set(toggled, not toggled)
+                }
+            }
+            message(m)
+        }
+    } else {
+        let who = contacts.for_address(contacts.book, sender_address(m.from))
+        let sender_label = if m.from_name == "" { m.from } else { m.from_name }
+        let preview = as_lines(m.body).trim().replace("\n", " ")
+        row(gap: .related, align: .center) {
+            ui.Avatar(name: sender_label, picture: who?.photo ?? "")
+            ui.Text(sender_label, role: .subheading)
+            ui.Text(
+                preview.slice(0, preview.len().min(80)),
+                role: .caption,
+                secondary: true,
+                fill: 1.0,
+                truncate,
+            )
+            if not m.attachments.is_empty() {
+                ui.Icon(.paperclip, size: .small, secondary: true)
+            }
+            ui.Time(m.received, role: .caption, past: true, secondary: true)
+            ui.Button("Expand message", icon: .chevron_down, icon_only: true, role: .plain) {
+                on press: set(toggled, not toggled)
             }
         }
     }
@@ -3628,6 +3768,16 @@ template view send_row(mail: Mail, d: Draft) {
         } else {
             ui.Button("Save in Drafts", icon: .cloud, icon_only: space.compact) {
                 on press: save_to_drafts(mail, d)
+            }
+            ui.MenuButton("Send later", icon: .clock, icon_only: true) {
+                ui.MenuItem("Send tomorrow morning", icon: .clock) {
+                    on choose: send_in_the_morning(d)
+                }
+                if d.send_at > Time("1970-01-01T00:00:00Z") {
+                    ui.MenuItem("Cancel scheduled send", icon: .undo_2) {
+                        on choose: cancel_later(d)
+                    }
+                }
             }
             ui.Button("Send", icon: .send, key: "Ctrl+Enter") {
                 on press: send(d)
