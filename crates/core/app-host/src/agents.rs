@@ -1223,22 +1223,30 @@ impl ServerAgents {
     }
 
     /// Take every turn the agents' triggers ask of them ([`triggered`]) until the host stops,
-    /// and keep the list of agents whose answer a trigger reaches as their workspaces' records
-    /// say.
+    /// keep the list of agents whose answer a trigger reaches as their workspaces' records say,
+    /// and trigger background distillation when synced Mac/iPhone device context arrives.
     pub async fn run(self) {
         let Some(mut asked) = self.answers.lock_recover().take() else {
             return;
         };
         let mut writes = self.workspaces.document_writes();
+        let mut device_context = PersonServices::of(&self.workspaces).device_context_changes();
         let mut known = None;
         Box::pin(self.read_answering(&mut known)).await;
+        Box::pin(self.distill_all_device_contexts()).await;
         // Where agents run is looked at again now and then, with nothing written meanwhile: a
         // certificate this device's person issued is renewed before it runs out.
         let mut again = tokio::time::interval(RUNS_ON_AGAIN);
         again.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = again.tick() => Box::pin(self.read_answering(&mut known)).await,
+                _ = again.tick() => {
+                    Box::pin(self.read_answering(&mut known)).await;
+                    Box::pin(self.distill_all_device_contexts()).await;
+                }
+                Ok(()) = device_context.changed() => {
+                    Box::pin(self.distill_all_device_contexts()).await;
+                }
                 answer = asked.recv() => {
                     let Some(Answer { workspace, agent, place, event, saver, invocation, started, reports }) = answer else {
                         return;
@@ -1257,6 +1265,13 @@ impl ServerAgents {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                 },
             }
+        }
+    }
+
+    async fn distill_all_device_contexts(&self) {
+        for workspace in self.workspaces.described().await {
+            let id = workspace.id().to_string();
+            self.maybe_distill_device_contexts(&id).await;
         }
     }
 
@@ -1767,13 +1782,16 @@ impl ServerAgents {
                 progress.began();
                 let web = self.web(workspace);
                 // What this server keeps of what was learned about the person, where the turn
-                // is their own keeper's conversation with the agent, plus personal/workspace
-                // skills and any sub-agent supervision brief.
+                // is their own private conversation with the agent, plus personal/workspace
+                // skills, live assistant context (day, device context, knowledge recall,
+                // connections, initiative), and any sub-agent supervision brief.
                 let mut told_parts = Vec::new();
+                let mut has_learned = false;
                 if let Some(known) = learned::learned_for(&self.workspaces, workspace, &turn).await
                 {
                     let s = learned::told(&known);
                     if !s.is_empty() {
+                        has_learned = true;
                         told_parts.push(s);
                     }
                 }
@@ -1792,6 +1810,20 @@ impl ServerAgents {
                 if !sup_text.is_empty() {
                     told_parts.push(sup_text);
                 }
+                let mut live_request: Option<String> = None;
+                if turn.private
+                    && !turn.agent.is_sub()
+                    && turn.agent.acts_for == turn.person
+                    && let Ok(owner) = assistant::person_of(&turn.agent.acts_for)
+                {
+                    let (system_add, enriched) = self
+                        .live_assistant_context(workspace, &turn, owner, has_learned)
+                        .await;
+                    if !system_add.is_empty() {
+                        told_parts.push(system_add);
+                    }
+                    live_request = enriched;
+                }
                 let told = (!told_parts.is_empty()).then(|| told_parts.concat());
                 let loop_config = turn_loop::TurnLoopConfig::standard(
                     tilo_agent_session::model::CallCause::turn(),
@@ -1805,6 +1837,7 @@ impl ServerAgents {
                     going,
                     Beside {
                         told,
+                        live_request,
                         web,
                         keeping,
                         progress,
@@ -1839,6 +1872,152 @@ impl ServerAgents {
             usage.as_invocation_keeps(cost, summary.as_deref()),
             failed,
         )
+    }
+
+    /// Assemble cache-stable assistant capability instructions and per-turn live context
+    /// (timezone/day schedule, synced Mac/iPhone dossier & open loops, knowledge graph recall,
+    /// connected Mail/Calendar/MCP accounts, team sub-agents, waiting initiative proposals, and
+    /// onboarding guide) for a person's private conversation with their primary assistant.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "gathers workspace agents, shortcuts, connections, device context, knowledge recall, and intro snapshot for one turn"
+    )]
+    async fn live_assistant_context(
+        &self,
+        workspace: &str,
+        turn: &Turn,
+        owner: [u8; 32],
+        has_learned: bool,
+    ) -> (String, Option<String>) {
+        let services = PersonServices::of(&self.workspaces);
+        let owner_own = turn_context::owns_workspace(&self.workspaces, &owner, workspace);
+        let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+        let team = match self
+            .read::<WorkspaceAgents>(workspace, AGENTS_OWNER, &record)
+            .await
+        {
+            Ok(Some(team_doc)) => {
+                let by_id: BTreeMap<String, Agent> = team_doc
+                    .agents
+                    .into_iter()
+                    .map(|a| (a.id.0.clone(), a))
+                    .collect();
+                turn_context::team_snapshots_for(&by_id, &turn.agent.id.0)
+            }
+            _ => Vec::new(),
+        };
+        let workspace_shortcuts: Vec<tilo_automation::Shortcut> = self
+            .workspaces
+            .described()
+            .await
+            .into_iter()
+            .find(|d| d.id().to_string() == workspace)
+            .map(|d| tilo_automation::decode_saved(&d.shortcuts))
+            .unwrap_or_default();
+        let owner_hex = hex::encode(owner);
+        let initiative_snapshot = self
+            .initiative
+            .as_ref()
+            .map(|init| init.snapshot_for_turn(workspace, &owner_hex));
+        let live = turn_context::read_live_turn_day(
+            &self.workspaces,
+            workspace,
+            owner,
+            &turn.request,
+            None,
+            workspace_shortcuts,
+            team,
+            initiative_snapshot,
+        )
+        .await;
+        let connections = services
+            .person_live_connections_summary(&owner, Some(workspace))
+            .await;
+        let has_mail = !connections.mail_accounts.is_empty();
+        let has_calendars = !connections.calendar_accounts.is_empty();
+        let has_mcp = !connections.mcp_ready.is_empty();
+        let has_vault = !connections.vault_services.is_empty();
+        let has_imessage = services.imessage().is_some();
+        let has_device_context = live.device_context.is_some();
+        let flags = turn_context::TurnContextFlags {
+            mail: has_mail,
+            mail_connect: !has_mail,
+            calendars: has_calendars,
+            calendar_connect: !has_calendars,
+            connections: has_mcp,
+            vault_uses: has_vault,
+            imessage: has_imessage,
+            device_context: has_device_context,
+            knowledge: owner_own,
+            events: true,
+            initiative: self.initiative.is_some(),
+            shortcuts: true,
+            skills: true,
+            team: true,
+            shell: true,
+            harnesses: self
+                .coders
+                .as_ref()
+                .map(|c| c.harnesses())
+                .unwrap_or_default(),
+        };
+        let intro_guide = if owner_own
+            && matches!(
+                live.day.intro,
+                tilo_actions::remote::person_day::Intro::Going { .. }
+            ) {
+            let device_sources = live
+                .device_context
+                .as_ref()
+                .map(|(_, srcs)| srcs.iter().map(|s| s.as_str().to_owned()).collect())
+                .unwrap_or_default();
+            let snapshot = intro::IntroSnapshot {
+                day: live.day.clone(),
+                zone: live.zone.clone(),
+                setup: intro::IntroSetup {
+                    learned: has_learned,
+                    events: live.has_events,
+                    telling: live.has_telling,
+                },
+                accounts: intro::IntroAccounts {
+                    mail: has_mail,
+                    calendar: has_calendars,
+                },
+                has_instruction: turn.agent.told().is_some(),
+                own_main_thread: true,
+                person_wrote_first: turn.typed,
+                profile_name: None,
+                device_context_sources: device_sources,
+            };
+            intro::build_intro_guide(&snapshot, live.now_ms)
+        } else {
+            None
+        };
+        let system_add = turn_context::system_additions(turn, &flags, owner_own);
+        let has_any_live = live.time.is_some()
+            || live.workspace_snapshot.is_some()
+            || live.device_context.is_some()
+            || live.knowledge_recall.is_some()
+            || intro_guide.is_some()
+            || has_mail
+            || has_calendars
+            || has_mcp
+            || has_vault;
+        let enriched = has_any_live.then(|| {
+            turn_context::attach_live_context_with_device(
+                false,
+                live.time.as_deref(),
+                (has_mail || has_calendars || has_mcp || has_vault)
+                    .then_some(live.live_connections.as_deref())
+                    .flatten(),
+                live.workspace_snapshot.as_deref(),
+                live.device_context.as_ref(),
+                live.knowledge_recall.as_deref(),
+                intro_guide.as_deref(),
+                &turn.request,
+            )
+        });
+        (system_add, enriched)
     }
 
     /// The summary `turn`'s conversation holds now, as its agent reads it: what the next
@@ -2999,6 +3178,7 @@ async fn invoke_at(
 /// how far it tells its follower it got.
 struct Beside<'a> {
     told: Option<String>,
+    live_request: Option<String>,
     web: web_search::Web,
     keeping: Option<&'a learned::Keeping>,
     progress: &'a TurnProgress,
@@ -3053,6 +3233,7 @@ async fn work(
 ) -> (Outcome, u64, TurnUsage) {
     let Beside {
         told,
+        live_request,
         web,
         keeping,
         progress,
@@ -3107,7 +3288,10 @@ async fn work(
         round_time: TURN_TIME,
         allow_silent: loop_config.allow_silent(),
         key: format!("{}:{}", turn.agent.id.0, turn.cause),
-        ..tilo_agent_turn::Asked::new(instructions, turn.request.clone())
+        ..tilo_agent_turn::Asked::new(
+            instructions,
+            live_request.unwrap_or_else(|| turn.request.clone()),
+        )
     };
     let agent = turn.agent.id.0.clone();
     let is_sub = turn.agent.is_sub();

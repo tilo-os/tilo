@@ -56,7 +56,7 @@ const AGENT_VERBS: [VerbSpec; 5] = [
     ),
     (
         person_device_context::OPEN_LOOPS,
-        "List tracked open loops (open tasks, waiting-on-others, needs-verification, and optionally recently resolved/dismissed loops) with IDs and evidence.",
+        "List the full distilled executive world model: Company Diagram & Proposed Tilo Agents, Chairman Ownership Debate & Candor, CEO Decision Queue, Pre-Meeting Dossiers, Stakeholder Radar, Delegations, Plans, Blockers, and tracked open loops with IDs and evidence.",
         Read,
         &[opt(
             "includeClosed",

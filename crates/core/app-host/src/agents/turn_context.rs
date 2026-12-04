@@ -103,8 +103,11 @@ pub const DEVICE_CONTEXT_TOLD: &str = " Private context synced from your person'
      lives on `so.tilo.assistant/assistant.context` (`#status`, `#read({section?, deviceId?})`, \
      `#search({query, source?, limit?})`, `#open-loops({includeClosed?})`, \
      `#resolve-loop({loopRef, status?, evidence?, snoozeHours?})`). A verified personal profile, \
-     snapshot freshness age, and tracked Open Loops (`[OPEN]`, `[WAITING-ON-OTHER]`, `[VERIFY]` \
-     with `[id: loop-...]`) are given in each turn. CRITICAL FRESHNESS RULE: BEFORE reminding \
+     Company Diagram & Proposed Tilo Assistant Agents, Chairman vs. CEO Ownership Debate & \
+     Candor, CEO Decision Queue, Pre-Meeting Dossiers, Stakeholder Health Radar, Delegation \
+     Ledger, snapshot freshness age, and tracked Open Loops (`[OPEN]`, `[WAITING-ON-OTHER]`, \
+     `[VERIFY]` with `[id: loop-...]`) are given in each turn and readable in full via \
+     `#open-loops`. CRITICAL FRESHNESS RULE: BEFORE reminding \
      your person about any unpaid bill, invoice, reply, or deadline from a Mac snapshot, \
      cross-check connected live Mail (`mail/mail.accounts#search`), live Calendar, or connected \
      MCPs first to see if a receipt, confirmation, or reply already arrived. Whenever live \
@@ -143,6 +146,18 @@ pub const EVENTS_TOLD: &str = " Scheduled reminders and recurring assistant wake
 pub const INITIATIVE_TOLD: &str = " Background watches and proactive proposals live on \
      `tilo.initiative` (`tilo.initiative/look-round#{read,set}` and \
      `tilo.initiative/proposals#{list,propose}`).";
+
+pub const KNOWLEDGE_TOLD: &str = " Your person's controlled, folder-backed, bi-temporal \
+     knowledge graph lives on `so.tilo.assistant/assistant.knowledge` (`#recall`, `#graph`, \
+     `#read-between-lines`, `#status`, `#define-concept`, `#upsert-entity`, `#merge-entities`, \
+     `#assert-claim`, `#supersede-claim`, `#ingest-update`, `#sync-disk`). ALWAYS check \
+     `#recall`, `#graph`, or `#read-between-lines` before slow multi-file or inbox browsing when \
+     answering questions about entities, terms/definitions, history (`asOf`), tensions, or \
+     downstream impact. Immediately after meetings, ticket changes, emails, or decisions, call \
+     `so.tilo.assistant/assistant.knowledge#ingest-update` with a real `sourceRef` so mastered \
+     entities, bi-temporal claims, and Markdown mirrors stay current. Never overwrite \
+     `Person`-confirmed definitions or claims — surface any flagged `authority-conflict` or \
+     `competing-claim` honestly.";
 
 /// Bounded TTL caches shared across turns and background workers in [`super::ServerAgents`].
 pub struct AgentCaches {
@@ -187,6 +202,7 @@ pub struct TurnContextFlags {
     pub vault_uses: bool,
     pub imessage: bool,
     pub device_context: bool,
+    pub knowledge: bool,
     pub events: bool,
     pub initiative: bool,
     pub shortcuts: bool,
@@ -315,6 +331,7 @@ pub fn system_additions(turn: &Turn, flags: &TurnContextFlags, owner_own: bool) 
         flags.vault_uses.then_some(VAULT_USES_TOLD),
         flags.imessage.then_some(IMESSAGE_TOLD),
         flags.device_context.then_some(DEVICE_CONTEXT_TOLD),
+        flags.knowledge.then_some(KNOWLEDGE_TOLD),
         flags.events.then_some(EVENTS_TOLD),
         flags.initiative.then_some(INITIATIVE_TOLD),
         flags.shortcuts.then_some(super::shortcuts::TOLD),
@@ -328,12 +345,12 @@ pub fn system_additions(turn: &Turn, flags: &TurnContextFlags, owner_own: bool) 
     let coding_hint = if flags.team && turn.agent.sub.is_none() {
         let inline_part = if flags.shell {
             " For quick coding, scripts, repo Q&A, or 1-2 file fixes directly in Chat, call \
-             `tilo.team/team#start` with `inline: true` (and optional `folder`) so a \
+             `sub-agents/team#start-sub-agent` with `inline: true` (and optional `folder`) so a \
              fast native inline coder runs in-process over workspace files and `terminal#run` and \
              returns its verified answer in this turn (do not pass `reply_if_ok` with `inline: true`)."
         } else {
             " For quick code inspection or 1-2 file workspace edits directly in Chat, call \
-             `tilo.team/team#start` with `inline: true` (and optional `folder`) to run \
+             `sub-agents/team#start-sub-agent` with `inline: true` (and optional `folder`) to run \
              a fast native inline coder in-process and get its result directly in this turn (do \
              not pass `reply_if_ok` with `inline: true`)."
         };
@@ -349,7 +366,7 @@ pub fn system_additions(turn: &Turn, flags: &TurnContextFlags, owner_own: bool) 
             format!(
                 "{inline_part} For larger multi-file features, deep refactors, long test loops, or \
                  isolated git branches, pass `coding: {{repository, harness?, branch?, base?}}` \
-                 (without `inline`) on `tilo.team/team#start` (with `reply_if_ok` in 1 \
+                 (without `inline`) on `sub-agents/team#start-sub-agent` (with `reply_if_ok` in 1 \
                  round; configured harnesses: {listed})."
             )
         }
@@ -491,7 +508,7 @@ pub fn format_workspace_snapshot(data: &SnapshotData<'_>) -> Option<String> {
         use tilo_workspace_agent::sub::Stands;
         lines.push(format!(
             "- Team sub-agents: {}",
-            format_capped(data.team, 8, "; ", Some("tilo.team/team#status"), |m| {
+            format_capped(data.team, 8, "; ", Some("sub-agents/team#read"), |m| {
                 let s = match m.stands {
                     Stands::Working => "working",
                     Stands::NeedsPerson => "needs-person",
@@ -528,17 +545,23 @@ pub struct LiveTurnDay {
     pub now_ms: i64,
     pub time: Option<String>,
     pub device_context: Option<(String, Vec<ContextSource>)>,
+    pub knowledge_recall: Option<String>,
     pub live_connections: Option<String>,
     pub workspace_snapshot: Option<String>,
     pub has_events: bool,
     pub has_telling: bool,
 }
 
-/// Read live per-turn day, device context, connections summary, and workspace snapshot for a private turn.
+/// Read live per-turn day, device context, knowledge recall, connections summary, and workspace snapshot for a private turn.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "gathers all live turn-start context inputs in one blocking fan-in"
+)]
 pub async fn read_live_turn_day(
     workspaces: &Workspaces,
     workspace: &str,
     keeper: [u8; 32],
+    turn_query: &str,
     listed_events: Option<Vec<EventView>>,
     workspace_shortcuts: Vec<Shortcut>,
     team: Vec<TeamMemberSnapshot>,
@@ -552,28 +575,39 @@ pub async fn read_live_turn_day(
     let live_connections = Some(connections_summary.format_for_turn());
 
     let ws_owned = workspace.to_owned();
+    let query_owned = turn_query.to_owned();
     let services_bg = services.clone();
     let blocking = tokio::task::spawn_blocking(move || {
         let day_zone = services_bg.person_day_and_zone_in(&keeper, Some(&ws_owned));
         let mac_context = services_bg.person_device_context_for_turn(&keeper, Some(&ws_owned));
+        let knowledge_recall =
+            services_bg.recall_knowledge_for_turn(&keeper, Some(&ws_owned), &query_owned, 3_072, 1);
         let importance = services_bg.importance_of(&keeper);
         let personal_shortcuts = services_bg.person_shortcuts(&keeper, &ws_owned);
-        (day_zone, mac_context, importance, personal_shortcuts)
+        (
+            day_zone,
+            mac_context,
+            knowledge_recall,
+            importance,
+            personal_shortcuts,
+        )
     })
     .await;
 
-    let ((day, zone), device_context, importance, personal_shortcuts) = match blocking {
-        Ok(data) => data,
-        Err(error) => {
-            tracing::warn!(%workspace, %error, "assistant.day read task failed");
-            (
-                (Day::default(), TimeZone::system()),
-                None,
-                Importance::default(),
-                Vec::new(),
-            )
-        }
-    };
+    let ((day, zone), device_context, knowledge_recall, importance, personal_shortcuts) =
+        match blocking {
+            Ok(data) => data,
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "assistant.day read task failed");
+                (
+                    (Day::default(), TimeZone::system()),
+                    None,
+                    None,
+                    Importance::default(),
+                    Vec::new(),
+                )
+            }
+        };
 
     let has_events = listed_events.as_ref().is_some_and(|l| !l.is_empty());
     let has_telling = !importance.lines.is_empty() || !importance.through_quiet.is_empty();
@@ -602,6 +636,7 @@ pub async fn read_live_turn_day(
         now_ms,
         time,
         device_context,
+        knowledge_recall,
         live_connections,
         workspace_snapshot,
         has_events,
@@ -609,14 +644,19 @@ pub async fn read_live_turn_day(
     }
 }
 
-/// Attach live time, connections, workspace snapshot, device context, and optional intro guide to `request`.
+/// Attach live time, connections, workspace snapshot, device context, knowledge recall, and optional intro guide to `request`.
 #[must_use]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "composes independent optional context sections cleanly"
+)]
 pub fn attach_live_context_with_device(
     is_intro: bool,
     time: Option<&str>,
     live_connections: Option<&str>,
     workspace_snapshot: Option<&str>,
     mac_context: Option<&(String, Vec<ContextSource>)>,
+    knowledge_recall: Option<&str>,
     guide: Option<&str>,
     request: &str,
 ) -> String {
@@ -627,6 +667,7 @@ pub fn attach_live_context_with_device(
         live_connections,
         (!is_intro).then_some(workspace_snapshot).flatten(),
         mac_block.as_deref(),
+        (!is_intro).then_some(knowledge_recall).flatten(),
         (!is_intro).then_some(guide).flatten(),
     ]
     .into_iter()
@@ -742,8 +783,17 @@ mod tests {
             Some("Current time (UTC): 2026-11-17T12:00:09Z.")
         );
         assert_eq!(
-            attach_live_context_with_device(false, Some("T"), None, None, None, Some("G"), "Hi"),
-            "Hi\n\nT\n\nG"
+            attach_live_context_with_device(
+                false,
+                Some("T"),
+                None,
+                None,
+                None,
+                Some("K"),
+                Some("G"),
+                "Hi"
+            ),
+            "Hi\n\nT\n\nK\n\nG"
         );
         assert_eq!(
             attach_live_context_with_device(
@@ -752,6 +802,7 @@ mod tests {
                 None,
                 Some("S"),
                 None,
+                Some("K"),
                 Some("G"),
                 "Hi"
             ),
@@ -764,6 +815,8 @@ mod tests {
                 && CALENDAR_CONNECT_TOLD.contains("#connect")
                 && ACTIVITY_TOLD.contains("tilo.activity/workspace.activity#summary")
                 && DAY_AND_IMPORTANCE_TOLD.contains("assistant/assistant.day")
+                && KNOWLEDGE_TOLD.contains("so.tilo.assistant/assistant.knowledge")
+                && KNOWLEDGE_TOLD.contains("#ingest-update")
         );
     }
 

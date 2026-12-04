@@ -242,8 +242,61 @@ public final class MacContextCoordinator {
         if !devAuthBindings.isEmpty {
             if result.payload.sections.profile == nil { result.payload.sections.profile = DeviceProfilePayload() }
             result.payload.sections.profile?.devAuth = devAuthBindings
-            result.payload.contentHash = MacContextScraper.computeContentHash(sections: result.payload.sections, enabledSources: result.payload.enabledSources)
         }
+
+        // Compute deterministic 180-day longitudinal arc (including AI/LLM telemetry & verified human clock),
+        // company/git-ownership/toolstack pre-signals, and privacy-scrubbed 90d AI chat candidates off-main-thread
+        // so Tilo OS's 5-stage server pipeline receives the full verified signal set.
+        if enabled.contains(.files) {
+            let sectionsSnapshot = result.payload.sections
+            let lookupSnapshot = lastContactsLookup
+            let principalEmails = Set((lastMeEmails + [lastGitEmail]).map {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }.filter { !$0.isEmpty })
+            let extra = await Task.detached(priority: .utility) { () -> (String, String, [DeviceAiChatCandidatePayload]) in
+                let projects = MacProjectScanner.scanProjects()
+                let longitudinal = MacLongitudinalAnalyzer.analyze(
+                    projects: projects,
+                    calendar: sectionsSnapshot.calendar,
+                    apps: sectionsSnapshot.apps,
+                    browsing: sectionsSnapshot.browsing,
+                    mail: sectionsSnapshot.mail,
+                    contactsLookup: lookupSnapshot,
+                    authorEmails: principalEmails,
+                    runGitCLI: true
+                )
+                let company = MacCompanySignalExtractor.analyze(
+                    sections: sectionsSnapshot,
+                    projects: projects,
+                    runGitCLI: true
+                )
+                let aiChats = MacAIChatExtractor.extractCandidates(lookbackDays: 90, maxCandidates: 1_500).map { c in
+                    DeviceAiChatCandidatePayload(
+                        contentHash: c.contentHash,
+                        source: c.source,
+                        project: c.project,
+                        dateIso: c.dateIso,
+                        preview: c.previewForDecision,
+                        fullText: String(c.fullScrubbedText.prefix(1_200))
+                    )
+                }
+                return (
+                    String(longitudinal.formattedPromptBlock.prefix(48_000)),
+                    String(company.formattedPromptBlock.prefix(48_000)),
+                    aiChats
+                )
+            }.value
+            if !extra.0.isEmpty || !extra.1.isEmpty {
+                if result.payload.sections.profile == nil { result.payload.sections.profile = DeviceProfilePayload() }
+                result.payload.sections.profile?.longitudinalReport = extra.0
+                result.payload.sections.profile?.companySignals = extra.1
+            }
+            if !extra.2.isEmpty {
+                result.payload.sections.aiChats = extra.2
+            }
+            MacContextScraper.enforceSectionByteBudgets(&result.payload.sections, maxBytesPerSection: MacContextScraper.maxSectionJSONBytes)
+        }
+        result.payload.contentHash = MacContextScraper.computeContentHash(sections: result.payload.sections, enabledSources: result.payload.enabledSources)
 
         publish { $0.permissions = result.permissions; $0.itemCounts = result.itemCounts }
         if !forceUpload && result.payload.contentHash == lastSyncedHash && state.hasSyncedData { lastAutoScanAt = Date(); return }

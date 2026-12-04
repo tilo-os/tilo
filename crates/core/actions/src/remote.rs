@@ -69,6 +69,7 @@ pub mod person_device_context;
 pub mod person_events;
 pub mod person_imessage;
 pub mod person_initiative;
+pub mod person_knowledge;
 pub mod person_profiles;
 pub mod person_telling;
 pub mod press_arguments;

@@ -5,15 +5,16 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 use tilo_actions::remote::person_device_context::{
-    MAX_OPEN_LOOPS, MAX_RESOLVED_LOOPS, OpenLoopItem, OpenLoopState, OpenLoopsResult,
-    OperationalBlockerItem, ResolveLoopRequest, ResolveLoopResult, StrategicPlanItem,
-    truncate_utf8,
+    CompanyBlueprintRecord, ExecutiveDossierRecord, MAX_OPEN_LOOPS, MAX_RESOLVED_LOOPS,
+    OpenLoopItem, OpenLoopState, OpenLoopsResult, OperationalBlockerItem, ResolveLoopRequest,
+    ResolveLoopResult, Stage2SortSummaryRecord, StrategicPlanItem, truncate_utf8,
 };
 
 use crate::person_doc_store::short_id;
 
 pub(super) const OPEN_LOOPS_BLOB_KEY: &str = "_open_loops";
-pub(super) const MAX_OPEN_LOOPS_BYTES: usize = 512 * 1024;
+pub(super) const MAX_OPEN_LOOPS_BYTES: usize = 1024 * 1024;
+const MAX_AI_CHAT_SCORE_CACHE: usize = 6_000;
 const PRIOR_CTA_HEADING: &str = "## Open Calls to Action";
 
 #[derive(Clone, Debug, Default)]
@@ -27,6 +28,10 @@ pub struct DistilledOpenLoop {
     pub watch_for: String,
     pub suggested_action: String,
     pub evidence_date_iso: String,
+    pub source_refs: Vec<String>,
+    pub provenance: String,
+    pub whose_move: String,
+    pub deadline_kind: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -68,6 +73,9 @@ pub struct DistilledPlan {
     pub target_date_iso: String,
     pub evidence: String,
     pub reality_check: String,
+    pub source_refs: Vec<String>,
+    pub provenance: String,
+    pub deadline_kind: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +91,10 @@ pub struct DistilledBlocker {
     pub evidence: String,
     pub blind_spots: String,
     pub preventive_action: String,
+    pub source_refs: Vec<String>,
+    pub provenance: String,
+    pub whose_move: String,
+    pub deadline_kind: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +124,14 @@ pub struct OpenLoopsBook {
     pub blockers: Vec<OperationalBlockerItem>,
     #[serde(default)]
     pub pulses: Vec<WeeklyPulseSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executive_dossier: Option<ExecutiveDossierRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company_blueprint: Option<CompanyBlueprintRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sorted_universe: Option<Stage2SortSummaryRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ai_chat_decision_scores: BTreeMap<String, u8>,
 }
 
 #[must_use]
@@ -312,6 +332,44 @@ impl OpenLoopsBook {
             closed,
             plans: self.plans.clone(),
             blockers: self.blockers.clone(),
+            executive_dossier: self.executive_dossier.clone(),
+            company_blueprint: self.company_blueprint.clone(),
+            sorted_universe: self.sorted_universe.clone(),
+        }
+    }
+
+    pub fn reconcile_executive_intelligence(
+        &mut self,
+        sorted_universe: Option<Stage2SortSummaryRecord>,
+        company_blueprint: Option<CompanyBlueprintRecord>,
+        executive_dossier: Option<ExecutiveDossierRecord>,
+    ) {
+        if let Some(s) = sorted_universe {
+            self.sorted_universe = Some(s);
+        }
+        if let Some(c) = company_blueprint {
+            self.company_blueprint = Some(c);
+        }
+        if let Some(d) = executive_dossier {
+            self.executive_dossier = Some(d);
+        }
+    }
+
+    pub fn merge_ai_chat_decision_scores(&mut self, incoming: &BTreeMap<String, u8>) {
+        if incoming.is_empty() {
+            return;
+        }
+        for (hash, &pct) in incoming {
+            if !hash.is_empty() {
+                self.ai_chat_decision_scores
+                    .insert(truncate_utf8(hash, 80), pct.min(100));
+            }
+        }
+        while self.ai_chat_decision_scores.len() > MAX_AI_CHAT_SCORE_CACHE {
+            let Some(first_key) = self.ai_chat_decision_scores.keys().next().cloned() else {
+                break;
+            };
+            self.ai_chat_decision_scores.remove(&first_key);
         }
     }
 
@@ -378,6 +436,9 @@ impl OpenLoopsBook {
                     reality_check: clean_line(&p.reality_check, 220),
                     first_seen_at_ms: ex.map_or(now_ms, |e| e.first_seen_at_ms),
                     updated_at_ms: now_ms,
+                    source_refs: p.source_refs.clone(),
+                    provenance: clean_line(&p.provenance, 32),
+                    deadline_kind: clean_line(&p.deadline_kind, 32),
                 })
             })
             .collect();
@@ -425,6 +486,10 @@ impl OpenLoopsBook {
                     preventive_action: clean_line(&b.preventive_action, 180),
                     first_seen_at_ms: ex.map_or(now_ms, |e| e.first_seen_at_ms),
                     updated_at_ms: now_ms,
+                    source_refs: b.source_refs.clone(),
+                    provenance: clean_line(&b.provenance, 32),
+                    whose_move: clean_line(&b.whose_move, 32),
+                    deadline_kind: clean_line(&b.deadline_kind, 32),
                 })
             })
             .collect();
@@ -528,6 +593,12 @@ impl OpenLoopsBook {
             apply_non_empty(&mut ex.watch_for, watch_for);
             apply_non_empty(&mut ex.suggested_action, suggested_action);
             apply_non_empty(&mut ex.evidence_date_iso, evidence_date_iso);
+            if !cand.source_refs.is_empty() {
+                ex.source_refs.clone_from(&cand.source_refs);
+            }
+            apply_non_empty(&mut ex.provenance, clean_line(&cand.provenance, 32));
+            apply_non_empty(&mut ex.whose_move, clean_line(&cand.whose_move, 32));
+            apply_non_empty(&mut ex.deadline_kind, clean_line(&cand.deadline_kind, 32));
             (ex.updated_at_ms, ex.last_verified_at_ms) = (now_ms, now_ms);
             if ex.linked_proposal_id.is_none() {
                 newly_opened.push(ex.clone());
@@ -557,6 +628,10 @@ impl OpenLoopsBook {
                 resolved_by: String::new(),
                 snoozed_until_ms: None,
                 linked_proposal_id: None,
+                source_refs: cand.source_refs.clone(),
+                provenance: clean_line(&cand.provenance, 32),
+                whose_move: clean_line(&cand.whose_move, 32),
+                deadline_kind: clean_line(&cand.deadline_kind, 32),
             };
             matched.insert(item.id.clone());
             newly_opened.push(item.clone());
@@ -697,6 +772,10 @@ impl OpenLoopsBook {
                 resolved_by: clean_line(actor, 64),
                 snoozed_until_ms,
                 linked_proposal_id: None,
+                source_refs: Vec::new(),
+                provenance: String::new(),
+                whose_move: String::new(),
+                deadline_kind: String::new(),
             };
             self.items.push(created.clone());
             created
@@ -820,6 +899,249 @@ pub fn format_open_loops_for_turn(book: &OpenLoopsBook, now_ms: i64) -> String {
     let (mut sections, age_days) = (Vec::new(), |ms: i64| {
         now_ms.saturating_sub(ms).max(0) / 86_400_000
     });
+    if let Some(co) = &book.company_blueprint {
+        let mut lines = Vec::new();
+        let p = &co.company_profile;
+        if !p.name.is_empty() || !p.mission_and_product.is_empty() {
+            let mut head = format!(
+                "- Primary company: {} [{}]",
+                if p.name.is_empty() {
+                    "(unnamed)"
+                } else {
+                    p.name.as_str()
+                },
+                p.stage
+            );
+            if !p.mission_and_product.is_empty() {
+                let _ = write!(head, " — {}", clean_line(&p.mission_and_product, 200));
+            }
+            if !p.other_entities.is_empty() {
+                let _ = write!(head, " (Other entities: {})", p.other_entities.join(", "));
+            }
+            lines.push(head);
+        }
+        for member in co.org_members.iter().take(10) {
+            let owned = if member.owned_systems_or_repos.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " | owns: {}",
+                    member
+                        .owned_systems_or_repos
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            lines.push(format!(
+                "- Org [{} · {}]: {} ({}){owned}",
+                member.relationship, member.department, member.name, member.role
+            ));
+        }
+        for goal in co.company_goals.iter().take(10) {
+            let owner = if goal.human_owner.is_empty() {
+                "unowned"
+            } else {
+                goal.human_owner.as_str()
+            };
+            let agent = if goal.assigned_agent_name.is_empty() {
+                String::new()
+            } else {
+                format!(" · agent: {}", goal.assigned_agent_name)
+            };
+            lines.push(format!(
+                "- Company goal [{} · {}]: {} (owner: {owner}{agent})",
+                goal.level, goal.status, goal.title
+            ));
+        }
+        for agent in co.proposed_agents.iter().take(8) {
+            lines.push(format!(
+                "- Proposed Tilo Agent [{} · {}]: {} -> reports to {} — {}",
+                agent.department,
+                agent.autonomy_level,
+                agent.name,
+                agent.reports_to_human,
+                clean_line(&agent.mission, 140)
+            ));
+        }
+        for gap in co.org_gaps.iter().take(6) {
+            lines.push(format!(
+                "- Org gap [{}]: {} — Fix: {}",
+                gap.kind,
+                gap.title,
+                clean_line(&gap.recommended_fix, 140)
+            ));
+        }
+        if !lines.is_empty() {
+            sections.push(format!(
+                "## Company Diagram, Org Roster & Proposed Tilo Assistant Agents\n{}",
+                lines.join("\n")
+            ));
+        }
+    }
+    if let Some(ex) = &book.executive_dossier {
+        let mut chair_lines = Vec::new();
+        if !ex.say_vs_do_audit.trim().is_empty() {
+            chair_lines.push(format!(
+                "- Say vs. Do Audit: {}",
+                clean_line(&ex.say_vs_do_audit, 360)
+            ));
+        }
+        for deb in ex.ownership_debate.iter().take(6) {
+            chair_lines.push(format!(
+                "- Ownership Debate [{} -> {}]: {} — CEO/Org: {} | Chairman: {}",
+                deb.owner_type.to_ascii_uppercase(),
+                deb.recommended_owner,
+                deb.topic,
+                clean_line(&deb.stage3_or_ceo_position, 140),
+                clean_line(&deb.chairman_challenge, 180)
+            ));
+        }
+        for ch in ex.chairman_brief.iter().take(4) {
+            chair_lines.push(format!(
+                "- Chairman Candor [{} · {} conf]: {} — {} | Move: {}",
+                ch.theme,
+                ch.confidence,
+                ch.headline,
+                clean_line(&ch.subtext, 180),
+                clean_line(&ch.executive_move, 160)
+            ));
+        }
+        if !chair_lines.is_empty() {
+            sections.push(format!(
+                "## Chairman Debate, Ownership Audit & Strategic Candor\n{}",
+                chair_lines.join("\n")
+            ));
+        }
+        if !ex.decisions.is_empty() {
+            let dec_lines: Vec<String> = ex
+                .decisions
+                .iter()
+                .take(8)
+                .map(|d| {
+                    format!(
+                        "- [{} · {}] {} — Call: {} (Cost of delay: {})",
+                        d.reversibility.to_ascii_uppercase(),
+                        d.scope,
+                        d.title,
+                        clean_line(&d.recommended_call, 160),
+                        clean_line(&d.cost_of_delay, 120)
+                    )
+                })
+                .collect();
+            sections.push(format!(
+                "## CEO / Chairman Decision Queue\n{}",
+                dec_lines.join("\n")
+            ));
+        }
+        if !ex.meeting_briefs.is_empty() {
+            let mtg_lines: Vec<String> = ex
+                .meeting_briefs
+                .iter()
+                .take(6)
+                .map(|m| {
+                    let qs = if m.sharp_questions.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            " | Ask: {}",
+                            m.sharp_questions
+                                .iter()
+                                .take(2)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                        )
+                    };
+                    format!(
+                        "- [{}] {} — Outcome: {} (Tensions: {}){qs}",
+                        m.start_iso,
+                        m.title,
+                        clean_line(&m.desired_outcome, 140),
+                        clean_line(&m.open_promises_or_tensions, 140)
+                    )
+                })
+                .collect();
+            sections.push(format!(
+                "## Pre-Meeting Executive Dossiers (Next 48-72h)\n{}",
+                mtg_lines.join("\n")
+            ));
+        }
+        if !ex.stakeholders.is_empty() {
+            let st_lines: Vec<String> = ex
+                .stakeholders
+                .iter()
+                .take(10)
+                .map(|s| {
+                    format!(
+                        "- [{} · {}] {} ({}) last {} — {} | Next: {}",
+                        s.trajectory.to_ascii_uppercase(),
+                        s.scope,
+                        s.name,
+                        s.role_or_org,
+                        s.last_touch_iso,
+                        clean_line(&s.subtext, 140),
+                        clean_line(&s.next_move, 120)
+                    )
+                })
+                .collect();
+            sections.push(format!(
+                "## Stakeholder Health Radar\n{}",
+                st_lines.join("\n")
+            ));
+        }
+        if !ex.delegations.is_empty() {
+            let del_lines: Vec<String> = ex
+                .delegations
+                .iter()
+                .take(10)
+                .map(|d| {
+                    format!(
+                        "- [{}] {} -> {} — Impact: {} | Draft: \"{}\"",
+                        d.status.to_ascii_uppercase(),
+                        d.owner,
+                        d.deliverable,
+                        clean_line(&d.downstream_impact, 120),
+                        clean_line(&d.follow_up_draft, 160)
+                    )
+                })
+                .collect();
+            sections.push(format!(
+                "## Delegation & Accountability Ledger\n{}",
+                del_lines.join("\n")
+            ));
+        }
+        if !ex.source_conflicts.is_empty() {
+            let cf_lines: Vec<String> = ex
+                .source_conflicts
+                .iter()
+                .take(8)
+                .map(|c| {
+                    format!(
+                        "- [CONFLICT] {}: \"{}\" ({} {}) VS \"{}\" ({} {}){}",
+                        c.topic,
+                        clean_line(&c.claim_a, 100),
+                        c.source_ref_a,
+                        c.date_a,
+                        clean_line(&c.claim_b, 100),
+                        c.source_ref_b,
+                        c.date_b,
+                        if c.note.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" — {}", clean_line(&c.note, 100))
+                        }
+                    )
+                })
+                .collect();
+            sections.push(format!(
+                "## Unresolved Source Conflicts (surface both sides; do not silently pick one)\n{}",
+                cf_lines.join("\n")
+            ));
+        }
+    }
     let plan_lines: Vec<String> = book
         .plans
         .iter()
@@ -1209,6 +1531,7 @@ mod tests {
             target_date_iso: "2027-Q2".into(),
             evidence: "Strategy deck".into(),
             reality_check: "Zero customer calls in 14d".into(),
+            ..DistilledPlan::default()
         };
         let blocker = DistilledBlocker {
             kind: "predicted".into(),
@@ -1222,6 +1545,7 @@ mod tests {
             evidence: "Unanswered thread 6d old".into(),
             blind_spots: "Slack not connected".into(),
             preventive_action: "Ping auditor today".into(),
+            ..DistilledBlocker::default()
         };
         book.reconcile_operational_intel(
             std::slice::from_ref(&plan),

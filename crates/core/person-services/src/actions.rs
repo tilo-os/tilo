@@ -10,6 +10,7 @@ pub(crate) mod day;
 pub(crate) mod device_context;
 pub(crate) mod follows;
 pub(crate) mod imessage;
+pub(crate) mod knowledge;
 mod mail;
 mod model_asks;
 mod models;
@@ -23,7 +24,7 @@ use tilo_actions::ActionParam;
 use tilo_actions::remote::{
     ActionCallError, CatalogueProvider, CatalogueQuery, CatalogueRow, InvokeRequest,
     RemoteActionTarget, asking, person_day, person_device_context, person_imessage,
-    person_profiles, person_telling as assistant_telling,
+    person_knowledge, person_profiles, person_telling as assistant_telling,
 };
 use tilo_workspace_records::models as model_providers;
 use tilo_workspace_service::workspaces::actions::LEARNED;
@@ -284,6 +285,12 @@ impl WorkspaceAnswers for Provided {
                 if !ctx_rows.is_empty() {
                     offered.push((device_context::DEVICE_CONTEXT.entry(""), ctx_rows));
                 }
+                let know_rows = services
+                    .knowledge_catalogue_rows(call.workspace, caller, auth)
+                    .await;
+                if !know_rows.is_empty() {
+                    offered.push((knowledge::KNOWLEDGE.entry(""), know_rows));
+                }
                 let imsg_rows = services
                     .imessage_catalogue_rows(call.workspace, caller, auth)
                     .await;
@@ -483,6 +490,10 @@ impl PersonServices {
                     self.device_context_invoke(workspace, caller, auth, request)
                         .await
                 }
+                person_knowledge::RESOURCE => {
+                    self.knowledge_invoke(workspace, caller, auth, request)
+                        .await
+                }
                 person_imessage::RESOURCE => {
                     self.imessage_invoke(workspace, caller, auth, request).await
                 }
@@ -521,6 +532,10 @@ impl PersonServices {
                     self.device_context_invoke(workspace, turn.caller, auth, request)
                         .await
                 }
+                person_knowledge::RESOURCE => {
+                    self.knowledge_invoke(workspace, turn.caller, auth, request)
+                        .await
+                }
                 person_imessage::RESOURCE => {
                     self.imessage_invoke(workspace, turn.caller, auth, request)
                         .await
@@ -550,6 +565,10 @@ impl PersonServices {
         rows.extend(self.day_catalogue_rows(workspace, turn.caller, auth).await);
         rows.extend(
             self.device_context_catalogue_rows(workspace, turn.caller, auth)
+                .await,
+        );
+        rows.extend(
+            self.knowledge_catalogue_rows(workspace, turn.caller, auth)
                 .await,
         );
         rows.extend(

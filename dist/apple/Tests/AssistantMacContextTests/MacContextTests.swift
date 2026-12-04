@@ -113,12 +113,16 @@ final class MacContextTests: XCTestCase {
 
             let nowUnix = Int64(Date().timeIntervalSince1970) - 3600, mailRoot = home.appendingPathComponent("Mail", isDirectory: true)
             let extraHumans = (6...16).map { "INSERT INTO addresses VALUES (\($0), 'F\($0)', 'f\($0)@ex.org'); INSERT INTO subjects VALUES (\($0), 'Update \($0)'); INSERT INTO summaries VALUES (\($0), 'Note \($0)'); INSERT INTO messages VALUES (\($0), \($0), \($0), 1, \(nowUnix - Int64($0 * 60)), \(nowUnix - Int64($0 * 60)), 0, 1, 0, 0, \($0));" }.joined()
-            try writeSQLite(mailRoot.appendingPathComponent("V11/MailData/Envelope Index"), sql: "CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, comment TEXT, address TEXT); CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT); CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT); CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT); CREATE TABLE recipients (ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER); CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, sender INTEGER, subject INTEGER, mailbox INTEGER, date_received INTEGER, date_sent INTEGER, deleted INTEGER, read INTEGER, flagged INTEGER, flags INTEGER, summary INTEGER); INSERT INTO addresses VALUES (1, 'Anna', 'anna@partner.co'), (2, 'Substack', 'digest@substack.com'), (3, 'Store', 'deals@shop.example'), (4, 'Xaver', 'xaver@tilo.so'), (5, 'Figma Billing', 'no-reply@figma.com'); INSERT INTO subjects VALUES (1, 'Action required: Your Figma invoice is past due'), (2, 'Black Friday 50% off flash sale!'), (3, 'Weekly digest: top tech posts'), (4, 'Re: Munich dinner Dec 10'), (5, 'Receipt for your payment to Figma'), (17, 'Your login verification code is 883211'), (18, 'Q4 Board Update'); INSERT INTO mailboxes VALUES (1, 'imap://a/INBOX'), (2, 'imap://a/Sent%20Messages'), (3, 'imap://a/Junk'), (4, 'imap://a/Drafts'); INSERT INTO summaries VALUES (1, 'Invoice #42 past due'), (2, 'Sale'), (3, 'News'), (4, 'Booked table'), (5, 'Thank you for your payment'), (18, 'Drafting Q4...'); INSERT INTO messages VALUES (1, 5, 1, 1, \(nowUnix - 600), 0, 0, 0, 1, 0, 1), (2, 3, 2, 1, \(nowUnix), 0, 0, 1, 0, 0, 2), (3, 2, 3, 1, \(nowUnix - 100), 0, 0, 1, 0, 0, 3), (4, 4, 4, 2, 0, \(nowUnix - 200), 0, 1, 0, 0, 4), (5, 5, 5, 1, \(nowUnix - 300), 0, 0, 1, 0, 0, 5), (17, 3, 17, 1, \(nowUnix - 50), 0, 0, 1, 0, 0, NULL), (18, 1, 18, 4, \(nowUnix - 400), \(nowUnix - 400), 0, 1, 0, 0, 18), (19, 1, 1, 3, \(nowUnix - 10), 0, 0, 1, 0, 0, 1); INSERT INTO recipients VALUES (1, 4, 1); \(extraHumans)")
-            let mail = MacContextScraper.collectMail(mailRootPath: mailRoot.path)
-            XCTAssertTrue(mail.contains { $0.subject.contains("past due") && $0.mailbox.contains("unread") && $0.mailbox.contains("flagged") })
+            try writeSQLite(mailRoot.appendingPathComponent("V11/MailData/Envelope Index"), sql: "CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, comment TEXT, address TEXT); CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT); CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT); CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT); CREATE TABLE recipients (ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER); CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, sender INTEGER, subject INTEGER, mailbox INTEGER, date_received INTEGER, date_sent INTEGER, deleted INTEGER, read INTEGER, flagged INTEGER, flags INTEGER, summary INTEGER); INSERT INTO addresses VALUES (1, 'Anna', 'anna@partner.co'), (2, 'Substack', 'digest@substack.com'), (3, 'Store', 'deals@shop.example'), (4, 'Xaver', 'xaver@tilo.so'), (5, 'Figma Billing', 'no-reply@figma.com'); INSERT INTO subjects VALUES (1, 'Action required: Your Figma invoice is past due'), (2, 'Black Friday 50% off flash sale!'), (3, 'Weekly digest: top tech posts'), (4, 'Re: Munich dinner Dec 10'), (5, 'Receipt for your payment to Figma'), (17, 'Your login verification code is 883211'), (18, 'Q4 Board Update'), (20, 'Re: Vendor onboarding KYC'); INSERT INTO mailboxes VALUES (1, 'imap://a/INBOX'), (2, 'imap://a/Sent%20Messages'), (3, 'imap://a/Junk'), (4, 'imap://a/Drafts'), (5, 'imap://a/Archive'); INSERT INTO summaries VALUES (1, 'Invoice #42 past due'), (2, 'Sale'), (3, 'News'), (4, 'Booked table'), (5, 'Thank you for your payment'), (18, 'Drafting Q4...'), (20, 'Sent KYC docs'); INSERT INTO messages VALUES (1, 5, 1, 1, \(nowUnix - 600), 0, 0, 0, 1, 0, 1), (2, 3, 2, 1, \(nowUnix), 0, 0, 1, 0, 0, 2), (3, 2, 3, 1, \(nowUnix - 100), 0, 0, 1, 0, 0, 3), (4, 4, 4, 2, 0, \(nowUnix - 200), 0, 1, 0, 0, 4), (5, 5, 5, 1, \(nowUnix - 300), 0, 0, 1, 0, 0, 5), (17, 3, 17, 1, \(nowUnix - 50), 0, 0, 1, 0, 0, NULL), (18, 1, 18, 4, \(nowUnix - 400), \(nowUnix - 400), 0, 1, 0, 0, 18), (19, 1, 1, 3, \(nowUnix - 10), 0, 0, 1, 0, 0, 1), (20, 4, 20, 5, \(nowUnix - 150), \(nowUnix - 150), 0, 1, 0, 0, 20); INSERT INTO recipients VALUES (1, 4, 1), (2, 20, 1); \(extraHumans)")
+            let rawRFC822 = "From: Anna <anna@partner.co>\nSubject: Vendor onboarding\nContent-Type: text/plain; charset=utf-8\n\nHi team, here is the full onboarding KYC confirmation body for review.\n"
+            let emlxBody = "\(rawRFC822.utf8.count)\n\(rawRFC822)"
+            try writeText(emlxBody, to: mailRoot.appendingPathComponent("V11/AccountA/Archive.mbox/Data/0/Messages/20.emlx"))
+            let mail = MacContextScraper.collectMail(mailRootPath: mailRoot.path, ownEmails: ["xaver@tilo.so"])
+            XCTAssertTrue(mail.contains { $0.subject.contains("past due") && $0.mailbox.contains("unread") && $0.mailbox.contains("flagged") && $0.direction == "inbound" })
             XCTAssertTrue(mail.contains { $0.subject.contains("Receipt for your payment to Figma") })
-            XCTAssertTrue(mail.contains { $0.mailbox == "Draft" && $0.subject.contains("Q4 Board Update") })
-            XCTAssertTrue(mail.contains { $0.subject.contains("Munich dinner") && $0.sender.hasPrefix("To:") })
+            XCTAssertTrue(mail.contains { $0.mailbox == "Draft" && $0.direction == "draft" && $0.subject.contains("Q4 Board Update") })
+            XCTAssertTrue(mail.contains { $0.subject.contains("Munich dinner") && $0.sender.hasPrefix("To:") && $0.direction == "outbound" })
+            XCTAssertTrue(mail.contains { $0.subject.contains("Vendor onboarding KYC") && $0.direction == "outbound" && $0.body.contains("full onboarding KYC confirmation body") })
             XCTAssertFalse(mail.contains { $0.subject.contains("Black Friday") || $0.subject.contains("Weekly digest") || $0.subject.contains("883211") })
 
             try writeText(#"{"roots":{"bookmark_bar":{"name":"Bar","type":"folder","children":[{"type":"url","name":"Rust Docs","url":"https://doc.rust-lang.org/std/?token=abc"}]}}}"#, to: home.appendingPathComponent("Library/Application Support/Google/Chrome/Default/Bookmarks"))
@@ -751,6 +755,136 @@ final class MacContextTests: XCTestCase {
             XCTAssertTrue(formatted.contains("79.0K output tokens"), "got: \(formatted)")
             XCTAssertTrue(formatted.contains("Claude Code") && formatted.contains("Antigravity") && formatted.contains("Codex") && formatted.contains("T3/pi"))
             XCTAssertTrue(formatted.contains("AI-vs-Git Production Cross-Check"))
+        }
+    }
+
+    func testCompanySignalExtractorMapsGitOwnershipOrgGraphRitualsToolstackAndGoalDocs() throws {
+        try withTempDir { tmp in
+            // 1. Multi-author temp Git repo with distinct code-area ownership
+            let repoDir = tmp.appendingPathComponent("acme-platform", isDirectory: true)
+            try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+            func runGit(_ args: [String], name: String = "Alice Founder", email: String = "alice@acme.io") {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                p.arguments = ["-C", repoDir.path] + args
+                p.environment = ["PATH": "/usr/bin:/bin", "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email]
+                try? p.run(); p.waitUntilExit()
+                XCTAssertEqual(p.terminationStatus, 0)
+            }
+            runGit(["init", "-q"])
+            try writeText("fn main() {}\n", to: repoDir.appendingPathComponent("crates/server/main.rs"))
+            runGit(["add", "."])
+            runGit(["commit", "-q", "-m", "init server"], name: "Alice Founder", email: "alice@acme.io")
+            try writeText("export const App = () => null;\n", to: repoDir.appendingPathComponent("apps/web/index.ts"))
+            runGit(["add", "."])
+            runGit(["commit", "-q", "-m", "add web app"], name: "Bob Engineer", email: "bob@acme.io")
+            try writeText("// bot bump\n", to: repoDir.appendingPathComponent("apps/web/bump.ts"))
+            runGit(["add", "."])
+            runGit(["commit", "-q", "-m", "bump"], name: "dependabot[bot]", email: "dependabot[bot]@users.noreply.github.com")
+
+            let proj = MacProjectScanner.inspectFolder(repoDir, homeDirectory: tmp, runGitCLI: true)
+
+            // 2. Synthetic sections with work domain, internal vs external orgs, recurring rituals, SaaS stack & goal docs
+            var sections = DeviceContextSectionsPayload()
+            var prof = DeviceProfilePayload()
+            prof.emails = ["alice@acme.io", "alice.personal@gmail.com"]
+            prof.gitEmail = "alice@acme.io"
+            prof.organization = "Acme"
+            sections.profile = prof
+
+            sections.mail = [
+                DeviceMailThreadPayload(sender: "Bob Engineer", senderAddress: "bob@acme.io", subject: "Release blocker", mailbox: "INBOX", dateIso: "2026-11-29T10:00:00Z", count30d: 8, snippet: "Need sign-off"),
+                DeviceMailThreadPayload(sender: "Dana Partner", senderAddress: "dana@bigclient.com", subject: "Pilot pricing", mailbox: "INBOX", dateIso: "2026-11-28T10:00:00Z", count30d: 5, snippet: "Ready for pilot"),
+            ]
+            var cal = DeviceCalendarPayload()
+            cal.events = [
+                DeviceCalendarEventPayload(title: "Weekly Product Standup", calendar: "Work", startIso: "2026-11-24T09:00:00Z", endIso: "2026-11-24T09:30:00Z", allDay: false, recurring: true, location: "", attendees: ["bob@acme.io", "carol@acme.io"], notesExcerpt: ""),
+                DeviceCalendarEventPayload(title: "Weekly Product Standup", calendar: "Work", startIso: "2026-12-01T09:00:00Z", endIso: "2026-12-01T09:30:00Z", allDay: false, recurring: true, location: "", attendees: ["bob@acme.io", "carol@acme.io"], notesExcerpt: ""),
+                DeviceCalendarEventPayload(title: "Design Partner Review", calendar: "Work", startIso: "2026-12-02T14:00:00Z", endIso: "2026-12-02T14:45:00Z", allDay: false, recurring: false, location: "", attendees: ["dana@bigclient.com"], notesExcerpt: ""),
+            ]
+            sections.calendar = cal
+
+            var browsing = DeviceBrowsingPayload()
+            browsing.topDomains = [
+                DeviceDomainVisitPayload(domain: "linear.app", visitCount: 40, browser: "Safari"),
+                DeviceDomainVisitPayload(domain: "figma.com", visitCount: 25, browser: "Safari"),
+                DeviceDomainVisitPayload(domain: "dashboard.stripe.com", visitCount: 10, browser: "Safari"),
+            ]
+            sections.browsing = browsing
+            sections.files = [
+                DeviceFileProjectPayload(name: "Q1-2027-Roadmap-OKRs.pptx", kind: "document", folder: "Documents/Strategy", modifiedIso: "2026-11-29T12:00:00Z", detail: "pptx", branch: "", remoteUrl: "", stack: [], dirtyFiles: 0, unpushedCommits: 0, cleanFileCount: 0, cleanBytes: 0, readmeExcerpt: "Launch v1 paid tier", recentCommits: [], localPath: ""),
+            ]
+            sections.notes = [
+                DeviceNotePayload(title: "2027 Hiring & Revenue Goals", folder: "Work", modifiedIso: "2026-11-29T12:00:00Z", excerpt: "Hit 10 design partners"),
+            ]
+
+            let report = MacCompanySignalExtractor.analyze(sections: sections, projects: [proj], runGitCLI: true)
+            XCTAssertEqual(report.primaryWorkDomains, ["acme.io"])
+            let ownership = try XCTUnwrap(report.repoOwnership.first { $0.repoName == "acme-platform" })
+            // dependabot[bot] MUST be excluded -> 2 human contributors only!
+            XCTAssertEqual(ownership.totalCommits180d, 2)
+            XCTAssertEqual(ownership.contributors.count, 2)
+            XCTAssertTrue(ownership.contributors.contains { $0.email == "alice@acme.io" && $0.topAreas.contains("crates/server") })
+            XCTAssertTrue(ownership.contributors.contains { $0.email == "bob@acme.io" && $0.topAreas.contains("apps/web") })
+            XCTAssertTrue(report.internalTeam.contains { $0.email == "bob@acme.io" })
+            XCTAssertTrue(report.internalTeam.contains { $0.email == "carol@acme.io" })
+            XCTAssertTrue(report.externalOrgs.contains { $0.domain == "bigclient.com" && $0.mailTouches >= 5 && $0.calendarTouches == 1 })
+            XCTAssertTrue(report.recurringRituals.contains { $0.contains("Weekly Product Standup") })
+            XCTAssertTrue(report.toolstackByCategory["Issue & Project Tracking"]?.contains("Linear") == true)
+            XCTAssertTrue(report.toolstackByCategory["Design & Product"]?.contains("Figma") == true)
+            XCTAssertTrue(report.toolstackByCategory["Finance, Legal & HR"]?.contains("Stripe") == true)
+            XCTAssertTrue(report.goalBearingArtifacts.contains { $0.contains("Q1-2027-Roadmap-OKRs.pptx") })
+            XCTAssertTrue(report.goalBearingArtifacts.contains { $0.contains("2027 Hiring & Revenue Goals") })
+            XCTAssertTrue(report.formattedPromptBlock.contains("Deterministic Company, Team, Ownership & Toolstack Pre-Signals"))
+        }
+    }
+
+    func testAIChatExtractorReadsClaudeCodexAntigravityAndFiltersNoise() throws {
+        try withTempDir { tmp in
+            let now = Date()
+            let iso = ISO8601DateFormatter()
+            let ts1 = iso.string(from: now.addingTimeInterval(-3600))
+            let ts2 = iso.string(from: now.addingTimeInterval(-7200))
+
+            // Claude Code: 1 strategic message + 1 short "restart" (dropped) + 1 tool_result (dropped) + 1 sidechain (dropped) + secret scrubbed
+            let claudeLog = """
+            {"type":"user","timestamp":"\(ts1)","message":{"role":"user","content":"restart"}}
+            {"type":"user","timestamp":"\(ts1)","message":{"role":"user","content":[{"type":"tool_result","content":"This is a long tool result message that should never be treated as human input."}]}}
+            {"type":"user","isSidechain":true,"timestamp":"\(ts1)","message":{"role":"user","content":"Sidechain subagent prompt that is long enough to pass length checks if not filtered out."}}
+            {"type":"user","timestamp":"\(ts1)","message":{"role":"user","content":"Our Q1 company goal is shipping the beta to five design partners before expanding the sales team, never share sk-ant-api03-example1234567890abcdef."}}
+            """
+            try writeText(claudeLog, to: tmp.appendingPathComponent(".claude/projects/-Users-alice-dev-acme/session1.jsonl"))
+
+            // Codex: 1 strategic message
+            let codexLog = """
+            {"type":"event_msg","timestamp":"\(ts2)","payload":{"type":"user_message","message":"Bob owns the web frontend while Carol runs infrastructure deployments, and we need a release agent to coordinate weekly builds."}}
+            """
+            try writeText(codexLog, to: tmp.appendingPathComponent(".codex/sessions/2026/12/01/rollout-1.jsonl"))
+
+            // Antigravity: 1 USER_EXPLICIT wrapped in <t3_code_instructions> + <user_request>
+            let agWrapped = "<t3_code_instructions>System harness rules</t3_code_instructions><user_request>We have 28 leads in our CRM and zero paying customers right now because we have no sellable product yet, so our top priority is MVP readiness.</user_request><runtime_info>info</runtime_info>"
+            let agData = try JSONSerialization.data(withJSONObject: [
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "created_at": ts1,
+                "content": agWrapped,
+            ])
+            try writeData(agData + Data("\n".utf8), to: tmp.appendingPathComponent(".t3/userdata/providers/antigravity/u1/brain/c1/.system_generated/logs/transcript.jsonl"))
+
+            let candidates = MacAIChatExtractor.extractCandidates(homeDirectory: tmp, lookbackDays: 90, now: now)
+            XCTAssertEqual(candidates.count, 3)
+            let claudeHit = try XCTUnwrap(candidates.first { $0.source == "Claude Code" })
+            XCTAssertTrue(claudeHit.fullScrubbedText.contains("five design partners"))
+            XCTAssertFalse(claudeHit.fullScrubbedText.contains("sk-ant-api03"))
+            XCTAssertEqual(claudeHit.contentHash.count, 64)
+
+            let codexHit = try XCTUnwrap(candidates.first { $0.source == "Codex" })
+            XCTAssertTrue(codexHit.fullScrubbedText.contains("Carol runs infrastructure"))
+
+            let agHit = try XCTUnwrap(candidates.first { $0.source == "Antigravity" })
+            XCTAssertTrue(agHit.fullScrubbedText.contains("28 leads in our CRM"))
+            XCTAssertFalse(agHit.fullScrubbedText.contains("t3_code_instructions"))
+            XCTAssertFalse(agHit.fullScrubbedText.contains("runtime_info"))
         }
     }
 

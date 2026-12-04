@@ -146,7 +146,7 @@ public struct MacContextState: Equatable, Sendable {
 
     public static let unsupported = MacContextState(isSupported: false, hasCompletedOnboardingStep: true)
     public var hasSyncedData: Bool { lastSyncedAt != nil || !itemCounts.isEmpty || !lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    public var isAnalyzing: Bool { distillationPending || ["queued", "projects", "profile", "review", "briefing"].contains(distillationStage ?? "") }
+    public var isAnalyzing: Bool { distillationPending || ["queued", "extract", "sort", "projects", "company", "ceo", "profile", "chairman", "review", "briefing"].contains(distillationStage ?? "") }
     public var isBriefingReady: Bool { !isScanning && !isAnalyzing && (briefingReady || distillationStage == "ready") && !lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var activeSourceCount: Int { enabledSources.filter { permissions.state(for: $0.permissionKind) == .granted }.count }
     public var totalItemsCount: Int { itemCounts.values.reduce(0, +) }

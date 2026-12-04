@@ -161,6 +161,10 @@ wire_structs! {
         birthday: String, locale: String, languages: Vec<String>, timezone: String, appearance: String,
         computer_name: String, os_version: String, git_name: String, git_email: String,
         @vec dev_auth: Vec<DevAuthBinding>, @vec wallet_signals: Vec<String>,
+        @str longitudinal_report: String, @str company_signals: String,
+    }
+    camel_def AiChatCandidateItem {
+        content_hash: String, source: String, project: String, date_iso: String, preview: String, full_text: String,
     }
     camel_def ContactItem {
         name: String, nickname: String, organization: String, job_title: String, emails: Vec<String>,
@@ -178,7 +182,10 @@ wire_structs! {
     camel_def ReminderItem { title: String, list: String, due_iso: String, priority: u8, completed: bool, notes_excerpt: String }
     camel_def MessageThreadItem { contact_name: String, handle: String, service: String, is_group: bool, message_count_30d: u32, last_message_iso: String, recent_snippets: Vec<String> }
     camel_def NoteItem { title: String, folder: String, modified_iso: String, excerpt: String }
-    camel_def MailThreadItem { sender: String, sender_address: String, subject: String, mailbox: String, date_iso: String, count_30d: u32, @str snippet: String }
+    camel_def MailThreadItem {
+        sender: String, sender_address: String, subject: String, mailbox: String, date_iso: String,
+        count_30d: u32, @str snippet: String, @str direction: String, @str body: String,
+    }
     camel_def DomainVisitItem { domain: String, visit_count: u32, browser: String }
     camel_def WebPageItem { title: String, domain: String, path: String, visited_iso: String, browser: String }
     camel_def BookmarkItem { title: String, domain: String, folder: String, browser: String }
@@ -195,6 +202,7 @@ wire_structs! {
         profile: Option<ProfileData>, contacts: Option<Vec<ContactItem>>, calendar: Option<CalendarData>,
         reminders: Option<Vec<ReminderItem>>, messages: Option<Vec<MessageThreadItem>>, notes: Option<Vec<NoteItem>>,
         mail: Option<Vec<MailThreadItem>>, browsing: Option<BrowsingData>, apps: Option<AppsData>, files: Option<Vec<FileProjectItem>>,
+        @opt ai_chats: Option<Vec<AiChatCandidateItem>>,
     }
     camel SyncDeviceContext {
         device_id: String, device_name: String, @def platform: String, @def os_version: String,
@@ -224,11 +232,13 @@ wire_structs! {
         @str evidence_date_iso: String, opened_at_ms: i64, updated_at_ms: i64, last_verified_at_ms: i64,
         @opt resolved_at_ms: Option<i64>, @str resolved_evidence: String, @str resolved_by: String,
         @opt snoozed_until_ms: Option<i64>, @opt linked_proposal_id: Option<String>,
+        @vec source_refs: Vec<String>, @str provenance: String, @str whose_move: String, @str deadline_kind: String,
     }
     camel_def StrategicPlanItem {
         id: String, fingerprint: String, scope: String, @str entity: String, horizon: String,
         title: String, status: String, @str target_date_iso: String, @str evidence: String,
         @str reality_check: String, first_seen_at_ms: i64, updated_at_ms: i64,
+        @vec source_refs: Vec<String>, @str provenance: String, @str deadline_kind: String,
     }
     camel_def OperationalBlockerItem {
         id: String, fingerprint: String, kind: String, scope: String, @str area: String,
@@ -236,11 +246,130 @@ wire_structs! {
         @str time_horizon: String, @str confidence: String, @str evidence: String,
         @str blind_spots: String, @str preventive_action: String,
         first_seen_at_ms: i64, updated_at_ms: i64,
+        @vec source_refs: Vec<String>, @str provenance: String, @str whose_move: String, @str deadline_kind: String,
+    }
+    camel_def OwnershipDebateItem {
+        topic: String, @str stage3_or_ceo_position: String, @str chairman_challenge: String,
+        @str recommended_owner: String, @str owner_type: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
+    }
+    camel_def ChairmanInsightItem {
+        @str theme: String, headline: String, @str subtext: String, @str evidence: String,
+        @str blind_spots: String, @str executive_move: String, @str confidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
+    }
+    camel_def ExecutiveDecisionItem {
+        @str scope: String, @str area: String, title: String, @str reversibility: String,
+        @vec options: Vec<String>, @str recommended_call: String, @str cost_of_delay: String,
+        @str deadline_iso: String, @str evidence: String, @str blind_spots: String,
+        @vec source_refs: Vec<String>, @str provenance: String, @str deadline_kind: String, @str whose_move: String,
+    }
+    camel_def StakeholderHealthItem {
+        name: String, @str role_or_org: String, @str scope: String, @str trajectory: String,
+        @str last_touch_iso: String, @str subtext: String, @str evidence: String, @str next_move: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
+    }
+    camel_def MeetingBriefItem {
+        title: String, @str start_iso: String, @vec attendees: Vec<String>, @str context: String,
+        @str open_promises_or_tensions: String, @str desired_outcome: String, @vec sharp_questions: Vec<String>,
+        @vec source_refs: Vec<String>, @str provenance: String,
+    }
+    camel_def DelegationItem {
+        owner: String, deliverable: String, @str area: String, @str status: String,
+        @str since_iso: String, @str downstream_impact: String, @str follow_up_draft: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String, @str whose_move: String,
+    }
+    camel_def SourceConflictRecord {
+        topic: String, @str entity_id: String, claim_a: String, source_ref_a: String, @str date_a: String,
+        claim_b: String, source_ref_b: String, @str date_b: String, @str note: String,
+    }
+    camel_def ThreadDirectionRecord {
+        thread_key: String, channel: String, counterparty: String, @str entity_id: String,
+        subject: String, whose_move: String, @str last_inbound_iso: String, @str last_outbound_iso: String,
+        @str last_inbound_ref: String, @str last_outbound_ref: String, closed: bool,
+        @str closed_by_ref: String, @str closure_reason: String,
+    }
+    camel_def ExecutiveDossierRecord {
+        @str say_vs_do_audit: String,
+        @vec ownership_debate: Vec<OwnershipDebateItem>,
+        @vec chairman_brief: Vec<ChairmanInsightItem>,
+        @vec decisions: Vec<ExecutiveDecisionItem>,
+        @vec stakeholders: Vec<StakeholderHealthItem>,
+        @vec meeting_briefs: Vec<MeetingBriefItem>,
+        @vec delegations: Vec<DelegationItem>,
+        @vec source_conflicts: Vec<SourceConflictRecord>,
+        @vec thread_directions: Vec<ThreadDirectionRecord>,
+        updated_at_ms: i64,
+    }
+    camel_def CompanyProfileRecord {
+        name: String, @str stage: String, @str mission_and_product: String, @str business_model: String,
+        @str operating_cadence: String, @vec core_systems_and_tools: Vec<String>, @vec other_entities: Vec<String>,
+    }
+    camel_def CompanyGoalRecord {
+        @str level: String, @str department: String, title: String, @str target_metric_or_deliverable: String,
+        @str target_date_iso: String, @str human_owner: String, @str status: String,
+        @str assigned_agent_name: String, @str evidence: String,
+    }
+    camel_def OrgMemberRecord {
+        name: String, @str role: String, @str department: String, @str relationship: String,
+        @vec proven_responsibilities: Vec<String>, @vec owned_systems_or_repos: Vec<String>,
+        @vec primary_channels: Vec<String>, @vec collaborates_with: Vec<String>,
+        @str load_or_bottleneck_signal: String, @str evidence: String,
+    }
+    camel_def OperatingWorkflowRecord {
+        name: String, @str department: String, @str how_it_works_now: String,
+        @vec tools_and_channels: Vec<String>, @vec human_owners: Vec<String>,
+        @str manual_drag_or_bottleneck: String, @str agent_automation_fit: String, @str evidence: String,
+    }
+    camel_def ProposedTiloAgentRecord {
+        name: String, @str role_title: String, @str department: String, @str mission: String,
+        @vec assigned_goals: Vec<String>, @vec core_responsibilities: Vec<String>,
+        @vec connected_tools_and_mcps: Vec<String>, @str autonomy_level: String, @str cadence: String,
+        @str reports_to_human: String, @vec collaborates_with_agents: Vec<String>,
+        @vec first_week_playbook: Vec<String>, @str evidence: String,
+    }
+    camel_def OrgGapRecord {
+        @str kind: String, title: String, @str impact: String, @str recommended_fix: String, @str evidence: String,
+    }
+    camel_def CompanyBlueprintRecord {
+        @def company_profile: CompanyProfileRecord,
+        @vec company_goals: Vec<CompanyGoalRecord>,
+        @vec org_members: Vec<OrgMemberRecord>,
+        @vec operating_workflows: Vec<OperatingWorkflowRecord>,
+        @vec proposed_agents: Vec<ProposedTiloAgentRecord>,
+        @vec org_gaps: Vec<OrgGapRecord>,
+        @vec setup_questions: Vec<String>,
+        updated_at_ms: i64,
+    }
+    camel_def SortedEntityItem {
+        name: String, @str sphere: String, @vec domains: Vec<String>, @vec repos: Vec<String>,
+        @str summary: String, @str evidence: String,
+    }
+    camel_def SortedPersonItem {
+        name: String, @str sphere: String, @str entity: String, @str verified_role: String, @str evidence: String,
+    }
+    camel_def SortedProjectItem {
+        name: String, @str entity: String, @str sphere: String, @str stage: String, @vec stack: Vec<String>,
+        @str summary: String, @str migration: String, @str reason: String,
+    }
+    camel_def SortedGoalSeedItem {
+        @str sphere: String, @str entity: String, title: String, @str source: String, @str evidence: String,
+    }
+    camel_def Stage2SortSummaryRecord {
+        @vec entities: Vec<SortedEntityItem>,
+        @vec sorted_people: Vec<SortedPersonItem>,
+        @vec sorted_projects: Vec<SortedProjectItem>,
+        @vec sorted_goals: Vec<SortedGoalSeedItem>,
+        @vec noise_or_resolved: Vec<String>,
+        updated_at_ms: i64,
     }
     camel_def OpenLoopsQuery { include_closed: bool }
     camel OpenLoopsResult {
         active: Vec<OpenLoopItem>, @vec closed: Vec<OpenLoopItem>,
         @vec plans: Vec<StrategicPlanItem>, @vec blockers: Vec<OperationalBlockerItem>,
+        @opt executive_dossier: Option<ExecutiveDossierRecord>,
+        @opt company_blueprint: Option<CompanyBlueprintRecord>,
+        @opt sorted_universe: Option<Stage2SortSummaryRecord>,
     }
     camel ResolveLoopRequest {
         #[serde(alias = "id", alias = "title")] loop_ref: String,

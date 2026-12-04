@@ -197,6 +197,9 @@ fn bounded_all_sections_overview(sections: &DeviceContextSections) -> DeviceCont
     if let Some(v) = &mut t.files {
         v.truncate(50);
     }
+    if let Some(v) = &mut t.ai_chats {
+        v.truncate(16);
+    }
     t
 }
 
@@ -304,7 +307,8 @@ fn check_section_size<T: Serialize>(value: Option<&T>) -> Result<(), String> {
 macro_rules! for_section_fields {
     ($cb:ident) => {
         $cb!(
-            profile, contacts, calendar, reminders, messages, notes, mail, browsing, apps, files
+            profile, contacts, calendar, reminders, messages, notes, mail, browsing, apps, files,
+            ai_chats
         );
     };
 }
@@ -328,7 +332,10 @@ fn clear_section_field(s: &mut DeviceContextSections, source: ContextSource) {
         ContextSource::Mail => s.mail = None,
         ContextSource::Browsing => s.browsing = None,
         ContextSource::Apps => s.apps = None,
-        ContextSource::Files => s.files = None,
+        ContextSource::Files => {
+            s.files = None;
+            s.ai_chats = None;
+        }
     }
 }
 
@@ -607,27 +614,115 @@ impl PersonServices {
     pub async fn reconcile_device_open_loops(
         &self,
         person: &[u8; 32],
+        workspace: Option<&str>,
         incoming: &[DistilledOpenLoop],
         explicit_resolved: &[DistilledResolution],
     ) -> Result<ReconciledOpenLoops, String> {
-        self.mutate_open_loops(person, true, |b, now| {
-            Ok((
-                b.reconcile_distillation(incoming, explicit_resolved, now),
-                true,
-            ))
-        })
-        .await
+        let reconciled = self
+            .mutate_open_loops(person, true, |b, now| {
+                Ok((
+                    b.reconcile_distillation(incoming, explicit_resolved, now),
+                    true,
+                ))
+            })
+            .await?;
+        if let Err(error) = self.project_distillation_into_knowledge(
+            person,
+            workspace,
+            &crate::person_knowledge::DistillationProjection {
+                open_loops: &reconciled.active,
+                ..crate::person_knowledge::DistillationProjection::default()
+            },
+        ) {
+            tracing::warn!(%error, "could not project open loops into assistant.knowledge");
+        }
+        Ok(reconciled)
     }
 
     pub async fn reconcile_device_operational_intel(
         &self,
         person: &[u8; 32],
+        workspace: Option<&str>,
         plans: &[DistilledPlan],
         blockers: &[DistilledBlocker],
         pulse_headline: &str,
     ) -> Result<(), String> {
-        self.mutate_open_loops(person, true, |b, now| {
-            b.reconcile_operational_intel(plans, blockers, pulse_headline, now);
+        let (saved_plans, saved_blockers) = self
+            .mutate_open_loops(person, true, |b, now| {
+                b.reconcile_operational_intel(plans, blockers, pulse_headline, now);
+                Ok(((b.plans.clone(), b.blockers.clone()), true))
+            })
+            .await?;
+        if let Err(error) = self.project_distillation_into_knowledge(
+            person,
+            workspace,
+            &crate::person_knowledge::DistillationProjection {
+                plans: &saved_plans,
+                blockers: &saved_blockers,
+                ..crate::person_knowledge::DistillationProjection::default()
+            },
+        ) {
+            tracing::warn!(%error, "could not project operational intel into assistant.knowledge");
+        }
+        Ok(())
+    }
+
+    pub async fn reconcile_device_executive_intel(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        sorted_universe: Option<
+            tilo_actions::remote::person_device_context::Stage2SortSummaryRecord,
+        >,
+        company_blueprint: Option<
+            tilo_actions::remote::person_device_context::CompanyBlueprintRecord,
+        >,
+        executive_dossier: Option<
+            tilo_actions::remote::person_device_context::ExecutiveDossierRecord,
+        >,
+    ) -> Result<(), String> {
+        let (s2, co, ex) = self
+            .mutate_open_loops(person, true, |b, _| {
+                b.reconcile_executive_intelligence(
+                    sorted_universe,
+                    company_blueprint,
+                    executive_dossier,
+                );
+                Ok((
+                    (
+                        b.sorted_universe.clone(),
+                        b.company_blueprint.clone(),
+                        b.executive_dossier.clone(),
+                    ),
+                    true,
+                ))
+            })
+            .await?;
+        if let Err(error) = self.project_distillation_into_knowledge(
+            person,
+            workspace,
+            &crate::person_knowledge::DistillationProjection {
+                sorted_universe: s2.as_ref(),
+                company_blueprint: co.as_ref(),
+                executive_dossier: ex.as_ref(),
+                ..crate::person_knowledge::DistillationProjection::default()
+            },
+        ) {
+            tracing::warn!(%error, "could not project executive intel into assistant.knowledge");
+        }
+        Ok(())
+    }
+
+    pub async fn merge_ai_chat_decision_scores(
+        &self,
+        person: &[u8; 32],
+        scores: &BTreeMap<String, u8>,
+    ) -> Result<(), String> {
+        if scores.is_empty() {
+            return Ok(());
+        }
+        self.mutate_open_loops(person, false, |b, _| {
+            b.merge_ai_chat_decision_scores(scores);
             Ok(((), true))
         })
         .await
@@ -804,6 +899,7 @@ impl PersonServices {
                 base.browsing,
                 base.apps,
                 base.files,
+                base.ai_chats,
             ) = (
                 base.contacts.or(o.contacts),
                 base.messages.or(o.messages),
@@ -811,6 +907,7 @@ impl PersonServices {
                 base.browsing.or(o.browsing),
                 base.apps.or(o.apps),
                 base.files.or(o.files),
+                base.ai_chats.or(o.ai_chats),
             );
         }
         base

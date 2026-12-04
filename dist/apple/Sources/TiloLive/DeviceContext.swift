@@ -55,7 +55,16 @@ public struct DeviceProfilePayload: Sendable, Equatable, Encodable {
     public var timezone = "", appearance = "", computerName = "", osVersion = "", gitName = "", gitEmail = ""
     public var emails: [String] = [], languages: [String] = [], walletSignals: [String] = []
     public var devAuth: [DeviceDevAuthBindingPayload] = []
+    public var longitudinalReport = "", companySignals = ""
     public init() {}
+}
+
+public struct DeviceAiChatCandidatePayload: Sendable, Equatable, Encodable {
+    public var contentHash, source, project, dateIso, preview, fullText: String
+    public init(contentHash: String, source: String, project: String, dateIso: String, preview: String, fullText: String) {
+        self.contentHash = contentHash; self.source = source; self.project = project
+        self.dateIso = dateIso; self.preview = preview; self.fullText = fullText
+    }
 }
 
 public struct DeviceContactPayload: Sendable, Equatable, Encodable {
@@ -106,10 +115,10 @@ public struct DeviceNotePayload: Sendable, Equatable, Encodable {
 }
 
 public struct DeviceMailThreadPayload: Sendable, Equatable, Encodable {
-    public var sender, senderAddress, subject, mailbox, dateIso, snippet: String; public var count30d: Int
-    public init(sender: String, senderAddress: String, subject: String, mailbox: String, dateIso: String, count30d: Int, snippet: String = "") {
+    public var sender, senderAddress, subject, mailbox, dateIso, snippet, direction, body: String; public var count30d: Int
+    public init(sender: String, senderAddress: String, subject: String, mailbox: String, dateIso: String, count30d: Int, snippet: String = "", direction: String = "", body: String = "") {
         self.sender = sender; self.senderAddress = senderAddress; self.subject = subject; self.mailbox = mailbox
-        self.dateIso = dateIso; self.count30d = count30d; self.snippet = snippet
+        self.dateIso = dateIso; self.count30d = count30d; self.snippet = snippet; self.direction = direction; self.body = body
     }
 }
 
@@ -171,6 +180,7 @@ public struct DeviceContextSectionsPayload: Sendable, Equatable, Encodable {
     public var messages: [DeviceMessageThreadPayload]?; public var notes: [DeviceNotePayload]?
     public var mail: [DeviceMailThreadPayload]?; public var browsing: DeviceBrowsingPayload?
     public var apps: DeviceAppsPayload?; public var files: [DeviceFileProjectPayload]?
+    public var aiChats: [DeviceAiChatCandidatePayload]?
     public init() {}
 }
 
@@ -216,6 +226,7 @@ extension TiloEngine {
         }
         add(s.profile, \.profile); add(s.contacts, \.contacts); add(s.calendar, \.calendar); add(s.reminders, \.reminders)
         add(s.messages, \.messages); add(s.notes, \.notes); add(s.mail, \.mail); add(s.browsing, \.browsing); add(s.apps, \.apps); add(s.files, \.files)
+        add(s.aiChats, \.aiChats)
         var batches: [DeviceContextSectionsPayload] = [], cur = DeviceContextSectionsPayload(), curBytes = 0
         for (bytes, apply) in parts {
             if curBytes > 0 && curBytes + bytes > limit { batches.append(cur); cur = DeviceContextSectionsPayload(); curBytes = 0 }

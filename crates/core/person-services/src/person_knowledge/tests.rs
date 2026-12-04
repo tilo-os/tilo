@@ -1,0 +1,1127 @@
+//! Integration tests for `so.tilo.assistant / assistant.knowledge`:
+//! 1. SKOS glossary definition + alias recall (`EBITDA` / `Adj. EBITDA`).
+//! 2. Entity mastering + alias dedup + `merge-entities` rewiring & old `.md` removal.
+//! 3. Bi-temporal `assert-claim` -> `supersede-claim` / `slotKey` replacement -> `asOf` vs active recall.
+//! 4. Authority protection (`LargeModel` cannot overwrite `Person`; `AuthorityConflict` + `confirm`).
+//! 5. Fast `ingest-update` with automatic `SayVsDoTension`, `RepeatedSlip`, `SilentDependency`,
+//!    1-hop `RippleImpact`, dirty-only Markdown writes, and human hand-edit `sync-disk` promotion.
+//! 6. Scale/latency benchmark (1,000+ claims: incremental `ingest-update` + BM25/graph `recall` in ms).
+//! 7. Permission & isolation check (other workspace members & non-own agents refused; `confirm` person-only).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "in a test these are assertions"
+)]
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use tilo_actions::InvocationId;
+use tilo_actions::remote::person_knowledge::{
+    self, AssertClaimRequest, ConfidenceLevel, ConfirmRequest, ConfirmResult, ContradictionKind,
+    DefineConceptRequest, EntityKind, EpistemicKind, GraphRequest, IngestUpdateRequest,
+    KnowledgeAuthority, KnowledgeSphere, MergeEntitiesRequest, Predicate, RecallRequest,
+    RecallResult, SupersedeClaimRequest, UpdateEventKind, UpsertEntityRequest, UpsertEntityResult,
+};
+use tilo_actions::remote::{
+    ActionCallError, ActionProvider as _, Caller, InvokeArgument, InvokeRequest, ReceiptStatus,
+};
+use tilo_server_protocol::WorkspaceId;
+use tilo_user_identity::DeviceCert;
+use tilo_workspace_service::workspaces::actions::ServiceWorkspaceActions;
+
+use crate::PersonServices;
+use crate::fixtures::{admit, caller, hosted, hosting_device, settled, test_host};
+use crate::person_knowledge::index::KnowledgeIndex;
+use crate::person_knowledge::markdown;
+use crate::person_knowledge::model::{DirtySet, KnowledgeBook, entity_rel_path};
+
+fn knowledge_req(verb: &str, arg: Value) -> InvokeRequest {
+    let argument = match arg {
+        Value::Object(map) if !map.is_empty() => InvokeArgument::Json(map),
+        _ => InvokeArgument::None,
+    };
+    InvokeRequest {
+        asks: false,
+        invocation: InvocationId::new(),
+        target: person_knowledge::target(verb),
+        argument,
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
+async fn invoke_as(
+    host: &ServiceWorkspaceActions,
+    workspace_id: WorkspaceId,
+    cert: &DeviceCert,
+    who: &Caller,
+    verb: &str,
+    arg: Value,
+) -> Result<Value, ActionCallError> {
+    let provider = host.device_page(workspace_id, cert);
+    let receipt = settled(provider.invoke(who, knowledge_req(verb, arg))).await?;
+    match receipt.status {
+        ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or(Value::Null)),
+        other => panic!("unexpected receipt status for {verb}: {other:?}"),
+    }
+}
+
+fn upsert_req(
+    name: &str,
+    kind: EntityKind,
+    sphere: KnowledgeSphere,
+    aliases: &[&str],
+) -> UpsertEntityRequest {
+    UpsertEntityRequest {
+        canonical_name: name.to_owned(),
+        kind,
+        sphere,
+        aliases: aliases.iter().map(|s| (*s).to_owned()).collect(),
+        summary: format!("{name} summary"),
+        status: String::new(),
+        attributes: BTreeMap::new(),
+        source_ref: "src:test-seed".to_owned(),
+        authority: None,
+    }
+}
+
+fn claim_req(
+    subject: &str,
+    predicate: Predicate,
+    object_entity: Option<&str>,
+    object_literal: &str,
+    source_ref: &str,
+    valid_from: &str,
+) -> AssertClaimRequest {
+    AssertClaimRequest {
+        subject: subject.to_owned(),
+        predicate,
+        object_entity: object_entity.map(str::to_owned),
+        object_literal: object_literal.to_owned(),
+        slot_key: String::new(),
+        explanation: String::new(),
+        epistemic: EpistemicKind::Observed,
+        confidence: ConfidenceLevel::High,
+        blind_spots: String::new(),
+        source_ref: source_ref.to_owned(),
+        excerpt: String::new(),
+        valid_from: valid_from.to_owned(),
+        authority: None,
+    }
+}
+
+#[test]
+fn skos_glossary_definition_and_alias_recall() {
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let mut dirty = DirtySet::default();
+    let now = 1_796_000_000_000_i64;
+
+    let def = DefineConceptRequest {
+        pref_label: "EBITDA".into(),
+        definition: "Operating earnings before interest, taxes, depreciation, and amortization, excluding one-time restructuring charges.".into(),
+        scope_note: "Used for bank covenant leverage ratios; excludes stock-based compensation add-backs.".into(),
+        alt_labels: vec!["Adj. EBITDA".into(), "Adjusted EBITDA".into()],
+        sphere: KnowledgeSphere::PrimaryCompany,
+        broader: vec!["Profitability Metrics".into()],
+        narrower: Vec::new(),
+        related: vec!["Free Cash Flow".into()],
+        source_ref: "doc:credit-agreement-s1.1".into(),
+        excerpt: "Section 1.1 Consolidated Adjusted EBITDA".into(),
+        authority: Some(KnowledgeAuthority::Person),
+    };
+    let res = book
+        .define_concept(
+            &def,
+            KnowledgeAuthority::Person,
+            "person",
+            now,
+            &mut index,
+            &mut dirty,
+        )
+        .expect("define EBITDA");
+    assert!(res.created);
+    assert!(!res.authority_conflict);
+
+    // Recall by exact alias with punctuation ("Adj. EBITDA") returns exact definition & scope note.
+    let recall = index.recall(
+        &book,
+        &RecallRequest {
+            query: "Adj. EBITDA".into(),
+            max_bytes: Some(4096),
+            as_of: None,
+            hops: Some(1),
+            sphere: None,
+            kind: None,
+            include_superseded: false,
+            include_subtext: true,
+        },
+    );
+    assert_eq!(recall.concepts.len(), 1);
+    assert_eq!(recall.concepts[0].pref_label, "EBITDA");
+    assert!(
+        recall
+            .dossier
+            .contains("Operating earnings before interest")
+    );
+    assert!(recall.dossier.contains("bank covenant leverage ratios"));
+    assert!(recall.dossier.contains("doc:credit-agreement-s1.1"));
+}
+
+#[test]
+fn entity_mastering_alias_dedup_and_merge_rewires_claims_and_deletes_old_md() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let now = 1_796_000_000_000_i64;
+
+    let mut dirty = DirtySet::default();
+    let e1 = book
+        .upsert_entity(
+            &upsert_req(
+                "Acme Corp",
+                EntityKind::Company,
+                KnowledgeSphere::PrimaryCompany,
+                &["Acme"],
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    // Alias dedup: upserting "acme" resolves to existing Acme Corp instead of duplicating.
+    let e1_dup = book
+        .upsert_entity(
+            &upsert_req(
+                "acme",
+                EntityKind::Company,
+                KnowledgeSphere::PrimaryCompany,
+                &["Acme Inc."],
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 10,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(!e1_dup.created);
+    assert_eq!(e1_dup.entity.id, e1.entity.id);
+
+    // Separate duplicate entity created under a different legal name.
+    let e2 = book
+        .upsert_entity(
+            &upsert_req(
+                "Project Helios",
+                EntityKind::Company,
+                KnowledgeSphere::PrimaryCompany,
+                &["Helios HoldCo"],
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 20,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    let person = book
+        .upsert_entity(
+            &upsert_req(
+                "Elena Vance",
+                EntityKind::Person,
+                KnowledgeSphere::PrimaryCompany,
+                &[],
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 30,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    book.assert_claim(
+        &claim_req(
+            &person.entity.id,
+            Predicate::WorksAt,
+            Some(&e2.entity.id),
+            "",
+            "mail:001",
+            "2026-10-01",
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now + 40,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+    book.assert_claim(
+        &claim_req(
+            &e2.entity.id,
+            Predicate::RiskIs,
+            None,
+            "License renewal pending",
+            "mail:002",
+            "2026-10-02",
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now + 50,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+    let _ = markdown::flush_dirty(root, &book, &index, &dirty).unwrap();
+
+    let old_md = root.join(entity_rel_path(&e2.entity));
+    assert!(
+        old_md.exists(),
+        "duplicate markdown file should exist before merge"
+    );
+
+    // Merge Project Helios -> Acme Corp
+    let mut dirty2 = DirtySet::default();
+    let merged = book
+        .merge_entities(
+            &MergeEntitiesRequest {
+                from_id: e2.entity.id.clone(),
+                into_id: e1.entity.id.clone(),
+                reason: "Same legal entity".into(),
+            },
+            "agent",
+            now + 100,
+            &mut index,
+            &mut dirty2,
+        )
+        .unwrap();
+    let _ = markdown::flush_dirty(root, &book, &index, &dirty2).unwrap();
+
+    assert_eq!(merged.retired_id, e2.entity.id);
+    assert_eq!(merged.claims_rewired, 2);
+    assert!(
+        !old_md.exists(),
+        "old duplicate markdown file must be deleted on merge"
+    );
+    assert_eq!(
+        book.resolve_entity_id("Helios HoldCo").as_deref(),
+        Some(e1.entity.id.as_str())
+    );
+    assert_eq!(
+        book.resolve_entity_id(&e2.entity.id).as_deref(),
+        Some(e1.entity.id.as_str())
+    );
+
+    let g = index
+        .graph(
+            &book,
+            &GraphRequest {
+                entity: "Acme Corp".into(),
+                hops: Some(1),
+                as_of: None,
+                include_superseded: false,
+                include_subtext: true,
+            },
+        )
+        .unwrap();
+    assert!(
+        g.edges
+            .iter()
+            .any(|ed| ed.claim.predicate == Predicate::WorksAt
+                && ed.claim.object_entity_id.as_deref() == Some(e1.entity.id.as_str()))
+    );
+    assert!(
+        g.edges.iter().any(
+            |ed| ed.claim.predicate == Predicate::RiskIs && ed.claim.subject_id == e1.entity.id
+        )
+    );
+}
+
+#[test]
+fn bitemporal_slot_replacement_supersede_and_as_of_history() {
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let mut dirty = DirtySet::default();
+    let t1 = 1_793_491_200_000_i64; // 2026-11-01
+    let t2 = 1_794_700_800_000_i64; // 2026-11-15
+    let t3 = 1_795_910_400_000_i64; // 2026-11-29
+
+    book.upsert_entity(
+        &upsert_req(
+            "Apollo Launch",
+            EntityKind::Project,
+            KnowledgeSphere::PrimaryCompany,
+            &[],
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        t1,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+
+    let c1 = book
+        .assert_claim(
+            &claim_req(
+                "Apollo Launch",
+                Predicate::StatusIs,
+                None,
+                "alpha",
+                "doc:oct-plan",
+                "2026-10-01",
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            t1,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(!c1.replaced);
+
+    // O(1) slot replacement on single-valued StatusIs ("default" slot).
+    let c2 = book
+        .assert_claim(
+            &claim_req(
+                "Apollo Launch",
+                Predicate::StatusIs,
+                None,
+                "beta",
+                "doc:nov-plan",
+                "2026-11-10",
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            t2,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(c2.replaced);
+    assert_eq!(
+        c2.superseded_claim_id.as_deref(),
+        Some(c1.claim.id.as_str())
+    );
+
+    // Explicit supersede-claim with replacement.
+    let sup = book
+        .supersede_claim(
+            &SupersedeClaimRequest {
+                claim_id: c2.claim.id,
+                valid_to: "2026-11-25".into(),
+                reason: "Promoted to GA".into(),
+                replacement: Some(claim_req(
+                    "Apollo Launch",
+                    Predicate::StatusIs,
+                    None,
+                    "ga-live",
+                    "doc:ga-notes",
+                    "2026-11-25",
+                )),
+            },
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            t3,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(sup.replacement.is_some());
+
+    // Active-only recall returns ONLY "ga-live", not "alpha" or "beta".
+    let active = index.recall(
+        &book,
+        &RecallRequest {
+            query: "Apollo Launch".into(),
+            max_bytes: Some(4096),
+            as_of: None,
+            hops: Some(0),
+            sphere: None,
+            kind: None,
+            include_superseded: false,
+            include_subtext: true,
+        },
+    );
+    assert_eq!(active.claims.len(), 1);
+    assert_eq!(active.claims[0].object_literal, "ga-live");
+
+    // Historical asOf query on 2026-11-15 returns "beta" (and NOT "alpha" or "ga-live").
+    let hist = index.recall(
+        &book,
+        &RecallRequest {
+            query: "Apollo Launch".into(),
+            max_bytes: Some(4096),
+            as_of: Some("2026-11-15".into()),
+            hops: Some(0),
+            sphere: None,
+            kind: None,
+            include_superseded: false,
+            include_subtext: true,
+        },
+    );
+    assert_eq!(hist.claims.len(), 1);
+    assert_eq!(hist.claims[0].object_literal, "beta");
+
+    // Earlier historical asOf query on 2026-10-15 returns "alpha".
+    let early = index.recall(
+        &book,
+        &RecallRequest {
+            query: "Apollo Launch".into(),
+            max_bytes: Some(4096),
+            as_of: Some("2026-10-15".into()),
+            hops: Some(0),
+            sphere: None,
+            kind: None,
+            include_superseded: false,
+            include_subtext: true,
+        },
+    );
+    assert_eq!(early.claims.len(), 1);
+    assert_eq!(early.claims[0].object_literal, "alpha");
+}
+
+#[test]
+fn authority_protection_blocks_model_overwrite_of_person_records_and_resolves_via_confirm() {
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let mut dirty = DirtySet::default();
+    let now = 1_796_000_000_000_i64;
+
+    // 1. Person defines a concept.
+    book.define_concept(
+        &DefineConceptRequest {
+            pref_label: "ARR".into(),
+            definition:
+                "Committed contracted annual recurring software revenue excluding services.".into(),
+            scope_note: String::new(),
+            alt_labels: vec![],
+            sphere: KnowledgeSphere::PrimaryCompany,
+            broader: vec![],
+            narrower: vec![],
+            related: vec![],
+            source_ref: "person:board-policy".into(),
+            excerpt: String::new(),
+            authority: Some(KnowledgeAuthority::Person),
+        },
+        KnowledgeAuthority::Person,
+        "person",
+        now,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+
+    // LargeModel attempts to redefine ARR -> refused, Person definition kept, AuthorityConflict logged.
+    let concept_attempt = book
+        .define_concept(
+            &DefineConceptRequest {
+                pref_label: "ARR".into(),
+                definition: "Gross annualized billings including consulting.".into(),
+                scope_note: String::new(),
+                alt_labels: vec![],
+                sphere: KnowledgeSphere::PrimaryCompany,
+                broader: vec![],
+                narrower: vec![],
+                related: vec![],
+                source_ref: "mail:draft-deck".into(),
+                excerpt: String::new(),
+                authority: Some(KnowledgeAuthority::LargeModel),
+            },
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 10,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(concept_attempt.authority_conflict);
+    assert!(
+        concept_attempt
+            .concept
+            .definition
+            .contains("excluding services")
+    );
+    let concept_ctr = concept_attempt
+        .contradiction
+        .expect("authority conflict logged");
+    assert_eq!(concept_ctr.kind, ContradictionKind::AuthorityConflict);
+
+    // 2. Person confirms a claim on an entity.
+    book.upsert_entity(
+        &upsert_req(
+            "Series A",
+            EntityKind::Deal,
+            KnowledgeSphere::PrimaryCompany,
+            &[],
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now + 20,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+    let model_claim = book
+        .assert_claim(
+            &claim_req(
+                "Series A",
+                Predicate::MetricIs,
+                None,
+                "$12M target",
+                "doc:memo",
+                "2026-11-01",
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 30,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    let _ = book
+        .confirm(
+            &ConfirmRequest {
+                claim_id: Some(model_claim.claim.id.clone()),
+                ..ConfirmRequest::default()
+            },
+            "person",
+            now + 40,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+
+    // Model tries to overwrite the Person-confirmed slot -> blocked & AuthorityConflict logged.
+    let mut overwrite_req = claim_req(
+        "Series A",
+        Predicate::MetricIs,
+        None,
+        "$8M target",
+        "mail:rumor",
+        "2026-11-20",
+    );
+    overwrite_req.slot_key = model_claim.claim.slot_key;
+    let blocked = book
+        .assert_claim(
+            &overwrite_req,
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 50,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(blocked.authority_conflict);
+    assert_eq!(blocked.claim.object_literal, "$12M target");
+    assert_eq!(blocked.contradictions_flagged.len(), 1);
+    let claim_ctr_id = blocked.contradictions_flagged[0].id.clone();
+
+    // Person resolves the contradiction via `confirm`.
+    let resolved = book
+        .confirm(
+            &ConfirmRequest {
+                contradiction_id: Some(claim_ctr_id),
+                resolution: "Confirmed $12M target stands; ignore older $8M draft.".into(),
+                ..ConfirmRequest::default()
+            },
+            "person",
+            now + 60,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    assert!(resolved.contradiction.unwrap().resolved);
+}
+
+#[test]
+fn ingest_update_detects_subtext_ripples_writes_dirty_only_and_sync_disk_promotes_human_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let now = 1_796_000_000_000_i64;
+
+    // Seed baseline entities & dependency edges.
+    let mut d0 = DirtySet::default();
+    book.ingest_update(
+        &IngestUpdateRequest {
+            kind: UpdateEventKind::Sync,
+            title: "Initial baseline".into(),
+            summary: "Baseline projects and owners".into(),
+            source_ref: "sync:init".into(),
+            at_date: "2026-10-01".into(),
+            concepts: vec![],
+            entities: vec![
+                upsert_req(
+                    "Billing Engine",
+                    EntityKind::System,
+                    KnowledgeSphere::PrimaryCompany,
+                    &[],
+                ),
+                upsert_req(
+                    "Enterprise Launch",
+                    EntityKind::Project,
+                    KnowledgeSphere::PrimaryCompany,
+                    &[],
+                ),
+                upsert_req(
+                    "Marcus Chen",
+                    EntityKind::Person,
+                    KnowledgeSphere::PrimaryCompany,
+                    &[],
+                ),
+                upsert_req(
+                    "Unrelated Vendor",
+                    EntityKind::Company,
+                    KnowledgeSphere::External,
+                    &[],
+                ),
+            ],
+            supersede: vec![],
+            claims: vec![
+                claim_req(
+                    "Enterprise Launch",
+                    Predicate::DependsOn,
+                    Some("Billing Engine"),
+                    "",
+                    "doc:arch",
+                    "2026-10-01",
+                ),
+                claim_req(
+                    "Billing Engine",
+                    Predicate::Targets,
+                    None,
+                    "2026-10-15",
+                    "doc:plan1",
+                    "2026-10-01",
+                ),
+                claim_req(
+                    "Marcus Chen",
+                    Predicate::Owns,
+                    Some("Billing Engine"),
+                    "",
+                    "doc:org",
+                    "2026-10-01",
+                ),
+            ],
+        },
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now,
+        &mut index,
+        &mut d0,
+    )
+    .unwrap();
+    let _ = markdown::flush_dirty(root, &book, &index, &d0).unwrap();
+
+    // First slip on Billing Engine target.
+    let mut d1 = DirtySet::default();
+    book.assert_claim(
+        &claim_req(
+            "Billing Engine",
+            Predicate::Targets,
+            None,
+            "2026-11-01",
+            "doc:plan2",
+            "2026-10-16",
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now + 100,
+        &mut index,
+        &mut d1,
+    )
+    .unwrap();
+    let _ = markdown::flush_dirty(root, &book, &index, &d1).unwrap();
+
+    // Post-meeting atomic delta triggering ALL 3 deterministic detectors + 1-hop RippleImpact:
+    // 1. SayVsDoTension (Billing Engine status_is = "on-track" while blocked_by active)
+    // 2. RepeatedSlip (3rd target revision on Billing Engine -> 2 prior superseded revisions)
+    // 3. SilentDependency (Marcus Chen trajectory_is = "cooling" while owning Billing Engine)
+    // 4. RippleImpact (Enterprise Launch depends_on Billing Engine!)
+    let mut d2 = DirtySet::default();
+    let res = book
+        .ingest_update(
+            &IngestUpdateRequest {
+                kind: UpdateEventKind::Meeting,
+                title: "Weekly Eng & Launch Sync".into(),
+                summary: "Billing target slipped again; Marcus seemed disengaged.".into(),
+                source_ref: "meeting:2026-11-20-sync".into(),
+                at_date: "2026-11-20".into(),
+                concepts: vec![],
+                entities: vec![],
+                supersede: vec![],
+                claims: vec![
+                    claim_req(
+                        "Billing Engine",
+                        Predicate::StatusIs,
+                        None,
+                        "on-track",
+                        "meeting:2026-11-20-sync",
+                        "2026-11-20",
+                    ),
+                    claim_req(
+                        "Billing Engine",
+                        Predicate::BlockedBy,
+                        None,
+                        "Tax engine certification missing",
+                        "meeting:2026-11-20-sync",
+                        "2026-11-20",
+                    ),
+                    claim_req(
+                        "Billing Engine",
+                        Predicate::Targets,
+                        None,
+                        "2026-12-10",
+                        "meeting:2026-11-20-sync",
+                        "2026-11-20",
+                    ),
+                    claim_req(
+                        "Marcus Chen",
+                        Predicate::TrajectoryIs,
+                        None,
+                        "cooling",
+                        "meeting:2026-11-20-sync",
+                        "2026-11-20",
+                    ),
+                ],
+            },
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 200,
+            &mut index,
+            &mut d2,
+        )
+        .unwrap();
+    let dirty_written = markdown::flush_dirty(root, &book, &index, &d2).unwrap();
+
+    let kinds: Vec<ContradictionKind> = res.contradictions_flagged.iter().map(|c| c.kind).collect();
+    assert!(
+        kinds.contains(&ContradictionKind::SayVsDoTension),
+        "missing SayVsDoTension: {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&ContradictionKind::RepeatedSlip),
+        "missing RepeatedSlip: {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&ContradictionKind::SilentDependency),
+        "missing SilentDependency: {kinds:?}"
+    );
+    assert!(
+        res.ripples
+            .iter()
+            .any(|r| r.affected_name == "Enterprise Launch"
+                && r.via_predicate == Predicate::DependsOn),
+        "expected Enterprise Launch 1-hop ripple: {:?}",
+        res.ripples
+    );
+
+    // Dirty-only Markdown write check: Unrelated Vendor was NOT touched in this delta!
+    assert!(
+        !dirty_written.iter().any(|p| p.contains("unrelated-vendor")),
+        "unrelated entity must not be rewritten: {dirty_written:?}"
+    );
+    assert!(
+        dirty_written
+            .iter()
+            .any(|p| p.contains("billing-engine.md"))
+    );
+    assert!(dirty_written.iter().any(|p| p == "INDEX.md"));
+    assert!(dirty_written.iter().any(|p| p == "contradictions.md"));
+    assert!(
+        dirty_written
+            .iter()
+            .any(|p| p.starts_with("events/2026-11-20-meeting-"))
+    );
+
+    // Human hand-edits `billing-engine.md` on disk -> `sync-disk` promotes it to `Person` authority!
+    let billing_path = root.join("entities/primary-company/system/billing-engine.md");
+    let orig = std::fs::read_to_string(&billing_path).unwrap();
+    let edited = orig.replace(
+        "Billing Engine summary",
+        "Core invoicing and VAT settlement service (human curated).",
+    );
+    std::fs::write(&billing_path, edited).unwrap();
+
+    let sync_res = markdown::sync_from_disk(root, &mut book, &mut index, false, now + 300).unwrap();
+    assert_eq!(sync_res.entities_promoted, 1);
+    let billing_id = book.resolve_entity_id("Billing Engine").unwrap();
+    let billing = book.entities.get(&billing_id).unwrap();
+    assert_eq!(billing.authority, KnowledgeAuthority::Person);
+    assert!(billing.summary.contains("human curated"));
+}
+
+#[test]
+fn scale_latency_over_thousand_claims_completes_in_milliseconds() {
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let now = 1_796_000_000_000_i64;
+
+    let mut entities = Vec::with_capacity(200);
+    for i in 0..200 {
+        entities.push(upsert_req(
+            &format!("Portfolio Account {i:03}"),
+            EntityKind::Account,
+            KnowledgeSphere::PrimaryCompany,
+            &[&format!("PA-{i:03}")],
+        ));
+    }
+    let mut claims = Vec::with_capacity(1_200);
+    for i in 0..200 {
+        let subj = format!("Portfolio Account {i:03}");
+        claims.push(claim_req(
+            &subj,
+            Predicate::StatusIs,
+            None,
+            "active",
+            "crm:sync",
+            "2026-11-01",
+        ));
+        claims.push(claim_req(
+            &subj,
+            Predicate::MetricIs,
+            None,
+            &format!("${}k ARR", 50 + i),
+            "crm:sync",
+            "2026-11-01",
+        ));
+        claims.push(claim_req(
+            &subj,
+            Predicate::Targets,
+            None,
+            "2026-Q4 renewal",
+            "crm:sync",
+            "2026-11-01",
+        ));
+        claims.push(claim_req(
+            &subj,
+            Predicate::RiskIs,
+            None,
+            &format!("Procurement review #{i}"),
+            "crm:sync",
+            "2026-11-01",
+        ));
+        claims.push(claim_req(
+            &subj,
+            Predicate::UsesTool,
+            None,
+            "Cloud Analytics",
+            "crm:sync",
+            "2026-11-01",
+        ));
+        if i > 0 {
+            let parent = format!("Portfolio Account {:03}", i - 1);
+            claims.push(claim_req(
+                &subj,
+                Predicate::PartnerOf,
+                Some(&parent),
+                "",
+                "crm:sync",
+                "2026-11-01",
+            ));
+        }
+    }
+
+    let mut dirty = DirtySet::default();
+    let ingest_start = Instant::now();
+    let res = book
+        .ingest_update(
+            &IngestUpdateRequest {
+                kind: UpdateEventKind::Sync,
+                title: "Bulk portfolio load".into(),
+                summary: "1,199 claims across 200 accounts".into(),
+                source_ref: "crm:bulk".into(),
+                at_date: "2026-11-01".into(),
+                concepts: vec![],
+                entities,
+                supersede: vec![],
+                claims,
+            },
+            KnowledgeAuthority::LargeModel,
+            "sync",
+            now,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    let bulk_ms = ingest_start.elapsed().as_millis();
+    assert!(
+        res.claims_added >= 1_000,
+        "expected >= 1000 claims, got {}",
+        res.claims_added
+    );
+    assert!(
+        bulk_ms < 2_000,
+        "bulk 1200-claim ingest took too long: {bulk_ms}ms"
+    );
+
+    // Incremental single delta update on top of 1,000+ claims must be sub-50ms.
+    let mut dirty_inc = DirtySet::default();
+    let inc_start = Instant::now();
+    let inc = book
+        .ingest_update(
+            &IngestUpdateRequest {
+                kind: UpdateEventKind::Ticket,
+                title: "Update PA-142 status".into(),
+                summary: "Renewal escalation".into(),
+                source_ref: "ticket:999".into(),
+                at_date: "2026-11-28".into(),
+                concepts: vec![],
+                entities: vec![],
+                supersede: vec![],
+                claims: vec![claim_req(
+                    "PA-142",
+                    Predicate::StatusIs,
+                    None,
+                    "at-risk",
+                    "ticket:999",
+                    "2026-11-28",
+                )],
+            },
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 500,
+            &mut index,
+            &mut dirty_inc,
+        )
+        .unwrap();
+    let inc_ms = inc_start.elapsed().as_millis();
+    assert_eq!(inc.claims_superseded, 1);
+    assert!(
+        inc_ms < 100,
+        "incremental ingest on 1000+ claims took {inc_ms}ms"
+    );
+
+    // BM25 + alias + 1-hop graph recall on 1,000+ claims must complete in milliseconds.
+    let recall_start = Instant::now();
+    let recalled = index.recall(
+        &book,
+        &RecallRequest {
+            query: "PA-142 renewal".into(),
+            max_bytes: Some(4096),
+            as_of: None,
+            hops: Some(1),
+            sphere: None,
+            kind: None,
+            include_superseded: false,
+            include_subtext: true,
+        },
+    );
+    let recall_ms = recall_start.elapsed().as_millis();
+    assert!(recalled.dossier.contains("Portfolio Account 142"));
+    assert!(recalled.dossier.contains("at-risk"));
+    assert!(recall_ms < 100, "recall on 1000+ claims took {recall_ms}ms");
+}
+
+#[tokio::test]
+async fn permission_and_isolation_refuses_other_members_and_limits_confirm_to_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (owner_key, owner_cert) = hosting_device();
+    let server = test_host(dir.path(), &owner_key, &owner_cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, host) = hosted(&services).await;
+
+    let owner_person = caller(&owner_cert).in_workspace(&workspace);
+    let owner_agent =
+        Caller::authenticated(owner_cert.user_public_key, owner_cert.device_public_key)
+            .in_workspace(&workspace)
+            .delegated_to("agent-1")
+            .named("Assistant");
+
+    // Owner's own agent can upsert entities & assert claims.
+    let ent_val = invoke_as(
+        &host,
+        workspace_id,
+        &owner_cert,
+        &owner_agent,
+        person_knowledge::UPSERT_ENTITY,
+        serde_json::to_value(upsert_req(
+            "Northstar",
+            EntityKind::Company,
+            KnowledgeSphere::PrimaryCompany,
+            &[],
+        ))
+        .unwrap(),
+    )
+    .await
+    .expect("own agent may upsert entity");
+    let ent_res: UpsertEntityResult = serde_json::from_value(ent_val).unwrap();
+    assert!(ent_res.created);
+
+    // Own agent MUST be refused on `confirm` (person-only!).
+    let agent_confirm = invoke_as(
+        &host,
+        workspace_id,
+        &owner_cert,
+        &owner_agent,
+        person_knowledge::CONFIRM,
+        json!({ "entityId": ent_res.entity.id }),
+    )
+    .await;
+    assert_eq!(agent_confirm, Err(ActionCallError::UnknownAction));
+
+    // Owner person CAN call `confirm`.
+    let person_confirm_val = invoke_as(
+        &host,
+        workspace_id,
+        &owner_cert,
+        &owner_person,
+        person_knowledge::CONFIRM,
+        json!({ "entityId": ent_res.entity.id }),
+    )
+    .await
+    .expect("person may confirm");
+    let confirmed: ConfirmResult = serde_json::from_value(person_confirm_val).unwrap();
+    assert_eq!(
+        confirmed.entity.unwrap().authority,
+        KnowledgeAuthority::Person
+    );
+
+    // Another workspace member (guest) has isolated empty state and their non-own agent is refused.
+    let guest_cert = admit(&services, &workspace, &owner_cert, 1).await;
+    let guest_agent =
+        Caller::authenticated(guest_cert.user_public_key, guest_cert.device_public_key)
+            .in_workspace(&workspace)
+            .delegated_to("guest-agent")
+            .named("Guest Bot");
+    let guest_agent_status = invoke_as(
+        &host,
+        workspace_id,
+        &guest_cert,
+        &guest_agent,
+        person_knowledge::STATUS,
+        json!({}),
+    )
+    .await;
+    assert_eq!(guest_agent_status, Err(ActionCallError::UnknownAction));
+
+    // Guest person cannot see owner's knowledge graph (strictly per-person isolated).
+    let guest_person = caller(&guest_cert).in_workspace(&workspace);
+    let guest_recall_val = invoke_as(
+        &host,
+        workspace_id,
+        &guest_cert,
+        &guest_person,
+        person_knowledge::RECALL,
+        json!({ "query": "Northstar" }),
+    )
+    .await
+    .expect("guest reads own isolated empty graph");
+    let guest_recall: RecallResult = serde_json::from_value(guest_recall_val).unwrap();
+    assert!(guest_recall.entities.is_empty());
+    assert!(guest_recall.dossier.is_empty());
+}

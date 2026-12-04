@@ -502,9 +502,10 @@
 "clear" = "Clear";
 "mac-stage-scan" = "Reading this Mac";
 "mac-stage-queued" = "Waiting for your Tilo server";
-"mac-stage-projects" = "Mapping your projects";
-"mac-stage-profile" = "Building your profile";
-"mac-stage-review" = "Checking what it learned";
+"mac-stage-projects" = "Sorting & labeling your context";
+"mac-stage-company" = "Mapping your company & agents";
+"mac-stage-profile" = "Building your CEO plan";
+"mac-stage-review" = "Chairman debate & audit";
 "mac-stage-briefing" = "Writing your briefing";
 "mac-ready-title" = "Your briefing is ready";
 "mac-ready-body" = "Your assistant wrote down who you are, what you do, how you work and what your goals are.";

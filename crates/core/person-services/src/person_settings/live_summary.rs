@@ -38,6 +38,48 @@ fn mcp_always_call_scope(
     }
 }
 
+/// Read-only MCP tool descriptor verified to have standing `Always` background permission.
+#[derive(Clone, Debug)]
+pub struct StandingMcpTool {
+    pub name: String,
+    pub description: String,
+    pub schema: serde_json::Value,
+}
+
+/// Connected Ready MCP server with its standing-permitted read-only tools for background sweeps.
+#[derive(Clone, Debug)]
+pub struct StandingMcpServer {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    pub tools: Vec<StandingMcpTool>,
+}
+
+fn server_slug(name: &str, address: &str) -> String {
+    let raw = if name.trim().is_empty() {
+        address
+    } else {
+        name
+    };
+    let mut slug = String::new();
+    let mut prev_dash = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "mcp".to_owned()
+    } else {
+        trimmed.chars().take(28).collect()
+    }
+}
+
 /// Summary of a person's live mail, calendar, MCP, and vault services (never secrets).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LiveConnectionsSummary {
@@ -219,7 +261,7 @@ impl PersonServices {
             .into_iter()
             .filter(|c| c.state == workspace_connections::State::Ready)
         {
-            if calls_made >= 16 {
+            if calls_made >= 64 {
                 break;
             }
             let label = if conn.name.trim().is_empty() {
@@ -238,7 +280,7 @@ impl PersonServices {
             cands.sort_by_key(|(p, c, _)| (*p, c.name.as_str()));
             let (mut per_conn, mut granted_any) = (0_usize, false);
             for (_, cmd, arguments) in cands {
-                if calls_made >= 16 || per_conn >= 4 {
+                if calls_made >= 64 || per_conn >= 16 {
                     break;
                 }
                 let Ok(found) = connections::callable(&ws_root, &reach, &conn.id, &cmd.name) else {
@@ -268,7 +310,7 @@ impl PersonServices {
                     arguments,
                 };
                 if let Ok(Ok(called)) = tokio::time::timeout(
-                    Duration::from_secs(6),
+                    Duration::from_secs(10),
                     connections::call((&ws_root, vault), &reach, allowed, call),
                 )
                 .await
@@ -300,6 +342,145 @@ impl PersonServices {
             }
         }
         out
+    }
+
+    /// List connected Ready MCP servers and ONLY their read-only tools that already hold standing
+    /// `Always` background permission for `agent_id`, so multi-hop distillation sweeps never
+    /// weaken or bypass capability grants.
+    #[must_use]
+    pub fn list_standing_read_only_mcp_servers(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent_id: &str,
+    ) -> Vec<StandingMcpServer> {
+        let ws_root = self.workspace_root(workspace);
+        let Ok(listed) = connections::list(&ws_root) else {
+            return Vec::new();
+        };
+        let reach = self.connections_reach();
+        let mut used_slugs = BTreeSet::new();
+        let mut servers = Vec::new();
+        for conn in listed
+            .connections
+            .into_iter()
+            .filter(|c| c.state == workspace_connections::State::Ready)
+        {
+            let mut tools = Vec::new();
+            for cmd in &conn.commands {
+                if !cmd.read_only {
+                    continue;
+                }
+                let Ok(found) = connections::callable(&ws_root, &reach, &conn.id, &cmd.name) else {
+                    continue;
+                };
+                if self
+                    .stands(
+                        person,
+                        &mcp_always_call_scope(
+                            workspace,
+                            agent_id,
+                            &conn.id,
+                            (&cmd.name, &found.digest),
+                        ),
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
+                tools.push(StandingMcpTool {
+                    name: cmd.name.clone(),
+                    description: cmd.description.clone(),
+                    schema: cmd.schema.clone(),
+                });
+            }
+            if tools.is_empty() {
+                continue;
+            }
+            let base = server_slug(&conn.name, &conn.address);
+            let mut slug = base.clone();
+            let mut idx = 2_u32;
+            while !used_slugs.insert(slug.clone()) {
+                slug = format!("{base}-{idx}");
+                idx = idx.saturating_add(1);
+            }
+            let name = if conn.name.trim().is_empty() {
+                conn.address.clone()
+            } else {
+                conn.name.clone()
+            };
+            servers.push(StandingMcpServer {
+                id: conn.id,
+                slug,
+                name,
+                tools,
+            });
+        }
+        servers
+    }
+
+    /// Execute one read-only MCP command strictly verified against standing `Always` permission.
+    pub async fn call_standing_read_only_mcp_tool(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        agent_id: &str,
+        agent_name: &str,
+        connection_id: &str,
+        command: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> Result<String, String> {
+        let ws_root = self.workspace_root(workspace);
+        let reach = self.connections_reach();
+        let listed = connections::list(&ws_root)?;
+        let conn = listed
+            .connections
+            .into_iter()
+            .find(|c| c.id == connection_id && c.state == workspace_connections::State::Ready)
+            .ok_or_else(|| "MCP connection is not ready".to_owned())?;
+        let cmd = conn
+            .commands
+            .iter()
+            .find(|c| c.name == command)
+            .ok_or_else(|| "MCP command not found".to_owned())?;
+        if !cmd.read_only {
+            return Err("refused non-read-only MCP command in background sweep".to_owned());
+        }
+        let found = connections::callable(&ws_root, &reach, connection_id, command)?;
+        let perm = self
+            .stands(
+                person,
+                &mcp_always_call_scope(
+                    workspace,
+                    agent_id,
+                    connection_id,
+                    (command, &found.digest),
+                ),
+            )
+            .ok_or_else(|| "standing background permission not granted".to_owned())?;
+        let asker = self.acting_or_own(None);
+        let vault = self.vault_for(workspace, &asker);
+        let allowed = Calling::Allowed {
+            by: agent_name,
+            leave: workspace_connections::Leave::Always,
+            digest: &found.digest,
+        };
+        let call = workspace_connections::Call {
+            connection: connection_id.to_owned(),
+            command: command.to_owned(),
+            arguments,
+        };
+        let called = tokio::time::timeout(
+            Duration::from_secs(10),
+            connections::call((&ws_root, vault), &reach, allowed, call),
+        )
+        .await
+        .map_err(|_| "MCP call timed out".to_owned())??;
+        self.permission_used(person, &perm);
+        if called.is_error {
+            return Err(extract_mcp_called_preview(&called, 400));
+        }
+        Ok(extract_mcp_called_preview(&called, 7_500))
     }
 }
 

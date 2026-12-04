@@ -2,12 +2,27 @@ import AssistantCore
 import SwiftUI
 
 enum MacAnalysis: Int, CaseIterable, Identifiable {
-    case scan, projects, profile, review, briefing
+    case scan, projects, company, profile, review, briefing
     var id: Int { rawValue }
-    var named: AssistantWords { switch self { case .scan: .macStageScan; case .projects: .macStageProjects; case .profile: .macStageProfile; case .review: .macStageReview; case .briefing: .macStageBriefing } }
+    var named: AssistantWords {
+        switch self {
+        case .scan: .macStageScan
+        case .projects: .macStageProjects
+        case .company: .macStageCompany
+        case .profile: .macStageProfile
+        case .review: .macStageReview
+        case .briefing: .macStageBriefing
+        }
+    }
     static func now(_ s: MacContextState) -> MacAnalysis? {
         if s.isScanning { return .scan }; guard s.isAnalyzing else { return nil }
-        return switch s.distillationStage { case "profile": .profile; case "review": .review; case "briefing": .briefing; default: .projects }
+        return switch s.distillationStage {
+        case "company": .company
+        case "ceo", "profile": .profile
+        case "chairman", "review": .review
+        case "briefing": .briefing
+        default: .projects
+        }
     }
     static func waits(_ s: MacContextState) -> Bool { !s.isScanning && s.isAnalyzing && (s.distillationStage == nil || s.distillationStage == "queued") }
     static func stopped(_ s: MacContextState) -> Bool { !s.isScanning && !s.isAnalyzing && s.distillationStage == "failed" }

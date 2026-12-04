@@ -70,6 +70,8 @@ pub mod person_day;
 pub mod person_device_context;
 /// Bounded JSON store and per-person cache primitives.
 pub mod person_doc_store;
+/// Controlled, folder-backed, bi-temporal knowledge graph (`so.tilo.assistant` / `assistant.knowledge`).
+pub mod person_knowledge;
 /// Per-person workspace profiles.
 pub mod person_profiles;
 /// Per-person shortcuts persisted under the person's settings root.
@@ -137,6 +139,8 @@ struct Kept {
     device_context: person_device_context::DeviceContextCache,
     /// Ephemeral runtime state for device-context onboarding and distillation progress.
     device_context_runtime: person_device_context::DeviceContextRuntime,
+    /// Cached per-`(person, workspace)` bi-temporal knowledge graph and live BM25/adjacency index.
+    knowledge: person_knowledge::KnowledgeCache,
     /// Optional hosted-browser page-fill port wired by the runtime.
     hosted_browser: std::sync::RwLock<Option<Arc<dyn hosted_browser_port::HostedBrowserPort>>>,
     /// Optional iMessage channel port wired by the runtime.
@@ -189,6 +193,7 @@ impl Default for Kept {
             asking: asking::Held::default(),
             device_context: person_device_context::DeviceContextCache::default(),
             device_context_runtime: person_device_context::DeviceContextRuntime::default(),
+            knowledge: person_knowledge::KnowledgeCache::default(),
             hosted_browser: std::sync::RwLock::default(),
             imessage: std::sync::RwLock::default(),
             activity_sources: std::sync::RwLock::default(),

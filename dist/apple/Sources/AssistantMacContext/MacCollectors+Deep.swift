@@ -180,8 +180,9 @@ extension MacContextScraper {
         return hasLowTrustTLD || bulkSenderTokens.contains(where: addr.contains) || bulkSubjTokens.contains(where: subj.contains)
     }
 
-    public static func collectMail(mailRootPath: String, now: Date = Date()) -> [DeviceMailThreadPayload] {
+    public static func collectMail(mailRootPath: String, ownEmails: Set<String> = [], now: Date = Date()) -> [DeviceMailThreadPayload] {
         guard let indexPath = findMailEnvelopeIndex(mailRootPath: mailRootPath) else { return [] }
+        let ownNormalized = Set(ownEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
         return SQLiteSnapshot.with(indexPath, default: []) { snap in
             let cutoff = Int64(now.timeIntervalSince1970 - 180 * 86_400), draftCutoff = Int64(now.timeIntervalSince1970 - 60 * 86_400)
             let c = snap.tableColumns("messages")
@@ -192,7 +193,7 @@ extension MacContextScraper {
             let dtExpr = c.contains("date_sent") ? "COALESCE(NULLIF(m.date_sent, 0), m.date_received, 0)" : "COALESCE(m.date_received, 0)"
             let recSel = hasRec ? "COALESCE((SELECT GROUP_CONCAT(COALESCE(NULLIF(ra.comment, ''), ra.address), ', ') FROM recipients r JOIN addresses ra ON ra.ROWID = r.address WHERE r.message = m.ROWID LIMIT 3), ''), COALESCE((SELECT ra.address FROM recipients r JOIN addresses ra ON ra.ROWID = r.address WHERE r.message = m.ROWID LIMIT 1), '')" : "'', ''"
 
-            struct RawMail { var rowId: Int64, sender, addr, subj, mb, snip: String, unix: Int64, role: String }
+            struct RawMail { var rowId: Int64, sender, addr, subj, mb, snip, direction: String, unix: Int64, role: String }
             var senderCounts: [String: Int] = [:], sentRows: [RawMail] = [], draftRows: [RawMail] = [], humanRows: [RawMail] = [], bulkRows: [RawMail] = []
             let mbName: (String, Int) -> String = { MacContextScrubber.cleanText(URL(string: $0)?.lastPathComponent.removingPercentEncoding ?? $0, maxChars: $1) }
 
@@ -201,43 +202,54 @@ extension MacContextScraper {
             for isDraft in [false, true] {
                 let markers = isDraft ? draftMarkers : sentMarkers
                 let cond = "(" + markers.map { "lower(COALESCE(mb.url, '')) LIKE '%\($0)%'" }.joined(separator: " OR ") + ")"
-                snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), \(dtExpr) AS dt, \(sumSel), \(recSel) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND \(dtExpr) >= \(isDraft ? draftCutoff : cutoff) AND \(cond) ORDER BY dt DESC LIMIT \(isDraft ? 20 : 250)") { r in
+                snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), \(dtExpr) AS dt, \(sumSel), \(recSel) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND \(dtExpr) >= \(isDraft ? draftCutoff : cutoff) AND \(cond) ORDER BY dt DESC LIMIT \(isDraft ? 20 : 300)") { r in
                     guard let subj = MacContextScrubber.cleanMessageSnippet(r.string(3) ?? "", maxChars: 160) else { return }
                     let rl = r.clean(7, maxChars: 80), ra = r.clean(8, maxChars: 90).lowercased()
-                    let sender = isDraft ? (rl.isEmpty ? "Draft" : "Draft to: \(rl)") : (rl.isEmpty ? MacContextScrubber.cleanText(r.string(1) ?? "Me", maxChars: 70) : "To: \(rl)")
+                    let sender = isDraft ? (rl.isEmpty ? "Draft" : "Draft to: \(rl)") : (rl.isEmpty ? "To: \(ra.isEmpty ? MacContextScrubber.cleanText(r.string(1) ?? "Recipient", maxChars: 70) : ra)" : "To: \(rl)")
                     let addr = isDraft ? ra : (ra.isEmpty ? r.clean(2, maxChars: 90).lowercased() : ra)
                     let mb = isDraft ? "Draft" : { let m = mbName(r.string(4) ?? "", 50); return m.isEmpty ? "Sent" : m }()
                     if !isDraft && !addr.isEmpty { senderCounts[addr, default: 0] += 1 }
-                    let row = RawMail(rowId: r.int64(0), sender: sender, addr: addr, subj: subj, mb: mb, snip: MacContextScrubber.cleanMessageSnippet(r.string(6) ?? "", maxChars: 400) ?? "", unix: r.int64(5), role: isDraft ? "D" : "S")
+                    let row = RawMail(rowId: r.int64(0), sender: sender, addr: addr, subj: subj, mb: mb, snip: MacContextScrubber.cleanMessageSnippet(r.string(6) ?? "", maxChars: 400) ?? "", direction: isDraft ? "draft" : "outbound", unix: r.int64(5), role: isDraft ? "D" : "S")
                     if isDraft { draftRows.append(row) } else { sentRows.append(row) }
                 }
             }
 
             let excl = ["junk", "spam", "trash", "deleted", "papierkorb", "corbeille", "papelera"] + draftMarkers + sentMarkers
             let exclSQL = excl.map { "AND lower(COALESCE(mb.url, '')) NOT LIKE '%\($0)%'" }.joined(separator: " ")
-            snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), COALESCE(m.date_received, 0), \(sumSel), \(SQLiteSnapshot.col(c, "read", "COALESCE(m.read, 1)", fallback: "1")), \(SQLiteSnapshot.col(c, "flagged", "COALESCE(m.flagged, 0)", fallback: "0")), \(SQLiteSnapshot.col(c, "flags", "COALESCE(m.flags, 0)", fallback: "0")) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND m.date_received >= \(cutoff) \(exclSQL) ORDER BY m.date_received DESC LIMIT 4000") { r in
+            snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), COALESCE(m.date_received, 0), \(sumSel), \(SQLiteSnapshot.col(c, "read", "COALESCE(m.read, 1)", fallback: "1")), \(SQLiteSnapshot.col(c, "flagged", "COALESCE(m.flagged, 0)", fallback: "0")), \(SQLiteSnapshot.col(c, "flags", "COALESCE(m.flags, 0)", fallback: "0")), \(recSel) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND m.date_received >= \(cutoff) \(exclSQL) ORDER BY m.date_received DESC LIMIT 4000") { r in
                 guard let subj = MacContextScrubber.cleanMessageSnippet(r.string(3) ?? "", maxChars: 160) else { return }
                 let baseMB = mbName(r.string(4) ?? "", 34); guard !excl.contains(where: baseMB.lowercased().contains) else { return }
                 let flags = [(r.int64(7) == 0, "unread"), (r.int64(8) != 0, "flagged"), ((r.int64(9) & 4) != 0, "replied")].filter(\.0).map(\.1)
                 let snip = MacContextScrubber.cleanMessageSnippet(r.string(6) ?? "", maxChars: 400) ?? ""
-                let addr = r.clean(2, maxChars: 90).lowercased(), isBulk = isBulkOrPromoMail(addr, subject: subj, snippet: snip)
-                if !addr.isEmpty && !isBulk { senderCounts[addr, default: 0] += 1 }
-                let item = RawMail(rowId: r.int64(0), sender: r.clean(1, maxChars: 70), addr: addr, subj: subj, mb: flags.isEmpty ? baseMB : "\(baseMB) [\(flags.joined(separator: ","))]", snip: snip, unix: r.int64(5), role: "R")
+                let rawSenderAddr = r.clean(2, maxChars: 90).lowercased()
+                // Catch outbound messages archived in All Mail / Archive / custom folders where the sender IS the user!
+                let isOwnOutbound = !rawSenderAddr.isEmpty && ownNormalized.contains(rawSenderAddr)
+                if isOwnOutbound {
+                    let rl = r.clean(10, maxChars: 80), ra = r.clean(11, maxChars: 90).lowercased()
+                    let targetAddr = ra.isEmpty ? rawSenderAddr : ra
+                    let senderLabel = rl.isEmpty ? "To: \(targetAddr)" : "To: \(rl)"
+                    if !targetAddr.isEmpty { senderCounts[targetAddr, default: 0] += 1 }
+                    sentRows.append(RawMail(rowId: r.int64(0), sender: senderLabel, addr: targetAddr, subj: subj, mb: "\(baseMB) [outbound]", snip: snip, direction: "outbound", unix: r.int64(5), role: "S"))
+                    return
+                }
+                let isBulk = isBulkOrPromoMail(rawSenderAddr, subject: subj, snippet: snip)
+                if !rawSenderAddr.isEmpty && !isBulk { senderCounts[rawSenderAddr, default: 0] += 1 }
+                let item = RawMail(rowId: r.int64(0), sender: r.clean(1, maxChars: 70), addr: rawSenderAddr, subj: subj, mb: flags.isEmpty ? baseMB : "\(baseMB) [\(flags.joined(separator: ","))]", snip: snip, direction: "inbound", unix: r.int64(5), role: "R")
                 if isBulk { if bulkRows.count < 20 { bulkRows.append(item) } } else { humanRows.append(item) }
             }
 
             func dedupe(_ items: [RawMail], limit: Int) -> [(rowId: Int64, payload: DeviceMailThreadPayload)] {
                 var seen: Set<String> = [], res: [(Int64, DeviceMailThreadPayload)] = []
-                for it in items where res.count < limit {
+                for it in items.sorted(by: { $0.unix > $1.unix }) where res.count < limit {
                     let norm = ["re: ", "aw: ", "fwd: ", "wg: ", "sv: ", "tr: ", "rv: "].reduce(it.subj.lowercased()) { $0.replacingOccurrences(of: $1, with: "") }.trimmingCharacters(in: .whitespaces)
                     guard seen.insert("\(it.role)|\(it.addr)|\(norm)").inserted else { continue }
-                    let p = DeviceMailThreadPayload(sender: it.sender, senderAddress: it.addr, subject: it.subj, mailbox: it.mb, dateIso: it.unix > 0 ? MacIO.iso(Date(timeIntervalSince1970: Double(it.unix))) : "", count30d: senderCounts[it.addr] ?? 1, snippet: it.snip)
+                    let p = DeviceMailThreadPayload(sender: it.sender, senderAddress: it.addr, subject: it.subj, mailbox: it.mb, dateIso: it.unix > 0 ? MacIO.iso(Date(timeIntervalSince1970: Double(it.unix))) : "", count30d: senderCounts[it.addr] ?? 1, snippet: it.snip, direction: it.direction, body: "")
                     res.append((it.rowId, p))
                 }
                 return res
             }
-            let drafts = dedupe(draftRows, limit: 20), sent = dedupe(sentRows, limit: 120)
-            var inbox = dedupe(humanRows, limit: 260)
+            let drafts = dedupe(draftRows, limit: 20), sent = dedupe(sentRows, limit: 140)
+            var inbox = dedupe(humanRows, limit: 240)
             if inbox.count < 10 && !bulkRows.isEmpty { inbox += dedupe(bulkRows, limit: 10 - inbox.count) }
             var combined = drafts, si = 0, ii = 0
             while (si < sent.count || ii < inbox.count) && combined.count < 400 {
@@ -245,33 +257,32 @@ extension MacContextScraper {
                 if ii < inbox.count && combined.count < 400 { combined.append(inbox[ii]); ii += 1 }
                 if si < sent.count && combined.count < 400 { combined.append(sent[si]); si += 1 }
             }
-            // Enrich the top 30 highest-signal recent threads with full scrubbed `.emlx` email bodies
-            // so legal/investor/contract/billing/negotiation nuance isn't lost to 1-line SQLite summaries.
+            // Enrich up to 120 highest-signal recent threads with full scrubbed `.emlx` email bodies
+            // so contract/signing/security/investor/personal nuance and closure confirmations are preserved.
             let mailVersionDir = URL(fileURLWithPath: indexPath).deletingLastPathComponent().deletingLastPathComponent()
-            enrichMailWithEMLXBodies(&combined, searchRoot: mailVersionDir, maxMessages: 30)
+            enrichMailWithEMLXBodies(&combined, searchRoot: mailVersionDir, maxMessages: 120)
             return combined.map(\.payload)
         }
     }
 
-    /// Locates `.emlx` files matching target `Envelope Index` ROWIDs in one fast pass and replaces
-    /// short SQLite summaries with scrubbed full message bodies (up to 1,800 chars, reply chains trimmed).
+    /// Locates `.emlx` files matching target `Envelope Index` ROWIDs in one fast pass and populates
+    /// `payload.body` (and enriches `snippet`) with scrubbed full message bodies (up to 2,400 chars).
     private static func enrichMailWithEMLXBodies(
         _ items: inout [(rowId: Int64, payload: DeviceMailThreadPayload)],
         searchRoot: URL,
         maxMessages: Int
     ) {
         guard !items.isEmpty, maxMessages > 0 else { return }
-        // Prioritize drafts, unread/flagged inbox, high-value financial/contract/exec threads, then newest sent/inbox.
         let scoredIndices: [(score: Int, idx: Int)] = items.enumerated().map { idx, entry in
             let p = entry.payload
-            var s = max(0, 120 - idx)
+            var s = max(0, 140 - idx)
             let mbLow = p.mailbox.lowercased()
             let subjLow = p.subject.lowercased()
-            if mbLow == "draft" { s += 200 }
+            if p.direction == "draft" || mbLow == "draft" { s += 200 }
             if mbLow.contains("flagged") { s += 160 }
             if mbLow.contains("unread") { s += 110 }
-            if mbLow == "sent" || p.sender.hasPrefix("To:") { s += 60 }
-            if highValueSubjTokens.contains(where: subjLow.contains) { s += 90 }
+            if p.direction == "outbound" || mbLow.contains("sent") || p.sender.hasPrefix("To:") { s += 90 }
+            if highValueSubjTokens.contains(where: subjLow.contains) { s += 100 }
             return (s, idx)
         }.sorted { $0.score > $1.score }
 
@@ -287,14 +298,15 @@ extension MacContextScraper {
         if let enumerator = fm.enumerator(
             at: searchRoot,
             includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            options: [.skipsHiddenFiles]
         ) {
             var visited = 0
             while let url = enumerator.nextObject() as? URL {
                 visited += 1
-                if visited > 40_000 || foundByRowID.count >= targetRowIDs.count { break }
+                if visited > 250_000 || foundByRowID.count >= targetRowIDs.count { break }
                 let name = url.lastPathComponent
-                if name == "Attachments" || name == "MailData" {
+                let low = name.lowercased()
+                if name == "Attachments" || name == "MailData" || low.contains("trash") || low.contains("junk") || low.contains("spam") || low.contains("deleted") {
                     enumerator.skipDescendants()
                     continue
                 }
@@ -310,10 +322,13 @@ extension MacContextScraper {
         for idx in targetIndices {
             let rid = items[idx].rowId
             guard let url = foundByRowID[rid],
-                  let body = extractEMLXPlainBody(from: url, maxChars: 1_800),
-                  body.count > items[idx].payload.snippet.count + 20
+                  let body = extractEMLXPlainBody(from: url, maxChars: 2_400),
+                  !body.isEmpty
             else { continue }
-            items[idx].payload.snippet = body
+            items[idx].payload.body = body
+            if body.count > items[idx].payload.snippet.count + 20 {
+                items[idx].payload.snippet = String(body.prefix(1_200))
+            }
         }
     }
 

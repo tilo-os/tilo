@@ -105,7 +105,10 @@ public enum MacContextScraper {
             if !n.isEmpty { sections.notes = Array(n.prefix(250)) }
         }
         if enabledSources.contains(.mail) {
-            let m = collectMail(mailRootPath: env.mailRootPath, now: env.now); if !m.isEmpty { sections.mail = m }
+            let ownEmails = Set(((sections.profile?.emails ?? []) + [sections.profile?.gitEmail ?? ""])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty })
+            let m = collectMail(mailRootPath: env.mailRootPath, ownEmails: ownEmails, now: env.now); if !m.isEmpty { sections.mail = m }
         }
         if enabledSources.contains(.browsing) {
             var b = collectBrowsing(homeDirectory: env.homeDirectory, now: env.now)
@@ -142,7 +145,7 @@ public enum MacContextScraper {
             let k = fit(items.count) { bytes(Array(items.prefix($0))) <= limit }
             arr = k > 0 ? Array(items.prefix(k)) : nil
         }
-        trim(&sections.contacts); trim(&sections.reminders); trim(&sections.messages); trim(&sections.notes); trim(&sections.mail); trim(&sections.files)
+        trim(&sections.contacts); trim(&sections.reminders); trim(&sections.messages); trim(&sections.notes); trim(&sections.mail); trim(&sections.files); trim(&sections.aiChats)
         if var cal = sections.calendar, bytes(cal) > limit {
             cal.events = Array(cal.events.prefix(fit(cal.events.count) { var c = cal; c.events = Array(cal.events.prefix($0)); return bytes(c) <= limit }))
             sections.calendar = (cal.calendars.isEmpty && cal.events.isEmpty) ? nil : cal
@@ -225,9 +228,16 @@ public enum MacContextScraper {
     public static func computeSectionHashes(sections s: DeviceContextSectionsPayload) -> [MacContextSource: String] {
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
         func h<T: Encodable>(_ v: T?) -> String? { v.flatMap { try? enc.encode($0) }.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } }
+        let filesHash: String? = {
+            guard s.files != nil || s.aiChats != nil else { return nil }
+            var d = SHA256()
+            if let f = s.files, let data = try? enc.encode(f) { d.update(data: data) }
+            if let c = s.aiChats, let data = try? enc.encode(c) { d.update(data: data) }
+            return d.finalize().map { String(format: "%02x", $0) }.joined()
+        }()
         let pairs: [(MacContextSource, String?)] = [
             (.profile, h(s.profile)), (.contacts, h(s.contacts)), (.calendar, h(s.calendar)), (.reminders, h(s.reminders)), (.messages, h(s.messages)),
-            (.notes, h(s.notes)), (.mail, h(s.mail)), (.browsing, h(s.browsing)), (.apps, h(s.apps)), (.files, h(s.files)),
+            (.notes, h(s.notes)), (.mail, h(s.mail)), (.browsing, h(s.browsing)), (.apps, h(s.apps)), (.files, filesHash),
         ]
         return Dictionary(uniqueKeysWithValues: pairs.compactMap { src, val in val.map { (src, $0) } })
     }
@@ -240,7 +250,7 @@ public enum MacContextScraper {
         if same(.calendar) { filtered.sections.calendar = nil }; if same(.reminders) { filtered.sections.reminders = nil }
         if same(.messages) { filtered.sections.messages = nil }; if same(.notes) { filtered.sections.notes = nil }
         if same(.mail) { filtered.sections.mail = nil }; if same(.browsing) { filtered.sections.browsing = nil }
-        if same(.apps) { filtered.sections.apps = nil }; if same(.files) { filtered.sections.files = nil }
+        if same(.apps) { filtered.sections.apps = nil }; if same(.files) { filtered.sections.files = nil; filtered.sections.aiChats = nil }
         if omitted { filtered.clearDisabled = false }
         return filtered
     }

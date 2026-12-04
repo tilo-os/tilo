@@ -209,6 +209,9 @@ pub fn is_read_only_action_path(path: &str) -> bool {
             | "status"
             | "search"
             | "find"
+            | "recall"
+            | "graph"
+            | "read-between-lines"
             | "open-loops"
             | "summary"
             | "explain"
@@ -337,6 +340,19 @@ mod tests {
         assert!(can_run_in_parallel(&tool_call(
             "tilo_do",
             json!({"path": "so.tilo.assistant/assistant.context#open-loops"})
+        )));
+        for verb in ["recall", "graph", "read-between-lines"] {
+            assert!(
+                can_run_in_parallel(&tool_call(
+                    "tilo_do",
+                    json!({"path": format!("so.tilo.assistant/assistant.knowledge#{verb}")})
+                )),
+                "{verb} should run in parallel"
+            );
+        }
+        assert!(!can_run_in_parallel(&tool_call(
+            "tilo_do",
+            json!({"path": "so.tilo.assistant/assistant.knowledge#ingest-update"})
         )));
         assert!(!can_run_in_parallel(&tool_call(
             "tilo_do",

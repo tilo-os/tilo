@@ -1,0 +1,1633 @@
+//! Deterministic truthfulness, provenance, direction ("whose move is it"), closure detection,
+//! source-conflict surfacing, hard-vs-soft deadline classification, and banned-imperative audit
+//! for the 5-stage device-context distillation pipeline.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use tilo_actions::remote::person_device_context::{
+    DeviceContextSections, MailThreadItem, SourceConflictRecord, ThreadDirectionRecord,
+    truncate_utf8,
+};
+
+use super::{DistillOutput, ResolvedLoopHint, clean_single_line, normalize_mail_subject_key};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MailDirection {
+    Inbound,
+    Outbound,
+    Draft,
+}
+
+impl MailDirection {
+    #[must_use]
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Inbound => "inbound",
+            Self::Outbound => "outbound",
+            Self::Draft => "draft",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RawSourceMeta {
+    hard_deadline_source: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ChronoEvent {
+    date_iso: String,
+    ref_id: String,
+    tokens: HashSet<String>,
+    lower: String,
+    is_calendar: bool,
+    is_wallet: bool,
+    is_completed_reminder: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct DeterministicAudit {
+    valid_refs: HashMap<String, RawSourceMeta>,
+    pub has_live_mcp: bool,
+    pub thread_directions: Vec<ThreadDirectionRecord>,
+    pub closed_refs: HashSet<String>,
+    pub closed_topics: Vec<(HashSet<String>, String, String)>,
+    pub conflicts: Vec<SourceConflictRecord>,
+}
+
+/// Extract normalized own email addresses from Profile & Me-card Contacts.
+#[must_use]
+pub(super) fn own_email_set(sections: &DeviceContextSections) -> HashSet<String> {
+    let mut set = HashSet::new();
+    if let Some(p) = &sections.profile {
+        for e in &p.emails {
+            let clean = e.trim().to_ascii_lowercase();
+            if clean.contains('@') {
+                set.insert(clean);
+            }
+        }
+        let ge = p.git_email.trim().to_ascii_lowercase();
+        if ge.contains('@') {
+            set.insert(ge);
+        }
+    }
+    if let Some(contacts) = &sections.contacts {
+        for c in contacts.iter().filter(|c| c.is_me) {
+            for e in &c.emails {
+                let clean = e.trim().to_ascii_lowercase();
+                if clean.contains('@') {
+                    set.insert(clean);
+                }
+            }
+        }
+    }
+    set
+}
+
+/// Deterministically classify raw mail direction using explicit wire `direction`, multilingual
+/// mailbox labels, `"To:"` prefix, and sender address matching the principal's own emails
+/// (which catches outbound messages stored in Archive / All Mail!).
+#[must_use]
+pub(super) fn classify_mail_direction(
+    m: &MailThreadItem,
+    own_emails: &HashSet<String>,
+) -> MailDirection {
+    match m.direction.trim().to_ascii_lowercase().as_str() {
+        "outbound" | "sent" => return MailDirection::Outbound,
+        "draft" => return MailDirection::Draft,
+        "inbound" => return MailDirection::Inbound,
+        _ => {}
+    }
+    let mb = m.mailbox.to_ascii_lowercase();
+    if mb.contains("draft")
+        || mb.contains("entwurf")
+        || mb.contains("entwürf")
+        || mb.contains("brouillon")
+        || m.sender.starts_with("Draft")
+    {
+        return MailDirection::Draft;
+    }
+    if mb.contains("sent")
+        || mb.contains("gesendet")
+        || mb.contains("envoy")
+        || mb.contains("enviado")
+        || mb.contains("inviat")
+        || mb.contains("verzonden")
+        || m.sender.starts_with("To:")
+    {
+        return MailDirection::Outbound;
+    }
+    let addr = m.sender_address.trim().to_ascii_lowercase();
+    if !addr.is_empty() && own_emails.contains(&addr) {
+        return MailDirection::Outbound;
+    }
+    MailDirection::Inbound
+}
+
+fn topic_tokens(raw: &str) -> HashSet<String> {
+    const STOP: &[&str] = &[
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "your",
+        "have",
+        "been",
+        "will",
+        "about",
+        "please",
+        "thanks",
+        "thank",
+        "hello",
+        "dear",
+        "team",
+        "update",
+        "action",
+        "required",
+        "notice",
+        "notification",
+        "alert",
+        "email",
+        "mail",
+        "message",
+        "reply",
+        "follow",
+        "today",
+        "tomorrow",
+        "week",
+        "month",
+        "year",
+        "into",
+        "over",
+        "under",
+        "still",
+        "open",
+        "pending",
+        "sent",
+        "inbox",
+        "draft",
+        "replied",
+        "subject",
+        "regarding",
+        "fwd",
+    ];
+    raw.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .filter(|t| {
+            t.len() >= 4 && !STOP.contains(&t.as_str()) && !t.chars().all(|c| c.is_ascii_digit())
+        })
+        .collect()
+}
+
+fn domain_token(addr: &str) -> Option<String> {
+    const GENERIC: &[&str] = &[
+        "gmail",
+        "googlemail",
+        "icloud",
+        "outlook",
+        "hotmail",
+        "yahoo",
+        "proton",
+        "protonmail",
+        "docusign",
+        "hellosign",
+        "dropboxsign",
+        "pandadoc",
+        "adobe",
+        "stripe",
+        "mail",
+        "noreply",
+    ];
+    let (_, dom) = addr.split_once('@')?;
+    let host = dom.trim().to_ascii_lowercase();
+    let base = host.split('.').next()?.to_owned();
+    (base.len() >= 4 && !GENERIC.contains(&base.as_str())).then_some(base)
+}
+
+fn shares_entity_topic(a: &HashSet<String>, b: &HashSet<String>) -> bool {
+    let shared = a.intersection(b).count();
+    let min_n = a.len().min(b.len());
+    shared >= 2 || (shared >= 1 && min_n <= 2)
+}
+
+fn is_signing_open_text(low: &str) -> bool {
+    (low.contains("sign")
+        || low.contains("docusign")
+        || low.contains("hellosign")
+        || low.contains("signature"))
+        && (low.contains("please sign")
+            || low.contains("review and sign")
+            || low.contains("signature requested")
+            || low.contains("action required")
+            || low.contains("sent you a document")
+            || low.contains("awaiting signature")
+            || low.contains("agreement")
+            || low.contains("contract")
+            || low.contains("safe")
+            || low.contains("nda"))
+}
+
+fn is_signing_closed_text(low: &str) -> bool {
+    low.contains("all parties have signed")
+        || low.contains("fully signed")
+        || low.contains("countersigned")
+        || low.contains("has been signed")
+        || low.contains("signed and completed")
+        || low.contains("completed:")
+        || low.contains("document completed")
+        || low.contains("agreement executed")
+        || low.contains("fully executed")
+        || (low.contains("completed")
+            && (low.contains("docusign") || low.contains("hellosign") || low.contains("sign")))
+}
+
+fn is_security_open_text(low: &str) -> bool {
+    low.contains("security alert")
+        || low.contains("security advisory")
+        || low.contains("vulnerability")
+        || low.contains("cve-")
+        || low.contains("dependabot")
+        || low.contains("security report")
+        || low.contains("security incident")
+        || low.contains("compromised")
+}
+
+fn is_security_closed_text(low: &str) -> bool {
+    low.contains("no longer affected")
+        || low.contains("not affected")
+        || low.contains("remediated")
+        || low.contains("patched")
+        || low.contains("mitigated")
+        || low.contains("false positive")
+        || low.contains("resolved")
+        || low.contains("fixed in")
+        || low.contains("issue closed")
+}
+
+fn is_billing_open_text(low: &str) -> bool {
+    low.contains("past due")
+        || low.contains("payment failed")
+        || low.contains("invoice overdue")
+        || (low.contains("invoice") && (low.contains("due") || low.contains("unpaid")))
+}
+
+fn is_billing_closed_text(low: &str) -> bool {
+    low.contains("receipt for your payment")
+        || low.contains("payment received")
+        || low.contains("thank you for your payment")
+        || low.contains("payment succeeded")
+        || low.contains("invoice paid")
+        || low.contains("paid in full")
+}
+
+fn is_cancel_or_reschedule_text(low: &str) -> bool {
+    low.contains("cancelled")
+        || low.contains("canceled")
+        || low.contains("rescheduled")
+        || low.contains("postponed")
+        || low.contains("moved to")
+        || low.contains("pushing our")
+}
+
+/// Extract normalized currency amounts like `$3m`, `$5.5m`, `€2m` from fundraising/round text.
+fn extract_round_amounts(text: &str) -> Vec<String> {
+    let low = text.to_ascii_lowercase();
+    let is_round = low.contains("round")
+        || low.contains("raise")
+        || low.contains("raising")
+        || low.contains("seed")
+        || low.contains("series")
+        || low.contains("valuation")
+        || low.contains("funding");
+    if !is_round {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0_usize;
+    while let Some(&cur) = bytes.get(i) {
+        let is_currency = cur == b'$'
+            || (cur == 0xE2
+                && bytes.get(i.saturating_add(1)) == Some(&0x82)
+                && bytes.get(i.saturating_add(2)) == Some(&0xAC));
+        if is_currency {
+            let sym = if cur == b'$' { "$" } else { "€" };
+            let mut j = if cur == b'$' {
+                i.saturating_add(1)
+            } else {
+                i.saturating_add(3)
+            };
+            while bytes.get(j) == Some(&b' ') {
+                j = j.saturating_add(1);
+            }
+            let num_start = j;
+            while let Some(&b) = bytes.get(j)
+                && (b.is_ascii_digit() || b == b'.')
+            {
+                j = j.saturating_add(1);
+            }
+            if j > num_start {
+                let num = text.get(num_start..j).unwrap_or("");
+                let rest = text
+                    .get(j..)
+                    .unwrap_or("")
+                    .trim_start()
+                    .to_ascii_lowercase();
+                let unit = if rest.starts_with("million")
+                    || rest.starts_with('m') && !rest.starts_with("mo")
+                {
+                    Some("M")
+                } else if rest.starts_with("billion") || rest.starts_with('b') {
+                    Some("B")
+                } else if rest.starts_with('k') {
+                    Some("K")
+                } else {
+                    None
+                };
+                if let Some(u) = unit {
+                    let norm = format!("{sym}{num}{u}");
+                    if !out.contains(&norm) {
+                        out.push(norm);
+                    }
+                }
+            }
+            i = j;
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    out
+}
+
+/// Extract ISO `YYYY-MM-DD` dates from text.
+fn extract_iso_dates(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    if bytes.len() < 10 {
+        return out;
+    }
+    let mut i = 0_usize;
+    while i.saturating_add(10) <= bytes.len() {
+        let end = i.saturating_add(10);
+        if let Some(&[y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1]) = bytes.get(i..end)
+            && [y0, y1, y2, y3, m0, m1, d0, d1]
+                .iter()
+                .all(u8::is_ascii_digit)
+            && let Some(date) = text.get(i..end)
+        {
+            if !out.iter().any(|d| d == date) {
+                out.push(date.to_owned());
+            }
+            i = end;
+            continue;
+        }
+        i = i.saturating_add(1);
+    }
+    out
+}
+
+#[derive(Default)]
+struct MailThreadAcc {
+    subject: String,
+    counterparty: String,
+    last_in_iso: String,
+    last_in_ref: String,
+    last_out_iso: String,
+    last_out_ref: String,
+    any_replied: bool,
+    any_unread_or_flagged: bool,
+    refs: Vec<String>,
+    tokens: HashSet<String>,
+    combined_lower: String,
+}
+
+impl DeterministicAudit {
+    #[must_use]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "builds raw source index, deterministic thread directions, chronological closures, and raw conflicts"
+    )]
+    pub(super) fn analyze(sections: &DeviceContextSections, has_live_mcp: bool) -> Self {
+        let mut audit = Self {
+            has_live_mcp,
+            ..Self::default()
+        };
+        let own_emails = own_email_set(sections);
+        let mut events: Vec<ChronoEvent> = Vec::new();
+
+        // 1. Index Calendar events (hard external deadline source)
+        if let Some(cal) = &sections.calendar {
+            for (idx, ev) in cal.events.iter().take(300).enumerate() {
+                let ref_id = format!("src:cal-{:03}", idx.saturating_add(1));
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: true,
+                    },
+                );
+                let combined = format!(
+                    "{} {} {}",
+                    ev.title,
+                    ev.attendees.join(" "),
+                    ev.notes_excerpt
+                );
+                events.push(ChronoEvent {
+                    date_iso: ev.start_iso.clone(),
+                    ref_id,
+                    tokens: topic_tokens(&combined),
+                    lower: combined.to_ascii_lowercase(),
+                    is_calendar: true,
+                    is_wallet: false,
+                    is_completed_reminder: false,
+                });
+            }
+        }
+
+        // 2. Index Reminders
+        if let Some(rems) = &sections.reminders {
+            for (idx, r) in rems.iter().take(200).enumerate() {
+                let ref_id = format!("src:rem-{:03}", idx.saturating_add(1));
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: !r.due_iso.trim().is_empty(),
+                    },
+                );
+                let combined = format!("{} {}", r.title, r.notes_excerpt);
+                events.push(ChronoEvent {
+                    date_iso: r.due_iso.clone(),
+                    ref_id,
+                    tokens: topic_tokens(&combined),
+                    lower: combined.to_ascii_lowercase(),
+                    is_calendar: false,
+                    is_wallet: false,
+                    is_completed_reminder: r.completed,
+                });
+            }
+        }
+
+        // 3. Index Notes
+        if let Some(notes) = &sections.notes {
+            for (idx, n) in notes.iter().take(250).enumerate() {
+                let ref_id = format!("src:note-{:03}", idx.saturating_add(1));
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: false,
+                    },
+                );
+                let combined = format!("{} {}", n.title, n.excerpt);
+                events.push(ChronoEvent {
+                    date_iso: n.modified_iso.clone(),
+                    ref_id,
+                    tokens: topic_tokens(&combined),
+                    lower: combined.to_ascii_lowercase(),
+                    is_calendar: false,
+                    is_wallet: false,
+                    is_completed_reminder: false,
+                });
+            }
+        }
+
+        // 4. Index Files & Documents
+        if let Some(files) = &sections.files {
+            for (idx, f) in files.iter().take(150).enumerate() {
+                let ref_id = format!("src:file-{:03}", idx.saturating_add(1));
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: f.kind == "document",
+                    },
+                );
+                let combined = format!("{} {} {}", f.name, f.detail, f.readme_excerpt);
+                events.push(ChronoEvent {
+                    date_iso: f.modified_iso.clone(),
+                    ref_id,
+                    tokens: topic_tokens(&combined),
+                    lower: combined.to_ascii_lowercase(),
+                    is_calendar: false,
+                    is_wallet: false,
+                    is_completed_reminder: false,
+                });
+            }
+        }
+
+        // 5. Index Wallet signals
+        if let Some(p) = &sections.profile {
+            for (idx, sig) in p.wallet_signals.iter().take(48).enumerate() {
+                let ref_id = format!("src:wallet-{:03}", idx.saturating_add(1));
+                let dt = extract_iso_dates(sig)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: false,
+                    },
+                );
+                events.push(ChronoEvent {
+                    date_iso: dt,
+                    ref_id,
+                    tokens: topic_tokens(sig),
+                    lower: sig.to_ascii_lowercase(),
+                    is_calendar: false,
+                    is_wallet: true,
+                    is_completed_reminder: false,
+                });
+            }
+        }
+
+        // 6. Index AI Chats
+        if let Some(chats) = &sections.ai_chats {
+            for (idx, _c) in chats.iter().enumerate() {
+                let ref_id = format!("src:ai-{:03}", idx.saturating_add(1));
+                audit.valid_refs.insert(
+                    ref_id,
+                    RawSourceMeta {
+                        hard_deadline_source: false,
+                    },
+                );
+            }
+        }
+
+        // 7. Index Mail & compute deterministic Mail thread direction ("whose move is it")
+        let mut mail_groups: BTreeMap<String, MailThreadAcc> = BTreeMap::new();
+        if let Some(mail) = &sections.mail {
+            for (idx, m) in mail.iter().take(400).enumerate() {
+                let ref_id = format!("src:mail-{:03}", idx.saturating_add(1));
+                let dir = classify_mail_direction(m, &own_emails);
+                let text = format!("{} {} {}", m.subject, m.snippet, m.body);
+                let low = text.to_ascii_lowercase();
+                let is_legal_or_tax = low.contains("tax")
+                    || low.contains("vat")
+                    || low.contains("filing deadline")
+                    || low.contains("court")
+                    || low.contains("notary")
+                    || low.contains("due date");
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: is_legal_or_tax,
+                    },
+                );
+                let mut toks = topic_tokens(&format!("{} {} {}", m.sender, m.subject, m.snippet));
+                if let Some(dom) = domain_token(&m.sender_address) {
+                    toks.insert(dom);
+                }
+                events.push(ChronoEvent {
+                    date_iso: m.date_iso.clone(),
+                    ref_id: ref_id.clone(),
+                    tokens: toks.clone(),
+                    lower: low.clone(),
+                    is_calendar: false,
+                    is_wallet: false,
+                    is_completed_reminder: false,
+                });
+
+                let key = normalize_mail_subject_key(&m.subject);
+                if key.is_empty() {
+                    continue;
+                }
+                let acc = mail_groups.entry(key).or_default();
+                if acc.subject.is_empty() {
+                    acc.subject = clean_single_line(&m.subject, 120);
+                }
+                let raw_who = if m.sender.is_empty() {
+                    m.sender_address.as_str()
+                } else {
+                    m.sender.trim_start_matches("To:").trim()
+                };
+                if !raw_who.is_empty()
+                    && (acc.counterparty.is_empty()
+                        || (!own_emails.contains(&m.sender_address.trim().to_ascii_lowercase())
+                            && dir == MailDirection::Inbound))
+                {
+                    acc.counterparty = clean_single_line(raw_who, 80);
+                }
+                acc.refs.push(ref_id.clone());
+                acc.tokens.extend(toks);
+                if !acc.combined_lower.is_empty() {
+                    acc.combined_lower.push(' ');
+                }
+                acc.combined_lower.push_str(&low);
+
+                match dir {
+                    MailDirection::Outbound => {
+                        if m.date_iso >= acc.last_out_iso {
+                            acc.last_out_iso.clone_from(&m.date_iso);
+                            acc.last_out_ref = ref_id;
+                        }
+                    }
+                    MailDirection::Inbound => {
+                        if m.mailbox.to_ascii_lowercase().contains("replied") {
+                            acc.any_replied = true;
+                        }
+                        if m.mailbox.to_ascii_lowercase().contains("unread")
+                            || m.mailbox.to_ascii_lowercase().contains("flagged")
+                        {
+                            acc.any_unread_or_flagged = true;
+                        }
+                        if m.date_iso >= acc.last_in_iso {
+                            acc.last_in_iso.clone_from(&m.date_iso);
+                            acc.last_in_ref = ref_id;
+                        }
+                    }
+                    MailDirection::Draft => {}
+                }
+            }
+        }
+
+        // 8. Index Messages/WhatsApp & compute deterministic Message direction
+        if let Some(msgs) = &sections.messages {
+            for (idx, t) in msgs.iter().take(150).enumerate() {
+                let ref_id = format!("src:msg-{:03}", idx.saturating_add(1));
+                audit.valid_refs.insert(
+                    ref_id.clone(),
+                    RawSourceMeta {
+                        hard_deadline_source: false,
+                    },
+                );
+                let who = if t.contact_name.is_empty() {
+                    t.handle.as_str()
+                } else {
+                    t.contact_name.as_str()
+                };
+                let joined = t.recent_snippets.join(" || ");
+                let combined = format!("{who} {joined}");
+                events.push(ChronoEvent {
+                    date_iso: t.last_message_iso.clone(),
+                    ref_id: ref_id.clone(),
+                    tokens: topic_tokens(&combined),
+                    lower: combined.to_ascii_lowercase(),
+                    is_calendar: false,
+                    is_wallet: false,
+                    is_completed_reminder: false,
+                });
+
+                if matches!(
+                    t.service.as_str(),
+                    "Notification" | "Wispr Flow" | "Superwhisper"
+                ) {
+                    continue;
+                }
+                let Some(newest) = t.recent_snippets.first() else {
+                    continue;
+                };
+                let me_last = newest.trim_start().starts_with("Me:")
+                    || newest.contains("] Me:")
+                    || newest.contains(" Me: ");
+                let whose_move = if me_last {
+                    "counterparty-owes-reply"
+                } else {
+                    "principal-owes-reply"
+                };
+                audit.thread_directions.push(ThreadDirectionRecord {
+                    thread_key: format!("msg:{}", clean_single_line(who, 64).to_ascii_lowercase()),
+                    channel: t.service.clone(),
+                    counterparty: clean_single_line(who, 80),
+                    entity_id: String::new(),
+                    subject: clean_single_line(newest, 100),
+                    whose_move: whose_move.to_owned(),
+                    last_inbound_iso: if me_last {
+                        String::new()
+                    } else {
+                        t.last_message_iso.clone()
+                    },
+                    last_outbound_iso: if me_last {
+                        t.last_message_iso.clone()
+                    } else {
+                        String::new()
+                    },
+                    last_inbound_ref: if me_last {
+                        String::new()
+                    } else {
+                        ref_id.clone()
+                    },
+                    last_outbound_ref: if me_last { ref_id } else { String::new() },
+                    closed: false,
+                    closed_by_ref: String::new(),
+                    closure_reason: String::new(),
+                });
+            }
+        }
+
+        // 9. Deterministic chronological closure detection across ALL raw signals
+        events.sort_by(|a, b| {
+            a.date_iso
+                .cmp(&b.date_iso)
+                .then_with(|| a.ref_id.cmp(&b.ref_id))
+        });
+        let mut closure_by_ref: HashMap<String, (String, String)> = HashMap::new();
+        for (i, earlier) in events.iter().enumerate() {
+            let sign_open =
+                is_signing_open_text(&earlier.lower) && !is_signing_closed_text(&earlier.lower);
+            let sec_open =
+                is_security_open_text(&earlier.lower) && !is_security_closed_text(&earlier.lower);
+            let bill_open =
+                is_billing_open_text(&earlier.lower) && !is_billing_closed_text(&earlier.lower);
+            let cal_open = earlier.is_calendar;
+            if !(sign_open || sec_open || bill_open || cal_open) {
+                continue;
+            }
+            for later in events.iter().skip(i.saturating_add(1)) {
+                if !earlier.date_iso.is_empty()
+                    && !later.date_iso.is_empty()
+                    && later.date_iso < earlier.date_iso
+                {
+                    continue;
+                }
+                if !shares_entity_topic(&earlier.tokens, &later.tokens) {
+                    continue;
+                }
+                let reason = if sign_open && is_signing_closed_text(&later.lower) {
+                    Some("Later signed/executed confirmation")
+                } else if sec_open && is_security_closed_text(&later.lower) {
+                    Some("Later security resolution/remediation notice")
+                } else if bill_open && (is_billing_closed_text(&later.lower) || later.is_wallet) {
+                    Some("Later payment receipt or Apple Pay confirmation")
+                } else if cal_open
+                    && !later.is_calendar
+                    && is_cancel_or_reschedule_text(&later.lower)
+                {
+                    Some("Later cancellation or reschedule message")
+                } else if later.is_completed_reminder && !earlier.is_completed_reminder {
+                    Some("Matching Reminder marked completed")
+                } else {
+                    None
+                };
+                if let Some(why) = reason {
+                    closure_by_ref.insert(
+                        earlier.ref_id.clone(),
+                        (later.ref_id.clone(), why.to_owned()),
+                    );
+                    audit.closed_refs.insert(earlier.ref_id.clone());
+                    audit.closed_topics.push((
+                        earlier.tokens.clone(),
+                        later.ref_id.clone(),
+                        why.to_owned(),
+                    ));
+                    break;
+                }
+            }
+        }
+
+        // Finalize Mail ThreadDirectionRecords with deterministic `whose_move` + closure status.
+        for (key, acc) in mail_groups {
+            let mut closed = false;
+            let mut closed_by_ref = String::new();
+            let mut closure_reason = String::new();
+            for r in &acc.refs {
+                if let Some((by, why)) = closure_by_ref.get(r) {
+                    closed = true;
+                    closed_by_ref.clone_from(by);
+                    closure_reason.clone_from(why);
+                    break;
+                }
+            }
+            // Also check intra-thread closure (e.g., same thread subject has signed/resolved msg).
+            if !closed
+                && ((is_signing_open_text(&acc.combined_lower)
+                    && is_signing_closed_text(&acc.combined_lower))
+                    || (is_security_open_text(&acc.combined_lower)
+                        && is_security_closed_text(&acc.combined_lower))
+                    || (is_billing_open_text(&acc.combined_lower)
+                        && is_billing_closed_text(&acc.combined_lower)))
+            {
+                closed = true;
+                closed_by_ref = acc.refs.last().cloned().unwrap_or_default();
+                "Closed by later confirmation inside thread".clone_into(&mut closure_reason);
+                for r in &acc.refs {
+                    audit.closed_refs.insert(r.clone());
+                }
+                audit.closed_topics.push((
+                    acc.tokens.clone(),
+                    closed_by_ref.clone(),
+                    closure_reason.clone(),
+                ));
+            }
+
+            let whose_move = if closed {
+                "closed"
+            } else if acc.last_in_iso.is_empty() && acc.last_out_iso.is_empty() {
+                "draft-unsent"
+            } else if (!acc.last_out_iso.is_empty()
+                && (acc.last_in_iso.is_empty() || acc.last_out_iso >= acc.last_in_iso))
+                || acc.any_replied
+            {
+                "counterparty-owes-reply"
+            } else if acc.any_unread_or_flagged || !acc.last_in_iso.is_empty() {
+                "principal-owes-reply"
+            } else {
+                "no-reply-required"
+            };
+
+            audit.thread_directions.push(ThreadDirectionRecord {
+                thread_key: format!("mail:{key}"),
+                channel: "Mail".to_owned(),
+                counterparty: acc.counterparty,
+                entity_id: String::new(),
+                subject: acc.subject,
+                whose_move: whose_move.to_owned(),
+                last_inbound_iso: acc.last_in_iso,
+                last_outbound_iso: acc.last_out_iso,
+                last_inbound_ref: acc.last_in_ref,
+                last_outbound_ref: acc.last_out_ref,
+                closed,
+                closed_by_ref,
+                closure_reason,
+            });
+        }
+
+        // 10. Deterministic Raw Source-Conflict Detection (round size / milestone date clashes)
+        detect_raw_conflicts(&events, &mut audit.conflicts);
+
+        audit
+    }
+
+    /// Format the authoritative deterministic ledger fed into Stages 2-5 so models CANNOT invert
+    /// thread direction, resurrect closed items, or silently pick one side of a raw conflict.
+    #[must_use]
+    pub(super) fn format_prompt_ledger(&self) -> String {
+        let mut lines = Vec::new();
+        let counterparty_owes: Vec<&ThreadDirectionRecord> = self
+            .thread_directions
+            .iter()
+            .filter(|t| !t.closed && t.whose_move == "counterparty-owes-reply")
+            .take(16)
+            .collect();
+        let principal_owes: Vec<&ThreadDirectionRecord> = self
+            .thread_directions
+            .iter()
+            .filter(|t| !t.closed && t.whose_move == "principal-owes-reply")
+            .take(16)
+            .collect();
+        let closed_items: Vec<&ThreadDirectionRecord> = self
+            .thread_directions
+            .iter()
+            .filter(|t| t.closed)
+            .take(16)
+            .collect();
+
+        if !counterparty_owes.is_empty() {
+            lines.push(
+                "### COUNTERPARTY OWES REPLY (User sent last — NEVER assign as user-owes-reply CTA!)"
+                    .to_owned(),
+            );
+            for t in counterparty_owes {
+                lines.push(format!(
+                    "- [{} | {}] {} — \"{}\" (lastOut={} [{}], lastIn={} [{}])",
+                    t.channel,
+                    t.whose_move,
+                    t.counterparty,
+                    t.subject,
+                    t.last_outbound_iso,
+                    t.last_outbound_ref,
+                    t.last_inbound_iso,
+                    t.last_inbound_ref
+                ));
+            }
+        }
+        if !principal_owes.is_empty() {
+            lines.push("### PRINCIPAL OWES REPLY (Inbound last from counterparty)".to_owned());
+            for t in principal_owes {
+                lines.push(format!(
+                    "- [{} | {}] {} — \"{}\" (lastIn={} [{}])",
+                    t.channel,
+                    t.whose_move,
+                    t.counterparty,
+                    t.subject,
+                    t.last_inbound_iso,
+                    t.last_inbound_ref
+                ));
+            }
+        }
+        if !closed_items.is_empty() {
+            lines.push(
+                "### DETERMINISTICALLY CLOSED BY LATER SIGNAL (DO NOT LIST AS ACTIVE CTA/BLOCKER)"
+                    .to_owned(),
+            );
+            for t in closed_items {
+                lines.push(format!(
+                    "- [CLOSED] {} — \"{}\" (closed by [{}]: {})",
+                    t.counterparty, t.subject, t.closed_by_ref, t.closure_reason
+                ));
+            }
+        }
+        if !self.conflicts.is_empty() {
+            lines.push(
+                "### RAW SOURCE CONFLICTS (Surface BOTH claims with refs; NEVER silently pick one!)"
+                    .to_owned(),
+            );
+            for c in &self.conflicts {
+                lines.push(format!(
+                    "- [CONFLICT] {}: \"{}\" ([{}] {}) VS \"{}\" ([{}] {})",
+                    c.topic,
+                    c.claim_a,
+                    c.source_ref_a,
+                    c.date_a,
+                    c.claim_b,
+                    c.source_ref_b,
+                    c.date_b
+                ));
+            }
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\n## Deterministic Truth Ledger (Computed Mathematically From Raw Message Direction, Timestamps & Chronological Signals)\n\
+             (AUTHORITATIVE: Every claim in your JSON MUST cite exact raw `[src:...]` IDs in `sourceRefs`. \
+             If a claim is built only from model synthesis with no raw pointer, tag `provenance: \"inferred\"`. \
+             Respect `counterparty-owes-reply` and `[CLOSED]` strictly.)\n{}\n",
+            lines.join("\n")
+        )
+    }
+
+    #[must_use]
+    pub(super) fn is_valid_ref(&self, raw: &str) -> bool {
+        let norm = normalize_ref_token(raw);
+        if self.valid_refs.contains_key(&norm) {
+            return true;
+        }
+        self.has_live_mcp && norm.starts_with("src:mcp-")
+    }
+
+    #[must_use]
+    pub(super) fn extract_valid_refs(
+        &self,
+        explicit: &[String],
+        evidence_text: &str,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        for r in explicit {
+            let norm = normalize_ref_token(r);
+            if !norm.is_empty() && self.is_valid_ref(&norm) && seen.insert(norm.clone()) {
+                out.push(norm);
+            }
+        }
+        for tok in scan_src_tokens(evidence_text) {
+            if self.is_valid_ref(&tok) && seen.insert(tok.clone()) {
+                out.push(tok);
+            }
+        }
+        out
+    }
+
+    fn has_hard_deadline_backing(&self, refs: &[String]) -> bool {
+        refs.iter().any(|r| {
+            self.valid_refs
+                .get(r)
+                .is_some_and(|m| m.hard_deadline_source)
+        })
+    }
+
+    fn matches_closed(
+        &self,
+        refs: &[String],
+        title: &str,
+        evidence: &str,
+    ) -> Option<(String, String)> {
+        for r in refs {
+            if self.closed_refs.contains(r) {
+                return Some((
+                    r.clone(),
+                    "Raw source ref deterministically closed".to_owned(),
+                ));
+            }
+        }
+        let toks = topic_tokens(&format!("{title} {evidence}"));
+        if toks.is_empty() {
+            return None;
+        }
+        for (closed_toks, by_ref, why) in &self.closed_topics {
+            if shares_entity_topic(&toks, closed_toks) {
+                return Some((by_ref.clone(), why.clone()));
+            }
+        }
+        None
+    }
+
+    fn matching_direction(
+        &self,
+        refs: &[String],
+        title: &str,
+        evidence: &str,
+    ) -> Option<&ThreadDirectionRecord> {
+        for r in refs {
+            if let Some(found) = self
+                .thread_directions
+                .iter()
+                .find(|t| t.last_inbound_ref == *r || t.last_outbound_ref == *r)
+            {
+                return Some(found);
+            }
+        }
+        let toks = topic_tokens(&format!("{title} {evidence}"));
+        if toks.is_empty() {
+            return None;
+        }
+        self.thread_directions.iter().find(|t| {
+            let tt = topic_tokens(&format!("{} {}", t.counterparty, t.subject));
+            !tt.is_empty() && shares_entity_topic(&toks, &tt)
+        })
+    }
+
+    /// Post-Stage-5 deterministic truthfulness audit:
+    /// 1. Audits every `sourceRefs` against raw `SourceIndex` -> sets `provenance = "source-verified" | "inferred"`.
+    /// 2. Enforces mathematical `whoseMove` (never lets model blame user when user sent last!).
+    /// 3. Strips items closed by a later chronological signal (and records closed loop IDs).
+    /// 4. Separates hard external deadlines from soft suggested dates & sanitizes banned imperatives.
+    /// 5. Merges deterministic raw `SourceConflictRecord`s + `ThreadDirectionRecord`s onto `DistillOutput`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "audits every DistillOutput section deterministically against raw source provenance"
+    )]
+    pub(super) fn audit_distill_output(&self, out: &mut DistillOutput) {
+        // Audit Ownership Debate
+        for item in &mut out.ownership_debate {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+        }
+        // Audit Chairman Brief
+        for item in &mut out.chairman_brief {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+            item.executive_move = sanitize_imperative(&item.executive_move, false);
+        }
+        // Audit Stakeholders
+        for item in &mut out.stakeholders {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+            item.next_move = sanitize_imperative(&item.next_move, false);
+        }
+        // Audit Meeting Briefs (drop deterministically cancelled events)
+        out.meeting_briefs.retain_mut(|item| {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.context);
+            if self
+                .matches_closed(&refs, &item.title, &item.context)
+                .is_some()
+            {
+                return false;
+            }
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+            true
+        });
+        // Audit Delegations
+        for item in &mut out.delegations {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            item.provenance = provenance_label(&refs);
+            if let Some(dir) = self.matching_direction(&refs, &item.deliverable, &item.evidence) {
+                item.whose_move = dir.whose_move.clone();
+            } else if item.whose_move.trim().is_empty() {
+                "counterparty-owes-reply".clone_into(&mut item.whose_move);
+            }
+            item.source_refs = refs;
+        }
+        // Audit Decisions
+        out.decisions.retain_mut(|item| {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            if self
+                .matches_closed(&refs, &item.title, &item.evidence)
+                .is_some()
+            {
+                return false;
+            }
+            let hard =
+                self.has_hard_deadline_backing(&refs) && !item.deadline_iso.trim().is_empty();
+            item.deadline_kind =
+                normalize_deadline_kind(&item.deadline_kind, &item.deadline_iso, hard);
+            let is_hard = item.deadline_kind == "hard-external";
+            item.title = sanitize_imperative(&item.title, is_hard);
+            item.recommended_call = sanitize_imperative(&item.recommended_call, is_hard);
+            if let Some(dir) = self.matching_direction(&refs, &item.title, &item.evidence) {
+                item.whose_move = dir.whose_move.clone();
+            }
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+            true
+        });
+        // Audit Plans
+        for item in &mut out.plans {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            let hard =
+                self.has_hard_deadline_backing(&refs) && !item.target_date_iso.trim().is_empty();
+            item.deadline_kind =
+                normalize_deadline_kind(&item.deadline_kind, &item.target_date_iso, hard);
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+        }
+        // Audit Blockers (strip deterministically closed blockers, fix direction, sanitize imperatives)
+        out.blockers.retain_mut(|item| {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            if self
+                .matches_closed(&refs, &item.title, &item.evidence)
+                .is_some()
+            {
+                return false;
+            }
+            let hard = self.has_hard_deadline_backing(&refs);
+            item.deadline_kind = normalize_deadline_kind(&item.deadline_kind, "", hard);
+            let is_hard = item.deadline_kind == "hard-external";
+            item.title = sanitize_imperative(&item.title, is_hard);
+            item.preventive_action = sanitize_imperative(&item.preventive_action, is_hard);
+            if let Some(dir) = self.matching_direction(&refs, &item.title, &item.evidence) {
+                item.whose_move = dir.whose_move.clone();
+            }
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+            true
+        });
+        // Audit Calls To Action (strip closed, enforce mathematical whoseMove, sanitize imperatives)
+        let mut newly_closed_notes: Vec<ResolvedLoopHint> = Vec::new();
+        out.calls_to_action.retain_mut(|item| {
+            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            if let Some((by_ref, why)) = self.matches_closed(&refs, &item.title, &item.evidence) {
+                newly_closed_notes.push(ResolvedLoopHint {
+                    loop_id: item.title.clone(),
+                    evidence: format!("{why} ([{by_ref}])"),
+                });
+                return false;
+            }
+            if let Some(dir) = self.matching_direction(&refs, &item.title, &item.evidence) {
+                item.whose_move = dir.whose_move.clone();
+                if dir.whose_move == "counterparty-owes-reply"
+                    && item.status.trim().eq_ignore_ascii_case("open")
+                {
+                    "waiting-on-other".clone_into(&mut item.status);
+                    let low_act = item.suggested_action.to_ascii_lowercase();
+                    if low_act.starts_with("reply to")
+                        || low_act.starts_with("respond to")
+                        || low_act.contains("you owe a reply")
+                    {
+                        item.suggested_action = format!(
+                            "Counterparty ({}) owes the reply — wait or send a light nudge if needed.",
+                            dir.counterparty
+                        );
+                    }
+                }
+            }
+            let hard = self.has_hard_deadline_backing(&refs);
+            item.deadline_kind =
+                normalize_deadline_kind(&item.deadline_kind, &item.evidence_date_iso, hard);
+            let is_hard = item.deadline_kind == "hard-external";
+            item.title = sanitize_imperative(&item.title, is_hard);
+            item.suggested_action = sanitize_imperative(&item.suggested_action, is_hard);
+            item.provenance = provenance_label(&refs);
+            item.source_refs = refs;
+            true
+        });
+        for h in newly_closed_notes {
+            if !out
+                .resolved_loop_ids
+                .iter()
+                .any(|r| r.loop_id.eq_ignore_ascii_case(&h.loop_id))
+            {
+                out.resolved_loop_ids.push(h);
+            }
+        }
+
+        // Merge deterministic raw conflicts with model-reported conflicts (deduplicated)
+        for c in &self.conflicts {
+            let dup = out.source_conflicts.iter().any(|existing| {
+                existing.source_ref_a == c.source_ref_a && existing.source_ref_b == c.source_ref_b
+            });
+            if !dup {
+                out.source_conflicts.push(c.clone());
+            }
+        }
+        out.thread_directions.clone_from(&self.thread_directions);
+    }
+}
+
+fn detect_raw_conflicts(events: &[ChronoEvent], out: &mut Vec<SourceConflictRecord>) {
+    const MILESTONES: &[(&str, &str)] = &[
+        ("demo day", "Demo Day date"),
+        ("board meeting", "Board Meeting date"),
+        ("public launch", "Public Launch date"),
+        ("filing deadline", "Filing Deadline date"),
+        ("company offsite", "Company Offsite date"),
+    ];
+
+    // 1. Conflicting round / fundraising amounts across distinct raw items
+    let mut round_mentions: Vec<(String, String, String, String)> = Vec::new();
+    for ev in events {
+        for amt in extract_round_amounts(&ev.lower) {
+            round_mentions.push((
+                amt,
+                ev.ref_id.clone(),
+                ev.date_iso.clone(),
+                truncate_utf8(&ev.lower, 120),
+            ));
+        }
+    }
+    if let Some((first, rest)) = round_mentions.split_first()
+        && let Some(other) = rest.iter().find(|m| m.0 != first.0 && m.1 != first.1)
+    {
+        out.push(SourceConflictRecord {
+            topic: "Fundraising / round size".to_owned(),
+            entity_id: String::new(),
+            claim_a: format!("Mentions {} ({})", first.0, first.3),
+            source_ref_a: first.1.clone(),
+            date_a: first.2.clone(),
+            claim_b: format!("Mentions {} ({})", other.0, other.3),
+            source_ref_b: other.1.clone(),
+            date_b: other.2.clone(),
+            note: "Multiple raw sources cite different round amounts; confirm canonical figure."
+                .to_owned(),
+        });
+    }
+
+    // 2. Conflicting dates for named milestones (Demo Day, Launch, Board Meeting, Offsite, etc.)
+    for &(needle, label) in MILESTONES {
+        let mut hits: Vec<(String, String, String)> = Vec::new();
+        for ev in events {
+            if !ev.lower.contains(needle) {
+                continue;
+            }
+            let mut dates = extract_iso_dates(&ev.lower);
+            if dates.is_empty() && ev.is_calendar && ev.date_iso.len() >= 10 {
+                dates.push(ev.date_iso.get(..10).unwrap_or("").to_owned());
+            }
+            for d in dates {
+                if !hits.iter().any(|h| h.0 == d && h.1 == ev.ref_id) {
+                    hits.push((d, ev.ref_id.clone(), ev.date_iso.clone()));
+                }
+            }
+        }
+        if let Some((first, rest)) = hits.split_first()
+            && let Some(other) = rest.iter().find(|h| h.0 != first.0 && h.1 != first.1)
+        {
+            out.push(SourceConflictRecord {
+                topic: label.to_owned(),
+                entity_id: String::new(),
+                claim_a: format!("{label}: {}", first.0),
+                source_ref_a: first.1.clone(),
+                date_a: first.2.clone(),
+                claim_b: format!("{label}: {}", other.0),
+                source_ref_b: other.1.clone(),
+                date_b: other.2.clone(),
+                note: "Distinct raw sources specify different dates; verify latest authoritative schedule.".to_owned(),
+            });
+        }
+    }
+}
+
+fn normalize_ref_token(raw: &str) -> String {
+    raw.trim()
+        .trim_matches(|c| matches!(c, '[' | ']' | '(' | ')' | ',' | '.' | '`' | '"' | '\''))
+        .to_ascii_lowercase()
+}
+
+fn scan_src_tokens(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(pos) = rest.find("src:") {
+        let after = rest.get(pos..).unwrap_or("");
+        let end = after
+            .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '-' | '_'))
+            .unwrap_or(after.len());
+        if let Some(tok) = after.get(..end) {
+            let norm = tok.to_ascii_lowercase();
+            if norm.len() > 4 && !out.contains(&norm) {
+                out.push(norm);
+            }
+        }
+        rest = after.get(end.max(4)..).unwrap_or("");
+    }
+    out
+}
+
+fn provenance_label(refs: &[String]) -> String {
+    if refs.is_empty() {
+        "inferred".to_owned()
+    } else {
+        "source-verified".to_owned()
+    }
+}
+
+fn normalize_deadline_kind(raw: &str, date_iso: &str, has_hard_backing: bool) -> String {
+    let low = raw.trim().to_ascii_lowercase();
+    if has_hard_backing && (low == "hard-external" || !date_iso.trim().is_empty()) {
+        "hard-external".to_owned()
+    } else if low == "hard-external" || low == "soft-suggested" || !date_iso.trim().is_empty() {
+        "soft-suggested".to_owned()
+    } else {
+        "none".to_owned()
+    }
+}
+
+/// Sanitize pushy fabricated imperatives (`"sign today"`, `"must sign today"`, `"reply today"`,
+/// etc.) unless backed by a verified `hard-external` deadline.
+#[must_use]
+pub(super) fn sanitize_imperative(raw: &str, is_hard_external: bool) -> String {
+    const REPLACEMENTS: &[(&str, &str)] = &[
+        ("must sign today", "review and consider signing"),
+        ("sign today", "review and consider signing"),
+        ("immediately sign", "review and consider signing"),
+        ("urgent: sign", "review and consider signing"),
+        ("must reply today", "follow up when ready"),
+        ("reply today", "follow up when ready"),
+        ("respond today", "respond when ready"),
+        ("must pay today", "verify and schedule payment"),
+        ("pay today", "verify and schedule payment"),
+        ("send today", "consider sending when ready"),
+        ("act today", "review next step"),
+    ];
+    if is_hard_external || raw.trim().is_empty() {
+        return raw.to_owned();
+    }
+    let mut out = raw.to_owned();
+    for &(needle, replacement) in REPLACEMENTS {
+        loop {
+            let low = out.to_ascii_lowercase();
+            let Some(pos) = low.find(needle) else {
+                break;
+            };
+            let end = pos.saturating_add(needle.len());
+            if let (Some(before), Some(after)) = (out.get(..pos), out.get(end..)) {
+                let rep = if before.trim().is_empty() {
+                    let mut chars = replacement.chars();
+                    match chars.next() {
+                        Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                        None => String::new(),
+                    }
+                } else {
+                    replacement.to_owned()
+                };
+                out = format!("{before}{rep}{after}");
+            } else {
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use tilo_actions::remote::person_device_context::{
+        CalendarData, CalendarEventItem, ExecutiveDecisionItem, FileProjectItem, MailThreadItem,
+        NoteItem, ProfileData,
+    };
+
+    use super::*;
+    use crate::agents::device_context::{CallToAction, DistilledBlockerInput};
+
+    /// Person-agnostic golden-truth regression suite covering all 6 failure patterns:
+    /// 1. Outbound-last payment vendor email in Archive/All Mail -> `counterparty-owes-reply`, CTA flipped.
+    /// 2. Earlier contract signature request closed by later "All parties have signed" confirmation.
+    /// 3. Earlier security advisory closed by later "no longer affected / remediated" notice.
+    /// 4. Conflicting round sizes ($3M vs $5M) and Demo Day dates surfaced as `SourceConflictRecord`s.
+    /// 5. Unbacked "Sign today" imperative downgraded to `soft-suggested` & sanitized.
+    /// 6. Provenance verification: valid raw `[src:mail-001]` -> `source-verified`; hallucinated ref -> `inferred`.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "end-to-end regression fixture covering all 6 truthfulness failure modes"
+    )]
+    fn golden_truth_regression_suite_catches_direction_closure_conflicts_imperatives_and_provenance()
+     {
+        let sections = DeviceContextSections {
+            profile: Some(ProfileData {
+                full_name: "Alex Rivera".into(),
+                emails: vec!["alex@northstar.example".into()],
+                ..ProfileData::default()
+            }),
+            calendar: Some(CalendarData {
+                events: vec![CalendarEventItem {
+                    title: "Demo Day Pitch".into(),
+                    calendar: "Work".into(),
+                    start_iso: "2026-03-24T17:00:00Z".into(),
+                    end_iso: "2026-03-24T19:00:00Z".into(),
+                    ..CalendarEventItem::default()
+                }],
+                ..CalendarData::default()
+            }),
+            notes: Some(vec![NoteItem {
+                title: "Spring Plan".into(),
+                folder: "Strategy".into(),
+                modified_iso: "2026-02-10T10:00:00Z".into(),
+                excerpt: "Demo Day is scheduled for 2026-03-18; fundraising seed round target $3M.".into(),
+            }]),
+            files: Some(vec![FileProjectItem {
+                name: "seed-deck.md".into(),
+                kind: "document".into(),
+                folder: "Documents".into(),
+                modified_iso: "2026-02-20T12:00:00Z".into(),
+                readme_excerpt: "Seed round raising $5M at $25M post.".into(),
+                ..FileProjectItem::default()
+            }]),
+            mail: Some(vec![
+                // mail-001: Inbound from payment processor on Day 1
+                MailThreadItem {
+                    sender: "PayGate Support".into(),
+                    sender_address: "onboarding@paygate.example".into(),
+                    subject: "PayGate merchant onboarding documents".into(),
+                    mailbox: "INBOX".into(),
+                    date_iso: "2026-11-20T09:00:00Z".into(),
+                    count_30d: 2,
+                    snippet: "Please send your incorporation certificate.".into(),
+                    direction: "inbound".into(),
+                    body: "Please send your incorporation certificate to complete merchant KYC.".into(),
+                },
+                // mail-002: Outbound reply from principal stored in All Mail (detected via own_emails!) on Day 2
+                MailThreadItem {
+                    sender: "Alex Rivera".into(),
+                    sender_address: "alex@northstar.example".into(),
+                    subject: "Re: PayGate merchant onboarding documents".into(),
+                    mailbox: "All Mail".into(),
+                    date_iso: "2026-11-21T14:00:00Z".into(),
+                    count_30d: 2,
+                    snippet: "Attached the certificate, let us know next steps.".into(),
+                    direction: String::new(), // deliberately blank to prove own_emails fallback!
+                    body: "Attached the incorporation certificate. Waiting on your review.".into(),
+                },
+                // mail-003: Contract signature request on Day 1
+                MailThreadItem {
+                    sender: "CloudAI Legal".into(),
+                    sender_address: "legal@cloudai.example".into(),
+                    subject: "Please sign: CloudAI Enterprise DPA".into(),
+                    mailbox: "INBOX".into(),
+                    date_iso: "2026-11-10T10:00:00Z".into(),
+                    count_30d: 1,
+                    snippet: "Review and sign the CloudAI Enterprise DPA via DocuSign.".into(),
+                    direction: "inbound".into(),
+                    body: "Your signature is requested on the CloudAI Enterprise DPA agreement.".into(),
+                },
+                // mail-004: Later signed confirmation on Day 3 -> MUST close mail-003!
+                MailThreadItem {
+                    sender: "DocuSign".into(),
+                    sender_address: "dse@docusign.example".into(),
+                    subject: "Completed: CloudAI Enterprise DPA".into(),
+                    mailbox: "INBOX".into(),
+                    date_iso: "2026-11-12T15:00:00Z".into(),
+                    count_30d: 1,
+                    snippet: "All parties have signed the CloudAI Enterprise DPA.".into(),
+                    direction: "inbound".into(),
+                    body: "All parties have signed and completed the CloudAI Enterprise DPA.".into(),
+                },
+                // mail-005: Security advisory on Day 1
+                MailThreadItem {
+                    sender: "InfraSec".into(),
+                    sender_address: "alerts@infrasec.example".into(),
+                    subject: "Security advisory CVE-2026-9999 affecting Gateway Proxy".into(),
+                    mailbox: "INBOX".into(),
+                    date_iso: "2026-11-15T08:00:00Z".into(),
+                    count_30d: 1,
+                    snippet: "Gateway Proxy vulnerability CVE-2026-9999 detected.".into(),
+                    direction: "inbound".into(),
+                    body: "Security advisory for Gateway Proxy CVE-2026-9999.".into(),
+                },
+                // mail-006: Later remediation notice on Day 4 -> MUST close mail-005!
+                MailThreadItem {
+                    sender: "InfraSec".into(),
+                    sender_address: "alerts@infrasec.example".into(),
+                    subject: "Resolved: CVE-2026-9999 Gateway Proxy".into(),
+                    mailbox: "INBOX".into(),
+                    date_iso: "2026-11-18T11:00:00Z".into(),
+                    count_30d: 1,
+                    snippet: "Your cluster is no longer affected; patched and remediated.".into(),
+                    direction: "inbound".into(),
+                    body: "Gateway Proxy CVE-2026-9999 has been patched and your workspace is no longer affected.".into(),
+                },
+            ]),
+            ..DeviceContextSections::default()
+        };
+
+        let audit = DeterministicAudit::analyze(&sections, false);
+
+        // 1. PayGate direction MUST be counterparty-owes-reply (NOT principal-owes-reply!)
+        let paygate = audit
+            .thread_directions
+            .iter()
+            .find(|t| t.subject.contains("PayGate"))
+            .expect("PayGate direction record");
+        assert_eq!(paygate.whose_move, "counterparty-owes-reply");
+        assert!(!paygate.closed);
+
+        // 2 & 3. CloudAI DPA & CVE-2026-9999 MUST be deterministically closed
+        assert!(
+            audit.closed_refs.contains("src:mail-003"),
+            "CloudAI signing must be closed"
+        );
+        assert!(
+            audit.closed_refs.contains("src:mail-005"),
+            "Gateway security advisory must be closed"
+        );
+
+        // 4. Conflicting round sizes ($3M vs $5M) & Demo Day dates (2026-03-18 vs 2026-03-24) surfaced!
+        assert!(
+            audit
+                .conflicts
+                .iter()
+                .any(|c| c.topic.contains("round size")
+                    && c.claim_a.contains("$3M")
+                    && c.claim_b.contains("$5M")),
+            "expected round-size conflict: {:?}",
+            audit.conflicts
+        );
+        assert!(
+            audit.conflicts.iter().any(|c| c.topic.contains("Demo Day")
+                && c.claim_a.contains("2026-03-18")
+                && c.claim_b.contains("2026-03-24")),
+            "expected Demo Day date conflict: {:?}",
+            audit.conflicts
+        );
+
+        // Simulate a flawed Stage 5 output trying to resurrect closed items, invert PayGate,
+        // emit "Sign today", and hallucinate a fake sourceRef!
+        let mut draft = DistillOutput {
+            calls_to_action: vec![
+                CallToAction {
+                    area: "Company".into(),
+                    title: "Reply to PayGate onboarding".into(),
+                    status: "open".into(),
+                    evidence: "PayGate asked for docs [src:mail-001]".into(),
+                    suggested_action: "Reply to PayGate today with certificate".into(),
+                    source_refs: vec!["src:mail-001".into()],
+                    ..CallToAction::default()
+                },
+                CallToAction {
+                    area: "Legal".into(),
+                    title: "Sign CloudAI Enterprise DPA today".into(),
+                    status: "open".into(),
+                    evidence: "DPA awaits signature [src:mail-003]".into(),
+                    suggested_action: "Sign today".into(),
+                    source_refs: vec!["src:mail-003".into()],
+                    ..CallToAction::default()
+                },
+            ],
+            blockers: vec![
+                DistilledBlockerInput {
+                    title: "Gateway Proxy CVE-2026-9999 vulnerability".into(),
+                    evidence: "InfraSec advisory [src:mail-005]".into(),
+                    source_refs: vec!["src:mail-005".into()],
+                    ..DistilledBlockerInput::default()
+                },
+                DistilledBlockerInput {
+                    title: "Hallucinated unbacked risk".into(),
+                    evidence: "Model intuition only [src:mail-999]".into(),
+                    source_refs: vec!["src:mail-999".into()],
+                    ..DistilledBlockerInput::default()
+                },
+            ],
+            decisions: vec![ExecutiveDecisionItem {
+                title: "Sign today on optional advisor memo".into(),
+                recommended_call: "Must sign today before next week".into(),
+                deadline_iso: "2026-11-25".into(),
+                deadline_kind: "hard-external".into(),
+                evidence: "Mentioned casually in notes [src:note-001]".into(),
+                source_refs: vec!["src:note-001".into()],
+                ..ExecutiveDecisionItem::default()
+            }],
+            ..DistillOutput::default()
+        };
+
+        audit.audit_distill_output(&mut draft);
+
+        // Closed CloudAI CTA and closed Gateway security blocker MUST be removed!
+        assert_eq!(draft.calls_to_action.len(), 1);
+        assert!(draft.calls_to_action[0].title.contains("PayGate"));
+        // PayGate CTA flipped from "open" -> "waiting-on-other" with counterparty-owes-reply!
+        assert_eq!(draft.calls_to_action[0].status, "waiting-on-other");
+        assert_eq!(
+            draft.calls_to_action[0].whose_move,
+            "counterparty-owes-reply"
+        );
+        assert_eq!(draft.calls_to_action[0].provenance, "source-verified");
+
+        // Security blocker stripped; hallucinated blocker tagged "inferred" with empty valid refs!
+        assert_eq!(draft.blockers.len(), 1);
+        assert_eq!(draft.blockers[0].title, "Hallucinated unbacked risk");
+        assert_eq!(draft.blockers[0].provenance, "inferred");
+        assert!(draft.blockers[0].source_refs.is_empty());
+
+        // Banned "Sign today" / "Must sign today" sanitized & unbacked hard-external downgraded!
+        assert_eq!(draft.decisions[0].deadline_kind, "soft-suggested");
+        assert!(
+            !draft.decisions[0]
+                .title
+                .to_ascii_lowercase()
+                .contains("sign today")
+        );
+        assert!(
+            !draft.decisions[0]
+                .recommended_call
+                .to_ascii_lowercase()
+                .contains("sign today")
+        );
+        assert_eq!(draft.decisions[0].provenance, "source-verified");
+
+        // Conflicts preserved on output
+        assert!(draft.source_conflicts.len() >= 2);
+    }
+}
