@@ -3958,10 +3958,20 @@ view said(m: Message) {
     if let s = m.live_share {
         live_share(m, s)
     } else if not m.body.is_empty() {
-        rich_text(m.body)
+        // Agent replies and pasted markdown arrive as unstyled plain text in `m.body`.
+        // Parse them as Markdown unless the body already carries rich runs, mentions, or media.
+        let unstyled_plain = m.body.references.is_empty()
+            and m.body.people.is_empty()
+            and m.body.images.is_empty()
+            and m.body.markdown == m.body.text
+        if unstyled_plain {
+            rich_text(RichText.from_markdown(m.body.text))
+        } else {
+            rich_text(m.body)
+        }
     }
     for p in m.parts {
-        text(p.body)
+        rich_text(RichText.from_markdown(p.body))
     }
     if m.sent_view != "" {
         // The view the message sends, drawn where the message stands, as its author wrote it.

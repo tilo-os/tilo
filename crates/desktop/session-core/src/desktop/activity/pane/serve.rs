@@ -429,7 +429,15 @@ impl WorkspaceActivityPane {
             lenses: self
                 .lens_candidates()
                 .into_iter()
-                .filter(|(lens, _)| window.is_none() && *lens != LensSelection::All)
+                .filter(|(lens, _)| {
+                    window.is_none()
+                        && matches!(
+                            lens,
+                            LensSelection::AgentTasks
+                                | LensSelection::App(_)
+                                | LensSelection::WorkGroup(_)
+                        )
+                })
                 .map(|(lens, label)| wire::Lens {
                     key: lens_key(&lens),
                     label,
