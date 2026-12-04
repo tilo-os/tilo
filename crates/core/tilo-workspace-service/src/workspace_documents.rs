@@ -147,15 +147,6 @@ impl WorkspaceDocuments {
                     tilo_peer_state::store::Budget::default(),
                 )
                 .map_err(|error| error.to_string())?;
-            if !replay.floors.is_empty() {
-                cursors.retain(|cursor| {
-                    !replay
-                        .floors
-                        .iter()
-                        .any(|floor| floor.lineage == cursor.lineage)
-                });
-                continue;
-            }
             tilo_peer_state::store::advance(&mut cursors, &replay.frames);
             for message in &replay.frames {
                 let author = tilo_peer_state::store::author_of(message).unwrap_or_default();
@@ -195,15 +186,6 @@ impl WorkspaceDocuments {
                     tilo_peer_state::store::Budget::default(),
                 )
                 .map_err(|error| error.to_string())?;
-            if !replay.floors.is_empty() {
-                cursors.retain(|cursor| {
-                    !replay
-                        .floors
-                        .iter()
-                        .any(|floor| floor.lineage == cursor.lineage)
-                });
-                continue;
-            }
             tilo_peer_state::store::advance(&mut cursors, &replay.frames);
             frames.extend(replay.frames.into_iter().map(|message| {
                 (
