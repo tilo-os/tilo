@@ -49,11 +49,12 @@ template view workbook_page(
         let cells = shown_cells(rows)
         std.page(w, canvas: true, fill: true) {
             header: {
-                workbook_bar(w, s, area, typed, formulas, panel, jumping, settings_open)
+                workbook_bar(w, s, area, formulas, panel, jumping, settings_open)
             }
             ui.Docked(fill: 1.0) {
                 content: {
                     stack(fill: 1.0) {
+                        formula_bar(w, s, area, typed, jumping)
                         if typed.starts_with("=") {
                             formula_hint_bar(typed)
                         }
@@ -102,13 +103,11 @@ template view workbook_page(
     }
 }
 
-/// The bar over the grid: the File and Format menus, the name box, the formula bar and the
-/// controls beside them.
+/// The bar over the grid: the File and Format menus and the quick formatting controls.
 template view workbook_bar(
     w: Workbook,
     s: Sheet,
     area: State<Text>,
-    typed: State<Text>,
     formulas: State<Bool>,
     panel: State<Text>,
     jumping: State<Bool>,
@@ -116,61 +115,6 @@ template view workbook_bar(
 ) {
     file_menu(w, s, settings_open)
     format_menu(w, s, area, jumping, panel)
-    // The name box, and the entry the window's Ctrl+G opens to type a reference into from
-    // anywhere: it takes the keyboard as it stands, and closes as the reference is given.
-    if jumping {
-        ui.TextInput(bind: area, placeholder: "A1", entry: true, autofocus: true) {
-            on submit(reference): set(area, reference.trim().upper()).then(set(jumping, false))
-        }
-    } else {
-        ui.TextInput(bind: area, placeholder: "A1") {
-            on submit(reference): set(area, reference.trim().upper())
-        }
-    }
-    ui.MenuButton("Insert function", icon: .sparkles, icon_only: true) {
-        ui.MenuItem("Sum numbers (sum)") {
-            on choose: set(typed, "=SUM({area})")
-        }
-        ui.MenuItem("Mean value (average)") {
-            on choose: set(typed, "=AVERAGE({area})")
-        }
-        ui.MenuItem("Count numbers (count)") {
-            on choose: set(typed, "=COUNT({area})")
-        }
-        ui.MenuItem("Minimum value (min)") {
-            on choose: set(typed, "=MIN({area})")
-        }
-        ui.MenuItem("Maximum value (max)") {
-            on choose: set(typed, "=MAX({area})")
-        }
-        ui.MenuSeparator
-        ui.MenuItem("Conditional branch (if)") {
-            on choose: set(typed, "=IF(A1>0, \"Yes\", \"No\")")
-        }
-        ui.MenuItem("Conditional sum (sumif)") {
-            on choose: set(typed, "=SUMIF(A1:A10, \">0\", B1:B10)")
-        }
-        ui.MenuItem("Conditional count (countif)") {
-            on choose: set(typed, "=COUNTIF(A1:A10, \">0\")")
-        }
-        ui.MenuItem("Vertical lookup (vlookup)") {
-            on choose: set(typed, "=VLOOKUP(A1, A2:C10, 2, FALSE)")
-        }
-        ui.MenuItem("Round number (round)") {
-            on choose: set(typed, "=ROUND(A1, 2)")
-        }
-        ui.MenuItem("Join text (concat)") {
-            on choose: set(typed, "=CONCAT(A1, \" \", B1)")
-        }
-        ui.MenuItem("Current date (today)") {
-            on choose: set(typed, "=TODAY()")
-        }
-    }
-    ui.TextInput(bind: typed, placeholder: "Value or formula (start with =)") {
-        on submit: write_cells(w, s.name, [range_start(area)], [typed])
-    }
-    spacer
-    ui.SearchButton()
     ui.Button("Bold", icon: .bold, icon_only: true, toggled: s.bold.any(b -> in_range(area, b))) {
         on press: toggle_bold(w, s, area)
     }
@@ -206,6 +150,75 @@ template view workbook_bar(
         toggled: panel != "",
     ) {
         on press: if panel == "" { set(panel, "format") } else { set(panel, "") }
+    }
+}
+
+/// The name box, function picker and formula input above the grid.
+template view formula_bar(
+    w: Workbook,
+    s: Sheet,
+    area: State<Text>,
+    typed: State<Text>,
+    jumping: State<Bool>,
+) {
+    row(gap: .tight, align: .center, padding: .tight) {
+        // The name box, and the entry the window's Ctrl+G opens to type a reference into from
+        // anywhere: it takes the keyboard as it stands, and closes as the reference is given.
+        if jumping {
+            ui.TextInput(bind: area, placeholder: "A1", entry: true, autofocus: true) {
+                on submit(reference): set(area, reference.trim().upper()).then(set(jumping, false))
+            }
+        } else if space.compact {
+            ui.Button(area, size: .small) {
+                on press: set(jumping, true)
+            }
+        } else {
+            ui.TextInput(bind: area, placeholder: "A1") {
+                on submit(reference): set(area, reference.trim().upper())
+            }
+        }
+        ui.MenuButton("Insert function", icon: .sparkles, icon_only: true) {
+            ui.MenuItem("Sum numbers (sum)") {
+                on choose: set(typed, "=SUM({area})")
+            }
+            ui.MenuItem("Mean value (average)") {
+                on choose: set(typed, "=AVERAGE({area})")
+            }
+            ui.MenuItem("Count numbers (count)") {
+                on choose: set(typed, "=COUNT({area})")
+            }
+            ui.MenuItem("Minimum value (min)") {
+                on choose: set(typed, "=MIN({area})")
+            }
+            ui.MenuItem("Maximum value (max)") {
+                on choose: set(typed, "=MAX({area})")
+            }
+            ui.MenuSeparator
+            ui.MenuItem("Conditional branch (if)") {
+                on choose: set(typed, "=IF(A1>0, \"Yes\", \"No\")")
+            }
+            ui.MenuItem("Conditional sum (sumif)") {
+                on choose: set(typed, "=SUMIF(A1:A10, \">0\", B1:B10)")
+            }
+            ui.MenuItem("Conditional count (countif)") {
+                on choose: set(typed, "=COUNTIF(A1:A10, \">0\")")
+            }
+            ui.MenuItem("Vertical lookup (vlookup)") {
+                on choose: set(typed, "=VLOOKUP(A1, A2:C10, 2, FALSE)")
+            }
+            ui.MenuItem("Round number (round)") {
+                on choose: set(typed, "=ROUND(A1, 2)")
+            }
+            ui.MenuItem("Join text (concat)") {
+                on choose: set(typed, "=CONCAT(A1, \" \", B1)")
+            }
+            ui.MenuItem("Current date (today)") {
+                on choose: set(typed, "=TODAY()")
+            }
+        }
+        ui.TextInput(bind: typed, placeholder: "Value or formula (start with =)", fill: 1.0) {
+            on submit: write_cells(w, s.name, [range_start(area)], [typed])
+        }
     }
 }
 
@@ -617,22 +630,36 @@ template view workbook_tabs(
     let nums = readings_of(book, s.name, area)
     let total = nums.sum()
     row(gap: .tight, align: .center, padding: .tight) {
-        // The tabs are a run: a person drags one to the place it should stand.
-        ui.DragRun(axis: .horizontal, distribute: .start, name: "Sheets") {
-            on drop(moved: Sheet, at: Int): move_sheet(w, moved, at)
-            for tab in w.sheets.filter(x -> not x.hidden or x == s) {
-                ui.DragItem(tab, title: tab.name) {
-                    on activate: set(open_sheet, tab).then(set(area, "A1"))
-                    ui.Button(tab.name, toggled: tab == s, size: .small) {
-                        on press: set(open_sheet, tab).then(set(area, "A1"))
+        if space.compact {
+            ui.MenuButton(s.name, icon: .table) {
+                for tab in w.sheets.filter(x -> not x.hidden or x == s) {
+                    ui.MenuItem(tab.name, checked: tab == s) {
+                        on choose: set(open_sheet, tab).then(set(area, "A1"))
                     }
                 }
             }
+            ui.Button("Add sheet", icon: .plus, icon_only: true, size: .small) {
+                on press: new_sheet_after(w, s)
+            }
+            spacer
+        } else {
+            // The tabs are a run: a person drags one to the place it should stand.
+            ui.DragRun(axis: .horizontal, distribute: .start, name: "Sheets") {
+                on drop(moved: Sheet, at: Int): move_sheet(w, moved, at)
+                for tab in w.sheets.filter(x -> not x.hidden or x == s) {
+                    ui.DragItem(tab, title: tab.name) {
+                        on activate: set(open_sheet, tab).then(set(area, "A1"))
+                        ui.Button(tab.name, toggled: tab == s, size: .small) {
+                            on press: set(open_sheet, tab).then(set(area, "A1"))
+                        }
+                    }
+                }
+            }
+            ui.Button("Add sheet", icon: .plus, icon_only: true, size: .small) {
+                on press: new_sheet_after(w, s)
+            }
+            spacer
         }
-        ui.Button("Add sheet", icon: .plus, icon_only: true, size: .small) {
-            on press: new_sheet_after(w, s)
-        }
-        spacer
         if nums.len() > 1 {
             let sorted = nums.sort_by(x -> x)
             let avg = total / nums.len().to_float()

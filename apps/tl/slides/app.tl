@@ -1587,11 +1587,6 @@ view deck(d: Deck) {
                                     ],
                                 )
                             }
-                            ui.Button("Add slide", icon: .plus, key: "n") {
-                                on press: add_slide(d)
-                                    .then(set(current, ""))
-                                    .then(set(chosen, "none"))
-                            }
                             if d.slides.len() > 0 {
                                 ui.Button("Duplicate slide", icon: .copy, key: "Ctrl+D") {
                                     on press: duplicate_current_slide(d, current)
@@ -1652,20 +1647,30 @@ view deck(d: Deck) {
                                     }
                                 }
                                 if let s = shown {
-                                    stack(gap: .related, padding: .related, fill) {
-                                        if s.skipped {
-                                            ui.Banner(
-                                                "This slide is skipped during presentation",
-                                                kind: .info,
-                                                icon: .eye_off,
-                                                action: "Unskip",
-                                            ) {
-                                                on act: toggle_skip_slide(s)
+                                    ui.Docked(fill: 1.0) {
+                                        content: {
+                                            stack(gap: .related, padding: .related, fill: 1.0) {
+                                                if s.skipped {
+                                                    ui.Banner(
+                                                        "This slide is skipped during presentation",
+                                                        kind: .info,
+                                                        icon: .eye_off,
+                                                        action: "Unskip",
+                                                    ) {
+                                                        on act: toggle_skip_slide(s)
+                                                    }
+                                                }
+                                                slide_stage(d, s, chosen, zoom, pan, editing)
                                             }
                                         }
-                                        slide_stage(d, s, chosen, zoom, pan, editing)
-                                        insert_tools(s, chosen, editing)
-                                        presenter_notes_pane(s)
+                                        foot: {
+                                            stack(gap: .tight, padding: .related) {
+                                                insert_tools(s, chosen, editing)
+                                                if not space.compact {
+                                                    presenter_notes_pane(s)
+                                                }
+                                            }
+                                        }
                                     }
                                 } else {
                                     ui.EmptyState(
@@ -1867,8 +1872,7 @@ view slide_stage(
     pan: State<List<Float>>,
     editing: State<Bool>,
 ) {
-    // The page's own shape: the width given, and the height the slide's 1280 × 720 takes.
-    layers(fill, aspect: 16.0 / 9.0) {
+    layers(fill) {
         ui.Stage(
             name: "Slide",
             canvas: [1280, 720],

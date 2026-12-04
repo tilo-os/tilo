@@ -2300,7 +2300,12 @@ view commit_file(f: CommitFile) {
         if f.binary {
             ui.EmptyState("Binary file", message: "There is no text to compare.")
         } else if f.unified == "" {
-            ui.EmptyState("No changes to show", message: "Only the file's permissions changed.")
+            ui.EmptyState(
+                "No changes to show",
+                message: if f.additions > 0 or f.deletions > 0 {
+                    "There is no text to compare."
+                } else { "Only the file's permissions changed." },
+            )
         } else {
             ui.CodeEditor(
                 bind: f.unified,

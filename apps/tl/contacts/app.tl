@@ -1747,7 +1747,7 @@ view book_window(book: Book) {
             }
         }
         sidebar_actions: {
-            ui.MenuButton("File", icon: .file_plus) {
+            ui.MenuButton("File", icon: .file_plus, icon_only: true) {
                 ui.MenuItem("Import vCards…", icon: .file_plus) {
                     on choose: file.choose(
                         begin_import(book),
@@ -1755,7 +1755,7 @@ view book_window(book: Book) {
                     )
                 }
             }
-            ui.MenuButton("Sort", icon: .arrow_up_down) {
+            ui.MenuButton("Sort", icon: .arrow_up_down, icon_only: true) {
                 ui.MenuItem("By name", checked: order == .name) {
                     on choose: set(order, .name)
                 }
@@ -1767,8 +1767,10 @@ view book_window(book: Book) {
         overview: {
             ui.Docked {
                 foot: {
-                    stack {
-                        std.add_entry("New contact", new_contact(book))
+                    if not reviewing {
+                        stack {
+                            std.add_entry("New contact", new_contact(book))
+                        }
                     }
                 }
                 stack(fill, gap: .none) {
@@ -1815,7 +1817,9 @@ view book_window(book: Book) {
                     }
                     if reviewing {
                         scroll(fill) {
-                            review_cards(book)
+                            stack(padding: .group) {
+                                review_cards(book)
+                            }
                         }
                     } else if found.is_empty() {
                         ui.EmptyState(

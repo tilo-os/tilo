@@ -2528,15 +2528,17 @@ template view file_page(
     help: State<Bool>,
 ) {
     let segments = path_of(e).split("/").filter(s -> s != "")
-    stack(gap: .related) {
-        if not segments.is_empty() {
-            ui.Breadcrumb(root_icon: .folder) {
-                for seg in segments {
-                    ui.BreadcrumbSegment(seg)
+    stack(gap: .group) {
+        stack(gap: .tight) {
+            file_head(p, e, panel, goto, palette, help)
+            if segments.len() > 1 {
+                ui.Breadcrumb(root_icon: .folder) {
+                    for seg in segments {
+                        ui.BreadcrumbSegment(seg)
+                    }
                 }
             }
         }
-        file_head(p, e, panel, goto, palette, help)
         file_code(p, e)
         if not p.found.is_empty() {
             found_list(p, e)
@@ -2614,8 +2616,8 @@ template view file_head(
     state replace_with: Text = ""
     let dirty = e.text != e.written
     let git_st = git_status_of(p, e)
-    row(gap: .related, align: .center, fill: 0.0, wrap: true) {
-        ui.EditableLabel(bind: e.name)
+    row(gap: .related, align: .center, wrap: true) {
+        ui.EditableLabel(bind: e.name, min: 4rem)
         if git_st != "" {
             ui.Badge("Git {git_st}", tone: if git_st == "?" { .info } else { .warning })
         }
@@ -2818,10 +2820,10 @@ view problems_panel(p: Project, e: Entry) {
         ui.EmptyState(
             if e.checked == "" { "This file has not been checked yet" } else { problems_said(e) },
             icon: .check,
+            action: "Check the file",
             inline: true,
-        )
-        ui.Button("Check the file", icon: .check) {
-            on press: check(p, e)
+        ) {
+            on act: check(p, e)
         }
     } else {
         text("{problems_said(e)}, by {e.source}", role: .caption, secondary: true)
@@ -3047,7 +3049,31 @@ view file_view(e: Entry) {
         content: {
             ui.Scroll(fill_height: true) {
                 page {
-                    file_page(p, e, panel, goto, palette, help)
+                    if e.kind == .folder {
+                        let children = p.files.filter(x -> x.parent == .some(e))
+                        if children.is_empty() {
+                            ui.EmptyState("No files yet", icon: .folder)
+                        } else {
+                            stack(gap: .tight) {
+                                for child in children {
+                                    ui.ListRow(
+                                        title: child.name,
+                                        meta: path_of(child),
+                                        secondary: if child.kind == .file {
+                                            excerpt(child)
+                                        } else { "" },
+                                        icon: if child.kind == .folder {
+                                            .folder
+                                        } else { .file_text },
+                                    ) {
+                                        on activate: open(child)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        file_page(p, e, panel, goto, palette, help)
+                    }
                 }
             }
         }

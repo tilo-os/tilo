@@ -1290,6 +1290,7 @@ d-d3ucmsac = Gefunden
     .w-line = Zeile { $value }
 
 d-bbheeez5 = Dateiansicht
+    .w-no-files-yet = Noch keine Dateien
     .w-write-the-file = Datei schreiben
     .w-unsaved = Nicht gespeichert
     .w-changed-on-disk = Auf dem Datenträger geändert

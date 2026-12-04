@@ -1740,10 +1740,23 @@ view messages_window(m: Messages) {
             "held:{held.held}"
         } else if held.pane != "" { held.pane } else { "" }
     } else { "" }
+    let content_title = if let held = s {
+        if held.pane == "setup" {
+            "Accounts"
+        } else if held.pane == "groups" {
+            "Private groups"
+        } else if held.held != "" {
+            if let c = conversation_named(m, held.held) { c.with } else { "Messages" }
+        } else if let who = held.member {
+            who.name() ?? phrase("tilolang-unnamed-member")
+        } else if held.contact != "" {
+            if let p = d.people.find(x -> x.id() == held.contact) { p.label } else { "Messages" }
+        } else { "Messages" }
+    } else { "Messages" }
     if let held = s {
         every 5s: refresh_state(m, held)
     }
-    ui.NavShell(content_kind: .page, title: "Messages", sidebar_title: "Messages") {
+    ui.NavShell(content_kind: .page, title: content_title, sidebar_title: "Messages") {
         actions: {
             ui.SearchButton()
         }
@@ -2039,13 +2052,14 @@ view conversation(m: Messages, s: Session, st: Status) {
 
 /// A conversation kept in this copy: what was delivered into it and what waits to be sent.
 view kept(c: Conversation) {
-    stack(fill) {
-        ui.Text(c.with, role: .heading)
-        ui.Banner(
-            "Kept in this copy of Messages. Words written here wait for a device that holds the account to send them.",
-            kind: .info,
-        )
-        ui.ConversationList(name: "Conversation with {c.with}") {
+    stack(fill, gap: .none) {
+        stack(padding: .related) {
+            ui.Banner(
+                "Kept in this copy of Messages. Words written here wait for a device that holds the account to send them.",
+                kind: .info,
+            )
+        }
+        ui.ConversationList(name: "Conversation with {c.with}", fill: 1.0) {
             for x in c.messages {
                 ui.ConversationEntry(
                     x,
@@ -2066,50 +2080,59 @@ view setup(m: Messages, s: Session, st: Status) {
     let link = linking_of(s.link_job)
     let linked = if let j = engine.job(s.linked_job) { j.state == .done } else { false }
     let link_failed = if let j = engine.job(s.link_job) { j.state == .failed } else { false }
-    std.page(m) {
-        ui.Text("Accounts", role: .title)
-        if not listed.is_empty() {
-            ui.Section("Your accounts") {
-                for a in listed {
-                    let said = account_status(st, a.service, a.id)
-                    ui.ListRow(
-                        service_name(a.service),
-                        secondary: "{account_name(a.id)} · {state_words(said.state)}",
-                        selected: s.setup_account == a.id,
-                    ) {
-                        on activate: select_setup_account(m, a.service, a.id)
+    ui.Scroll(fill_height: true) {
+        page {
+            stack(gap: .group) {
+                ui.Text("Accounts", role: .title)
+                if not listed.is_empty() {
+                    ui.Section("Your accounts") {
+                        for a in listed {
+                            let said = account_status(st, a.service, a.id)
+                            ui.ListRow(
+                                service_name(a.service),
+                                secondary: "{account_name(a.id)} · {state_words(said.state)}",
+                                selected: s.setup_account == a.id,
+                            ) {
+                                on activate: select_setup_account(m, a.service, a.id)
+                            }
+                        }
                     }
                 }
-            }
-        }
-        if s.setup_account != "" {
-            let said = account_status(st, s.setup_service, s.setup_account)
-            if linked {
-                ui.Text(
-                    "Device linked. Messaging resumes after its connection and inbox are ready.",
-                )
-            } else if link_failed {
-                ui.Text("Linking stopped. Return to account selection to start a new attempt.")
-            } else if let code = link {
-                ui.Text(
-                    "Scan this private code from Linked devices on your phone, then finish linking.",
-                )
-                private_code(code.code)
-                ui.Button("Finish linking", icon: .check, role: .primary) {
-                    on press: finish_link(m)
+                if s.setup_account != "" {
+                    let said = account_status(st, s.setup_service, s.setup_account)
+                    if linked {
+                        ui.Text(
+                            "Device linked. Messaging resumes after its connection and inbox are ready.",
+                        )
+                    } else if link_failed {
+                        ui.Text(
+                            "Linking stopped. Return to account selection to start a new attempt.",
+                        )
+                    } else if let code = link {
+                        ui.Text(
+                            "Scan this private code from Linked devices on your phone, then finish linking.",
+                        )
+                        private_code(code.code)
+                        ui.Button("Finish linking", icon: .check, role: .primary) {
+                            on press: finish_link(m)
+                        }
+                    } else if not said.linkable {
+                        ui.Text("Private linking is unavailable for this account on this device.")
+                    } else {
+                        ui.Text(
+                            "Select the service and account to link on this device.",
+                            secondary: true,
+                        )
+                        ui.Button("Link this device", icon: .qr_code, role: .primary) {
+                            on press: begin_link(m)
+                        }
+                    }
                 }
-            } else if not said.linkable {
-                ui.Text("Private linking is unavailable for this account on this device.")
-            } else {
-                ui.Text("Select the service and account to link on this device.", secondary: true)
-                ui.Button("Link this device", icon: .qr_code, role: .primary) {
-                    on press: begin_link(m)
+                first_account(m, s, st)
+                ui.Button("Close setup", icon: .x, role: .plain) {
+                    on press: cancel_link(m)
                 }
             }
-        }
-        first_account(m, s, st)
-        ui.Button("Close setup", icon: .x, role: .plain) {
-            on press: cancel_link(m)
         }
     }
 }
@@ -2218,52 +2241,60 @@ view first_account(m: Messages, s: Session, st: Status) {
 
 /// The private groups of the person's WhatsApp accounts, and the one open.
 view groups(m: Messages, s: Session, st: Status) {
-    std.page(m) {
-        row(gap: .related, align: .center) {
-            ui.Text("Private groups", role: .title)
-            spacer()
-            ui.Button("Close groups", icon: .x, role: .plain) {
-                on press: close_groups(m)
-            }
-        }
-        ui.Text(
-            "These groups belong to the selected WhatsApp account, separately from workspace members.",
-            role: .caption,
-            secondary: true,
-        )
-        for job in s.groups_jobs {
-            if let j = engine.job(job) {
-                if j.state == .failed {
-                    ui.Text("Group membership is unavailable for this account.")
-                } else if j.state == .done {
-                    match json.decode<Groups>(j.detail) {
-                        .ok(listed) => {
-                            ui.Section("WhatsApp groups for {account_name(listed.account)}") {
-                                if listed.groups.is_empty() {
-                                    ui.Text("No participating groups.", secondary: true)
-                                }
-                                for g in listed.groups {
-                                    ui.ListRow(
-                                        if g.title == "" { "Untitled group" } else { g.title },
-                                        selected: s.group == g.key,
-                                    ) {
-                                        on activate: read_group_membership(
-                                            m,
-                                            listed.service,
-                                            listed.account,
-                                            g.key,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        .err(why) => {}
+    ui.Scroll(fill_height: true) {
+        page {
+            stack(gap: .group) {
+                row(gap: .related, align: .center) {
+                    ui.Text("Private groups", role: .title)
+                    spacer()
+                    ui.Button("Close groups", icon: .x, role: .plain) {
+                        on press: close_groups(m)
                     }
                 }
+                ui.Text(
+                    "These groups belong to the selected WhatsApp account, separately from workspace members.",
+                    role: .caption,
+                    secondary: true,
+                )
+                for job in s.groups_jobs {
+                    if let j = engine.job(job) {
+                        if j.state == .failed {
+                            ui.Text("Group membership is unavailable for this account.")
+                        } else if j.state == .done {
+                            match json.decode<Groups>(j.detail) {
+                                .ok(listed) => {
+                                    ui.Section(
+                                        "WhatsApp groups for {account_name(listed.account)}",
+                                    ) {
+                                        if listed.groups.is_empty() {
+                                            ui.Text("No participating groups.", secondary: true)
+                                        }
+                                        for g in listed.groups {
+                                            ui.ListRow(
+                                                if g.title == "" {
+                                                    "Untitled group"
+                                                } else { g.title },
+                                                selected: s.group == g.key,
+                                            ) {
+                                                on activate: read_group_membership(
+                                                    m,
+                                                    listed.service,
+                                                    listed.account,
+                                                    g.key,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                .err(why) => {}
+                            }
+                        }
+                    }
+                }
+                if s.group != "" {
+                    group(m, s)
+                }
             }
-        }
-        if s.group != "" {
-            group(m, s)
         }
     }
 }

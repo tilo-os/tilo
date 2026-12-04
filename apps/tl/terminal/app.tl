@@ -1258,6 +1258,7 @@ view target_menu(s: Session) {
         icon: if s.target == "host" {
             .laptop
         } else if s.target.starts_with("linux-vm:") { .server } else { .terminal },
+        icon_only: space.compact,
     ) {
         ui.MenuItem(
             "Default environment",
@@ -1541,9 +1542,11 @@ view commands_list(s: Session) {
             inline: true,
         )
     } else {
-        stack(gap: .related) {
-            for c in s.commands.sort_by(c -> c.started_ms) {
-                command_row(s, c)
+        ui.Scroll(fill_height: true) {
+            stack(gap: .related, padding: .group) {
+                for c in s.commands.sort_by(c -> c.started_ms) {
+                    command_row(s, c)
+                }
             }
         }
     }

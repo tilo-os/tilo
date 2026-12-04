@@ -38,11 +38,9 @@ view document_row(d: Document) {
 }
 
 /// The library's own controls: opening a PDF, from this device or from the workspace.
-view library_head(lib: Library) {
-    row(gap: .related, align: .center) {
-        ui.Button("Open PDF", icon: .file_plus, role: .primary) {
-            on press: file.choose(open_pdf(lib), accept: ["application/pdf"])
-        }
+template view library_head(lib: Library) {
+    ui.Button("Open PDF", icon: .file_plus, role: .primary) {
+        on press: file.choose(open_pdf(lib), accept: ["application/pdf"])
     }
 }
 
@@ -63,6 +61,7 @@ view reader(d: Document) {
     // stand in: the fit is the view's, so it is kept while the window shows the document.
     state fit: Text = ""
     state rail: Bool = true
+    state rail_compact: Bool = false
     state review: Bool = false
     state tab: Int = 0
     state tool: Text = "select"
@@ -82,13 +81,23 @@ view reader(d: Document) {
     // Each page reads the width of the row it stands in for itself.
     let tall = space.height
     let rem = space.rem
-    ui.NavShell(content_kind: .page, title: meta(d).title) {
+    let show_rail = if space.compact { rail_compact } else { rail }
+    ui.NavShell(
+        content_kind: .canvas,
+        title: meta(d).title,
+        sidebar_title: "Pages",
+        sidebar_collapse: .drawer,
+        sidebar_open: show_rail and d.trouble == "" and not d.pages.is_empty(),
+    ) {
         // The window's search is the find in this PDF: what the person searches for is marked
         // on the pages, counted above them and stepped through there.
         on search(words: Text): set(query, words).then(set(finding, words.trim() != ""))
         actions: {
-            std.header {
-                reader_head(d, page_at, zoom, fit, rail, review, tool, colour)
+            reader_head(d, page_at, zoom, fit, rail, rail_compact, review, tool, colour)
+        }
+        sidebar: {
+            if d.trouble == "" and not d.pages.is_empty() {
+                rail_view(d, page_at, zoom, note)
             }
         }
         band: {
@@ -108,75 +117,64 @@ view reader(d: Document) {
             }
         }
         content: {
-            ui.Scroll(fill_height: true) {
-                page(full, fill: true) {
-                    stack(gap: .group, fill: true) {
-                        if d.trouble != "" {
-                            ui.EmptyState(
-                                "This PDF cannot be opened",
-                                message: d.trouble,
-                                icon: .triangle_alert,
-                                action: "Try again",
-                                error: true,
-                            ) {
-                                on act: lay_out(d)
-                            }
-                        } else if d.pages.is_empty() {
-                            ui.EmptyState("Laying out the pages", icon: .file)
-                        } else {
-                            if finding {
-                                find_bar(d, query, page_at)
-                            }
-                            if note != "" {
-                                ui.Banner(note, kind: .info, action: "Dismiss") {
-                                    on act: set(note, "")
+            stack(gap: .group, fill: true) {
+                if d.trouble != "" {
+                    ui.EmptyState(
+                        "This PDF cannot be opened",
+                        message: d.trouble,
+                        icon: .triangle_alert,
+                        action: "Try again",
+                        error: true,
+                    ) {
+                        on act: lay_out(d)
+                    }
+                } else if d.pages.is_empty() {
+                    ui.EmptyState("Laying out the pages", icon: .file)
+                } else {
+                    if finding {
+                        find_bar(d, query, page_at)
+                    }
+                    if note != "" {
+                        ui.Banner(note, kind: .info, action: "Dismiss") {
+                            on act: set(note, "")
+                        }
+                    }
+                    row(gap: .none, fill) {
+                        // The pages, each built as it scrolls into view: turning to one, in the rail or
+                        // with the window's keys, scrolls the list to its row.
+                        ui.VirtualList(fill, page_column: true, reveal: at_page_row(d, page_at)) {
+                            // A page chosen here, or the page a search hit names, is
+                            // where the reader is, as turning to it in the rail is.
+                            on select(p: Page): remember_reading(d, p, 0.0, zoom)
+                                .then(
+                                    set(page_at, d.pages.index_of(p) ?? 0),
+                                )
+                            for p in d.pages {
+                                ui.ListItem(item: p) {
+                                    page_sheet(
+                                        d,
+                                        p,
+                                        zoom,
+                                        fit,
+                                        tall,
+                                        rem,
+                                        tool,
+                                        colour,
+                                        from,
+                                        to,
+                                        note,
+                                        sel_from,
+                                        sel_to,
+                                        page_at,
+                                        query,
+                                        finding,
+                                        stroke,
+                                    )
                                 }
                             }
-                            row(gap: .none, fill) {
-                                if rail {
-                                    rail_view(d, page_at, zoom, note)
-                                }
-                                // The pages, each built as it scrolls into view: turning to one, in the rail or
-                                // with the window's keys, scrolls the list to its row.
-                                ui.VirtualList(
-                                    fill,
-                                    page_column: true,
-                                    reveal: at_page_row(d, page_at),
-                                ) {
-                                    // A page chosen here, or the page a search hit names, is
-                                    // where the reader is, as turning to it in the rail is.
-                                    on select(p: Page): remember_reading(d, p, 0.0, zoom)
-                                        .then(
-                                            set(page_at, d.pages.index_of(p) ?? 0),
-                                        )
-                                    for p in d.pages {
-                                        ui.ListItem(item: p) {
-                                            page_sheet(
-                                                d,
-                                                p,
-                                                zoom,
-                                                fit,
-                                                tall,
-                                                rem,
-                                                tool,
-                                                colour,
-                                                from,
-                                                to,
-                                                note,
-                                                sel_from,
-                                                sel_to,
-                                                page_at,
-                                                query,
-                                                finding,
-                                                stroke,
-                                            )
-                                        }
-                                    }
-                                }
-                                if review {
-                                    review_panel(d, tab)
-                                }
-                            }
+                        }
+                        if review {
+                            review_panel(d, tab)
                         }
                     }
                 }
@@ -190,124 +188,107 @@ fn at_page(d: Document) -> Int {
     if let p = d.reading_page { d.pages.index_of(p) ?? 0 } else { 0 }
 }
 
-/// The reader's own controls: turning pages, the zoom, the tool and its colour, the rail and the
-/// review panel, and saving a copy with the mark-up.
-view reader_head(
+/// The reader's own controls: turning pages, the zoom, the tool and its colour, the review panel,
+/// and saving a copy with the mark-up.
+template view reader_head(
     d: Document,
     page_at: State<Int>,
     zoom: State<Float>,
     fit: State<Text>,
     rail: State<Bool>,
+    rail_compact: State<Bool>,
     review: State<Bool>,
     tool: State<Text>,
     colour: State<Text>,
 ) {
     let percent = zoom.round()
-    ui.Toolbar {
-        ui.ToolbarButton("Previous", icon: .chevron_left) {
-            on press: turn_to(d, stepped(d, page_at, -1), zoom)
-                .then(set(page_at, stepped(d, page_at, -1)))
-        }
-        ui.ToolbarButton("Next", icon: .chevron_right) {
-            on press: turn_to(d, stepped(d, page_at, 1), zoom)
-                .then(set(page_at, stepped(d, page_at, 1)))
-        }
-        ui.ToolbarSeparator()
-        ui.ToolbarButton("Zoom out", icon: .zoom_out) {
-            on press: set(fit, "").then(set(zoom, (zoom * 0.8).clamp(25.0, 1600.0)))
-        }
-        ui.ToolbarButton("Zoom in", icon: .zoom_in) {
-            on press: set(fit, "").then(set(zoom, (zoom * 1.25).clamp(25.0, 1600.0)))
-        }
-        ui.ToolbarButton("Fit width", icon: .expand, toggled: fit == "width") {
-            on press: set(fit, if fit == "width" { "" } else { "width" })
-        }
-        ui.ToolbarButton("Fit page", icon: .maximize, toggled: fit == "page") {
-            on press: set(fit, if fit == "page" { "" } else { "page" })
-        }
-        ui.ToolbarButton("{percent}%", icon: .zoom_in) {
-            menu: {
-                for step in zoom_steps() {
-                    ui.MenuItem("{step}%", checked: fit == "" and percent == step) {
-                        on choose: set(fit, "").then(set(zoom, step.to_float()))
-                    }
-                }
+    ui.Button("Previous", icon: .chevron_left, icon_only: true) {
+        on press: turn_to(d, stepped(d, page_at, -1), zoom)
+            .then(set(page_at, stepped(d, page_at, -1)))
+    }
+    ui.Button("Next", icon: .chevron_right, icon_only: true) {
+        on press: turn_to(d, stepped(d, page_at, 1), zoom)
+            .then(set(page_at, stepped(d, page_at, 1)))
+    }
+    ui.Button("Zoom out", icon: .zoom_out, icon_only: true) {
+        on press: set(fit, "").then(set(zoom, (zoom * 0.8).clamp(25.0, 1600.0)))
+    }
+    ui.Button("Zoom in", icon: .zoom_in, icon_only: true) {
+        on press: set(fit, "").then(set(zoom, (zoom * 1.25).clamp(25.0, 1600.0)))
+    }
+    ui.Button("Fit width", icon: .expand, icon_only: true, toggled: fit == "width") {
+        on press: set(fit, if fit == "width" { "" } else { "width" })
+    }
+    ui.Button("Fit page", icon: .maximize, icon_only: true, toggled: fit == "page") {
+        on press: set(fit, if fit == "page" { "" } else { "page" })
+    }
+    ui.MenuButton("{percent}%") {
+        for step in zoom_steps() {
+            ui.MenuItem("{step}%", checked: fit == "" and percent == step) {
+                on choose: set(fit, "").then(set(zoom, step.to_float()))
             }
         }
-        ui.ToolbarSeparator()
-        ui.ToolbarButton(
-            "Tools",
-            icon: if tool == "ink" {
-                .pencil
-            } else if tool == "note" {
-                .message_square
-            } else if tool == "text" {
-                .text_cursor
-            } else if tool == "sign" {
-                .square_pen
-            } else if tool == "picture" {
-                .image
-            } else if tool == "select" { .mouse_pointer_2 } else { .highlighter },
-        ) {
-            menu: {
-                ui.MenuItem("Select", icon: .mouse_pointer_2, checked: tool == "select") {
-                    on choose: set(tool, "select")
-                }
-                ui.MenuSeparator()
-                ui.MenuItem("Highlight", icon: .highlighter, checked: tool == "highlight") {
-                    on choose: set(tool, "highlight")
-                }
-                ui.MenuItem("Underline", icon: .underline, checked: tool == "underline") {
-                    on choose: set(tool, "underline")
-                }
-                ui.MenuItem("Strike through", icon: .strikethrough, checked: tool == "strikeout") {
-                    on choose: set(tool, "strikeout")
-                }
-                ui.MenuItem("Squiggle", icon: .pencil, checked: tool == "squiggly") {
-                    on choose: set(tool, "squiggly")
-                }
-                ui.MenuSeparator()
-                ui.MenuItem("Draw", icon: .pencil, checked: tool == "ink") {
-                    on choose: set(tool, "ink")
-                }
-                ui.MenuItem("Note", icon: .message_square, checked: tool == "note") {
-                    on choose: set(tool, "note")
-                }
-                ui.MenuItem("Text box", icon: .text_cursor, checked: tool == "text") {
-                    on choose: set(tool, "text")
-                }
-                ui.MenuItem("Sign", icon: .square_pen, checked: tool == "sign") {
-                    on choose: set(tool, "sign")
-                }
-                ui.MenuItem("Picture", icon: .image, checked: tool == "picture") {
-                    on choose: set(tool, "picture")
-                }
+    }
+    ui.MenuButton(
+        "Tools",
+        icon: if tool == "ink" {
+            .pencil
+        } else if tool == "note" {
+            .message_square
+        } else if tool == "text" {
+            .text_cursor
+        } else if tool == "sign" {
+            .square_pen
+        } else if tool == "picture" {
+            .image
+        } else if tool == "select" { .mouse_pointer_2 } else { .highlighter },
+        icon_only: true,
+    ) {
+        ui.MenuItem("Select", icon: .mouse_pointer_2, checked: tool == "select") {
+            on choose: set(tool, "select")
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("Highlight", icon: .highlighter, checked: tool == "highlight") {
+            on choose: set(tool, "highlight")
+        }
+        ui.MenuItem("Underline", icon: .underline, checked: tool == "underline") {
+            on choose: set(tool, "underline")
+        }
+        ui.MenuItem("Strike through", icon: .strikethrough, checked: tool == "strikeout") {
+            on choose: set(tool, "strikeout")
+        }
+        ui.MenuItem("Squiggle", icon: .pencil, checked: tool == "squiggly") {
+            on choose: set(tool, "squiggly")
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("Draw", icon: .pencil, checked: tool == "ink") {
+            on choose: set(tool, "ink")
+        }
+        ui.MenuItem("Note", icon: .message_square, checked: tool == "note") {
+            on choose: set(tool, "note")
+        }
+        ui.MenuItem("Text box", icon: .text_cursor, checked: tool == "text") {
+            on choose: set(tool, "text")
+        }
+        ui.MenuItem("Sign", icon: .square_pen, checked: tool == "sign") {
+            on choose: set(tool, "sign")
+        }
+        ui.MenuItem("Picture", icon: .image, checked: tool == "picture") {
+            on choose: set(tool, "picture")
+        }
+    }
+    ui.MenuButton("Colour", icon: .palette, icon_only: true) {
+        for c in marker_colours() {
+            ui.MenuItem(c.name, checked: colour == c.value) {
+                on choose: set(colour, c.value)
             }
         }
-        ui.ToolbarButton("Colour", icon: .palette) {
-            menu: {
-                for c in marker_colours() {
-                    ui.MenuItem(c.name, checked: colour == c.value) {
-                        on choose: set(colour, c.value)
-                    }
-                }
-            }
-        }
-        ui.ToolbarSpacer()
-        ui.ToolbarButton("Rail", icon: .panel_left, toggled: rail) {
-            on press: set(rail, not rail)
-        }
-        ui.ToolbarButton(
-            "Review",
-            icon: .message_circle,
-            toggled: review,
-            dot: open_comments(d) > 0,
-        ) {
-            on press: set(review, not review)
-        }
-        ui.ToolbarButton("Save a copy", icon: .download) {
-            on press: file.save(save_copy(d), name: "Document (annotated).pdf")
-        }
+    }
+    ui.Button("Review", icon: .message_circle, icon_only: true, toggled: review) {
+        on press: set(review, not review)
+    }
+    ui.Button("Save a copy", icon: .download, icon_only: true) {
+        on press: file.save(save_copy(d), name: "Document (annotated).pdf")
     }
 }
 
@@ -450,9 +431,9 @@ view page_sheet(
     let width = p.width * point() * (scale / 100.0) * 1dp
     let at = d.pages.index_of(p) ?? 0
     stack(gap: .related) {
-        layers(fill) {
+        layers(aspect: p.width / p.height) {
             if shown == "" {
-                ui.Skeleton(.media, aspect: .portrait)
+                ui.Skeleton(.media, aspect: .square)
             } else {
                 ui.Image(
                     shown,

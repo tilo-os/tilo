@@ -1058,9 +1058,6 @@ d-ihyvwez3 = Bibliothek
 
 d-agcyt7eg = Dokumentzeile
 
-d-uh2bcexu = Bibliothekskopf
-    .w-open-pdf = PDF öffnen
-
 d-ibtlwzis = Betrachter
     .w-this-pdf-cannot-be-opened = Dieses PDF kann nicht geöffnet werden
     .w-laying-out-the-pages = Die Seiten werden angeordnet
@@ -1105,7 +1102,6 @@ d-ibtlwzis = Betrachter
     .w-sign = Unterschreiben
     .w-picture = Bild
     .w-colour = Farbe
-    .w-rail = Seitenleiste
     .w-save-a-copy = Kopie speichern
     .w-page-of = Seite { $page_now } von { $page_count }
     .w-try-again = Erneut versuchen

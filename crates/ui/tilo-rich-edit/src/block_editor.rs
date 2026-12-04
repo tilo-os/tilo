@@ -10177,8 +10177,22 @@ impl Widget for BlockEditor {
         // it; the theme's text ink is what everything else reads.
         let recoloured = self.ink.map(|ink| {
             let mut recoloured = theme.clone();
+            let dim = ink.with_alpha_factor(0.68);
             recoloured.text_primary = ink;
+            recoloured.text_dim = dim;
             recoloured.tokens.colors.text_primary = ink;
+            recoloured.tokens.colors.text_dim = dim;
+            // The view owns the ground behind this editor (e.g. a slide's accent or deep fill),
+            // so `secondary_ink()` must step against the ink's own contrast polarity rather than
+            // the window's light/dark chrome.
+            let ground = if tilo_ui_base::a11y::relative_luminance(ink) > 0.5 {
+                vello::peniko::Color::from_rgb8(0, 0, 0)
+            } else {
+                vello::peniko::Color::from_rgb8(255, 255, 255)
+            };
+            recoloured.tokens.colors.surfaces.base = ground;
+            recoloured.tokens.colors.surfaces.content = ground;
+            recoloured.tokens.colors.surfaces.raised = ground;
             recoloured
         });
         let theme = recoloured.as_ref().unwrap_or(theme);
