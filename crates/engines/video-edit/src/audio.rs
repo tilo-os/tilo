@@ -108,17 +108,18 @@ pub fn plan_audio(project: &Project, t: f64) -> Vec<AudioLayer> {
         }
         let level = clip.param_at(crate::param::Param::Volume, t);
         // Volume goes through the animation api, so a keyframed level is just a
-        // different number here. Clip volume and envelope are a 0..1 trim and the
-        // track's fader scales the result, so no clamp at 1.0: that is what made a
-        // quiet clip unfixable.
-        let gain = (level * clip.envelope(t)).clamp(0.0, 1.0) * track.gain();
+        // different number here. Clip volume supports up to 2.0 (+6 dB boost) and
+        // the track's fader scales the result.
+        let gain = (level.clamp(0.0, 2.0) * clip.envelope(t)) * track.gain();
+        let clip_pan = clip.param_at(crate::param::Param::AudioPan, t);
+        let pan = (track.pan + clip_pan).clamp(-1.0, 1.0);
         out.push(AudioLayer {
             clip: clip.id,
             media: clip.media,
             track: track.id,
             source_time: clip.source_time(t),
             gain,
-            pan: track.pan,
+            pan,
             rate: clip.speed.signed(),
         });
     }
@@ -208,7 +209,11 @@ pub fn mix_block(
     source: &mut dyn PcmSource,
 ) -> Vec<f32> {
     let mut out = mix_core(project, start, frames, source, None);
-    clamp_block(&mut out);
+    if project.master_limiter {
+        soft_limit_block(&mut out);
+    } else {
+        clamp_block(&mut out);
+    }
     out
 }
 
@@ -230,7 +235,11 @@ pub fn mix_block_metered(
             .map(|(id, block)| (*id, BlockMeter::measure(block)))
             .collect(),
     };
-    clamp_block(&mut out);
+    if project.master_limiter {
+        soft_limit_block(&mut out);
+    } else {
+        clamp_block(&mut out);
+    }
     (out, report)
 }
 
@@ -238,6 +247,50 @@ pub fn mix_block_metered(
 fn clamp_block(out: &mut [f32]) {
     for s in out.iter_mut() {
         *s = s.clamp(-1.0, 1.0);
+    }
+}
+
+/// Soft-knee master bus limiter: transparent below -1 dB (0.89), smoothly compresses peaks
+/// toward 1.0 above it so loud mixes never harsh-clip.
+fn soft_limit_block(out: &mut [f32]) {
+    const KNEE: f32 = 0.89;
+    const HEADROOM: f32 = 1.0 - KNEE;
+    for s in out.iter_mut() {
+        let a = s.abs();
+        if a > KNEE {
+            let over = (a - KNEE) / HEADROOM;
+            let limited = KNEE + HEADROOM * over.tanh();
+            *s = limited.copysign(*s).clamp(-1.0, 1.0);
+        }
+    }
+}
+
+/// Apply a lightweight 3-band EQ preset (`voice`, `music_bed`, `broadcast`) to a stereo interleaved block.
+fn apply_track_eq(block: &mut [f32], preset: &str) {
+    // One-pole crossover filters at ~250 Hz and ~3500 Hz (at 48 kHz).
+    const ALPHA_LOW: f32 = 0.032;
+    const ALPHA_HIGH: f32 = 0.36;
+    let (low_g, mid_g, high_g): (f32, f32, f32) = match preset {
+        // High-pass mud cut + presence boost for crisp speech.
+        "voice" => (0.65, 1.28, 1.15),
+        // Gentle mid scoop so dialogue cuts cleanly through a music bed.
+        "music_bed" => (1.05, 0.72, 0.92),
+        // Tight broadcast contour: controlled lows, forward mids, airy highs.
+        "broadcast" => (0.82, 1.22, 1.20),
+        _ => return,
+    };
+    let mut lp_low = [0.0f32; CHANNELS];
+    let mut lp_high = [0.0f32; CHANNELS];
+    for frame in block.chunks_exact_mut(CHANNELS) {
+        for ((dst, lp_l), lp_h) in frame.iter_mut().zip(&mut lp_low).zip(&mut lp_high) {
+            let x = *dst;
+            *lp_l += ALPHA_LOW * (x - *lp_l);
+            *lp_h += ALPHA_HIGH * (x - *lp_h);
+            let low = *lp_l;
+            let mid = *lp_h - *lp_l;
+            let high = x - *lp_h;
+            *dst = low * low_g + mid * mid_g + high * high_g;
+        }
     }
 }
 
@@ -257,6 +310,7 @@ fn mix_core(
     }
     // Gains are read at the middle of the block, so a ramp is centred on it.
     let mid = start + (frames as f64 / f64::from(SAMPLE_RATE)) * 0.5;
+    let mut track_blocks: Vec<(TrackId, Vec<f32>)> = Vec::new();
     for mut layer in plan_audio(project, mid) {
         if layer.gain <= 0.0 {
             continue;
@@ -270,33 +324,52 @@ fn mix_core(
         let Some(samples) = fetch_at_rate(source, &layer, frames) else {
             continue;
         };
-        // Per channel, so the multiplier alternates; at centre both are the
-        // track's plain gain.
-        let (pl, pr) = project
-            .track(layer.track)
-            .map_or((1.0, 1.0), crate::model::Track::pan_gains);
+        let p = layer.pan.clamp(-1.0, 1.0);
+        let (pl, pr) = (1.0 - p.max(0.0), 1.0 + p.min(0.0));
         let g = [(layer.gain * pl) as f32, (layer.gain * pr) as f32];
-        let bucket = per_track.as_deref_mut().map(|buckets| {
-            if let Some(i) = buckets.iter().position(|(t, _)| *t == layer.track) {
-                i
-            } else {
-                buckets.push((layer.track, vec![0.0f32; frames * CHANNELS]));
-                buckets.len() - 1
+        let idx = if let Some(i) = track_blocks.iter().position(|(t, _)| *t == layer.track) {
+            i
+        } else {
+            track_blocks.push((layer.track, vec![0.0f32; frames * CHANNELS]));
+            track_blocks.len() - 1
+        };
+        if let Some((_, bucket)) = track_blocks.get_mut(idx) {
+            for (i, (dst, &s)) in bucket.iter_mut().zip(samples.iter()).enumerate() {
+                *dst += s * g.get(i % CHANNELS).copied().unwrap_or_default();
             }
-        });
-        // A short read means the source ran out: the rest stays silent rather
-        // than repeating the last sample.
-        for (i, s) in samples.iter().enumerate().take(out.len()) {
-            let v = s * g.get(i % CHANNELS).copied().unwrap_or_default();
-            if let Some(output) = out.get_mut(i) {
-                *output += v;
+        }
+    }
+
+    // Apply per-track EQ presets and check if any non-ducking track has active dialogue/signal.
+    let mut voice_active = false;
+    for (track_id, block) in &mut track_blocks {
+        if let Some(track) = project.track(*track_id) {
+            if !track.eq_preset.is_empty() && track.eq_preset != "flat" {
+                apply_track_eq(block, &track.eq_preset);
             }
-            if let (Some(idx), Some(buckets)) = (bucket, per_track.as_deref_mut())
-                && let Some((_, samples)) = buckets.get_mut(idx)
-                && let Some(sample) = samples.get_mut(i)
-            {
-                *sample += v;
+            if !track.ducking && peak(block) > 0.04 {
+                voice_active = true;
             }
+        }
+    }
+
+    // Apply auto-ducking (-12 dB = 0.2512) and sum into the master bus.
+    let master_gain = crate::model::db_to_linear(
+        project
+            .master_gain_db
+            .clamp(crate::model::MIN_GAIN_DB, crate::model::MAX_GAIN_DB),
+    ) as f32;
+    for (track_id, mut block) in track_blocks {
+        if voice_active && project.track(track_id).is_some_and(|t| t.ducking) {
+            for s in &mut block {
+                *s *= 0.2512;
+            }
+        }
+        for (o, s) in out.iter_mut().zip(&block) {
+            *o += *s * master_gain;
+        }
+        if let Some(buckets) = per_track.as_deref_mut() {
+            buckets.push((track_id, block));
         }
     }
     out
@@ -1474,6 +1547,7 @@ mod tests {
                 solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
+                ..Default::default()
             });
             id
         };
@@ -2123,6 +2197,7 @@ mod tests {
                 solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
+                ..Default::default()
             });
             assert!(!has_audio(&p));
         }

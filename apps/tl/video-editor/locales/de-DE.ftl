@@ -1775,7 +1775,7 @@ d-pupgh4ue = Formworte
     .w-still = Standbild
     .w-title = Titel
     .w-video = Video
-
+    .w-shape = Form
 d-d4536bfd = Verlaufsworte
     .w-hold = Halten
     .w-ease = Weich
@@ -1784,7 +1784,8 @@ d-d4536bfd = Verlaufsworte
     .w-ease-out = Langsam enden
     .w-ease-in-out = Sanft ein- und ausblenden
     .w-ease-out-expo = Exponentiell auslaufen
-
+    .w-cubic-bezier = Kubische Bézier
+    .w-spring = Feder
 d-kga7o3ur = Fenster
     .w-edit = Bearbeiten
     .w-select-all-clips = Alle Clips auswählen
@@ -1850,7 +1851,6 @@ d-kga7o3ur = Fenster
     .w-add-a-sound-track = Tonspur hinzufügen
     .w-the-timeline = Die Zeitleiste
     .w-clip = Clip
-    .w-look = Aussehen
     .w-effects = Effekte
     .w-name = Name
     .w-opacity = Deckkraft
@@ -2050,8 +2050,84 @@ d-kga7o3ur = Fenster
     .w-ease-out = Langsam enden
     .w-ease-in-out = Sanft ein- und ausblenden
     .w-ease-out-expo = Exponentiell auslaufen
-
-
+    .w-add-shape = Form hinzufügen
+    .w-animate = Animieren
+    .w-animation-presets = Animationsvorlagen
+    .w-auto-duck = Auto-Ducking
+    .w-bar = Balken
+    .w-bauhaus = Bauhaus
+    .w-broadcast = Sendung
+    .w-circle = Kreis
+    .w-clear-animation = Animation löschen
+    .w-color = Farbe
+    .w-cubic-bezier = Kubische Bézier
+    .w-dip-to-white = Über Weiß blenden
+    .w-drop-shadow = Schlagschatten
+    .w-eq-broadcast = EQ: Sendung
+    .w-eq-flat = EQ: Linear
+    .w-eq-music-bed = EQ: Musikbett
+    .w-eq-voice = EQ: Sprache
+    .w-exposure = Belichtung
+    .w-fade = Blende
+    .w-film = Film
+    .w-flat = Linear
+    .w-font-weight = Schriftstärke
+    .w-freeze = Standbild
+    .w-freeze-frame = Standbild einfügen
+    .w-gaussian-blur = Gaußscher Weichzeichner
+    .w-geometry = Geometrie
+    .w-hide = Ausblenden
+    .w-highlights = Lichter
+    .w-ken-burns = Ken Burns
+    .w-line-height = Zeilenhöhe
+    .w-look-presets = Farblooks
+    .w-lower-third = Bauchbinde
+    .w-luma-key = Luma-Key
+    .w-master-bus = Master-Bus
+    .w-master-level-db = Master-Pegel, dB
+    .w-medium = Mittel
+    .w-monochrome = Schwarzweiß
+    .w-mp4-h265 = mp4_h265
+    .w-music-bed = Musikbett
+    .w-neutral = Neutral
+    .w-pill = Kapsel
+    .w-plate-corner-radius = Eckenradius der Platte
+    .w-plate-padding = Innenabstand der Platte
+    .w-pop-in = Einpoppen
+    .w-prores = prores
+    .w-regular = Normal
+    .w-ring = Ring
+    .w-ripple = Nachrücken
+    .w-ripple-trim = Ripple-Trimm
+    .w-roll = Rollen
+    .w-roll-trim = Roll-Trimm
+    .w-select = Auswählen
+    .w-semibold = Halbfett
+    .w-shadows = Schatten
+    .w-sharpen = Schärfen
+    .w-slide-in = Einschieben
+    .w-slide-left = Nach links schieben
+    .w-slide-right = Nach rechts schieben
+    .w-slip = Verschieben
+    .w-slip-edit = Slip-Schnitt
+    .w-snap-off = Einrasten aus
+    .w-snap-on = Einrasten an
+    .w-soft-knee-limiter = Soft-Knee-Limiter
+    .w-spring = Feder
+    .w-square = 1:1
+    .w-stroke-width = Konturbreite
+    .w-temperature = Temperatur
+    .w-tint = Farbton
+    .w-tracking = Laufweite
+    .w-triangle = Dreieck
+    .w-vertical = 9:16
+    .w-voice = Sprache
+    .w-wav = wav
+    .w-wipe-down = Nach unten wischen
+    .w-wipe-left = Nach links wischen
+    .w-wipe-right = Nach rechts wischen
+    .w-wipe-up = Nach oben wischen
+    .w-zoom-in-2 = Einzoomen
 d-kfetalt5 = Schnittzeile
 
 d-kqgtcock = Quellenzeile
@@ -2771,7 +2847,6 @@ d-bi2ut6h2 = Schnittbereich
     .w-add-a-sound-track = Tonspur hinzufügen
     .w-the-timeline = Die Zeitleiste
     .w-clip = Clip
-    .w-look = Aussehen
     .w-effects = Effekte
     .w-name = Name
     .w-opacity = Deckkraft
@@ -2969,7 +3044,84 @@ d-bi2ut6h2 = Schnittbereich
     .w-ease-out = Langsam enden
     .w-ease-in-out = Sanft ein- und ausblenden
     .w-ease-out-expo = Exponentiell auslaufen
-
+    .w-add-shape = Form hinzufügen
+    .w-animate = Animieren
+    .w-animation-presets = Animationsvorlagen
+    .w-auto-duck = Auto-Ducking
+    .w-bar = Balken
+    .w-bauhaus = Bauhaus
+    .w-broadcast = Sendung
+    .w-circle = Kreis
+    .w-clear-animation = Animation löschen
+    .w-color = Farbe
+    .w-cubic-bezier = Kubische Bézier
+    .w-dip-to-white = Über Weiß blenden
+    .w-drop-shadow = Schlagschatten
+    .w-eq-broadcast = EQ: Sendung
+    .w-eq-flat = EQ: Linear
+    .w-eq-music-bed = EQ: Musikbett
+    .w-eq-voice = EQ: Sprache
+    .w-exposure = Belichtung
+    .w-fade = Blende
+    .w-film = Film
+    .w-flat = Linear
+    .w-font-weight = Schriftstärke
+    .w-freeze = Standbild
+    .w-freeze-frame = Standbild einfügen
+    .w-gaussian-blur = Gaußscher Weichzeichner
+    .w-geometry = Geometrie
+    .w-hide = Ausblenden
+    .w-highlights = Lichter
+    .w-ken-burns = Ken Burns
+    .w-line-height = Zeilenhöhe
+    .w-look-presets = Farblooks
+    .w-lower-third = Bauchbinde
+    .w-luma-key = Luma-Key
+    .w-master-bus = Master-Bus
+    .w-master-level-db = Master-Pegel, dB
+    .w-medium = Mittel
+    .w-monochrome = Schwarzweiß
+    .w-mp4-h265 = mp4_h265
+    .w-music-bed = Musikbett
+    .w-neutral = Neutral
+    .w-pill = Kapsel
+    .w-plate-corner-radius = Eckenradius der Platte
+    .w-plate-padding = Innenabstand der Platte
+    .w-pop-in = Einpoppen
+    .w-prores = prores
+    .w-regular = Normal
+    .w-ring = Ring
+    .w-ripple = Nachrücken
+    .w-ripple-trim = Ripple-Trimm
+    .w-roll = Rollen
+    .w-roll-trim = Roll-Trimm
+    .w-select = Auswählen
+    .w-semibold = Halbfett
+    .w-shadows = Schatten
+    .w-sharpen = Schärfen
+    .w-slide-in = Einschieben
+    .w-slide-left = Nach links schieben
+    .w-slide-right = Nach rechts schieben
+    .w-slip = Verschieben
+    .w-slip-edit = Slip-Schnitt
+    .w-snap-off = Einrasten aus
+    .w-snap-on = Einrasten an
+    .w-soft-knee-limiter = Soft-Knee-Limiter
+    .w-spring = Feder
+    .w-square = 1:1
+    .w-stroke-width = Konturbreite
+    .w-temperature = Temperatur
+    .w-tint = Farbton
+    .w-tracking = Laufweite
+    .w-triangle = Dreieck
+    .w-vertical = 9:16
+    .w-voice = Sprache
+    .w-wav = wav
+    .w-wipe-down = Nach unten wischen
+    .w-wipe-left = Nach links wischen
+    .w-wipe-right = Nach rechts wischen
+    .w-wipe-up = Nach oben wischen
+    .w-zoom-in-2 = Einzoomen
 d-spt3udre = Hinweis schließen
 
 d-ycvc3vuc = Formatvorgabe anwenden
@@ -3030,3 +3182,314 @@ d-b4gui2rx = Projekt-JSON importieren
     .w-untitled-project = Unbenanntes Projekt
 
 d-b4gui2rx-text = Projekt-JSON
+
+d-2a4tdysk = Belichtung
+
+d-2opq4hkv = Plattenradius
+
+d-2um277kp-filter-ducking = Ducking
+
+d-2xn2zv24 = Ende mit Nachrücken trimmen
+    .did = hat einen Clip mit Nachrücken getrimmt
+    .doc = Trimmt das Clip-Ende auf `at` und verschiebt spätere Clips derselben Spur.
+
+d-2xn2zv24-at = Bei
+
+d-2xn2zv24-c = Clip
+
+d-47qfawz7 = Innenabstand der Platte
+
+d-4fdljlny = Farbton
+
+d-4kisorz4 = Schriftstärke setzen
+    .did = hat die Schriftstärke eines Titels geändert
+
+d-4kisorz4-weight = Stärke
+
+d-4spuogf3 = Standbild einfügen
+    .did = hat ein Standbild eingefügt
+    .doc = Fügt ein 2-Sekunden-Standbild bei `at` ein und verschiebt spätere Clips derselben Spur nach rechts.
+
+d-4spuogf3-at = Bei
+
+d-4spuogf3-c = Clip
+
+d-4uym5uuj = Lichter
+
+d-4v3wxqsx = Vignette
+
+d-4x2gb3ok = Schatten
+
+d-4xxmp3wb = Schatten
+
+d-5wot45br-filter-ducking = Ducking
+
+d-6ehqyxyh = Animationsvorlage anwenden
+    .did = hat eine Animationsvorlage angewendet
+    .doc = Wendet eine Animationsvorlage an (`pop_in`, `slide_in`, `zoom_in`, `fade`, `ken_burns`, `wipe`, `lower_third`, `clear`).
+
+d-6ehqyxyh-preset = Vorlage
+
+d-77babqkh = Spur-Ducking umschalten
+    .did = hat das Auto-Ducking einer Spur umgeschaltet
+
+d-77babqkh-on = Ein
+
+d-7hgohr66 = Ducking
+
+d-7ufzdmfk-filter-master_gain_db = Master-Pegel dB
+
+d-7ufzdmfk-filter-master_limiter = Master-Limiter
+
+d-ahvocdc2 = Konturbreite
+
+d-aj2coyre-filter-exposure = Belichtung
+
+d-aj2coyre-filter-highlights = Lichter
+
+d-aj2coyre-filter-pan = Panorama
+
+d-aj2coyre-filter-shadows = Schatten
+
+d-aj2coyre-filter-temperature = Temperatur
+
+d-aj2coyre-filter-tint = Farbton
+
+d-aj2coyre-filter-vignette = Vignette
+
+d-aqyy2vr3 = Master-Limiter
+    .doc = Soft-Knee-Master-Limiter, der hartes digitales Übersteuern verhindert.
+
+d-bykmbwv6-filter-line_height = Zeilenhöhe
+
+d-bykmbwv6-filter-plate_padding = Innenabstand der Platte
+
+d-bykmbwv6-filter-plate_radius = Plattenradius
+
+d-bykmbwv6-filter-stroke_width = Konturbreite
+
+d-bykmbwv6-filter-tracking = Laufweite
+
+d-bykmbwv6-filter-weight = Stärke
+
+d-caipc6jd = Plattenradius
+
+d-ccdxoedz = Lichter
+
+d-cpgffsrw = Clip-Ausschnitt verschieben
+    .did = hat den Quellbereich eines Clips verschoben
+    .doc = Verschiebt das Quellfenster eines Clips um `by` Sekunden, ohne Position oder Dauer zu ändern.
+
+d-cpgffsrw-by = Um
+
+d-cpgffsrw-c = Clip
+
+d-crsau577 = Schnittpunkt rollen
+    .did = hat einen Schnittpunkt gerollt
+    .doc = Verschiebt den Schnittpunkt zwischen `c` und dem direkt angrenzenden Folgeclip.
+
+d-crsau577-at = Bei
+
+d-crsau577-c = Clip
+
+d-czqzd2s5 = Deckkraft
+
+d-d6bzsxde = Master-Pegel dB
+
+d-dphvzawz = Stärke
+
+d-dw2pkwqq = Belichtung
+
+d-ep4pxzzc = Formart
+
+d-f6qvrrla = Master-Limiter
+
+d-fimwrjch = Belichtung
+
+d-fkdizcdd-filter-master_gain_db = Master-Pegel dB
+
+d-fkdizcdd-filter-master_limiter = Master-Limiter
+
+d-gchq3y3l = Formart
+    .doc = Art der geometrischen Form (`rect`, `circle`, `triangle`, `pill`, `bar`, `ring`).
+
+d-h52e7xb2 = Plattenradius
+    .doc = Eckenradius der Hinterlegung eines Titels oder einer geometrischen Form.
+
+d-hcwcto6h = Lichter
+
+d-htlqzl6p = Stärke
+    .doc = Explizite Schriftstärke (400 Normal, 500 Mittel, 600 Halbfett, 700 Fett; 0 nutzt Fett).
+
+d-hu3bnf4z = Ducking
+    .doc = Senkt diese Spur automatisch ab, wenn Sprache oder andere Tonspuren aktiv sind.
+
+d-ipm6gbsq = Ducking
+
+d-ixwh7wpv = Plattenradius
+
+d-j6bl5bbz = Schatten
+
+d-jeur3hwj = Formart ändern
+    .did = hat die Geometrie einer Form geändert
+
+d-jeur3hwj-kind = Art
+
+d-jwgfwfqk = Form hinzufügen
+    .did = hat eine Form hinzugefügt
+    .doc = Fügt eine geometrische Bauhaus-Form zum Korb hinzu und legt sie bei `at` ab.
+    .w-bar = Balken
+    .w-circle = Kreis
+    .w-pill = Kapsel
+    .w-rectangle = Rechteck
+    .w-ring = Ring
+    .w-triangle = Dreieck
+
+d-jwgfwfqk-at = Bei
+
+d-jwgfwfqk-shape_kind = Formart
+
+d-kq4fjw3i = EQ-Vorlage
+
+d-kv4dt4ah = Innenabstand der Platte
+
+d-lluk4twj = Temperatur
+
+d-lredqkg6 = Farbton
+
+d-lujesoxv = Stärke
+
+d-m7edcqiw = Laufweite
+
+d-mkl7s3pf = Farbton
+
+d-mxwo6qgr = Vignette
+
+d-nmbva35w = Laufweite
+
+d-nuo3vhgm = Innenabstand der Platte
+    .doc = Innenabstand der Titelhinterlegung (Anteil der Bildhöhe).
+
+d-nztmkez5 = Master-Pegel setzen
+    .did = hat den Master-Pegel geändert
+
+d-nztmkez5-db = dB
+
+d-o6ihvwo7 = Temperatur
+
+d-oex5kr5h = Temperatur
+
+d-oq42szej = Panorama
+
+d-pc6qj7zh = Form
+
+d-q6ezz3n7 = EQ-Vorlage
+
+d-qpv243an = Zeilenhöhe
+
+d-quqixmtr = Spur-EQ setzen
+    .did = hat die EQ-Vorlage einer Spur geändert
+
+d-quqixmtr-preset = Vorlage
+
+d-r34df4gh = Vignette
+
+d-rfa5ik5n = Farbton
+
+d-rg2gon4c = Zeilenhöhe
+    .doc = Zeilenhöhenfaktor.
+
+d-rkuggmzr = Laufweite
+    .doc = Laufweite in em.
+
+d-rnajsthh = Belichtung
+
+d-ru4kjdh3 = Lichter
+
+d-sgagqqjg = Formart
+
+d-slyhfewv = Vignette
+
+d-szcty4av-filter-ducking = Ducking
+
+d-twd6225m-filter-exposure = Belichtung
+
+d-twd6225m-filter-highlights = Lichter
+
+d-twd6225m-filter-pan = Panorama
+
+d-twd6225m-filter-shadows = Schatten
+
+d-twd6225m-filter-temperature = Temperatur
+
+d-twd6225m-filter-tint = Farbton
+
+d-twd6225m-filter-vignette = Vignette
+
+d-tyhzeez7 = Innenabstand der Platte
+
+d-vfac6fkg = Panorama
+
+d-vzkmb2g6 = Konturbreite
+    .doc = Konturbreite der Form (Anteil der Bildhöhe).
+
+d-w3bfhutr = EQ-Vorlage
+    .doc = 3-Band-EQ-Vorlage: `flat`, `voice`, `music_bed` oder `broadcast`.
+
+d-werb5t7p-filter-exposure = Belichtung
+
+d-werb5t7p-filter-highlights = Lichter
+
+d-werb5t7p-filter-pan = Panorama
+
+d-werb5t7p-filter-shadows = Schatten
+
+d-werb5t7p-filter-temperature = Temperatur
+
+d-werb5t7p-filter-tint = Farbton
+
+d-werb5t7p-filter-vignette = Vignette
+
+d-wnqlqmxi = Laufweite
+
+d-wr6xzl7m = Konturbreite
+
+d-wxyo7lsu-filter-line_height = Zeilenhöhe
+
+d-wxyo7lsu-filter-plate_padding = Innenabstand der Platte
+
+d-wxyo7lsu-filter-plate_radius = Plattenradius
+
+d-wxyo7lsu-filter-stroke_width = Konturbreite
+
+d-wxyo7lsu-filter-tracking = Laufweite
+
+d-wxyo7lsu-filter-weight = Stärke
+
+d-xtdhhnjx = Temperatur
+
+d-xvmhtsb4 = Master-Limiter umschalten
+    .did = hat den Master-Limiter umgeschaltet
+
+d-xvmhtsb4-on = Ein
+
+d-yhqry3qn = Master-Pegel dB
+    .doc = Master-Regler in Dezibel, 0 bei Einheit.
+
+d-yhui6a7r = Panorama
+
+d-yr3pr5ss = Konturbreite
+
+d-ys7uz43e = Farblook anwenden
+    .did = hat einen Farblook angewendet
+    .doc = Wendet eine Farblook-Vorlage an (`neutral`, `film`, `bauhaus`, `warm`, `cool`, `monochrome`).
+
+d-ys7uz43e-preset = Vorlage
+
+d-yvxzxieo = Panorama
+
+d-zaysrhta = Zeilenhöhe
+
+d-zdwxcdms = Schatten
+
+d-zzwkrv2v = Zeilenhöhe

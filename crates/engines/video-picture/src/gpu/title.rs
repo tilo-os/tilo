@@ -10,10 +10,10 @@ use std::collections::HashMap;
 
 use tilo_ui_base::text_render::{TextRenderer, TextStyle};
 use vello::Scene;
-use vello::kurbo::{Affine, Rect, RoundedRect};
+use vello::kurbo::{Affine, BezPath, Circle, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color, Fill};
 
-use video_edit::model::{TextAlign, TextSource};
+use video_edit::model::{ShapeSource, TextAlign, TextSource};
 
 /// Rasterising costs a vello render, so a title held under the playhead is drawn
 /// once and re-used. The cache is keyed on the text and every style field, so
@@ -54,6 +54,174 @@ impl TitleRaster {
         let rgba = std::sync::Arc::new(rgba);
         self.cache.insert(key, rgba.clone());
         Some(rgba)
+    }
+
+    /// Rasterise a geometric motion-graphics shape into straight-alpha RGBA.
+    pub fn raster_shape(
+        &mut self,
+        shape: &ShapeSource,
+        width: u32,
+        height: u32,
+    ) -> Option<std::sync::Arc<Vec<u8>>> {
+        if self.unavailable || width == 0 || height == 0 {
+            return None;
+        }
+        let key = format!("{}|{width}x{height}", shape.raster_key());
+        if let Some(hit) = self.cache.get(&key) {
+            return Some(hit.clone());
+        }
+        let rgba = self.draw_shape(shape, width, height)?;
+        if self.cache.len() >= CACHE_LIMIT {
+            self.cache.clear();
+        }
+        let rgba = std::sync::Arc::new(rgba);
+        self.cache.insert(key, rgba.clone());
+        Some(rgba)
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches rasterization for each geometric shape kind"
+    )]
+    fn draw_shape(&mut self, shape: &ShapeSource, width: u32, height: u32) -> Option<Vec<u8>> {
+        if self.renderer.is_none() || self.size != (width, height) {
+            match tilo_ui_base::offscreen::OffscreenRenderer::try_new(width, height) {
+                Ok(r) => {
+                    self.renderer = Some(r);
+                    self.size = (width, height);
+                    self.cache.clear();
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "no renderer for shapes");
+                    self.unavailable = true;
+                    return None;
+                }
+            }
+        }
+        let w = f64::from(width);
+        let h = f64::from(height);
+        let cx = w * 0.5;
+        let cy = h * 0.5;
+        let side = w.min(h) * 0.55;
+        let fill = Color::new([
+            shape.fill[0].clamp(0.0, 1.0) as f32,
+            shape.fill[1].clamp(0.0, 1.0) as f32,
+            shape.fill[2].clamp(0.0, 1.0) as f32,
+            shape.fill[3].clamp(0.0, 1.0) as f32,
+        ]);
+        let stroke_color = Color::new([
+            shape.stroke[0].clamp(0.0, 1.0) as f32,
+            shape.stroke[1].clamp(0.0, 1.0) as f32,
+            shape.stroke[2].clamp(0.0, 1.0) as f32,
+            shape.stroke[3].clamp(0.0, 1.0) as f32,
+        ]);
+        let sw = (shape.stroke_width.max(0.0) * h).clamp(0.0, side * 0.25);
+
+        let mut scene = Scene::new();
+        match shape.kind.as_str() {
+            "circle" => {
+                let geom = Circle::new((cx, cy), side * 0.5);
+                scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &geom);
+                if sw > 0.5 {
+                    scene.stroke(
+                        &Stroke::new(sw),
+                        Affine::IDENTITY,
+                        stroke_color,
+                        None,
+                        &geom,
+                    );
+                }
+            }
+            "ring" => {
+                let geom = Circle::new((cx, cy), side * 0.45);
+                let ring_w = if sw > 0.5 { sw } else { side * 0.12 };
+                scene.stroke(&Stroke::new(ring_w), Affine::IDENTITY, fill, None, &geom);
+            }
+            "triangle" => {
+                let mut path = BezPath::new();
+                path.move_to((cx, cy - side * 0.48));
+                path.line_to((cx + side * 0.52, cy + side * 0.42));
+                path.line_to((cx - side * 0.52, cy + side * 0.42));
+                path.close_path();
+                scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &path);
+                if sw > 0.5 {
+                    scene.stroke(
+                        &Stroke::new(sw),
+                        Affine::IDENTITY,
+                        stroke_color,
+                        None,
+                        &path,
+                    );
+                }
+            }
+            "pill" => {
+                let rw = w * 0.56;
+                let rh = h * 0.16;
+                let geom = RoundedRect::new(
+                    cx - rw * 0.5,
+                    cy - rh * 0.5,
+                    cx + rw * 0.5,
+                    cy + rh * 0.5,
+                    rh * 0.5,
+                );
+                scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &geom);
+                if sw > 0.5 {
+                    scene.stroke(
+                        &Stroke::new(sw),
+                        Affine::IDENTITY,
+                        stroke_color,
+                        None,
+                        &geom,
+                    );
+                }
+            }
+            "bar" => {
+                let rw = w * 0.78;
+                let rh = h * 0.08;
+                let r = (shape.corner_radius.clamp(0.0, 0.5) * rh).min(rh * 0.5);
+                let geom = RoundedRect::new(
+                    cx - rw * 0.5,
+                    cy - rh * 0.5,
+                    cx + rw * 0.5,
+                    cy + rh * 0.5,
+                    r,
+                );
+                scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &geom);
+                if sw > 0.5 {
+                    scene.stroke(
+                        &Stroke::new(sw),
+                        Affine::IDENTITY,
+                        stroke_color,
+                        None,
+                        &geom,
+                    );
+                }
+            }
+            _ => {
+                let rw = side * 1.15;
+                let rh = side * 0.72;
+                let r = (shape.corner_radius.clamp(0.0, 0.5) * rh).min(rh * 0.5);
+                let geom = RoundedRect::new(
+                    cx - rw * 0.5,
+                    cy - rh * 0.5,
+                    cx + rw * 0.5,
+                    cy + rh * 0.5,
+                    r,
+                );
+                scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &geom);
+                if sw > 0.5 {
+                    scene.stroke(
+                        &Stroke::new(sw),
+                        Affine::IDENTITY,
+                        stroke_color,
+                        None,
+                        &geom,
+                    );
+                }
+            }
+        }
+        let renderer = self.renderer.as_mut()?;
+        Some(renderer.render_rgba(&scene))
     }
 
     #[allow(

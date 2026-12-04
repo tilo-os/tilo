@@ -31,20 +31,48 @@ pub use crate::angles::{CutSides, Side, SidePlacement};
 ///
 /// Render parameters only: the model stores them, the preview applies them, and they
 /// replicate field by field.
+fn half_default() -> f64 {
+    0.5
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Model)]
 pub struct Filters {
     pub brightness: f64,
     pub contrast: f64,
     pub saturation: f64,
+    /// Exposure in 0..1 (0.5 = 0 EV, 0.0 = -2 EV, 1.0 = +2 EV).
+    #[serde(default = "half_default")]
+    pub exposure: f64,
+    /// White-balance colour temperature in 0..1 (0.5 = neutral, <0.5 cool, >0.5 warm).
+    #[serde(default = "half_default")]
+    pub temperature: f64,
+    /// White-balance green/magenta tint in 0..1 (0.5 = neutral).
+    #[serde(default = "half_default")]
+    pub tint: f64,
+    /// Highlight recovery/boost in 0..1 (0.5 = neutral).
+    #[serde(default = "half_default")]
+    pub highlights: f64,
+    /// Shadow lift/crush in 0..1 (0.5 = neutral).
+    #[serde(default = "half_default")]
+    pub shadows: f64,
+    /// Direct lens vignette amount in 0..1 (0.0 = off).
+    #[serde(default)]
+    pub vignette: f64,
 }
 
 impl Default for Filters {
     fn default() -> Self {
-        // 0.5 is the neutral midpoint of every slider.
+        // 0.5 is the neutral midpoint of every grading slider; vignette starts at 0.
         Self {
             brightness: 0.5,
             contrast: 0.5,
             saturation: 0.5,
+            exposure: 0.5,
+            temperature: 0.5,
+            tint: 0.5,
+            highlights: 0.5,
+            shadows: 0.5,
+            vignette: 0.0,
         }
     }
 }
@@ -55,10 +83,20 @@ impl Filters {
         (self.brightness - 0.5).abs() < 1e-6
             && (self.contrast - 0.5).abs() < 1e-6
             && (self.saturation - 0.5).abs() < 1e-6
+            && (self.exposure - 0.5).abs() < 1e-6
+            && (self.temperature - 0.5).abs() < 1e-6
+            && (self.tint - 0.5).abs() < 1e-6
+            && (self.highlights - 0.5).abs() < 1e-6
+            && (self.shadows - 0.5).abs() < 1e-6
+            && self.vignette.abs() < 1e-6
     }
     /// Map a 0..1 slider value to a multiplier in roughly 0..2 (0.5→1.0).
     pub fn gain(v: f64) -> f64 {
         (v.clamp(0.0, 1.0) * 2.0).max(0.0)
+    }
+    /// Map a 0..1 exposure slider to a linear gain (0.5 → 1.0, 0.0 → 0.25, 1.0 → 4.0).
+    pub fn exposure_gain(v: f64) -> f64 {
+        2.0_f64.powf((v.clamp(0.0, 1.0) - 0.5) * 4.0)
     }
 }
 
@@ -99,16 +137,24 @@ pub enum EffectKind {
     Warm,
     Cool,
     Vignette,
+    Blur,
+    Sharpen,
+    DropShadow,
+    LumaKey,
 }
 
 impl EffectKind {
-    pub const ALL: [EffectKind; 6] = [
+    pub const ALL: [EffectKind; 10] = [
         EffectKind::Grayscale,
         EffectKind::Sepia,
         EffectKind::Invert,
         EffectKind::Warm,
         EffectKind::Cool,
         EffectKind::Vignette,
+        EffectKind::Blur,
+        EffectKind::Sharpen,
+        EffectKind::DropShadow,
+        EffectKind::LumaKey,
     ];
     pub fn as_str(self) -> &'static str {
         match self {
@@ -118,6 +164,10 @@ impl EffectKind {
             EffectKind::Warm => "warm",
             EffectKind::Cool => "cool",
             EffectKind::Vignette => "vignette",
+            EffectKind::Blur => "blur",
+            EffectKind::Sharpen => "sharpen",
+            EffectKind::DropShadow => "drop_shadow",
+            EffectKind::LumaKey => "luma_key",
         }
     }
     pub fn message(self) -> &'static str {
@@ -128,6 +178,10 @@ impl EffectKind {
             EffectKind::Warm => "video-editor-effect-warm",
             EffectKind::Cool => "video-editor-effect-cool",
             EffectKind::Vignette => "video-editor-effect-vignette",
+            EffectKind::Blur => "video-editor-effect-blur",
+            EffectKind::Sharpen => "video-editor-effect-sharpen",
+            EffectKind::DropShadow => "video-editor-effect-drop-shadow",
+            EffectKind::LumaKey => "video-editor-effect-luma-key",
         }
     }
     pub fn from_name(s: &str) -> Option<Self> {
@@ -138,6 +192,10 @@ impl EffectKind {
             "warm" => EffectKind::Warm,
             "cool" => EffectKind::Cool,
             "vignette" => EffectKind::Vignette,
+            "blur" | "gaussian_blur" | "gaussian blur" => EffectKind::Blur,
+            "sharpen" | "unsharp" => EffectKind::Sharpen,
+            "drop_shadow" | "dropshadow" | "drop shadow" | "shadow" => EffectKind::DropShadow,
+            "luma_key" | "lumakey" | "luma key" | "matte" => EffectKind::LumaKey,
             _ => return None,
         })
     }
@@ -145,6 +203,10 @@ impl EffectKind {
     pub fn default_amount(self) -> f64 {
         match self {
             EffectKind::Vignette => 0.5,
+            EffectKind::Blur => 0.35,
+            EffectKind::Sharpen => 0.4,
+            EffectKind::DropShadow => 0.55,
+            EffectKind::LumaKey => 0.25,
             _ => 0.8,
         }
     }
@@ -890,6 +952,70 @@ impl TextSource {
     }
 }
 
+/// A vector/geometric motion-graphics shape rasterised directly by the compositor.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Model)]
+pub struct ShapeSource {
+    /// `"rect"`, `"circle"`, `"triangle"`, `"pill"`, `"bar"`, or `"ring"`.
+    #[serde(default = "default_shape_kind")]
+    pub kind: String,
+    /// Straight sRGB + alpha fill colour in 0..1.
+    #[serde(default = "default_shape_fill")]
+    pub fill: [f64; 4],
+    /// Straight sRGB + alpha stroke colour in 0..1.
+    #[serde(default = "default_shape_stroke")]
+    pub stroke: [f64; 4],
+    /// Stroke width as a fraction of frame height (`0.0` = no stroke).
+    #[serde(default)]
+    pub stroke_width: f64,
+    /// Corner radius as a fraction of the shape's shorter side (`0.0` = sharp).
+    #[serde(default = "default_shape_radius")]
+    pub corner_radius: f64,
+}
+
+fn default_shape_kind() -> String {
+    "rect".to_owned()
+}
+
+fn default_shape_fill() -> [f64; 4] {
+    [0.88, 0.24, 0.20, 1.0]
+}
+
+fn default_shape_stroke() -> [f64; 4] {
+    [1.0, 1.0, 1.0, 1.0]
+}
+
+fn default_shape_radius() -> f64 {
+    0.04
+}
+
+impl Default for ShapeSource {
+    fn default() -> Self {
+        Self {
+            kind: default_shape_kind(),
+            fill: default_shape_fill(),
+            stroke: default_shape_stroke(),
+            stroke_width: 0.0,
+            corner_radius: default_shape_radius(),
+        }
+    }
+}
+
+impl ShapeSource {
+    pub fn new(kind: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn raster_key(&self) -> String {
+        format!(
+            "shape|{}|{:?}|{:?}|{:.4}|{:.4}",
+            self.kind, self.fill, self.stroke, self.stroke_width, self.corner_radius
+        )
+    }
+}
+
 /// What a piece of source media is. Drives the bin icon, whether it
 /// lands on a video or audio track by default, and which inspector
 /// controls (opacity vs. volume) apply.
@@ -901,6 +1027,8 @@ pub enum MediaKind {
     /// A title. Its picture is rasterised from the item's [`TextSource`]
     /// rather than decoded from a file, so it has no path to hydrate.
     Text,
+    /// A Bauhaus geometric motion-graphics shape, rasterised from [`ShapeSource`].
+    Shape,
 }
 
 impl MediaKind {
@@ -910,6 +1038,7 @@ impl MediaKind {
             MediaKind::Audio => "audio",
             MediaKind::Image => "image",
             MediaKind::Text => "text",
+            MediaKind::Shape => "shape",
         }
     }
     pub fn from_name(s: &str) -> Self {
@@ -917,17 +1046,21 @@ impl MediaKind {
             "audio" => MediaKind::Audio,
             "image" => MediaKind::Image,
             "text" => MediaKind::Text,
+            "shape" => MediaKind::Shape,
             _ => MediaKind::Video,
         }
     }
     pub fn is_visual(self) -> bool {
-        matches!(self, MediaKind::Video | MediaKind::Image | MediaKind::Text)
+        matches!(
+            self,
+            MediaKind::Video | MediaKind::Image | MediaKind::Text | MediaKind::Shape
+        )
     }
     /// Is this media's picture generated from the document rather than
     /// decoded from bytes? A generated source is never "un-hydrated" — it
     /// is always available, on any peer, with no decoder.
     pub fn is_generated(self) -> bool {
-        matches!(self, MediaKind::Text)
+        matches!(self, MediaKind::Text | MediaKind::Shape)
     }
     pub fn message(self) -> &'static str {
         match self {
@@ -935,6 +1068,7 @@ impl MediaKind {
             MediaKind::Audio => "video-editor-kind-audio",
             MediaKind::Image => "video-editor-kind-image",
             MediaKind::Text => "video-editor-kind-title",
+            MediaKind::Shape => "video-editor-kind-shape",
         }
     }
 }
@@ -973,15 +1107,29 @@ pub enum Transition {
     FadeIn,
     DipToBlack,
     Wipe,
+    DipToWhite,
+    WipeRight,
+    WipeUp,
+    WipeDown,
+    SlideLeft,
+    SlideRight,
+    ZoomIn,
 }
 
 impl Transition {
-    pub const ALL: [Transition; 5] = [
+    pub const ALL: [Transition; 12] = [
         Transition::None,
         Transition::CrossDissolve,
         Transition::FadeIn,
         Transition::DipToBlack,
+        Transition::DipToWhite,
         Transition::Wipe,
+        Transition::WipeRight,
+        Transition::WipeUp,
+        Transition::WipeDown,
+        Transition::SlideLeft,
+        Transition::SlideRight,
+        Transition::ZoomIn,
     ];
     pub fn as_str(self) -> &'static str {
         match self {
@@ -989,7 +1137,14 @@ impl Transition {
             Transition::CrossDissolve => "dissolve",
             Transition::FadeIn => "fade",
             Transition::DipToBlack => "dip",
+            Transition::DipToWhite => "dip_white",
             Transition::Wipe => "wipe",
+            Transition::WipeRight => "wipe_right",
+            Transition::WipeUp => "wipe_up",
+            Transition::WipeDown => "wipe_down",
+            Transition::SlideLeft => "slide_left",
+            Transition::SlideRight => "slide_right",
+            Transition::ZoomIn => "zoom",
         }
     }
     /// The catalogue message for the transition, painted on its segment.
@@ -999,7 +1154,14 @@ impl Transition {
             Transition::CrossDissolve => "video-editor-transition-dissolve",
             Transition::FadeIn => "video-editor-transition-fade",
             Transition::DipToBlack => "video-editor-transition-dip",
+            Transition::DipToWhite => "video-editor-transition-dip-white",
             Transition::Wipe => "video-editor-transition-wipe",
+            Transition::WipeRight => "video-editor-transition-wipe-right",
+            Transition::WipeUp => "video-editor-transition-wipe-up",
+            Transition::WipeDown => "video-editor-transition-wipe-down",
+            Transition::SlideLeft => "video-editor-transition-slide-left",
+            Transition::SlideRight => "video-editor-transition-slide-right",
+            Transition::ZoomIn => "video-editor-transition-zoom",
         }
     }
     pub fn from_name(s: &str) -> Self {
@@ -1007,7 +1169,14 @@ impl Transition {
             "dissolve" => Transition::CrossDissolve,
             "fade" => Transition::FadeIn,
             "dip" => Transition::DipToBlack,
-            "wipe" => Transition::Wipe,
+            "dip_white" => Transition::DipToWhite,
+            "wipe" | "wipe_left" => Transition::Wipe,
+            "wipe_right" => Transition::WipeRight,
+            "wipe_up" => Transition::WipeUp,
+            "wipe_down" => Transition::WipeDown,
+            "slide_left" | "slide" => Transition::SlideLeft,
+            "slide_right" => Transition::SlideRight,
+            "zoom" | "zoom_in" => Transition::ZoomIn,
             _ => Transition::None,
         }
     }
@@ -1041,6 +1210,9 @@ pub struct MediaItem {
     /// comes out of the document instead of out of a file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextSource>,
+    /// The vector shape definition for a [`MediaKind::Shape`] item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<ShapeSource>,
     /// Whether a *picture* source also carries a sound track, so the mixer can find it: a
     /// video file lands on a video track, and reading only audio tracks made a talking-head
     /// clip silent in the preview and in the export.
@@ -1066,6 +1238,7 @@ impl Default for MediaItem {
             palette: 0,
             path: String::new(),
             text: None,
+            shape: None,
         }
     }
 }
@@ -1097,6 +1270,10 @@ impl Track {
 }
 
 /// A track instance in the timeline.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Track holds four independent timeline toggle states: muted, locked, solo, ducking"
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Model)]
 #[model(check = Track::valid)]
 pub struct Track {
@@ -1124,6 +1301,12 @@ pub struct Track {
     /// centre, `+1` hard right. Defaults to centre for the same reason.
     #[serde(default)]
     pub pan: f64,
+    /// 3-band EQ preset: `""`/`"flat"`, `"voice"`, `"music_bed"`, `"broadcast"`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub eq_preset: String,
+    /// Auto-duck this track by -12 dB whenever another audio/dialogue track is active.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ducking: bool,
 }
 
 impl Default for Track {
@@ -1138,6 +1321,8 @@ impl Default for Track {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            eq_preset: String::new(),
+            ducking: false,
         }
     }
 }
@@ -1241,6 +1426,9 @@ pub struct Clip {
     pub out_point: f64,
     pub opacity: f64,
     pub volume: f64,
+    /// Per-clip stereo pan (`-1` hard left, `0` centre, `+1` hard right), summed with track pan.
+    #[serde(default)]
+    pub pan: f64,
     pub transition: Transition,
     pub palette: u8,
     /// Per-clip colour grade. Identity by default.
@@ -1354,6 +1542,7 @@ impl Default for Clip {
             out_point: 0.0,
             opacity: 1.0,
             volume: 1.0,
+            pan: 0.0,
             transition: Transition::None,
             palette: 0,
             filters: Filters::default(),
@@ -1520,6 +1709,22 @@ impl Clip {
             Param::MaskRotation => self.mask.rotation,
             Param::MaskFeather => self.mask.feather,
             Param::CurveMix => self.curves.mix,
+            Param::AnchorX => self.transform.anchor_x,
+            Param::AnchorY => self.transform.anchor_y,
+            Param::CropLeft => self.transform.crop_left,
+            Param::CropRight => self.transform.crop_right,
+            Param::CropTop => self.transform.crop_top,
+            Param::CropBottom => self.transform.crop_bottom,
+            Param::CornerRadius => self.transform.corner_radius,
+            Param::ShadowOpacity => self.transform.shadow_opacity,
+            Param::BorderWidth => self.transform.border_width,
+            Param::Exposure => self.filters.exposure,
+            Param::Temperature => self.filters.temperature,
+            Param::Tint => self.filters.tint,
+            Param::Highlights => self.filters.highlights,
+            Param::Shadows => self.filters.shadows,
+            Param::Vignette => self.filters.vignette,
+            Param::AudioPan => self.pan,
             Param::EffectAmount(id) => self.effects.iter().find(|e| e.id == id)?.amount,
         })
     }
@@ -1551,6 +1756,22 @@ impl Clip {
             Param::MaskRotation => self.mask.rotation = v,
             Param::MaskFeather => self.mask.feather = v,
             Param::CurveMix => self.curves.mix = v,
+            Param::AnchorX => self.transform.anchor_x = v,
+            Param::AnchorY => self.transform.anchor_y = v,
+            Param::CropLeft => self.transform.crop_left = v,
+            Param::CropRight => self.transform.crop_right = v,
+            Param::CropTop => self.transform.crop_top = v,
+            Param::CropBottom => self.transform.crop_bottom = v,
+            Param::CornerRadius => self.transform.corner_radius = v,
+            Param::ShadowOpacity => self.transform.shadow_opacity = v,
+            Param::BorderWidth => self.transform.border_width = v,
+            Param::Exposure => self.filters.exposure = v,
+            Param::Temperature => self.filters.temperature = v,
+            Param::Tint => self.filters.tint = v,
+            Param::Highlights => self.filters.highlights = v,
+            Param::Shadows => self.filters.shadows = v,
+            Param::Vignette => self.filters.vignette = v,
+            Param::AudioPan => self.pan = v,
             Param::EffectAmount(id) => {
                 if let Some(e) = self.effects.find_mut(&key(id)) {
                     e.amount = v;
@@ -1680,6 +1901,12 @@ impl Clip {
             brightness: self.param_at(Param::Brightness, playhead),
             contrast: self.param_at(Param::Contrast, playhead),
             saturation: self.param_at(Param::Saturation, playhead),
+            exposure: self.param_at(Param::Exposure, playhead),
+            temperature: self.param_at(Param::Temperature, playhead),
+            tint: self.param_at(Param::Tint, playhead),
+            highlights: self.param_at(Param::Highlights, playhead),
+            shadows: self.param_at(Param::Shadows, playhead),
+            vignette: self.param_at(Param::Vignette, playhead),
         }
     }
 
@@ -1696,9 +1923,8 @@ impl Clip {
         c
     }
 
-    /// The geometry at `playhead`. Crop and anchor are not animatable —
-    /// they describe the clip's framing rather than its motion — so they
-    /// come straight off the static transform.
+    /// The geometry at `playhead`, with every animatable transform, anchor, crop,
+    /// and framing parameter evaluated.
     pub fn transform_at(&self, playhead: f64) -> Transform {
         if self.anim.is_empty() {
             return self.transform;
@@ -1709,6 +1935,15 @@ impl Clip {
             pos_x: self.param_at(Param::PosX, playhead),
             pos_y: self.param_at(Param::PosY, playhead),
             rotation: self.param_at(Param::Rotation, playhead),
+            anchor_x: self.param_at(Param::AnchorX, playhead),
+            anchor_y: self.param_at(Param::AnchorY, playhead),
+            crop_left: self.param_at(Param::CropLeft, playhead),
+            crop_right: self.param_at(Param::CropRight, playhead),
+            crop_top: self.param_at(Param::CropTop, playhead),
+            crop_bottom: self.param_at(Param::CropBottom, playhead),
+            corner_radius: self.param_at(Param::CornerRadius, playhead),
+            shadow_opacity: self.param_at(Param::ShadowOpacity, playhead),
+            border_width: self.param_at(Param::BorderWidth, playhead),
             ..self.transform
         }
     }
@@ -1834,6 +2069,12 @@ pub struct Project {
     /// Timeline markers, in absolute seconds, kept sorted by time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Keyed<Marker>,
+    /// Master bus fader in dB (0.0 = unity).
+    #[serde(default)]
+    pub master_gain_db: f64,
+    /// Soft-knee master bus limiter preventing harsh digital clipping.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub master_limiter: bool,
 }
 
 /// The low stop keeps a frame big enough for the even-dimension rounding an H.264 encoder
@@ -1860,6 +2101,8 @@ impl Project {
             tracks: Keyed::new(),
             clips: Keyed::new(),
             markers: Keyed::new(),
+            master_gain_db: 0.0,
+            master_limiter: false,
         }
     }
 
@@ -2149,6 +2392,7 @@ impl Project {
             out_point: m.duration,
             opacity: 1.0,
             volume: 1.0,
+            pan: 0.0,
             transition: Transition::None,
             palette: m.palette,
             filters: Filters::default(),
@@ -2786,6 +3030,73 @@ impl Project {
         let id = clip.id;
         self.clips.push(clip);
         id
+    }
+
+    /// Ripple-trim a clip's out-point by `delta` source seconds and shift every later clip
+    /// on the same track by the resulting timeline duration change.
+    pub fn ripple_trim_out(&mut self, id: ClipId, delta: f64) -> Vec<ClipId> {
+        let Some((track, before_end)) = self.clip(id).map(|c| (c.track, c.end())) else {
+            return Vec::new();
+        };
+        let applied = self.trim_out(id, delta);
+        if applied.abs() < 1e-9 {
+            return Vec::new();
+        }
+        let Some(after_end) = self.clip(id).map(Clip::end) else {
+            return Vec::new();
+        };
+        let shift = after_end - before_end;
+        let shifting: Vec<usize> = self
+            .clips
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.id != id && c.track == track && c.start >= before_end - 1e-4)
+            .map(|(i, _)| i)
+            .collect();
+        let mut moved = Vec::with_capacity(shifting.len());
+        for at in shifting {
+            if let Some(c) = self.clips.at_mut(at) {
+                c.start = (c.start + shift).max(0.0);
+                moved.push(c.id);
+            }
+        }
+        moved
+    }
+
+    /// Roll-edit the cut point between two abutting clips on the same track by `delta` timeline seconds.
+    pub fn roll_trim(&mut self, left: ClipId, right: ClipId, delta: f64) -> bool {
+        let (Some(l), Some(r)) = (self.clip(left).cloned(), self.clip(right).cloned()) else {
+            return false;
+        };
+        if l.track != r.track || (l.end() - r.start).abs() > 0.05 {
+            return false;
+        }
+        let src_delta_l = delta * l.speed.rate();
+        let src_delta_r = delta * r.speed.rate();
+        let applied_l = self.trim_out(left, src_delta_l);
+        if applied_l.abs() < 1e-9 {
+            return false;
+        }
+        let _ = self.trim_in(right, src_delta_r);
+        true
+    }
+
+    /// Slip a clip's source window (`in_point` and `out_point`) by `delta` source seconds
+    /// without changing its timeline position or duration.
+    pub fn slip_clip(&mut self, id: ClipId, delta: f64) -> f64 {
+        let media_dur = self
+            .clip(id)
+            .and_then(|c| self.media(c.media))
+            .map_or(0.0, |m| m.duration);
+        let Some(c) = self.clip_mut(id) else {
+            return 0.0;
+        };
+        let min_delta = -c.in_point;
+        let max_delta = (media_dur - c.out_point).max(0.0);
+        let applied = delta.clamp(min_delta, max_delta);
+        c.in_point += applied;
+        c.out_point += applied;
+        applied
     }
 }
 
@@ -3969,6 +4280,7 @@ mod tests {
                     solo: false,
                     gain_db: 0.0,
                     pan: 0.0,
+                    ..Default::default()
                 };
                 let t2id = t2.id;
                 p.tracks.push(t2);
@@ -3994,6 +4306,7 @@ mod tests {
                         solo: false,
                         gain_db: 0.0,
                         pan: 0.0,
+                        ..Default::default()
                     });
                 }
                 let order: Vec<&str> = p.display_tracks().iter().map(|t| t.name.as_str()).collect();
@@ -4195,6 +4508,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         };
         let tid = t.id;
         p.tracks.push(t);
@@ -4214,6 +4528,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         };
         let a1 = Track {
             id: Uuid::new_v4(),
@@ -4225,6 +4540,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         };
         let (v, a) = (v2.id, a1.id);
         p.tracks.push(v2);

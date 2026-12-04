@@ -215,8 +215,39 @@ fn media_of(path: &Path) -> &'static str {
     match path.extension().and_then(std::ffi::OsStr::to_str) {
         Some("webm") => "video/webm",
         Some("mov") => "video/quicktime",
+        Some("wav") => "audio/wav",
         _ => "video/mp4",
     }
+}
+
+/// Bounded still-frame cache so scrubbing back over previously rendered timestamps
+/// answers in sub-millisecond time without re-decoding or re-compositing.
+fn still_cache() -> &'static Mutex<Vec<(u64, String)>> {
+    static CACHE: OnceLock<Mutex<Vec<(u64, String)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn still_cache_key(project_json: &str, at: f64, width: u32, height: u32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in project_json.as_bytes() {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "playhead timestamp in milliseconds fits well within i64"
+    )]
+    let ms = (at * 1000.0).round() as i64;
+    for b in ms
+        .to_le_bytes()
+        .into_iter()
+        .chain(width.to_le_bytes())
+        .chain(height.to_le_bytes())
+    {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
 }
 
 /// The still the app asked for at `at`, kept as a picture in the content store.
@@ -229,11 +260,19 @@ fn still(device: &Device, input: &str) -> Result<String, String> {
         height: u32,
     }
     let ask: Ask = reads(input)?;
+    let width = ask.width.clamp(16, 4096);
+    let height = ask.height.clamp(16, 4096);
+    let cache_key = still_cache_key(&ask.project, ask.at, width, height);
+    if let Ok(cache) = still_cache().lock()
+        && let Some((_, url)) = cache.iter().find(|(k, _)| *k == cache_key)
+    {
+        return Ok(serde_json::json!({ "url": url }).to_string());
+    }
     let project = reads::<Shot>(&ask.project)?.into_project(Some(device))?;
     let settings = video_picture::render::AgentFrameSettings {
         at: ask.at,
-        width: ask.width.clamp(16, 4096),
-        height: ask.height.clamp(16, 4096),
+        width,
+        height,
     };
     let png = video_picture::render::render_still(&project, &settings)?;
     let url = if png.len() <= 512 * 1024 {
@@ -242,6 +281,12 @@ fn still(device: &Device, input: &str) -> Result<String, String> {
         let kept = device.keep_content("frame.png", "image/png", &png)?;
         format!("tilo-blob://{}", kept.hash)
     };
+    if let Ok(mut cache) = still_cache().lock() {
+        if cache.len() >= 64 {
+            cache.remove(0);
+        }
+        cache.push((cache_key, url.clone()));
+    }
     Ok(serde_json::json!({ "url": url }).to_string())
 }
 
@@ -477,11 +522,16 @@ fn render(device: Device, job: &str, input: &str, moved: JobSink) -> Result<(), 
     let resolution = match ask.resolution.as_deref() {
         Some("720") => Resolution::P720,
         Some("2160" | "4k") => Resolution::P2160,
+        Some("vertical" | "9:16") => Resolution::Vertical1080,
+        Some("square" | "1:1") => Resolution::Square1080,
         _ => Resolution::P1080,
     };
     let container = match ask.container.as_deref() {
         Some("webm") => Container::WebM,
         Some("mov") => Container::Mov,
+        Some("mp4_h265" | "hevc" | "h265") => Container::Mp4Hevc,
+        Some("prores" | "mov_prores") => Container::MovProRes,
+        Some("wav" | "audio") => Container::WavAudio,
         _ => Container::Mp4,
     };
     let frame_rate = match ask.fps {
@@ -494,11 +544,7 @@ fn render(device: Device, job: &str, input: &str, moved: JobSink) -> Result<(), 
         container,
         frame_rate,
     };
-    let extension = match container {
-        Container::WebM => "webm",
-        Container::Mov => "mov",
-        Container::Mp4 => "mp4",
-    };
+    let extension = container.extension();
     let id = uuid::Uuid::new_v4().simple().to_string();
     let name = ask.name.unwrap_or_else(|| format!("cut-{id}.{extension}"));
     let path = scratch_dir().join(format!("render-{id}.{extension}"));
@@ -1144,6 +1190,10 @@ struct Shot {
     clips: Vec<String>,
     #[serde(default)]
     markers: Vec<String>,
+    #[serde(default)]
+    master_gain_db: f64,
+    #[serde(default)]
+    master_limiter: bool,
 }
 
 fn fps_default() -> f64 {
@@ -1213,6 +1263,12 @@ struct ShotMedia {
     plate_padding: f64,
     #[serde(default = "plate_radius_default")]
     plate_radius: f64,
+    #[serde(default)]
+    shape_kind: String,
+    #[serde(default = "backdrop_color_default")]
+    stroke_color: [f64; 4],
+    #[serde(default)]
+    stroke_width: f64,
 }
 
 fn backdrop_color_default() -> [f64; 4] {
@@ -1235,6 +1291,10 @@ fn text_color() -> [f64; 4] {
     [1.0, 1.0, 1.0, 1.0]
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "JSON wire record carries four independent track toggle flags"
+)]
 #[derive(Deserialize)]
 struct ShotTrack {
     #[serde(rename = "track_id")]
@@ -1255,6 +1315,10 @@ struct ShotTrack {
     gain_db: f64,
     #[serde(default)]
     pan: f64,
+    #[serde(default)]
+    eq_preset: String,
+    #[serde(default)]
+    ducking: bool,
 }
 
 fn one() -> u32 {
@@ -1284,6 +1348,8 @@ struct ShotClip {
     #[serde(default = "one_f")]
     volume: f64,
     #[serde(default)]
+    pan: f64,
+    #[serde(default)]
     transition: Option<String>,
     #[serde(default)]
     transition_duration: f64,
@@ -1301,6 +1367,18 @@ struct ShotClip {
     contrast: f64,
     #[serde(default = "half")]
     saturation: f64,
+    #[serde(default = "half")]
+    exposure: f64,
+    #[serde(default = "half")]
+    temperature: f64,
+    #[serde(default = "half")]
+    tint: f64,
+    #[serde(default = "half")]
+    highlights: f64,
+    #[serde(default = "half")]
+    shadows: f64,
+    #[serde(default)]
+    vignette: f64,
     #[serde(default)]
     scale_x: Option<f64>,
     #[serde(default)]
@@ -1472,18 +1550,13 @@ fn kind_of(name: &str) -> model::MediaKind {
         "audio" => model::MediaKind::Audio,
         "image" => model::MediaKind::Image,
         "text" | "title" => model::MediaKind::Text,
+        "shape" => model::MediaKind::Shape,
         _ => model::MediaKind::Video,
     }
 }
 
 fn transition_of(name: Option<&str>) -> model::Transition {
-    match name {
-        Some("dissolve") => model::Transition::CrossDissolve,
-        Some("fade") => model::Transition::FadeIn,
-        Some("dip") => model::Transition::DipToBlack,
-        Some("wipe") => model::Transition::Wipe,
-        _ => model::Transition::None,
-    }
+    name.map_or(model::Transition::None, model::Transition::from_name)
 }
 
 fn align_of(name: Option<&str>) -> model::TextAlign {
@@ -1495,15 +1568,7 @@ fn align_of(name: Option<&str>) -> model::TextAlign {
 }
 
 fn effect_of(name: &str) -> Option<model::EffectKind> {
-    Some(match name {
-        "Grayscale" | "grayscale" => model::EffectKind::Grayscale,
-        "Sepia" | "sepia" => model::EffectKind::Sepia,
-        "Invert" | "invert" => model::EffectKind::Invert,
-        "Warm" | "warm" => model::EffectKind::Warm,
-        "Cool" | "cool" => model::EffectKind::Cool,
-        "Vignette" | "vignette" => model::EffectKind::Vignette,
-        _ => return None,
-    })
+    model::EffectKind::from_name(name)
 }
 
 impl Shot {
@@ -1514,6 +1579,8 @@ impl Shot {
         project.fps = self.fps.clamp(model::MIN_FPS, model::MAX_FPS);
         project.mark_in = (self.mark_in >= 0.0).then_some(self.mark_in);
         project.mark_out = (self.mark_out >= 0.0).then_some(self.mark_out);
+        project.master_gain_db = self.master_gain_db;
+        project.master_limiter = self.master_limiter;
         for media in self.media {
             let media: ShotMedia = reads(&media)?;
             project.media.push(media_item(media, device));
@@ -1570,6 +1637,17 @@ fn media_item(media: ShotMedia, device: Option<&Device>) -> model::MediaItem {
             plate_padding: media.plate_padding,
             plate_radius: media.plate_radius,
         }),
+        shape: (media.kind == "shape").then(|| model::ShapeSource {
+            kind: if media.shape_kind.is_empty() {
+                "rect".to_owned()
+            } else {
+                media.shape_kind
+            },
+            fill: media.color,
+            stroke: media.stroke_color,
+            stroke_width: media.stroke_width,
+            corner_radius: media.plate_radius,
+        }),
         has_audio: media.has_audio,
     }
 }
@@ -1590,10 +1668,16 @@ fn track_of(track: ShotTrack) -> model::Track {
         locked: track.locked,
         gain_db: track.gain_db,
         pan: track.pan,
+        eq_preset: track.eq_preset,
+        ducking: track.ducking,
     }
 }
 
 /// The clip `clip` names, its keys and effects read, as the model holds it.
+#[allow(
+    clippy::too_many_lines,
+    reason = "maps all wire clip fields, keyframes, grading, and effects into model::Clip"
+)]
 fn clip_of(clip: ShotClip) -> Result<model::Clip, String> {
     let mut anim = ClipAnimation::default();
     for text in &clip.keys {
@@ -1627,12 +1711,19 @@ fn clip_of(clip: ShotClip) -> Result<model::Clip, String> {
         out_point: clip.out_point,
         opacity: clip.opacity,
         volume: clip.volume,
+        pan: clip.pan,
         transition: transition_of(clip.transition.as_deref()),
         palette: clip.palette,
         filters: model::Filters {
             brightness: clip.brightness,
             contrast: clip.contrast,
             saturation: clip.saturation,
+            exposure: clip.exposure,
+            temperature: clip.temperature,
+            tint: clip.tint,
+            highlights: clip.highlights,
+            shadows: clip.shadows,
+            vignette: clip.vignette,
         },
         curves,
         fade_in: clip.fade_in,

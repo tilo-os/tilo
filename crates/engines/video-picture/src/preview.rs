@@ -8,8 +8,8 @@
 //! representative frame, so the editor never blocks on hydration.
 
 use video_edit::model::{
-    Clip, ClipEffect, ClipId, EffectKind, Filters, MediaId, MediaKind, Project, TextSource, Track,
-    TrackKind, Transform, Transition,
+    Clip, ClipEffect, ClipId, EffectKind, Filters, MediaId, MediaKind, Project, ShapeSource,
+    TextSource, Track, TrackKind, Transform, Transition,
 };
 use video_edit::param::Param;
 
@@ -31,18 +31,35 @@ impl Rgb {
     pub fn luma(&self) -> f64 {
         0.2126 * self.r + 0.7152 * self.g + 0.0722 * self.b
     }
-    /// Brightness scales, contrast pivots around mid-grey, saturation lerps toward
-    /// or away from luma.
+    /// Full colour grading: exposure, white balance (temperature/tint), brightness,
+    /// contrast pivot, highlights/shadows tonal lift, and saturation.
     #[must_use]
     pub fn graded(self, filters: &Filters) -> Rgb {
-        let bright = Filters::gain(filters.brightness);
+        let exp = Filters::exposure_gain(filters.exposure);
+        let bright = Filters::gain(filters.brightness) * exp;
         let contrast = Filters::gain(filters.contrast);
         let sat = Filters::gain(filters.saturation);
-        let apply = |c: f64| {
-            let c = c * bright; // brightness
-            (c - 0.5) * contrast + 0.5 // contrast pivot
-        };
-        let (mut r, mut g, mut b) = (apply(self.r), apply(self.g), apply(self.b));
+        let temp = (filters.temperature.clamp(0.0, 1.0) - 0.5) * 0.32;
+        let tint = (filters.tint.clamp(0.0, 1.0) - 0.5) * 0.24;
+        let hi = (filters.highlights.clamp(0.0, 1.0) - 0.5) * 0.6;
+        let sh = (filters.shadows.clamp(0.0, 1.0) - 0.5) * 0.6;
+
+        let mut r = self.r * bright + temp + tint * 0.5;
+        let mut g = self.g * bright - tint;
+        let mut b = self.b * bright - temp + tint * 0.5;
+
+        r = (r - 0.5) * contrast + 0.5;
+        g = (g - 0.5) * contrast + 0.5;
+        b = (b - 0.5) * contrast + 0.5;
+
+        let l_pre = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 1.0);
+        let sh_w = (1.0 - l_pre) * (1.0 - l_pre);
+        let hi_w = l_pre * l_pre;
+        let tone_delta = sh * sh_w + hi * hi_w;
+        r += tone_delta;
+        g += tone_delta;
+        b += tone_delta;
+
         let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
         r = luma + (r - luma) * sat;
         g = luma + (g - luma) * sat;
@@ -102,6 +119,8 @@ fn apply_effect(c: Rgb, e: &ClipEffect) -> Rgb {
         // A flat colour has no spatial extent, so a vignette reads as a gentle
         // overall darkening here; the spatial falloff is the shader's.
         EffectKind::Vignette => lerp(c, Rgb::new(0.0, 0.0, 0.0), a * 0.4),
+        // Spatial & matte effects are handled pixel-wise in the GPU/CPU compositors.
+        EffectKind::Blur | EffectKind::Sharpen | EffectKind::DropShadow | EffectKind::LumaKey => c,
     }
 }
 
@@ -295,6 +314,10 @@ pub struct Layer {
     /// A title is rasterised by the compositor rather than decoded, so it renders
     /// the same in a capture as in the live editor.
     pub title: Option<TextSource>,
+    /// A geometric shape is rasterised directly by the compositor.
+    pub shape: Option<ShapeSource>,
+    /// Blend amount toward white (`0..=1`), used by [`Transition::DipToWhite`].
+    pub dip_white: f64,
 }
 
 pub fn active_transition(clip: &Clip, playhead: f64) -> Option<(Transition, f64)> {
@@ -321,6 +344,8 @@ struct LayerSample {
     wipe: Option<Wipe>,
     source_alpha: bool,
     title: Option<TextSource>,
+    shape: Option<ShapeSource>,
+    dip_white: f64,
 }
 
 fn layer_at(clip: &Clip, sample: LayerSample) -> Layer {
@@ -339,6 +364,8 @@ fn layer_at(clip: &Clip, sample: LayerSample) -> Layer {
         transform: clip.transform_at(sample.at),
         source_alpha: sample.source_alpha,
         title: sample.title,
+        shape: sample.shape,
+        dip_white: sample.dip_white.clamp(0.0, 1.0),
     }
 }
 
@@ -387,6 +414,10 @@ fn outgoing_neighbour<'a>(clips: &[&'a Clip], i: usize) -> Option<&'a Clip> {
     (prev.end() >= c.start - ABUT_EPSILON).then_some(*prev)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "evaluates track clips, animated parameters, and 12 transitions in one pass"
+)]
 fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Layer>) {
     let clips = project.clips_on(track.id);
     let mut claimed: Vec<ClipId> = Vec::new();
@@ -399,17 +430,26 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
         }
     }
 
-    // A title or an image carries its own alpha; decoded video does not.
+    // A title, shape, or image carries its own alpha; decoded video does not.
     let has_alpha = |c: &Clip| {
-        project
-            .media(c.media)
-            .is_some_and(|m| matches!(m.kind, MediaKind::Text | MediaKind::Image))
+        project.media(c.media).is_some_and(|m| {
+            matches!(
+                m.kind,
+                MediaKind::Text | MediaKind::Shape | MediaKind::Image
+            )
+        })
     };
     let title_of = |c: &Clip| {
         project
             .media(c.media)
             .filter(|m| m.kind == MediaKind::Text)
             .and_then(|m| m.text.clone())
+    };
+    let shape_of = |c: &Clip| {
+        project
+            .media(c.media)
+            .filter(|m| m.kind == MediaKind::Shape)
+            .and_then(|m| m.shape.clone())
     };
 
     for (i, c) in clips.iter().enumerate() {
@@ -420,7 +460,8 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
         let t_in = source_time_for(c, playhead);
         let alpha_src = has_alpha(c);
         let title = title_of(c);
-        let mk = |alpha: f64, wipe: Option<Wipe>| {
+        let shape = shape_of(c);
+        let mk = |alpha: f64, wipe: Option<Wipe>, dip_white: f64| {
             layer_at(
                 c,
                 LayerSample {
@@ -430,15 +471,17 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
                     wipe,
                     source_alpha: alpha_src,
                     title: title.clone(),
+                    shape: shape.clone(),
+                    dip_white,
                 },
             )
         };
         let prev = outgoing_neighbour(&clips, i);
         let Some((kind, t)) = active_transition(c, playhead) else {
-            out.push(mk(base, None));
+            out.push(mk(base, None, 0.0));
             continue;
         };
-        let a_layer = |alpha: f64| {
+        let a_layer = |alpha: f64, dip_white: f64| {
             prev.map(|a| {
                 layer_at(
                     a,
@@ -449,6 +492,8 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
                         wipe: None,
                         source_alpha: has_alpha(a),
                         title: title_of(a),
+                        shape: shape_of(a),
+                        dip_white,
                     },
                 )
             })
@@ -457,27 +502,38 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
         match kind {
             // lerp(black, B, s) — nothing beneath, so B rises smoothly out
             // of the letterbox black.
-            Transition::FadeIn => out.push(mk(base * s, None)),
+            Transition::FadeIn => out.push(mk(base * s, None, 0.0)),
             // lerp(A, B, s) — both clips are sampled, B fades smoothly up over A.
             Transition::CrossDissolve => {
-                out.extend(a_layer(1.0));
-                out.push(mk(base * s, None));
+                out.extend(a_layer(1.0, 0.0));
+                out.push(mk(base * s, None, 0.0));
             }
             // A → black → B: A dims smoothly away over the first half, B rises
             // smoothly out of black over the second.
             Transition::DipToBlack => {
                 if t < 0.5 {
                     let u = (1.0 - 2.0 * t).clamp(0.0, 1.0);
-                    out.extend(a_layer(u * u * (3.0 - 2.0 * u)));
+                    out.extend(a_layer(u * u * (3.0 - 2.0 * u), 0.0));
                 } else {
                     let u = (2.0 * t - 1.0).clamp(0.0, 1.0);
-                    out.push(mk(base * (u * u * (3.0 - 2.0 * u)), None));
+                    out.push(mk(base * (u * u * (3.0 - 2.0 * u)), None, 0.0));
                 }
             }
-            // Real geometry: B is revealed behind a smoothly eased travelling
-            // soft edge, with A intact everywhere the edge has not reached.
+            // A → white → B: A flashes to white over the first half, B resolves from white over the second.
+            Transition::DipToWhite => {
+                if t < 0.5 {
+                    let u = (2.0 * t).clamp(0.0, 1.0);
+                    let w = u * u * (3.0 - 2.0 * u);
+                    out.extend(a_layer(1.0, w));
+                } else {
+                    let u = (2.0 * (1.0 - t)).clamp(0.0, 1.0);
+                    let w = u * u * (3.0 - 2.0 * u);
+                    out.push(mk(base, None, w));
+                }
+            }
+            // Directional wipes.
             Transition::Wipe => {
-                out.extend(a_layer(1.0));
+                out.extend(a_layer(1.0, 0.0));
                 out.push(mk(
                     base,
                     Some(Wipe {
@@ -485,9 +541,79 @@ fn plan_track(project: &Project, track: &Track, playhead: f64, out: &mut Vec<Lay
                         progress: s,
                         softness: 0.06,
                     }),
+                    0.0,
                 ));
             }
-            Transition::None => out.push(mk(base, None)),
+            Transition::WipeRight => {
+                out.extend(a_layer(1.0, 0.0));
+                out.push(mk(
+                    base,
+                    Some(Wipe {
+                        dir: WipeDir::RightToLeft,
+                        progress: s,
+                        softness: 0.06,
+                    }),
+                    0.0,
+                ));
+            }
+            Transition::WipeUp => {
+                out.extend(a_layer(1.0, 0.0));
+                out.push(mk(
+                    base,
+                    Some(Wipe {
+                        dir: WipeDir::BottomToTop,
+                        progress: s,
+                        softness: 0.06,
+                    }),
+                    0.0,
+                ));
+            }
+            Transition::WipeDown => {
+                out.extend(a_layer(1.0, 0.0));
+                out.push(mk(
+                    base,
+                    Some(Wipe {
+                        dir: WipeDir::TopToBottom,
+                        progress: s,
+                        softness: 0.06,
+                    }),
+                    0.0,
+                ));
+            }
+            // Slide transitions: outgoing pushes off-screen while incoming slides in.
+            Transition::SlideLeft => {
+                if let Some(mut a) = a_layer(1.0, 0.0) {
+                    a.transform.pos_x -= s;
+                    out.push(a);
+                }
+                let mut b = mk(base, None, 0.0);
+                b.transform.pos_x += 1.0 - s;
+                out.push(b);
+            }
+            Transition::SlideRight => {
+                if let Some(mut a) = a_layer(1.0, 0.0) {
+                    a.transform.pos_x += s;
+                    out.push(a);
+                }
+                let mut b = mk(base, None, 0.0);
+                b.transform.pos_x -= 1.0 - s;
+                out.push(b);
+            }
+            // Zoom transition: outgoing punches in while incoming settles from zoomed-out.
+            Transition::ZoomIn => {
+                if let Some(mut a) = a_layer(1.0, 0.0) {
+                    let z = 1.0 + 0.35 * s;
+                    a.transform.scale_x *= z;
+                    a.transform.scale_y *= z;
+                    out.push(a);
+                }
+                let mut b = mk(base * s, None, 0.0);
+                let z = 0.78 + 0.22 * s;
+                b.transform.scale_x *= z;
+                b.transform.scale_y *= z;
+                out.push(b);
+            }
+            Transition::None => out.push(mk(base, None, 0.0)),
         }
     }
 }
@@ -588,12 +714,14 @@ mod tests {
                     brightness: 0.9,
                     contrast: 0.5,
                     saturation: 0.5,
+                    ..Default::default()
                 });
                 assert!(brighter.luma() > neutral.luma(), "brightness raises luma");
                 let desat = neutral.graded(&Filters {
                     brightness: 0.5,
                     contrast: 0.5,
                     saturation: 0.0,
+                    ..Default::default()
                 });
                 // Full desaturation collapses channels toward luma → near-equal.
                 assert!((desat.r - desat.g).abs() < 1e-6 && (desat.g - desat.b).abs() < 1e-6);
@@ -687,6 +815,7 @@ mod tests {
                     solo: false,
                     gain_db: 0.0,
                     pan: 0.0,
+                    ..Default::default()
                 });
                 let cid = p.add_clip(tid, mid, 5.0).unwrap();
                 p.clip_mut(cid).unwrap().in_point = 3.0;
@@ -942,6 +1071,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         });
         p.tracks.push(Track {
             id: v2,
@@ -953,6 +1083,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         });
         let a = p.add_clip(v1, m1, 0.0).unwrap();
         p.clip_mut(a).unwrap().out_point = 5.0;
@@ -1053,6 +1184,7 @@ mod tests {
                     brightness: 0.7,
                     contrast: 0.4,
                     saturation: 0.9,
+                    ..Default::default()
                 };
                 c.effects = vec![ClipEffect {
                     id: uuid::Uuid::new_v4(),

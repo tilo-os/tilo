@@ -64,6 +64,12 @@ struct Params {
     frame_style: vec4<f32>,
     // Hairline border straight RGBA.
     border_color: vec4<f32>,
+    // Extended colour grading — x: exposure_gain, y: temperature (-0.16..0.16),
+    // z: tint (-0.12..0.12), w: direct vignette (0..1).
+    grade_ext: vec4<f32>,
+    // Tonal recovery + transition flash — x: highlights (-0.3..0.3),
+    // y: shadows (-0.3..0.3), z: dip_white (0..1), w: unused.
+    tone_ext: vec4<f32>,
     // per effect — x: kind, y: amount
     effects: array<vec4<f32>, 8>,
 };
@@ -77,13 +83,25 @@ struct Params {
 // thing here: whatever filled the row, this reads it the same way.
 @group(0) @binding(5) var lut_tex: texture_2d<f32>;
 
-// Matches `preview::Rgb::graded` exactly: brightness scales, contrast
-// pivots around mid-grey, saturation lerps toward luma.
-fn grade_rgb(c: vec3<f32>, bright: f32, contrast: f32, sat: f32) -> vec3<f32> {
-    var x = c * bright;
+// Matches `preview::Rgb::graded` exactly: exposure, brightness, white balance
+// (temperature/tint), contrast pivot around mid-grey, highlights/shadows tonal
+// lift, saturation, and optional direct lens vignette.
+fn grade_rgb(c: vec3<f32>, bright: f32, contrast: f32, sat: f32, uv: vec2<f32>) -> vec3<f32> {
+    let b = bright * p.grade_ext.x;
+    let temp = p.grade_ext.y;
+    let tint = p.grade_ext.z;
+    var x = c * b + vec3<f32>(temp + tint * 0.5, -tint, -temp + tint * 0.5);
     x = (x - vec3<f32>(0.5)) * contrast + vec3<f32>(0.5);
+    let l_pre = clamp(dot(x, LUMA), 0.0, 1.0);
+    let sh_w = (1.0 - l_pre) * (1.0 - l_pre);
+    let hi_w = l_pre * l_pre;
+    x = x + vec3<f32>(p.tone_ext.y * sh_w + p.tone_ext.x * hi_w);
     let l = dot(x, LUMA);
     x = vec3<f32>(l) + (x - vec3<f32>(l)) * sat;
+    if (p.grade_ext.w > 1e-4) {
+        let d = length(uv - vec2<f32>(0.5)) / 0.70710678;
+        x = mix(x, vec3<f32>(0.0), clamp(p.grade_ext.w, 0.0, 1.0) * smoothstep(0.35, 1.0, d));
+    }
     return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
@@ -345,9 +363,17 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
                             sign_nz(denom.y) * max(abs(denom.y), 1e-6))
         + p.xform_b.yz;
 
-    // Layer framing: rounded corners, elevation shadow, and architectural hairline.
+    // Layer framing: rounded corners, elevation shadow (plus any DropShadow effect),
+    // and architectural hairline.
+    let n_fx = min(i32(p.palette.w + 0.5), MAX_EFFECTS);
+    var extra_shadow = 0.0;
+    for (var si = 0; si < n_fx; si = si + 1) {
+        if (i32(p.effects[si].x + 0.5) == 8) {
+            extra_shadow = max(extra_shadow, clamp(p.effects[si].y, 0.0, 1.0));
+        }
+    }
     let corner_r_frac = clamp(p.frame_style.x, 0.0, 0.5);
-    let shadow_op = clamp(p.frame_style.y, 0.0, 1.0);
+    let shadow_op = clamp(max(p.frame_style.y, extra_shadow), 0.0, 1.0);
     let border_w = max(p.lut.z, 0.0);
     let has_framing = corner_r_frac > 1e-5 || shadow_op > 1e-5 || border_w > 1e-5;
     let px_h = 1.0 / max(f32(h), 1.0);
@@ -394,18 +420,45 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     var col: vec3<f32>;
+    let clamped_fit = clamp(fit, vec2<f32>(0.0), vec2<f32>(1.0));
     if (p.frame.w > 0.5) {
-        let texel = textureSampleLevel(
-            src_tex, samp, clamp(fit, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
+        let texel = textureSampleLevel(src_tex, samp, clamped_fit, 0.0);
         col = texel.rgb;
-        // Only sources that actually carry alpha (a title, an image with
+        // Spatial effects (6 = Gaussian blur, 7 = Unsharp sharpen) sample neighbours from src_tex.
+        for (var fi = 0; fi < n_fx; fi = fi + 1) {
+            let fk = i32(p.effects[fi].x + 0.5);
+            let fa_amt = clamp(p.effects[fi].y, 0.0, 1.0);
+            if (fk == 6 && fa_amt > 1e-4) {
+                let rad = vec2<f32>(fa_amt * 12.0 / max(p.src.x, 1.0), fa_amt * 12.0 / max(p.src.y, 1.0));
+                var acc = col * 0.25;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(rad.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.125;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(-rad.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.125;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(0.0, rad.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.125;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(0.0, -rad.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.125;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(rad.x, rad.y) * 0.7, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.0625;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(-rad.x, rad.y) * 0.7, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.0625;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(rad.x, -rad.y) * 0.7, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.0625;
+                acc = acc + textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(-rad.x, -rad.y) * 0.7, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb * 0.0625;
+                col = acc;
+            } else if (fk == 7 && fa_amt > 1e-4) {
+                let step_uv = vec2<f32>(1.5 / max(p.src.x, 1.0), 1.5 / max(p.src.y, 1.0));
+                let blur_nb = (
+                    textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(step_uv.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb +
+                    textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(-step_uv.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb +
+                    textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(0.0, step_uv.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb +
+                    textureSampleLevel(src_tex, samp, clamp(clamped_fit + vec2<f32>(0.0, -step_uv.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb
+                ) * 0.25;
+                col = clamp(col + (col - blur_nb) * (fa_amt * 2.2), vec3<f32>(0.0), vec3<f32>(1.0));
+            }
+        }
+        // Only sources that actually carry alpha (a title, shape, or image with
         // transparency) are cut by it. Decoded video whose alpha channel is
         // left at zero would otherwise vanish entirely.
         if (p.xform_b.w > 0.5) {
             cov = cov * clamp(texel.a, 0.0, 1.0);
         }
     } else {
-        col = representative(clamp(fit, vec2<f32>(0.0), vec2<f32>(1.0)), p.palette.rgb);
+        col = representative(clamped_fit, p.palette.rgb);
     }
 
     // The keyer runs on the source picture, before anything is graded onto
@@ -413,15 +466,25 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     // grading a keyed clip afterwards cannot re-open the matte.
     cov = cov * key_cover(col);
     col = despill(col);
+    // Optional LumaKey effect (index 9): removes dark pixels below threshold.
+    for (var li = 0; li < n_fx; li = li + 1) {
+        if (i32(p.effects[li].x + 0.5) == 9) {
+            let thresh = clamp(p.effects[li].y, 0.0, 1.0);
+            let l = dot(col, LUMA);
+            cov = cov * smoothstep(thresh * 0.75, thresh + 0.08, l);
+        }
+    }
 
-    col = grade_rgb(col, p.grade.x, p.grade.y, p.grade.z);
+    col = grade_rgb(col, p.grade.x, p.grade.y, p.grade.z, uv);
     // The curve is the fine half of the same grade, so it runs with it —
-    // after the three coarse axes and before the look effects, which are
+    // after the coarse axes and before the look effects, which are
     // applied to a graded picture rather than being part of the grade.
     col = apply_lut(col);
-    let n = min(i32(p.palette.w + 0.5), MAX_EFFECTS);
-    for (var i = 0; i < n; i = i + 1) {
+    for (var i = 0; i < n_fx; i = i + 1) {
         col = apply_effect(col, p.effects[i].x, p.effects[i].y, uv);
+    }
+    if (p.tone_ext.z > 1e-4) {
+        col = mix(col, vec3<f32>(1.0), clamp(p.tone_ext.z, 0.0, 1.0));
     }
     if (border_w > 1e-5 && has_framing) {
         let inner = smoothstep(-border_w - aa, -border_w + aa, sd_box);

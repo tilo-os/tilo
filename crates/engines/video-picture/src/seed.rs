@@ -116,6 +116,7 @@ fn demo_clips(media: &DemoMedia, tracks: &DemoTracks) -> Vec<Clip> {
         brightness: 0.62,
         contrast: 0.64,
         saturation: 0.58,
+        ..Default::default()
     };
     let placements = [
         DemoPlacement::new(tracks.video_main, media.drone, 0.0, 2.0..10.0, 0)
@@ -177,6 +178,7 @@ pub fn sample_project() -> Project {
             // bundled sample-media/ dir hydrates these for --shots.
             path: media::workspace_path(name),
             text: None,
+            shape: None,
         }
     };
 
@@ -241,6 +243,7 @@ pub fn sample_project() -> Project {
         solo: false,
         gain_db: 0.0,
         pan: 0.0,
+        ..Default::default()
     };
     let v1 = mk_track("V1", TrackKind::Video, 1);
     let v2 = mk_track("V2", TrackKind::Video, 2);

@@ -19,12 +19,13 @@ op "play"
 op "cut"
 op "scrub"
 
-/// What a source is: a picture that moves, a sound, a still, or words this app draws itself.
+/// What a source is: a picture that moves, a sound, a still, words, or a geometric shape.
 enum Form {
     video
     audio
     image
     title
+    shape
 }
 
 /// How a title's lines sit in its box.
@@ -73,6 +74,20 @@ type Media (title: name, untitled: "Untitled source") {
     backdrop: Float = 0.0
     /// The family a title's words are set in; empty for the system's own sans.
     font: Text = ""
+    /// Explicit font weight (400 regular, 500 medium, 600 semibold, 700 bold; 0 falls back to bold).
+    weight: Int = 0
+    /// Letter-spacing in em.
+    tracking: Float = 0.0
+    /// Line-height multiplier.
+    line_height: Float = 1.25
+    /// Padding around a title's backing plate (fraction of frame height).
+    plate_padding: Float = 0.0
+    /// Corner radius of a title's backing plate or a geometric shape.
+    plate_radius: Float = 0.012
+    /// Geometric shape kind (`rect`, `circle`, `triangle`, `pill`, `bar`, `ring`).
+    shape_kind: Text = "rect"
+    /// Shape stroke width (fraction of frame height).
+    stroke_width: Float = 0.0
 
     search {
         sort name a_z
@@ -97,6 +112,10 @@ type Track (title: name, untitled: "Track") {
     gain_db: Float = 0.0
     /// Where it sits across the stereo field: -1 hard left, 0 centre, 1 hard right.
     pan: Float = 0.0
+    /// 3-band EQ preset: `flat`, `voice`, `music_bed` or `broadcast`.
+    eq_preset: Text = "flat"
+    /// Auto-duck this track when dialogue/other audio tracks are active.
+    ducking: Bool = false
 }
 
 /// One value a clip holds at a moment of its own, and how the curve leaves it.
@@ -124,7 +143,8 @@ type Clip (title: name, untitled: "Clip") {
     out_point: Float = 0.0
     opacity: Float = 1.0
     volume: Float = 1.0
-    /// The incoming transition: empty for a hard cut, else `dissolve`, `fade`, `dip` or `wipe`.
+    pan: Float = 0.0
+    /// The incoming transition: empty for a hard cut, else `dissolve`, `fade`, `dip`, `dip_white`, `wipe`, `wipe_right`, `wipe_up`, `wipe_down`, `slide_left`, `slide_right`, or `zoom`.
     transition: Text = ""
     /// How long that transition runs, in seconds; 0 for its default.
     transition_duration: Float = 0.0
@@ -137,6 +157,12 @@ type Clip (title: name, untitled: "Clip") {
     brightness: Float = 0.5
     contrast: Float = 0.5
     saturation: Float = 0.5
+    exposure: Float = 0.5
+    temperature: Float = 0.5
+    tint: Float = 0.5
+    highlights: Float = 0.5
+    shadows: Float = 0.5
+    vignette: Float = 0.0
     scale_x: Float = 1.0
     scale_y: Float = 1.0
     pos_x: Float = 0.0
@@ -245,6 +271,10 @@ type Project (title: name, untitled: "Untitled project") {
     /// The tracks that were over on their own: what a person looks at first, since the mix is
     /// the sum of all of them.
     hot_tracks: List<Text>
+    /// Master bus fader in decibels, 0 at unity.
+    master_gain_db: Float = 0.0
+    /// Soft-knee master bus limiter preventing harsh digital clipping.
+    master_limiter: Bool = true
 }
 
 /// The workspace's cuts, and the one the window has open.
@@ -383,6 +413,8 @@ type Shot {
     clips: List<Text>
     /// One JSON text a marker; each is a `ShotMarker` written out.
     markers: List<Text>
+    master_gain_db: Float = 0.0
+    master_limiter: Bool = true
 }
 
 type ShotMedia {
@@ -405,6 +437,13 @@ type ShotMedia {
     bold: Bool
     italic: Bool
     backdrop: Float
+    weight: Int = 0
+    tracking: Float = 0.0
+    line_height: Float = 1.25
+    plate_padding: Float = 0.0
+    plate_radius: Float = 0.012
+    shape_kind: Text = "rect"
+    stroke_width: Float = 0.0
 }
 
 type ShotTrack {
@@ -417,6 +456,8 @@ type ShotTrack {
     locked: Bool
     gain_db: Float
     pan: Float
+    eq_preset: Text = "flat"
+    ducking: Bool = false
 }
 
 type ShotClip {
@@ -428,6 +469,7 @@ type ShotClip {
     out_point: Float
     opacity: Float
     volume: Float
+    pan: Float = 0.0
     transition: Text
     transition_duration: Float
     fade_in: Float
@@ -438,6 +480,12 @@ type ShotClip {
     brightness: Float
     contrast: Float
     saturation: Float
+    exposure: Float = 0.5
+    temperature: Float = 0.5
+    tint: Float = 0.5
+    highlights: Float = 0.5
+    shadows: Float = 0.5
+    vignette: Float = 0.0
     scale_x: Float
     scale_y: Float
     pos_x: Float
@@ -563,6 +611,13 @@ type SavedMedia {
     italic: Bool = false
     backdrop: Float = 0.0
     font: Text = ""
+    weight: Int = 0
+    tracking: Float = 0.0
+    line_height: Float = 1.25
+    plate_padding: Float = 0.0
+    plate_radius: Float = 0.012
+    shape_kind: Text = "rect"
+    stroke_width: Float = 0.0
 }
 
 type SavedTrack {
@@ -574,6 +629,8 @@ type SavedTrack {
     locked: Bool = false
     gain_db: Float = 0.0
     pan: Float = 0.0
+    eq_preset: Text = "flat"
+    ducking: Bool = false
 }
 
 type SavedClip {
@@ -585,6 +642,7 @@ type SavedClip {
     out_point: Float = 0.0
     opacity: Float = 1.0
     volume: Float = 1.0
+    pan: Float = 0.0
     transition: Text = ""
     transition_duration: Float = 0.0
     fade_in: Float = 0.0
@@ -594,6 +652,12 @@ type SavedClip {
     brightness: Float = 0.5
     contrast: Float = 0.5
     saturation: Float = 0.5
+    exposure: Float = 0.5
+    temperature: Float = 0.5
+    tint: Float = 0.5
+    highlights: Float = 0.5
+    shadows: Float = 0.5
+    vignette: Float = 0.0
     scale_x: Float = 1.0
     scale_y: Float = 1.0
     pos_x: Float = 0.0
@@ -665,13 +729,17 @@ type SavedMarker {
 fn form_name(f: Form) -> Text {
     if f == .audio {
         "audio"
-    } else if f == .image { "image" } else if f == .title { "text" } else { "video" }
+    } else if f == .image {
+        "image"
+    } else if f == .title { "text" } else if f == .shape { "shape" } else { "video" }
 }
 
 fn form_of(name: Text) -> Form {
     if name == "audio" {
         .audio
-    } else if name == "image" { .image } else if name == "text" { .title } else { .video }
+    } else if name == "image" {
+        .image
+    } else if name == "text" { .title } else if name == "shape" { .shape } else { .video }
 }
 
 fn form_words(f: Form) -> Text {
@@ -679,7 +747,9 @@ fn form_words(f: Form) -> Text {
         std.say("Sound")
     } else if f == .image {
         std.say("Still")
-    } else if f == .title { std.say("Title") } else { std.say("Video") }
+    } else if f == .title {
+        std.say("Title")
+    } else if f == .shape { std.say("Shape") } else { std.say("Video") }
 }
 
 fn track_form(f: Form) -> Text {
@@ -722,6 +792,8 @@ fn shot(p: Project) -> Shot {
         tracks: p.tracks.map(t -> json.encode(shot_track(t))),
         clips: p.clips.map(c -> json.encode(shot_clip(c))),
         markers: p.markers.map(k -> json.encode(shot_marker(k))),
+        master_gain_db: p.master_gain_db,
+        master_limiter: p.master_limiter,
     )
 }
 
@@ -745,6 +817,13 @@ fn shot_media(m: Media) -> ShotMedia {
         bold: m.bold,
         italic: m.italic,
         backdrop: m.backdrop,
+        weight: m.weight,
+        tracking: m.tracking,
+        line_height: m.line_height,
+        plate_padding: m.plate_padding,
+        plate_radius: m.plate_radius,
+        shape_kind: m.shape_kind,
+        stroke_width: m.stroke_width,
     )
 }
 
@@ -759,6 +838,8 @@ fn shot_track(t: Track) -> ShotTrack {
         locked: t.locked,
         gain_db: t.gain_db,
         pan: t.pan,
+        eq_preset: t.eq_preset,
+        ducking: t.ducking,
     )
 }
 
@@ -772,6 +853,7 @@ fn shot_clip(c: Clip) -> ShotClip {
         out_point: c.out_point,
         opacity: c.opacity,
         volume: c.volume,
+        pan: c.pan,
         transition: c.transition,
         transition_duration: c.transition_duration,
         fade_in: c.fade_in,
@@ -782,6 +864,12 @@ fn shot_clip(c: Clip) -> ShotClip {
         brightness: c.brightness,
         contrast: c.contrast,
         saturation: c.saturation,
+        exposure: c.exposure,
+        temperature: c.temperature,
+        tint: c.tint,
+        highlights: c.highlights,
+        shadows: c.shadows,
+        vignette: c.vignette,
         scale_x: c.scale_x,
         scale_y: c.scale_y,
         pos_x: c.pos_x,
@@ -863,6 +951,13 @@ fn saved(p: Project) -> Saved {
                     italic: m.italic,
                     backdrop: m.backdrop,
                     font: m.font,
+                    weight: m.weight,
+                    tracking: m.tracking,
+                    line_height: m.line_height,
+                    plate_padding: m.plate_padding,
+                    plate_radius: m.plate_radius,
+                    shape_kind: m.shape_kind,
+                    stroke_width: m.stroke_width,
                 ),
             ),
         ),
@@ -877,6 +972,8 @@ fn saved(p: Project) -> Saved {
                     locked: t.locked,
                     gain_db: t.gain_db,
                     pan: t.pan,
+                    eq_preset: t.eq_preset,
+                    ducking: t.ducking,
                 ),
             ),
         ),
@@ -898,6 +995,7 @@ fn saved_clip(p: Project, c: Clip) -> SavedClip {
         out_point: c.out_point,
         opacity: c.opacity,
         volume: c.volume,
+        pan: c.pan,
         transition: c.transition,
         transition_duration: c.transition_duration,
         fade_in: c.fade_in,
@@ -907,6 +1005,12 @@ fn saved_clip(p: Project, c: Clip) -> SavedClip {
         brightness: c.brightness,
         contrast: c.contrast,
         saturation: c.saturation,
+        exposure: c.exposure,
+        temperature: c.temperature,
+        tint: c.tint,
+        highlights: c.highlights,
+        shadows: c.shadows,
+        vignette: c.vignette,
         scale_x: c.scale_x,
         scale_y: c.scale_y,
         pos_x: c.pos_x,
@@ -977,6 +1081,7 @@ action restore_clip(
             out_point: c.out_point,
             opacity: c.opacity,
             volume: c.volume,
+            pan: c.pan,
             transition: c.transition,
             transition_duration: c.transition_duration,
             fade_in: c.fade_in,
@@ -987,6 +1092,12 @@ action restore_clip(
             brightness: c.brightness,
             contrast: c.contrast,
             saturation: c.saturation,
+            exposure: c.exposure,
+            temperature: c.temperature,
+            tint: c.tint,
+            highlights: c.highlights,
+            shadows: c.shadows,
+            vignette: c.vignette,
             scale_x: c.scale_x,
             scale_y: c.scale_y,
             pos_x: c.pos_x,
@@ -2315,12 +2426,19 @@ action normal_speed(c: Clip) (did: "reset a clip's speed") {
 enum Look {
     opacity
     volume
+    pan
     speed
     fade_in
     fade_out
     brightness
     contrast
     saturation
+    exposure
+    temperature
+    tint
+    highlights
+    shadows
+    vignette
     scale_x
     scale_y
     pos_x
@@ -2353,7 +2471,10 @@ action set_look(c: Clip, look: Look, value: Float) (did: "changed a clip's look"
             c.opacity = value.clamp(0.0, 1.0)
         }
         .volume => {
-            c.volume = value.clamp(0.0, 1.0)
+            c.volume = value.clamp(0.0, 2.0)
+        }
+        .pan => {
+            c.pan = value.clamp(-1.0, 1.0)
         }
         .speed => {
             c.speed_rate = value.clamp(0.05, 20.0)
@@ -2372,6 +2493,24 @@ action set_look(c: Clip, look: Look, value: Float) (did: "changed a clip's look"
         }
         .saturation => {
             c.saturation = value.clamp(0.0, 1.0)
+        }
+        .exposure => {
+            c.exposure = value.clamp(0.0, 1.0)
+        }
+        .temperature => {
+            c.temperature = value.clamp(0.0, 1.0)
+        }
+        .tint => {
+            c.tint = value.clamp(0.0, 1.0)
+        }
+        .highlights => {
+            c.highlights = value.clamp(0.0, 1.0)
+        }
+        .shadows => {
+            c.shadows = value.clamp(0.0, 1.0)
+        }
+        .vignette => {
+            c.vignette = value.clamp(0.0, 1.0)
         }
         .scale_x => {
             c.scale_x = value.clamp(0.05, 3.0)
@@ -2441,6 +2580,213 @@ action set_look(c: Clip, look: Look, value: Float) (did: "changed a clip's look"
         }
     }
     redraw_clip(c)
+}
+
+/// Applies a colour-grading look preset (`neutral`, `film`, `bauhaus`, `warm`, `cool`, `monochrome`).
+action apply_look_preset(c: Clip, preset: Text) (did: "applied a colour look preset") {
+    c.brightness = 0.5
+    c.contrast = 0.5
+    c.saturation = 0.5
+    c.exposure = 0.5
+    c.temperature = 0.5
+    c.tint = 0.5
+    c.highlights = 0.5
+    c.shadows = 0.5
+    c.vignette = 0.0
+    c.curve_master = []
+    if preset == "film" {
+        c.contrast = 0.58
+        c.saturation = 0.44
+        c.temperature = 0.58
+        c.shadows = 0.56
+        c.highlights = 0.45
+        c.vignette = 0.25
+        c.curve_master = [0.0, 0.04, 0.25, 0.22, 0.75, 0.78, 1.0, 0.96]
+    } else if preset == "bauhaus" {
+        c.contrast = 0.68
+        c.saturation = 0.64
+        c.highlights = 0.58
+        c.shadows = 0.42
+        c.exposure = 0.53
+    } else if preset == "warm" {
+        c.temperature = 0.72
+        c.tint = 0.53
+        c.saturation = 0.56
+        c.shadows = 0.55
+    } else if preset == "cool" {
+        c.temperature = 0.28
+        c.tint = 0.46
+        c.contrast = 0.56
+        c.highlights = 0.54
+    } else if preset == "monochrome" {
+        c.saturation = 0.0
+        c.contrast = 0.65
+        c.highlights = 0.56
+        c.shadows = 0.44
+        c.vignette = 0.18
+    }
+    redraw_clip(c)
+}
+
+/// Applies a motion-design animation preset (`pop_in`, `slide_in`, `zoom_in`, `fade`, `ken_burns`, `wipe`, `lower_third`, `clear`).
+action apply_animation_preset(c: Clip, preset: Text) (did: "applied an animation preset") {
+    let dur = shown(c).max(0.5)
+    let intro = (dur * 0.28).clamp(0.25, 0.8)
+    for k in c.keys.map(x -> x) {
+        c.keys.remove(k)
+    }
+    if preset == "pop_in" {
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 0.72, interp: "spring"))
+        c.keys.insert(Key(param: "scale_x", t: intro, v: 1.0, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 0.72, interp: "spring"))
+        c.keys.insert(Key(param: "scale_y", t: intro, v: 1.0, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.65, v: 1.0, interp: "linear"))
+    } else if preset == "slide_in" {
+        c.keys.insert(Key(param: "pos_x", t: 0.0, v: -0.35, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "pos_x", t: intro, v: 0.0, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.7, v: 1.0, interp: "linear"))
+    } else if preset == "zoom_in" {
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 1.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "scale_x", t: dur, v: 1.24, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 1.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "scale_y", t: dur, v: 1.24, interp: "linear"))
+    } else if preset == "fade" {
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease"))
+        c.keys.insert(Key(param: "opacity", t: intro, v: 1.0, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: (dur - intro).max(intro), v: 1.0, interp: "ease"))
+        c.keys.insert(Key(param: "opacity", t: dur, v: 0.0, interp: "linear"))
+    } else if preset == "ken_burns" {
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 1.0, interp: "linear"))
+        c.keys.insert(Key(param: "scale_x", t: dur, v: 1.15, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 1.0, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: dur, v: 1.15, interp: "linear"))
+        c.keys.insert(Key(param: "pos_x", t: 0.0, v: -0.03, interp: "linear"))
+        c.keys.insert(Key(param: "pos_x", t: dur, v: 0.03, interp: "linear"))
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: -0.02, interp: "linear"))
+        c.keys.insert(Key(param: "pos_y", t: dur, v: 0.02, interp: "linear"))
+    } else if preset == "wipe" {
+        c.mask_shape = "rect"
+        c.mask_feather = 0.04
+        c.mask_h = 1.2
+        c.keys.insert(Key(param: "mask_w", t: 0.0, v: 0.01, interp: "cubic_bezier"))
+        c.keys.insert(Key(param: "mask_w", t: intro, v: 1.2, interp: "linear"))
+        c.keys.insert(Key(param: "mask_x", t: 0.0, v: -0.5, interp: "cubic_bezier"))
+        c.keys.insert(Key(param: "mask_x", t: intro, v: 0.0, interp: "linear"))
+    } else if preset == "lower_third" {
+        c.corner_radius = 0.025
+        c.shadow_opacity = 0.45
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: 0.46, interp: "spring"))
+        c.keys.insert(Key(param: "pos_y", t: intro, v: 0.3, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.7, v: 1.0, interp: "linear"))
+    }
+    redraw_clip(c)
+}
+
+/// Inserts a 2-second freeze-frame hold at `at`, shifting later clips on the same track right.
+action freeze_frame(p: Project, c: Clip, at: Float) (
+    icon: .pause,
+    label: "Freeze frame",
+    did: "inserted a freeze frame",
+) {
+    let t = at.clamp(c.start, clip_end(c))
+    let src_t = c.in_point + (t - c.start) * rate(c)
+    let hold_len = 2.0
+    for later in p.clips.filter(
+        x -> x.track.id() == c.track.id() and x.start >= clip_end(c) - 0.001,
+    ) {
+        let next_start = later.start + hold_len
+        shifted(p, later, next_start)
+    }
+    p.clips.insert(
+        Clip(
+            name: "{c.name} (Freeze)",
+            track: c.track,
+            media: c.media,
+            start: clip_end(c),
+            in_point: src_t,
+            out_point: (src_t + 0.1).min(c.media.duration.max(src_t + 0.1)),
+            opacity: c.opacity,
+            volume: 0.0,
+            speed_rate: 0.05,
+            palette: c.palette,
+            brightness: c.brightness,
+            contrast: c.contrast,
+            saturation: c.saturation,
+            exposure: c.exposure,
+            temperature: c.temperature,
+            tint: c.tint,
+            highlights: c.highlights,
+            shadows: c.shadows,
+            vignette: c.vignette,
+            scale_x: c.scale_x,
+            scale_y: c.scale_y,
+            pos_x: c.pos_x,
+            pos_y: c.pos_y,
+            rotation: c.rotation,
+            anchor_x: c.anchor_x,
+            anchor_y: c.anchor_y,
+            corner_radius: c.corner_radius,
+            shadow_opacity: c.shadow_opacity,
+            border_width: c.border_width,
+        ),
+    )
+    redraw(p)
+}
+
+/// Ripple-trims a clip's end to `at` and shifts later clips on the same track.
+action ripple_trim_end(p: Project, c: Clip, at: Float) (did: "ripple-trimmed a clip") {
+    let old_end = clip_end(c)
+    let new_end = at.max(c.start + smallest())
+    let delta = new_end - old_end
+    if delta.abs() < 0.001 {
+        return
+    }
+    let next_out = (c.in_point + (new_end - c.start) * rate(c))
+        .clamp(c.in_point + smallest(), c.media.duration.max(c.in_point + smallest()))
+    c.out_point = next_out
+    let applied = clip_end(c) - old_end
+    for later in p.clips.filter(
+        x -> x.id() != c.id() and x.track.id() == c.track.id() and x.start >= old_end - 0.01,
+    ) {
+        shifted(p, later, (later.start + applied).max(0.0))
+    }
+    redraw(p)
+}
+
+/// Roll-trims the edit point between `c` and the abutting clip immediately after it.
+action roll_trim_at(p: Project, c: Clip, at: Float) (did: "roll-trimmed an edit point") {
+    let cut = clip_end(c)
+    let next = p.clips.find(
+        x -> x.id() != c.id() and x.track.id() == c.track.id() and (x.start - cut).abs() <= 0.05,
+    )
+    let new_cut = at.max(c.start + smallest())
+    let delta = new_cut - cut
+    if delta.abs() < 0.001 {
+        return
+    }
+    c.out_point = (c.out_point + delta * rate(c))
+        .clamp(c.in_point + smallest(), c.media.duration.max(c.out_point))
+    if let n = next {
+        let max_start = clip_end(n) - smallest()
+        let clamped_start = new_cut.clamp(0.0, max_start)
+        let moved = clamped_start - n.start
+        n.start = clamped_start
+        n.in_point = (n.in_point + moved * rate(n)).clamp(0.0, (n.out_point - smallest()).max(0.0))
+    }
+    redraw(p)
+}
+
+/// Slips a clip's source window by `by` seconds without changing its timeline position or duration.
+action slip_clip(p: Project, c: Clip, by: Float) (did: "slipped a clip") {
+    let span = c.out_point - c.in_point
+    let max_in = (c.media.duration - span).max(0.0)
+    let next_in = (c.in_point + by).clamp(0.0, max_in)
+    c.in_point = next_in
+    c.out_point = next_in + span
+    redraw(p)
 }
 
 /// Moves the point a clip's scaling and turning go around: a corner, an edge or the middle,
@@ -2629,6 +2975,26 @@ action set_track_locked(t: Track, locked: Bool) (did: "locked a track") {
     t.locked = locked
 }
 
+action set_track_eq(t: Track, preset: Text) (did: "changed a track's EQ preset") {
+    t.eq_preset = preset
+    if let p = cut_of_track(t) { redraw(p) }
+}
+
+action set_track_ducking(t: Track, on: Bool) (did: "toggled track auto-ducking") {
+    t.ducking = on
+    if let p = cut_of_track(t) { redraw(p) }
+}
+
+action set_master_gain(p: Project, db: Float) (did: "changed master bus level") {
+    p.master_gain_db = db.clamp(-60.0, 12.0)
+    redraw(p)
+}
+
+action set_master_limiter(p: Project, on: Bool) (did: "toggled master bus limiter") {
+    p.master_limiter = on
+    redraw(p)
+}
+
 /// Puts a track back at unity and the centre.
 action reset_mix(t: Track) (
     icon: .rotate_ccw,
@@ -2718,13 +3084,19 @@ fn over_words(p: Project) -> Text {
     if part == 0 { "+{whole} dB" } else { "+{whole}.{part} dB" }
 }
 
-/// One look of a title the inspector sets with a slider, drawn again as it changes.
+/// One look of a title or shape the inspector sets with a slider, drawn again as it changes.
 enum TitleLook {
     size
     red
     green
     blue
+    alpha
     backdrop
+    tracking
+    line_height
+    plate_padding
+    plate_radius
+    stroke_width
 }
 
 action set_title_look(m: Media, look: TitleLook, value: Float) (did: "restyled a title") {
@@ -2741,10 +3113,39 @@ action set_title_look(m: Media, look: TitleLook, value: Float) (did: "restyled a
         .blue => {
             m.blue = value.clamp(0.0, 1.0)
         }
+        .alpha => {
+            m.alpha = value.clamp(0.0, 1.0)
+        }
         .backdrop => {
             m.backdrop = value.clamp(0.0, 1.0)
         }
+        .tracking => {
+            m.tracking = value.clamp(-0.1, 0.3)
+        }
+        .line_height => {
+            m.line_height = value.clamp(0.8, 2.5)
+        }
+        .plate_padding => {
+            m.plate_padding = value.clamp(0.0, 0.12)
+        }
+        .plate_radius => {
+            m.plate_radius = value.clamp(0.0, 0.5)
+        }
+        .stroke_width => {
+            m.stroke_width = value.clamp(0.0, 0.08)
+        }
     }
+    redraw_media(m)
+}
+
+action set_title_weight(m: Media, weight: Int) (did: "changed a title's weight") {
+    m.weight = weight
+    m.bold = weight >= 600
+    redraw_media(m)
+}
+
+action set_shape_kind(m: Media, kind: Text) (did: "changed a shape's geometry") {
+    m.shape_kind = kind
     redraw_media(m)
 }
 
@@ -2794,26 +3195,56 @@ action redraw_media(m: Media) {
 fn param_value(c: Clip, param: Text) -> Float {
     if param == "volume" {
         c.volume
+    } else if param == "pan" {
+        c.pan
     } else if param == "brightness" {
         c.brightness
     } else if param == "contrast" {
         c.contrast
     } else if param == "saturation" {
         c.saturation
+    } else if param == "exposure" {
+        c.exposure
+    } else if param == "temperature" {
+        c.temperature
+    } else if param == "tint" {
+        c.tint
+    } else if param == "highlights" {
+        c.highlights
+    } else if param == "shadows" {
+        c.shadows
+    } else if param == "vignette" {
+        c.vignette
     } else if param == "scale_x" {
         c.scale_x
+    } else if param == "scale_y" {
+        c.scale_y
     } else if param == "pos_x" {
         c.pos_x
     } else if param == "pos_y" {
         c.pos_y
     } else if param == "rotation" {
         c.rotation
+    } else if param == "anchor_x" {
+        c.anchor_x
+    } else if param == "anchor_y" {
+        c.anchor_y
+    } else if param == "corner_radius" {
+        c.corner_radius
+    } else if param == "shadow_opacity" {
+        c.shadow_opacity
+    } else if param == "border_width" {
+        c.border_width
     } else if param == "key_tolerance" {
         c.key_tolerance
     } else if param == "key_softness" {
         c.key_softness
     } else if param == "key_spill" {
         c.key_spill
+    } else if param == "mask_x" {
+        c.mask_x
+    } else if param == "mask_y" {
+        c.mask_y
     } else if param == "mask_w" {
         c.mask_w
     } else if param == "mask_h" { c.mask_h } else { c.opacity }
@@ -2856,7 +3287,11 @@ fn interp_words(name: Text) -> Text {
         std.say("Ease out")
     } else if name == "ease_in_out" {
         std.say("Ease in & out")
-    } else if name == "ease_out_expo" { std.say("Ease out expo") } else { std.say("Linear") }
+    } else if name == "ease_out_expo" {
+        std.say("Ease out expo")
+    } else if name == "spring" {
+        std.say("Spring")
+    } else if name == "cubic_bezier" { std.say("Cubic bezier") } else { std.say("Linear") }
 }
 
 /// Takes the colour of the cut's frame where the person pointed, as the key that removes it.
@@ -2992,6 +3427,45 @@ action add_title(p: Project, words: Text, at: Float) -> Media (
             form: .title,
             duration: 5.0,
             words: words,
+            palette: p.media.len(),
+        ),
+    )
+    let track = p.tracks.find(t -> t.form == .video)
+    if let track = track { place(p, m, track, at) }
+    m
+}
+
+/// Adds a Bauhaus geometric shape to the bin and places it at `at`.
+action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
+    icon: .layers,
+    did: "added a shape",
+) {
+    let label = if shape_kind == "circle" {
+        std.say("Circle")
+    } else if shape_kind == "triangle" {
+        std.say("Triangle")
+    } else if shape_kind == "pill" {
+        std.say("Pill")
+    } else if shape_kind == "bar" {
+        std.say("Bar")
+    } else if shape_kind == "ring" { std.say("Ring") } else { std.say("Rectangle") }
+    let m = p.media.insert(
+        Media(
+            name: label,
+            form: .shape,
+            duration: 5.0,
+            shape_kind: shape_kind,
+            red: if shape_kind == "circle" {
+                0.92
+            } else if shape_kind == "triangle" { 0.95 } else { 0.16 },
+            green: if shape_kind == "circle" {
+                0.26
+            } else if shape_kind == "triangle" { 0.74 } else { 0.44 },
+            blue: if shape_kind == "circle" {
+                0.22
+            } else if shape_kind == "triangle" { 0.18 } else { 0.92 },
+            alpha: 1.0,
+            plate_radius: 0.04,
             palette: p.media.len(),
         ),
     )
@@ -3615,6 +4089,8 @@ template view editor_workspace(e: Editor, p: Project) {
     state resolution: Text = "1080"
     state container: Text = "mp4"
     state rate: Text = "30"
+    state snap: Bool = true
+    state trim_mode: Text = "standard"
     // What the live play says of itself: the timeline second it has reached, in the word
     // the device pushes with every few frames it draws.
     let live_word = if p.live != "" { live_at_word(engine.state(p.live)) } else { .none }
@@ -3654,6 +4130,7 @@ template view editor_workspace(e: Editor, p: Project) {
     } else { p.name }
     ui.NavShell(content_kind: .canvas, title: title, sidebar_title: std.say("Media")) {
         actions: {
+            ui.SearchButton()
             ui.Button(std.say("Import"), icon: .file_plus, key: "Ctrl+O") {
                 on press: file.choose(
                     import_one(p),
@@ -3669,15 +4146,6 @@ template view editor_workspace(e: Editor, p: Project) {
                         ".jpeg",
                     ],
                 )
-            }
-            ui.Button(std.say("Add title"), icon: .type, key: "t") {
-                on press: {
-                    let added = add_title(p, std.say("Title"), playhead)
-                    set(picked_media, added.id())
-                        .then(set(selected, []))
-                        .then(set(inspector_pane, "inspect"))
-                        .then(set(inspector_open, true))
-                }
             }
             ui.Button(
                 if p.job != "" { std.say("Export {pct}%") } else { std.say("Export") },
@@ -3732,15 +4200,111 @@ template view editor_workspace(e: Editor, p: Project) {
                             ],
                         )
                     }
-                    ui.Button(std.say("Add title"), icon: .type) {
-                        on press: {
-                            let added = add_title(p, std.say("Title"), playhead)
-                            set(picked_media, added.id())
-                                .then(set(selected, []))
-                                .then(
-                                    set(inspector_pane, "inspect"),
-                                )
-                                .then(set(inspector_open, true))
+                    row(gap: .tight, wrap: true) {
+                        ui.Button(std.say("Add title"), icon: .type, key: "t") {
+                            on press: {
+                                let added = add_title(p, std.say("Title"), playhead)
+                                set(picked_media, added.id())
+                                    .then(set(selected, []))
+                                    .then(
+                                        set(inspector_pane, "inspect"),
+                                    )
+                                    .then(
+                                        set(inspector_open, true),
+                                    )
+                            }
+                        }
+                        ui.MenuButton(std.say("Add shape"), icon: .layers) {
+                            ui.MenuItem(std.say("Rectangle")) {
+                                on choose: {
+                                    let added = add_shape(p, "rect", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Circle")) {
+                                on choose: {
+                                    let added = add_shape(p, "circle", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Triangle")) {
+                                on choose: {
+                                    let added = add_shape(p, "triangle", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Pill")) {
+                                on choose: {
+                                    let added = add_shape(p, "pill", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Bar")) {
+                                on choose: {
+                                    let added = add_shape(p, "bar", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Ring")) {
+                                on choose: {
+                                    let added = add_shape(p, "ring", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
                         }
                     }
                     if not p.media.is_empty() {
@@ -3768,11 +4332,15 @@ template view editor_workspace(e: Editor, p: Project) {
                                                 .music
                                             } else if m.form == .image {
                                                 .image
-                                            } else if m.form == .title { .type } else { .film },
+                                            } else if m.form == .title {
+                                                .type
+                                            } else if m.form == .shape { .layers } else { .film },
                                             meta: if m.missing {
                                                 std.say("Not on this device")
                                             } else if m.form == .title {
                                                 std.say("Title")
+                                            } else if m.form == .shape {
+                                                std.say("Shape")
                                             } else { clock(m.duration) },
                                             selected: m.id() == picked_media,
                                         ) {
@@ -4051,6 +4619,36 @@ template view editor_workspace(e: Editor, p: Project) {
                             on press: set(span, total(p).max(2.0)).then(set(timeline_scroll, 0.0))
                         }
                         ui.Button(
+                            if snap { std.say("Snap on") } else { std.say("Snap off") },
+                            icon: .locate_fixed,
+                            key: "n",
+                        ) {
+                            on press: set(snap, not snap)
+                        }
+                        ui.MenuButton(
+                            if trim_mode == "ripple" {
+                                std.say("Ripple")
+                            } else if trim_mode == "roll" {
+                                std.say("Roll")
+                            } else if trim_mode == "slip" {
+                                std.say("Slip")
+                            } else { std.say("Select") },
+                            icon: .scissors,
+                        ) {
+                            ui.MenuItem(std.say("Select"), checked: trim_mode == "standard") {
+                                on choose: set(trim_mode, "standard")
+                            }
+                            ui.MenuItem(std.say("Ripple trim"), checked: trim_mode == "ripple") {
+                                on choose: set(trim_mode, "ripple")
+                            }
+                            ui.MenuItem(std.say("Roll trim"), checked: trim_mode == "roll") {
+                                on choose: set(trim_mode, "roll")
+                            }
+                            ui.MenuItem(std.say("Slip edit"), checked: trim_mode == "slip") {
+                                on choose: set(trim_mode, "slip")
+                            }
+                        }
+                        ui.Button(
                             "",
                             icon: .chevron_left,
                             icon_only: true,
@@ -4080,6 +4678,11 @@ template view editor_workspace(e: Editor, p: Project) {
                             }
                         }
                         if not chosen.is_empty() {
+                            if let active_c = clip {
+                                ui.Button(std.say("Freeze"), icon: .pause) {
+                                    on press: freeze_frame(p, active_c, playhead)
+                                }
+                            }
                             ui.Button(std.say("Delete"), icon: .trash_2) {
                                 on press: remove_clips(p, chosen).then(set(selected, []))
                             }
@@ -4295,25 +4898,31 @@ template view project_inspector(p: Project) {
     }
 }
 
-/// The track mixer and clipping detector.
+/// The track mixer, 3-band EQ presets, auto-ducking, master bus limiter and clipping detector.
 template view mix_inspector(p: Project, playhead: State<Float>) {
-    ui.Section(std.say("Tracks")) {
+    ui.Section(std.say("Master bus")) {
+        ui.Slider(
+            bind: p.master_gain_db,
+            label: std.say("Master level, dB"),
+            min: -60.0,
+            max: 12.0,
+            step: 0.5,
+            shows_value: true,
+        ) {
+            on change(v): set_master_gain(p, v)
+        }
+        ui.Toggle(shown: p.master_limiter, label: std.say("Soft-knee limiter")) {
+            on check(on): set_master_limiter(p, on)
+        }
         ui.Button(std.say("Check the mix"), icon: .activity) {
             on press: check_mix(p)
         }
+    }
+    ui.Section(std.say("Tracks")) {
         for t in ordered_tracks(p) {
             stack(gap: .tight) {
                 row(gap: .tight, align: .center) {
                     ui.TextInput(bind: t.name, fill)
-                    ui.Toggle(shown: t.muted, label: std.say("Mute")) {
-                        on check(on): set_track_muted(t, on)
-                    }
-                    ui.Toggle(shown: t.solo, label: std.say("Solo")) {
-                        on check(on): set_track_solo(t, on)
-                    }
-                    ui.Toggle(shown: t.locked, label: std.say("Lock")) {
-                        on check(on): set_track_locked(t, on)
-                    }
                     ui.Button(
                         "",
                         icon: .trash_2,
@@ -4322,6 +4931,18 @@ template view mix_inspector(p: Project, playhead: State<Float>) {
                     ) {
                         on press: delete_track(p, t)
                     }
+                }
+                ui.Toggle(
+                    shown: t.muted,
+                    label: if t.form == .video { std.say("Hide") } else { std.say("Mute") },
+                ) {
+                    on check(on): set_track_muted(t, on)
+                }
+                ui.Toggle(shown: t.solo, label: std.say("Solo")) {
+                    on check(on): set_track_solo(t, on)
+                }
+                ui.Toggle(shown: t.locked, label: std.say("Lock")) {
+                    on check(on): set_track_locked(t, on)
                 }
                 ui.Slider(
                     bind: t.gain_db,
@@ -4343,7 +4964,36 @@ template view mix_inspector(p: Project, playhead: State<Float>) {
                 ) {
                     on change(v): set_track_pan(t, v)
                 }
-                row(gap: .tight) {
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.MenuButton(
+                        if t.eq_preset == "voice" {
+                            std.say("EQ: Voice")
+                        } else if t.eq_preset == "music_bed" {
+                            std.say("EQ: Music bed")
+                        } else if t.eq_preset == "broadcast" {
+                            std.say("EQ: Broadcast")
+                        } else { std.say("EQ: Flat") },
+                        icon: .activity,
+                    ) {
+                        ui.MenuItem(
+                            std.say("Flat"),
+                            checked: t.eq_preset == "" or t.eq_preset == "flat",
+                        ) {
+                            on choose: set_track_eq(t, "flat")
+                        }
+                        ui.MenuItem(std.say("Voice"), checked: t.eq_preset == "voice") {
+                            on choose: set_track_eq(t, "voice")
+                        }
+                        ui.MenuItem(std.say("Music bed"), checked: t.eq_preset == "music_bed") {
+                            on choose: set_track_eq(t, "music_bed")
+                        }
+                        ui.MenuItem(std.say("Broadcast"), checked: t.eq_preset == "broadcast") {
+                            on choose: set_track_eq(t, "broadcast")
+                        }
+                    }
+                    ui.Toggle(shown: t.ducking, label: std.say("Auto-duck")) {
+                        on check(on): set_track_ducking(t, on)
+                    }
                     ui.Button(std.say("Reset the level and pan"), icon: .rotate_ccw) {
                         on press: reset_mix(t)
                     }
@@ -4433,15 +5083,24 @@ template view inspector(
     curve_channel: State<Text>,
 ) {
     if let c = clip {
-        ui.ToggleGroup(selected: if tab == "clip" { 0 } else if tab == "look" { 1 } else { 2 }) {
+        ui.ToggleGroup(
+            selected: if tab == "clip" {
+                0
+            } else if tab == "look" or tab == "pick" {
+                1
+            } else if tab == "effects" { 2 } else { 3 },
+        ) {
             ui.Segment(std.say("Clip")) {
                 on press: set(tab, "clip")
             }
-            ui.Segment(std.say("Look")) {
+            ui.Segment(std.say("Color")) {
                 on press: set(tab, "look")
             }
             ui.Segment(std.say("Effects")) {
                 on press: set(tab, "effects")
+            }
+            ui.Segment(std.say("Animate")) {
+                on press: set(tab, "animate")
             }
         }
         if tab == "clip" {
@@ -4460,24 +5119,61 @@ template view inspector(
                 bind: c.volume,
                 label: std.say("Volume"),
                 min: 0.0,
-                max: 1.0,
-                step: 0.01,
+                max: 2.0,
+                step: 0.02,
                 shows_value: true,
             ) {
                 on change(v): set_look(c, .volume, v)
             }
             ui.Slider(
-                bind: c.speed_rate,
-                label: std.say("Speed"),
-                min: 0.05,
-                max: 4.0,
+                bind: c.pan,
+                label: std.say("Pan"),
+                min: -1.0,
+                max: 1.0,
                 step: 0.05,
                 shows_value: true,
             ) {
-                on change(v): set_look(c, .speed, v)
+                on change(v): set_look(c, .pan, v)
             }
-            ui.Toggle(bind: c.reverse, label: std.say("Play it backwards")) {
-                on check(on): set_reverse(c, on)
+            ui.Section(std.say("Speed")) {
+                ui.Slider(
+                    bind: c.speed_rate,
+                    label: std.say("Speed"),
+                    min: 0.25,
+                    max: 8.0,
+                    step: 0.05,
+                    shows_value: true,
+                ) {
+                    on change(v): set_look(c, .speed, v)
+                }
+                row(gap: .tight, wrap: true) {
+                    ui.Chip("0.25×", selected: (c.speed_rate - 0.25).abs() < 0.01) {
+                        on press: set_speed(c, 0.25)
+                    }
+                    ui.Chip("0.5×", selected: (c.speed_rate - 0.5).abs() < 0.01) {
+                        on press: set_speed(c, 0.5)
+                    }
+                    ui.Chip("1×", selected: (c.speed_rate - 1.0).abs() < 0.01) {
+                        on press: normal_speed(c)
+                    }
+                    ui.Chip("2×", selected: (c.speed_rate - 2.0).abs() < 0.01) {
+                        on press: set_speed(c, 2.0)
+                    }
+                    ui.Chip("4×", selected: (c.speed_rate - 4.0).abs() < 0.01) {
+                        on press: set_speed(c, 4.0)
+                    }
+                    ui.Chip("8×", selected: (c.speed_rate - 8.0).abs() < 0.01) {
+                        on press: set_speed(c, 8.0)
+                    }
+                }
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Toggle(bind: c.reverse, label: std.say("Play it backwards")) {
+                        on check(on): set_reverse(c, on)
+                    }
+                    ui.Button(std.say("Freeze frame"), icon: .pause) {
+                        on press: freeze_frame(p, c, playhead)
+                    }
+                }
             }
             ui.Slider(
                 bind: c.fade_in,
@@ -4513,8 +5209,29 @@ template view inspector(
                     ui.MenuItem(std.say("Dip to black"), checked: c.transition == "dip") {
                         on choose: set_transition(c, "dip", 0.6)
                     }
-                    ui.MenuItem(std.say("Wipe"), checked: c.transition == "wipe") {
+                    ui.MenuItem(std.say("Dip to white"), checked: c.transition == "dip_white") {
+                        on choose: set_transition(c, "dip_white", 0.6)
+                    }
+                    ui.MenuItem(std.say("Wipe left"), checked: c.transition == "wipe") {
                         on choose: set_transition(c, "wipe", 0.6)
+                    }
+                    ui.MenuItem(std.say("Wipe right"), checked: c.transition == "wipe_right") {
+                        on choose: set_transition(c, "wipe_right", 0.6)
+                    }
+                    ui.MenuItem(std.say("Wipe up"), checked: c.transition == "wipe_up") {
+                        on choose: set_transition(c, "wipe_up", 0.6)
+                    }
+                    ui.MenuItem(std.say("Wipe down"), checked: c.transition == "wipe_down") {
+                        on choose: set_transition(c, "wipe_down", 0.6)
+                    }
+                    ui.MenuItem(std.say("Slide left"), checked: c.transition == "slide_left") {
+                        on choose: set_transition(c, "slide_left", 0.5)
+                    }
+                    ui.MenuItem(std.say("Slide right"), checked: c.transition == "slide_right") {
+                        on choose: set_transition(c, "slide_right", 0.5)
+                    }
+                    ui.MenuItem(std.say("Zoom in"), checked: c.transition == "zoom") {
+                        on choose: set_transition(c, "zoom", 0.5)
                     }
                 }
                 if c.transition != "" {
@@ -4555,7 +5272,39 @@ template view inspector(
                     )
                 }
             }
-        } else if tab == "look" {
+        } else if tab == "look" or tab == "pick" {
+            ui.Section(std.say("Look presets")) {
+                row(gap: .tight, wrap: true) {
+                    ui.Chip(std.say("Neutral")) {
+                        on press: apply_look_preset(c, "neutral")
+                    }
+                    ui.Chip(std.say("Film")) {
+                        on press: apply_look_preset(c, "film")
+                    }
+                    ui.Chip(std.say("Bauhaus")) {
+                        on press: apply_look_preset(c, "bauhaus")
+                    }
+                    ui.Chip(std.say("Warm")) {
+                        on press: apply_look_preset(c, "warm")
+                    }
+                    ui.Chip(std.say("Cool")) {
+                        on press: apply_look_preset(c, "cool")
+                    }
+                    ui.Chip(std.say("Monochrome")) {
+                        on press: apply_look_preset(c, "monochrome")
+                    }
+                }
+            }
+            ui.Slider(
+                bind: c.exposure,
+                label: std.say("Exposure"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_look(c, .exposure, v)
+            }
             ui.Slider(
                 bind: c.brightness,
                 label: std.say("Brightness"),
@@ -4585,6 +5334,56 @@ template view inspector(
                 shows_value: true,
             ) {
                 on change(v): set_look(c, .saturation, v)
+            }
+            ui.Slider(
+                bind: c.temperature,
+                label: std.say("Temperature"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_look(c, .temperature, v)
+            }
+            ui.Slider(
+                bind: c.tint,
+                label: std.say("Tint"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_look(c, .tint, v)
+            }
+            ui.Slider(
+                bind: c.highlights,
+                label: std.say("Highlights"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_look(c, .highlights, v)
+            }
+            ui.Slider(
+                bind: c.shadows,
+                label: std.say("Shadows"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_look(c, .shadows, v)
+            }
+            ui.Slider(
+                bind: c.vignette,
+                label: std.say("Vignette"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_look(c, .vignette, v)
             }
             // The tone curve: one channel at a time, drawn as the picture gets it. A point
             // put where the curve should bend, dragged to bend it, and let go outside the box
@@ -4956,79 +5755,6 @@ template view inspector(
                     }
                 }
             }
-            // Where the clip's own values change.
-            ui.Section(std.say("Keys")) {
-                ui.MenuButton(std.say("Key a field here"), icon: .circle_dot) {
-                    ui.MenuItem(std.say("Opacity")) {
-                        on choose: key_at(c, playhead, "opacity", "linear")
-                    }
-                    ui.MenuItem(std.say("Volume")) {
-                        on choose: key_at(c, playhead, "volume", "linear")
-                    }
-                    ui.MenuItem(std.say("Width")) {
-                        on choose: key_at(c, playhead, "scale_x", "linear")
-                    }
-                    ui.MenuItem(std.say("Across")) {
-                        on choose: key_at(c, playhead, "pos_x", "linear")
-                    }
-                    ui.MenuItem(std.say("Up and down")) {
-                        on choose: key_at(c, playhead, "pos_y", "linear")
-                    }
-                    ui.MenuItem(std.say("Turn")) {
-                        on choose: key_at(c, playhead, "rotation", "linear")
-                    }
-                }
-                if c.keys.is_empty() {
-                    ui.Text(
-                        std.say("This clip holds one value all the way through"),
-                        role: .caption,
-                        secondary: true,
-                    )
-                }
-                for k in c.keys.sort_by(x -> x.t) {
-                    row(gap: .tight, align: .center) {
-                        ui.Text(k.param, role: .body)
-                        ui.Text(clock(k.t), role: .caption, numeric: true)
-                        ui.MenuButton(interp_words(k.interp), icon: .activity) {
-                            ui.MenuItem(std.say("Linear"), checked: k.interp == "linear") {
-                                on choose: set_interp(k, "linear")
-                            }
-                            ui.MenuItem(std.say("Hold"), checked: k.interp == "hold") {
-                                on choose: set_interp(k, "hold")
-                            }
-                            ui.MenuItem(std.say("Ease"), checked: k.interp == "ease") {
-                                on choose: set_interp(k, "ease")
-                            }
-                            ui.MenuItem(std.say("Ease in"), checked: k.interp == "ease_in") {
-                                on choose: set_interp(k, "ease_in")
-                            }
-                            ui.MenuItem(std.say("Ease out"), checked: k.interp == "ease_out") {
-                                on choose: set_interp(k, "ease_out")
-                            }
-                            ui.MenuItem(
-                                std.say("Ease in & out"),
-                                checked: k.interp == "ease_in_out",
-                            ) {
-                                on choose: set_interp(k, "ease_in_out")
-                            }
-                            ui.MenuItem(
-                                std.say("Ease out expo"),
-                                checked: k.interp == "ease_out_expo",
-                            ) {
-                                on choose: set_interp(k, "ease_out_expo")
-                            }
-                        }
-                        ui.Button(
-                            "",
-                            icon: .trash_2,
-                            icon_only: true,
-                            accessible_name: std.say("Remove the key"),
-                        ) {
-                            on press: unkey(c, k)
-                        }
-                    }
-                }
-            }
             // The clip's frames, as the engine drew them.
             ui.Section(std.say("Frames")) {
                 if c.strips.is_empty() {
@@ -5052,8 +5778,20 @@ template view inspector(
                     }
                 }
             }
-        } else {
+        } else if tab == "effects" {
             ui.MenuButton(std.say("Add an effect"), icon: .plus) {
+                ui.MenuItem(std.say("Gaussian blur")) {
+                    on choose: add_effect(c, "Blur")
+                }
+                ui.MenuItem(std.say("Sharpen")) {
+                    on choose: add_effect(c, "Sharpen")
+                }
+                ui.MenuItem(std.say("Drop shadow")) {
+                    on choose: add_effect(c, "DropShadow")
+                }
+                ui.MenuItem(std.say("Luma key")) {
+                    on choose: add_effect(c, "LumaKey")
+                }
                 ui.MenuItem(std.say("Grayscale")) {
                     on choose: add_effect(c, "Grayscale")
                 }
@@ -5124,6 +5862,139 @@ template view inspector(
                     on press: clear_effects(c)
                 }
             }
+        } else {
+            ui.Section(std.say("Animation presets")) {
+                row(gap: .tight, wrap: true) {
+                    ui.Chip(std.say("Pop-in")) {
+                        on press: apply_animation_preset(c, "pop_in")
+                    }
+                    ui.Chip(std.say("Slide-in")) {
+                        on press: apply_animation_preset(c, "slide_in")
+                    }
+                    ui.Chip(std.say("Zoom-in")) {
+                        on press: apply_animation_preset(c, "zoom_in")
+                    }
+                    ui.Chip(std.say("Fade")) {
+                        on press: apply_animation_preset(c, "fade")
+                    }
+                    ui.Chip(std.say("Ken Burns")) {
+                        on press: apply_animation_preset(c, "ken_burns")
+                    }
+                    ui.Chip(std.say("Wipe")) {
+                        on press: apply_animation_preset(c, "wipe")
+                    }
+                    ui.Chip(std.say("Lower-third")) {
+                        on press: apply_animation_preset(c, "lower_third")
+                    }
+                    if not c.keys.is_empty() {
+                        ui.Chip(std.say("Clear animation")) {
+                            on press: apply_animation_preset(c, "clear")
+                        }
+                    }
+                }
+            }
+            ui.Section(std.say("Keys")) {
+                ui.MenuButton(std.say("Key a field here"), icon: .circle_dot) {
+                    ui.MenuItem(std.say("Opacity")) {
+                        on choose: key_at(c, playhead, "opacity", "ease_out")
+                    }
+                    ui.MenuItem(std.say("Across")) {
+                        on choose: key_at(c, playhead, "pos_x", "ease_out_expo")
+                    }
+                    ui.MenuItem(std.say("Up and down")) {
+                        on choose: key_at(c, playhead, "pos_y", "ease_out_expo")
+                    }
+                    ui.MenuItem(std.say("Width")) {
+                        on choose: key_at(c, playhead, "scale_x", "spring")
+                    }
+                    ui.MenuItem(std.say("Height")) {
+                        on choose: key_at(c, playhead, "scale_y", "spring")
+                    }
+                    ui.MenuItem(std.say("Turn")) {
+                        on choose: key_at(c, playhead, "rotation", "ease_in_out")
+                    }
+                    ui.MenuItem(std.say("Corner radius")) {
+                        on choose: key_at(c, playhead, "corner_radius", "ease_out")
+                    }
+                    ui.MenuItem(std.say("Elevation shadow")) {
+                        on choose: key_at(c, playhead, "shadow_opacity", "ease_out")
+                    }
+                    ui.MenuItem(std.say("Exposure")) {
+                        on choose: key_at(c, playhead, "exposure", "ease")
+                    }
+                    ui.MenuItem(std.say("Saturation")) {
+                        on choose: key_at(c, playhead, "saturation", "ease")
+                    }
+                    ui.MenuItem(std.say("Volume")) {
+                        on choose: key_at(c, playhead, "volume", "linear")
+                    }
+                    ui.MenuItem(std.say("Pan")) {
+                        on choose: key_at(c, playhead, "pan", "linear")
+                    }
+                    ui.MenuItem(std.say("Mask width")) {
+                        on choose: key_at(c, playhead, "mask_w", "cubic_bezier")
+                    }
+                }
+                if c.keys.is_empty() {
+                    ui.Text(
+                        std.say("This clip holds one value all the way through"),
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
+                for k in c.keys.sort_by(x -> x.t) {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(k.param, role: .body)
+                        ui.Text(clock(k.t), role: .caption, numeric: true)
+                        ui.MenuButton(interp_words(k.interp), icon: .activity) {
+                            ui.MenuItem(std.say("Linear"), checked: k.interp == "linear") {
+                                on choose: set_interp(k, "linear")
+                            }
+                            ui.MenuItem(std.say("Hold"), checked: k.interp == "hold") {
+                                on choose: set_interp(k, "hold")
+                            }
+                            ui.MenuItem(std.say("Ease"), checked: k.interp == "ease") {
+                                on choose: set_interp(k, "ease")
+                            }
+                            ui.MenuItem(std.say("Ease in"), checked: k.interp == "ease_in") {
+                                on choose: set_interp(k, "ease_in")
+                            }
+                            ui.MenuItem(std.say("Ease out"), checked: k.interp == "ease_out") {
+                                on choose: set_interp(k, "ease_out")
+                            }
+                            ui.MenuItem(
+                                std.say("Ease in & out"),
+                                checked: k.interp == "ease_in_out",
+                            ) {
+                                on choose: set_interp(k, "ease_in_out")
+                            }
+                            ui.MenuItem(
+                                std.say("Ease out expo"),
+                                checked: k.interp == "ease_out_expo",
+                            ) {
+                                on choose: set_interp(k, "ease_out_expo")
+                            }
+                            ui.MenuItem(std.say("Spring"), checked: k.interp == "spring") {
+                                on choose: set_interp(k, "spring")
+                            }
+                            ui.MenuItem(
+                                std.say("Cubic bezier"),
+                                checked: k.interp == "cubic_bezier",
+                            ) {
+                                on choose: set_interp(k, "cubic_bezier")
+                            }
+                        }
+                        ui.Button(
+                            "",
+                            icon: .trash_2,
+                            icon_only: true,
+                            accessible_name: std.say("Remove the key"),
+                        ) {
+                            on press: unkey(c, k)
+                        }
+                    }
+                }
+            }
         }
     } else if let m = media {
         ui.TextInput(bind: m.name, title: true)
@@ -5182,6 +6053,60 @@ template view inspector(
             ) {
                 on change(v): set_title_look(m, .backdrop, v)
             }
+            ui.Slider(
+                bind: m.plate_padding,
+                label: std.say("Plate padding"),
+                min: 0.0,
+                max: 0.1,
+                step: 0.005,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .plate_padding, v)
+            }
+            ui.Slider(
+                bind: m.plate_radius,
+                label: std.say("Plate corner radius"),
+                min: 0.0,
+                max: 0.08,
+                step: 0.004,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .plate_radius, v)
+            }
+            ui.Slider(
+                bind: m.tracking,
+                label: std.say("Tracking"),
+                min: -0.06,
+                max: 0.2,
+                step: 0.005,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .tracking, v)
+            }
+            ui.Slider(
+                bind: m.line_height,
+                label: std.say("Line height"),
+                min: 0.85,
+                max: 2.2,
+                step: 0.05,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .line_height, v)
+            }
+            ui.MenuButton(std.say("Font weight"), icon: .type) {
+                ui.MenuItem(std.say("Regular"), checked: m.weight == 400) {
+                    on choose: set_title_weight(m, 400)
+                }
+                ui.MenuItem(std.say("Medium"), checked: m.weight == 500) {
+                    on choose: set_title_weight(m, 500)
+                }
+                ui.MenuItem(std.say("Semibold"), checked: m.weight == 600) {
+                    on choose: set_title_weight(m, 600)
+                }
+                ui.MenuItem(std.say("Bold"), checked: m.weight == 700 or m.weight == 0 and m.bold) {
+                    on choose: set_title_weight(m, 700)
+                }
+            }
             ui.Toggle(bind: m.bold, label: std.say("Bold")) {
                 on check(on): set_title_style(m, on, m.italic)
             }
@@ -5211,6 +6136,87 @@ template view inspector(
                         on choose: set_font(m, family)
                     }
                 }
+            }
+        } else if m.form == .shape {
+            ui.MenuButton(std.say("Geometry"), icon: .layers) {
+                ui.MenuItem(std.say("Rectangle"), checked: m.shape_kind == "rect") {
+                    on choose: set_shape_kind(m, "rect")
+                }
+                ui.MenuItem(std.say("Circle"), checked: m.shape_kind == "circle") {
+                    on choose: set_shape_kind(m, "circle")
+                }
+                ui.MenuItem(std.say("Triangle"), checked: m.shape_kind == "triangle") {
+                    on choose: set_shape_kind(m, "triangle")
+                }
+                ui.MenuItem(std.say("Pill"), checked: m.shape_kind == "pill") {
+                    on choose: set_shape_kind(m, "pill")
+                }
+                ui.MenuItem(std.say("Bar"), checked: m.shape_kind == "bar") {
+                    on choose: set_shape_kind(m, "bar")
+                }
+                ui.MenuItem(std.say("Ring"), checked: m.shape_kind == "ring") {
+                    on choose: set_shape_kind(m, "ring")
+                }
+            }
+            ui.Slider(
+                bind: m.red,
+                label: std.say("Red"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .red, v)
+            }
+            ui.Slider(
+                bind: m.green,
+                label: std.say("Green"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .green, v)
+            }
+            ui.Slider(
+                bind: m.blue,
+                label: std.say("Blue"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .blue, v)
+            }
+            ui.Slider(
+                bind: m.alpha,
+                label: std.say("Opacity"),
+                min: 0.0,
+                max: 1.0,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .alpha, v)
+            }
+            ui.Slider(
+                bind: m.plate_radius,
+                label: std.say("Corner radius"),
+                min: 0.0,
+                max: 0.5,
+                step: 0.01,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .plate_radius, v)
+            }
+            ui.Slider(
+                bind: m.stroke_width,
+                label: std.say("Stroke width"),
+                min: 0.0,
+                max: 0.05,
+                step: 0.002,
+                shows_value: true,
+            ) {
+                on change(v): set_title_look(m, .stroke_width, v)
             }
         } else {
             if m.missing {
@@ -5266,9 +6272,23 @@ template view export_controls(
     rate: State<Text>,
 ) {
     row(gap: .tight, align: .center, wrap: true) {
-        ui.Dropdown(options: ["720", "1080", "2160"], bind: resolution, caption: std.say("Size"))
-        ui.Dropdown(options: ["mp4", "webm", "mov"], bind: container, caption: std.say("Format"))
+        ui.Dropdown(
+            options: ["720", "1080", "2160", "vertical", "square"],
+            bind: resolution,
+            caption: std.say("Size"),
+        )
+        ui.Dropdown(
+            options: ["mp4", "mp4_h265", "mov", "prores", "webm", "wav"],
+            bind: container,
+            caption: std.say("Format"),
+        )
         ui.Dropdown(options: ["24", "30", "60"], bind: rate, caption: std.say("Frames"))
+    }
+    if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
+        ui.Facts {
+            ui.Fact(clock(render_from(p)), label: std.say("Renders from"), icon: .arrow_right)
+            ui.Fact(clock(render_to(p)), label: std.say("to"), icon: .arrow_left)
+        }
     }
     let missing = missing_sources(p)
     if not missing.is_empty() {

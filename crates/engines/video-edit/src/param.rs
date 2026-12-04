@@ -26,10 +26,12 @@ pub enum Interp {
     EaseOutExpo,
     /// Underdamped spring: crisp pop with subtle tactile overshoot, normalized to f(0)=0, f(1)=1.
     Spring,
+    /// Snappy cubic-bezier curve (0.22, 1.0, 0.36, 1.0): pro motion-design arrival.
+    CubicBezier,
 }
 
 impl Interp {
-    pub const ALL: [Interp; 8] = [
+    pub const ALL: [Interp; 9] = [
         Interp::Linear,
         Interp::Hold,
         Interp::Ease,
@@ -38,6 +40,7 @@ impl Interp {
         Interp::EaseInOut,
         Interp::EaseOutExpo,
         Interp::Spring,
+        Interp::CubicBezier,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -50,6 +53,7 @@ impl Interp {
             Interp::EaseInOut => "ease_in_out",
             Interp::EaseOutExpo => "ease_out_expo",
             Interp::Spring => "spring",
+            Interp::CubicBezier => "cubic_bezier",
         }
     }
     pub fn message(self) -> &'static str {
@@ -62,6 +66,7 @@ impl Interp {
             Interp::EaseInOut => "video-editor-interp-ease-in-out",
             Interp::EaseOutExpo => "video-editor-interp-ease-out-expo",
             Interp::Spring => "video-editor-interp-spring",
+            Interp::CubicBezier => "video-editor-interp-cubic-bezier",
         }
     }
     pub fn from_name(s: &str) -> Self {
@@ -73,6 +78,7 @@ impl Interp {
             "ease_in_out" | "ease-in-out" | "in_out" => Interp::EaseInOut,
             "ease_out_expo" | "ease-out-expo" | "expo" => Interp::EaseOutExpo,
             "spring" | "bounce" | "overshoot" => Interp::Spring,
+            "cubic_bezier" | "cubic-bezier" | "bezier" => Interp::CubicBezier,
             _ => Interp::Linear,
         }
     }
@@ -121,8 +127,43 @@ impl Interp {
                 let end = 1.0 - (-6.2_f64).exp() * (7.6_f64.cos() + 0.55 * 7.6_f64.sin());
                 raw / end
             }
+            Interp::CubicBezier => eval_cubic_bezier(u, 0.22, 1.0, 0.36, 1.0),
         }
     }
+}
+
+/// Evaluate a CSS-style cubic-bezier timing function `(0,0) -> (x1,y1) -> (x2,y2) -> (1,1)`
+/// at horizontal progress `x` in `0..=1`, solving for parameter `t` with Newton-Raphson.
+pub fn eval_cubic_bezier(x: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let sample_x = |t: f64| {
+        let u = 1.0 - t;
+        3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t
+    };
+    let bezier_slope = |t: f64| {
+        let u = 1.0 - t;
+        3.0 * u * u * x1 + 6.0 * u * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2)
+    };
+    let mut t = x;
+    for _ in 0..8 {
+        let err = sample_x(t) - x;
+        if err.abs() < 1e-7 {
+            break;
+        }
+        let d = bezier_slope(t);
+        if d.abs() < 1e-7 {
+            break;
+        }
+        t = (t - err / d).clamp(0.0, 1.0);
+    }
+    let u = 1.0 - t;
+    3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t
 }
 
 /// A value at a clip-local time, and how the curve leaves it.
@@ -178,6 +219,27 @@ pub enum Param {
     /// How much of the tone curve is mixed in: 0 bypasses it, 1 is the curve as
     /// drawn. Its shape is not animatable, so this is the knob a ramp drives.
     CurveMix,
+    /// Anchor pivot point in normalised source coordinates.
+    AnchorX,
+    AnchorY,
+    /// Per-edge crop fractions.
+    CropLeft,
+    CropRight,
+    CropTop,
+    CropBottom,
+    /// Layer framing: corner radius, elevation shadow opacity, hairline border width.
+    CornerRadius,
+    ShadowOpacity,
+    BorderWidth,
+    /// Extended colour grading axes.
+    Exposure,
+    Temperature,
+    Tint,
+    Highlights,
+    Shadows,
+    Vignette,
+    /// Per-clip stereo pan (-1..1).
+    AudioPan,
     /// One effect instance of the clip's stack, by its id, so the curve stays
     /// with it however the stack is reordered, here or on a peer.
     EffectAmount(uuid::Uuid),
@@ -211,7 +273,7 @@ impl tilo_resource::JsonSchema for Param {
 }
 
 impl Param {
-    pub const SIMPLE: [Param; 20] = [
+    pub const SIMPLE: [Param; 36] = [
         Param::Opacity,
         Param::Volume,
         Param::Brightness,
@@ -232,6 +294,22 @@ impl Param {
         Param::MaskRotation,
         Param::MaskFeather,
         Param::CurveMix,
+        Param::AnchorX,
+        Param::AnchorY,
+        Param::CropLeft,
+        Param::CropRight,
+        Param::CropTop,
+        Param::CropBottom,
+        Param::CornerRadius,
+        Param::ShadowOpacity,
+        Param::BorderWidth,
+        Param::Exposure,
+        Param::Temperature,
+        Param::Tint,
+        Param::Highlights,
+        Param::Shadows,
+        Param::Vignette,
+        Param::AudioPan,
     ];
 
     pub fn as_str(self) -> String {
@@ -256,6 +334,22 @@ impl Param {
             Param::MaskRotation => "mask_rotation".into(),
             Param::MaskFeather => "mask_feather".into(),
             Param::CurveMix => "curve_mix".into(),
+            Param::AnchorX => "anchor_x".into(),
+            Param::AnchorY => "anchor_y".into(),
+            Param::CropLeft => "crop_left".into(),
+            Param::CropRight => "crop_right".into(),
+            Param::CropTop => "crop_top".into(),
+            Param::CropBottom => "crop_bottom".into(),
+            Param::CornerRadius => "corner_radius".into(),
+            Param::ShadowOpacity => "shadow_opacity".into(),
+            Param::BorderWidth => "border_width".into(),
+            Param::Exposure => "exposure".into(),
+            Param::Temperature => "temperature".into(),
+            Param::Tint => "tint".into(),
+            Param::Highlights => "highlights".into(),
+            Param::Shadows => "shadows".into(),
+            Param::Vignette => "vignette".into(),
+            Param::AudioPan => "pan".into(),
             Param::EffectAmount(id) => format!("effect:{id}"),
         }
     }
@@ -282,6 +376,22 @@ impl Param {
             "mask_rotation" => Param::MaskRotation,
             "mask_feather" => Param::MaskFeather,
             "curve_mix" => Param::CurveMix,
+            "anchor_x" => Param::AnchorX,
+            "anchor_y" => Param::AnchorY,
+            "crop_left" => Param::CropLeft,
+            "crop_right" => Param::CropRight,
+            "crop_top" => Param::CropTop,
+            "crop_bottom" => Param::CropBottom,
+            "corner_radius" => Param::CornerRadius,
+            "shadow_opacity" => Param::ShadowOpacity,
+            "border_width" => Param::BorderWidth,
+            "exposure" => Param::Exposure,
+            "temperature" => Param::Temperature,
+            "tint" => Param::Tint,
+            "highlights" => Param::Highlights,
+            "shadows" => Param::Shadows,
+            "vignette" => Param::Vignette,
+            "pan" | "audio_pan" => Param::AudioPan,
             other => {
                 let id = other.strip_prefix("effect:")?;
                 Param::EffectAmount(id.parse().ok()?)

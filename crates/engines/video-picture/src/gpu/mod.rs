@@ -259,6 +259,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         });
         id
     }
@@ -767,6 +768,7 @@ mod tests {
                 brightness: 0.95,
                 contrast: 0.5,
                 saturation: 0.5,
+                ..Default::default()
             };
             let bright = c.frame(&p, 2.0, 32, 32, &mut NoSources);
             assert!(
@@ -778,6 +780,7 @@ mod tests {
                 brightness: 0.5,
                 contrast: 0.5,
                 saturation: 0.0,
+                ..Default::default()
             };
             let flat = px(&c.frame(&p, 2.0, 32, 32, &mut NoSources), 32, 16, 20);
             assert!(
@@ -796,6 +799,7 @@ mod tests {
                 brightness: 0.66,
                 contrast: 0.58,
                 saturation: 0.34,
+                ..Default::default()
             };
             p.clip_mut(cid).unwrap().out_point = 10.0;
             p.clip_mut(cid).unwrap().filters = f;
@@ -1625,6 +1629,7 @@ mod tests {
                 solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
+                ..Default::default()
             });
             p.add_clip(tid, mid, 0.0).unwrap();
 
@@ -1719,6 +1724,7 @@ mod tests {
                     solo: false,
                     gain_db: 0.0,
                     pan: 0.0,
+                    ..Default::default()
                 });
                 id
             };

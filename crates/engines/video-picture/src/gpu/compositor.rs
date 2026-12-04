@@ -17,7 +17,7 @@ use super::{FrameSource, SourceTexture};
 /// fixed-size array.
 pub const MAX_SHADER_EFFECTS: usize = 8;
 
-const PARAMS_BYTES: usize = (15 + MAX_SHADER_EFFECTS) * 16;
+const PARAMS_BYTES: usize = (17 + MAX_SHADER_EFFECTS) * 16;
 
 struct Gpu {
     layer_pipeline: wgpu::ComputePipeline,
@@ -341,6 +341,27 @@ impl VideoCompositor {
         Some(tex)
     }
 
+    fn shape_texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shape: &video_edit::model::ShapeSource,
+        w: u32,
+        h: u32,
+    ) -> Option<SourceTexture> {
+        let rgba = self.titles.raster_shape(shape, w, h)?;
+        let key = std::sync::Arc::as_ptr(&rgba) as usize;
+        if let Some(hit) = self.title_textures.get(&key) {
+            return Some(hit.clone());
+        }
+        if self.title_textures.len() > 16 {
+            self.title_textures.clear();
+        }
+        let tex = upload_rgba(device, queue, w, h, &rgba)?;
+        self.title_textures.insert(key, tex.clone());
+        Some(tex)
+    }
+
     #[expect(
         clippy::expect_used,
         reason = "the pipelines, accumulation and uniform buffer are ensured at the top"
@@ -369,9 +390,14 @@ impl VideoCompositor {
         sources.begin_frame();
         let resolved: Vec<Option<SourceTexture>> = layers
             .iter()
-            .map(|l| match &l.title {
-                Some(t) => self.title_texture(device, queue, t, w, h),
-                None => sources.resolve(device, queue, l.media, l.source_time),
+            .map(|l| {
+                if let Some(t) = &l.title {
+                    self.title_texture(device, queue, t, w, h)
+                } else if let Some(s) = &l.shape {
+                    self.shape_texture(device, queue, s, w, h)
+                } else {
+                    sources.resolve(device, queue, l.media, l.source_time)
+                }
             })
             .collect();
 
@@ -457,6 +483,10 @@ impl VideoCompositor {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "packs GPU uniform buffer fields for grading, blur, shadow, and transform"
+)]
 fn layer_params(
     w: u32,
     h: u32,
@@ -485,6 +515,18 @@ fn layer_params(
         video_edit::model::Filters::gain(filters.contrast) as f32,
         video_edit::model::Filters::gain(filters.saturation) as f32,
         layer.alpha as f32,
+    ];
+    params.grade_ext = [
+        video_edit::model::Filters::exposure_gain(filters.exposure) as f32,
+        ((filters.temperature.clamp(0.0, 1.0) - 0.5) * 0.32) as f32,
+        ((filters.tint.clamp(0.0, 1.0) - 0.5) * 0.24) as f32,
+        filters.vignette.clamp(0.0, 1.0) as f32,
+    ];
+    params.tone_ext = [
+        ((filters.highlights.clamp(0.0, 1.0) - 0.5) * 0.6) as f32,
+        ((filters.shadows.clamp(0.0, 1.0) - 0.5) * 0.6) as f32,
+        layer.dip_white.clamp(0.0, 1.0) as f32,
+        0.0,
     ];
     let rgb = preview::palette_rgb(layer.palette);
     let count = layer.effects.len().min(MAX_SHADER_EFFECTS);
@@ -581,6 +623,10 @@ fn effect_index(kind: video_edit::model::EffectKind) -> u32 {
         E::Warm => 3,
         E::Cool => 4,
         E::Vignette => 5,
+        E::Blur => 6,
+        E::Sharpen => 7,
+        E::DropShadow => 8,
+        E::LumaKey => 9,
     }
 }
 
@@ -601,6 +647,8 @@ struct Params {
     lut: [f32; 4],
     frame_style: [f32; 4],
     border_color: [f32; 4],
+    grade_ext: [f32; 4],
+    tone_ext: [f32; 4],
     effects: [[f32; 4]; MAX_SHADER_EFFECTS],
 }
 
@@ -622,6 +670,8 @@ impl Default for Params {
             lut: [0.0; 4],
             frame_style: [0.0; 4],
             border_color: [1.0, 1.0, 1.0, 0.14],
+            grade_ext: [1.0, 0.0, 0.0, 0.0],
+            tone_ext: [0.0; 4],
             effects: [[0.0; 4]; MAX_SHADER_EFFECTS],
         }
     }
@@ -645,6 +695,8 @@ impl Params {
             self.lut,
             self.frame_style,
             self.border_color,
+            self.grade_ext,
+            self.tone_ext,
         ]
         .into_iter()
         .chain(self.effects);

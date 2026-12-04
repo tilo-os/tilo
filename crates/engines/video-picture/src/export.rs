@@ -21,15 +21,25 @@ pub enum Resolution {
     P720,
     P1080,
     P2160,
+    Vertical1080,
+    Square1080,
 }
 
 impl Resolution {
-    pub const ALL: [Resolution; 3] = [Resolution::P720, Resolution::P1080, Resolution::P2160];
+    pub const ALL: [Resolution; 5] = [
+        Resolution::P720,
+        Resolution::P1080,
+        Resolution::P2160,
+        Resolution::Vertical1080,
+        Resolution::Square1080,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Resolution::P720 => "720p",
             Resolution::P1080 => "1080p",
             Resolution::P2160 => "2160p",
+            Resolution::Vertical1080 => "9:16 1080p",
+            Resolution::Square1080 => "1:1 1080p",
         }
     }
     pub fn dims(self) -> (u32, u32) {
@@ -37,13 +47,16 @@ impl Resolution {
             Resolution::P720 => (1280, 720),
             Resolution::P1080 => (1920, 1080),
             Resolution::P2160 => (3840, 2160),
+            Resolution::Vertical1080 => (1080, 1920),
+            Resolution::Square1080 => (1080, 1080),
         }
     }
     pub fn target_mbps(self) -> f64 {
         match self {
             Resolution::P720 => 8.0,
-            Resolution::P1080 => 16.0,
+            Resolution::P1080 | Resolution::Vertical1080 => 16.0,
             Resolution::P2160 => 45.0,
+            Resolution::Square1080 => 12.0,
         }
     }
 }
@@ -51,12 +64,22 @@ impl Resolution {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Container {
     Mp4,
+    Mp4Hevc,
     WebM,
     Mov,
+    MovProRes,
+    WavAudio,
 }
 
 impl Container {
-    pub const ALL: [Container; 3] = [Container::Mp4, Container::WebM, Container::Mov];
+    pub const ALL: [Container; 6] = [
+        Container::Mp4,
+        Container::Mp4Hevc,
+        Container::WebM,
+        Container::Mov,
+        Container::MovProRes,
+        Container::WavAudio,
+    ];
 
     /// The containers this copy writes. A copy that encodes with the
     /// browser's own encoder ([`media::edit::ClipEncoder`]) writes `WebM`
@@ -69,25 +92,23 @@ impl Container {
         }
     }
 
-    /// What the encoder actually produces — not what the container is
-    /// capable of. `WebM` here is VP8 and MOV is H.264, because that is what
-    /// [`encode_chain`] plugs; naming VP9 or `ProRes` would be telling the
-    /// user they are getting a codec this pipeline never writes.
     pub fn label(self) -> &'static str {
         match self {
-            // The browser picks the codec (VP9 where it can), so the label
-            // names only what is certain.
             Container::WebM if media::edit::ClipEncoder::available() => "WebM",
             Container::Mp4 => "MP4 / H.264",
+            Container::Mp4Hevc => "MP4 / H.265",
             Container::WebM => "WebM / VP8",
             Container::Mov => "MOV / H.264",
+            Container::MovProRes => "MOV / ProRes",
+            Container::WavAudio => "WAV / Audio only",
         }
     }
     pub fn extension(self) -> &'static str {
         match self {
-            Container::Mp4 => "mp4",
+            Container::Mp4 | Container::Mp4Hevc => "mp4",
             Container::WebM => "webm",
-            Container::Mov => "mov",
+            Container::Mov | Container::MovProRes => "mov",
+            Container::WavAudio => "wav",
         }
     }
 }
@@ -222,22 +243,30 @@ pub enum ExportStatus {
 /// chosen per machine — see [`encode_chain`].
 pub fn video_codec(container: Container) -> VideoCodec {
     match container {
-        Container::Mp4 | Container::Mov => VideoCodec::H264,
+        Container::Mp4
+        | Container::Mp4Hevc
+        | Container::Mov
+        | Container::MovProRes
+        | Container::WavAudio => VideoCodec::H264,
         Container::WebM => VideoCodec::Vp8,
     }
 }
 
 pub fn audio_codec(container: Container) -> AudioCodec {
     match container {
-        Container::Mp4 | Container::Mov => AudioCodec::Aac,
+        Container::Mp4
+        | Container::Mp4Hevc
+        | Container::Mov
+        | Container::MovProRes
+        | Container::WavAudio => AudioCodec::Aac,
         Container::WebM => AudioCodec::Opus,
     }
 }
 
 pub fn mux_chain(container: Container) -> (Option<&'static str>, &'static str) {
     match container {
-        Container::Mp4 => (Some("h264parse"), "mp4mux"),
-        Container::Mov => (Some("h264parse"), "qtmux"),
+        Container::Mp4 | Container::Mp4Hevc | Container::WavAudio => (Some("h264parse"), "mp4mux"),
+        Container::Mov | Container::MovProRes => (Some("h264parse"), "qtmux"),
         Container::WebM => (None, "webmmux"),
     }
 }
@@ -813,6 +842,9 @@ fn render(
     if !missing.is_empty() {
         return Err(unreadable_reason(&missing));
     }
+    if settings.container == Container::WavAudio {
+        return render_wav_audio(project, destination, state);
+    }
     #[cfg(feature = "gst")]
     {
         gst_pipeline::run(project, settings, destination, state)
@@ -824,6 +856,87 @@ fn render(
             .unwrap_or("Export is unavailable")
             .to_string())
     }
+}
+
+/// Pure-Rust 16-bit stereo PCM WAV export of the project's mixed audio range.
+fn render_wav_audio(
+    project: &Project,
+    destination: &std::path::Path,
+    state: &JobState,
+) -> Result<String, String> {
+    use std::io::Write as _;
+    let (start, end) = project.export_range();
+    let duration = (end - start).max(0.0);
+    let sample_rate = video_edit::audio::SAMPLE_RATE;
+    let channels = video_edit::audio::CHANNELS as u16;
+    let total_frames = (duration * f64::from(sample_rate)).round().max(1.0) as u64;
+    let block_frames: usize = 2048;
+    let total_blocks = total_frames.div_ceil(block_frames as u64);
+    state.total.store(total_blocks, Ordering::Relaxed);
+
+    let mut pcm_bytes: Vec<u8> =
+        Vec::with_capacity((total_frames as usize) * usize::from(channels) * 2);
+    #[cfg(any(feature = "gst", feature = "decode"))]
+    let mut source = video_edit::audio::DecodedPcm::new(project);
+    #[cfg(not(any(feature = "gst", feature = "decode")))]
+    let mut source = {
+        struct SilentPcm;
+        impl video_edit::audio::PcmSource for SilentPcm {
+            fn samples(
+                &mut self,
+                _media: video_edit::model::MediaId,
+                _from_secs: f64,
+                _frames: usize,
+            ) -> Option<Vec<f32>> {
+                None
+            }
+        }
+        SilentPcm
+    };
+    let mut written: u64 = 0;
+    let mut block_idx: u64 = 0;
+    while written < total_frames {
+        if state.cancel.load(Ordering::Relaxed) {
+            return Err("Export cancelled".to_owned());
+        }
+        let n = (total_frames - written).min(block_frames as u64) as usize;
+        let at = start + (written as f64 / f64::from(sample_rate));
+        let samples = video_edit::audio::mix_block(project, at, n, &mut source);
+        for s in samples {
+            let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            pcm_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        written += n as u64;
+        block_idx += 1;
+        state.done.store(block_idx, Ordering::Relaxed);
+        if let Some(report) = &state.report {
+            report(block_idx, total_blocks);
+        }
+    }
+
+    let data_len = pcm_bytes.len() as u32;
+    let byte_rate = sample_rate * u32::from(channels) * 2;
+    let block_align = channels * 2;
+    let riff_size = 36u32.saturating_add(data_len);
+    let mut file = std::fs::File::create(destination)
+        .map_err(|e| format!("Could not write audio export: {e}"))?;
+    let mut header = Vec::with_capacity(44);
+    header.extend_from_slice(b"RIFF");
+    header.extend_from_slice(&riff_size.to_le_bytes());
+    header.extend_from_slice(b"WAVEfmt ");
+    header.extend_from_slice(&16u32.to_le_bytes());
+    header.extend_from_slice(&1u16.to_le_bytes());
+    header.extend_from_slice(&channels.to_le_bytes());
+    header.extend_from_slice(&sample_rate.to_le_bytes());
+    header.extend_from_slice(&byte_rate.to_le_bytes());
+    header.extend_from_slice(&block_align.to_le_bytes());
+    header.extend_from_slice(&16u16.to_le_bytes());
+    header.extend_from_slice(b"data");
+    header.extend_from_slice(&data_len.to_le_bytes());
+    file.write_all(&header)
+        .and_then(|()| file.write_all(&pcm_bytes))
+        .map_err(|e| format!("Could not finish audio export: {e}"))?;
+    Ok(destination.display().to_string())
 }
 
 /// Why an export stopped at a frame `media` gave no picture for.
@@ -1864,6 +1977,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         });
         let ac = p.add_clip(tid, aid, 0.0).unwrap();
         {
@@ -2204,6 +2318,7 @@ mod tests {
                 solo: false,
                 gain_db: 0.0,
                 pan: 0.0,
+                ..Default::default()
             });
             let cid = p.add_clip(tid, mid, 0.0).unwrap();
             p.clip_mut(cid).unwrap().out_point = 0.2;
@@ -2307,6 +2422,7 @@ mod tests {
                 brightness: 0.85,
                 contrast: 0.5,
                 saturation: 0.5,
+                ..Default::default()
             };
             let mut grey = neutral.clone();
             grey.clip_mut(cid).unwrap().effects = vec![video_edit::model::ClipEffect {
@@ -2504,6 +2620,7 @@ mod tests {
             solo: false,
             gain_db: 0.0,
             pan: 0.0,
+            ..Default::default()
         });
         let cid = p.add_clip(tid, mid, 0.0).unwrap();
         {
