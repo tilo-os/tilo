@@ -3306,7 +3306,11 @@ view files(f: Files) {
                 }
             }
             inspector: {
-                inspected(f, s, visible)
+                ui.Scroll(fill_height: true) {
+                    stack(padding: .group) {
+                        inspected(f, s, visible)
+                    }
+                }
             }
         }
     } else {
@@ -3604,7 +3608,7 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
                 on choose: ascending(f, false)
             }
         }
-        ui.MenuButton("View options", icon: .ellipsis, icon_only: true) {
+        ui.MenuButton("View options", icon: .sliders_horizontal, icon_only: true) {
             ui.MenuItem(
                 if s.hidden { "Hide hidden files" } else { "Show hidden files" },
                 icon: .eye,

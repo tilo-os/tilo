@@ -98,11 +98,25 @@ view themes_pane(s: Settings) {
             }
             row(gap: .related, align: .center, wrap: true) {
                 ui.TextInput(bind: new_id, placeholder: "A name for it, such as harbour", fill)
-                ui.Dropdown(
-                    bind: base,
-                    options: preset_ids() + a.themes.map(t -> t.id),
-                    caption: "Start from",
-                )
+                ui.MenuButton(
+                    "Start from: {preset_label(base, a.themes)}",
+                    icon: .palette,
+                    size: .small,
+                ) {
+                    for pid in preset_ids() {
+                        ui.MenuItem(preset_label(pid, a.themes), checked: base == pid) {
+                            on choose: set(base, pid)
+                        }
+                    }
+                    if not a.themes.is_empty() {
+                        ui.MenuSeparator()
+                        for t in a.themes {
+                            ui.MenuItem(t.name, checked: base == t.id) {
+                                on choose: set(base, t.id)
+                            }
+                        }
+                    }
+                }
                 ui.Button("New theme", icon: .plus, role: .primary, size: .small) {
                     on press: settings.new_theme(a, id: new_id, base: base)
                 }
@@ -591,6 +605,31 @@ fn shown_as(a: settings.Appearance, id: Text, dark: Bool) -> Text {
     } else if not dark and a.light_theme == reference {
         "Shown in light mode"
     } else if dark { "Dark" } else { "Light" }
+}
+
+/// Human-readable label for a preset slug or custom theme id.
+fn preset_label(id: Text, custom: List<settings.ThemeRecord>) -> Text {
+    if id == "tilo-dark" {
+        "Tilo (Dark)"
+    } else if id == "tilo-light" {
+        "Tilo (Light)"
+    } else if id == "paper-dark" {
+        "Paper (Dark)"
+    } else if id == "paper-light" {
+        "Paper (Light)"
+    } else if id == "moss-dark" {
+        "Moss (Dark)"
+    } else if id == "moss-light" {
+        "Moss (Light)"
+    } else if id == "dusk-dark" {
+        "Dusk (Dark)"
+    } else if id == "dusk-light" {
+        "Dusk (Light)"
+    } else if id == "mono-dark" {
+        "Mono (Dark)"
+    } else if id == "mono-light" {
+        "Mono (Light)"
+    } else if let found = custom.find(t -> t.id == id) { found.name } else { id }
 }
 
 /// The presets a new theme can start from: each look's two sides.

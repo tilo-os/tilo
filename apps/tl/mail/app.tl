@@ -3066,7 +3066,9 @@ view conversation(t: Thread) {
                     }
                     stack(fill, gap: .none) {
                         conversation_meta(t, is_snoozed)
-                        expandable_messages(t, all_expanded)
+                        stack(fill: 1.0) {
+                            expandable_messages(t, all_expanded)
+                        }
                     }
                 }
             } else {
@@ -3075,7 +3077,9 @@ view conversation(t: Thread) {
                         trash_offer(t)
                     }
                     conversation_meta(t, is_snoozed)
-                    expandable_messages(t, all_expanded)
+                    stack(fill: 1.0) {
+                        expandable_messages(t, all_expanded)
+                    }
                 }
             }
         }
@@ -3779,7 +3783,7 @@ template view send_row(mail: Mail, d: Draft) {
                     }
                 }
             }
-            ui.Button("Send", icon: .send, key: "Ctrl+Enter") {
+            ui.Button("Send", icon: .send, role: .primary, key: "Ctrl+Enter") {
                 on press: send(d)
             }
         }

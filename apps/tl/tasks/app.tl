@@ -2167,7 +2167,9 @@ view task_summary(t: Task) {
 view task_outline_row(t: Task, project: Option<Project>, under: Option<Task>) {
     ui.TreeViewRow(
         checkbox: t.done,
-        icon: if t.status == .backlog { t.priority.icon() } else { t.status.icon() },
+        icon: if t.done {
+            Priority.none.icon()
+        } else if t.status == .backlog { t.priority.icon() } else { t.status.icon() },
         secondary: if t.project != project { t.project?.name },
         trailing: own_due(t, under),
     )
@@ -2186,7 +2188,7 @@ template view task_body(t: Task) {
     // page's own blocks, a group gutter apart.
     stack(gap: .group) {
         stack(gap: .related) {
-            row(gap: .related, align: .start) {
+            row(gap: .related, align: .center) {
                 ui.Checkbox(bind: t.done)
                 ui.TextInput(bind: t.title, placeholder: "What to do", title: true, fill: 1.0)
             }
@@ -2257,7 +2259,6 @@ template view task_body(t: Task) {
         std.body() {
             std.suggestions(t)
             facts(t) {
-                ui.Text("#{t.number}", secondary: true)
                 ui.MenuButton(t.project?.name ?? "Inbox", icon: .folder) {
                     ui.MenuItem("Inbox", icon: .inbox, checked: t.project == .none) {
                         on choose: unfile(t)
@@ -2292,6 +2293,7 @@ template view task_body(t: Task) {
                         on choose: remind_clear(t)
                     }
                 }
+                ui.Text("#{t.number}", secondary: true)
             }
             if not t.related.is_empty() {
                 section("Related") {

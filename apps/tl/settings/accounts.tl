@@ -461,54 +461,54 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 ui.Button("iCloud", icon: .cloud, toggled: cloud_kind == "icloud-account") {
                     on press: close_forms.then(set(cloud_kind, "icloud-account"))
                 }
-            }
-            ui.Button("Connect", icon: .plus, toggled: form and editing == "") {
-                on press: close_forms.then(set(form, true))
-            }
-        }
-        ui.MenuButton(
-            if kind == .calendar { "Add a calendar account" } else { "Add an account" },
-            icon: .plus,
-        ) {
-            if kind == .none {
-                ui.MenuItem("Email", checked: form and editing == "") {
-                    on choose: close_forms.then(set(form, true))
+                ui.Button("Email", icon: .mail, toggled: form and editing == "") {
+                    on press: close_forms.then(set(form, true))
                 }
             }
-            ui.MenuItem("Calendar server (CalDAV)", checked: cloud_kind == "caldav") {
-                on choose: close_forms.then(set(cloud_kind, "caldav"))
-            }
-            for storage in [
-                "nextcloud",
-                "google-drive",
-                "onedrive",
-                "dropbox",
-                "icloud-drive",
-                "webdav",
-                "sftp",
-                "smb",
-                "ftps",
-            ] {
-                if kind == .none or storage == "nextcloud" {
-                    ui.MenuItem(
-                        if storage == "nextcloud" {
-                            "Nextcloud"
-                        } else if storage == "google-drive" {
-                            "Google Drive"
-                        } else if storage == "onedrive" {
-                            "OneDrive"
-                        } else if storage == "dropbox" {
-                            "Dropbox"
-                        } else if storage == "icloud-drive" {
-                            "iCloud Drive"
-                        } else if storage == "sftp" {
-                            "SFTP server"
-                        } else if storage == "smb" {
-                            "Windows share (SMB)"
-                        } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
-                        checked: cloud_kind == storage,
-                    ) {
-                        on choose: close_forms.then(set(cloud_kind, storage))
+            ui.MenuButton(
+                if kind == .calendar { "Add a calendar account" } else { "Add an account" },
+                icon: .plus,
+            ) {
+                if kind == .none {
+                    ui.MenuItem("Email", checked: form and editing == "") {
+                        on choose: close_forms.then(set(form, true))
+                    }
+                }
+                ui.MenuItem("Calendar server (CalDAV)", checked: cloud_kind == "caldav") {
+                    on choose: close_forms.then(set(cloud_kind, "caldav"))
+                }
+                for storage in [
+                    "nextcloud",
+                    "google-drive",
+                    "onedrive",
+                    "dropbox",
+                    "icloud-drive",
+                    "webdav",
+                    "sftp",
+                    "smb",
+                    "ftps",
+                ] {
+                    if kind == .none or storage == "nextcloud" {
+                        ui.MenuItem(
+                            if storage == "nextcloud" {
+                                "Nextcloud"
+                            } else if storage == "google-drive" {
+                                "Google Drive"
+                            } else if storage == "onedrive" {
+                                "OneDrive"
+                            } else if storage == "dropbox" {
+                                "Dropbox"
+                            } else if storage == "icloud-drive" {
+                                "iCloud Drive"
+                            } else if storage == "sftp" {
+                                "SFTP server"
+                            } else if storage == "smb" {
+                                "Windows share (SMB)"
+                            } else if storage == "ftps" { "FTPS server" } else { "WebDAV" },
+                            checked: cloud_kind == storage,
+                        ) {
+                            on choose: close_forms.then(set(cloud_kind, storage))
+                        }
                     }
                 }
             }

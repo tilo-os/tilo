@@ -609,7 +609,7 @@ view appearance_pane(s: Settings) {
                 shows_value: true,
             )
         }
-        setting("Accent", "The colour presses and selections take; empty follows the theme") {
+        setting("Accent", "The colour presses and selections take") {
             stack(gap: .tight) {
                 ui.ColorSwatchPicker(
                     swatches: [
@@ -639,7 +639,7 @@ view appearance_pane(s: Settings) {
                 }
             }
         }
-        setting("Interface face", "The typeface the desktop is drawn in; empty follows the theme") {
+        setting("Interface face", "The typeface the desktop is drawn in") {
             ui.ToggleGroup(selected: ui_face_index(a.ui_face), label: "Interface face") {
                 ui.Segment("Follow the theme") {
                     on press: settings.set_ui_face(a, .none)
@@ -660,8 +660,11 @@ view appearance_pane(s: Settings) {
             secondary: true,
         )
         row(gap: .related, align: .start, wrap: true) {
-            theme_preview("Light mode", a.light_theme)
-            theme_preview("Dark mode", a.dark_theme)
+            theme_preview(
+                "Light mode",
+                if a.light_theme == "" { "tilo-light" } else { a.light_theme },
+            )
+            theme_preview("Dark mode", if a.dark_theme == "" { "tilo-dark" } else { a.dark_theme })
             theme_preview("In use now", "")
         }
     }

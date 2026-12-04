@@ -3258,7 +3258,13 @@ impl BlockEditor {
             let y0 = self.rect.y0 + f64::from(*start) - f64::from(grid.margin_top);
             let sheet_rect = Rect::new(x0, y0, x1, y0 + f64::from(grid.sheet));
             let paper = RoundedRect::from_rect(sheet_rect, 4.0);
-            scene.fill(Fill::NonZero, transform, colors.surfaces.base, None, &paper);
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colors.surfaces.raised,
+                None,
+                &paper,
+            );
             scene.stroke(
                 &Stroke::new(1.0),
                 transform,
@@ -9393,9 +9399,9 @@ impl BlockEditor {
         let natural = std::mem::take(&mut self.stack.tops);
         let mut shifted = Vec::with_capacity(natural.len());
         let mut shifts = Vec::with_capacity(natural.len());
-        let mut pages = vec![0.0];
-        let mut page_start = 0.0;
-        let mut shift = 0.0;
+        let mut pages = vec![margin];
+        let mut page_start = margin;
+        let mut shift = margin;
         for (index, (top, height)) in natural.iter().zip(&self.stack.heights).enumerate() {
             let at = top + shift;
             // A picture asks for the room it takes beside the rows, so one that does not fit
@@ -9418,7 +9424,8 @@ impl BlockEditor {
             .tops
             .last()
             .zip(self.stack.heights.last())
-            .map_or(0.0, |(top, height)| top + height);
+            .map_or(0.0, |(top, height)| top + height)
+            .max(page_start + content + bottom);
         self.stack.pages = PageGrid {
             pages,
             sheet: paper_height * PIXELS_PER_POINT * scale,

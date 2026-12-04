@@ -1489,12 +1489,14 @@ view notebook_tags(nb: Notebook, chosen: State<Text>, open_note: State<Option<No
         if nb.tags.is_empty() {
             text("No tags yet", role: .caption, secondary: true)
         } else {
-            row(gap: .tight, wrap: true) {
+            row(gap: .tight, align: .center, wrap: true) {
                 for tag in nb.tags {
-                    ui.Chip(tag.name, icon: .tag) {
-                        on press: set(chosen, tag.name).then(set(open_note, .none))
+                    row(gap: .tight, align: .center) {
+                        ui.Chip(tag.name, icon: .tag) {
+                            on press: set(chosen, tag.name).then(set(open_note, .none))
+                        }
+                        text("{tagged_count(nb, tag)}", role: .caption, secondary: true)
                     }
-                    text("{tagged_count(nb, tag)}", role: .caption, secondary: true)
                 }
             }
         }
@@ -1800,15 +1802,6 @@ template view note_page(
                     on press: copy_link(n)
                 }
             }
-            // Who reacted to the note, a pill per emoji: a press is the person's own reaction
-            // with it, and the add button opens the picker. The reactions it had in the native
-            // Notes app stand under them, naming how many reacted with each and no one here.
-            ui.Reactions(reactions: n.reactions) {
-                on toggle(e): react(n, e)
-            }
-            if n.reacted != "" {
-                text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)
-            }
         }
         // What `[[` offers: the notebook's notes that hold what is typed in it, asked of the
         // store as it is typed and handed a page at a time, and none at all while the picker is
@@ -1847,6 +1840,15 @@ template view note_page(
         }
         for f in refused_pictures(n) {
             ui.StatusLine(f, status: .warning)
+        }
+        // Who reacted to the note, a pill per emoji: a press is the person's own reaction
+        // with it, and the add button opens the picker. The reactions it had in the native
+        // Notes app stand under them, naming how many reacted with each and no one here.
+        ui.Reactions(reactions: n.reactions) {
+            on toggle(e): react(n, e)
+        }
+        if n.reacted != "" {
+            text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)
         }
         if not backlinks.is_empty() {
             section("Backlinks ({backlinks.len()})") {

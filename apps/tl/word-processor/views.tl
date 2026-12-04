@@ -316,7 +316,7 @@ template view toolbar(
     pending_changes: Int,
 ) {
     ui.Toolbar {
-        ui.ToolbarButton("Style", icon: .heading_1, priority: 26) {
+        ui.ToolbarButton("Style", icon: .type, priority: 26) {
             menu: {
                 for name in d.body.style_names() {
                     ui.MenuItem(name) {
@@ -359,7 +359,7 @@ template view toolbar(
         ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 16) {
             on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
         }
-        ui.ToolbarButton("Heading 3", priority: 15) {
+        ui.ToolbarButton("Heading 3", priority: 4) {
             on press: set(asked, asked + 1).then(set(format_ask, "heading:3:{asked + 1}"))
         }
         ui.ToolbarButton("Body text", icon: .text_cursor, priority: 14) {
@@ -1247,15 +1247,17 @@ view status_band(
     let read_mins = if words <= 0 { 0 } else { (words + 199) / 200 }
     row(gap: .related, align: .center, padding: .related, wrap: true) {
         text("{words} words", role: .caption, secondary: true)
-        text("·", role: .caption, secondary: true)
-        text("{d.body.text.len()} characters", role: .caption, secondary: true)
-        if words > 0 {
+        if not space.compact {
             text("·", role: .caption, secondary: true)
-            text(
-                if words < 200 { "< 1 min read" } else { "{read_mins} min read" },
-                role: .caption,
-                secondary: true,
-            )
+            text("{d.body.text.len()} characters", role: .caption, secondary: true)
+            if words > 0 {
+                text("·", role: .caption, secondary: true)
+                text(
+                    if words < 200 { "< 1 min read" } else { "{read_mins} min read" },
+                    role: .caption,
+                    secondary: true,
+                )
+            }
         }
         if page_count > 0 {
             text("·", role: .caption, secondary: true)
@@ -1269,8 +1271,10 @@ view status_band(
             text("·", role: .caption, secondary: true)
             text("{pending_changes} changes", role: .caption, secondary: true)
         }
-        text("·", role: .caption, secondary: true)
-        text(d.paper, role: .caption, secondary: true)
+        if not space.compact {
+            text("·", role: .caption, secondary: true)
+            text(d.paper, role: .caption, secondary: true)
+        }
         spacer()
         row(gap: .tight, align: .center) {
             ui.Button("Zoom out", icon: .zoom_out, icon_only: true, role: .plain, size: .small) {
