@@ -1792,8 +1792,8 @@ mod cases {
             let window = s.window();
             let look = of_kind(window.tree(), "ui.Segment")
                 .into_iter()
-                .find(|segment| segment.props.get("label").and_then(Value::as_text) == Some("Look"))
-                .expect("the Look tab");
+                .find(|segment| segment.props.get("label").and_then(Value::as_text) == Some("Color"))
+                .expect("the Color tab");
             let look = look.key.clone();
             let opened = window.fire_with(&look, "press", None);
             assert!(matches!(opened, Ok(InvokeOutcome::Done(_))), "{opened:?}");
