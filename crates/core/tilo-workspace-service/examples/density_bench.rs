@@ -19,12 +19,22 @@
     clippy::print_stdout,
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
+    clippy::cast_sign_loss,
+    clippy::similar_names,
+    clippy::doc_markdown,
+    clippy::string_slice,
+    clippy::arithmetic_side_effects,
+    clippy::map_unwrap_or,
+    clippy::unnecessary_sort_by,
+    clippy::needless_pass_by_value,
+    clippy::too_many_lines,
+    clippy::single_match_else,
+    clippy::indexing_slicing,
+    reason = "standalone benchmark harness"
 )]
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use ed25519_dalek::SigningKey;
 use serde_json::json;
@@ -145,7 +155,7 @@ fn print_fd_summary() {
     println!();
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "optional helper for grant-scoped benchmark runs")]
 fn make_agent_grants(
     ws_id: &str,
     person: &str,
