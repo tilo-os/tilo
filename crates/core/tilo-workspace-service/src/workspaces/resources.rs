@@ -1935,41 +1935,48 @@ impl HostedWorkspace {
             }
             self.resources.undeclared = unresolvable;
             self.resources.looked = (named, heads);
-            {
-                let mut store = self.resources.store_mut();
-                let cache_key = compiled_schema_key(
-                    surfaces,
-                    named,
-                    &self.resources.declared,
-                    &self.resources.declared_ran,
-                );
-                if let Some(compiled) = lookup_compiled_schema(cache_key) {
-                    store.install_compiled_declarations(&compiled);
-                } else {
-                    for (app, surface) in types {
-                        if let Err(error) = store.declare(Schema::of_app(&app, &surface)) {
-                            tracing::error!(%error, "the store keeps the type its surface declared before");
-                        }
-                    }
-                    // A kind an app imports is its own to write, as the join its signed surface
-                    // declares (`reads`), though another app declares the kind.
-                    let apps: std::collections::BTreeSet<String> = surfaces
-                        .resources()
-                        .into_iter()
-                        .map(|(app, _)| app)
-                        .collect();
-                    for app in apps {
-                        for kind in surfaces.reads_of(&app) {
-                            store.declare_import(&app, &kind);
-                        }
-                    }
-                    cache_compiled_schema(cache_key, store.compiled_declarations());
-                }
-            }
+            self.apply_compiled_surfaces(surfaces, named, types);
             // A type that says when it is live lists what the store held before it said so.
             self.resources.publish_live();
         }
         self.resources.store_mut()
+    }
+
+    fn apply_compiled_surfaces(
+        &self,
+        surfaces: &collab_types::app_surface::Surfaces,
+        named: u64,
+        types: Vec<(String, tilo_actions::surface::Surface)>,
+    ) {
+        let mut store = self.resources.store_mut();
+        let cache_key = compiled_schema_key(
+            surfaces,
+            named,
+            &self.resources.declared,
+            &self.resources.declared_ran,
+        );
+        if let Some(compiled) = lookup_compiled_schema(cache_key) {
+            store.install_compiled_declarations(&compiled);
+        } else {
+            for (app, surface) in types {
+                if let Err(error) = store.declare(Schema::of_app(&app, &surface)) {
+                    tracing::error!(%error, "the store keeps the type its surface declared before");
+                }
+            }
+            // A kind an app imports is its own to write, as the join its signed surface
+            // declares (`reads`), though another app declares the kind.
+            let apps: std::collections::BTreeSet<String> = surfaces
+                .resources()
+                .into_iter()
+                .map(|(app, _)| app)
+                .collect();
+            for app in apps {
+                for kind in surfaces.reads_of(&app) {
+                    store.declare_import(&app, &kind);
+                }
+            }
+            cache_compiled_schema(cache_key, store.compiled_declarations());
+        }
     }
 
     /// The types of the versions the workspace ran before the ones it runs, `running` by app,
