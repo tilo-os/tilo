@@ -1,11 +1,13 @@
 //! The workspace identity service's client, over any connected stream.
 
-use std::io::{self, Read, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::sync::Mutex;
 
 use wire_frame::FrameError;
 
 use crate::{NotAvailable, wire};
+
+const CLOSED: &str = "the identity service closed the connection before it answered";
 
 trait BrokerIo: Read + Write + Send {}
 impl<T: Read + Write + Send> BrokerIo for T {}
@@ -40,8 +42,16 @@ impl BrokerSigningIdentity {
     where
         S: Read + Write + Send + 'static,
     {
-        write_frame(&mut stream, &wire::Request::Metadata)?;
-        let answer = metadata_from_reply(read_frame(&mut stream)?)?;
+        // A service that refuses from the handshake alone writes its answer and
+        // closes before the request arrives: that answer is still there to read.
+        let reply = match write_frame(&mut stream, &wire::Request::Metadata) {
+            Err(NotAvailable::ConnectionFailed(error)) if error.kind() == ErrorKind::BrokenPipe => {
+                read_frame(&mut stream)
+                    .map_err(|_| io::Error::new(ErrorKind::BrokenPipe, CLOSED).into())
+            }
+            written => written.and_then(|()| read_frame(&mut stream)),
+        }?;
+        let answer = metadata_from_reply(reply)?;
         Ok(Self {
             metadata: answer.metadata,
             signing_public_key: answer.signing_public_key,
@@ -318,6 +328,61 @@ mod tests {
             error.to_string(),
             "service connection failed: registry unreadable"
         );
+    }
+
+    /// The far end of a real socket pair, as a service that writes `answer`, if
+    /// any, and closes before the app has sent its request.
+    #[cfg(unix)]
+    fn closed_after(answer: Option<wire::Response>) -> std::os::unix::net::UnixStream {
+        let (app, mut service) = std::os::unix::net::UnixStream::pair().expect("socket pair");
+        let (closed, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if let Some(answer) = answer {
+                write_frame(&mut service, &answer).expect("answer");
+            }
+            drop(service);
+            closed.send(()).expect("closed");
+        });
+        waited.recv().expect("the service closed");
+        app
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_written_before_the_close_is_read_not_the_write_error() {
+        for (answer, words) in [
+            (
+                wire::Response::Denied("no identity selected for this workspace".into()),
+                "no identity selected for this workspace",
+            ),
+            (
+                wire::Response::Error("registry unreadable".into()),
+                "registry unreadable",
+            ),
+        ] {
+            let error = BrokerSigningIdentity::from_connected_io(closed_after(Some(answer)))
+                .expect_err("refused");
+            assert_eq!(
+                error.to_string(),
+                format!("service connection failed: {words}")
+            );
+            assert_eq!(
+                error_kind::<()>(Err(error)),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_service_that_closes_with_no_answer_is_said_so() {
+        let error =
+            BrokerSigningIdentity::from_connected_io(closed_after(None)).expect_err("closed");
+        assert_eq!(
+            error.to_string(),
+            "service connection failed: the identity service closed the connection before it answered"
+        );
+        assert_eq!(error_kind::<()>(Err(error)), io::ErrorKind::BrokenPipe);
     }
 
     #[test]
