@@ -1940,6 +1940,41 @@ pub(crate) fn dev_build_words(language: Option<&str>, app: &str, builder: &str) 
 }
 
 impl HostedWorkspace {
+    /// File this device's verdict on what its store refused of each member's write of `refused`
+    /// in the copy, as [`Self::refused`] files the rules' verdict, for a replay to keep before it
+    /// sends it ([`Workspaces::keep_replayed`]). Whether it filed any: a member's copy files none,
+    /// as [`Workspaces::file_store_refusals`] says.
+    pub(super) fn refuse_stored(
+        &mut self,
+        (cert, key): (&tilo_user_identity::DeviceCert, &ed25519_dalek::SigningKey),
+        refused: Vec<StoreRefused>,
+    ) -> bool {
+        if self.member.is_some() {
+            return false;
+        }
+        let refused = refused
+            .into_iter()
+            .filter(|refused| refused.envelope.author.as_bytes() != &cert.device_public_key);
+        let filed = self.change_sent(|peer| {
+            let (mut filed, now) = (false, tilo_clock::wall());
+            for refused in refused {
+                let (at, why) = (
+                    (refused.app.as_str(), refused.doc.as_str()),
+                    &refused.refusal,
+                );
+                let changes = (&refused.envelope, refused.changes);
+                filed |= peer
+                    .workspace_mut()
+                    .refuse_changes(cert, at, changes, why, key, now)?;
+            }
+            Ok::<_, String>(filed)
+        });
+        filed.unwrap_or_else(|error| {
+            tracing::warn!(workspace = %self.workspace(), %error, "the host did not file its store's refusal of a member's write");
+            false
+        })
+    }
+
     /// The changes the verdicts `by`, this device, filed on the writes of `message`'s author to
     /// its document name that the store still lacks, when there are any. A later write of the
     /// same author landing says nothing of a record the store refused: its other records may be
@@ -3060,6 +3095,18 @@ impl Workspaces {
         author: [u8; 32],
         message: &neighbour_wire::NeighbourMsg,
     ) -> Restored {
+        (self.replay_judged(hosted, author, message, &mut Vec::new())).await
+    }
+
+    /// [`Self::replay_resource_write`], adding what the store refused of the write to `refused`
+    /// for the holder to file.
+    pub(super) async fn replay_judged(
+        &self,
+        hosted: &mut HostedWorkspace,
+        author: [u8; 32],
+        message: &neighbour_wire::NeighbourMsg,
+        refused: &mut Vec<StoreRefused>,
+    ) -> Restored {
         let neighbour_wire::NeighbourMsg::AppDocument {
             app_id,
             document_id,
@@ -3088,7 +3135,7 @@ impl Workspaces {
                 envelope,
                 readers.as_deref(),
                 false,
-                &mut Vec::new(),
+                refused,
             )
             .await
         {

@@ -359,21 +359,33 @@ impl Inner {
 
 /// What the write `refusal` names did, as History says it ("Imported 10 tasks"): read off this
 /// device's own copy of the record, which holds the write the other device refused, by the first
-/// change the verdict names. `None` where this device holds none of them, or none names an
-/// action.
+/// change the verdict names. A device that keeps the record's store can refuse some changes of
+/// an action and take the rest, so the action's changes the verdict names are counted against
+/// all it made. `None` where this device holds none of them, or none names an action.
 #[cfg(target_os = "linux")]
 fn refused_action(
     held: &dyn Reads,
     workspace: &str,
     refusal: &neighbour_wire::WriteRefusal,
-) -> Option<String> {
+) -> Option<crate::notices::RefusedAction> {
     let mut document = held.document(&refusal.app, workspace, &refusal.record)?;
-    refusal.changes.iter().find_map(|hash| {
+    let (stamp, said) = refusal.changes.iter().find_map(|hash| {
         let change = document.get_change_by_hash(&automerge::ChangeHash(*hash))?;
         let stamp = tilo_actions::stamp::Stamp::of(&change)?;
         let said = ui::history_source::sentence::sentence(&stamp.action_context());
-        (!said.trim().is_empty()).then_some(said)
-    })
+        (!said.trim().is_empty()).then_some((stamp, said))
+    })?;
+    let (mut refused, mut of) = (0_usize, 0_usize);
+    for change in document.get_changes(&[]) {
+        if tilo_actions::stamp::Stamp::of(&change)
+            .is_some_and(|its| its.invocation == stamp.invocation)
+        {
+            of = of.saturating_add(1);
+            refused =
+                refused.saturating_add(usize::from(refusal.changes.contains(&change.hash().0)));
+        }
+    }
+    Some(crate::notices::RefusedAction { said, refused, of })
 }
 
 /// How often a session with nothing new looks again for a model the person may have configured.
@@ -553,7 +565,7 @@ impl Activity {
             notifications.tell(&crate::notices::refused_write_notice(
                 &label,
                 refusal.reason,
-                action.as_deref(),
+                action.as_ref(),
             ));
         }
         told.retain(|key| lasting.contains(key));
@@ -1573,19 +1585,8 @@ mod tests {
         };
         let action = super::refused_action(&held, KITCHEN, &refusal(vec![change.0]))
             .expect("the refused change names its action here");
-        let told = crate::notices::refused_write_notice(
-            "Studio",
-            neighbour_wire::RefusalReason::Forbidden,
-            Some(&action),
-        );
-        assert_eq!(
-            told.title,
-            format!("Studio didn\u{2019}t take \u{201c}{action}\u{201d}")
-        );
-        assert_eq!(
-            super::refused_action(&held, KITCHEN, &refusal(vec![[9; 32]])),
-            None
-        );
+        assert_eq!(action.refused, action.of, "the whole action was refused");
+        assert!(super::refused_action(&held, KITCHEN, &refusal(vec![[9; 32]])).is_none());
         let unnamed = crate::notices::refused_write_notice(
             "Studio",
             neighbour_wire::RefusalReason::Forbidden,

@@ -121,6 +121,7 @@ send-to-refused-title = Not sent to { $to }
 refused-write-app = Changes
 refused-write-title = { $device } didn’t take your change
 refused-write-action-title = { $device } didn’t take “{ $action }”
+refused-write-part-title = { $device } didn’t take { $refused } of the { $of } changes in “{ $action }”
 refused-write-body = Your change stays on the devices that took it: { $reason }.
 refused-write-not-your-step = You can only undo your own changes here.
 

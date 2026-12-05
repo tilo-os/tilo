@@ -668,14 +668,23 @@ pub(crate) fn reason_in_words(reason: neighbour_wire::RefusalReason) -> String {
     })
 }
 
+/// What a refused write did, as History says it ("Imported 10 tasks"), and how many of the
+/// changes it made the refusing device didn't take, of all of them.
+pub(crate) struct RefusedAction {
+    pub(crate) said: String,
+    pub(crate) refused: usize,
+    pub(crate) of: usize,
+}
+
 /// The notice that a device stopped taking one of this device's writes, and why: waiting changes
 /// nothing, so the change stays on the devices that took it. Undoing a step another member made
 /// is refused for a reason the person can act on, so it says only that. `action` is what the
-/// write did, as History says it, where this device can tell: the title names it.
+/// write did, where this device can tell: the title names it, and how many of its changes the
+/// device didn't take when it took the others.
 pub(crate) fn refused_write_notice(
     device: &str,
     reason: neighbour_wire::RefusalReason,
-    action: Option<&str>,
+    action: Option<&RefusedAction>,
 ) -> Notice {
     let body = match reason {
         neighbour_wire::RefusalReason::NotYourStep => t("refused-write-not-your-step"),
@@ -688,9 +697,21 @@ pub(crate) fn refused_write_notice(
         t("refused-write-app"),
         2,
         match action {
+            Some(action) if action.refused < action.of => t_args(
+                "refused-write-part-title",
+                &[
+                    ("device", device.into()),
+                    ("refused", action.refused.into()),
+                    ("of", action.of.into()),
+                    ("action", action.said.as_str().into()),
+                ],
+            ),
             Some(action) => t_args(
                 "refused-write-action-title",
-                &[("device", device.into()), ("action", action.into())],
+                &[
+                    ("device", device.into()),
+                    ("action", action.said.as_str().into()),
+                ],
             ),
             None => t_args("refused-write-title", &[("device", device.into())]),
         },
@@ -1394,25 +1415,33 @@ mod tests {
     /// it, in the person's language.
     #[test]
     fn a_refused_write_names_its_action_and_the_device_in_the_persons_language() {
-        let title = || {
-            refused_write_notice(
-                "Studio",
-                neighbour_wire::RefusalReason::Forbidden,
-                Some("Imported 10 tasks"),
-            )
-            .title
+        let title = |refused| {
+            let said = "Imported 10 tasks".to_owned();
+            let action = RefusedAction {
+                said,
+                refused,
+                of: 10,
+            };
+            let forbidden = neighbour_wire::RefusalReason::Forbidden;
+            refused_write_notice("Studio", forbidden, Some(&action)).title
         };
-        let english = title();
+        let english = [title(10), title(3)];
         tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
-        let german = title();
+        let german = [title(10), title(3)];
         tilo_ui_base::i18n::I18nManager::set_locale("en-US");
         assert_eq!(
             english,
-            "Studio didn\u{2019}t take \u{201c}Imported 10 tasks\u{201d}"
+            [
+                "Studio didn\u{2019}t take \u{201c}Imported 10 tasks\u{201d}",
+                "Studio didn\u{2019}t take 3 of the 10 changes in \u{201c}Imported 10 tasks\u{201d}"
+            ]
         );
         assert_eq!(
             german,
-            "Studio hat \u{201e}Imported 10 tasks\u{201c} nicht angenommen"
+            [
+                "Studio hat \u{201e}Imported 10 tasks\u{201c} nicht angenommen",
+                "Studio hat 3 der 10 \u{c4}nderungen in \u{201e}Imported 10 tasks\u{201c} nicht angenommen"
+            ]
         );
     }
 

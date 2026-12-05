@@ -1707,9 +1707,12 @@ impl Workspaces {
             let followed = self
                 .follow_kept_checked(workspace, retained.author, message.clone())
                 .await;
-            let restored = self
-                .replay_resource_write(workspace, retained.author, &message)
-                .await;
+            let (mut stored, author) = (Vec::new(), retained.author);
+            let restored = (self.replay_judged(workspace, author, &message, &mut stored)).await;
+            // What the store refused goes out with the replay's other verdicts, the copy kept.
+            let filed =
+                workspace.refuse_stored((&self.inner.host.cert, &self.inner.host.key), stored);
+            (changed, verdicts) = (changed | filed, verdicts | filed);
             if let super::resources::Restored::Waiting(metadata) = restored {
                 // The oldest epoch kept waiting is the one to wait for: a key history arrives
                 // from the oldest epoch outward, so the newer waits open after it.

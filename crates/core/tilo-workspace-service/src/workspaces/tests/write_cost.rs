@@ -22,6 +22,7 @@ const NOTE: &str = "test.write-cost.Note";
 const TAG: &str = "test.write-cost.Tag";
 /// Kinds a later version of the app declares, which the host's store does not yet.
 const LATER: &str = "test.write-cost.Later";
+const LAST: &str = "test.write-cost.Last";
 
 /// The app's surface: two kinds whose text a member writes, as a package publishes it.
 fn surface() -> Vec<u8> {
@@ -1140,6 +1141,86 @@ async fn a_write_the_store_lost_is_taken_on_a_replay_and_its_verdict_clears() {
     fixture.server.shutdown().await;
 }
 
+/// Each write of one author to a store document keeps its own verdict on what the store refused
+/// of it, under its own reason: a replay that takes one write clears that write's verdict alone,
+/// and one that waits stands beside one for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_write_keeps_its_own_store_verdict_until_the_store_takes_it() {
+    use crate::workspace_documents::RetainedBody;
+    use neighbour_wire::RefusalReason::{Malformed, MissingDependency};
+    let fixture = fixture().await;
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    runs_app(workspaces, &fixture.workspace, APP).await.unwrap();
+    let lost = async |puts: std::ops::Range<usize>, later: &str, misclaimed: Option<usize>| {
+        let (body, changes, doc) = later_write(&fixture, puts, later, misclaimed).await;
+        let absorbed = workspaces.absorb_member_write(&fixture.workspace, fixture.author, &body);
+        absorbed.await.unwrap();
+        let Ok(neighbour_wire::NeighbourMsg::AppDocument { envelope, .. }) =
+            postcard::from_bytes(&body)
+        else {
+            panic!("a record write")
+        };
+        (body, (envelope.seq, changes[1].hash().0), doc)
+    };
+    let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+    let replay = async |body: Vec<u8>| {
+        let retained = RetainedBody {
+            author: fixture.author,
+            body,
+        };
+        let whole = crate::workspaces::follow::Replayed::Whole;
+        (workspaces.recall_retained(&mut *held.lock().await, vec![retained], whole)).await;
+    };
+    let verdicts = async |doc: &str| {
+        let held = (held.lock().await.peer().workspace()).own_write_refusals(
+            host,
+            (APP, doc),
+            fixture.author,
+        );
+        (held.into_iter())
+            .map(|v| (v.seq, v.reason, v.changes))
+            .collect::<BTreeSet<_>>()
+    };
+    // The first write's later record waits for its kind; the second's claims another kind than
+    // it writes, which the store refuses for good on arrival, before it reads the kind.
+    let (first, (one, x), doc) = lost(0..2, LATER, None).await;
+    let (second, (two, y), _) = lost(2..4, LATER, Some(1)).await;
+    let judged = [(one, MissingDependency, vec![x]), (two, Malformed, vec![y])];
+    assert_eq!(
+        verdicts(&doc).await,
+        BTreeSet::from(judged.clone()),
+        "a verdict per write, each under its reason"
+    );
+    // The store comes to declare the later kind: a replay of the second write refuses it as
+    // before, and leaves the first write's verdict as it is.
+    declare_later(&fixture, LATER).await;
+    replay(second).await;
+    assert_eq!(
+        verdicts(&doc).await,
+        BTreeSet::from(judged),
+        "each under its reason"
+    );
+    replay(first).await;
+    let taken = [(two, Malformed, vec![y])];
+    assert_eq!(
+        verdicts(&doc).await,
+        BTreeSet::from(taken),
+        "the store took the first write"
+    );
+    let (_, (three, z), _) = lost(4..6, LAST, None).await;
+    let kept = [
+        (two, Malformed, vec![y]),
+        (three, MissingDependency, vec![z]),
+    ];
+    assert_eq!(
+        verdicts(&doc).await,
+        BTreeSet::from(kept),
+        "for good beside waiting"
+    );
+    drop(held);
+    fixture.server.shutdown().await;
+}
+
 /// That its rules refused a write for good the device keeps in its own store, and a start's
 /// replay passes over the write by it. Without it (lost, or a store a release before kept) the
 /// write is judged once more: refused again, its verdict as it was, and the record back.
@@ -1293,6 +1374,76 @@ async fn a_write_the_rules_took_is_replayed_after_their_verdict_on_a_later_one_c
             .store_of(&mut hosted)
             .has_change(&doc, &changes[1].hash()),
         "the replay took the waiting record"
+    );
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
+
+/// A replay settles the store's verdicts on the writes it takes in the host's copy and keeps the
+/// copy once, after them all, before anything goes out: no write of the workspace's file and
+/// send per verdict, under the workspace's lock, at a start that takes hundreds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replay_keeps_its_store_verdicts_with_the_copy_once() {
+    use crate::workspace_documents::RetainedBody;
+    let fixture = fixture().await;
+    let (workspaces, host) = (&fixture.workspaces, &fixture.host_cert);
+    runs_app(workspaces, &fixture.workspace, APP).await.unwrap();
+    let mut retained = Vec::new();
+    let mut doc = String::new();
+    for puts in [0..2, 2..4] {
+        let (body, _, record) = later_write(&fixture, puts, LATER, None).await;
+        let absorbed = workspaces.absorb_member_write(&fixture.workspace, fixture.author, &body);
+        absorbed.await.unwrap();
+        let author = fixture.author;
+        retained.push(RetainedBody { author, body });
+        doc = record;
+    }
+    let verdicts = |hosted: &HostedWorkspace| {
+        (hosted.peer().workspace()).own_write_refusals(host, (APP, &doc), fixture.author)
+    };
+    let held = workspaces.workspace(&fixture.workspace).await.unwrap();
+    let mut hosted = held.lock().await;
+    let reasons: Vec<_> = verdicts(&hosted)
+        .iter()
+        .map(|verdict| verdict.reason)
+        .collect();
+    let waits = neighbour_wire::RefusalReason::MissingDependency;
+    assert_eq!(
+        reasons,
+        [waits, waits],
+        "the holder's verdict on each write"
+    );
+    // A copy that lost its verdicts while the store still lacks the records: the replay files
+    // them again, and keeps the copy once with them.
+    let (last, now) = (verdicts(&hosted)[1].seq, std::time::SystemTime::now());
+    (hosted.change_sent(|peer| {
+        let at = peer.workspace_mut();
+        at.clear_own_write_refusal(
+            host,
+            APP,
+            &doc,
+            fixture.author,
+            last,
+            &fixture.host_key,
+            now,
+        )
+    }))
+    .unwrap();
+    assert_eq!(verdicts(&hosted), [], "the verdicts lost");
+    hosted.record_change = usize::MAX;
+    let whole = crate::workspaces::follow::Replayed::Whole;
+    (workspaces.recall_retained(&mut hosted, retained.clone(), whole)).await;
+    assert_eq!(verdicts(&hosted).len(), 2, "the replay files both again");
+    assert_eq!(hosted.record_change, usize::MAX, "no keep per verdict");
+    drop(hosted);
+    declare_later(&fixture, LATER).await;
+    let mut hosted = held.lock().await;
+    (workspaces.recall_retained(&mut hosted, retained, whole)).await;
+    assert_eq!(verdicts(&hosted), [], "the replay took both writes");
+    assert_eq!(
+        hosted.record_change,
+        usize::MAX,
+        "no keep of its own per verdict"
     );
     drop(hosted);
     fixture.server.shutdown().await;

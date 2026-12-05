@@ -1633,6 +1633,96 @@ async fn a_joined_device_reads_a_record_when_its_surface_is_declared_after() {
     home.shutdown().await;
 }
 
+/// The home device writes a record of a kind only its later version declares into a document the
+/// desk holds, and the desk's store, at the version before, refuses it, live and on a replay: the
+/// store lacks it, so a verdict on it would stay. The desk files none, as only the device holding
+/// the workspace judges a member's write.
+#[tokio::test]
+async fn a_joined_copy_files_no_verdict_on_what_its_store_refused() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, desk, workspace, children) =
+        nested_app_and_children(home_dir.path(), desk_dir.path()).await;
+    declare_surface_beyond_versions(
+        home.workspaces(),
+        &workspace,
+        NESTED_APP,
+        &nested_surface(true),
+    )
+    .await;
+
+    // The desk's copy is held while the home device writes, so it takes the write in only below.
+    let copy = desk.workspaces().workspace(&workspace).await.unwrap();
+    let held = copy.lock().await;
+    let later = (LATER, "later");
+    write_child_of(
+        home.workspaces(),
+        &workspace,
+        NESTED_APP,
+        later,
+        "parent",
+        "later",
+    )
+    .await;
+    drop(held);
+    let home_id = WorkspaceId::parse(&workspace).expect("a workspace id");
+    let frames = (home
+        .workspaces()
+        .workspace_documents()
+        .retained(home_id)
+        .await)
+        .expect("the home device keeps what it wrote");
+    let write = (frames.iter().rev())
+        .find(|frame| {
+            matches!(
+                neighbour_wire::NeighbourMsg::decode(&frame.body),
+                Ok(neighbour_wire::NeighbourMsg::AppDocument { document_id, .. })
+                    if document_id == children
+            )
+        })
+        .expect("the home device's write");
+    let heads = async |at: &TestHost| {
+        let state = at.workspaces().workspace(&workspace).await.unwrap();
+        (at.workspaces().store_of(&mut *state.lock().await)).heads_of(&children)
+    };
+    let written = heads(&home).await;
+    // The home device is gone before the desk files anything, as it would answer the desk's
+    // verdict and withdraw it before the desk is read.
+    home.shutdown().await;
+    let filed = async |what: &str| {
+        let filed = copy.lock().await.peer().workspace().write_refusals();
+        assert!(
+            filed.is_empty(),
+            "the desk files {filed:?} on what its store refused {what}"
+        );
+    };
+    desk.workspaces()
+        .absorb_member_write(&workspace, write.author, &write.body)
+        .await
+        .expect("the desk takes the write in");
+    assert_ne!(
+        heads(&desk).await,
+        written,
+        "the desk's store lacks the later record"
+    );
+    filed("live").await;
+    let whole = crate::workspaces::follow::Replayed::Whole;
+    let retained = crate::workspace_documents::RetainedBody {
+        author: write.author,
+        body: write.body.clone(),
+    };
+    let mut hosted = copy.lock().await;
+    (desk
+        .workspaces()
+        .recall_retained(&mut hosted, vec![retained], whole))
+    .await;
+    drop(hosted);
+    filed("on a replay").await;
+    assert_ne!(heads(&desk).await, written, "and after a replay");
+    assert!(reads_record(desk.workspaces(), &workspace, (CHILD, "child")).await);
+    assert!(!reads_record(desk.workspaces(), &workspace, later).await);
+    desk.shutdown().await;
+}
+
 /// The app whose parent record holds children, and the kind its later version adds.
 const NESTED_APP: &str = "test.nested";
 const PARENT: &str = "tl.test.nested.Parent";
