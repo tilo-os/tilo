@@ -1182,7 +1182,9 @@ fn serve_device(
         // A login the device's own actions answer while this part runs is taken in by it, rather
         // than at its next start.
         device.serving(&session);
-        serve_the_started(&session, native, person, stop)?;
+        // The endpoint this daemon binds, named to the shell it starts: the one place it reaches
+        // it at again, whatever a request names.
+        serve_the_started(&session, native, &native_socket(profile)?, person, stop)?;
         // A part serves from here: a stop told now is the part's to take up, with its folders to
         // unmount and its trees to keep.
         stop.serving(true);
@@ -1342,6 +1344,7 @@ fn closing_busy() -> Option<Duration> {
 fn serve_the_started(
     session: &Arc<Daemon>,
     native: &Native,
+    native_socket: &Path,
     person: &Person,
     stop: &crate::device::serve::Stop,
 ) -> io::Result<()> {
@@ -1377,9 +1380,10 @@ fn serve_the_started(
     native.serve_apps(app_take(session));
     #[cfg(unix)]
     session.hand_apps_their_lines();
-    native
-        .seats
-        .serve(Arc::new(PersonShells(Arc::downgrade(session))));
+    native.seats.serve(Arc::new(PersonShells(
+        Arc::downgrade(session),
+        native_socket.to_path_buf(),
+    )));
     // A workspace VM's tenant reaches the same workspace as the person's unnamed agent, at the
     // socket its keeper made for it alone.
     if let Some(tenant) = native.tenant.get() {
@@ -1414,8 +1418,9 @@ fn status_of(session: &Arc<Daemon>) -> Arc<dyn Fn() -> Status + Send + Sync> {
 }
 
 /// What the daemon does for its person's shells: the link a session root starts at their
-/// sign-in is admitted by, and the shell it starts itself when it runs as their own account.
-struct PersonShells(std::sync::Weak<Daemon>);
+/// sign-in is admitted by, and the shell it starts itself when it runs as their own account. The
+/// path is the native endpoint this daemon binds, which a shell it starts reaches it at again.
+struct PersonShells(std::sync::Weak<Daemon>, PathBuf);
 
 impl PersonShells {
     fn daemon(&self) -> io::Result<Arc<Daemon>> {
@@ -1475,6 +1480,10 @@ impl crate::seats::Shells for PersonShells {
         let mut command = std::process::Command::new(shell_program()?);
         command.args(args).stdin(std::process::Stdio::null());
         the_shells_environment(&mut command, env);
+        // The endpoint this daemon binds is the one place the shell it starts reaches it at
+        // again: named after the request's environment is taken, so a program that named another
+        // places no link, neither this one nor one the shell asks for after it ends.
+        command.env(tilo_machine::DAEMON_NATIVE_VAR, &self.1);
         daemon.start_shell(command, window.as_ref())
     }
 
@@ -1959,9 +1968,10 @@ pub(crate) fn serve_for_test(
     native.serve_apps(app_take(session));
     native.serve_the_person(the_persons(session, Arc::new(OnceLock::new())));
     native.serve_keys(key_endpoint(session));
-    native
-        .seats
-        .serve(Arc::new(PersonShells(Arc::downgrade(session))));
+    native.seats.serve(Arc::new(PersonShells(
+        Arc::downgrade(session),
+        socket.to_path_buf(),
+    )));
     let listener = tilo_files::native::private::bind_socket(socket)?;
     std::thread::Builder::new()
         .name("tilo-native-test".into())

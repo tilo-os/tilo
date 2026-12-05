@@ -43,20 +43,29 @@ pub use tilo_machine::system_daemon;
 /// directory (`/var/folders/…/T/tilo`) on macOS. A daemon serving a profile named apart keeps
 /// them in a directory of its own beside those ([`profile_sockets`]). Its lock is in the login's
 /// directory, as the device's state is: the profile's own, for a profile named apart
-/// ([`serving_profile`]).
+/// ([`serving_profile`]). A program in a shell reaches the daemon at the endpoint its shell was
+/// given ([`tilo_machine::DAEMON_NATIVE_VAR`]) instead.
 ///
 /// # Errors
 /// The login's directory or the sockets' directory cannot be made, the sockets' directory is not
 /// this account's own, or a socket's path in it is too long for a socket's address.
 pub fn this_computer() -> Result<DaemonPlace, String> {
-    if let Some(profile) = tilo_device_identity::login::daemon::named_profile() {
-        return serving_profile(&profile);
-    }
-    let login = login_here()?;
-    let (sockets, system) = tilo_device_identity::login::daemon::sockets(login.dir())?;
-    Ok(DaemonPlace {
-        system,
-        ..DaemonPlace::at(&sockets, login.dir())
+    let place = if let Some(profile) = tilo_device_identity::login::daemon::named_profile() {
+        serving_profile(&profile)?
+    } else {
+        let login = login_here()?;
+        let (sockets, system) = tilo_device_identity::login::daemon::sockets(login.dir())?;
+        DaemonPlace {
+            system,
+            ..DaemonPlace::at(&sockets, login.dir())
+        }
+    };
+    // A program in a shell reaches the daemon at the endpoint its shell was given
+    // ([`tilo_machine::DAEMON_NATIVE_VAR`]), in place of its account's own: the rest of the place
+    // is the one this account derives.
+    Ok(match tilo_machine::named_daemon_native() {
+        Some(native) => DaemonPlace { native, ..place },
+        None => place,
     })
 }
 

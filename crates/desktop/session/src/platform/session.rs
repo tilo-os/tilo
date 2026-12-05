@@ -180,12 +180,20 @@ impl Session {
             options.shell_link.take(),
             tilo_rt::link().handle(),
         );
-        // A link that ends is asked for again on this computer's own socket, for the same seat:
-        // a daemon that restarts leaves no dead desktop.
+        // A link that ends is asked for again at the endpoint the daemon that started this
+        // session named for it (`TILO_DAEMON_NATIVE`), for the same seat: a daemon that restarts
+        // leaves no dead desktop. A session a daemon did not start is named none and asks at this
+        // computer's own, as does every session before one names an endpoint; a runtime directory
+        // or profile this session's environment otherwise holds places no link.
         let daemon_link = match daemon_link {
             Ok((link, end)) => {
-                if let Ok(place) = tilo_api::daemon::this_computer() {
-                    link.following(end, place.native(), Some(options.wake.handle()));
+                let socket = tilo_machine::named_daemon_native().or_else(|| {
+                    tilo_api::daemon::this_computer()
+                        .ok()
+                        .map(|place| place.native())
+                });
+                if let Some(socket) = socket {
+                    link.following(end, socket, Some(options.wake.handle()));
                 }
                 Ok(link)
             }

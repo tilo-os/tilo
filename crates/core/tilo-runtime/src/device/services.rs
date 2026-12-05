@@ -1774,12 +1774,13 @@ impl Daemon {
     /// # Errors
     /// The shell did not start.
     #[cfg(target_os = "linux")]
+    #[expect(clippy::panic_in_result_fn, reason = "the seat always exists")]
     pub fn start_shell(
         &self,
         mut command: Command,
         window: Option<&runtime_portal::process_link::Descriptor>,
     ) -> io::Result<Child> {
-        use runtime_collab::wire::shell::SHELL_LINK_FD_ENV;
+        use runtime_collab::wire::shell::{SHELL_LINK_FD_ENV, SHELL_MAGIC};
         use std::io::Write as _;
         use std::os::fd::AsRawFd as _;
         /// Where a session's window connection is handed to the shell it starts.
@@ -1788,8 +1789,8 @@ impl Daemon {
         const LINK_FD: i32 = 5;
         // The link is connected now and opened once its seat is known, so it is admitted for the
         // shell's own process and for no other.
-        let secret = self.shell_token();
         let mut link = tilo_socket::connect(self.broker.app_socket())?;
+        let secret = self.shell_token();
         let mut handed = vec![(link.as_raw_fd(), LINK_FD)];
         if let Some(window) = window {
             handed.push((window.as_raw_fd(), WINDOW_FD));
@@ -1800,16 +1801,20 @@ impl Daemon {
         }
         launcher::inherit::hand_down(&mut command, handed, false);
         command.env(SHELL_LINK_FD_ENV, LINK_FD.to_string());
-        let mut child = command.spawn()?;
+        let spawned = command.spawn();
+        let mut child = spawned.inspect_err(|_| self.shell_links.forget(&secret))?;
         let seat = crate::seats::seat_id(crate::seats::own_account(), child.id());
         // The link is this daemon's, and its opening waits below until its seat is known: a shell
         // that reached it first is no link this daemon admits.
-        if !self.shell_links.assign(&secret, seat) {
-            let _ = child.kill();
-            return Err(io::Error::other("the shell's link found no seat"));
+        let assigned = self.shell_links.assign(&secret, seat);
+        assert!(assigned, "the shell's link found no seat");
+        let wrote = link.write_all(SHELL_MAGIC);
+        let wrote = wrote.and_then(|()| link.write_all(&secret));
+        if let Err(error) = wrote {
+            self.shell_links.forget(&secret);
+            let _ = child.kill().and_then(|()| child.wait());
+            return Err(error);
         }
-        link.write_all(runtime_collab::wire::shell::SHELL_MAGIC)?;
-        link.write_all(&secret)?;
         Ok(child)
     }
 

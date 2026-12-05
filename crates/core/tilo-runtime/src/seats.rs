@@ -765,6 +765,16 @@ impl Seats {
             .insert(seat_key(uid, pid), SeatLink::Person { person, device });
     }
 
+    /// The seat `(uid, pid)` acts for `person` from now on: kept for the daemon that serves it
+    /// after a restart, and recorded here as every link its shell is admitted by. `device` says
+    /// whether the person's services serve that seat now.
+    fn seat_is(&self, uid: u32, pid: u32, person: [u8; 32], device: bool) {
+        if let Err(error) = self.remember_seat(uid, pid, person) {
+            tracing::warn!(%error, "a seat's shell link is not kept");
+        }
+        self.record_person(uid, pid, person, device);
+    }
+
     /// The person the seat `(uid, pid)` acts for, when a founding link or a person's link was
     /// admitted for it here: the person its account certified once it made one, or the one its
     /// shell link became.
@@ -1123,30 +1133,23 @@ impl Seats {
         let seats = self.clone();
         Answer::InOrder(Box::pin(async move {
             let started = seats.shells().await.and_then(|shells| {
-                let person = seats.device.person();
-                let serves = person.is_some_and(|person| shells.serves(person));
-                shells
+                let child = shells
                     .start(args, env, window)
-                    .map(|child| (child, person, serves))
-                    .map_err(|error| format!("the shell did not start: {error}"))
+                    .map_err(|error| format!("the shell did not start: {error}"))?;
+                let pid = child.id();
+                // The shell is the seat of the link the daemon handed it: the same process
+                // reaches the person's workspaces again after this daemon restarts.
+                if let Some(person) = seats.device.person() {
+                    seats.seat_is(uid, pid, person, shells.serves(person));
+                }
+                seats
+                    .started
+                    .lock_recover()
+                    .insert(pid, (child, Instant::now()));
+                Ok(pid)
             });
             Ok(Some(match started {
-                Ok((child, person, serves)) => {
-                    let pid = child.id();
-                    // The shell is the seat of the link the daemon handed it: the same process
-                    // reaches the person's workspaces again after this daemon restarts.
-                    if let Some(person) = person {
-                        if let Err(error) = seats.remember_seat(uid, pid, person) {
-                            tracing::warn!(%error, "a started shell's seat is not kept");
-                        }
-                        seats.record_person(uid, pid, person, serves);
-                    }
-                    seats
-                        .started
-                        .lock_recover()
-                        .insert(pid, (child, Instant::now()));
-                    json!({"pid": pid})
-                }
+                Ok(pid) => json!({"pid": pid}),
                 Err(why) => json!({"error": why}),
             }))
         }))
@@ -1267,10 +1270,7 @@ impl Seats {
                 Ok(stream) => stream,
                 Err(error) => return refusal(format!("no shell link: {error}")),
             };
-            if let Err(error) = seats.remember_seat(uid, pid, person) {
-                tracing::warn!(%error, "a seat's shell link is admitted but not kept");
-            }
-            seats.record_person(uid, pid, person, shells.serves(person));
+            seats.seat_is(uid, pid, person, shells.serves(person));
             *handed.lock_recover() = Some(runtime_portal::packet::descriptor_of(stream));
             Ok(Some(json!({"shell": true, "pid": pid})))
         }))
