@@ -47,6 +47,8 @@ dist/apple/build.sh assistant mac --check                # build, sign, and chec
 dist/apple/build.sh assistant iphone --install           # install Tilo Assistant + widget extension on iPhone
 TILO_APPLE_PUSH=1 dist/apple/build.sh assistant iphone   # include APNs push + AssistantNotice extension
 dist/apple/assistant-shots.sh DIR                        # offscreen light/dark Mac + iOS screenshots
+dist/apple/assistant-shots.sh DIR roster                 # native Roster demo, light/dark renders and layout checks
+open "DIR/Roster Demo.app"                               # ⌘1 main chat, ⌘2 board update, ⌘3 usage investigation
 open "target/apple.noindex/shell/mac/Tilo Shell.app"
 ```
 

@@ -7,6 +7,8 @@ import SwiftUI
 // Draws every screen of the assistant to a picture, with nothing on screen.
 //
 //   AssistantShots --words                      the sentences' file, as the bundle carries it
+//   AssistantShots --demo [main|board|usage]    the interactive Roster demo
+//   AssistantShots --roster --out DIR [--check] the three Roster windows in light and dark
 //   AssistantShots --out DIR [--fonts DIR]      (Mac) every screen at the Mac's sizes, light and dark
 //
 // Built for an iPhone it is a small app of its own, which draws every screen at the phone's
@@ -25,8 +27,17 @@ func argument(_ name: String) -> String? {
 #if os(macOS)
 import AppKit
 
+let bundledDemo = Bundle.main.object(forInfoDictionaryKey: "TiloRosterDemo") as? Bool == true
+if CommandLine.arguments.contains("--demo") || (bundledDemo && !CommandLine.arguments.contains("--out")) {
+    let raw = argument("--demo") ?? "main"
+    guard let scene = RosterDrawing(rawValue: raw) else {
+        FileHandle.standardError.write(Data("Choose --demo main, board or usage.\n".utf8))
+        exit(2)
+    }
+    RosterDemo(scene, scratch: try RosterScenes.temporaryDirectory()).run()
+}
 guard let out = argument("--out") else {
-    print("AssistantShots --out DIR [--fonts DIR]")
+    print("AssistantShots --out DIR [--fonts DIR] | --roster --out DIR [--check] [--scale 1|2] | --demo [main|board|usage]")
     exit(2)
 }
 // No icon in the Dock and no window on any screen.
@@ -50,10 +61,18 @@ if CommandLine.arguments.contains("--metrics") {
 }
 let folder = URL(fileURLWithPath: out)
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+if CommandLine.arguments.contains("--roster") {
+    guard let scale = Int(argument("--scale") ?? "2"), [1, 2].contains(scale) else {
+        FileHandle.standardError.write(Data("Choose --scale 1 or 2.\n".utf8))
+        exit(2)
+    }
+    let passed = try await RosterScenes.draw(to: folder, check: CommandLine.arguments.contains("--check"), scale: CGFloat(scale))
+    exit(passed ? 0 : 1)
+}
 for scheme in [ColorScheme.light, .dark] {
     for screen in await Screens.mac(scheme) {
         let name = "\(screen.name)-\(scheme == .dark ? "dark" : "light").png"
-        guard let png = MacPicture.png(of: screen.view, size: screen.size, scheme: scheme) else {
+        guard let png = await MacPicture.png(of: screen.view, size: screen.size, scheme: scheme) else {
             print("FAILED \(name)")
             continue
         }

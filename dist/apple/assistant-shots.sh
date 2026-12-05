@@ -4,6 +4,7 @@
 #
 #   dist/apple/assistant-shots.sh OUT          the Mac's screens into OUT/mac, the iPhone's into OUT/phone
 #   dist/apple/assistant-shots.sh OUT mac      the Mac's alone: drawn by this Mac, in a window never put on a screen
+#   dist/apple/assistant-shots.sh OUT roster   the native Roster demo app and its three checked scenes in both themes
 #   dist/apple/assistant-shots.sh OUT phone    the iPhone's alone: drawn in a simulator that shows no window
 #   dist/apple/assistant-shots.sh OUT told     what the system is handed outside the window, in the same
 #                                              simulator: the notifications with their buttons and the live
@@ -55,7 +56,7 @@ jobs=()
 
 # However a run ends, its simulator does not stay up after it.
 closing() {
-  [ "$what" != mac ] || return 0
+  case "$what" in mac|roster) return 0 ;; esac
   local up
   up="$(xcrun simctl list devices 2>/dev/null | sed -n "s/^ *$simulator_name (\([0-9A-F-]*\)) (Booted).*/\1/p" | head -1)"
   [ -z "$up" ] || xcrun simctl shutdown "$up" >/dev/null 2>&1 || true
@@ -81,6 +82,35 @@ mac() {
   (cd "$here" && xcrun swift build ${jobs[@]+"${jobs[@]}"} --scratch-path "$scratch" --product AssistantShots >&2)
   codesign --force --timestamp=none --sign "$TILO_APPLE_SIGNING_IDENTITY" "$scratch/debug/AssistantShots" >&2
   "$scratch/debug/AssistantShots" --out "$out/mac" --fonts "$fonts"
+}
+
+# Package the interactive scenes separately so they can share the production views and keep
+# their sample data in AssistantDrawing. All files stay in the requested output folder.
+roster() {
+  local scratch="$repo/target/apple.noindex/swiftpm-mac" app="$out/Roster Demo.app"
+  local identity="${TILO_APPLE_SIGNING_IDENTITY:--}"
+  local contents="$app/Contents"
+  (cd "$here" && xcrun swift build -c release ${jobs[@]+"${jobs[@]}"} --scratch-path "$scratch" --product AssistantShots)
+  mkdir -p "$contents/MacOS" "$contents/Resources/en.lproj"
+  cp "$scratch/release/AssistantShots" "$contents/MacOS/AssistantShots"
+  cp "$here/AssistantBundle/en.lproj/Localizable.strings" "$contents/Resources/en.lproj/"
+  cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>AssistantShots</string>
+  <key>CFBundleIdentifier</key><string>so.tilo.assistant.roster-demo</string>
+  <key>CFBundleName</key><string>Roster Demo</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>26.4</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictate a message in the demo.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Turn dictation into a message in the demo.</string>
+  <key>TiloRosterDemo</key><true/>
+</dict></plist>
+PLIST
+  codesign --force --timestamp=none --sign "$identity" "$app"
+  "$contents/MacOS/AssistantShots" --roster --check --out "$out/mac"
 }
 
 # The picture tool as an app of its own for a simulator, with the assistant's widget extension
@@ -314,6 +344,11 @@ keyboard() {
   ! grep -q '^KEYBOARD FAULT' "$out/phone/keyboard-light.txt" "$out/phone/keyboard-dark.txt" || die "the keyboard: a fault, named in the lines above"
 }
 
+if [ "$what" = roster ]; then
+  roster
+  exit 0
+fi
+
 faces
 case "$what" in
   all) mac; phone; told ;;
@@ -325,7 +360,7 @@ case "$what" in
   typing) typing ;;
   place) place ;;
   keyboard) keyboard ;;
-  *) die "mac, phone, told, said, secret, typing, place or keyboard" ;;
+  *) die "mac, roster, phone, told, said, secret, typing, place or keyboard" ;;
 esac
 if [ "$what" != mac ]; then
   xcrun simctl shutdown "$(simulator)" >/dev/null 2>&1 || true

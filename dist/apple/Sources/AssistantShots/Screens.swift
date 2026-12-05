@@ -396,18 +396,29 @@ import AppKit
 /// put on a screen.
 @MainActor
 enum MacPicture {
-    static func png(of view: AnyView, size: CGSize, scheme: ColorScheme, scale: CGFloat = 2) -> Data? {
+    /// Draw active controls and the native insertion point without putting a window on the screen.
+    private final class PictureWindow: NSWindow {
+        override var screen: NSScreen? { NSScreen.screens.first }
+        override var isVisible: Bool { true }
+        override var occlusionState: NSWindow.OcclusionState { [.visible] }
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+    }
+
+    static func png(of view: AnyView, size: CGSize, scheme: ColorScheme, scale: CGFloat = 2,
+                    inspect: ((NSView) -> Void)? = nil) async -> Data? {
         let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         hosting.frame = CGRect(origin: .zero, size: size)
         let look = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         hosting.appearance = look
-        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = PictureWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = look
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
-        // A turn of the run loop, so what settles after the first layout has settled.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        // Leave the main actor free to deliver SwiftUI's on-appear tasks and native focus changes.
+        try? await Task.sleep(for: .milliseconds(500))
         hosting.layoutSubtreeIfNeeded()
         guard let picture = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
@@ -415,7 +426,9 @@ enum MacPicture {
             bytesPerRow: 0, bitsPerPixel: 0)
         else { return nil }
         picture.size = size
+        (window.firstResponder as? NSTextView)?.updateInsertionPointStateAndRestartTimer(true)
         hosting.cacheDisplay(in: hosting.bounds, to: picture)
+        inspect?(hosting)
         window.contentView = nil
         return picture.representation(using: .png, properties: [:])
     }
