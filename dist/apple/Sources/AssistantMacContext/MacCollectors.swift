@@ -105,9 +105,27 @@ public enum MacContextScraper {
             if !n.isEmpty { sections.notes = Array(n.prefix(250)) }
         }
         if enabledSources.contains(.mail) {
-            let ownEmails = Set(((sections.profile?.emails ?? []) + [sections.profile?.gitEmail ?? ""])
+            let discoveredAccounts = MacMigration.discoverLocalEmailAccounts(
+                homeDirectory: env.homeDirectory,
+                meEmails: sections.profile?.emails ?? [],
+                gitEmail: sections.profile?.gitEmail ?? "",
+                displayName: sections.profile?.fullName ?? ""
+            ).map(\.address)
+            let ownEmails = Set(((sections.profile?.emails ?? []) + [sections.profile?.gitEmail ?? ""] + discoveredAccounts)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty })
+                .filter { $0.contains("@") })
+            if var prof = sections.profile {
+                var mergedEmails = prof.emails
+                var seen = Set(mergedEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() })
+                for e in discoveredAccounts {
+                    let norm = e.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if norm.contains("@") && seen.insert(norm).inserted && mergedEmails.count < 12 {
+                        mergedEmails.append(norm)
+                    }
+                }
+                prof.emails = mergedEmails
+                sections.profile = prof
+            }
             let m = collectMail(mailRootPath: env.mailRootPath, ownEmails: ownEmails, now: env.now); if !m.isEmpty { sections.mail = m }
         }
         if enabledSources.contains(.browsing) {
@@ -145,7 +163,36 @@ public enum MacContextScraper {
             let k = fit(items.count) { bytes(Array(items.prefix($0))) <= limit }
             arr = k > 0 ? Array(items.prefix(k)) : nil
         }
-        trim(&sections.contacts); trim(&sections.reminders); trim(&sections.messages); trim(&sections.notes); trim(&sections.mail); trim(&sections.files); trim(&sections.aiChats)
+        trim(&sections.contacts); trim(&sections.reminders); trim(&sections.messages); trim(&sections.notes)
+        if var mail = sections.mail, bytes(mail) > limit {
+            let half = mail.count / 2
+            for i in half..<mail.count where mail[i].body.count > 400 {
+                mail[i].body = String(mail[i].body.prefix(400))
+            }
+            if bytes(mail) > limit {
+                for i in 0..<mail.count where mail[i].body.count > 900 {
+                    mail[i].body = String(mail[i].body.prefix(900))
+                }
+            }
+            if bytes(mail) > limit {
+                let third = mail.count / 3
+                for i in third..<mail.count where !mail[i].body.isEmpty {
+                    mail[i].body = ""
+                }
+            }
+            if bytes(mail) > limit {
+                for i in 0..<mail.count where !mail[i].body.isEmpty {
+                    mail[i].body = String(mail[i].body.prefix(240))
+                }
+            }
+            if bytes(mail) > limit {
+                for i in 0..<mail.count where !mail[i].body.isEmpty {
+                    mail[i].body = ""
+                }
+            }
+            sections.mail = mail
+        }
+        trim(&sections.mail); trim(&sections.files); trim(&sections.aiChats)
         if var cal = sections.calendar, bytes(cal) > limit {
             cal.events = Array(cal.events.prefix(fit(cal.events.count) { var c = cal; c.events = Array(cal.events.prefix($0)); return bytes(c) <= limit }))
             sections.calendar = (cal.calendars.isEmpty && cal.events.isEmpty) ? nil : cal
@@ -336,7 +383,16 @@ public enum MacContextScraper {
             if !m.sender.isEmpty { nameB[m.sender.lowercased(), default: 0] += w / 2 }
         }
         for who in calendar?.frequentCollaborators ?? [] {
-            let l = who.lowercased(); nameB[l, default: 0] += 90; if l.contains("@") { emailB[l, default: 0] += 90 }
+            let l = who.lowercased()
+            if let lt = l.firstIndex(of: "<"), let gt = l[lt...].firstIndex(of: ">") {
+                let nm = l[..<lt].trimmingCharacters(in: .whitespacesAndNewlines)
+                let em = l[l.index(after: lt)..<gt].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !nm.isEmpty { nameB[nm, default: 0] += 90 }
+                if em.contains("@") { emailB[em, default: 0] += 90 }
+            } else {
+                nameB[l, default: 0] += 90
+                if l.contains("@") { emailB[l, default: 0] += 90 }
+            }
         }
         let rescored: [(Int, DeviceContactPayload)] = allRanked.map { entry in
             var s = entry.baseScore
@@ -379,6 +435,24 @@ public enum MacContextScraper {
 
     // MARK: 3. Calendar & 4. Reminders
 
+    /// Formats a Calendar attendee or organizer preserving both display name and email address
+    /// (`"Name <email@domain>"`) so downstream entity mastering and company/domain linking work
+    /// automatically with zero setup.
+    public static func formatCalendarParticipant(name: String?, mailtoURL: String) -> String {
+        let rawName = MacContextScrubber.cleanText((name ?? "").trimmingCharacters(in: .whitespacesAndNewlines), maxChars: 42)
+        let rawEmail = MacContextScrubber.cleanText(
+            mailtoURL.replacingOccurrences(of: "mailto:", with: "", options: .caseInsensitive)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased(),
+            maxChars: 54
+        )
+        let email = rawEmail.contains("@") ? rawEmail : ""
+        if !rawName.isEmpty && !email.isEmpty && !rawName.lowercased().contains(email) {
+            return "\(rawName) <\(email)>"
+        }
+        return rawName.isEmpty ? email : rawName
+    }
+
     static func collectCalendar(now: Date) -> DeviceCalendarPayload {
         let store = EKEventStore(), cals = store.calendars(for: .event), cal = Calendar.current
         var out = DeviceCalendarPayload()
@@ -391,7 +465,7 @@ public enum MacContextScraper {
             let t = MacContextScrubber.cleanText(ev.title ?? "", maxChars: 100)
             if ev.hasRecurrenceRules, !t.isEmpty { recurring[t, default: 0] += 1 }
             for p in (ev.attendees ?? []) where !p.isCurrentUser {
-                let who = MacContextScrubber.cleanText(p.name ?? p.url.absoluteString.replacingOccurrences(of: "mailto:", with: ""), maxChars: 60)
+                let who = formatCalendarParticipant(name: p.name, mailtoURL: p.url.absoluteString)
                 if !who.isEmpty { collab[who, default: 0] += 1 }
             }
             if !ev.isAllDay {
@@ -415,9 +489,7 @@ public enum MacContextScraper {
         out.events = selected.prefix(300).compactMap { ev in
             let title = MacContextScrubber.cleanText(ev.title ?? "", maxChars: 130); guard !title.isEmpty else { return nil }
             let attendees: [String] = Array((ev.attendees ?? []).filter { !$0.isCurrentUser }.compactMap { p -> String? in
-                let rawName = (p.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let fallback = p.url.absoluteString.replacingOccurrences(of: "mailto:", with: "", options: .caseInsensitive)
-                let base = MacContextScrubber.cleanText(rawName.isEmpty ? fallback : rawName, maxChars: 48)
+                let base = formatCalendarParticipant(name: p.name, mailtoURL: p.url.absoluteString)
                 guard !base.isEmpty else { return nil }
                 switch p.participantStatus {
                 case .declined: return "\(base) [declined]"
@@ -434,9 +506,7 @@ public enum MacContextScraper {
             default: break
             }
             if let org = ev.organizer, !org.isCurrentUser {
-                let rawOrg = (org.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let orgFallback = org.url.absoluteString.replacingOccurrences(of: "mailto:", with: "", options: .caseInsensitive)
-                let orgLabel = MacContextScrubber.cleanText(rawOrg.isEmpty ? orgFallback : rawOrg, maxChars: 44)
+                let orgLabel = formatCalendarParticipant(name: org.name, mailtoURL: org.url.absoluteString)
                 if !orgLabel.isEmpty { prefixes.append("[Org: \(orgLabel)]") }
             }
             let prefixStr = prefixes.joined(separator: " ")

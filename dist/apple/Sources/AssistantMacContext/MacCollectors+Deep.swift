@@ -182,7 +182,7 @@ extension MacContextScraper {
 
     public static func collectMail(mailRootPath: String, ownEmails: Set<String> = [], now: Date = Date()) -> [DeviceMailThreadPayload] {
         guard let indexPath = findMailEnvelopeIndex(mailRootPath: mailRootPath) else { return [] }
-        let ownNormalized = Set(ownEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        var ownNormalized = Set(ownEmails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
         return SQLiteSnapshot.with(indexPath, default: []) { snap in
             let cutoff = Int64(now.timeIntervalSince1970 - 180 * 86_400), draftCutoff = Int64(now.timeIntervalSince1970 - 60 * 86_400)
             let c = snap.tableColumns("messages")
@@ -191,6 +191,7 @@ extension MacContextScraper {
             let sumSel = hasSum ? "COALESCE(sm.summary, '')" : "''"
             let baseFrom = "FROM messages m LEFT JOIN addresses a ON a.ROWID = m.sender LEFT JOIN subjects s ON s.ROWID = m.subject LEFT JOIN mailboxes mb ON mb.ROWID = m.mailbox \(hasSum ? "LEFT JOIN summaries sm ON sm.ROWID = m.summary" : "")"
             let dtExpr = c.contains("date_sent") ? "COALESCE(NULLIF(m.date_sent, 0), m.date_received, 0)" : "COALESCE(m.date_received, 0)"
+            let archiveDtExpr = c.contains("date_sent") ? "MAX(COALESCE(m.date_received, 0), COALESCE(m.date_sent, 0))" : "COALESCE(m.date_received, 0)"
             let recSel = hasRec ? "COALESCE((SELECT GROUP_CONCAT(COALESCE(NULLIF(ra.comment, ''), ra.address), ', ') FROM recipients r JOIN addresses ra ON ra.ROWID = r.address WHERE r.message = m.ROWID LIMIT 3), ''), COALESCE((SELECT ra.address FROM recipients r JOIN addresses ra ON ra.ROWID = r.address WHERE r.message = m.ROWID LIMIT 1), '')" : "'', ''"
 
             struct RawMail { var rowId: Int64, sender, addr, subj, mb, snip, direction: String, unix: Int64, role: String }
@@ -199,14 +200,27 @@ extension MacContextScraper {
 
             let draftMarkers = ["draft", "entw", "brouillon", "borrador", "bozz", "concept"]
             let sentMarkers = ["sent", "gesendet", "envoy", "enviado", "inviat", "verzonden"]
+            // Zero-setup own-email discovery directly from Apple Mail's Sent mailboxes so outbound replies
+            // archived in All Mail / Archive are classified accurately even without Contacts Me-card access.
+            let sentCond = "(" + sentMarkers.map { "lower(COALESCE(mb.url, '')) LIKE '%\($0)%'" }.joined(separator: " OR ") + ")"
+            snap.query("SELECT DISTINCT lower(trim(COALESCE(a.address, ''))) FROM messages m JOIN addresses a ON a.ROWID = m.sender JOIN mailboxes mb ON mb.ROWID = m.mailbox WHERE COALESCE(m.deleted, 0) = 0 AND \(sentCond) AND a.address LIKE '%@%' LIMIT 32") { r in
+                let addr = r.clean(0, maxChars: 90).lowercased()
+                if addr.contains("@") && !addr.contains("noreply") && !addr.contains("no-reply") && !addr.contains("mailer-daemon") {
+                    ownNormalized.insert(addr)
+                }
+            }
             for isDraft in [false, true] {
                 let markers = isDraft ? draftMarkers : sentMarkers
                 let cond = "(" + markers.map { "lower(COALESCE(mb.url, '')) LIKE '%\($0)%'" }.joined(separator: " OR ") + ")"
                 snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), \(dtExpr) AS dt, \(sumSel), \(recSel) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND \(dtExpr) >= \(isDraft ? draftCutoff : cutoff) AND \(cond) ORDER BY dt DESC LIMIT \(isDraft ? 20 : 300)") { r in
+                    let rawFrom = r.clean(2, maxChars: 90).lowercased()
+                    if !isDraft && rawFrom.contains("@") && !rawFrom.contains("noreply") && !rawFrom.contains("no-reply") && !rawFrom.contains("mailer-daemon") {
+                        ownNormalized.insert(rawFrom)
+                    }
                     guard let subj = MacContextScrubber.cleanMessageSnippet(r.string(3) ?? "", maxChars: 160) else { return }
                     let rl = r.clean(7, maxChars: 80), ra = r.clean(8, maxChars: 90).lowercased()
                     let sender = isDraft ? (rl.isEmpty ? "Draft" : "Draft to: \(rl)") : (rl.isEmpty ? "To: \(ra.isEmpty ? MacContextScrubber.cleanText(r.string(1) ?? "Recipient", maxChars: 70) : ra)" : "To: \(rl)")
-                    let addr = isDraft ? ra : (ra.isEmpty ? r.clean(2, maxChars: 90).lowercased() : ra)
+                    let addr = isDraft ? ra : (ra.isEmpty ? rawFrom : ra)
                     let mb = isDraft ? "Draft" : { let m = mbName(r.string(4) ?? "", 50); return m.isEmpty ? "Sent" : m }()
                     if !isDraft && !addr.isEmpty { senderCounts[addr, default: 0] += 1 }
                     let row = RawMail(rowId: r.int64(0), sender: sender, addr: addr, subj: subj, mb: mb, snip: MacContextScrubber.cleanMessageSnippet(r.string(6) ?? "", maxChars: 400) ?? "", direction: isDraft ? "draft" : "outbound", unix: r.int64(5), role: isDraft ? "D" : "S")
@@ -216,7 +230,7 @@ extension MacContextScraper {
 
             let excl = ["junk", "spam", "trash", "deleted", "papierkorb", "corbeille", "papelera"] + draftMarkers + sentMarkers
             let exclSQL = excl.map { "AND lower(COALESCE(mb.url, '')) NOT LIKE '%\($0)%'" }.joined(separator: " ")
-            snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), COALESCE(m.date_received, 0), \(sumSel), \(SQLiteSnapshot.col(c, "read", "COALESCE(m.read, 1)", fallback: "1")), \(SQLiteSnapshot.col(c, "flagged", "COALESCE(m.flagged, 0)", fallback: "0")), \(SQLiteSnapshot.col(c, "flags", "COALESCE(m.flags, 0)", fallback: "0")), \(recSel) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND m.date_received >= \(cutoff) \(exclSQL) ORDER BY m.date_received DESC LIMIT 4000") { r in
+            snap.query("SELECT m.ROWID, COALESCE(a.comment, ''), COALESCE(a.address, ''), COALESCE(s.subject, ''), COALESCE(mb.url, ''), \(archiveDtExpr) AS dt, \(sumSel), \(SQLiteSnapshot.col(c, "read", "COALESCE(m.read, 1)", fallback: "1")), \(SQLiteSnapshot.col(c, "flagged", "COALESCE(m.flagged, 0)", fallback: "0")), \(SQLiteSnapshot.col(c, "flags", "COALESCE(m.flags, 0)", fallback: "0")), \(recSel) \(baseFrom) WHERE COALESCE(m.deleted, 0) = 0 AND \(archiveDtExpr) >= \(cutoff) \(exclSQL) ORDER BY dt DESC LIMIT 4000") { r in
                 guard let subj = MacContextScrubber.cleanMessageSnippet(r.string(3) ?? "", maxChars: 160) else { return }
                 let baseMB = mbName(r.string(4) ?? "", 34); guard !excl.contains(where: baseMB.lowercased().contains) else { return }
                 let flags = [(r.int64(7) == 0, "unread"), (r.int64(8) != 0, "flagged"), ((r.int64(9) & 4) != 0, "replied")].filter(\.0).map(\.1)
@@ -326,8 +340,10 @@ extension MacContextScraper {
                   !body.isEmpty
             else { continue }
             items[idx].payload.body = body
-            if body.count > items[idx].payload.snippet.count + 20 {
-                items[idx].payload.snippet = String(body.prefix(1_200))
+            // Keep `snippet` compact (<= 240 chars) when full `body` is populated so we never
+            // double-encode 120 x 1.2 KB into the Mail JSON section budget and drop older threads.
+            if items[idx].payload.snippet.count < 160 && body.count > items[idx].payload.snippet.count + 20 {
+                items[idx].payload.snippet = String(body.prefix(240))
             }
         }
     }

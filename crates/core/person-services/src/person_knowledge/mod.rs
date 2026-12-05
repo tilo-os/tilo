@@ -7,6 +7,7 @@
 pub mod index;
 pub mod markdown;
 pub mod model;
+pub mod seed;
 
 #[cfg(test)]
 mod tests;
@@ -17,8 +18,8 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use tilo_actions::remote::person_device_context::{
-    CompanyBlueprintRecord, ExecutiveDossierRecord, OpenLoopItem, OperationalBlockerItem,
-    Stage2SortSummaryRecord, StrategicPlanItem,
+    CompanyBlueprintRecord, DeviceContextSections, DistilledRelationItem, ExecutiveDossierRecord,
+    OpenLoopItem, OperationalBlockerItem, Stage2SortSummaryRecord, StrategicPlanItem,
 };
 use tilo_actions::remote::person_knowledge::{
     self, AssertClaimRequest, ConfidenceLevel, ConfirmRequest, DefineConceptRequest, EntityKind,
@@ -258,11 +259,43 @@ impl PersonServices {
         })
     }
 
+    /// Zero-LLM Day-1 deterministic raw-to-graph seeding from synced `DeviceContextSections`.
+    /// Runs at `KnowledgeAuthority::DecisionModel` so distillation (`LargeModel`) and human
+    /// confirmations (`Person`) can seamlessly enrich without false authority conflicts.
+    pub fn seed_knowledge_from_device_context(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        sections: &DeviceContextSections,
+    ) -> Result<(), String> {
+        let ts = now_ms();
+        let Some(req) = seed::build_device_context_seed_update(sections, ts) else {
+            return Ok(());
+        };
+        self.with_knowledge_write(person, workspace, |book, index, root| {
+            let mut dirty = DirtySet::default();
+            let _ = book.ingest_update(
+                &req,
+                KnowledgeAuthority::DecisionModel,
+                "device-sync",
+                ts,
+                index,
+                &mut dirty,
+            )?;
+            let _ = markdown::flush_dirty(root, book, index, &dirty)?;
+            Ok(((), !dirty.is_empty()))
+        })
+    }
+
     /// Idempotently projects 5-stage distillation outputs into `assistant.knowledge` at
     /// `KnowledgeAuthority::LargeModel` so `Person`-confirmed records are never overwritten.
+    /// Carries audited raw `[src:...]` pointers (never fabricating `distillation:*` refs;
+    /// items lacking a raw pointer are tagged `EpistemicKind::Inferred` + `inferred:no-raw-source`)
+    /// and wires typed entity-to-entity edges across projects, workflows, org members, agents,
+    /// stakeholders, delegations, plans, blockers, open loops, and explicit distilled relations.
     #[allow(
         clippy::too_many_lines,
-        reason = "projects structured stage 2-5 distillation records into mastered entities and claims"
+        reason = "projects structured stage 2-5 distillation records into mastered entities and typed entity-to-entity claims"
     )]
     pub fn project_distillation_into_knowledge(
         &self,
@@ -270,11 +303,82 @@ impl PersonServices {
         workspace: Option<&str>,
         proj: &DistillationProjection<'_>,
     ) -> Result<(), String> {
+        const NO_RAW_SOURCE_REF: &str = "inferred:no-raw-source";
+
+        fn pick_provenance(
+            refs: &[String],
+            provenance: &str,
+            evidence: &str,
+            default_epistemic: EpistemicKind,
+        ) -> (String, EpistemicKind) {
+            let is_inferred = provenance.trim().eq_ignore_ascii_case("inferred");
+            if let Some(first_raw) = refs
+                .iter()
+                .map(|s| s.trim())
+                .find(|s| s.starts_with("src:") && s.len() > 4)
+            {
+                let ep = if is_inferred && default_epistemic == EpistemicKind::Observed {
+                    EpistemicKind::Inferred
+                } else {
+                    default_epistemic
+                };
+                return (clean_one_line(first_raw, 180), ep);
+            }
+            if let Some(pos) = evidence.find("src:")
+                && let Some(after) = evidence.get(pos..)
+            {
+                let end = after
+                    .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '-' | '_'))
+                    .unwrap_or(after.len());
+                if let Some(tok) = after.get(..end)
+                    && tok.len() > 4
+                {
+                    let ep = if is_inferred && default_epistemic == EpistemicKind::Observed {
+                        EpistemicKind::Inferred
+                    } else {
+                        default_epistemic
+                    };
+                    return (tok.to_ascii_lowercase(), ep);
+                }
+            }
+            let ep = if default_epistemic == EpistemicKind::Subtext {
+                EpistemicKind::Subtext
+            } else {
+                EpistemicKind::Inferred
+            };
+            (NO_RAW_SOURCE_REF.to_owned(), ep)
+        }
+
+        fn extract_org_from_role(role_or_org: &str) -> Option<String> {
+            let trimmed = role_or_org.trim();
+            for sep in [" at ", " @ ", ", ", " — ", " - "] {
+                if let Some((_, rhs)) = trimmed.rsplit_once(sep) {
+                    let cand = clean_one_line(rhs, 100);
+                    if cand.len() >= 2 && !cand.eq_ignore_ascii_case("self") {
+                        return Some(cand);
+                    }
+                }
+            }
+            None
+        }
+
+        fn kind_or(raw: &str, fallback: EntityKind) -> EntityKind {
+            if raw.trim().is_empty() {
+                return fallback;
+            }
+            if let Some(v) = EntityKind::parse(raw) {
+                v
+            } else {
+                tracing::warn!(%raw, "distillation emitted unknown entity kind; using fallback");
+                fallback
+            }
+        }
+
         let mut req = IngestUpdateRequest {
             kind: UpdateEventKind::Distillation,
             title: "Distillation world-model projection".to_owned(),
-            summary: "Projected mastered entities, company architecture, goals, stakeholders, subtext, plans, blockers, and open loops from 5-stage distillation.".to_owned(),
-            source_ref: "distillation:5-stage".to_owned(),
+            summary: "Projected mastered entities, company architecture, typed relations, goals, stakeholders, subtext, plans, blockers, and open loops from 5-stage distillation.".to_owned(),
+            source_ref: "event:distillation".to_owned(),
             at_date: model::today_iso(now_ms()),
             concepts: Vec::new(),
             entities: Vec::new(),
@@ -288,6 +392,7 @@ impl PersonServices {
                           name: &str,
                           kind: EntityKind,
                           sphere: KnowledgeSphere,
+                          aliases: Vec<String>,
                           summary: &str,
                           status: &str,
                           source_ref: &str| {
@@ -296,25 +401,46 @@ impl PersonServices {
             if clean.is_empty() || fk.is_empty() {
                 return None;
             }
-            if let std::collections::btree_map::Entry::Vacant(e) = seen.entry(fk) {
-                let idx = entities.len();
-                e.insert(idx);
-                entities.push(UpsertEntityRequest {
-                    canonical_name: clean.clone(),
-                    kind,
-                    sphere,
-                    aliases: Vec::new(),
-                    summary: clean_one_line(summary, 300),
-                    status: clean_one_line(status, 64),
-                    attributes: BTreeMap::new(),
-                    source_ref: if source_ref.trim().is_empty() {
-                        "distillation:5-stage".to_owned()
-                    } else {
-                        clean_one_line(source_ref, 180)
-                    },
-                    authority: Some(KnowledgeAuthority::LargeModel),
-                });
+            if let Some(&idx) = seen.get(&fk) {
+                if let Some(existing) = entities.get_mut(idx) {
+                    for a in aliases {
+                        let ca = clean_one_line(&a, 120);
+                        if !ca.is_empty()
+                            && !existing
+                                .aliases
+                                .iter()
+                                .any(|x| fold_key(x) == fold_key(&ca))
+                        {
+                            existing.aliases.push(ca);
+                        }
+                    }
+                    if existing.summary.is_empty() && !summary.trim().is_empty() {
+                        existing.summary = clean_one_line(summary, 300);
+                    }
+                    if existing.status.is_empty() && !status.trim().is_empty() {
+                        existing.status = clean_one_line(status, 64);
+                    }
+                    return Some(existing.canonical_name.clone());
+                }
+                return Some(clean);
             }
+            let idx = entities.len();
+            seen.insert(fk, idx);
+            entities.push(UpsertEntityRequest {
+                canonical_name: clean.clone(),
+                kind,
+                sphere,
+                aliases,
+                summary: clean_one_line(summary, 300),
+                status: clean_one_line(status, 64),
+                attributes: BTreeMap::new(),
+                source_ref: if source_ref.trim().is_empty() {
+                    NO_RAW_SOURCE_REF.to_owned()
+                } else {
+                    clean_one_line(source_ref, 180)
+                },
+                authority: Some(KnowledgeAuthority::LargeModel),
+            });
             Some(clean)
         };
 
@@ -327,10 +453,27 @@ impl PersonServices {
                           epistemic: EpistemicKind,
                           confidence: ConfidenceLevel,
                           source_ref: String,
-                          explanation: String| {
+                          explanation: String,
+                          valid_from: String| {
             if subject.is_empty() || (object_entity.is_none() && object_literal.trim().is_empty()) {
                 return;
             }
+            if let Some(ref obj) = object_entity
+                && fold_key(obj) == fold_key(&subject)
+            {
+                return;
+            }
+            let final_ref = if source_ref.trim().is_empty() {
+                NO_RAW_SOURCE_REF.to_owned()
+            } else {
+                clean_one_line(&source_ref, 180)
+            };
+            let final_ep = if final_ref == NO_RAW_SOURCE_REF && epistemic == EpistemicKind::Observed
+            {
+                EpistemicKind::Inferred
+            } else {
+                epistemic
+            };
             claims.push(AssertClaimRequest {
                 subject,
                 predicate,
@@ -338,46 +481,161 @@ impl PersonServices {
                 object_literal,
                 slot_key,
                 explanation,
-                epistemic,
+                epistemic: final_ep,
                 confidence,
                 blind_spots: String::new(),
-                source_ref: if source_ref.trim().is_empty() {
-                    "distillation:5-stage".to_owned()
-                } else {
-                    source_ref
-                },
+                source_ref: final_ref,
                 excerpt: String::new(),
-                valid_from: String::new(),
+                valid_from,
                 authority: Some(KnowledgeAuthority::LargeModel),
             });
         };
+
+        let project_relations =
+            |relations: &[DistilledRelationItem],
+             entities: &mut Vec<UpsertEntityRequest>,
+             seen: &mut BTreeMap<String, usize>,
+             claims: &mut Vec<AssertClaimRequest>| {
+                for rel in relations.iter().take(64) {
+                    let Some(pred) = Predicate::parse(&rel.predicate) else {
+                        tracing::warn!(
+                            predicate = %rel.predicate,
+                            "distillation emitted unrecognized relation predicate; skipping"
+                        );
+                        continue;
+                    };
+                    let (src, ep) = pick_provenance(
+                        &rel.source_refs,
+                        &rel.provenance,
+                        &rel.explanation,
+                        EpistemicKind::Observed,
+                    );
+                    let subj_kind = kind_or(&rel.subject_kind, EntityKind::Topic);
+                    let Some(subj) = add_entity(
+                        entities,
+                        seen,
+                        &rel.subject,
+                        subj_kind,
+                        KnowledgeSphere::PrimaryCompany,
+                        Vec::new(),
+                        "",
+                        "",
+                        &src,
+                    ) else {
+                        continue;
+                    };
+                    let obj_ent = if rel.object_entity.trim().is_empty() {
+                        None
+                    } else {
+                        let obj_kind = kind_or(&rel.object_kind, EntityKind::Topic);
+                        add_entity(
+                            entities,
+                            seen,
+                            &rel.object_entity,
+                            obj_kind,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        )
+                    };
+                    let slot = if pred.is_single_valued() {
+                        "default".to_owned()
+                    } else {
+                        let target_slug = obj_ent
+                            .as_deref()
+                            .map_or_else(|| slugify(&rel.object_literal), slugify);
+                        format!("rel-{}-{target_slug}", pred.as_str())
+                    };
+                    push_claim(
+                        claims,
+                        subj,
+                        pred,
+                        obj_ent,
+                        rel.object_literal.clone(),
+                        slot,
+                        ep,
+                        if ep == EpistemicKind::Observed {
+                            ConfidenceLevel::High
+                        } else {
+                            ConfidenceLevel::Medium
+                        },
+                        src,
+                        rel.explanation.clone(),
+                        rel.valid_from.clone(),
+                    );
+                }
+            };
 
         // Stage 2 sorted universe
         if let Some(s2) = proj.sorted_universe {
             for ent in &s2.entities {
                 let sphere = sphere_or(&ent.sphere, KnowledgeSphere::General);
-                let _ = add_entity(
+                let (src, ep) = pick_provenance(
+                    &ent.source_refs,
+                    &ent.provenance,
+                    &ent.evidence,
+                    EpistemicKind::Observed,
+                );
+                if let Some(ename) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &ent.name,
                     EntityKind::Company,
                     sphere,
+                    ent.domains.clone(),
                     &ent.summary,
                     "",
-                    &ent.evidence,
-                );
+                    &src,
+                ) {
+                    for repo in ent.repos.iter().take(8) {
+                        if let Some(rname) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            repo,
+                            EntityKind::Project,
+                            sphere,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                ename.clone(),
+                                Predicate::Owns,
+                                Some(rname),
+                                String::new(),
+                                format!("repo-{}", slugify(repo)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                }
             }
             for person_item in &s2.sorted_people {
                 let sphere = sphere_or(&person_item.sphere, KnowledgeSphere::General);
+                let (src, ep) = pick_provenance(
+                    &person_item.source_refs,
+                    &person_item.provenance,
+                    &person_item.evidence,
+                    EpistemicKind::Observed,
+                );
                 if let Some(pname) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &person_item.name,
                     EntityKind::Person,
                     sphere,
+                    Vec::new(),
                     &person_item.verified_role,
                     "",
-                    &person_item.evidence,
+                    &src,
                 ) {
                     if !person_item.verified_role.trim().is_empty() {
                         push_claim(
@@ -387,9 +645,10 @@ impl PersonServices {
                             None,
                             person_item.verified_role.clone(),
                             "default".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::Medium,
-                            person_item.evidence.clone(),
+                            src.clone(),
+                            String::new(),
                             String::new(),
                         );
                     }
@@ -399,9 +658,10 @@ impl PersonServices {
                         &person_item.entity,
                         EntityKind::Company,
                         sphere,
+                        Vec::new(),
                         "",
                         "",
-                        &person_item.evidence,
+                        &src,
                     ) {
                         push_claim(
                             &mut req.claims,
@@ -410,9 +670,10 @@ impl PersonServices {
                             Some(org),
                             String::new(),
                             "primary-org".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::Medium,
-                            person_item.evidence.clone(),
+                            src,
+                            String::new(),
                             String::new(),
                         );
                     }
@@ -420,29 +681,90 @@ impl PersonServices {
             }
             for project in &s2.sorted_projects {
                 let sphere = sphere_or(&project.sphere, KnowledgeSphere::PrimaryCompany);
+                let (src, ep) = pick_provenance(
+                    &project.source_refs,
+                    &project.provenance,
+                    &project.reason,
+                    EpistemicKind::Observed,
+                );
                 if let Some(proj_name) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &project.name,
                     EntityKind::Project,
                     sphere,
+                    Vec::new(),
                     &project.summary,
                     &project.stage,
-                    "distillation:stage2-projects",
-                ) && !project.stage.trim().is_empty()
-                {
-                    push_claim(
-                        &mut req.claims,
-                        proj_name,
-                        Predicate::StatusIs,
-                        None,
-                        project.stage.clone(),
-                        "default".to_owned(),
-                        EpistemicKind::Observed,
-                        ConfidenceLevel::Medium,
-                        "distillation:stage2-projects".to_owned(),
-                        project.summary.clone(),
-                    );
+                    &src,
+                ) {
+                    if !project.stage.trim().is_empty() {
+                        push_claim(
+                            &mut req.claims,
+                            proj_name.clone(),
+                            Predicate::StatusIs,
+                            None,
+                            project.stage.clone(),
+                            "default".to_owned(),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            project.summary.clone(),
+                            String::new(),
+                        );
+                    }
+                    if let Some(org) = add_entity(
+                        &mut req.entities,
+                        &mut seen_entities,
+                        &project.entity,
+                        EntityKind::Company,
+                        sphere,
+                        Vec::new(),
+                        "",
+                        "",
+                        &src,
+                    ) {
+                        push_claim(
+                            &mut req.claims,
+                            org,
+                            Predicate::Owns,
+                            Some(proj_name.clone()),
+                            String::new(),
+                            format!("project-{}", slugify(&project.name)),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            String::new(),
+                            String::new(),
+                        );
+                    }
+                    for tech in project.stack.iter().take(6) {
+                        if let Some(tname) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            tech,
+                            EntityKind::System,
+                            sphere,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                proj_name.clone(),
+                                Predicate::UsesTool,
+                                Some(tname),
+                                String::new(),
+                                format!("stack-{}", slugify(tech)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -450,15 +772,22 @@ impl PersonServices {
         // Stage 3 company blueprint
         let mut primary_company_name: Option<String> = None;
         if let Some(co) = proj.company_blueprint {
+            let (co_src, co_ep) = pick_provenance(
+                &co.company_profile.source_refs,
+                &co.company_profile.provenance,
+                &co.company_profile.mission_and_product,
+                EpistemicKind::Observed,
+            );
             if let Some(cname) = add_entity(
                 &mut req.entities,
                 &mut seen_entities,
                 &co.company_profile.name,
                 EntityKind::Company,
                 KnowledgeSphere::PrimaryCompany,
+                Vec::new(),
                 &co.company_profile.mission_and_product,
                 &co.company_profile.stage,
-                "distillation:stage3-company",
+                &co_src,
             ) {
                 primary_company_name = Some(cname.clone());
                 if !co.company_profile.stage.trim().is_empty() {
@@ -469,10 +798,11 @@ impl PersonServices {
                         None,
                         co.company_profile.stage.clone(),
                         "default".to_owned(),
-                        EpistemicKind::Observed,
+                        co_ep,
                         ConfidenceLevel::High,
-                        "distillation:stage3-company".to_owned(),
+                        co_src.clone(),
                         co.company_profile.business_model.clone(),
+                        String::new(),
                     );
                 }
                 for tool in co.company_profile.core_systems_and_tools.iter().take(16) {
@@ -482,9 +812,10 @@ impl PersonServices {
                         tool,
                         EntityKind::System,
                         KnowledgeSphere::PrimaryCompany,
+                        Vec::new(),
                         "",
                         "",
-                        "distillation:stage3-company",
+                        &co_src,
                     ) {
                         push_claim(
                             &mut req.claims,
@@ -493,25 +824,46 @@ impl PersonServices {
                             Some(tname),
                             String::new(),
                             format!("tool-{}", slugify(tool)),
-                            EpistemicKind::Observed,
+                            co_ep,
                             ConfidenceLevel::Medium,
-                            "distillation:stage3-company".to_owned(),
+                            co_src.clone(),
+                            String::new(),
                             String::new(),
                         );
                     }
                 }
+                for other in co.company_profile.other_entities.iter().take(8) {
+                    let _ = add_entity(
+                        &mut req.entities,
+                        &mut seen_entities,
+                        other,
+                        EntityKind::Company,
+                        KnowledgeSphere::SecondaryEntity,
+                        Vec::new(),
+                        "",
+                        "",
+                        &co_src,
+                    );
+                }
             }
 
             for member in &co.org_members {
+                let (src, ep) = pick_provenance(
+                    &member.source_refs,
+                    &member.provenance,
+                    &member.evidence,
+                    EpistemicKind::Observed,
+                );
                 if let Some(mname) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &member.name,
                     EntityKind::Person,
                     KnowledgeSphere::PrimaryCompany,
+                    Vec::new(),
                     &member.role,
                     "",
-                    &member.evidence,
+                    &src,
                 ) {
                     if !member.role.trim().is_empty() {
                         push_claim(
@@ -521,10 +873,11 @@ impl PersonServices {
                             None,
                             member.role.clone(),
                             "default".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::High,
-                            member.evidence.clone(),
+                            src.clone(),
                             member.department.clone(),
+                            String::new(),
                         );
                     }
                     if let Some(ref cname) = primary_company_name {
@@ -535,11 +888,54 @@ impl PersonServices {
                             Some(cname.clone()),
                             String::new(),
                             "primary-org".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::High,
-                            member.evidence.clone(),
+                            src.clone(),
+                            String::new(),
                             String::new(),
                         );
+                    }
+                    if !member.department.trim().is_empty()
+                        && let Some(dept) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            &member.department,
+                            EntityKind::Team,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        )
+                    {
+                        push_claim(
+                            &mut req.claims,
+                            mname.clone(),
+                            Predicate::MemberOf,
+                            Some(dept.clone()),
+                            String::new(),
+                            format!("dept-{}", slugify(&dept)),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            String::new(),
+                            String::new(),
+                        );
+                        if let Some(ref cname) = primary_company_name {
+                            push_claim(
+                                &mut req.claims,
+                                cname.clone(),
+                                Predicate::Owns,
+                                Some(dept),
+                                String::new(),
+                                format!("team-{}", slugify(&member.department)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
                     }
                     for sys in member.owned_systems_or_repos.iter().take(6) {
                         if let Some(sname) = add_entity(
@@ -548,9 +944,10 @@ impl PersonServices {
                             sys,
                             EntityKind::System,
                             KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
                             "",
                             "",
-                            &member.evidence,
+                            &src,
                         ) {
                             push_claim(
                                 &mut req.claims,
@@ -559,9 +956,37 @@ impl PersonServices {
                                 Some(sname),
                                 String::new(),
                                 format!("owns-{}", slugify(sys)),
-                                EpistemicKind::Observed,
+                                ep,
                                 ConfidenceLevel::Medium,
-                                member.evidence.clone(),
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                    for collab in member.collaborates_with.iter().take(6) {
+                        if let Some(col_name) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            collab,
+                            EntityKind::Person,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                mname.clone(),
+                                Predicate::PartnerOf,
+                                Some(col_name),
+                                String::new(),
+                                format!("collab-{}", slugify(collab)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
                                 String::new(),
                             );
                         }
@@ -570,16 +995,38 @@ impl PersonServices {
             }
 
             for goal in &co.company_goals {
+                let (src, ep) = pick_provenance(
+                    &goal.source_refs,
+                    &goal.provenance,
+                    &goal.evidence,
+                    EpistemicKind::Observed,
+                );
                 if let Some(gname) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &goal.title,
                     EntityKind::Goal,
                     KnowledgeSphere::PrimaryCompany,
+                    Vec::new(),
                     &goal.target_metric_or_deliverable,
                     &goal.status,
-                    &goal.evidence,
+                    &src,
                 ) {
+                    if let Some(ref cname) = primary_company_name {
+                        push_claim(
+                            &mut req.claims,
+                            cname.clone(),
+                            Predicate::Owns,
+                            Some(gname.clone()),
+                            String::new(),
+                            format!("goal-{}", slugify(&goal.title)),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            String::new(),
+                            String::new(),
+                        );
+                    }
                     if !goal.status.trim().is_empty() {
                         push_claim(
                             &mut req.claims,
@@ -588,9 +1035,10 @@ impl PersonServices {
                             None,
                             goal.status.clone(),
                             "default".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::Medium,
-                            goal.evidence.clone(),
+                            src.clone(),
+                            String::new(),
                             String::new(),
                         );
                     }
@@ -602,10 +1050,11 @@ impl PersonServices {
                             None,
                             goal.target_date_iso.clone(),
                             "default".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::Medium,
-                            goal.evidence.clone(),
+                            src.clone(),
                             goal.target_metric_or_deliverable.clone(),
+                            String::new(),
                         );
                     }
                     if !goal.human_owner.trim().is_empty()
@@ -616,9 +1065,10 @@ impl PersonServices {
                             &goal.human_owner,
                             EntityKind::Person,
                             KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
                             "",
                             "",
-                            &goal.evidence,
+                            &src,
                         )
                     {
                         push_claim(
@@ -628,9 +1078,10 @@ impl PersonServices {
                             Some(gname),
                             String::new(),
                             format!("goal-{}", slugify(&goal.title)),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::Medium,
-                            goal.evidence.clone(),
+                            src,
+                            String::new(),
                             String::new(),
                         );
                     }
@@ -638,38 +1089,253 @@ impl PersonServices {
             }
 
             for wf in &co.operating_workflows {
-                let _ = add_entity(
+                let (src, ep) = pick_provenance(
+                    &wf.source_refs,
+                    &wf.provenance,
+                    &wf.evidence,
+                    EpistemicKind::Observed,
+                );
+                if let Some(wf_name) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &wf.name,
                     EntityKind::Workflow,
                     KnowledgeSphere::PrimaryCompany,
+                    Vec::new(),
                     &wf.how_it_works_now,
                     "",
-                    &wf.evidence,
-                );
+                    &src,
+                ) {
+                    if let Some(ref cname) = primary_company_name {
+                        push_claim(
+                            &mut req.claims,
+                            cname.clone(),
+                            Predicate::Owns,
+                            Some(wf_name.clone()),
+                            String::new(),
+                            format!("wf-{}", slugify(&wf.name)),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            String::new(),
+                            String::new(),
+                        );
+                    }
+                    for owner in wf.human_owners.iter().take(6) {
+                        if let Some(oname) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            owner,
+                            EntityKind::Person,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                oname,
+                                Predicate::Owns,
+                                Some(wf_name.clone()),
+                                String::new(),
+                                format!("wf-{}", slugify(&wf.name)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                    for tool in wf.tools_and_channels.iter().take(8) {
+                        if let Some(tname) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            tool,
+                            EntityKind::System,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                wf_name.clone(),
+                                Predicate::UsesTool,
+                                Some(tname),
+                                String::new(),
+                                format!("tool-{}", slugify(tool)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                }
             }
+
+            for agent in &co.proposed_agents {
+                let (src, ep) = pick_provenance(
+                    &agent.source_refs,
+                    &agent.provenance,
+                    &agent.evidence,
+                    EpistemicKind::Inferred,
+                );
+                if let Some(aname) = add_entity(
+                    &mut req.entities,
+                    &mut seen_entities,
+                    &agent.name,
+                    EntityKind::System,
+                    KnowledgeSphere::PrimaryCompany,
+                    Vec::new(),
+                    &agent.mission,
+                    &agent.autonomy_level,
+                    &src,
+                ) {
+                    if !agent.reports_to_human.trim().is_empty()
+                        && let Some(mgr) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            &agent.reports_to_human,
+                            EntityKind::Person,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        )
+                    {
+                        push_claim(
+                            &mut req.claims,
+                            aname.clone(),
+                            Predicate::ReportsTo,
+                            Some(mgr),
+                            String::new(),
+                            "default".to_owned(),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            String::new(),
+                            String::new(),
+                        );
+                    }
+                    for g in agent.assigned_goals.iter().take(4) {
+                        if let Some(gname) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            g,
+                            EntityKind::Goal,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                aname.clone(),
+                                Predicate::AssignedTo,
+                                Some(gname),
+                                String::new(),
+                                format!("goal-{}", slugify(g)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                    for tool in agent.connected_tools_and_mcps.iter().take(6) {
+                        if let Some(tname) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            tool,
+                            EntityKind::System,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        ) {
+                            push_claim(
+                                &mut req.claims,
+                                aname.clone(),
+                                Predicate::UsesTool,
+                                Some(tname),
+                                String::new(),
+                                format!("tool-{}", slugify(tool)),
+                                ep,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                String::new(),
+                                String::new(),
+                            );
+                        }
+                    }
+                }
+            }
+
+            project_relations(
+                &co.relations,
+                &mut req.entities,
+                &mut seen_entities,
+                &mut req.claims,
+            );
         }
 
-        // Stage 4/5 Executive Dossier (stakeholders, chairman subtext, delegations)
+        // Stage 4/5 Executive Dossier (stakeholders, chairman subtext, delegations, typed relations)
         if let Some(ex) = proj.executive_dossier {
             for st in &ex.stakeholders {
                 let sphere = sphere_or(&st.scope, KnowledgeSphere::External);
-                let src = st
-                    .source_refs
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| st.evidence.clone());
+                let (src, ep) = pick_provenance(
+                    &st.source_refs,
+                    &st.provenance,
+                    &st.evidence,
+                    EpistemicKind::Observed,
+                );
                 if let Some(sname) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &st.name,
                     EntityKind::Person,
                     sphere,
+                    Vec::new(),
                     &st.role_or_org,
                     &st.trajectory,
                     &src,
                 ) {
+                    if let Some(org_raw) = extract_org_from_role(&st.role_or_org)
+                        && let Some(org_name) = add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            &org_raw,
+                            EntityKind::Company,
+                            sphere,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        )
+                    {
+                        push_claim(
+                            &mut req.claims,
+                            sname.clone(),
+                            Predicate::WorksAt,
+                            Some(org_name),
+                            String::new(),
+                            "primary-org".to_owned(),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            String::new(),
+                            String::new(),
+                        );
+                    }
                     if !st.trajectory.trim().is_empty() {
                         push_claim(
                             &mut req.claims,
@@ -678,11 +1344,30 @@ impl PersonServices {
                             None,
                             st.trajectory.clone(),
                             "default".to_owned(),
-                            EpistemicKind::Observed,
+                            ep,
                             ConfidenceLevel::Medium,
                             src.clone(),
                             st.evidence.clone(),
+                            String::new(),
                         );
+                        let low_tr = st.trajectory.to_ascii_lowercase();
+                        if (low_tr.contains("tense") || low_tr.contains("cooling"))
+                            && let Some(ref cname) = primary_company_name
+                        {
+                            push_claim(
+                                &mut req.claims,
+                                cname.clone(),
+                                Predicate::TensionWith,
+                                Some(sname.clone()),
+                                String::new(),
+                                format!("tension-{}", slugify(&sname)),
+                                EpistemicKind::Subtext,
+                                ConfidenceLevel::Medium,
+                                src.clone(),
+                                st.subtext.clone(),
+                                String::new(),
+                            );
+                        }
                     }
                     if !st.subtext.trim().is_empty() {
                         push_claim(
@@ -696,12 +1381,19 @@ impl PersonServices {
                             ConfidenceLevel::Medium,
                             src,
                             st.next_move.clone(),
+                            String::new(),
                         );
                     }
                 }
             }
 
             for ch in &ex.chairman_brief {
+                let (src, _) = pick_provenance(
+                    &ch.source_refs,
+                    &ch.provenance,
+                    &ch.evidence,
+                    EpistemicKind::Subtext,
+                );
                 let subject = primary_company_name
                     .clone()
                     .or_else(|| {
@@ -715,17 +1407,13 @@ impl PersonServices {
                             },
                             EntityKind::Topic,
                             KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
                             &ch.headline,
                             "",
-                            &ch.evidence,
+                            &src,
                         )
                     })
                     .unwrap_or_default();
-                let src = ch
-                    .source_refs
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| ch.evidence.clone());
                 if !subject.is_empty() && !ch.headline.trim().is_empty() {
                     push_claim(
                         &mut req.claims,
@@ -738,60 +1426,130 @@ impl PersonServices {
                         confidence_or(&ch.confidence, ConfidenceLevel::Medium),
                         src,
                         ch.executive_move.clone(),
+                        String::new(),
                     );
                 }
             }
 
             for del in &ex.delegations {
-                let src = del
-                    .source_refs
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| del.evidence.clone());
+                let (src, ep) = pick_provenance(
+                    &del.source_refs,
+                    &del.provenance,
+                    &del.evidence,
+                    EpistemicKind::Observed,
+                );
                 if let Some(owner) = add_entity(
                     &mut req.entities,
                     &mut seen_entities,
                     &del.owner,
                     EntityKind::Person,
                     KnowledgeSphere::PrimaryCompany,
+                    Vec::new(),
                     "",
                     "",
                     &src,
                 ) {
+                    let target_ent = if del.area.trim().is_empty() {
+                        None
+                    } else {
+                        add_entity(
+                            &mut req.entities,
+                            &mut seen_entities,
+                            &del.area,
+                            EntityKind::Project,
+                            KnowledgeSphere::PrimaryCompany,
+                            Vec::new(),
+                            "",
+                            "",
+                            &src,
+                        )
+                    };
+                    if let Some(ref tent) = target_ent {
+                        push_claim(
+                            &mut req.claims,
+                            owner.clone(),
+                            Predicate::AssignedTo,
+                            Some(tent.clone()),
+                            format!("{} [{}]", del.deliverable, del.status),
+                            format!("del-{}", slugify(&del.deliverable)),
+                            ep,
+                            ConfidenceLevel::Medium,
+                            src.clone(),
+                            del.downstream_impact.clone(),
+                            del.since_iso.clone(),
+                        );
+                    }
                     push_claim(
                         &mut req.claims,
                         owner,
                         Predicate::CommittedTo,
-                        None,
+                        target_ent,
                         format!("{} [{}]", del.deliverable, del.status),
                         format!("del-{}", slugify(&del.deliverable)),
-                        EpistemicKind::Observed,
+                        ep,
                         ConfidenceLevel::Medium,
                         src,
                         del.downstream_impact.clone(),
+                        del.since_iso.clone(),
                     );
                 }
             }
+
+            project_relations(
+                &ex.relations,
+                &mut req.entities,
+                &mut seen_entities,
+                &mut req.claims,
+            );
         }
 
         // Plans & Blockers
         for plan in proj.plans {
             let sphere = sphere_or(&plan.scope, KnowledgeSphere::PrimaryCompany);
-            let src = plan
-                .source_refs
-                .first()
-                .cloned()
-                .unwrap_or_else(|| plan.evidence.clone());
+            let (src, ep) = pick_provenance(
+                &plan.source_refs,
+                &plan.provenance,
+                &plan.evidence,
+                EpistemicKind::Observed,
+            );
             if let Some(pname) = add_entity(
                 &mut req.entities,
                 &mut seen_entities,
                 &plan.title,
                 EntityKind::Goal,
                 sphere,
+                Vec::new(),
                 &plan.reality_check,
                 &plan.status,
                 &src,
             ) {
+                if !plan.entity.trim().is_empty()
+                    && let Some(ent) = add_entity(
+                        &mut req.entities,
+                        &mut seen_entities,
+                        &plan.entity,
+                        EntityKind::Company,
+                        sphere,
+                        Vec::new(),
+                        "",
+                        "",
+                        &src,
+                    )
+                {
+                    push_claim(
+                        &mut req.claims,
+                        ent,
+                        Predicate::Owns,
+                        Some(pname.clone()),
+                        String::new(),
+                        format!("plan-{}", slugify(&plan.title)),
+                        ep,
+                        ConfidenceLevel::Medium,
+                        src.clone(),
+                        String::new(),
+                        String::new(),
+                    );
+                }
                 push_claim(
                     &mut req.claims,
                     pname.clone(),
@@ -799,10 +1557,11 @@ impl PersonServices {
                     None,
                     plan.status.clone(),
                     "default".to_owned(),
-                    EpistemicKind::Observed,
+                    ep,
                     ConfidenceLevel::Medium,
                     src.clone(),
                     plan.reality_check.clone(),
+                    String::new(),
                 );
                 if !plan.target_date_iso.trim().is_empty() {
                     push_claim(
@@ -812,9 +1571,10 @@ impl PersonServices {
                         None,
                         plan.target_date_iso.clone(),
                         "default".to_owned(),
-                        EpistemicKind::Observed,
+                        ep,
                         ConfidenceLevel::Medium,
                         src,
+                        String::new(),
                         String::new(),
                     );
                 }
@@ -823,11 +1583,12 @@ impl PersonServices {
 
         for blk in proj.blockers {
             let sphere = sphere_or(&blk.scope, KnowledgeSphere::PrimaryCompany);
-            let src = blk
-                .source_refs
-                .first()
-                .cloned()
-                .unwrap_or_else(|| blk.evidence.clone());
+            let (src, ep) = pick_provenance(
+                &blk.source_refs,
+                &blk.provenance,
+                &blk.evidence,
+                EpistemicKind::Observed,
+            );
             let subj = if blk.area.trim().is_empty() {
                 primary_company_name.clone()
             } else {
@@ -835,8 +1596,9 @@ impl PersonServices {
                     &mut req.entities,
                     &mut seen_entities,
                     &blk.area,
-                    EntityKind::Topic,
+                    EntityKind::Project,
                     sphere,
+                    Vec::new(),
                     "",
                     "",
                     &src,
@@ -848,43 +1610,66 @@ impl PersonServices {
                 } else {
                     Predicate::BlockedBy
                 };
+                let dep_ent = if blk.owner_or_dependency.trim().is_empty() {
+                    None
+                } else {
+                    add_entity(
+                        &mut req.entities,
+                        &mut seen_entities,
+                        &blk.owner_or_dependency,
+                        EntityKind::Company,
+                        sphere,
+                        Vec::new(),
+                        "",
+                        "",
+                        &src,
+                    )
+                };
                 push_claim(
                     &mut req.claims,
                     subject,
                     pred,
-                    None,
+                    dep_ent,
                     blk.title.clone(),
                     format!("blk-{}", slugify(&blk.title)),
-                    EpistemicKind::Observed,
+                    ep,
                     confidence_or(&blk.confidence, ConfidenceLevel::Medium),
                     src,
                     blk.impact.clone(),
+                    String::new(),
                 );
             }
         }
 
-        // Open loops projected as commitments / risks on their area
+        // Open loops projected as commitments on their area
         for lp in proj
             .open_loops
             .iter()
             .filter(|l| l.state.is_active())
             .take(16)
         {
-            let src = lp
-                .source_refs
-                .first()
-                .cloned()
-                .unwrap_or_else(|| lp.opened_evidence.clone());
+            let (src, ep) = pick_provenance(
+                &lp.source_refs,
+                &lp.provenance,
+                &lp.opened_evidence,
+                EpistemicKind::Observed,
+            );
             if let Some(area_ent) = add_entity(
                 &mut req.entities,
                 &mut seen_entities,
                 &lp.area,
                 EntityKind::Topic,
                 KnowledgeSphere::General,
+                Vec::new(),
                 "",
                 "",
                 &src,
             ) {
+                let explain = if lp.whose_move.trim().is_empty() {
+                    lp.suggested_action.clone()
+                } else {
+                    format!("[whoseMove={}] {}", lp.whose_move, lp.suggested_action)
+                };
                 push_claim(
                     &mut req.claims,
                     area_ent,
@@ -892,10 +1677,11 @@ impl PersonServices {
                     None,
                     lp.title.clone(),
                     format!("loop-{}", slugify(&lp.id)),
-                    EpistemicKind::Observed,
+                    ep,
                     ConfidenceLevel::Medium,
                     src,
-                    lp.suggested_action.clone(),
+                    explain,
+                    lp.evidence_date_iso.clone(),
                 );
             }
         }

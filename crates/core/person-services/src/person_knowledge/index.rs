@@ -206,12 +206,30 @@ impl KnowledgeIndex {
         if let Some(cids) = self.outgoing_active.get(&entity.id) {
             for cid in cids.iter().take(48) {
                 if let Some(c) = book.claims.get(cid) {
+                    let obj_name = c
+                        .object_entity_id
+                        .as_deref()
+                        .map(|oid| book.entity_name(oid))
+                        .unwrap_or_default();
                     let _ = write!(
                         text,
-                        " {} {} {}",
+                        " {} {} {} {}",
                         c.predicate.as_str(),
+                        obj_name,
                         c.object_literal,
                         c.explanation
+                    );
+                }
+            }
+        }
+        if let Some(cids) = self.incoming_active.get(&entity.id) {
+            for cid in cids.iter().take(32) {
+                if let Some(c) = book.claims.get(cid) {
+                    let _ = write!(
+                        text,
+                        " {} {}",
+                        c.predicate.as_str(),
+                        book.entity_name(&c.subject_id)
                     );
                 }
             }
@@ -472,24 +490,29 @@ impl KnowledgeIndex {
         });
 
         let mut all_entities = seed_entities.clone();
-        for n in neighbor_entities.into_iter().take(12) {
+        let top_neighbors: Vec<EntityRecord> = neighbor_entities.into_iter().take(12).collect();
+        for n in &top_neighbors {
             if !all_entities.iter().any(|e| e.id == n.id) {
-                all_entities.push(n);
+                all_entities.push(n.clone());
             }
         }
 
-        // 4. Contradictions & 1-hop ripples touching matched entities.
-        let matched_ids: HashSet<&str> = seed_entities.iter().map(|e| e.id.as_str()).collect();
+        // 4. Contradictions & 1-2-hop ripples touching matched entities and connected neighbors.
         let mut contradictions: Vec<ContradictionRecord> = book
             .contradictions
             .values()
             .filter(|c| {
                 !c.resolved
-                    && (matched_ids.contains(c.subject_id.as_str())
+                    && (visited_entities.contains(c.subject_id.as_str())
                         || (c.subject_id.is_empty()
-                            && concepts
+                            && (concepts
                                 .iter()
-                                .any(|con| c.headline.contains(&con.pref_label))))
+                                .any(|con| c.headline.contains(&con.pref_label))
+                                || query_tokens.iter().any(|tok| {
+                                    tok.len() >= 3
+                                        && (c.headline.to_ascii_lowercase().contains(tok.as_str())
+                                            || c.detail.to_ascii_lowercase().contains(tok.as_str()))
+                                }))))
             })
             .cloned()
             .collect();
@@ -514,6 +537,7 @@ impl KnowledgeIndex {
             as_of,
             &concepts,
             &seed_entities,
+            &top_neighbors,
             &claims,
             &contradictions,
             &ripples,
@@ -643,6 +667,7 @@ fn format_recall_dossier(
     as_of: Option<&str>,
     concepts: &[ConceptRecord],
     seed_entities: &[EntityRecord],
+    neighbor_entities: &[EntityRecord],
     claims: &[ClaimRecord],
     contradictions: &[ContradictionRecord],
     ripples: &[RippleImpact],
@@ -706,7 +731,7 @@ fn format_recall_dossier(
             }
             out.push('\n');
 
-            let mut shown = 0_usize;
+            let mut shown_out = 0_usize;
             for cl in claims {
                 if cl.subject_id != e.id {
                     continue;
@@ -714,10 +739,10 @@ fn format_recall_dossier(
                 if !include_subtext && cl.epistemic == EpistemicKind::Subtext {
                     continue;
                 }
-                if shown >= 12 {
+                if shown_out >= 12 {
                     break;
                 }
-                shown = shown.saturating_add(1);
+                shown_out = shown_out.saturating_add(1);
                 let val =
                     book.describe_claim_object(cl.object_entity_id.as_deref(), &cl.object_literal);
                 let tag = if cl.superseded_at_ms.is_some() {
@@ -733,6 +758,81 @@ fn format_recall_dossier(
                 let _ = writeln!(
                     out,
                     "  - `{}` = {} [{tag} | ref: {}]",
+                    cl.predicate.as_str(),
+                    val,
+                    cl.source_ref
+                );
+            }
+
+            let mut shown_in = 0_usize;
+            for cl in claims {
+                if cl.object_entity_id.as_deref() != Some(e.id.as_str()) || cl.subject_id == e.id {
+                    continue;
+                }
+                if !include_subtext && cl.epistemic == EpistemicKind::Subtext {
+                    continue;
+                }
+                if shown_in >= 6 {
+                    break;
+                }
+                shown_in = shown_in.saturating_add(1);
+                let tag = if cl.superseded_at_ms.is_some() {
+                    format!("historical {}..{}", cl.valid_from, cl.valid_to)
+                } else {
+                    format!(
+                        "{} · {} · {}",
+                        cl.epistemic.as_str(),
+                        cl.confidence.as_str(),
+                        cl.authority.as_str()
+                    )
+                };
+                let _ = writeln!(
+                    out,
+                    "  - <- `{}` <- **{}** [{tag} | ref: {}]",
+                    cl.predicate.as_str(),
+                    book.entity_name(&cl.subject_id),
+                    cl.source_ref
+                );
+            }
+        }
+    }
+
+    if !neighbor_entities.is_empty() {
+        out.push_str("### Connected Graph Neighbors (1-2 Hops)\n");
+        for n in neighbor_entities.iter().take(10) {
+            let st = if n.status.is_empty() {
+                String::new()
+            } else {
+                format!(" | status: {}", n.status)
+            };
+            let _ = write!(
+                out,
+                "- **{}** ({} · {}{st})",
+                n.canonical_name,
+                n.kind.as_str(),
+                n.sphere.as_str()
+            );
+            if !n.summary.is_empty() {
+                let _ = write!(out, " — {}", n.summary);
+            }
+            out.push('\n');
+            let mut shown = 0_usize;
+            for cl in claims {
+                if cl.subject_id != n.id {
+                    continue;
+                }
+                if !include_subtext && cl.epistemic == EpistemicKind::Subtext {
+                    continue;
+                }
+                if shown >= 4 {
+                    break;
+                }
+                shown = shown.saturating_add(1);
+                let val =
+                    book.describe_claim_object(cl.object_entity_id.as_deref(), &cl.object_literal);
+                let _ = writeln!(
+                    out,
+                    "  - `{}` = {} [ref: {}]",
                     cl.predicate.as_str(),
                     val,
                     cl.source_ref
@@ -755,7 +855,7 @@ fn format_recall_dossier(
     }
 
     if !ripples.is_empty() {
-        out.push_str("### Downstream 1-Hop Ripple Impacts\n");
+        out.push_str("### Downstream Ripple Impacts (1-2 Hops)\n");
         for r in ripples.iter().take(8) {
             let _ = writeln!(
                 out,

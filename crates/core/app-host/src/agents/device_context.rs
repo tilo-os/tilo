@@ -16,10 +16,11 @@ use tilo_actions::MemberId;
 use tilo_actions::remote::person_day::{AddWindow, DEFAULT_WORKDAYS, Intro, WindowKind};
 use tilo_actions::remote::person_device_context::{
     AiChatCandidateItem, ChairmanInsightItem, CompanyBlueprintRecord, ContextSource,
-    DelegationItem, DeviceContextSections, ExecutiveDecisionItem, ExecutiveDossierRecord,
-    MAX_SUMMARY_BYTES, MeetingBriefItem, OpenLoopState, OwnershipDebateItem, SortedEntityItem,
-    SortedGoalSeedItem, SortedPersonItem, SortedProjectItem, SourceConflictRecord,
-    Stage2SortSummaryRecord, StakeholderHealthItem, ThreadDirectionRecord, truncate_utf8,
+    DelegationItem, DeviceContextSections, DistilledRelationItem, ExecutiveDecisionItem,
+    ExecutiveDossierRecord, MAX_SUMMARY_BYTES, MeetingBriefItem, OpenLoopState,
+    OwnershipDebateItem, SortedEntityItem, SortedGoalSeedItem, SortedPersonItem, SortedProjectItem,
+    SourceConflictRecord, Stage2SortSummaryRecord, StakeholderHealthItem, ThreadDirectionRecord,
+    truncate_utf8,
 };
 use tilo_actions::remote::person_initiative::{
     MAX_KIND_BYTES, MAX_TITLE_CHARS, MAX_WAITING, MAX_WHY_CHARS, Propose,
@@ -90,6 +91,7 @@ pub(super) struct DistillOutput {
     pub(super) delegations: Vec<DelegationItem>,
     pub(super) source_conflicts: Vec<SourceConflictRecord>,
     pub(super) thread_directions: Vec<ThreadDirectionRecord>,
+    pub(super) relations: Vec<DistilledRelationItem>,
     pub(super) facts: Vec<DistilledFact>,
     pub(super) plans: Vec<DistilledPlanInput>,
     pub(super) blockers: Vec<DistilledBlockerInput>,
@@ -313,7 +315,7 @@ pub(super) fn build_section_slices(
     if let Some(p) = &sections.profile {
         let _ = writeln!(
             profile,
-            "\n## Profile\nName: {} (nick: {})\nRole: {} at {}\nTimezone: {} | Locale: {} | Languages: {}\nEmails: {} | Git: {} <{}> | Birthday: {}",
+            "\n## Profile [src:profile]\nName: {} (nick: {})\nRole: {} at {}\nTimezone: {} | Locale: {} | Languages: {}\nEmails: {} | Git: {} <{}> | Birthday: {}",
             p.full_name,
             p.nickname,
             p.job_title,
@@ -353,10 +355,11 @@ pub(super) fn build_section_slices(
              UNVERIFIED raw OS metadata and MUST be cross-checked against Messages, Mail, and \
              name/gender plausibility before trusting)\n",
         );
-        for c in list.iter().take(250) {
+        for (idx, c) in list.iter().take(250).enumerate() {
             let _ = write!(
                 contacts,
-                "- {}{}",
+                "- [src:contact-{:03}] {}{}",
+                idx.saturating_add(1),
                 c.name,
                 if c.is_me { " [THE USER / ME CARD]" } else { "" }
             );
@@ -518,7 +521,7 @@ pub(super) fn build_section_slices(
     }
     let mut browsing = String::new();
     if let Some(b) = &sections.browsing {
-        browsing.push_str("\n## Browsing\n");
+        browsing.push_str("\n## Browsing [src:browsing]\n");
         if !b.top_domains.is_empty() {
             let top: Vec<String> = b
                 .top_domains
@@ -553,7 +556,7 @@ pub(super) fn build_section_slices(
     }
     let mut apps = String::new();
     if let Some(a) = &sections.apps {
-        apps.push_str("\n## Apps & Usage\n");
+        apps.push_str("\n## Apps & Usage [src:apps]\n");
         for item in a.apps.iter().take(120) {
             let _ = write!(apps, "- {} [{}]", item.name, item.category);
             if item.minutes_30d > 0 {
@@ -1693,17 +1696,18 @@ fn format_promoted_ai_chats_block(
     candidates: &[AiChatCandidateItem],
     scores: &BTreeMap<String, u8>,
 ) -> String {
-    let mut promoted: Vec<(u8, &AiChatCandidateItem)> = candidates
+    let mut promoted: Vec<(usize, u8, &AiChatCandidateItem)> = candidates
         .iter()
-        .filter_map(|c| {
+        .enumerate()
+        .filter_map(|(idx, c)| {
             let pct = *scores.get(&c.content_hash)?;
-            (pct >= AI_CHAT_IMPORTANCE_THRESHOLD_PCT).then_some((pct, c))
+            (pct >= AI_CHAT_IMPORTANCE_THRESHOLD_PCT).then_some((idx, pct, c))
         })
         .collect();
     if promoted.is_empty() {
         return String::new();
     }
-    promoted.sort_by(|(lp, lc), (rp, rc)| {
+    promoted.sort_by(|(_, lp, lc), (_, rp, rc)| {
         let lt = *lp >= 90;
         let rt = *rp >= 90;
         rt.cmp(&lt)
@@ -1719,15 +1723,20 @@ fn format_promoted_ai_chats_block(
         AI_CHAT_IMPORTANCE_THRESHOLD_PCT
     );
     let mut used = 0_usize;
-    for (pct, item) in promoted.into_iter().take(85) {
+    for (idx, pct, item) in promoted.into_iter().take(85) {
         let body = if item.full_text.is_empty() {
             item.preview.as_str()
         } else {
             item.full_text.as_str()
         };
         let line = format!(
-            "- [{} | {} · {} | {}% imp] {}\n",
-            item.date_iso, item.source, item.project, pct, body
+            "- [src:ai-{:03}] [{} | {} · {} | {}% imp] {}\n",
+            idx.saturating_add(1),
+            item.date_iso,
+            item.source,
+            item.project,
+            pct,
+            body
         );
         if used.saturating_add(line.len()) > 42_000 {
             break;
@@ -2326,11 +2335,16 @@ impl ServerAgents {
             sorted_universe.sorted_goals = g.sorted_goals;
             sorted_universe.noise_or_resolved = g.noise_or_resolved;
         }
+        let stage_audit = truth_audit::DeterministicAudit::analyze(
+            &pending.sections,
+            !combined_live_mcp.is_empty(),
+        );
         let has_stage2_sort = !sorted_universe.entities.is_empty()
             || !sorted_universe.sorted_people.is_empty()
             || !sorted_universe.sorted_projects.is_empty()
             || !sorted_universe.sorted_goals.is_empty();
         if has_stage2_sort {
+            stage_audit.audit_stage2_sort(&mut sorted_universe);
             base_evidence.push_str(&format_stage2_sort_block(&sorted_universe));
         }
 
@@ -2355,6 +2369,7 @@ impl ServerAgents {
             && let Some(mut parsed_company) =
                 parse_json_lenient::<CompanyBlueprintRecord>(&raw_company)
         {
+            stage_audit.audit_stage3_company(&mut parsed_company);
             parsed_company.updated_at_ms = now_ms;
             company_blueprint = Some(parsed_company);
         }
@@ -2392,7 +2407,7 @@ impl ServerAgents {
             .await;
             return;
         };
-        let Some(draft) = parse_json_lenient::<DistillOutput>(&raw_draft) else {
+        let Some(mut draft) = parse_json_lenient::<DistillOutput>(&raw_draft) else {
             let trimmed = raw_draft.trim();
             tracing::warn!(
                 target: "tilo_app_host::agents", %workspace,
@@ -2409,6 +2424,7 @@ impl ServerAgents {
             .await;
             return;
         };
+        stage_audit.audit_distill_output(&mut draft);
 
         // ── Optional Stage 4 -> Stage 5 Live MCP Verification Hop (up to 20 targeted checks) ──
         let verify_mcp_block =
@@ -2607,6 +2623,7 @@ impl ServerAgents {
             delegations: parsed.delegations.clone(),
             source_conflicts: parsed.source_conflicts.clone(),
             thread_directions: parsed.thread_directions.clone(),
+            relations: parsed.relations.clone(),
             updated_at_ms: now_ms,
         };
         if let Err(error) = services

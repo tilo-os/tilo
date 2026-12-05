@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use tilo_actions::remote::person_device_context::{
-    DeviceContextSections, MailThreadItem, SourceConflictRecord, ThreadDirectionRecord,
-    truncate_utf8,
+    CompanyBlueprintRecord, DeviceContextSections, DistilledRelationItem, MailThreadItem,
+    SourceConflictRecord, Stage2SortSummaryRecord, ThreadDirectionRecord, truncate_utf8,
 };
 
 use super::{DistillOutput, ResolvedLoopHint, clean_single_line, normalize_mail_subject_key};
@@ -238,8 +238,16 @@ fn is_signing_closed_text(low: &str) -> bool {
         || low.contains("signed and completed")
         || low.contains("completed:")
         || low.contains("document completed")
+        || low.contains("envelope completed")
         || low.contains("agreement executed")
         || low.contains("fully executed")
+        || low.contains("just signed")
+        || low.contains("sent the signed")
+        || low.contains("attached the signed")
+        || low.contains("signed copy attached")
+        || low.contains("voided")
+        || low.contains("declined to sign")
+        || low.contains("signature declined")
         || (low.contains("completed")
             && (low.contains("docusign") || low.contains("hellosign") || low.contains("sign")))
 }
@@ -257,10 +265,16 @@ fn is_security_open_text(low: &str) -> bool {
 
 fn is_security_closed_text(low: &str) -> bool {
     low.contains("no longer affected")
+        || low.contains("no longer vulnerable")
         || low.contains("not affected")
         || low.contains("remediated")
         || low.contains("patched")
         || low.contains("mitigated")
+        || low.contains("upgraded to")
+        || low.contains("fixed the vulnerability")
+        || low.contains("dismissed alert")
+        || low.contains("alert dismissed")
+        || low.contains("advisory closed")
         || low.contains("false positive")
         || low.contains("resolved")
         || low.contains("fixed in")
@@ -281,13 +295,27 @@ fn is_billing_closed_text(low: &str) -> bool {
         || low.contains("payment succeeded")
         || low.contains("invoice paid")
         || low.contains("paid in full")
+        || low.contains("paid now")
+        || low.contains("wire sent")
+        || low.contains("wire transfer sent")
+        || low.contains("payment sent")
+        || low.contains("settled in full")
+        || low.contains("balance paid")
+        || low.contains("marked as paid")
 }
 
 fn is_cancel_or_reschedule_text(low: &str) -> bool {
     low.contains("cancelled")
         || low.contains("canceled")
+        || low.contains("cancelling")
+        || low.contains("canceling")
         || low.contains("rescheduled")
+        || low.contains("need to reschedule")
         || low.contains("postponed")
+        || low.contains("pushing back")
+        || low.contains("moving our call")
+        || low.contains("won't make it")
+        || low.contains("can't make it")
         || low.contains("moved to")
         || low.contains("pushing our")
 }
@@ -404,6 +432,13 @@ struct MailThreadAcc {
     combined_lower: String,
 }
 
+struct MsgOutbound {
+    counterparty_tokens: HashSet<String>,
+    topic_tokens: HashSet<String>,
+    date_iso: String,
+    ref_id: String,
+}
+
 impl DeterministicAudit {
     #[must_use]
     #[allow(
@@ -417,6 +452,43 @@ impl DeterministicAudit {
         };
         let own_emails = own_email_set(sections);
         let mut events: Vec<ChronoEvent> = Vec::new();
+        let mut msg_outbounds: Vec<MsgOutbound> = Vec::new();
+
+        // 0. Register Profile, Contacts, Browsing & Apps raw section pointers
+        if sections.profile.is_some() {
+            audit.valid_refs.insert(
+                "src:profile".to_owned(),
+                RawSourceMeta {
+                    hard_deadline_source: false,
+                },
+            );
+        }
+        if let Some(contacts) = &sections.contacts {
+            for idx in 0..contacts.len().min(250) {
+                audit.valid_refs.insert(
+                    format!("src:contact-{:03}", idx.saturating_add(1)),
+                    RawSourceMeta {
+                        hard_deadline_source: false,
+                    },
+                );
+            }
+        }
+        if sections.browsing.is_some() {
+            audit.valid_refs.insert(
+                "src:browsing".to_owned(),
+                RawSourceMeta {
+                    hard_deadline_source: false,
+                },
+            );
+        }
+        if sections.apps.is_some() {
+            audit.valid_refs.insert(
+                "src:apps".to_owned(),
+                RawSourceMeta {
+                    hard_deadline_source: false,
+                },
+            );
+        }
 
         // 1. Index Calendar events (hard external deadline source)
         if let Some(cal) = &sections.calendar {
@@ -680,6 +752,14 @@ impl DeterministicAudit {
                 let me_last = newest.trim_start().starts_with("Me:")
                     || newest.contains("] Me:")
                     || newest.contains(" Me: ");
+                if me_last {
+                    msg_outbounds.push(MsgOutbound {
+                        counterparty_tokens: topic_tokens(who),
+                        topic_tokens: topic_tokens(&combined),
+                        date_iso: t.last_message_iso.clone(),
+                        ref_id: ref_id.clone(),
+                    });
+                }
                 let whose_move = if me_last {
                     "counterparty-owes-reply"
                 } else {
@@ -810,12 +890,35 @@ impl DeterministicAudit {
                 ));
             }
 
+            let mut last_out_iso = acc.last_out_iso;
+            let mut last_out_ref = acc.last_out_ref;
+            // Cross-channel reply check: if Mail looks inbound-last, check whether a LATER
+            // outbound WhatsApp/iMessage to the same counterparty already answered it!
+            if !closed
+                && !acc.last_in_iso.is_empty()
+                && (last_out_iso.is_empty() || last_out_iso < acc.last_in_iso)
+            {
+                let cp_toks = topic_tokens(&acc.counterparty);
+                if !cp_toks.is_empty()
+                    && let Some(later_msg) = msg_outbounds.iter().find(|m| {
+                        !m.date_iso.is_empty()
+                            && m.date_iso >= acc.last_in_iso
+                            && m.counterparty_tokens.intersection(&cp_toks).count() >= 1
+                            && (m.topic_tokens.intersection(&acc.tokens).count() >= 1
+                                || m.counterparty_tokens.intersection(&cp_toks).count() >= 2)
+                    })
+                {
+                    last_out_iso.clone_from(&later_msg.date_iso);
+                    last_out_ref.clone_from(&later_msg.ref_id);
+                }
+            }
+
             let whose_move = if closed {
                 "closed"
-            } else if acc.last_in_iso.is_empty() && acc.last_out_iso.is_empty() {
+            } else if acc.last_in_iso.is_empty() && last_out_iso.is_empty() {
                 "draft-unsent"
-            } else if (!acc.last_out_iso.is_empty()
-                && (acc.last_in_iso.is_empty() || acc.last_out_iso >= acc.last_in_iso))
+            } else if (!last_out_iso.is_empty()
+                && (acc.last_in_iso.is_empty() || last_out_iso >= acc.last_in_iso))
                 || acc.any_replied
             {
                 "counterparty-owes-reply"
@@ -833,9 +936,9 @@ impl DeterministicAudit {
                 subject: acc.subject,
                 whose_move: whose_move.to_owned(),
                 last_inbound_iso: acc.last_in_iso,
-                last_outbound_iso: acc.last_out_iso,
+                last_outbound_iso: last_out_iso,
                 last_inbound_ref: acc.last_in_ref,
-                last_outbound_ref: acc.last_out_ref,
+                last_outbound_ref: last_out_ref,
                 closed,
                 closed_by_ref,
                 closure_reason,
@@ -1037,7 +1140,96 @@ impl DeterministicAudit {
         })
     }
 
-    /// Post-Stage-5 deterministic truthfulness audit:
+    /// Audit Stage 2 Sorted Universe records immediately after Stage 2 so downstream Stages 3-5
+    /// never mistake unbacked Stage 2 hypotheses for verified primary evidence.
+    pub(super) fn audit_stage2_sort(&self, sort: &mut Stage2SortSummaryRecord) {
+        for ent in &mut sort.entities {
+            let refs = self.extract_valid_refs(&ent.source_refs, &ent.evidence);
+            ent.provenance = provenance_label(&refs);
+            ent.source_refs = refs;
+        }
+        for person in &mut sort.sorted_people {
+            let refs = self.extract_valid_refs(&person.source_refs, &person.evidence);
+            person.provenance = provenance_label(&refs);
+            person.source_refs = refs;
+        }
+        for proj in &mut sort.sorted_projects {
+            let text = format!("{} {}", proj.summary, proj.reason);
+            let refs = self.extract_valid_refs(&proj.source_refs, &text);
+            proj.provenance = provenance_label(&refs);
+            proj.source_refs = refs;
+        }
+        for goal in &mut sort.sorted_goals {
+            let text = format!("{} {}", goal.source, goal.evidence);
+            let refs = self.extract_valid_refs(&goal.source_refs, &text);
+            goal.provenance = provenance_label(&refs);
+            goal.source_refs = refs;
+        }
+    }
+
+    /// Audit Stage 3 Company Blueprint records & typed relations immediately after Stage 3 before
+    /// handing off to Stage 4 (CEO) and Stage 5 (Chairman).
+    pub(super) fn audit_stage3_company(&self, company: &mut CompanyBlueprintRecord) {
+        let prof_refs = self.extract_valid_refs(
+            &company.company_profile.source_refs,
+            &company.company_profile.mission_and_product,
+        );
+        company.company_profile.provenance = provenance_label(&prof_refs);
+        company.company_profile.source_refs = prof_refs;
+
+        for goal in &mut company.company_goals {
+            let refs = self.extract_valid_refs(&goal.source_refs, &goal.evidence);
+            goal.provenance = provenance_label(&refs);
+            goal.source_refs = refs;
+        }
+        for member in &mut company.org_members {
+            let refs = self.extract_valid_refs(&member.source_refs, &member.evidence);
+            member.provenance = provenance_label(&refs);
+            member.source_refs = refs;
+        }
+        for wf in &mut company.operating_workflows {
+            let refs = self.extract_valid_refs(&wf.source_refs, &wf.evidence);
+            wf.provenance = provenance_label(&refs);
+            wf.source_refs = refs;
+        }
+        for agent in &mut company.proposed_agents {
+            let refs = self.extract_valid_refs(&agent.source_refs, &agent.evidence);
+            agent.provenance = provenance_label(&refs);
+            agent.source_refs = refs;
+        }
+        company.org_gaps.retain_mut(|gap| {
+            let refs = self.extract_valid_refs(&gap.source_refs, &gap.evidence);
+            if self
+                .matches_closed(&refs, &gap.title, &gap.evidence)
+                .is_some()
+            {
+                return false;
+            }
+            gap.provenance = provenance_label(&refs);
+            gap.source_refs = refs;
+            true
+        });
+        self.audit_relations(&mut company.relations);
+    }
+
+    fn audit_relations(&self, relations: &mut Vec<DistilledRelationItem>) {
+        relations.retain_mut(|rel| {
+            let refs = self.extract_valid_refs(&rel.source_refs, &rel.explanation);
+            let pred_low = rel.predicate.trim().to_ascii_lowercase();
+            if matches!(pred_low.as_str(), "blocked_by" | "risk_is")
+                && self
+                    .matches_closed(&refs, &rel.subject, &rel.explanation)
+                    .is_some()
+            {
+                return false;
+            }
+            rel.provenance = provenance_label(&refs);
+            rel.source_refs = refs;
+            true
+        });
+    }
+
+    /// Post-Stage-4/5 deterministic truthfulness audit:
     /// 1. Audits every `sourceRefs` against raw `SourceIndex` -> sets `provenance = "source-verified" | "inferred"`.
     /// 2. Enforces mathematical `whoseMove` (never lets model blame user when user sent last!).
     /// 3. Strips items closed by a later chronological signal (and records closed loop IDs).
@@ -1195,6 +1387,9 @@ impl DeterministicAudit {
             }
         }
 
+        // Audit typed knowledge-graph relations emitted by Stage 4/5
+        self.audit_relations(&mut out.relations);
+
         // Merge deterministic raw conflicts with model-reported conflicts (deduplicated)
         for c in &self.conflicts {
             let dup = out.source_conflicts.iter().any(|existing| {
@@ -1208,6 +1403,10 @@ impl DeterministicAudit {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "detects round-size, named-milestone, generalized entity-date, and valuation/ARR raw source conflicts"
+)]
 fn detect_raw_conflicts(events: &[ChronoEvent], out: &mut Vec<SourceConflictRecord>) {
     const MILESTONES: &[(&str, &str)] = &[
         ("demo day", "Demo Day date"),
@@ -1216,6 +1415,11 @@ fn detect_raw_conflicts(events: &[ChronoEvent], out: &mut Vec<SourceConflictReco
         ("filing deadline", "Filing Deadline date"),
         ("company offsite", "Company Offsite date"),
     ];
+    const DATE_CUES: &[&str] = &[
+        "launch", "deadline", "release", "closing", "target", "ship", "go-live", "signing",
+        "kickoff", "due",
+    ];
+    const MAX_CONFLICTS: usize = 8;
 
     // 1. Conflicting round / fundraising amounts across distinct raw items
     let mut round_mentions: Vec<(String, String, String, String)> = Vec::new();
@@ -1279,6 +1483,67 @@ fn detect_raw_conflicts(events: &[ChronoEvent], out: &mut Vec<SourceConflictReco
             });
         }
     }
+
+    // 3. Generalized target-date conflict detection on ANY shared entity/project milestone across distinct raw items
+    let dated_events: Vec<(&ChronoEvent, Vec<String>)> = events
+        .iter()
+        .filter_map(|ev| {
+            if !DATE_CUES.iter().any(|cue| ev.lower.contains(cue)) {
+                return None;
+            }
+            let mut dates = extract_iso_dates(&ev.lower);
+            if dates.is_empty() && ev.is_calendar && ev.date_iso.len() >= 10 {
+                dates.push(ev.date_iso.get(..10).unwrap_or("").to_owned());
+            }
+            (!dates.is_empty() && ev.tokens.len() >= 2).then_some((ev, dates))
+        })
+        .collect();
+
+    for (i, (ev_a, dates_a)) in dated_events.iter().enumerate() {
+        if out.len() >= MAX_CONFLICTS {
+            break;
+        }
+        for (ev_b, dates_b) in dated_events.iter().skip(i.saturating_add(1)) {
+            if out.len() >= MAX_CONFLICTS {
+                break;
+            }
+            if ev_a.ref_id == ev_b.ref_id {
+                continue;
+            }
+            let already_pair = out.iter().any(|c| {
+                (c.source_ref_a == ev_a.ref_id && c.source_ref_b == ev_b.ref_id)
+                    || (c.source_ref_a == ev_b.ref_id && c.source_ref_b == ev_a.ref_id)
+            });
+            if already_pair {
+                continue;
+            }
+            let shared: Vec<&String> = ev_a.tokens.intersection(&ev_b.tokens).collect();
+            if shared.len() < 2 {
+                continue;
+            }
+            let Some(da) = dates_a.first() else {
+                continue;
+            };
+            let Some(db) = dates_b.iter().find(|d| *d != da) else {
+                continue;
+            };
+            let mut topic_words: Vec<&str> = shared.into_iter().map(String::as_str).collect();
+            topic_words.sort_unstable();
+            topic_words.truncate(3);
+            let topic = format!("Milestone date ({})", topic_words.join(" "));
+            out.push(SourceConflictRecord {
+                topic,
+                entity_id: String::new(),
+                claim_a: format!("Mentions {da} ({})", truncate_utf8(&ev_a.lower, 100)),
+                source_ref_a: ev_a.ref_id.clone(),
+                date_a: ev_a.date_iso.clone(),
+                claim_b: format!("Mentions {db} ({})", truncate_utf8(&ev_b.lower, 100)),
+                source_ref_b: ev_b.ref_id.clone(),
+                date_b: ev_b.date_iso.clone(),
+                note: "Distinct raw sources cite conflicting milestone dates on the same topic; verify authoritative date.".to_owned(),
+            });
+        }
+    }
 }
 
 fn normalize_ref_token(raw: &str) -> String {
@@ -1330,16 +1595,28 @@ fn normalize_deadline_kind(raw: &str, date_iso: &str, has_hard_backing: bool) ->
 #[must_use]
 pub(super) fn sanitize_imperative(raw: &str, is_hard_external: bool) -> String {
     const REPLACEMENTS: &[(&str, &str)] = &[
+        ("needs to be signed today", "can be reviewed for signing"),
+        ("must be signed today", "can be reviewed for signing"),
         ("must sign today", "review and consider signing"),
         ("sign today", "review and consider signing"),
+        ("sign asap", "review and consider signing"),
         ("immediately sign", "review and consider signing"),
         ("urgent: sign", "review and consider signing"),
+        ("execute today", "review when ready"),
         ("must reply today", "follow up when ready"),
+        ("must respond today", "respond when ready"),
+        ("reply immediately", "follow up when ready"),
+        ("respond immediately", "respond when ready"),
+        ("reply asap", "follow up when ready"),
+        ("respond asap", "respond when ready"),
         ("reply today", "follow up when ready"),
         ("respond today", "respond when ready"),
         ("must pay today", "verify and schedule payment"),
+        ("pay immediately", "verify and schedule payment"),
+        ("pay asap", "verify and schedule payment"),
         ("pay today", "verify and schedule payment"),
         ("send today", "consider sending when ready"),
+        ("action immediately", "review next step"),
         ("act today", "review next step"),
     ];
     if is_hard_external || raw.trim().is_empty() {
@@ -1629,5 +1906,117 @@ mod tests {
 
         // Conflicts preserved on output
         assert!(draft.source_conflicts.len() >= 2);
+    }
+
+    #[test]
+    fn cross_channel_reply_stage2_stage3_audit_and_entity_date_conflicts() {
+        use tilo_actions::remote::person_device_context::{
+            CompanyBlueprintRecord, CompanyProfileRecord, DistilledRelationItem, MessageThreadItem,
+            OrgGapRecord, SortedEntityItem, Stage2SortSummaryRecord,
+        };
+
+        let sections = DeviceContextSections {
+            profile: Some(ProfileData {
+                full_name: "Alex Rivera".into(),
+                emails: vec!["alex@northstar.example".into()],
+                ..ProfileData::default()
+            }),
+            mail: Some(vec![MailThreadItem {
+                sender: "Jordan Lee".into(),
+                sender_address: "jordan@partner.example".into(),
+                subject: "Apollo Release rollout schedule".into(),
+                mailbox: "INBOX".into(),
+                date_iso: "2026-11-20T09:00:00Z".into(),
+                count_30d: 2,
+                snippet: "Can you confirm the Apollo Release target date 2026-12-10?".into(),
+                direction: "inbound".into(),
+                body: String::new(),
+            }]),
+            messages: Some(vec![MessageThreadItem {
+                contact_name: "Jordan Lee".into(),
+                handle: "+14155550123".into(),
+                service: "WhatsApp".into(),
+                is_group: false,
+                message_count_30d: 4,
+                last_message_iso: "2026-11-21T16:00:00Z".into(),
+                recent_snippets: vec![
+                    "[2026-11-21] Me: Replied on Apollo Release rollout — targeting 2026-12-18 now."
+                        .into(),
+                ],
+            }]),
+            ..DeviceContextSections::default()
+        };
+
+        let audit = DeterministicAudit::analyze(&sections, false);
+
+        // 1. Cross-channel reply: inbound Mail on Nov 20 answered by outbound WhatsApp on Nov 21!
+        let mail_dir = audit
+            .thread_directions
+            .iter()
+            .find(|t| t.channel == "Mail" && t.counterparty.contains("Jordan"))
+            .expect("Jordan Mail thread");
+        assert_eq!(mail_dir.whose_move, "counterparty-owes-reply");
+        assert_eq!(mail_dir.last_outbound_ref, "src:msg-001");
+
+        // 2. Generalized entity-date conflict detected across Mail (2026-12-10) vs WhatsApp (2026-12-18)!
+        assert!(
+            audit
+                .conflicts
+                .iter()
+                .any(|c| c.claim_a.contains("2026-12-10") && c.claim_b.contains("2026-12-18")),
+            "expected generalized Apollo Release date conflict: {:?}",
+            audit.conflicts
+        );
+
+        // 3. Stage 2 & Stage 3 provenance audit catches unbacked claims & verifies raw refs!
+        let mut s2 = Stage2SortSummaryRecord {
+            entities: vec![
+                SortedEntityItem {
+                    name: "Partner Co".into(),
+                    source_refs: vec!["src:mail-001".into()],
+                    ..SortedEntityItem::default()
+                },
+                SortedEntityItem {
+                    name: "Hallucinated Corp".into(),
+                    source_refs: vec!["src:mail-999".into()],
+                    ..SortedEntityItem::default()
+                },
+            ],
+            ..Stage2SortSummaryRecord::default()
+        };
+        audit.audit_stage2_sort(&mut s2);
+        assert_eq!(s2.entities[0].provenance, "source-verified");
+        assert_eq!(s2.entities[1].provenance, "inferred");
+        assert!(s2.entities[1].source_refs.is_empty());
+
+        let mut co = CompanyBlueprintRecord {
+            company_profile: CompanyProfileRecord {
+                name: "Northstar".into(),
+                source_refs: vec!["src:profile".into()],
+                ..CompanyProfileRecord::default()
+            },
+            org_gaps: vec![OrgGapRecord {
+                title: "Unowned QA".into(),
+                source_refs: Vec::new(),
+                ..OrgGapRecord::default()
+            }],
+            relations: vec![DistilledRelationItem {
+                subject: "Northstar".into(),
+                predicate: "partner_of".into(),
+                object_entity: "Partner Co".into(),
+                source_refs: vec!["src:mail-001".into()],
+                ..DistilledRelationItem::default()
+            }],
+            ..CompanyBlueprintRecord::default()
+        };
+        audit.audit_stage3_company(&mut co);
+        assert_eq!(co.company_profile.provenance, "source-verified");
+        assert_eq!(co.org_gaps[0].provenance, "inferred");
+        assert_eq!(co.relations[0].provenance, "source-verified");
+
+        // 4. Expanded imperative sanitizer catches ASAP & immediately phrasing.
+        let cleaned = sanitize_imperative("Sign ASAP and reply immediately", false);
+        assert!(!cleaned.to_ascii_lowercase().contains("sign asap"));
+        assert!(!cleaned.to_ascii_lowercase().contains("reply immediately"));
     }
 }

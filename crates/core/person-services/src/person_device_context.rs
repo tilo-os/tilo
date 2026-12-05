@@ -1200,6 +1200,12 @@ impl PersonServices {
         drop(guard);
 
         if changed && !is_partial {
+            if !merged.present_sources().is_empty()
+                && let Err(error) =
+                    self.seed_knowledge_from_device_context(person, workspace, &merged)
+            {
+                tracing::warn!(%error, "device context sync could not seed assistant.knowledge");
+            }
             self.set_device_distillation_progress(
                 person,
                 Some("queued"),

@@ -245,16 +245,18 @@ public final class MacContextCoordinator {
         }
 
         // Compute deterministic 180-day longitudinal arc (including AI/LLM telemetry & verified human clock),
-        // company/git-ownership/toolstack pre-signals, and privacy-scrubbed 90d AI chat candidates off-main-thread
-        // so Tilo OS's 5-stage server pipeline receives the full verified signal set.
-        if enabled.contains(.files) {
+        // company/git-ownership/toolstack pre-signals (run even when `.files` is off so Mail/Calendar/Apps/Browsing
+        // still yield org/ritual/toolstack signals), and privacy-scrubbed 90d AI chat candidates when `.files` is on.
+        let hasSignalSources = !enabled.isDisjoint(with: [.files, .mail, .calendar, .apps, .browsing, .notes, .messages, .contacts])
+        if hasSignalSources {
+            let includeFiles = enabled.contains(.files)
             let sectionsSnapshot = result.payload.sections
             let lookupSnapshot = lastContactsLookup
             let principalEmails = Set((lastMeEmails + [lastGitEmail]).map {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             }.filter { !$0.isEmpty })
             let extra = await Task.detached(priority: .utility) { () -> (String, String, [DeviceAiChatCandidatePayload]) in
-                let projects = MacProjectScanner.scanProjects()
+                let projects = includeFiles ? MacProjectScanner.scanProjects() : []
                 let longitudinal = MacLongitudinalAnalyzer.analyze(
                     projects: projects,
                     calendar: sectionsSnapshot.calendar,
@@ -263,23 +265,25 @@ public final class MacContextCoordinator {
                     mail: sectionsSnapshot.mail,
                     contactsLookup: lookupSnapshot,
                     authorEmails: principalEmails,
-                    runGitCLI: true
+                    runGitCLI: includeFiles
                 )
                 let company = MacCompanySignalExtractor.analyze(
                     sections: sectionsSnapshot,
                     projects: projects,
-                    runGitCLI: true
+                    runGitCLI: includeFiles
                 )
-                let aiChats = MacAIChatExtractor.extractCandidates(lookbackDays: 90, maxCandidates: 1_500).map { c in
-                    DeviceAiChatCandidatePayload(
-                        contentHash: c.contentHash,
-                        source: c.source,
-                        project: c.project,
-                        dateIso: c.dateIso,
-                        preview: c.previewForDecision,
-                        fullText: String(c.fullScrubbedText.prefix(1_200))
-                    )
-                }
+                let aiChats: [DeviceAiChatCandidatePayload] = includeFiles
+                    ? MacAIChatExtractor.extractCandidates(lookbackDays: 90, maxCandidates: 1_500).map { c in
+                        DeviceAiChatCandidatePayload(
+                            contentHash: c.contentHash,
+                            source: c.source,
+                            project: c.project,
+                            dateIso: c.dateIso,
+                            preview: c.previewForDecision,
+                            fullText: String(c.fullScrubbedText.prefix(1_200))
+                        )
+                    }
+                    : []
                 return (
                     String(longitudinal.formattedPromptBlock.prefix(48_000)),
                     String(company.formattedPromptBlock.prefix(48_000)),

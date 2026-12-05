@@ -287,9 +287,28 @@ public enum MacCompanySignalExtractor {
 
         func domainOf(_ email: String) -> String? {
             let low = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            guard let at = low.firstIndex(of: "@") else { return nil }
-            let d = String(low[low.index(after: at)...])
+            let unwrapped: String = {
+                if let lt = low.firstIndex(of: "<"), let gt = low[lt...].firstIndex(of: ">") {
+                    return String(low[low.index(after: lt)..<gt]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                return low
+            }()
+            guard let at = unwrapped.firstIndex(of: "@") else { return nil }
+            let d = String(unwrapped[unwrapped.index(after: at)...]).trimmingCharacters(in: CharacterSet(charactersIn: " <>()\"',;"))
             return d.contains(".") ? d : nil
+        }
+
+        func splitParticipant(_ raw: String) -> (name: String, email: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let lt = trimmed.firstIndex(of: "<"), let gt = trimmed[lt...].firstIndex(of: ">") {
+                let name = String(trimmed[..<lt]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let email = String(trimmed[trimmed.index(after: lt)..<gt]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return (name.isEmpty ? email : name, email)
+            }
+            if trimmed.contains("@") {
+                return (trimmed, trimmed.lowercased())
+            }
+            return (trimmed, "")
         }
 
         func upsertTeam(email: String, name: String, role: String = "", git: Int = 0, mail: Int = 0, cal: Int = 0, repo: String? = nil) {
@@ -351,18 +370,20 @@ public enum MacCompanySignalExtractor {
         for ev in sections.calendar?.events ?? [] where !ev.allDay {
             for att in ev.attendees {
                 let cleanAtt = att.replacingOccurrences(of: " [declined]", with: "").replacingOccurrences(of: " [tentative]", with: "")
-                if let dom = domainOf(cleanAtt), !genericDomains.contains(dom) {
+                let parsed = splitParticipant(cleanAtt)
+                let emailTarget = parsed.email.isEmpty ? cleanAtt : parsed.email
+                if let dom = domainOf(emailTarget), !genericDomains.contains(dom) {
                     if workDomainSet.contains(dom) {
-                        upsertTeam(email: cleanAtt, name: cleanAtt, cal: 1)
+                        upsertTeam(email: parsed.email.isEmpty ? cleanAtt : parsed.email, name: parsed.name, cal: 1)
                     } else {
                         var ex = extByDom[dom] ?? (0, 0, [])
                         ex.cal += 1
-                        if ex.contacts.count < 4 { ex.contacts.insert(MacContextScrubber.cleanText(cleanAtt, maxChars: 44)) }
+                        if ex.contacts.count < 4 { ex.contacts.insert(MacContextScrubber.cleanText(parsed.name, maxChars: 44)) }
                         extByDom[dom] = ex
                     }
                 } else {
                     // Match display name against already-identified internal team members
-                    let low = cleanAtt.lowercased()
+                    let low = parsed.name.lowercased()
                     if let hitKey = teamByKey.first(where: { !$0.value.name.isEmpty && $0.value.name.lowercased() == low })?.key {
                         teamByKey[hitKey]?.calCount += 1
                     }

@@ -286,6 +286,7 @@ pub enum EpistemicKind {
     #[default]
     Observed,
     Subtext,
+    Inferred,
 }
 
 impl EpistemicKind {
@@ -294,6 +295,7 @@ impl EpistemicKind {
         match self {
             Self::Observed => "observed",
             Self::Subtext => "subtext",
+            Self::Inferred => "inferred",
         }
     }
 
@@ -301,7 +303,8 @@ impl EpistemicKind {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "observed" | "fact" | "source-verified" => Some(Self::Observed),
-            "subtext" | "inferred" => Some(Self::Subtext),
+            "subtext" => Some(Self::Subtext),
+            "inferred" | "derived" | "hypothesis" => Some(Self::Inferred),
             _ => None,
         }
     }

@@ -888,6 +888,82 @@ final class MacContextTests: XCTestCase {
         }
     }
 
+    func testZeroSetupMailOwnEmailDiscoveryArchiveDateSentAndByteBudgetPreservation() throws {
+        try withTempDir { tmp in
+            let now = Date(), ts = Int64(now.timeIntervalSince1970 - 3600)
+            let mailRoot = tmp.appendingPathComponent("Library/Mail", isDirectory: true)
+            // Note: ownEmails is passed EMPTY; collector must auto-discover alex@northstar.example
+            // from the Sent mailbox and classify the archived outbound reply (with date_received = 0!)
+            // as direction == "outbound" instead of dropping or misclassifying it!
+            try writeSQLite(
+                mailRoot.appendingPathComponent("V10/MailData/Envelope Index"),
+                sql: """
+                CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, comment TEXT, address TEXT);
+                CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT);
+                CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT);
+                CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
+                CREATE TABLE recipients (ROWID INTEGER PRIMARY KEY, message INTEGER, address INTEGER);
+                CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, sender INTEGER, subject INTEGER, mailbox INTEGER, summary INTEGER, date_received INTEGER, date_sent INTEGER, deleted INTEGER, read INTEGER, flagged INTEGER, flags INTEGER);
+                INSERT INTO addresses VALUES
+                    (1, 'Alex Rivera', 'alex@northstar.example'),
+                    (2, 'PayGate Support', 'onboarding@paygate.example'),
+                    (3, 'Dana Partner', 'dana@bigclient.example');
+                INSERT INTO subjects VALUES
+                    (1, 'Earlier Sent Check-in'),
+                    (2, 'PayGate KYC Docs'),
+                    (3, 'Re: PayGate KYC Docs');
+                INSERT INTO mailboxes VALUES
+                    (1, 'imap://acc/Sent%20Messages'),
+                    (2, 'imap://acc/INBOX'),
+                    (3, 'imap://acc/%5BGmail%5D/All%20Mail');
+                INSERT INTO summaries VALUES
+                    (1, 'Checking in'),
+                    (2, 'Please send your incorporation certificate'),
+                    (3, 'Attached the certificate, waiting on your review');
+                INSERT INTO recipients VALUES (1, 10, 3), (2, 12, 2);
+                INSERT INTO messages VALUES
+                    (10, 1, 1, 1, 1, \(ts - 7200), \(ts - 7200), 0, 1, 0, 0),
+                    (11, 2, 2, 2, 2, \(ts - 1800), \(ts - 1800), 0, 1, 0, 0),
+                    (12, 1, 3, 3, 3, 0, \(ts - 600), 0, 1, 0, 0);
+                """
+            )
+            let mail = MacContextScraper.collectMail(mailRootPath: mailRoot.path, ownEmails: [], now: now)
+            let archivedReply = try XCTUnwrap(mail.first { $0.subject == "Re: PayGate KYC Docs" })
+            XCTAssertEqual(archivedReply.direction, "outbound")
+            XCTAssertEqual(archivedReply.senderAddress, "onboarding@paygate.example")
+            XCTAssertTrue(archivedReply.mailbox.contains("[outbound]"))
+
+            // Calendar participant formatting preserves both display name and email address for entity mastering.
+            XCTAssertEqual(
+                MacContextScraper.formatCalendarParticipant(name: "Dana Partner", mailtoURL: "mailto:Dana@BigClient.example"),
+                "Dana Partner <dana@bigclient.example>"
+            )
+            XCTAssertEqual(
+                MacContextScraper.formatCalendarParticipant(name: "dana@bigclient.example", mailtoURL: "mailto:dana@bigclient.example"),
+                "dana@bigclient.example"
+            )
+
+            // Byte budget shrinks large mail bodies BEFORE ever dropping thread rows!
+            var sections = DeviceContextSectionsPayload()
+            sections.mail = (0..<40).map { i in
+                DeviceMailThreadPayload(
+                    sender: "Person \(i)",
+                    senderAddress: "p\(i)@acme.example",
+                    subject: "Thread \(i)",
+                    mailbox: "INBOX",
+                    dateIso: "2026-12-01T10:00:00Z",
+                    count30d: 1,
+                    snippet: "Short preview \(i)",
+                    direction: i % 2 == 0 ? "inbound" : "outbound",
+                    body: String(repeating: "Detailed message body content. ", count: 60)
+                )
+            }
+            MacContextScraper.enforceSectionByteBudgets(&sections, maxBytesPerSection: 14_000)
+            let kept = try XCTUnwrap(sections.mail)
+            XCTAssertEqual(kept.count, 40, "enforceSectionByteBudgets should shrink bodies before dropping mail rows")
+        }
+    }
+
     private func makeStoredZip(_ entries: [(String, Data)]) -> Data {
         func le16(_ v: UInt16) -> Data { var x = v.littleEndian; return Data(bytes: &x, count: 2) }
         var body = Data(), central = Data()

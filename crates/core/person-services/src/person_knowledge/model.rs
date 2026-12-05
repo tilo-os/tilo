@@ -320,7 +320,8 @@ impl KnowledgeBook {
         None
     }
 
-    /// Resolve an entity by id (following `merged_into`), slug, canonicalName, or alias.
+    /// Resolve an entity by id (following `merged_into`), slug, canonicalName, alias,
+    /// `"Name <email>"` participant formatting, or normalized phone digits.
     #[must_use]
     pub fn resolve_entity_id(&self, raw: &str) -> Option<String> {
         let trimmed = raw.trim();
@@ -338,14 +339,51 @@ impl KnowledgeBook {
         if self.entities.contains_key(cursor) {
             return Some(cursor.to_owned());
         }
-        let folded = fold_key(cursor);
-        let slug = slugify(cursor);
-        for e in self.entities.values() {
-            if e.slug == slug
-                || fold_key(&e.canonical_name) == folded
-                || e.aliases.iter().any(|a| fold_key(a) == folded)
+        let find_by_key = |needle: &str| -> Option<String> {
+            let folded = fold_key(needle);
+            let slug = slugify(needle);
+            if folded.is_empty() {
+                return None;
+            }
+            for e in self.entities.values() {
+                if e.slug == slug
+                    || fold_key(&e.canonical_name) == folded
+                    || e.aliases.iter().any(|a| fold_key(a) == folded)
+                {
+                    return Some(e.id.clone());
+                }
+            }
+            None
+        };
+        if let Some(hit) = find_by_key(cursor) {
+            return Some(hit);
+        }
+        // Handle `"Name <email@domain>"` formatted strings by trying email first, then display name.
+        if let Some(lt) = cursor.find('<')
+            && let Some(rest) = cursor.get(lt.saturating_add(1)..)
+            && let Some(gt) = rest.find('>')
+        {
+            let email = rest.get(..gt).unwrap_or("").trim();
+            if email.contains('@')
+                && let Some(hit) = find_by_key(email)
             {
-                return Some(e.id.clone());
+                return Some(hit);
+            }
+            let name_part = cursor.get(..lt).unwrap_or("").trim();
+            if !name_part.is_empty()
+                && let Some(hit) = find_by_key(name_part)
+            {
+                return Some(hit);
+            }
+        }
+        // Handle normalized phone numbers (match last 10 digits against stored phone aliases).
+        let digits: String = cursor.chars().filter(char::is_ascii_digit).collect();
+        if digits.len() >= 10 {
+            let suffix = digits
+                .get(digits.len().saturating_sub(10)..)
+                .unwrap_or(&digits);
+            if let Some(hit) = find_by_key(suffix) {
+                return Some(hit);
             }
         }
         None
@@ -1158,6 +1196,9 @@ impl KnowledgeBook {
         }
         dirty.entities.insert(subject_id.clone());
         if let Some(obj) = &object_entity_id {
+            if let Some(obj_ent) = self.entities.get(obj).cloned() {
+                index.reindex_entity(self, &obj_ent);
+            }
             dirty.entities.insert(obj.clone());
         }
         dirty.write_index = true;
@@ -1770,16 +1811,26 @@ impl KnowledgeBook {
     }
 
     /// Traverse active incoming `depends_on` / `blocked_by` / `committed_to` / `owns` /
-    /// `guarantor_for` / `partner_of` edges to compute 1-hop downstream blast radius.
+    /// `guarantor_for` / `partner_of` edges (plus bounded 2-hop dependency propagation) to
+    /// compute downstream blast radius without cycles.
     #[must_use]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "cycle-safe 1-hop incoming/outgoing plus bounded 2-hop downstream ripple traversal"
+    )]
     pub fn compute_ripple_impacts(
         &self,
         source_entity_id: &str,
         reason: &str,
         index: &KnowledgeIndex,
     ) -> Vec<RippleImpact> {
+        const MAX_RIPPLES: usize = 16;
         let mut out = Vec::new();
         let mut seen: HashSet<(String, Predicate)> = HashSet::new();
+        let mut visited_entities: HashSet<String> = HashSet::new();
+        visited_entities.insert(source_entity_id.to_owned());
+        let mut hop1_entities: Vec<(String, String)> = Vec::new();
+
         for cid in index.incoming_active_claims(source_entity_id) {
             let Some(c) = self.claims.get(cid) else {
                 continue;
@@ -1793,9 +1844,13 @@ impl KnowledgeBook {
             if !seen.insert((c.subject_id.clone(), c.predicate)) {
                 continue;
             }
+            let aff_name = self.entity_name(&c.subject_id);
+            if visited_entities.insert(c.subject_id.clone()) {
+                hop1_entities.push((c.subject_id.clone(), aff_name.clone()));
+            }
             out.push(RippleImpact {
                 affected_entity_id: c.subject_id.clone(),
-                affected_name: self.entity_name(&c.subject_id),
+                affected_name: aff_name,
                 via_predicate: c.predicate,
                 via_claim_id: c.id.clone(),
                 source_entity_id: source_entity_id.to_owned(),
@@ -1825,16 +1880,62 @@ impl KnowledgeBook {
             if target_id == source_entity_id || !seen.insert((target_id.clone(), c.predicate)) {
                 continue;
             }
+            let aff_name = self.entity_name(target_id);
+            if visited_entities.insert(target_id.clone()) {
+                hop1_entities.push((target_id.clone(), aff_name.clone()));
+            }
             out.push(RippleImpact {
                 affected_entity_id: target_id.clone(),
-                affected_name: self.entity_name(target_id),
+                affected_name: aff_name,
                 via_predicate: c.predicate,
                 via_claim_id: c.id.clone(),
                 source_entity_id: source_entity_id.to_owned(),
                 reason: clean_one_line(reason, 220),
             });
         }
+
+        // Bounded 2-hop propagation: e.g. Vendor Blocked -> System DependsOn Vendor -> Launch Goal DependsOn System.
+        for (mid_id, mid_name) in hop1_entities {
+            if out.len() >= MAX_RIPPLES {
+                break;
+            }
+            for cid in index.incoming_active_claims(&mid_id) {
+                if out.len() >= MAX_RIPPLES {
+                    break;
+                }
+                let Some(c) = self.claims.get(cid) else {
+                    continue;
+                };
+                if c.superseded_at_ms.is_some()
+                    || !matches!(
+                        c.predicate,
+                        Predicate::DependsOn
+                            | Predicate::BlockedBy
+                            | Predicate::CommittedTo
+                            | Predicate::GuarantorFor
+                            | Predicate::SubsidiaryOf
+                    )
+                    || visited_entities.contains(&c.subject_id)
+                {
+                    continue;
+                }
+                if !seen.insert((c.subject_id.clone(), c.predicate)) {
+                    continue;
+                }
+                visited_entities.insert(c.subject_id.clone());
+                out.push(RippleImpact {
+                    affected_entity_id: c.subject_id.clone(),
+                    affected_name: self.entity_name(&c.subject_id),
+                    via_predicate: c.predicate,
+                    via_claim_id: c.id.clone(),
+                    source_entity_id: source_entity_id.to_owned(),
+                    reason: clean_one_line(&format!("[2-hop via {mid_name}] {reason}"), 220),
+                });
+            }
+        }
+
         out.sort_by(|a, b| a.affected_name.cmp(&b.affected_name));
+        out.truncate(MAX_RIPPLES);
         out
     }
 

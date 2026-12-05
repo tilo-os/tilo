@@ -1125,3 +1125,387 @@ async fn permission_and_isolation_refuses_other_members_and_limits_confirm_to_pe
     assert!(guest_recall.entities.is_empty());
     assert!(guest_recall.dossier.is_empty());
 }
+
+#[test]
+fn day1_zero_llm_seed_unifies_channels_and_weaves_loose_data_into_connected_graph() {
+    use tilo_actions::remote::person_device_context::{
+        BrowsingData, CalendarData, CalendarEventItem, ContactItem, DeviceContextSections,
+        DomainVisitItem, FileProjectItem, MailThreadItem, MessageThreadItem, NoteItem, ProfileData,
+    };
+
+    let sections = DeviceContextSections {
+        profile: Some(ProfileData {
+            full_name: "Alex Rivera".into(),
+            organization: "Northstar".into(),
+            job_title: "Founder & CEO".into(),
+            emails: vec!["alex@northstar.example".into()],
+            git_email: "alex@northstar.example".into(),
+            ..ProfileData::default()
+        }),
+        contacts: Some(vec![ContactItem {
+            name: "Dana Park".into(),
+            organization: "BigClient".into(),
+            job_title: "VP Engineering".into(),
+            emails: vec!["dana@bigclient.example".into()],
+            phones: vec!["+1 (415) 555-0199".into()],
+            ..ContactItem::default()
+        }]),
+        mail: Some(vec![MailThreadItem {
+            sender: "Dana Park".into(),
+            sender_address: "dana@bigclient.example".into(),
+            subject: "Apollo Core pilot contract".into(),
+            mailbox: "INBOX".into(),
+            date_iso: "2026-12-01T10:00:00Z".into(),
+            count_30d: 4,
+            snippet: "Dana Park waiting on Apollo Core billing setup.".into(),
+            direction: "inbound".into(),
+            body: String::new(),
+        }]),
+        calendar: Some(CalendarData {
+            events: vec![
+                CalendarEventItem {
+                    title: "Weekly Design Partner Sync".into(),
+                    calendar: "Work".into(),
+                    start_iso: "2026-12-02T15:00:00Z".into(),
+                    end_iso: "2026-12-02T15:30:00Z".into(),
+                    recurring: true,
+                    attendees: vec!["Dana Park <dana@bigclient.example>".into()],
+                    ..CalendarEventItem::default()
+                },
+                CalendarEventItem {
+                    title: "Weekly Design Partner Sync".into(),
+                    calendar: "Work".into(),
+                    start_iso: "2026-12-09T15:00:00Z".into(),
+                    end_iso: "2026-12-09T15:30:00Z".into(),
+                    recurring: true,
+                    attendees: vec!["Dana Park <dana@bigclient.example>".into()],
+                    ..CalendarEventItem::default()
+                },
+            ],
+            ..CalendarData::default()
+        }),
+        messages: Some(vec![MessageThreadItem {
+            contact_name: String::new(), // blank name — must unify via phone alias!
+            handle: "+14155550199".into(),
+            service: "WhatsApp".into(),
+            is_group: false,
+            message_count_30d: 8,
+            last_message_iso: "2026-12-03T11:00:00Z".into(),
+            recent_snippets: vec!["Me: Sending Apollo Core staging build tonight".into()],
+        }]),
+        files: Some(vec![FileProjectItem {
+            name: "Apollo Core".into(),
+            kind: "git-repo".into(),
+            folder: "dev".into(),
+            stack: vec!["Rust".into()],
+            readme_excerpt: "Core billing & pilot platform".into(),
+            ..FileProjectItem::default()
+        }]),
+        browsing: Some(BrowsingData {
+            top_domains: vec![DomainVisitItem {
+                domain: "linear.app".into(),
+                visit_count: 30,
+                browser: "Safari".into(),
+            }],
+            ..BrowsingData::default()
+        }),
+        notes: Some(vec![NoteItem {
+            title: "Pilot Launch Risks".into(),
+            folder: "Work".into(),
+            modified_iso: "2026-12-03T09:00:00Z".into(),
+            excerpt: "Apollo Core is currently blocked by BigClient security questionnaire review."
+                .into(),
+        }]),
+        ..DeviceContextSections::default()
+    };
+
+    let now = 1_796_200_000_000_i64;
+    let seed_req = crate::person_knowledge::seed::build_device_context_seed_update(&sections, now)
+        .expect("seed update generated");
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let mut dirty = DirtySet::default();
+    let _ = book
+        .ingest_update(
+            &seed_req,
+            KnowledgeAuthority::DecisionModel,
+            "device-sync",
+            now,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+
+    // 1. Dana Park unified to ONE entity across Contacts, Mail, Calendar `<email>`, and WhatsApp phone!
+    let dana_matches: Vec<_> = book
+        .entities
+        .values()
+        .filter(|e| e.kind == EntityKind::Person && e.canonical_name == "Dana Park")
+        .collect();
+    assert_eq!(
+        dana_matches.len(),
+        1,
+        "Dana Park must be mastered once across all 4 channels"
+    );
+    assert_eq!(
+        book.resolve_entity_id("+14155550199").as_deref(),
+        Some(dana_matches[0].id.as_str())
+    );
+    assert_eq!(
+        book.resolve_entity_id("Dana Park <dana@bigclient.example>")
+            .as_deref(),
+        Some(dana_matches[0].id.as_str())
+    );
+
+    // 2. Typed cross-source relations wired (works_at, partner_of, member_of, owns, uses_tool, blocked_by).
+    assert!(book.claims.values().any(|c| {
+        c.predicate == Predicate::WorksAt
+            && c.subject_id == dana_matches[0].id
+            && c.object_entity_id.as_deref() == book.resolve_entity_id("BigClient").as_deref()
+    }));
+    assert!(book.claims.values().any(|c| {
+        c.predicate == Predicate::UsesTool
+            && c.subject_id == book.resolve_entity_id("Northstar").unwrap()
+            && c.object_entity_id.as_deref() == book.resolve_entity_id("Linear").as_deref()
+    }));
+    assert!(book.claims.values().any(|c| {
+        c.predicate == Predicate::BlockedBy
+            && c.subject_id == book.resolve_entity_id("Apollo Core").unwrap()
+            && c.object_entity_id.as_deref() == book.resolve_entity_id("BigClient").as_deref()
+            && c.source_ref == "src:note-001"
+    }));
+
+    // 3. Multi-hop recall renders BOTH incoming edges AND connected graph neighbors!
+    let recall = index.recall(
+        &book,
+        &RecallRequest {
+            query: "BigClient".into(),
+            max_bytes: Some(8192),
+            as_of: None,
+            hops: Some(2),
+            sphere: None,
+            kind: None,
+            include_superseded: false,
+            include_subtext: true,
+        },
+    );
+    assert!(
+        recall.dossier.contains("<- `works_at` <- **Dana Park**"),
+        "recall dossier must surface incoming edges: {}",
+        recall.dossier
+    );
+    assert!(
+        recall
+            .dossier
+            .contains("### Connected Graph Neighbors (1-2 Hops)"),
+        "recall dossier must surface multi-hop neighbors: {}",
+        recall.dossier
+    );
+    assert!(
+        recall.dossier.contains("Apollo Core"),
+        "recall dossier must surface connected project via loose-data blocked_by link: {}",
+        recall.dossier
+    );
+}
+
+#[tokio::test]
+async fn distillation_projection_wires_typed_relations_and_bans_synthetic_refs() {
+    use tilo_actions::remote::person_device_context::{
+        CompanyBlueprintRecord, CompanyProfileRecord, DistilledRelationItem,
+        ExecutiveDossierRecord, OperatingWorkflowRecord, OperationalBlockerItem,
+        StakeholderHealthItem,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let (owner_key, owner_cert) = hosting_device();
+    let server = test_host(dir.path(), &owner_key, &owner_cert).await;
+    let services = PersonServices::of(server.workspaces());
+    let person = owner_cert.user_public_key;
+
+    let co = CompanyBlueprintRecord {
+        company_profile: CompanyProfileRecord {
+            name: "Northstar".into(),
+            stage: "early-beta".into(),
+            source_refs: vec!["src:profile".into()],
+            provenance: "source-verified".into(),
+            ..CompanyProfileRecord::default()
+        },
+        operating_workflows: vec![OperatingWorkflowRecord {
+            name: "Weekly Release Train".into(),
+            human_owners: vec!["Elena Vance".into()],
+            tools_and_channels: vec!["Linear".into()],
+            source_refs: vec!["src:cal-003".into()],
+            provenance: "source-verified".into(),
+            ..OperatingWorkflowRecord::default()
+        }],
+        relations: vec![DistilledRelationItem {
+            subject: "Payments Gateway".into(),
+            subject_kind: "system".into(),
+            predicate: "depends_on".into(),
+            object_entity: "PayGate".into(),
+            object_kind: "company".into(),
+            explanation: "Checkout settlement uses PayGate API".into(),
+            source_refs: vec!["src:mail-002".into()],
+            provenance: "source-verified".into(),
+            ..DistilledRelationItem::default()
+        }],
+        ..CompanyBlueprintRecord::default()
+    };
+    let ex = ExecutiveDossierRecord {
+        stakeholders: vec![StakeholderHealthItem {
+            name: "Marcus Chen".into(),
+            role_or_org: "Partner at Horizon Ventures".into(),
+            scope: "work".into(),
+            trajectory: "cooling".into(),
+            subtext: "Waiting on beta retention numbers".into(),
+            // Deliberately empty source_refs -> MUST NOT become synthetic `distillation:*`!
+            source_refs: Vec::new(),
+            provenance: "inferred".into(),
+            ..StakeholderHealthItem::default()
+        }],
+        ..ExecutiveDossierRecord::default()
+    };
+    let blockers = vec![OperationalBlockerItem {
+        kind: "current".into(),
+        scope: "work".into(),
+        area: "Payments Gateway".into(),
+        title: "PayGate KYC pending".into(),
+        owner_or_dependency: "PayGate".into(),
+        source_refs: vec!["src:mail-001".into()],
+        provenance: "source-verified".into(),
+        ..OperationalBlockerItem::default()
+    }];
+
+    services
+        .project_distillation_into_knowledge(
+            &person,
+            Some("ws-1"),
+            &crate::person_knowledge::DistillationProjection {
+                sorted_universe: None,
+                company_blueprint: Some(&co),
+                executive_dossier: Some(&ex),
+                plans: &[],
+                blockers: &blockers,
+                open_loops: &[],
+            },
+        )
+        .unwrap();
+
+    let dossier = services
+        .recall_knowledge_for_turn(&person, Some("ws-1"), "Payments Gateway", 8_192, 2)
+        .expect("knowledge recall populated");
+    assert!(
+        dossier.contains("`depends_on` = PayGate"),
+        "explicit distilled relation must be wired: {dossier}"
+    );
+    assert!(
+        dossier.contains("`blocked_by` = PayGate"),
+        "blocker dependency entity must be wired: {dossier}"
+    );
+    assert!(
+        !dossier.contains("distillation:5-stage")
+            && !dossier.contains("distillation:stage2")
+            && !dossier.contains("distillation:stage3"),
+        "synthetic distillation:* refs are banned: {dossier}"
+    );
+
+    let marcus = services
+        .recall_knowledge_for_turn(&person, Some("ws-1"), "Marcus Chen", 8_192, 2)
+        .expect("stakeholder recall");
+    assert!(
+        marcus.contains("Horizon Ventures") && marcus.contains("inferred:no-raw-source"),
+        "unbacked stakeholder claim must link org and carry inferred provenance: {marcus}"
+    );
+}
+
+#[test]
+fn two_hop_ripple_impact_propagates_across_vendor_system_goal_chain() {
+    let mut book = KnowledgeBook::default();
+    let mut index = KnowledgeIndex::default();
+    let mut dirty = DirtySet::default();
+    let now = 1_796_200_000_000_i64;
+
+    for (name, kind) in [
+        ("PayGate", EntityKind::Company),
+        ("Billing Service", EntityKind::System),
+        ("Q1 Public Launch", EntityKind::Goal),
+    ] {
+        book.upsert_entity(
+            &upsert_req(name, kind, KnowledgeSphere::PrimaryCompany, &[]),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+    }
+    // Q1 Public Launch --depends_on--> Billing Service --depends_on--> PayGate
+    book.assert_claim(
+        &claim_req(
+            "Billing Service",
+            Predicate::DependsOn,
+            Some("PayGate"),
+            "",
+            "src:file-001",
+            "2026-11-01",
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now + 10,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+    book.assert_claim(
+        &claim_req(
+            "Q1 Public Launch",
+            Predicate::DependsOn,
+            Some("Billing Service"),
+            "",
+            "src:note-001",
+            "2026-11-02",
+        ),
+        KnowledgeAuthority::LargeModel,
+        "agent",
+        now + 20,
+        &mut index,
+        &mut dirty,
+    )
+    .unwrap();
+
+    // Now PayGate gets blocked -> MUST ripple 1-hop to Billing Service AND 2-hop to Q1 Public Launch!
+    let res = book
+        .assert_claim(
+            &claim_req(
+                "PayGate",
+                Predicate::BlockedBy,
+                None,
+                "KYC compliance hold",
+                "src:mail-004",
+                "2026-11-20",
+            ),
+            KnowledgeAuthority::LargeModel,
+            "agent",
+            now + 30,
+            &mut index,
+            &mut dirty,
+        )
+        .unwrap();
+
+    assert!(
+        res.ripples
+            .iter()
+            .any(|r| r.affected_name == "Billing Service"),
+        "1-hop ripple expected: {:?}",
+        res.ripples
+    );
+    assert!(
+        res.ripples
+            .iter()
+            .any(|r| r.affected_name == "Q1 Public Launch"
+                && r.reason.contains("[2-hop via Billing Service]")),
+        "2-hop ripple expected across Billing Service -> Q1 Public Launch: {:?}",
+        res.ripples
+    );
+}

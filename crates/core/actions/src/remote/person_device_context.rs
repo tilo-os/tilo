@@ -289,6 +289,12 @@ wire_structs! {
         @str last_inbound_ref: String, @str last_outbound_ref: String, closed: bool,
         @str closed_by_ref: String, @str closure_reason: String,
     }
+    camel_def DistilledRelationItem {
+        subject: String, @str subject_kind: String, predicate: String,
+        @str object_entity: String, @str object_kind: String, @str object_literal: String,
+        @str explanation: String, @str valid_from: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
+    }
     camel_def ExecutiveDossierRecord {
         @str say_vs_do_audit: String,
         @vec ownership_debate: Vec<OwnershipDebateItem>,
@@ -299,27 +305,32 @@ wire_structs! {
         @vec delegations: Vec<DelegationItem>,
         @vec source_conflicts: Vec<SourceConflictRecord>,
         @vec thread_directions: Vec<ThreadDirectionRecord>,
+        @vec relations: Vec<DistilledRelationItem>,
         updated_at_ms: i64,
     }
     camel_def CompanyProfileRecord {
         name: String, @str stage: String, @str mission_and_product: String, @str business_model: String,
         @str operating_cadence: String, @vec core_systems_and_tools: Vec<String>, @vec other_entities: Vec<String>,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def CompanyGoalRecord {
         @str level: String, @str department: String, title: String, @str target_metric_or_deliverable: String,
         @str target_date_iso: String, @str human_owner: String, @str status: String,
         @str assigned_agent_name: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def OrgMemberRecord {
         name: String, @str role: String, @str department: String, @str relationship: String,
         @vec proven_responsibilities: Vec<String>, @vec owned_systems_or_repos: Vec<String>,
         @vec primary_channels: Vec<String>, @vec collaborates_with: Vec<String>,
         @str load_or_bottleneck_signal: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def OperatingWorkflowRecord {
         name: String, @str department: String, @str how_it_works_now: String,
         @vec tools_and_channels: Vec<String>, @vec human_owners: Vec<String>,
         @str manual_drag_or_bottleneck: String, @str agent_automation_fit: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def ProposedTiloAgentRecord {
         name: String, @str role_title: String, @str department: String, @str mission: String,
@@ -327,9 +338,11 @@ wire_structs! {
         @vec connected_tools_and_mcps: Vec<String>, @str autonomy_level: String, @str cadence: String,
         @str reports_to_human: String, @vec collaborates_with_agents: Vec<String>,
         @vec first_week_playbook: Vec<String>, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def OrgGapRecord {
         @str kind: String, title: String, @str impact: String, @str recommended_fix: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def CompanyBlueprintRecord {
         @def company_profile: CompanyProfileRecord,
@@ -338,22 +351,27 @@ wire_structs! {
         @vec operating_workflows: Vec<OperatingWorkflowRecord>,
         @vec proposed_agents: Vec<ProposedTiloAgentRecord>,
         @vec org_gaps: Vec<OrgGapRecord>,
+        @vec relations: Vec<DistilledRelationItem>,
         @vec setup_questions: Vec<String>,
         updated_at_ms: i64,
     }
     camel_def SortedEntityItem {
         name: String, @str sphere: String, @vec domains: Vec<String>, @vec repos: Vec<String>,
         @str summary: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def SortedPersonItem {
         name: String, @str sphere: String, @str entity: String, @str verified_role: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def SortedProjectItem {
         name: String, @str entity: String, @str sphere: String, @str stage: String, @vec stack: Vec<String>,
         @str summary: String, @str migration: String, @str reason: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def SortedGoalSeedItem {
         @str sphere: String, @str entity: String, title: String, @str source: String, @str evidence: String,
+        @vec source_refs: Vec<String>, @str provenance: String,
     }
     camel_def Stage2SortSummaryRecord {
         @vec entities: Vec<SortedEntityItem>,
@@ -926,10 +944,15 @@ impl DeviceContextSections {
             && let Some(xs) = &self.mail
         {
             for x in xs {
-                let tail = if x.snippet.is_empty() {
+                let preview = if x.snippet.is_empty() {
+                    truncate_utf8(&x.body, 220)
+                } else {
+                    x.snippet.clone()
+                };
+                let tail = if preview.is_empty() {
                     String::new()
                 } else {
-                    format!(" · {}", x.snippet)
+                    format!(" · {preview}")
                 };
                 let detail = format!(
                     "From {} ({}) in {}{tail}",
@@ -938,8 +961,8 @@ impl DeviceContextSections {
                 sink.check(
                     ContextSource::Mail,
                     &format!(
-                        "{} {} {} {} {}",
-                        x.sender, x.sender_address, x.subject, x.mailbox, x.snippet
+                        "{} {} {} {} {} {}",
+                        x.sender, x.sender_address, x.subject, x.mailbox, x.snippet, x.body
                     ),
                     &x.subject,
                     &detail,
