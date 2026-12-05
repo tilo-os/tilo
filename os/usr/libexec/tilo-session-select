@@ -13,6 +13,18 @@
 set -euo pipefail
 
 if grep -qw 'tilo.install' /proc/cmdline 2>/dev/null; then
+  # A staged install plan runs headlessly (PlannedInvocation::find() reads
+  # /run/tilo-installer/handoff.json and never opens a Wayland window).
+  # Running it inside cage fails on headless servers with no connected display.
+  handoff="${TILO_STAGING_HANDOFF:-/run/tilo-installer/handoff.json}"
+  if [[ -r $handoff ]] && grep -Eq '"plan"[[:space:]]*:[[:space:]]*\{' "$handoff" 2>/dev/null; then
+    journal_socket="${TILO_JOURNAL_STDOUT_SOCKET:-/run/systemd/journal/stdout}"
+    if [[ -S $journal_socket ]]; then
+      exec systemd-cat --identifier=tilo-installer --stderr-priority=warning \
+        -- /usr/libexec/tilo/tilo-installer
+    fi
+    exec /usr/libexec/tilo/tilo-installer
+  fi
   exec /usr/libexec/tilo-cage-session /usr/libexec/tilo/tilo-installer
 else
   exec /usr/libexec/tilo-cage-session /usr/libexec/tilo/tilo-greeter
