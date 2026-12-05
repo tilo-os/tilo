@@ -137,6 +137,12 @@ public struct Item: Identifiable, Equatable, Sendable {
     public var id: ID
     public var at: Date
     public var content: Content
+    /// An event reported in the conversation, with a link to the object it describes.
+    public var activity: Activity?
+    public enum Activity: Codable, Equatable, Sendable {
+        case scheduled(title: String, detail: String)
+        case started(id: SubAgent.ID)
+    }
     /// The task this belongs to. Pieces that follow one another under the same task stand under
     /// one line that names it: the task's line with its replies.
     public var task: TaskLine?
@@ -436,15 +442,21 @@ public struct LiveThing: Identifiable, Hashable, Sendable {
     /// Whether it is the person's to end here: a thing their own assistant shared for them. The
     /// source says so from what Tilo keeps of the share. Tilo decides when they ask.
     public var theirsToEnd: Bool
+    /// A resource projection supplied by the source when it can present the record inline.
+    public var preview: LiveCardPreview?
+    /// The app named by the shared resource.
+    public var appName: String?
 
     public init(id: ID, title: String, chat: Chat = .main, reference: String,
-                sizesItself: Bool = false, theirsToEnd: Bool = false) {
+                sizesItself: Bool = false, theirsToEnd: Bool = false, preview: LiveCardPreview? = nil, appName: String? = nil) {
         self.id = id
         self.title = title
         self.chat = chat
         self.reference = reference
         self.sizesItself = sizesItself
         self.theirsToEnd = theirsToEnd
+        self.preview = preview
+        self.appName = appName
     }
 
     /// Canonical identity for deduplicating stage tabs and live mounts per underlying resource
@@ -709,6 +721,45 @@ public struct SubAgent: Identifiable, Equatable, Sendable {
     public var finished: Date?
     /// A live view of what it works on, when the source has one.
     public var live: LiveThing?
+    /// The model explicitly selected for this agent and the working folder reported by its harness.
+    public var modelName: String?
+    public var folder: String?
+    public var task: AssistantTask.ID?
+    /// The agent's daily accounting and the coding harness's own cumulative spending.
+    public var usageToday: Supervision.Usage?
+    public var harnessSpentMicros: Int?
+    public var produced: [Product] = []
+    public var permissions: [Permission] = []
+
+    /// An artifact the agent reported. Workspace addresses identify the exact item in a document.
+    public struct Product: Identifiable, Equatable, Sendable {
+        public let id, title, kind: String
+        public let url: URL?
+        public let app, document, resource: String?
+
+        public init(id: String, title: String, kind: String, url: URL? = nil,
+                    app: String? = nil, document: String? = nil, resource: String? = nil) {
+            self.id = id
+            self.title = title
+            self.kind = kind
+            self.url = url
+            self.app = app
+            self.document = document
+            self.resource = resource
+        }
+    }
+
+    /// A lasting allowance, in the words its permission record publishes for this agent.
+    public struct Permission: Identifiable, Equatable, Sendable {
+        public let id, action, on, place: String
+
+        public init(id: String, action: String, on: String, place: String) {
+            self.id = id
+            self.action = action
+            self.on = on
+            self.place = place
+        }
+    }
 
     public init(id: ID, title: String, role: String = "", state: State = .working, runsOn: String = "",
                 location: Location? = nil, started: Date, startedBy: Starter = .mainAgent,
@@ -733,9 +784,11 @@ public struct SubAgent: Identifiable, Equatable, Sendable {
         case stopped
     }
 
-    public enum Starter: Equatable, Sendable {
+    public enum Starter: Equatable, Codable, Sendable {
         case mainAgent
         case person
+        case agent(name: String)
+        case unspecified
     }
 
     /// Compact classification of where a sub-agent works.
@@ -764,13 +817,29 @@ public struct AssistantTask: Identifiable, Equatable, Sendable {
     /// When the assistant started an active background work session on this task, if running now.
     public var workingSince: Date?
 
+    /// Direct child issues in tracker order, shown as the checklist of this task.
+    public var steps: [Step]
+
+    public struct Step: Equatable, Codable, Sendable {
+        public enum State: String, Codable, Sendable { case done, working, waiting, pending }
+        public var title: String
+        public var state: State
+        public var note: String?
+
+        public init(_ title: String, _ state: State, note: String? = nil) {
+            self.title = title
+            self.state = state
+            self.note = note
+        }
+    }
+
     /// Whether the assistant currently has an active work session running on this task.
     public var isActivelyWorking: Bool {
         workingSince != nil && state == .inProgress
     }
 
     public init(id: ID, title: String, state: State, isImportant: Bool = false, note: String? = nil,
-                item: Item.ID? = nil, number: Int? = nil, workingSince: Date? = nil) {
+                item: Item.ID? = nil, number: Int? = nil, workingSince: Date? = nil, steps: [Step] = []) {
         self.id = id
         self.title = title
         self.state = state
@@ -778,6 +847,7 @@ public struct AssistantTask: Identifiable, Equatable, Sendable {
         self.note = note
         self.item = item
         self.number = number
+        self.steps = steps
         self.workingSince = workingSince
     }
 

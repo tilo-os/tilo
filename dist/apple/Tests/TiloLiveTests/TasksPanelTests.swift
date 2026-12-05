@@ -231,6 +231,7 @@ final class TasksPanelTests: XCTestCase {
         XCTAssertEqual(shown(.upNext), ["Prepare the Atlas call", "Tidy the shared folder"])
         XCTAssertEqual(shown(.resolved), ["Send the October numbers", "Book the offsite"])
         XCTAssertEqual(lists.last?.first?.id, AssistantTask.ID("i-maya"), "a task is named by its issue")
+        XCTAssertEqual(lists.last?.first { $0.id == "i-yc" }?.steps, [.init("Read the batch list", .done)])
         // One read, as the person, of the issues that are given to her assistant.
         let asked = try await trackerAsks()
         XCTAssertEqual(asked, [#"read {"assignee":"agent:assistant"}"#])

@@ -27,7 +27,12 @@ extension AssistantModel {
     private func upsertOpenTab(_ thing: LiveThing, preserveID: Bool = true) {
         if let i = openTabStore.firstIndex(where: { $0.mountKey == thing.mountKey }) {
             var updated = preserveID ? openTabStore[i] : thing
-            if preserveID { updated.title = thing.title; updated.theirsToEnd = thing.theirsToEnd }
+            if preserveID {
+                updated.title = thing.title
+                updated.theirsToEnd = thing.theirsToEnd
+                updated.preview = thing.preview
+                updated.appName = thing.appName
+            }
             if openTabStore[i] != updated { openTabStore[i] = updated }
         } else { openTabStore.append(thing) }
     }

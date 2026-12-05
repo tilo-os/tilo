@@ -178,12 +178,13 @@ extension TiloSource {
         defer { if let unanswered { if unanswered { serverAgain.later(first: firstPause) { [weak self] in await self?.survey(.server) } } else { serverAgain.settle() } } }
         while let now = next {
             surveyAgain = nil; let gen = sessionGen, before = supervisionNow.now; var seen = before
-            if now != .server { await surveyRecords(&seen) }
+            if now != .server { await surveyRecords(&seen, gen: gen) }
             var (fetchedDay, fetchedProfiles, fetchedIMessage) = (false, false, false)
             if now != .records {
                 let r = await surveyServer(&seen, gen: gen)
                 (unanswered, fetchedDay, fetchedProfiles, fetchedIMessage) = (r.unanswered, r.fetchedDay, r.fetchedProfiles, r.fetchedIMessage)
                 if let c = r.choices { latestChoices = c }
+                if now == .server, gen == sessionGen { refreshAgentPermissions() }
             }
             guard gen == sessionGen else { unanswered = nil; return nil }
             let cur = supervisionNow.now
@@ -199,19 +200,35 @@ extension TiloSource {
         return latestChoices
     }
 
-    private func surveyRecords(_ seen: inout Supervision) async {
+    private func surveyRecords(_ seen: inout Supervision, gen: Int) async {
         if let me, let all = await agentsInPage() {
+            guard gen == sessionGen, self.me == me else { return }
             if mainChat == .assistant, assistant == nil, case .noAssistant = setups.now, let found = Self.assistant(among: all, of: me) { take(found, of: me); again = true }
             var listed: [SubAgent] = []
-            for a in all {
-                guard let sub = a["sub"], !sub.isNull, ChatMember(a["keeper"])?.id == me, Self.variant(a["state"]) == "active", let id = a["id"]?.string else { continue }
-                let state: SubAgent.State = switch Self.variant(sub["stands"]) ?? "working" { case "needs_person": .needsYou; case "done": .done; case "failed": .failed; case "stopped": .stopped; default: .working }
-                let since = sub["since"]?.number.map { Date(timeIntervalSince1970: $0 / 1000) }
-                listed.append(SubAgent(id: .init(id), title: a["name"]?.string ?? id, role: sub["role"]?.string ?? "", state: state, runsOn: Self.place(of: sub), location: Self.location(of: sub),
-                                       started: Date(timeIntervalSince1970: (a["created_at"]?.number ?? 0) / 1000), startedBy: sub["started_by"]?.string == assistant ? .mainAgent : .person, finished: state == .done ? since : nil))
-                if let ch = sub["conversation"]?.string, feeds[.subAgent(.init(id))]?.conversation != ch { feeds[.subAgent(.init(id)), default: Feed()].conversation = ch; again = true }
+            let prior = Dictionary(agents.now.map { ($0.id, $0.permissions) }, uniquingKeysWith: { first, _ in first })
+            let kept = all.filter { ChatMember($0["keeper"])?.id == me }
+            let agentNames = Dictionary(kept.compactMap { a -> (String, String)? in
+                guard let id = a["id"]?.string, let name = a["name"]?.string, !name.isEmpty else { return nil }
+                return (id, name)
+            }, uniquingKeysWith: { first, _ in first })
+            for a in kept {
+                guard let sub = a["sub"], !sub.isNull, Self.variant(a["state"]) == "active", let id = a["id"]?.string else { continue }
+                let origin = starter(of: sub, person: me, agentNames: agentNames)
+                var agent = subAgent(id: id, record: a, sub: sub, startedBy: origin)
+                agent.permissions = prior[agent.id] ?? []
+                let chat = Chat.subAgent(agent.id)
+                let channel = sub["conversation"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+                if feeds[chat]?.conversation != channel {
+                    say([], in: chat, doubting: false)
+                    feeds[chat, default: Feed()].conversation = channel
+                    again = true
+                } else if channel != nil {
+                    agent.live = Self.sharedWindow(in: feeds[chat]?.held ?? [])
+                }
+                listed.append(agent)
             }
             agents.set(listed.sorted { $0.started > $1.started })
+            refreshAgentPermissions()
             if let record = all.first(where: { $0["id"]?.string == assistant }) {
                 seen.usage = assistantDay.usage(of: record, before: seen.usage); seen.isOn = Self.variant(record["state"]) == "active"
                 seen.places = AssistantPlaces.places(among: all, assistant: assistant, keptBy: me); assistantDay.atNextDay { [weak self] in await self?.survey(.records) }

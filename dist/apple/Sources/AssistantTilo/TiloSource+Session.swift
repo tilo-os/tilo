@@ -223,7 +223,7 @@ extension TiloSource {
         agentsRefused = 0; var read: [JSON] = []
         for entry in listed["agents"]?.array ?? [] {
             let row = entry.row(of: "chat.agent/agents")
-            if entry["value"]?.object != nil, row["id"]?.string != nil { read.append(row) }
+            if row["id"]?.string != nil, ChatMember(row["keeper"]) != nil { read.append(row) }
             else if let item = row["item"]?.string, let agent = try? await engine.read(item) { read.append(agent) }
         }
         return read

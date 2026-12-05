@@ -10,6 +10,9 @@ enum TiloTasks {
     /// The tasks, in the order the tracker answered them.
     static func listed(_ rows: [JSON]) -> [AssistantTask] {
         let named = Set(rows.compactMap(id))
+        let children = Dictionary(grouping: rows.filter { id($0) != nil }) {
+            $0["parent"]?.string?.split(separator: "/").last.map(String.init)
+        }
         return rows.compactMap { row in
             guard let id = id(row) else { return nil }
             // A piece of a task that is listed stands under it in Tasks: the panel lists the task.
@@ -17,8 +20,20 @@ enum TiloTasks {
             let number = row["number"]?.number.map(Int.init)
             let (state, note, workingSince) = place(row)
             return AssistantTask(id: .init(id), title: resolvedTitle(of: row, number: number), state: state,
-                                 isImportant: isImportant(row), note: note, number: number, workingSince: workingSince)
+                                 isImportant: isImportant(row), note: note, number: number, workingSince: workingSince,
+                                 steps: (children[id] ?? []).map(step))
         }
+    }
+
+    private static func step(_ row: JSON) -> AssistantTask.Step {
+        let (state, note, _) = place(row)
+        let progress: AssistantTask.Step.State = switch state {
+        case .resolved: .done
+        case .upNext: .pending
+        case .inProgress: .working
+        case .readyForReview, .needsInput: .waiting
+        }
+        return .init(resolvedTitle(of: row, number: row["number"]?.number.map(Int.init)), progress, note: note)
     }
 
     static func detail(id: AssistantTask.ID, from record: JSON, fallbackTask: AssistantTask? = nil) -> TaskDetail {

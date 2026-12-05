@@ -21,7 +21,7 @@ extension TiloSource {
         guard case .open = engine.state else { return }
         guard !looking else { again = true; return }; looking = true; defer { looking = false }
         repeat {
-            again = false; let wanted = feeds.compactMapValues(\.conversation); guard !wanted.isEmpty else { return }
+            again = false; let gen = sessionGen, wanted = feeds.compactMapValues(\.conversation); guard !wanted.isEmpty else { return }
             var now: [Chat: [Item]] = [:], atWork: [Chat: Bool] = [:], whole = true
             for (chat, id) in wanted {
                 guard let read = try? await engine.chatConversation(id) else { whole = false; break }
@@ -37,7 +37,10 @@ extension TiloSource {
                     }
                 }
             }
-            for chat in wanted.keys { say(now[chat] ?? [], in: chat); answers(atWork[chat] ?? false, in: chat) }
+            guard gen == sessionGen else { continue }
+            for (chat, channel) in wanted where feeds[chat]?.conversation == channel {
+                say(now[chat] ?? [], in: chat); answers(atWork[chat] ?? false, in: chat)
+            }
             if atWork.values.contains(true) { engine.expectChanges(for: .seconds(30)) }
         } while again
     }
@@ -62,6 +65,10 @@ extension TiloSource {
             if ContinuousClock.now - since < emptyDoubt { return }
         }
         feed.emptySince = nil; let before = feed.held; feed.held = now; defer { feeds[chat] = feed }
+        if case .subAgent(let id) = chat, let index = agents.now.firstIndex(where: { $0.id == id }) {
+            let window = Self.sharedWindow(in: now)
+            if agents.now[index].live != window { agents.change { $0[index].live = window } }
+        }
         let late = feed.saidEmptyAt.map { !now.isEmpty && ContinuousClock.now - $0 < settling } ?? false
         guard feed.told, !late else { feed.told = true; feed.saidEmptyAt = now.isEmpty ? .now : nil; feed.listeners.values.forEach { $0.yield(.all(now)) }; return }
         feed.saidEmptyAt = now.isEmpty ? feed.saidEmptyAt ?? .now : nil
@@ -152,7 +159,8 @@ extension TiloSource {
         var live: [AssistantCore.LiveThing] = []
         if let share = fields["share"], !share.isNull, share["ended"]?.bool != true,
            let shared = (fields["attachments"]?.array ?? []).compactMap({ $0["at"] ?? $0["resource"]?["at"] }).first, let app = shared["app"]?.string {
-            live.append(.init(id: .init(message.id), title: shared["reference"]?["label"]?.string ?? message.text, chat: chat, reference: "record:\(app):\(shared["record"]?.string ?? "@tilo:package-primary")", theirsToEnd: message.author.kind == .agent && me != nil && message.actedFor == me))
+            live.append(.init(id: .init(message.id), title: shared["reference"]?["label"]?.string ?? message.text, chat: chat, reference: "record:\(app):\(shared["record"]?.string ?? "@tilo:package-primary")", theirsToEnd: message.author.kind == .agent && me != nil && message.actedFor == me,
+                              appName: OpenLink.friendlyAppName(app)))
         }
         if live.isEmpty, let view = fields["view"], !view.isNull {
             let apps = (view["reads"]?.array ?? []).compactMap(\.string).map { $0.replacingOccurrences(of: "_", with: " ").capitalized }

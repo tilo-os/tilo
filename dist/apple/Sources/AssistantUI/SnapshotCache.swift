@@ -50,9 +50,9 @@ public final class SnapshotCache {
 }
 
 private struct LiveDTO: Codable, Equatable, Sendable {
-    var id, title, reference: String, subAgent: String?, sizesItself = false, theirsToEnd = false
-    init(_ t: LiveThing) { id = t.id.value; title = t.title; reference = t.reference; if case .subAgent(let s) = t.chat { subAgent = s.value }; sizesItself = t.sizesItself; theirsToEnd = t.theirsToEnd }
-    var value: LiveThing { .init(id: .init(id), title: title, chat: subAgent.map { .subAgent(.init($0)) } ?? .main, reference: reference, sizesItself: sizesItself, theirsToEnd: theirsToEnd) }
+    var id, title, reference: String, subAgent: String?, appName: String?, sizesItself = false, theirsToEnd = false
+    init(_ t: LiveThing) { id = t.id.value; title = t.title; reference = t.reference; if case .subAgent(let s) = t.chat { subAgent = s.value }; sizesItself = t.sizesItself; theirsToEnd = t.theirsToEnd; appName = t.appName }
+    var value: LiveThing { .init(id: .init(id), title: title, chat: subAgent.map { .subAgent(.init($0)) } ?? .main, reference: reference, sizesItself: sizesItself, theirsToEnd: theirsToEnd, appName: appName) }
 }
 
 private struct TaskLineDTO: Codable, Equatable, Sendable {
@@ -76,7 +76,9 @@ private struct PieceDTO: Codable, Equatable, Sendable {
     enum Author: String, Codable, Sendable { case person, assistant, job, instruction }
     enum Content: Codable, Equatable, Sendable { case message(Author, String, [LiveDTO], String?, String?), report(String), reminder(String), brief(String, Date?, String), question(String, String, [ChoiceDTO]) }
     var id: String, at: Date, content: Content, task: TaskLineDTO?, isImportant: Bool, keptQuiet, notice: String?, offers: [ChoiceDTO], raised: Int
+    var activity: Item.Activity?
     init(_ item: Item) {
+        activity = item.activity
         id = item.id.value; at = item.at; task = item.task.map(TaskLineDTO.init); isImportant = item.isImportant; keptQuiet = item.keptQuiet; notice = item.notice; offers = item.offers.map(ChoiceDTO.init); raised = item.raised
         content = switch item.content {
         case .message(let m): .message(m.author == .person ? .person : m.author == .assistant ? .assistant : m.author == .mainAgent(.job) ? .job : .instruction, m.text, m.live.map(LiveDTO.init), m.answers?.piece.value, m.answers?.words)
@@ -90,15 +92,18 @@ private struct PieceDTO: Codable, Equatable, Sendable {
         case .report(let t): .report(t); case .reminder(let t): .reminder(t); case let .brief(title, begins, text): .brief(Brief(title: title, begins: begins, text: text))
         case let .question(qid, text, choices): .question(Question(id: .init(qid), text: text, choices: choices.map(\.choice)))
         }
-        return Item(id: .init(id), at: at, c, task: task?.value, isImportant: isImportant, keptQuiet: keptQuiet, notice: notice, offers: offers.map(\.offer), raised: raised)
+        var item = Item(id: .init(id), at: at, c, task: task?.value, isImportant: isImportant, keptQuiet: keptQuiet, notice: notice, offers: offers.map(\.offer), raised: raised)
+        item.activity = activity
+        return item
     }
 }
 
 private struct TaskDTO: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable { case readyForReview, needsInput, inProgress, upNext, resolved }
     var id, title: String, state: State, isImportant: Bool, note, item: String?
-    init(_ t: AssistantTask) { id = t.id.value; title = t.title; isImportant = t.isImportant; note = t.note; item = t.item?.value; state = switch t.state { case .readyForReview: .readyForReview; case .needsInput: .needsInput; case .inProgress: .inProgress; case .upNext: .upNext; case .resolved: .resolved } }
-    var value: AssistantTask { .init(id: .init(id), title: title, state: { switch state { case .readyForReview: .readyForReview; case .needsInput: .needsInput; case .inProgress: .inProgress; case .upNext: .upNext; case .resolved: .resolved } }(), isImportant: isImportant, note: note, item: item.map { Item.ID($0) }) }
+    var steps: [AssistantTask.Step]?
+    init(_ t: AssistantTask) { steps = t.steps.isEmpty ? nil : t.steps; id = t.id.value; title = t.title; isImportant = t.isImportant; note = t.note; item = t.item?.value; state = switch t.state { case .readyForReview: .readyForReview; case .needsInput: .needsInput; case .inProgress: .inProgress; case .upNext: .upNext; case .resolved: .resolved } }
+    var value: AssistantTask { .init(id: .init(id), title: title, state: { switch state { case .readyForReview: .readyForReview; case .needsInput: .needsInput; case .inProgress: .inProgress; case .upNext: .upNext; case .resolved: .resolved } }(), isImportant: isImportant, note: note, item: item.map { Item.ID($0) }, steps: steps ?? []) }
 }
 
 private struct AutomationDTO: Codable, Equatable, Sendable {
@@ -110,6 +115,7 @@ private struct AutomationDTO: Codable, Equatable, Sendable {
 private struct SubAgentDTO: Codable, Equatable, Sendable {
     enum State: String, Codable, Sendable { case working, needsYou, done, failed, stopped }
     var id, title, role, runsOn: String, state: State, started: Date, finished: Date?, live: LiveDTO?
-    init(_ a: SubAgent) { id = a.id.value; title = a.title; role = a.role; runsOn = a.runsOn; started = a.started; finished = a.finished; live = a.live.map(LiveDTO.init); state = switch a.state { case .working: .working; case .needsYou: .needsYou; case .done: .done; case .failed: .failed; case .stopped: .stopped } }
-    var value: SubAgent { .init(id: .init(id), title: title, role: role, state: { switch state { case .working: .working; case .needsYou: .needsYou; case .done: .done; case .failed: .failed; case .stopped: .stopped } }(), runsOn: runsOn, started: started, finished: finished, live: live?.value) }
+    var starter: SubAgent.Starter?
+    init(_ a: SubAgent) { id = a.id.value; title = a.title; role = a.role; runsOn = a.runsOn; started = a.started; starter = a.startedBy; finished = a.finished; live = a.live.map(LiveDTO.init); state = switch a.state { case .working: .working; case .needsYou: .needsYou; case .done: .done; case .failed: .failed; case .stopped: .stopped } }
+    var value: SubAgent { .init(id: .init(id), title: title, role: role, state: { switch state { case .working: .working; case .needsYou: .needsYou; case .done: .done; case .failed: .failed; case .stopped: .stopped } }(), runsOn: runsOn, started: started, startedBy: starter ?? .unspecified, finished: finished, live: live?.value) }
 }

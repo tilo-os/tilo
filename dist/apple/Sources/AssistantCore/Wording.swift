@@ -94,8 +94,17 @@ public struct Wording: Sendable {
     /// The line under a sub-agent's name in its own window: who it is, where it runs, when it
     /// was started and by whom, and that it cannot read the main chat.
     public func header(_ agent: SubAgent) -> String {
-        let started = (agent.startedBy == .mainAgent ? W.startedByMain : W.startedByYou).said(["time": time(agent.started)])
+        let started = start(of: agent, at: time(agent.started))
         return joined([agent.role, agent.runsOn, started, W.cannotReadMain.said])
+    }
+
+    public func start(of agent: SubAgent, at time: String) -> String {
+        switch agent.startedBy {
+        case .mainAgent: W.startedByMain.said(["time": time])
+        case .person: W.startedByYou.said(["time": time])
+        case .agent(let name): W.startedByNamedAgent.said(["time": time, "name": name])
+        case .unspecified: W.startedAt.said(["time": time])
+        }
     }
 
     // MARK: Scheduled things and events

@@ -194,6 +194,8 @@ public final class TiloSource: AssistantSource {
     var sentRecently: ContinuousClock.Instant?
     var surveying = false
     var surveyAgain: Survey?
+    var agentPermissionReadGeneration: Int?
+    var agentPermissionsWanted = false
 
     let sessions = Told<Session>(.signedOut)
     let reaches = Told<Reach>(.unknown)

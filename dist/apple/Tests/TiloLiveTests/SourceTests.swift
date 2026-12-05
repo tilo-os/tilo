@@ -137,6 +137,9 @@ final class TiloSourceTests: XCTestCase {
             case 'tilo.vault list':
               return done({items: window.vault.map((item, at) => ({reference: 'vault.item:0' + at, kind: item.kind, belongsTo: item.belongsTo, addedAt: 1794900000}))});
             case 'tilo.models list': return done(own());
+            case 'so.tilo.assistant/assistant.asking list':
+              if (window.agentPermissions) return done({permissions: window.agentPermissions});
+              return noAgents();
             case 'so.tilo.assistant/assistant.told list': {
               // A server that tells nothing this way (`window.told = null`) does not know the ask.
               if (!window.told) throw Object.assign(new Error('No such action is offered'), {code: 'unknown_action'});
@@ -341,7 +344,8 @@ final class TiloSourceTests: XCTestCase {
             }
             // What the page's own window of Chat publishes of the workspace's agents, where it does.
             if (window.pageAgents && resource === 'chat.agent' && action === 'read')
-              return said({kind: 'chat.agent', agents: window.pageAgents.map(one => ({item: 'chat.agent/agents/' + one.id, name: one.name}))});
+              return said({kind: 'chat.agent', agents: window.pageHasWholeAgents ? window.pageAgents :
+                window.pageAgents.map(one => ({item: 'chat.agent/agents/' + one.id, name: one.name}))});
             if (window.pageAgents && resource.startsWith('chat.agent/agents/') && action === 'read')
               return said(window.pageAgents.find(one => one.id === resource.split('/')[2]) ?? null);
             return refuse(resource, action);
@@ -1725,6 +1729,57 @@ final class TiloSourceTests: XCTestCase {
         XCTAssertTrue(headers[0].hasPrefix("Coder · Claude Code on the workspace's machine · started "), headers[0])
         XCTAssertTrue(headers[1].hasPrefix("Coder · the workspace's machine · started "), headers[1])
         XCTAssertTrue(headers[2].hasPrefix("Researcher · your Tilo server · started "), headers[2])
+    }
+
+    func testRosterFollowsTheAgentsOwnWindowProductsAndAllowedActions() async throws {
+        try await start(.agent(id: "reed", name: "Reed"))
+        var listed: [SubAgent] = []
+        let listening = Task { for await agents in self.source.subAgents() { listed = agents } }
+        defer { listening.cancel() }
+        try await enter(device: true, """
+            window.byKind = window.pageHasWholeAgents = true;
+            const grant = (id, agent, workspace) => ({id, workspace, source:'asking', agent:{id:agent,name:agent},
+              action:{provider:'so.tilo.files',kind:'file',action:'read'}, words:{action:'Read',on:'Notes',place:'Design'},
+              sinceMs:1,usedTimes:0,takeBack:{provider:'so.tilo.assistant',resource:'assistant.asking',action:'take-back'}});
+            window.agentPermissions = [grant('here','coder','ws-1'),grant('elsewhere','coder','ws-2'),grant('theirs','other','ws-1')];
+            window.pageAgents = [kept('coder', {model:'sample/model', spend_limit_micros:3000000,
+              sub:{started_by:'reed',conversation:'c_coder',task:'tasks.issues/issues/i_7',stands:'working',
+              coding:{repository:'dev/app',directory:'dev/app.agents/coder',spent_micros:42000},
+              produced:[{id:'pr',kind:'pull-request',label:'Fix signup',url:'https://git.example/app/pulls/7'},
+                        {id:'file',kind:'file',label:'Changed file',at:{app:'so.tilo.files',document:'files',resource:'app.swift'}}]}}),
+              kept('reader', {sub:{started_by:'coder',stands:'working'}}),
+              kept('direct', {sub:{started_by:{person:ADA},stands:'working'}})];
+            window.post({id:'win',author:{agent:'coder'},channel:'c_coder',text:'Editor',share:{ended:false},
+              attachments:[{at:{app:'so.tilo.word-processor',record:'doc-7',reference:{label:'Edited document'}}}]});
+            window.post({id:'other',author:{person:ADA},channel:'c_coder',text:'Another window',share:{ended:false},
+              attachments:[{at:{app:'so.tilo.word-processor',record:'another'}}]})
+            """)
+        try await until("the shared window and allowance") {
+            listed.contains { $0.id == "coder" && $0.live?.title == "Edited document" && !$0.permissions.isEmpty }
+        }
+        let agent = try XCTUnwrap(listed.first { $0.id == "coder" })
+        XCTAssertEqual(agent.startedBy, .mainAgent)
+        XCTAssertEqual(agent.modelName, "sample/model")
+        XCTAssertEqual(agent.folder, "dev/app.agents/coder")
+        XCTAssertEqual(agent.task, "i_7")
+        XCTAssertEqual(agent.harnessSpentMicros, 42_000)
+        XCTAssertEqual(agent.usageToday?.dailyLimitMicros, 3_000_000)
+        XCTAssertEqual(agent.permissions, [.init(id: "here", action: "Read", on: "Notes", place: "Design")])
+        XCTAssertEqual(agent.produced.map(\.id), ["pr", "file"])
+        XCTAssertEqual(agent.produced.first?.url?.absoluteString, "https://git.example/app/pulls/7")
+        XCTAssertEqual(agent.produced.last?.resource, "app.swift")
+        let reader = try XCTUnwrap(listed.first { $0.id == "reader" })
+        XCTAssertEqual(reader.startedBy, .agent(name: "coder"))
+        XCTAssertTrue(Wording().header(reader).contains("by coder"))
+        XCTAssertEqual(listed.first { $0.id == "direct" }?.startedBy, .person)
+        XCTAssertNil(reader.modelName)
+        XCTAssertNil(reader.usageToday)
+        XCTAssertNil(reader.live)
+        XCTAssertTrue(reader.permissions.isEmpty)
+        try await run("window.messages[0].share.ended=true; window.agentPermissions=null; touch()")
+        try await until("the ended share and refused permission list clear") {
+            listed.contains { $0.id == "coder" && $0.live == nil && $0.permissions.isEmpty }
+        }
     }
 
     func testDayZoneSignOutRaceWorkspaceSwitchAndCanonicalOrder() async throws {

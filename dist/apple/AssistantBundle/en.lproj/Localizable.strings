@@ -127,6 +127,8 @@
 "key-taken" = "The key is in your vault. Your assistant answers on the model you chose, and you can change it here.";
 "started-by-main" = "started {time} by the main agent";
 "started-by-you" = "started {time} by you";
+"started-by-named-agent" = "started {time} by {name}";
+"started-at" = "started {time}";
 "cannot-read-main" = "it cannot read the main chat";
 "works-on-server" = "your Tilo server";
 "works-on-machine" = "the workspace's machine";

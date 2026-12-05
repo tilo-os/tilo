@@ -9,6 +9,109 @@ extension TiloSource {
     }
     static func location(of sub: JSON) -> SubAgent.Location { (sub["coding"].map { !$0.isNull } ?? false) ? .codingSandbox : .server }
 
+    func starter(of sub: JSON, person: String, agentNames: [String: String]) -> SubAgent.Starter {
+        guard let by = ChatMember(sub["started_by"]) else { return .unspecified }
+        if by.id == person, by.kind == nil || by.kind == .person { return .person }
+        guard by.kind == nil || by.kind == .agent else { return .unspecified }
+        if by.id == assistant { return .mainAgent }
+        return agentNames[by.id].map { .agent(name: $0) } ?? .unspecified
+    }
+
+    func subAgent(id: String, record: JSON, sub: JSON, startedBy: SubAgent.Starter) -> SubAgent {
+        let state: SubAgent.State = switch Self.variant(sub["stands"]) {
+        case "needs_person": .needsYou
+        case "done": .done
+        case "failed": .failed
+        case "stopped": .stopped
+        default: .working
+        }
+        let since = sub["since"]?.number.map { Date(timeIntervalSince1970: $0 / 1000) }
+        var agent = SubAgent(id: .init(id), title: record["name"]?.string ?? id, role: sub["role"]?.string ?? "",
+                             state: state, runsOn: Self.place(of: sub), location: Self.location(of: sub),
+                             started: Date(timeIntervalSince1970: (record["created_at"]?.number ?? 0) / 1000),
+                             startedBy: startedBy,
+                             finished: state == .done ? since : nil)
+        agent.modelName = Self.rosterText(record["model"])
+        let coding = sub["coding"]
+        agent.folder = Self.rosterText(coding?["directory"]) ?? Self.rosterText(coding?["repository"])
+        agent.harnessSpentMicros = Self.micros(coding?["spent_micros"])
+        let spent = record["spent"]
+        if (Self.rosterText(spent?["day"]) != nil && Self.micros(spent?["cost_micros"]) != nil) || Self.micros(record["spend_limit_micros"]) != nil {
+            agent.usageToday = assistantDay.usage(of: record, before: .init(currency: supervisionNow.now.usage.currency))
+        }
+        let issue = "tasks.issues/issues/"
+        if let address = sub["task"]?.string, address.hasPrefix(issue) {
+            let key = address.dropFirst(issue.count)
+            if !key.isEmpty, !key.contains("/") { agent.task = .init(String(key)) }
+        }
+        agent.produced = (sub["produced"]?.array ?? []).compactMap(Self.product)
+        return agent
+    }
+
+    private static func rosterText(_ value: JSON?) -> String? {
+        let text = value?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
+    }
+
+    private static func micros(_ value: JSON?) -> Int? {
+        guard let number = value?.number, number >= 0 else { return nil }
+        return Int(exactly: number)
+    }
+
+    private static func product(_ row: JSON) -> SubAgent.Product? {
+        guard let id = rosterText(row["id"]), let title = rosterText(row["label"]), let kind = rosterText(row["kind"]) else { return nil }
+        if let name = rosterText(row["url"]) {
+            guard let url = URL(string: name), url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+                  url.user == nil, url.password == nil else { return nil }
+            return .init(id: id, title: title, kind: kind, url: url)
+        }
+        guard let at = row["at"], let app = rosterText(at["app"]), let resource = rosterText(at["resource"]) else { return nil }
+        return .init(id: id, title: title, kind: kind, app: app, document: rosterText(at["document"]), resource: resource)
+    }
+
+    /// Only a live window shared by the sub-agent itself in its current conversation belongs on its roster row.
+    static func sharedWindow(in items: [Item]) -> AssistantCore.LiveThing? {
+        for item in items.reversed() {
+            guard case .message(let message) = item.content, message.author == .assistant else { continue }
+            if let window = message.live.last(where: { $0.reference.hasPrefix("record:") }) { return window }
+        }
+        return nil
+    }
+
+    /// One optional read for the entire roster, independent of the agent and conversation streams.
+    func refreshAgentPermissions() {
+        guard !agents.now.isEmpty, let me, case .open(let route) = engine.state else { return }
+        let gen = sessionGen
+        guard agentPermissionReadGeneration != gen else { agentPermissionsWanted = true; return }
+        agentPermissionReadGeneration = gen
+        agentPermissionsWanted = false
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if agentPermissionReadGeneration == gen {
+                    agentPermissionReadGeneration = nil
+                    if agentPermissionsWanted, gen == sessionGen { refreshAgentPermissions() }
+                }
+            }
+            let whose = try? await engine.whose()
+            guard gen == sessionGen, self.me == me, engine.state == .open(route: route) else { return }
+            let grants: [LastingPermission]
+            if let whose, whose.person == me, !whose.workspace.isEmpty {
+                grants = ((try? await engine.lastingPermissions()) ?? []).filter { $0.workspace == whose.workspace }
+            } else { grants = [] }
+            guard gen == sessionGen, self.me == me, engine.state == .open(route: route) else { return }
+            let byAgent = Dictionary(grouping: grants, by: { $0.agent.id })
+            agents.change { listed in
+                for i in listed.indices {
+                    listed[i].permissions = (byAgent[listed[i].id.value] ?? []).compactMap { grant in
+                        guard !grant.words.action.isEmpty else { return nil }
+                        return .init(id: grant.id, action: grant.words.action, on: grant.words.on, place: grant.words.place)
+                    }
+                }
+            }
+        }
+    }
+
     public nonisolated func subAgents() -> AsyncStream<[SubAgent]> { agents.stream() }
     public nonisolated func tasks() -> AsyncStream<[AssistantTask]> { taskList.stream() }
     public nonisolated func proposals() -> AsyncStream<[ProposedTask]> { proposalList.stream() }

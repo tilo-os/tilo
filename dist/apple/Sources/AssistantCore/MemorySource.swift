@@ -8,6 +8,9 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     public struct Content: Sendable {
         public var session: Session = .signedOut
         public var main: [Item] = []
+        public var files: [Attachment.ID: URL] = [:]
+        /// Optional local behavior for a demonstration of actions offered by its source.
+        public var didInteract: (@Sendable (MemorySource, Interaction) async -> Void)?
         public var subAgents: [SubAgent] = []
         public var subAgentChats: [SubAgent.ID: [Item]] = [:]
         /// The replies a task's line counts and the conversation does not show.
@@ -49,6 +52,12 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         public init() {}
     }
 
+    public enum Interaction: Sendable {
+        case offer(Press)
+        case answer(Question.ID, Choice.ID)
+    }
+
+    private let didInteract: (@Sendable (MemorySource, Interaction) async -> Void)?
     private let lock = NSLock()
     private let now: @Sendable () -> Date
     /// How long after it is asked a conversation's pieces arrive, as a site's do a moment after
@@ -91,6 +100,8 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     private var made = 0
 
     public init(_ content: Content = Content(), now: @escaping @Sendable () -> Date = { Date() }, arrives: Duration? = nil) {
+        self.files = content.files
+        self.didInteract = content.didInteract
         self.now = now
         self.arrives = arrives
         sessionNow = Broadcast(content.session)
@@ -320,8 +331,10 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         guard feed(chat)?.all.first(where: { $0.id == item })?.offers.contains(where: { $0.id == offer }) == true else {
             throw SourceProblem.refused("This is no longer offered.")
         }
-        lock.withLock { presses.append(Press(offer: offer, item: item, chat: chat)) }
+        let press = Press(offer: offer, item: item, chat: chat)
+        lock.withLock { presses.append(press) }
         markSinceDone(item: item)
+        await didInteract?(self, .offer(press))
     }
 
     public func makeAssistant() async throws {
@@ -458,6 +471,7 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         }
         if let problem { throw problem }
         if let settledItem { markSinceDone(item: settledItem) }
+        await didInteract?(self, .answer(question, choice))
     }
 
     public func keep(_ secret: Secret, for request: SecretRequest.ID) async throws {

@@ -62,7 +62,8 @@ public enum AssistantWords: String, CaseIterable, Sendable {
     case anotherKey = "another-key", linkAnother = "link-another", anotherKeyStep = "another-key-step"
     case anotherProviderStep = "another-provider-step", useKey = "use-key", keyTaken = "key-taken"
     // A sub-agent's window.
-    case startedByMain = "started-by-main", startedByYou = "started-by-you", cannotReadMain = "cannot-read-main"
+    case startedByMain = "started-by-main", startedByYou = "started-by-you", startedByNamedAgent = "started-by-named-agent"
+    case startedAt = "started-at", cannotReadMain = "cannot-read-main"
     case worksOnServer = "works-on-server", worksOnMachine = "works-on-machine", worksOnMachineWith = "works-on-machine-with"
     case jobFromMain = "job-from-main", mainWhileWorking = "main-while-working", stop
     case subAgentJob = "sub-agent-job", subAgentJobBody = "sub-agent-job-body", start, cancel
@@ -494,6 +495,8 @@ public enum AssistantWords: String, CaseIterable, Sendable {
         case .keyTaken: "The key is in your vault. Your assistant answers on the model you chose, and you can change it here."
         case .startedByMain: "started {time} by the main agent"
         case .startedByYou: "started {time} by you"
+        case .startedByNamedAgent: "started {time} by {name}"
+        case .startedAt: "started {time}"
         case .cannotReadMain: "it cannot read the main chat"
         case .worksOnServer: "your Tilo server"
         case .worksOnMachine: "the workspace's machine"
