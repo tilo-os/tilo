@@ -8,9 +8,12 @@ use crate::device::unclaimed::DeviceOnly;
 use serde_json::{Value, json};
 use std::io::{BufRead as _, Write as _};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use tilo_actions::remote::CatalogueQuery;
+use tilo_action_line::LineClient;
+use tilo_actions::remote::{
+    ActionCallError, CatalogueQuery, InvocationReceipt, InvokeRequest, RemoteActionTarget,
+};
 
 /// The account the daemon runs as: the system's.
 const DAEMON: u32 = 990;
@@ -782,4 +785,163 @@ fn the_daemon_tells_root_alone_whether_an_account_holds_a_workspace() {
     })
     .unwrap();
     assert_eq!(holds(ROOT, BO, &workspace), json!({"holds": false}));
+}
+
+/// `target` asked with `args` on `client`: what the endpoint answers.
+fn ask_on(
+    client: &LineClient,
+    target: RemoteActionTarget,
+    args: &Value,
+) -> Result<InvocationReceipt, ActionCallError> {
+    let asked = client.invoke(
+        &Caller::local_system(),
+        InvokeRequest::plain(target, args.as_object().unwrap().clone()),
+    );
+    asked
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the endpoint answers")
+}
+
+/// The device provider's `action`, as a connection asks it.
+fn device_actions(action: &str) -> RemoteActionTarget {
+    RemoteActionTarget {
+        provider: tilo_device_identity::login::PROVIDER.into(),
+        address: tilo_actions::ActionAddress::new(tilo_device_identity::login::RESOURCE, action),
+    }
+}
+
+/// The device endpoint of a daemon running as `uid`'s own account, before the person's part
+/// serves: `socket`, the endpoint to serve them with when a test says they run, and the device's
+/// own actions as it answers them.
+fn endpoint_before_the_person(
+    root: &Path,
+    daemon: &Arc<Daemon>,
+    uid: u32,
+) -> (PathBuf, Arc<crate::daemon::Native>, DeviceOnly) {
+    let keys = tilo_api::calls::device_keys();
+    let device = DeviceOnly::new(
+        tilo_device_identity::persist::load_device_key(&keys).unwrap(),
+        tilo_device_identity::login::Place::here(keys).unwrap(),
+    );
+    device.serving(daemon);
+    let admission = Box::leak(Box::new(tilo_api::daemon::admission::Admission::new(
+        uid, false,
+    )));
+    let native = Arc::new(crate::daemon::Native::new(
+        device.clone(),
+        test_peer,
+        admission,
+    ));
+    let socket = root.join("native.sock");
+    let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
+    let listening = Arc::clone(&native);
+    std::thread::spawn(move || listening.accept(&listener));
+    (socket, native, device)
+}
+
+/// A program of the person's account dials the device's endpoint while their part does not serve,
+/// opening with the device's own `devId`: the device's actions answer that connection for its
+/// life. Once the person's part serves, the ticket the program asks for is refused there, as are
+/// the certification of an account's key and the resolve it would answer its own ask with.
+const PROGRAM_TEST: &str = "device::services::second_person_tests::a_program_on_the_devices_endpoint_is_issued_no_ticket_without_a_press";
+
+#[test]
+fn a_program_on_the_devices_endpoint_is_issued_no_ticket_without_a_press() {
+    use tilo_actions::remote::{ReceiptStatus, WORKSPACE_INVOCATIONS_PROVIDER};
+    use tilo_device_identity::login::{CERTIFY_KEY, DEV_ID, ISSUE};
+    let Some(root) = isolated_root(PROGRAM_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let (socket, native, _) = endpoint_before_the_person(&root, &daemon, DAEMON);
+    PEER.store(DAEMON, Ordering::SeqCst);
+    let program = LineClient::of_stream(UnixStream::connect(&socket).unwrap()).unwrap();
+    let said = ask_on(
+        &program,
+        device_actions(DEV_ID),
+        &json!({"app": "org.example"}),
+    );
+    assert!(
+        matches!(said, Ok(ref receipt) if matches!(&receipt.status, ReceiptStatus::Completed { .. })),
+        "{said:?}"
+    );
+    native.serve_the_person_for_test(&daemon);
+    let resolve = RemoteActionTarget {
+        provider: WORKSPACE_INVOCATIONS_PROVIDER.into(),
+        address: tilo_actions::ActionAddress::new("0", tilo_actions::remote::asked::RESOLVE),
+    };
+    for (what, target, args) in [
+        ("a ticket", device_actions(ISSUE), &json!({"server": true})),
+        (
+            "a key's certification",
+            device_actions(CERTIFY_KEY),
+            &json!({}),
+        ),
+        ("a resolve", resolve, &json!({"resolution": "approve"})),
+    ] {
+        let answered = ask_on(&program, target, args).expect("the endpoint answers a receipt");
+        let reason = match answered.status {
+            ReceiptStatus::Rejected {
+                error: ActionCallError::Refused { reason },
+            } => reason,
+            other => {
+                panic!(
+                    "a program of the account was answered by the person's part: {what}: {other:?}"
+                )
+            }
+        };
+        assert!(
+            reason.contains("which this endpoint does not serve"),
+            "{what}: {reason}"
+        );
+    }
+}
+
+/// The seat the person's shell linked still reaches the person's part: while their part does not
+/// serve, the device's own actions answer that seat's connection, and once it serves, what the
+/// seat asks beyond them, a server ticket among it, is the person's part's to take.
+const LINKED_TEST: &str =
+    "device::services::second_person_tests::a_seat_the_person_linked_is_still_served";
+
+#[test]
+fn a_seat_the_person_linked_is_still_served() {
+    use tilo_actions::remote::ReceiptStatus;
+    use tilo_device_identity::login::{DEV_ID, ISSUE};
+    let Some(root) = isolated_root(LINKED_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let (socket, native, _) = endpoint_before_the_person(&root, &daemon, DAEMON);
+    PEER.store(DAEMON, Ordering::SeqCst);
+    // This process is the seat the person's shell linked, by the one-use secret the daemon gave it.
+    let token = native.seats.founding_token(DAEMON);
+    let link = UnixStream::connect(&socket).unwrap();
+    writeln!(
+        &link,
+        "{}",
+        json!({"native": "shells#link", "token": hex::encode(token)})
+    )
+    .unwrap();
+    let (answer, _shell) = runtime_portal::fd_transport::recv_with_fd(&link).unwrap();
+    assert!(serde_json::from_slice::<Value>(&answer).unwrap()["error"].is_null());
+    // The device's own actions answer the seat's connection while the person's part does not
+    // serve, and it stays that connection's once it does.
+    let seat = LineClient::of_stream(UnixStream::connect(&socket).unwrap()).unwrap();
+    let said = ask_on(
+        &seat,
+        device_actions(DEV_ID),
+        &json!({"app": "org.example"}),
+    );
+    assert!(
+        matches!(said, Ok(ref receipt) if matches!(&receipt.status, ReceiptStatus::Completed { .. })),
+        "{said:?}"
+    );
+    native.serve_the_person_for_test(&daemon);
+    let issued = ask_on(&seat, device_actions(ISSUE), &json!({"server": true}));
+    assert!(
+        matches!(issued, Ok(ref receipt) if matches!(&receipt.status, ReceiptStatus::Accepted)),
+        "the person's part takes what the seat the person linked asks: {issued:?}"
+    );
 }

@@ -1109,14 +1109,17 @@ impl DeviceOnly {
         answer
     }
 
-    /// Whether this connection is the person's own, whose part answers as them: the device's own
-    /// account on its own daemon, or the person it serves. Root of a computer's daemon, another
-    /// account, a founding session and a stranger reach the device's own actions alone.
+    /// Whether this connection is the person's own, whose part answers as them: the seat they
+    /// linked ([`crate::seats::Seat::linked`]), of the device's own account on its own daemon or
+    /// of the person it serves. Any other process of the account was admitted to the device's own
+    /// actions and stays there for the connection's life: it is never handed on as the person.
+    /// Root of a computer's daemon, another account, a founding session and a stranger reach the
+    /// device's own actions alone too.
     fn is_the_person(&self) -> bool {
         let Some(seated) = &self.1 else {
-            return true;
+            return false;
         };
-        if seated.seats.system() {
+        if seated.seats.system() || !seated.seat.linked {
             return false;
         }
         match seated.seat.admitted {

@@ -3919,10 +3919,14 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
 
 /// An action the device does not answer itself is answered by its person's part, not refused as
 /// one this computer offers not at all: asked on the device's own endpoint while that part runs,
-/// the person's tree answers it, as the connection that reached it a moment later would be.
+/// the person's tree answers it for the seat their shell linked, as the connection that reached
+/// it a moment later would be.
 #[test]
 fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
+    use crate::seats::{Seat, Seated, Seats};
+    use std::sync::Arc;
     use tilo_actions::remote::{ActionProvider as _, Caller, ReceiptStatus};
+    use tilo_api::daemon::admission::{Admission, Admitted};
 
     let Some(_root) = crate::device::services::tests::isolated_root(
         "daemon::tests::a_device_action_that_needs_the_person_is_answered_by_their_part",
@@ -3949,8 +3953,24 @@ fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
         answers.claimed(),
         "the person's certificate names this device's key"
     );
-    // As the daemon hands the part over once it starts.
+    // As the daemon hands the part over once it starts, for the seat its person's shell linked:
+    // the one connection of their account that is the person's own act.
     answers.serving(&session);
+    let own = crate::device::services::this_account_uid();
+    let admission: &'static Admission = Box::leak(Box::new(Admission::new(own, false)));
+    let seats = Arc::new(Seats::new(admission, answers.clone(), founding_peer));
+    let linked = Seated::new(
+        Seat {
+            uid: own,
+            pid: None,
+            admitted: Admitted::Device,
+            account: Admitted::Device,
+            app: None,
+            founding: false,
+            linked: true,
+        },
+        seats,
+    );
     // `devices#identities` is the person's to ask: the device's own actions answer it not.
     let request = crate::device::test_support::invoke_json(
         tilo_device_identity::login::PROVIDER,
@@ -3959,6 +3979,7 @@ fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
         serde_json::Map::new(),
     );
     let answered = answers
+        .seated(linked)
         .invoke(&Caller::local_system(), request)
         .wait_timeout(tilo_test_env::hang_bound())
         .ok()

@@ -1961,6 +1961,14 @@ pub(crate) fn serve_for_test(
     Ok(())
 }
 
+#[cfg(test)]
+impl Native {
+    /// Serve the person's part from now on, as the daemon does once their services run.
+    pub(crate) fn serve_the_person_for_test(&self, session: &Arc<Daemon>) {
+        self.serve_the_person(the_persons(session, Arc::new(OnceLock::new())));
+    }
+}
+
 /// Serve `session`'s tenant endpoint at the socket `tenant` names, admitting only its account, as
 /// the daemon does for the socket its VM's keeper names: what a test of the tenant's connection
 /// reaches.
