@@ -16,6 +16,38 @@ final class MacDriveTests: XCTestCase {
 
     // MARK: The message field
 
+    func testCaretAlignsWithThePlaceholderAndTypedCapital() async throws {
+        let app = try await Started.app()
+        defer { app.end() }
+        app.window.appearance = NSAppearance(named: .aqua)
+        let field = try app.field()
+        let root = try XCTUnwrap(app.window.contentView)
+        app.model.focusComposer()
+        await app.drive.until("the editor to take the keyboard") { app.window.firstResponder === field }
+
+        for state in ["placeholder", "typed"] {
+            if state == "typed" {
+                app.drive.type("M")
+                field.setSelectedRange(NSRange(location: 0, length: 0))
+                await app.drive.settle()
+            }
+            field.updateInsertionPointStateAndRestartTimer(true)
+            let picture = try RosterPicture(root, named: "composer-caret-\(state)")
+            let editor = field.convert(field.bounds, to: root)
+            var caretRows = [CGFloat](), capitalRows = [CGFloat]()
+            // The first letter of both the English placeholder and the typed text is M.
+            for y in stride(from: CGFloat(0.25), to: editor.height, by: 0.5) {
+                for x in stride(from: CGFloat(0.25), to: 10, by: 0.5) {
+                    let rgb = try picture.colour(editor.minX + x, editor.minY + y)
+                    if rgb[2] - rgb[0] > 60 { caretRows.append(y) }
+                    if x > 1 && rgb[2] < 190 && abs(rgb[2] - rgb[0]) < 35 { capitalRows.append(y) }
+                }
+            }
+            XCTAssertEqual(try XCTUnwrap(caretRows.first), try XCTUnwrap(capitalRows.first), accuracy: 0.5, state)
+            XCTAssertEqual(try XCTUnwrap(caretRows.last), try XCTUnwrap(capitalRows.last), accuracy: 0.5, state)
+        }
+    }
+
     func testTheFieldTakesWhatIsTypedFormatsItInPlaceAndReturnSendsEveryCharacter() async throws {
         let run = try await Started.app()
         defer { run.end() }

@@ -13,6 +13,8 @@ extension AssistantModel {
         guard person != nil, reach == .reachable else { return nil }
         return switch setup { case .noAssistant, .needsProvider, .needsModel: setup; case .unknown, .ready: keyStep != nil ? setup : nil; default: nil }
     }
+    func retryConnection() { tryAgain(whereItStopped: joinApproved != nil) }
+
     public func tryAgain(whereItStopped itStopped: Bool = false) { guard reach == .unreachable else { return }; fire { if itStopped { await self.source.goOn() } else { await self.source.startOver() } } }
     public func mend() {
         guard let setup = onePressSetup else { return }; open(.main)

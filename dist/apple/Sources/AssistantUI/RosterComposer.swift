@@ -43,22 +43,14 @@ struct RosterComposer: View {
                 AnsweredLine(answered: answered, drop: { model.drafts[chat]?.answers = nil })
             }
             HStack(alignment: .bottom, spacing: 10) {
-                ZStack(alignment: .topLeading) {
-                    if text.isEmpty {
-                        Text(placeholder)
-                            .font(.system(size: 14)).foregroundStyle(RosterColor.ink3)
-                            .lineLimit(1).frame(height: 22)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                    MarkdownField(text: $text, label: placeholder, focus: model.fieldCalls,
-                                  sent: { model.conversation(chat).items },
-                                  registerCancelStepping: { model.cancelFieldStepping = $0 },
-                                  focusChanged: { focused = $0 }) {
-                        model.send(in: chat)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: -FieldStyle.rise)
+                MarkdownField(text: $text, label: placeholder, focus: model.fieldCalls,
+                              sent: { model.conversation(chat).items },
+                              registerCancelStepping: { model.cancelFieldStepping = $0 },
+                              focusChanged: { focused = $0 }) {
+                    model.send(in: chat)
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .offset(y: -FieldStyle.rise)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 sendButton
                     .padding(.vertical, -3)

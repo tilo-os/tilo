@@ -602,6 +602,25 @@ final class FieldTextView: NSTextView {
     var onCancelStepping: (() -> Bool)?
 
     var focusChanged: ((Bool) -> Void)?
+    var placeholder = "" {
+        didSet {
+            guard placeholder != oldValue else { return }
+            setAccessibilityLabel(placeholder)
+            needsDisplay = true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if string.isEmpty, let layout = layoutManager, let container = textContainer {
+            layout.ensureLayout(for: container)
+            let line = layout.extraLineFragmentRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+            var attributes = typingAttributes
+            attributes[.foregroundColor] = NSColor(RosterColor.ink3)
+            (placeholder as NSString).draw(with: line, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                           attributes: attributes)
+        }
+        super.draw(dirtyRect)
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -621,10 +640,25 @@ final class FieldTextView: NSTextView {
     }
 
     override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
-        var caret = rect
-        caret.size.height = min(17, rect.height)
-        caret.origin.y += (rect.height - caret.height) / 2
-        caret.size.width = 1.5
+        guard !hasMarkedText(), let layout = layoutManager, let container = textContainer else {
+            super.drawInsertionPoint(in: rect, color: color, turnedOn: flag)
+            return
+        }
+        var face = typingAttributes[.font] as? NSFont ?? FieldStyle.font(FieldStyle.bodySize)
+        // Empty lines have no glyph. TextKit positions their font at the foot of the line.
+        var baseline = rect.maxY - (layout.defaultLineHeight(for: face) - layout.defaultBaselineOffset(for: face))
+        let point = NSPoint(x: rect.midX - textContainerOrigin.x, y: rect.midY - textContainerOrigin.y)
+        if layout.numberOfGlyphs > 0 {
+            let glyph = min(layout.glyphIndex(for: point, in: container), layout.numberOfGlyphs - 1)
+            let line = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            if line.minY <= point.y && point.y < line.maxY {
+                let character = layout.characterIndexForGlyph(at: glyph)
+                face = textStorage?.attribute(.font, at: character, effectiveRange: nil) as? NSFont ?? face
+                baseline = textContainerOrigin.y + line.minY + layout.location(forGlyphAt: glyph).y
+            }
+        }
+        let caret = NSRect(x: max(bounds.minX, rect.minX), y: baseline - face.capHeight,
+                           width: 1, height: face.capHeight)
         super.drawInsertionPoint(in: caret, color: color, turnedOn: flag)
     }
 
@@ -697,7 +731,7 @@ struct MarkdownField: NSViewRepresentable {
         view.isAutomaticQuoteSubstitutionEnabled = false
         view.isAutomaticDashSubstitutionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
-        view.setAccessibilityLabel(label)
+        view.placeholder = label
         view.string = text
         let cancelHandler: @MainActor () -> Bool = { [weak coordinator = context.coordinator, weak view] in
             guard let coordinator, let view, view.window?.firstResponder === view, !view.hasMarkedText() else { return false }
@@ -717,14 +751,14 @@ struct MarkdownField: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        guard let view = scroll.documentView as? NSTextView else { return }
+        guard let view = scroll.documentView as? FieldTextView else { return }
         if view.string != text {
             view.string = text
             // The app put other words in the field (a message went out, words were dictated or begun
             // for the person): what Undo remembered was said of words that are gone.
             context.coordinator.history.removeAllActions()
         }
-        view.setAccessibilityLabel(label)
+        view.placeholder = label
         context.coordinator.style(view, scheme)
         if context.coordinator.focus != focus {
             context.coordinator.focus = focus

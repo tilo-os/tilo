@@ -95,9 +95,7 @@ struct RosterConversationHeader: View {
                     .accessibilityLabel(agent.map { "\($0.title), \(wording.header($0).spoken)" } ?? summary.name)
                     .accessibilityAddTraits(.isHeader)
                 if model.chat != nil {
-                    Text(attributedSubtitle(summary)).font(.system(size: 12)).frame(height: 16)
-                        .accessibilityLabel([summary.role, summary.state, summary.action].compactMap { $0 }.joined(separator: ", "))
-                        .accessibilityHidden(agent != nil)
+                    subtitle(summary).font(.system(size: 12)).frame(height: 16)
                 }
             }
             .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
@@ -122,6 +120,39 @@ struct RosterConversationHeader: View {
         .frame(height: 51).padding(.bottom, 1)
         .background { Rectangle().fill(RosterColor.ground).contentShape(Rectangle()).gesture(WindowDragGesture()) }
         .overlay(alignment: .bottom) { RosterColor.hairline.frame(height: 1) }
+    }
+
+    @ViewBuilder private func subtitle(_ summary: RosterChatSummary) -> some View {
+        let offline = model.reach == .unreachable
+        if !model.joinStops && (offline || model.isStarting) {
+            HStack(spacing: 5) {
+                if !summary.role.isEmpty {
+                    Text(summary.role).font(.roster(size: 12, weight: 500)).foregroundStyle(RosterColor.ink2)
+                    Text("·").accessibilityHidden(true)
+                }
+                if offline {
+                    Button(action: model.retryConnection) {
+                        HStack(spacing: 4) {
+                            Text(AssistantWords.offline.said)
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .contentShape(Rectangle().inset(by: -3))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(AssistantWords.tryAgain.said)
+                    .accessibilityValue(AssistantWords.notReachable.said)
+                    .help(AssistantWords.unreachable.said)
+                } else {
+                    Text(AssistantWords.pairing.said)
+                }
+            }
+            .foregroundStyle(RosterColor.ink3)
+        } else {
+            Text(attributedSubtitle(summary))
+                .accessibilityLabel([summary.role, summary.state, summary.action].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityHidden(agent != nil)
+        }
     }
 
     private func attributedSubtitle(_ summary: RosterChatSummary) -> AttributedString {

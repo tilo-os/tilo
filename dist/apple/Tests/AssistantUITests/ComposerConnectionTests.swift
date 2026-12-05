@@ -7,28 +7,61 @@ import XCTest
 
 @MainActor
 final class ComposerConnectionTests: XCTestCase {
-    func testAnEmptyOfflineChatKeepsItsRetryBesideTheMessageAndAboveTheEditor() async throws {
+    func testConnectionChangesStayInTheHeaderOfEachChat() async throws {
         var content = Drawing.content()
         content.main = []
-        for size in [MacApp.smallest, CGSize(width: 1280, height: 820)] {
+        let agent = try XCTUnwrap(content.subAgents.first)
+        content.subAgentChats[agent.id] = []
+        for size in [MacApp.smallest, CGSize(width: 1440, height: 900)] {
             let app = try await Started.app(content, size: size)
             defer { app.end() }
-            app.source.inner.set(.unreachable)
-            await app.drive.until("the retry button") { app.drive.has(AssistantWords.tryAgain.said, role: "AXButton") }
-            let retry = try XCTUnwrap(app.drive.node(AssistantWords.tryAgain.said, role: "AXButton"))
-            let message = try XCTUnwrap(app.drive.tree().first { $0.role == "AXStaticText" && $0.name == AssistantWords.notReachable.said })
-            let scroll = try XCTUnwrap(try app.field().enclosingScrollView)
-            let editor = app.window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
-            // The text starts 16 points inside the composer, whose edge lines up with the status message.
-            XCTAssertEqual(message.frame.minX, editor.minX - 16, accuracy: 1)
-            XCTAssertEqual(retry.frame.minX - message.frame.maxX, 8, accuracy: 1)
-            XCTAssertEqual(retry.frame.midY, message.frame.midY, accuracy: 1)
-            let composerTop = editor.maxY - FieldStyle.rise + 13
-            XCTAssertEqual(retry.frame.minY - composerTop, 10, accuracy: 1)
-            app.drive.press(retry)
-            await app.drive.until("a retry on the connection") { app.source.calls("startOver").count == 1 }
-            app.source.inner.set(.reachable)
-            await app.drive.until("the notice to clear") { !app.drive.has(AssistantWords.tryAgain.said) }
+            let drive = app.drive
+
+            func editorFrame() throws -> CGRect {
+                let editor = try XCTUnwrap(try app.field().enclosingScrollView)
+                return app.window.convertToScreen(editor.convert(editor.bounds, to: nil))
+            }
+
+            for chat in [Chat.main, .subAgent(agent.id)] {
+                if chat != .main {
+                    let row = try XCTUnwrap(drive.tree().first { $0.isButton && $0.label.hasPrefix(agent.title + ",") })
+                    drive.press(row)
+                    await drive.until("the sub-agent's chat") {
+                        app.model.chat == chat && drive.has(AssistantWords.messageSubAgent.said, role: "AXTextArea")
+                    }
+                }
+                let title = chat == .main ? AssistantWords.assistant.said : agent.title
+                let heading = try XCTUnwrap(drive.tree().first { $0.isHeading && ($0.name == title || $0.name.hasPrefix(title + ",")) })
+                let initialEditor = try editorFrame()
+                let retryLabel = AssistantWords.tryAgain.said
+                let waiting = AssistantWords.pairing.said
+                app.source.inner.set(Reach.unknown)
+                await drive.until("the connection to be pending") { drive.shows(waiting) }
+                let pending = try XCTUnwrap(drive.tree().first { $0.name == waiting })
+                XCTAssertLessThan(pending.frame.midY, heading.frame.midY)
+                XCTAssertGreaterThan(pending.frame.midY, heading.frame.midY - 28)
+                XCTAssertFalse(drive.has(retryLabel, role: "AXButton"))
+
+                app.source.inner.set(.unreachable)
+                await drive.until("the connection retry") { drive.has(retryLabel, role: "AXButton") }
+                let retries = drive.nodes(retryLabel, role: "AXButton")
+                XCTAssertEqual(retries.count, 1)
+                let retry = try XCTUnwrap(retries.first)
+                XCTAssertEqual(retry.value, AssistantWords.notReachable.said)
+                XCTAssertEqual(retry.frame.midY, pending.frame.midY, accuracy: 2)
+                // The interactive label extends its hit target slightly beyond the subtitle text.
+                XCTAssertTrue((heading.frame.minX...pending.frame.minX + 1).contains(retry.frame.minX))
+                XCTAssertFalse(drive.shows(waiting))
+                XCTAssertEqual(try editorFrame(), initialEditor)
+
+                let previousRetries = app.source.calls("startOver").count
+                drive.press(retry)
+                await drive.until("the source to retry") { app.source.calls("startOver").count == previousRetries + 1 }
+                app.source.inner.set(.reachable)
+                await drive.until("the header to recover") { !drive.has(retryLabel, role: "AXButton") }
+                XCTAssertFalse(drive.shows(AssistantWords.notReachable.said))
+                XCTAssertEqual(try editorFrame(), initialEditor)
+            }
         }
     }
 

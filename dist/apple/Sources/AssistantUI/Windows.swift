@@ -182,9 +182,7 @@ public struct ReachLine: View {
     }
 
     private var retry: some View {
-        Button(AssistantWords.tryAgain.said) {
-            model.tryAgain(whereItStopped: model.joinApproved != nil)
-        }
+        Button(AssistantWords.tryAgain.said, action: model.retryConnection)
     }
 }
 
@@ -345,7 +343,7 @@ public struct MacWindow: View {
                     switch model.place {
                     case .chat(let chat):
                         ConversationView(chat: chat)
-                        ReachLine()
+                        if model.joinStops { WayInOffer() }
                         Composer(chat: chat).layoutPriority(1)
                     case .assistantView:
                         SupervisionView(standsInTheWindow: true)
