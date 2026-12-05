@@ -136,6 +136,25 @@ final class MacDriveTests: XCTestCase {
 
     // MARK: The sidebar and the sub-agents
 
+    func testTheSidebarRowOnlyGrowsWhenItsConversationHasAPreview() async throws {
+        var content = Drawing.content()
+        content.main = []
+        let run = try await Started.app(content)
+        defer { run.end() }
+        func row() throws -> CGRect {
+            try XCTUnwrap(run.drive.node(AssistantWords.mainChat.said, role: "AXButton")).frame
+        }
+        let empty = try row()
+        XCTAssertEqual(empty.height, 51, accuracy: 0.5, "the two-line row fits its 34-point tile and outer padding")
+
+        let first = Item(id: "first", at: Drawing.now, .message(Message(.person, "Hello")))
+        run.source.inner.replace([first])
+        await run.drive.until("the first message to appear") { run.drive.shows("Hello") }
+        let populated = try row()
+        XCTAssertEqual(populated.height, 69, accuracy: 0.5, "the populated row fits all three lines")
+        XCTAssertEqual(populated.maxY, empty.maxY, accuracy: 0.5, "the row grows below its title")
+    }
+
     func testTheSidebarOpensASubAgentsWindowAndComesBack() async throws {
         let run = try await Started.app()
         defer { run.end() }

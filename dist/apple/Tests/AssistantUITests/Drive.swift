@@ -477,6 +477,7 @@ final class Recording: AssistantSource, @unchecked Sendable {
     func joinApproved() -> AsyncStream<Date?> { inner.joinApproved() }
     func pageLook() -> AsyncStream<Look?> { inner.pageLook() }
     func goOn() async { note("goOn()"); await inner.goOn() }
+    func startOver() async { note("startOver()"); await inner.startOver() }
     func addTask(_ title: String) async throws { note("addTask(\(String(reflecting: title)))"); try await inner.addTask(title) }
     func automations() -> AsyncStream<[Automation]> { inner.automations() }
     func setOn(_ on: Bool, for automation: Automation.ID) async throws { note("setOn(\(on), \(automation))"); try await inner.setOn(on, for: automation) }

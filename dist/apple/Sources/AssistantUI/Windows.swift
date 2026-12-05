@@ -154,20 +154,36 @@ public struct ReachLine: View {
         if model.joinStops {
             WayInOffer()
         } else if model.reach == .unreachable {
-            // What says it carries the way on with it: the press is where the sentence is, not
-            // hunted for in the menu bar or at the way in.
+            #if os(macOS)
+            Flow(spacing: 8, lineSpacing: 4) {
+                Text(AssistantWords.notReachable.said)
+                    .font(.roster(size: 12.5)).foregroundStyle(RosterColor.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+                retry.buttonStyle(RosterCardButtonStyle())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Measure.rosterConversationGutter)
+            .padding(.bottom, 10)
+            .accessibilityElement(children: .contain)
+            #else
             HStack(spacing: 10) {
                 Text(AssistantWords.notReachable.said).font(.small12).foregroundStyle(Token.ink2)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(AssistantWords.tryAgain.said) { model.tryAgain(whereItStopped: model.joinApproved != nil) }
-                    .buttonStyle(PillStyle(isMain: true))
+                retry.buttonStyle(PillStyle(isMain: true))
             }
             .padding(.leading, 12).padding(.trailing, 5).padding(.vertical, 5)
             .background(Token.raised, in: Capsule())
             .padding(.horizontal, 16).padding(.bottom, 6)
             .accessibilityElement(children: .contain)
+            #endif
         } else if model.isStarting {
             Fine(words: AssistantWords.pairing.said).padding(.bottom, 6)
+        }
+    }
+
+    private var retry: some View {
+        Button(AssistantWords.tryAgain.said) {
+            model.tryAgain(whereItStopped: model.joinApproved != nil)
         }
     }
 }

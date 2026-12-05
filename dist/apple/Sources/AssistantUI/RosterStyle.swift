@@ -2,6 +2,11 @@
 import AppKit
 import SwiftUI
 
+extension Measure {
+    /// The transcript, connection notice and message field share one horizontal inset.
+    static let rosterConversationGutter: CGFloat = 28
+}
+
 extension NSFont {
     /// Use the CSS weight on the system font's variable axis. AppKit's medium and semibold
     /// select 510 and 590. The system descriptor also supplies size-dependent optical sizing.
@@ -58,7 +63,6 @@ enum RosterColor {
     static let accentSolid = pair(0x2a3fd1, 0x5565ee)
     static let accentOn = pair(0xffffff, 0xffffff)
     static let accentTint = pair(0xe9ecfc, 0x23284e)
-    static let accentRing = pair(0x2a3fd1, 0x93a1ff, alpha: 0.30, darkAlpha: 0.38)
     static let live = pair(0x147a47, 0x62d193)
     static let liveTint = pair(0xe1f3e8, 0x163121)
     static let liveWash = pair(0x147a47, 0x62d193, alpha: 0.13, darkAlpha: 0.16)

@@ -11,9 +11,15 @@ struct RosterComposer: View {
     let attach: () -> Void
     let remove: (Draft.File) -> Void
     @Environment(AssistantModel.self) private var model
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var focused = false
 
     private var draft: Draft { model.drafts[chat] ?? Draft(text: "") }
+
+    private var fieldBorder: Color {
+        if contrast == .increased { return focused ? RosterColor.accent : RosterColor.ink3 }
+        return focused ? RosterColor.ink3.opacity(0.55) : RosterColor.border
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -25,7 +31,7 @@ struct RosterComposer: View {
                     .padding(.horizontal, 6)
             }
         }
-        .padding(.horizontal, 28)
+        .padding(.horizontal, Measure.rosterConversationGutter)
         .padding(.bottom, 7)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -63,18 +69,12 @@ struct RosterComposer: View {
         .padding(.vertical, 13)
         .background {
             shape.fill(RosterColor.field)
-                .background {
-                    if focused {
-                        RoundedRectangle(cornerRadius: 19.5, style: .circular)
-                            .fill(RosterColor.accentRing).padding(-3.5)
-                    }
-                }
                 .rosterShadow(.field, cornerRadius: 16)
                 .onTapGesture { model.focusComposer() }
         }
         .rosterLandmark("composer.field")
         .overlay {
-            shape.strokeBorder(focused ? RosterColor.accent : RosterColor.border, lineWidth: focused ? 1.5 : 1)
+            shape.strokeBorder(fieldBorder, lineWidth: focused && contrast == .increased ? 2 : 1)
                 .allowsHitTesting(false)
         }
     }

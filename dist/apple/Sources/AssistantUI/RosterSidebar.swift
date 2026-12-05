@@ -156,8 +156,9 @@ private struct RosterRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let hasPreview = !info.preview.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         Button(action: open) {
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: hasPreview ? .top : .center, spacing: 10) {
                 RosterTile(info.presence)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -180,9 +181,11 @@ private struct RosterRow: View {
                             .foregroundStyle(info.needsYou ? RosterColor.accent : selected ? RosterColor.ink2 : RosterColor.ink3)
                     }
                     .font(.system(size: 11.5)).frame(height: 15).padding(.top, 1)
-                    Text(info.preview).font(.system(size: 12.5))
-                        .foregroundStyle(info.needsYou ? RosterColor.ink : info.past ? RosterColor.ink3 : RosterColor.ink2)
-                        .frame(height: 17).padding(.top, 2)
+                    if hasPreview {
+                        Text(info.preview).font(.system(size: 12.5))
+                            .foregroundStyle(info.needsYou ? RosterColor.ink : info.past ? RosterColor.ink3 : RosterColor.ink2)
+                            .frame(height: 17).padding(.top, 2)
+                    }
                 }
                 .lineLimit(1).multilineTextAlignment(.leading)
             }

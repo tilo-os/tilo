@@ -131,9 +131,9 @@ public struct ConversationView: View {
                       Color.clear.frame(height: columnFoot).id("end")
                     }
                     #if os(macOS)
-                    .padding(.horizontal, 28)
+                    .padding(.horizontal, Measure.rosterConversationGutter)
                     .padding(.top, chat == .main ? 0 : 18)
-                    .environment(\.rosterTranscriptWidth, max(0, area.size.width - 56))
+                    .environment(\.rosterTranscriptWidth, max(0, area.size.width - 2 * Measure.rosterConversationGutter))
                     #else
                     .frame(maxWidth: Measure.column)
                     .padding(.horizontal, Measure.rowGutter)
