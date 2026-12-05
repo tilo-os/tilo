@@ -54,10 +54,21 @@ public final class AssistantModel {
     @ObservationIgnored var pendingOpen: OpenTarget?
     public internal(set) var sinceLeft: SinceLeft?
 
-    public var place = Place.chat(.main)
+    public var place = Place.chat(.main) {
+        didSet {
+            #if os(macOS)
+            if oldValue != place { openedTask.clear() }
+            #endif
+        }
+    }
     public var showsSidebar = true
     public var showsPanelInMain = true
+    #if os(macOS)
+    public var showsPanelElsewhere = true
+    public let openedTask = OpenedTask()
+    #else
     public var showsPanelElsewhere = false
+    #endif
     public var panelTab = PanelTab.active
     public var drafts: [Chat: Draft] = [:]
     public var problem: String?

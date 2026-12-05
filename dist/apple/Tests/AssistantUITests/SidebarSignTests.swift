@@ -6,9 +6,7 @@ import AssistantDrawing
 import SwiftUI
 import XCTest
 
-/// The sidebar's signs. The logo is the head's alone, the main chat has a sign of its own, and
-/// a row says that its conversation is being written in. Drawn, and read dot by dot: nothing
-/// is taken from a screen.
+/// The sidebar's logo, presence tiles and spoken writing state in an offscreen window.
 @MainActor
 final class SidebarSignTests: XCTestCase {
     private func until(_ what: String, _ holds: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
@@ -86,6 +84,10 @@ final class SidebarSignTests: XCTestCase {
         let pixels: NSBitmapImageRep
         let scale: CGFloat
 
+        func point(_ x: Int, _ y: Int) -> [Int] {
+            colour(Int(CGFloat(x) * scale), Int(CGFloat(y) * scale))
+        }
+
         /// Red, green and blue from 0 to 255 at a place counted in the picture's own dots from the top left.
         func colour(_ x: Int, _ y: Int) -> [Int] {
             guard let colour = pixels.colorAt(x: x, y: y), colour.numberOfComponents >= 3 else { return [-1, -1, -1] }
@@ -95,27 +97,8 @@ final class SidebarSignTests: XCTestCase {
         }
     }
 
-    private struct Dot: Hashable {
-        let x: Int
-        let y: Int
-    }
-
-    /// One sign of the sidebar's first column: its dots, counted from its own upper left
-    /// corner, and their colours.
-    private struct Seen {
-        let dots: Set<Dot>
-        let colours: [[Int]]
-    }
-
     private func far(_ one: [Int], _ other: [Int]) -> Int {
         zip(one, other).map { abs($0 - $1) }.max() ?? 255
-    }
-
-    /// The colour most of a sign's dots have.
-    private func most(_ colours: [[Int]]) -> [Int] {
-        var counts: [[Int]: Int] = [:]
-        for colour in colours { counts[colour, default: 0] += 1 }
-        return counts.max { $0.value < $1.value }?.key ?? [-1, -1, -1]
     }
 
     /// The sidebar as the app draws it at a width, kept as a picture when TILO_SHOTS_DIR names a folder.
@@ -152,45 +135,6 @@ final class SidebarSignTests: XCTestCase {
         return Picture(pixels: pixels, scale: CGFloat(pixels.pixelsWide) / size.width)
     }
 
-    /// The first two signs of the sidebar's first column, top to bottom: the head's and the main
-    /// chat's. A sign begins 18 or 20 points from the left edge and is 18 wide, and the words
-    /// beside it begin at 44. Whatever between 16 and 40 points is not the colour of the ground
-    /// 14 points from the edge on its own line of dots belongs to a sign: so a chosen row's
-    /// ground is no part of its sign. A sign is at least 8 points high.
-    private func signs(in picture: Picture) -> [Seen] {
-        let scale = picture.scale
-        let beside = Int(14 * scale), left = Int(16 * scale), right = Int(40 * scale)
-        var found: [Seen] = []
-        var lines: [(y: Int, inked: [Int])] = []
-        func close() {
-            defer { lines = [] }
-            guard CGFloat(lines.count) >= 8 * scale, let top = lines.first?.y else { return }
-            let first = lines.flatMap(\.inked).min() ?? left
-            var dots: Set<Dot> = []
-            var colours: [[Int]] = []
-            for line in lines {
-                for x in line.inked {
-                    dots.insert(Dot(x: x - first, y: line.y - top))
-                    colours.append(picture.colour(x, line.y))
-                }
-            }
-            found.append(Seen(dots: dots, colours: colours))
-        }
-        for y in 0..<Int(150 * scale) {
-            let ground = picture.colour(beside, y)
-            let inked = (left..<right).filter { far(picture.colour($0, y), ground) > 40 }
-            if inked.isEmpty { close() } else { lines.append((y, inked)) }
-        }
-        close()
-        return Array(found.prefix(2))
-    }
-
-    /// How much of two signs is not shared: 0 for one sign drawn twice, towards 1 for two that differ.
-    private func apart(_ one: Seen, _ other: Seen) -> Double {
-        let all = one.dots.union(other.dots).count
-        return all == 0 ? 0 : 1 - Double(one.dots.intersection(other.dots).count) / Double(all)
-    }
-
     private func model(_ source: MemorySource = Drawing.source()) async -> AssistantModel {
         let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
         model.start()
@@ -198,51 +142,47 @@ final class SidebarSignTests: XCTestCase {
         return model
     }
 
-    /// The owner's picture: the logo beside "Assistant" and the same logo beside "Main chat".
-    /// The head keeps the logo; the row shows another sign. In both themes, at the Mac's
-    /// sidebar and at an iPhone's width, with the main chat chosen and not.
-    func testTheHeadAndTheMainChatsRowDoNotShowTheSameSign() async {
+    /// The toolbar carries the logo in ink; in the roster it sits inside a contrasting tile.
+    func testTheHeaderLogoAndTheMainChatTileStayDistinctOnEitherGround() async {
         for scheme in [ColorScheme.light, .dark] {
-            for (width, name) in [(Measure.sidebar, "mac"), (CGFloat(393), "phone")] {
-                for chosen in [true, false] {
+            for width: CGFloat in [300, 393] {
+                for selected in [true, false] {
                     let model = await model()
-                    if !chosen { model.place = .assistantView }
-                    let seen = signs(in: await drawn(model, scheme, width: width, as: "\(name)-\(chosen ? "chosen" : "plain")"))
-                    let what = "\(scheme), \(name), the main chat \(chosen ? "chosen" : "not chosen")"
-                    guard seen.count == 2 else { XCTFail("\(what): \(seen.count) signs were found where the head's and the row's are"); continue }
-                    XCTAssertGreaterThan(apart(seen[0], seen[1]), 0.3, "\(what): the head and the row show the same sign")
-                    // The head's is the logo still: more than one colour, the assistant's own most of all.
-                    let logo = most(seen[0].colours)
-                    XCTAssertGreaterThan(seen[0].colours.filter { far($0, logo) > 40 }.count, seen[0].colours.count / 8,
-                                         "\(what): the head's sign is of one colour, so it is not the logo")
-                    // The row's is of one colour, and that is not the logo's: it is in the row's ink.
-                    let ink = most(seen[1].colours)
-                    XCTAssertGreaterThan(far(ink, logo), 60, "\(what): the row's sign is in the logo's colour \(logo)")
+                    if !selected { model.place = .assistantView }
+                    let picture = await drawn(model, scheme, width: width, as: selected ? "selected" : "plain")
+                    let logo = picture.point(98, 26), header = picture.point(85, 26)
+                    let mark = picture.point(32, 79), tile = picture.point(20, 79), row = picture.point(12, 79)
+                    XCTAssertGreaterThan(far(logo, header), 150)
+                    XCTAssertGreaterThan(far(mark, tile), 150)
+                    XCTAssertGreaterThan(far(tile, row), 120)
+                    XCTAssertGreaterThan(far(logo, mark), 150)
                 }
             }
         }
     }
 
-    /// While the assistant writes in the main chat, the three dots of its sign take the
-    /// assistant's colour, which is the colour of the logo's middle; at rest nothing of the
-    /// sign has it. The bubble around them keeps the row's ink.
-    func testWhileTheAssistantWritesTheSignsDotsTakeItsColourAndAtRestNothingOfTheSignHasIt() async {
+    /// The main mark's wings indicate a reply in progress; the middle stays anchored.
+    func testAReplyMovesTheMainTilesWingsAndLeavesItsCenterInPlace() async throws {
         for scheme in [ColorScheme.light, .dark] {
             let source = Drawing.source()
             let model = await model(source)
-            let rests = signs(in: await drawn(model, scheme, width: Measure.sidebar, as: "at-rest"))
-            guard rests.count == 2 else { XCTFail("\(scheme): \(rests.count) signs at rest"); continue }
-            let logo = most(rests[0].colours), ink = most(rests[1].colours)
-            XCTAssertEqual(rests[1].colours.filter { far($0, logo) <= 40 }.count, 0, "\(scheme): at rest the row's sign has the assistant's colour")
-
+            let idle = await drawn(model, scheme, width: 300, as: "at-rest")
+            func topOfWing(_ picture: Picture, at x: Int) throws -> Int {
+                try XCTUnwrap((68...89).first { y in far(picture.point(x, y), picture.point(20, y)) > 65 })
+            }
+            let left = try topOfWing(idle, at: 26), right = try topOfWing(idle, at: 40)
             source.setAnswering(true)
             await until("the main chat's row writes") { model.isWriting(.main) }
-            let writes = signs(in: await drawn(model, scheme, width: Measure.sidebar, as: "writing"))
-            guard writes.count == 2 else { XCTFail("\(scheme): \(writes.count) signs while writing"); continue }
-            XCTAssertGreaterThanOrEqual(writes[1].colours.filter { far($0, logo) <= 40 }.count, 6,
-                                        "\(scheme): while the assistant writes, the dots are not in its colour \(logo)")
-            XCTAssertGreaterThan(writes[1].colours.filter { far($0, ink) <= 12 }.count, writes[1].colours.count / 3,
-                                 "\(scheme): the bubble lost the row's ink \(ink) while the assistant writes")
+            // A moving wing crosses its resting position twice per cycle.
+            var moved = false
+            for frame in 0..<4 {
+                let working = await drawn(model, scheme, width: 300, as: "writing-\(frame)")
+                XCTAssertLessThanOrEqual(far(idle.point(32, 79), working.point(32, 79)), 1)
+                let dyLeft = try topOfWing(working, at: 26) - left
+                let dyRight = try topOfWing(working, at: 40) - right
+                if dyLeft * dyRight < 0 { moved = true; break }
+            }
+            XCTAssertTrue(moved, "the side marks never moved in opposite directions")
         }
     }
 

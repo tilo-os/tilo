@@ -37,6 +37,10 @@ extension AssistantModel {
     private func take(ended why: String?) { if let why { problem = why } else if problem == endedSaid { problem = nil }; endedSaid = why }
 
     private func take(_ stands: Session) {
+        #if os(macOS)
+        let nextPerson: Person.ID? = if case .signedIn(let next) = stands { next.id } else { nil }
+        if let current = person, current.id != nextPerson { openedTask.clear() }
+        #endif
         switch stands {
         case .asked(let ask): pairingSaid = Array(ask.said.prefix(2))
         case .signedOut:
@@ -150,10 +154,27 @@ extension AssistantModel {
         return tasks.filter { $0.state == .upNext && !proposedIDs.contains($0.id.value) }
     }
     public var waiting: Int { tasks.filter { $0.state == .readyForReview || $0.state == .needsInput }.count + proposals.count }
-    public var showsPanel: Bool { get { place == .chat(.main) ? showsPanelInMain : showsPanelElsewhere } set { if place == .chat(.main) { showsPanelInMain = newValue } else { showsPanelElsewhere = newValue } } }
+    public var showsPanel: Bool {
+        get { place == .chat(.main) ? showsPanelInMain : showsPanelElsewhere }
+        set {
+            #if os(macOS)
+            if !newValue { openedTask.clear() }
+            #endif
+            if place == .chat(.main) { showsPanelInMain = newValue }
+            else { showsPanelElsewhere = newValue }
+        }
+    }
     public func open(_ chat: Chat) { listen(chat); place = .chat(chat) }
     public func show(_ item: Item.ID, in chat: Chat = .main) { open(chat); shownItem = item }
-    public func showTasks(_ tab: PanelTab = .active) { panelTab = tab; showsPanel = true }
+    public func showTasks(_ tab: PanelTab = .active) {
+        #if os(macOS)
+        openedTask.clear()
+        putAwayStage()
+        if chat != .main { open(.main) }
+        #endif
+        panelTab = tab
+        showsPanel = true
+    }
     public func begin(_ words: String) { open(.main); var d = drafts[.main] ?? Draft(text: ""); if d.text.isEmpty { d.text = words }; drafts[.main] = d; fieldCalls += 1 }
     public func reply(to piece: Item.ID, saying words: String, part: String? = nil, in chat: Chat? = nil) {
         if let chat { open(chat) }; guard case .chat(let chat) = place else { return }

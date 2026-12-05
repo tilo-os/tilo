@@ -430,14 +430,23 @@ final class ModelTests: XCTestCase {
         try await until { model.problem == nil }
     }
 
-    func testThePanelStandsBesideTheMainChatAndComesElsewhereWhenAskedFor() {
+    func testThePanelKeepsSeparateVisibilityForMainAndSubAgentChats() {
         let model = AssistantModel(source: Drawing.source(), snapshots: cacheOfTheCheck())
         XCTAssertTrue(model.showsPanel)
         model.open(.subAgent("usage-drop"))
-        XCTAssertFalse(model.showsPanel, "a sub-agent's window is drawn without the panel")
+        #if os(macOS)
+        XCTAssertTrue(model.showsPanel)
+        model.openedTask.open("maya")
+        #else
+        XCTAssertFalse(model.showsPanel)
+        #endif
         model.showTasks(.scheduled)
         XCTAssertTrue(model.showsPanel)
         XCTAssertEqual(model.panelTab, .scheduled)
+        #if os(macOS)
+        XCTAssertEqual(model.chat, .main)
+        XCTAssertNil(model.openedTask.id)
+        #endif
         model.open(.main)
         XCTAssertTrue(model.showsPanel)
         model.showsPanel = false

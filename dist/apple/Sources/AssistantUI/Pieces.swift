@@ -110,6 +110,33 @@ struct Bubble<Content: View>: View {
     var marks = false
     @ViewBuilder var content: Content
 
+    #if os(macOS)
+    @State private var hovered = false
+    @Environment(\.rosterHoveredPiece) private var picturedPiece
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .circular)
+        HugOrFill(most: 548) {
+            content.font(.system(size: 13.5))
+                .lineHeight(.exact(points: 19))
+                .foregroundStyle(tone == .me ? RosterColor.meInk : RosterColor.ink)
+                .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 7)
+        }
+        .background {
+            switch tone {
+            case .plain:
+                shape.fill(hovered || (picturedPiece != nil && picturedPiece == words?.id) ? RosterColor.bubbleHover : RosterColor.bubble)
+            case .me: shape.fill(RosterColor.me)
+            case .lead: shape.strokeBorder(RosterColor.border, lineWidth: 1)
+            }
+        }
+        .onHover { hovered = $0 }
+        .modifier(RosterJobLandmark())
+        .modifier(PieceMenu(words: words, marks: marks, answersInPlace: answersInPlace))
+        .environment(\.rosterBubbleTone, tone)
+        .frame(maxWidth: .infinity, alignment: tone == .plain ? .leading : .trailing)
+    }
+    #else
     var body: some View {
         HugOrFill(most: Measure.bubbleWidth) {
             content
@@ -128,6 +155,8 @@ struct Bubble<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: tone == .me ? .trailing : .leading)
     }
 
+    #endif
+
     private var fill: Token {
         switch tone {
         case .plain: .raised
@@ -145,15 +174,16 @@ struct MarkdownText: View {
 
     var body: some View {
         let blocks = Markdown.blocks(in: text, whileWritten: isWritten)
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        VStack(alignment: .leading, spacing: blockGap) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 switch block {
                 case .paragraph(let words):
-                    inline(words)
+                    paragraph(words)
                 case .heading(let level, let words):
                     inline(words).font(.tilo(level == 1 ? 17 : 15, .semibold))
                 case .bullets(let entries):
-                    list(entries.map { ("•", $0) }, width: 15.4)
+                    list(entries.map { ("•", $0) }, width: bulletWidth)
+                        .padding(.top, index > 0 ? listLead : 0)
                 case .numbered(let first, let entries):
                     list(entries.enumerated().map { ("\(first + $0.offset).", $0.element) }, width: 22)
                 case .code(let code):
@@ -169,12 +199,12 @@ struct MarkdownText: View {
     }
 
     private func list(_ entries: [(String, String)], width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: blockGap == 0 ? 0 : 2) {
             ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     if entry.0 == "•" {
                         // The drawing's round sign, at the height of the small letters' middle.
-                        Circle().fill(Token.ink).frame(width: 5, height: 5)
+                        Circle().fill(bulletColor).frame(width: bulletSize, height: bulletSize)
                             .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 0.9 }
                             .padding(.leading, 3)
                             .frame(width: width, alignment: .leading)
@@ -188,6 +218,18 @@ struct MarkdownText: View {
             }
         }
     }
+
+    #if os(macOS)
+    private let blockGap: CGFloat = 0, bulletWidth: CGFloat = 14, bulletSize: CGFloat = 4, listLead: CGFloat = 1
+    private var bulletColor: Color { RosterColor.ink3 }
+    @ViewBuilder private func paragraph(_ words: String) -> some View {
+        RosterParagraph(words: words)
+    }
+    #else
+    private let blockGap: CGFloat = 6, bulletWidth: CGFloat = 15.4, bulletSize: CGFloat = 5, listLead: CGFloat = 0
+    private var bulletColor: Token { .ink }
+    private func paragraph(_ words: String) -> Text { inline(words) }
+    #endif
 
     private func inline(_ words: String) -> Text {
         guard let read = InlineReadings.reading(of: words) else { return Text(words) }

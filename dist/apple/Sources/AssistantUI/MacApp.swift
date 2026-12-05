@@ -60,17 +60,27 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // MARK: What the app is made of
 
+    /// Align the window's native controls with the Assistant's header.
+    public static func configureRosterWindow(_ window: NSWindow) {
+        window.title = AssistantWords.appName
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        // The unified toolbar positions the system's close, minimize and zoom cluster in
+        // the 52-point header. The sidebar and conversation supply the other controls.
+        window.toolbarStyle = .unified
+        window.toolbar = NSToolbar(identifier: "AssistantRoster")
+    }
+
     /// Make the window, the menus and the menu-bar item's menu. Nothing comes onto a screen and
     /// nothing is asked of the person. Calling it again changes nothing.
     public func build() {
         guard window == nil else { return }
         model.start()
         // The drawing's window: no title bar of its own, the three buttons over the sidebar.
-        let made = makeWindow(NSRect(x: 0, y: 0, width: 1180, height: 820),
+        let made = makeWindow(NSRect(x: 0, y: 0, width: 1440, height: 900),
                               [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
-        made.title = AssistantWords.appName
-        made.titleVisibility = .hidden
-        made.titlebarAppearsTransparent = true
+        MacApp.configureRosterWindow(made)
         made.isReleasedWhenClosed = false
         // The system keeps nothing of the window for its next start: what it shows comes from the
         // person's Tilo, and what stands in a field (a secret, too) is nobody's to write down.

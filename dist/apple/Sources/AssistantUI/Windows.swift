@@ -278,15 +278,12 @@ struct SubAgentSteeringBar: View {
 /// The Mac's window: the sidebar, the conversation with its field, and the Tasks panel, as drawn.
 public struct MacWindow: View {
     @Environment(AssistantModel.self) private var model
-    @Environment(\.wording) private var wording
-    /// Which task's detail stands open over the window: every view under it opens one by naming it.
-    @State private var opened = OpenedTask()
+    private var opened: OpenedTask { model.openedTask }
 
     public init() {}
 
     public var body: some View {
         @Bindable var model = model
-        @Bindable var opened = opened
         Group {
             switch model.session {
             case .none:
@@ -307,84 +304,64 @@ public struct MacWindow: View {
         .sheet(item: $model.selecting) { SelectTextSheet(words: $0) }
         .sheet(isPresented: $model.showsIMessageSetup) { IMessageSetupSheet() }
         .sheet(item: $model.iMessageClaim) { IMessageClaimSheet(claim: $0) }
-        .sheet(isPresented: $opened.isShown) { OpenedTaskSheet() }
+        .sheet(isPresented: Binding(get: { model.place == .assistantView && opened.isShown },
+                                    set: { if !$0 { opened.isShown = false } })) { OpenedTaskSheet() }
+        .onChange(of: opened.id) { _, id in
+            if id != nil, model.chat != nil {
+                model.putAwayStage()
+                model.showsPanel = true
+            }
+        }
         .environment(opened)
     }
 
     private var frame: some View {
-        HStack(spacing: 0) {
-            if model.showsSidebar {
-                Sidebar()
-                    // Room for the window's three buttons, where the drawing has its three dots.
-                    .padding(.top, 27)
-                    .frame(width: Measure.sidebar)
-                Rectangle().fill(Token.line).frame(width: 1)
-            }
-            VStack(spacing: 0) {
-                topBar
-                if case .chat(.subAgent(let id)) = model.place, model.subAgent(id) != nil {
-                    Rectangle().fill(Token.line).frame(height: 1)
+        GeometryReader { window in
+            // The design's fixed columns leave 420 points for a readable conversation.
+            // At the smallest window the rails give some of their width back to the chat.
+            let shortage = max(0, 1064 - window.size.width)
+            HStack(spacing: 0) {
+                if model.showsSidebar {
+                    Sidebar().frame(width: 300 - min(80, shortage * 0.45))
                 }
-                switch model.place {
-                case .chat(let chat):
-                    ConversationView(chat: chat)
-                    ReachLine()
-                    SubAgentSteeringBar(chat: chat)
-                    Composer(chat: chat).layoutPriority(1)
-                case .assistantView:
-                    SupervisionView(standsInTheWindow: true)
+                VStack(spacing: 0) {
+                    RosterConversationHeader()
+                    switch model.place {
+                    case .chat(let chat):
+                        ConversationView(chat: chat)
+                        ReachLine()
+                        Composer(chat: chat).layoutPriority(1)
+                    case .assistantView:
+                        SupervisionView(standsInTheWindow: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background { if model.place == .assistantView { Rectangle().fill(Token.page) } else { RosterColor.ground } }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel((model.place == .assistantView ? AssistantWords.assistantView : AssistantWords.conversation).said)
+                if let staged = model.stagedLive, case .chat(let chat) = model.place {
+                    RosterColor.hairline.frame(width: 1)
+                    SplitStudioStage(staged: staged, chat: chat)
+                        .frame(minWidth: min(480, window.size.width * 0.4), maxWidth: .infinity, maxHeight: .infinity)
+                } else if model.showsPanel, model.chat != nil {
+                    RosterInspector {
+                        if model.cancelFieldStepping?() == true { return }
+                        model.showsPanel = false
+                    }
+                    .frame(width: 344 - min(90, shortage * 0.55))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The assistant view is a card on the page's ground, as the drawing has it.
-            .background(model.place == .assistantView ? Token.page : Token.content)
-            // The middle of the window is read as one part, between the sidebar and the Tasks panel.
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel((model.place == .assistantView ? AssistantWords.assistantView : AssistantWords.conversation).said)
-            if let staged = model.stagedLive, case .chat(let chat) = model.place {
-                Rectangle().fill(Token.line).frame(width: 1)
-                SplitStudioStage(staged: staged, chat: chat)
-                    .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.showsPanel, model.chat != nil {
-                Rectangle().fill(Token.line).frame(width: 1)
-                TasksPanel {
-                    if model.cancelFieldStepping?() == true { return }
-                    model.showsPanel = false
-                }
-                    .frame(width: Measure.panel)
-            }
+            .font(.system(size: 13.5))
+            .lineHeight(nil)
+            .textRenderer(RosterTextRenderer())
+            .foregroundStyle(RosterColor.ink)
         }
     }
+}
 
-    private var topBar: some View {
-        let currentSubAgent: SubAgent? = if case .chat(.subAgent(let id)) = model.place { model.subAgent(id) } else { nil }
-        let activeList = model.prioritizedActiveSubAgents
-        return HStack(spacing: 6) {
-            if !model.showsSidebar { BarButton(sign: .side, label: AssistantWords.showSidebar.said) { model.showsSidebar = true } }
-            if let agent = currentSubAgent { SubAgentHeaderBar(agent: agent, showsBackToMain: false, showsStop: false) }
-            Spacer(minLength: 8)
-            if let agent = currentSubAgent, SubAgentStatusBadge(state: agent.state).canStop { SubAgentStopButton(agent: agent) { model.stop(agent.id) } }
-            WorkingTasksPill()
-            if let target = model.nextActiveSubAgent(after: currentSubAgent?.id) {
-                let said = activeList.count == 1 ? target.title : AssistantWords.subAgentsCount.said(["count": String(activeList.count)])
-                Button { model.open(.subAgent(target.id)) } label: {
-                    HugOrFill(most: 240) {
-                        LivePill(words: said, tone: model.subAgentsNeedingYou > 0 ? .needsYou : .working, moves: activeList.contains { model.isWriting(.subAgent($0.id)) })
-                    }.accessibilityElement(children: .ignore).accessibilityLabel(activeList.count == 1 ? "\(target.title), \(AssistantWords.showSubAgent.said)" : said)
-                }.buttonStyle(PillPress())
-            }
-            if model.chat != nil {
-                BarButton(sign: .panel, isOn: model.showsPanel, label: (model.showsPanel ? AssistantWords.hideTasks : AssistantWords.showTasks).said) {
-                    model.putAwayStage(); model.showsPanel.toggle()
-                }
-                .overlay(alignment: .topTrailing) { if !model.showsPanel, model.waiting > 0 { CountBadge(count: model.waiting).offset(x: 3, y: -3).allowsHitTesting(false) } }
-                .accessibilityValue(!model.showsPanel && model.waiting > 0 ? AssistantWords.waitingCount.said(["count": String(model.waiting)]) : "")
-            }
-            if model.stagedLive == nil, !model.showsPanel, let chat = model.chat, !model.openLiveTabs(in: chat).isEmpty || !model.liveThings(in: chat).isEmpty {
-                BarButton(sign: .plus, label: AssistantWords.openLiveView.said) { model.showNextLive(in: chat) }.keyboardShortcut("j", modifiers: [.command, .option])
-            }
-            BarButton(sign: .new, label: AssistantWords.newSubAgent.said) { model.asksForJob = true }
-        }.padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 48).padding(.leading, model.showsSidebar ? 0 : 64)
+private struct RosterTextRenderer: TextRenderer {
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
+        for line in layout { context.draw(line) }
     }
 }
 
@@ -465,8 +442,15 @@ struct SplitStudioStage: View {
         else { panePlaceholder(staged, markSide: 28) }
     }
 
-    private func panePlaceholder(_ thing: LiveThing, markSide: CGFloat) -> some View {
-        VStack(spacing: 8) { Mark(side: markSide); Text(thing.called).font(.title15).foregroundStyle(Token.ink) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    @ViewBuilder private func panePlaceholder(_ thing: LiveThing, markSide: CGFloat) -> some View {
+        if case let .writer(app, people, blocks) = thing.preview {
+            RosterWriterPreview(title: thing.called, app: app, people: people, blocks: blocks)
+        } else {
+            VStack(spacing: 8) {
+                Mark(side: markSide)
+                Text(thing.called).font(.title15).foregroundStyle(Token.ink)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
     private var tabs: [LiveThing] { Self.tabs(staged: staged, opened: model.openLiveTabs(in: chat), live: model.liveThings(in: chat)) }
     static func tabs(staged: LiveThing?, opened: [LiveThing], live: [LiveThing]) -> [LiveThing] { orderedLiveTabs(staged: staged, opened: opened, live: live) }

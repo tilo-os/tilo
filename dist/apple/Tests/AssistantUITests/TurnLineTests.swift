@@ -241,7 +241,11 @@ final class TurnLineTests: XCTestCase {
     }
 
     func testAFewOpenedStepsTakeOnlyTheHeightOfTheirLinesAndNothingScrolls() async throws {
-        let app = try await Started.app()
+        var content = Drawing.content()
+        let history = (1...30).map { "Earlier conversation line \($0)." }.joined(separator: "\n\n")
+        content.main.insert(Item(id: "history", at: Drawing.now.addingTimeInterval(-86400),
+                                 .message(Message(.assistant, history))), at: 0)
+        let app = try await Started.app(content)
         defer { app.end() }
         let drive = app.drive, source = app.source.inner
         source.setAnswering(true)
@@ -251,6 +255,7 @@ final class TurnLineTests: XCTestCase {
         await drawn(app)
         let scroll = try conversationScroll(app.window)
         let closed = place(scroll)
+        XCTAssertGreaterThan(closed.tall, scroll.contentView.bounds.height)
         drive.press(drive.tree().first { $0.label.contains(count) })
         await drive.until("the steps so far stand over the line") { drive.shows(self.words(2)) }
         await drive.settle(500)

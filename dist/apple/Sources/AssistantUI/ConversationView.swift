@@ -63,11 +63,25 @@ public struct ConversationView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                      VStack(alignment: .leading, spacing: 8) {
+                      VStack(alignment: .leading, spacing: rowSpacing) {
                         if let head {
                             Text(head).font(.small12).foregroundStyle(Token.ink3).accessibilityLabel(head.spoken)
                         }
                         if conversation.isLoaded, rows.isEmpty, !setsUp, !showsProviderStep, !showsProposedTasks { empty }
+                        #if os(macOS)
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            if let since, row.id == sinceRow { SinceLeftCard(since: since) }
+                            if row.isQuickQuestion, index == rows.indices.last, showTurn(in: conversation) {
+                                rosterTurn(conversation)
+                            }
+                            VStack(alignment: .leading, spacing: 0) {
+                                RowView(row: row, chat: chat, picturedSecret: picturedSecret, answersInPlace: answersInPlace,
+                                        way: way?.item == row.item ? way : nil)
+                            }
+                            .padding(.top, row.rosterGap(after: index > 0 ? rows[index - 1] : nil))
+                            .id(row.id)
+                        }
+                        #else
                         if let agent = liveAgent, let thing = agent.live {
                             let shadowedByMessage = model.liveThings(in: chat).contains { $0.mountKey == thing.mountKey }
                             LiveThingPlace(thing: thing, allowsInline: !shadowedByMessage)
@@ -79,6 +93,7 @@ public struct ConversationView: View {
                                 // Where a piece is brought into view, by a line that leads to it: the
                                 // id its scroll asks for. It stands on the row, as no two pieces share one.
                         }
+                        #endif
                         if let since, sinceRow == nil, conversation.isLoaded { SinceLeftCard(since: since) }
                         // Her message stands and no turn has taken it up for a while: one quiet line
                         // says so under it. Where a step of the first start is shown, that step says why.
@@ -91,6 +106,14 @@ public struct ConversationView: View {
                         // What stands between the person and a first answer is said where that answer would stand.
                         if chat == .main { SetupStep() }
                         if showsProposedTasks { ProposedTasksCard() }
+                        #if os(macOS)
+                        if rows.last?.isQuickQuestion != true, showTurn(in: conversation) || keepsFoot {
+                            rosterTurn(conversation)
+                                .opacity(showTurn(in: conversation) ? 1 : 0)
+                                .accessibilityHidden(!showTurn(in: conversation))
+                        }
+                        if ready > 0, model.openedTask.id == nil { RosterReviewRow(ready: ready).padding(.top, 9) }
+                        #else
                         if conversation.isAnswering || keepsFoot {
                             // One line says what the turn does now; a press opens its steps so far.
                             TurnLine(turn: conversation.isAnswering ? turn(of: conversation) : nil, open: $stepsOpen,
@@ -100,24 +123,39 @@ public struct ConversationView: View {
                                 .accessibilityHidden(!conversation.isAnswering)
                         }
                         if ready > 0 { ReviewLine(ready: ready) }
+                        #endif
                         if let problem = model.problem {
                             ProblemLine(problem: problem)
                         }
                       }
-                      Color.clear.frame(height: Measure.columnFoot).id("end")
+                      Color.clear.frame(height: columnFoot).id("end")
                     }
+                    #if os(macOS)
+                    .padding(.horizontal, 28)
+                    .padding(.top, chat == .main ? 0 : 18)
+                    .environment(\.rosterTranscriptWidth, max(0, area.size.width - 56))
+                    #else
                     .frame(maxWidth: Measure.column)
                     .padding(.horizontal, Measure.rowGutter)
+                    #endif
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: area.size.height, alignment: .bottom)
+                    .frame(minHeight: area.size.height, alignment: contentAlignment)
                 }
                 .defaultScrollAnchor(.bottom)
                 // What scrolls out under the bar above or the field below leaves softly: no piece is
                 // cut flat there, its round corners made square.
+                #if os(macOS)
+                .scrollIndicators(.hidden)
+                .overlay(alignment: .top) {
+                    LinearGradient(colors: [RosterColor.ground, RosterColor.ground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 10).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                #else
                 .overlay(alignment: .top) { EdgeFade(edge: .top) }
                 .overlay(alignment: .bottom) {
                     if footFade { EdgeFade(edge: .bottom) }
                 }
+                #endif
                 // Where the conversation rests is held by hand: when the conversation, or what
                 // shows of it, changes its height while the person is at the end, the end is brought
                 // back at once, whatever the reading says of where the view rests; and only a
@@ -198,6 +236,24 @@ public struct ConversationView: View {
         }
         .environment(\.writtenPiece, written)
     }
+
+    #if os(macOS)
+    private let rowSpacing: CGFloat = 0, columnFoot: CGFloat = 10
+    private var contentAlignment: Alignment { chat == .main ? .bottomLeading : .topLeading }
+
+    private func showTurn(in conversation: Conversation) -> Bool {
+        conversation.isAnswering || (liveAgent?.state == .working && turn(of: conversation) != nil)
+    }
+
+    private func rosterTurn(_ conversation: Conversation) -> some View {
+        TurnLine(turn: turn(of: conversation), open: $stepsOpen,
+                 tallest: shownTall > 0 ? shownTall * Measure.stepsShare : .infinity)
+            .padding(.top, 10).padding(.leading, 1)
+    }
+    #else
+    private let rowSpacing: CGFloat = 8, columnFoot = Measure.columnFoot
+    private var contentAlignment: Alignment { .bottom }
+    #endif
 
     /// What the turn at work does, as the newest reply that says so carries it.
     private func turn(of conversation: Conversation) -> Message.Turn? {
@@ -292,12 +348,35 @@ private struct RowView: View {
     var way: AssistantModel.ReplyWay?
     @Environment(AssistantModel.self) private var model
 
+    #if os(macOS)
+    @Environment(\.wording) private var wording
+    private func caption(for id: Item.ID, fallback: String) -> String {
+        guard let item = model.conversation(chat).items.first(where: { $0.id == id }),
+              case .message(let message) = item.content, case .mainAgent(let context) = message.author
+        else { return fallback }
+        switch context {
+        case .job: return String(localized: "The job, from the assistant")
+        case .instruction:
+            return String(localized: "Assistant, \(RosterChatSummary.clock(item.at, wording)), while it worked")
+        }
+    }
+    #endif
+
     var body: some View {
         switch row {
         case .mark(let words, _):
+            #if os(macOS)
+            Text(words).font(.system(size: 11.5)).lineHeight(.exact(points: 16)).foregroundStyle(RosterColor.ink3)
+                .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+            #else
             TimeMark(words: words)
+            #endif
         case .task(let line, let isImportant, let before):
+            #if os(macOS)
+            RosterTaskRow(line: line, important: isImportant, before: before, chat: chat)
+            #else
             TaskLineView(line: line, isImportant: isImportant, before: before, chat: chat)
+            #endif
             if let replies = model.openReplies[before] {
                 Replies(replies: replies)
             } else if model.readingReplies?.line == before {
@@ -306,11 +385,27 @@ private struct RowView: View {
                 Fine(words: AssistantWords.showingReplies.said)
                     .padding(.leading, 27)
             }
-        case .caption(let words, _):
+        case .caption(let words, let id):
+            #if os(macOS)
+            HStack(spacing: 6) {
+                RosterTile(.main, size: .x)
+                Text(caption(for: id, fallback: words)).font(.system(size: 11.5)).lineHeight(.exact(points: 16)).foregroundStyle(RosterColor.ink3)
+            }
+            .padding(.trailing, 4).frame(maxWidth: .infinity, alignment: .trailing)
+            #else
             Fine(words: words)
+            #endif
         case .piece(let item, let marked):
             if marked { ImportantMark() }
+            #if os(macOS)
+            if let activity = item.activity {
+                RosterEventRow(activity: activity)
+            } else {
+                PieceView(item: item, picturedSecret: picturedSecret, answersInPlace: answersInPlace)
+            }
+            #else
             PieceView(item: item, picturedSecret: picturedSecret, answersInPlace: answersInPlace)
+            #endif
             if let failed = model.failedSend(for: item.id) {
                 FailedSendLine(failed: failed)
             }
@@ -379,25 +474,35 @@ private struct PieceView: View {
     var body: some View {
         switch item.content {
         case .message(let message):
-            MessageView(message: message, piece: item.id, isWritten: item.id == writtenPiece,
+            MessageView(message: message, item: item, isWritten: item.id == writtenPiece,
                         answersInPlace: answersInPlace)
         case .report(let line):
             Bubble(answersInPlace: answersInPlace, words: PieceWords(of: item.id, line)) { MarkdownText(text: line) }
         case .reminder(let words):
             Bubble(answersInPlace: answersInPlace, words: PieceWords(of: item.id, words)) { MarkdownText(text: words) }
         case .question(let asked):
+            #if os(macOS)
+            RosterQuestion(question: asked, piece: item.id)
+            #else
             Bubble(answersInPlace: answersInPlace, words: PieceWords(of: item.id, asked.text)) { MarkdownText(text: asked.text) }
                 // Read out as what it is: a question, and that it waits.
                 .modifier(WaitsForAnswer(waits: asked.waits))
             QuickAnswers(choices: CardActionCopy.questionChoices(asked.choices), chosen: asked.answer) {
                 model.answer(asked.id, with: $0.id)
             }
+            #endif
         case .secret(let asked):
             SecretCard(request: asked, pictured: picturedSecret)
         case .connection(let offered):
             ConnectionCard(offer: offered)
         case .event(let card):
+            #if os(macOS)
+            if card.automation.sort == .scheduled, card.text.isEmpty, card.settled == nil {
+                RosterScheduledEvent(card: card)
+            } else { AutomationCardView(card: card) }
+            #else
             AutomationCardView(card: card)
+            #endif
         case .brief(let brief):
             BriefView(brief: brief, isImportant: item.isImportant)
         }
@@ -435,7 +540,8 @@ private struct SaidByPerson: ViewModifier {
 private struct MessageView: View {
     let message: Message
     /// The piece these words are.
-    let piece: Item.ID
+    let item: Item
+    private var piece: Item.ID { item.id }
     /// Whether its model is writing it now.
     var isWritten = false
     /// Whether its menu answers it where it stands, or leads to the chat to answer it in.
@@ -469,17 +575,29 @@ private struct MessageView: View {
             }
             // The person's own words are read out as theirs; everything else in a conversation is
             // whoever it is with, or says who it is from in the line above it.
+            #if os(macOS)
+            .environment(\.rosterJob, message.author == .mainAgent(.job))
+            #endif
             .modifier(SaidByPerson(words: message.author == .person ? Markdown.plain(message.text) : nil))
         }
-        if !message.attachments.isEmpty {
+        if !attachments.isEmpty {
             Flow(spacing: 8, lineSpacing: 6) {
-                ForEach(message.attachments) { attachment in
+                ForEach(attachments) { attachment in
                     Button {
                         Task {
                             if let file = await model.file(of: attachment.id) { shown = file }
                         }
                     } label: {
+                        #if os(macOS)
+                        HStack(spacing: 6) {
+                            RosterIcon("i-file", size: 14).foregroundStyle(RosterColor.ink2)
+                            Text(attachment.words()).font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(RosterColor.ink).padding(.leading, 7).padding(.trailing, 9)
+                        .frame(height: 26).background(RosterColor.bubble, in: RoundedRectangle(cornerRadius: 7, style: .circular))
+                        #else
                         Tag(words: attachment.words())
+                        #endif
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(AssistantWords.attachment.said): \(attachment.words())")
@@ -490,8 +608,36 @@ private struct MessageView: View {
             .quickLookPreview($shown)
         }
         ForEach(message.live) { thing in
+            #if os(macOS)
+            RosterLiveCard(thing: thing, item: item, allowsInline: true)
+                .padding(.top, message.text.isEmpty ? 0 : 5)
+            #else
             LiveThingPlace(thing: thing)
+            #endif
         }
+        #if os(macOS)
+        if !item.offers.isEmpty, !message.live.contains(where: { $0.preview?.showsOffers == true }) {
+            Flow(spacing: 6, lineSpacing: 6) {
+                ForEach(item.offers) { offer in
+                    Button { model.press(offer.id, of: piece, in: model.chat ?? .main) } label: {
+                        Text(offer.title).font(.system(size: 12.5, weight: .medium))
+                            .padding(.horizontal, 12).frame(minHeight: 28)
+                            .background(RosterColor.card, in: Capsule(style: .circular))
+                            .overlay { Capsule(style: .circular).strokeBorder(RosterColor.border) }
+                    }.buttonStyle(.plain)
+                }
+            }.padding(.top, 6)
+        }
+        #endif
+    }
+
+    private var attachments: [Attachment] {
+        #if os(macOS)
+        let embedded = Set(message.live.compactMap { $0.preview?.attachmentName })
+        return message.attachments.filter { !embedded.contains($0.name) }
+        #else
+        message.attachments
+        #endif
     }
 
     private var tone: BubbleTone {

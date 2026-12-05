@@ -6,37 +6,48 @@ import AssistantDrawing
 import SwiftUI
 import XCTest
 
-/// Where a conversation ends against the bar above it and the field below: drawn, and read
-/// pixel by pixel. Nothing is taken from a screen.
+/// A held view's own drawing, sampled in CSS sRGB coordinates from its top left.
 @MainActor
-final class EdgeTests: XCTestCase {
-    private struct Picture {
-        let pixels: NSBitmapImageRep
-        let scale: CGFloat
+struct RosterPicture {
+    private let pixels: NSBitmapImageRep
+    private let scale: CGFloat
 
-        /// A pixel's red, green and blue as numbers from 0 to 255, at a place in points from the top left.
-        func colour(_ x: CGFloat, _ y: CGFloat) -> [Int] {
-            guard let colour = pixels.colorAt(x: Int(x * scale), y: Int(y * scale)), colour.numberOfComponents >= 3 else { return [-1, -1, -1] }
-            var parts = [CGFloat](repeating: 0, count: colour.numberOfComponents)
-            colour.getComponents(&parts)
-            return parts.prefix(3).map { Int(($0 * 255).rounded()) }
+    init(_ view: NSView, named name: String) throws {
+        let captured = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: captured)
+        // colorAt returns a generic RGB NSColor even when the bitmap carries a display profile.
+        // Convert the bitmap itself before reading its component values.
+        pixels = try XCTUnwrap(captured.converting(to: .sRGB, renderingIntent: .relativeColorimetric))
+        scale = CGFloat(pixels.pixelsWide) / view.bounds.width
+        if let folder = ProcessInfo.processInfo.environment["TILO_SHOTS_DIR"] {
+            let directory = URL(fileURLWithPath: folder)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let png = try XCTUnwrap(pixels.representation(using: .png, properties: [:]))
+            try png.write(to: directory.appendingPathComponent("\(name).png"))
         }
     }
 
+    func colour(_ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+        let pixel = try XCTUnwrap(pixels.colorAt(x: Int(x * scale), y: Int(y * scale)))
+        return [pixel.redComponent, pixel.greenComponent, pixel.blueComponent].map { Int(($0 * 255).rounded()) }
+    }
+}
+
+@MainActor
+final class EdgeTests: XCTestCase {
     private static let size = CGSize(width: 429, height: 320)
-    /// A place inside a bubble's left padding: its fill, and never a letter.
-    private static let inBubble = Measure.columnGutter + 7
-    /// A place beside the bubbles: the ground.
-    private static let beside: CGFloat = 6
+    // The Roster transcript has a 28 pt gutter, a 10 pt top gradient and 10 pt bottom padding.
+    private static let gutter: CGFloat = 28
+    private static let fade: CGFloat = 10
+    private static let paddingBelow: CGFloat = 10
 
     private func far(_ one: [Int], _ other: [Int]) -> Int {
-        zip(one, other).map { abs($0 - $1) }.max() ?? 255
+        zip(one, other).map { abs($0 - $1) }.max()!
     }
 
-    /// A main chat whose one piece is a reply far taller than the window, as the app draws it:
-    /// the reply's bubble crosses the conversation's upper end, and its foot stands at rest.
-    private func drawn(_ scheme: ColorScheme) async -> Picture {
-        let size = EdgeTests.size
+    /// Scroll a reply taller than the window to its end, so the top gradient falls across the bubble.
+    private func drawn(_ scheme: ColorScheme) async throws -> RosterPicture {
+        let size = Self.size
         var content = Drawing.content()
         let lines = (1...40).map { "Line \($0) of a reply that is far longer than the window is high." }
         content.main = [Item(id: "long", at: Drawing.now, .message(Message(.assistant, lines.joined(separator: "\n\n"))))]
@@ -44,7 +55,7 @@ final class EdgeTests: XCTestCase {
         let model = AssistantModel(source: MemorySource(content, now: { Drawing.now }), snapshots: cacheOfTheCheck())
         await model.prime()
         let view = AssistantRoot(model: model) {
-            ConversationView(chat: .main).background(Token.content)
+            ConversationView(chat: .main).background(RosterColor.ground)
         }
         .environment(\.colorScheme, scheme)
         .frame(width: size.width, height: size.height)
@@ -60,56 +71,38 @@ final class EdgeTests: XCTestCase {
             window.close()
         }
         await Drive(window).settle(400)
-        guard let pixels = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
-            XCTFail("the window gave no picture of itself")
-            return Picture(pixels: NSBitmapImageRep(), scale: 1)
-        }
-        hosting.cacheDisplay(in: hosting.bounds, to: pixels)
-        if let folder = ProcessInfo.processInfo.environment["TILO_SHOTS_DIR"] {
-            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-            let name = "conversation-ends-\(scheme == .dark ? "dark" : "light").png"
-            try? pixels.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
-        }
-        return Picture(pixels: pixels, scale: CGFloat(pixels.pixelsWide) / size.width)
+        return try RosterPicture(hosting, named: "conversation-ends-\(scheme == .dark ? "dark" : "light")")
     }
 
-    /// A piece that scrolls out under the bar is not cut flat, its round corners made square: at
-    /// the conversation's upper end stands the ground alone, and the bubble comes out of it by
-    /// degrees. Colours are read from the picture itself: the ground beside the bubble, the
-    /// bubble's own in its middle.
-    ///
-    /// Tolerances, in steps of 255 for each of red, green and blue: at the very end the bubble's
-    /// place may differ from the ground by 3 (a bubble differs from the ground by 13 in the dark
-    /// theme and by 14 in the light); under the fade it is the bubble's own colour to 1.
-    func testAPieceThatScrollsOutUnderTheBarIsNotCutFlat() async {
+    func testAPieceThatScrollsOutUnderTheBarIsNotCutFlat() async throws {
         for scheme in [ColorScheme.dark, .light] {
-            let picture = await drawn(scheme)
-            let x = EdgeTests.inBubble, middle = EdgeTests.size.height / 2
-            let ground = picture.colour(EdgeTests.beside, middle), bubble = picture.colour(x, middle)
+            let picture = try await drawn(scheme)
+            let x = Self.gutter + 6, middle = Self.size.height / 2
+            let ground = try picture.colour(6, middle), bubble = try picture.colour(x, middle)
             let whole = far(bubble, ground)
-            XCTAssertGreaterThanOrEqual(whole, 8, "\(scheme): the bubble \(bubble) does not stand out from the ground \(ground)")
-            XCTAssertLessThanOrEqual(far(picture.colour(x, Measure.edgeFade + 2), bubble), 1,
-                                     "\(scheme): the bubble crosses the upper end, and under the fade it is whole")
-            let end = picture.colour(x, 0.25)
-            XCTAssertLessThanOrEqual(far(end, ground), 3, "\(scheme): at the upper end the bubble is cut flat: \(end), the ground is \(ground)")
-            // Halfway up it is half there: strictly between its own colour and the ground's.
-            let half = picture.colour(x, Measure.edgeFade / 2)
-            XCTAssertGreaterThan(far(half, ground), whole / 5, "\(scheme): halfway up the fade the bubble is gone already: \(half)")
-            XCTAssertGreaterThan(far(half, bubble), whole / 5, "\(scheme): halfway up the fade the bubble is whole still: \(half)")
+            XCTAssertGreaterThanOrEqual(whole, 8, "\(scheme): the bubble \(bubble) should stand out from the ground \(ground)")
+            XCTAssertLessThanOrEqual(far(try picture.colour(Self.gutter - 1, middle), ground), 1)
+            XCTAssertLessThanOrEqual(far(try picture.colour(Self.gutter + 1, middle), bubble), 1)
+
+            let end = try picture.colour(x, 0.25)
+            XCTAssertLessThanOrEqual(far(end, ground), 2, "\(scheme): the clipped edge should fade into the ground")
+            let half = try picture.colour(x, Self.fade / 2)
+            XCTAssertGreaterThan(far(half, ground), whole / 4, "\(scheme): the middle of the gradient still shows the bubble")
+            XCTAssertGreaterThan(far(half, bubble), whole / 4, "\(scheme): the ground shows through the middle of the gradient")
+            XCTAssertLessThanOrEqual(far(try picture.colour(x, Self.fade), bubble), 1, "\(scheme): below the gradient the bubble has its full colour")
         }
     }
 
-    /// At rest nothing stands under the lower fade: what stays free under the last piece is as
-    /// deep as the fade, so the last piece keeps its own colour down to its foot.
-    func testAtRestTheLastPieceKeepsItsColourToItsFoot() async {
-        XCTAssertEqual(Measure.edgeFade, Measure.columnFoot)
+    func testAtRestTheLastPieceKeepsItsColourToItsFoot() async throws {
         for scheme in [ColorScheme.dark, .light] {
-            let picture = await drawn(scheme)
-            let middle = EdgeTests.size.height / 2
-            let ground = picture.colour(EdgeTests.beside, middle), bubble = picture.colour(EdgeTests.inBubble, middle)
-            let foot = EdgeTests.size.height - Measure.columnFoot
-            XCTAssertLessThanOrEqual(far(picture.colour(120, foot - 1.5), bubble), 1, "\(scheme): the last piece's foot is \(picture.colour(120, foot - 1.5))")
-            XCTAssertLessThanOrEqual(far(picture.colour(120, foot + 2), ground), 1, "\(scheme): under the last piece stands \(picture.colour(120, foot + 2))")
+            let picture = try await drawn(scheme)
+            let middle = Self.size.height / 2
+            let ground = try picture.colour(6, middle), bubble = try picture.colour(Self.gutter + 6, middle)
+            XCTAssertGreaterThanOrEqual(far(bubble, ground), 8)
+            let foot = Self.size.height - Self.paddingBelow
+            // Sample the flat foot between the corners, below the text.
+            XCTAssertLessThanOrEqual(far(try picture.colour(120, foot - 1), bubble), 1, "\(scheme): the last piece keeps its fill to its foot")
+            XCTAssertLessThanOrEqual(far(try picture.colour(120, foot + 0.5), ground), 1, "\(scheme): the ten points under the last piece are clear")
         }
     }
 }

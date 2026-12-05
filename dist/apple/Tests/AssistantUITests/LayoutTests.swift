@@ -124,10 +124,12 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(grounds.count, 1)
         let ground = try XCTUnwrap(grounds.first).rect
         let code = letters("billing#retry")
-        // Five points of room beside the letters, one above and one below, as the drawing pads code.
-        XCTAssertEqual(code.minX - ground.minX, 5, accuracy: 0.3)
-        XCTAssertEqual(ground.maxX - code.maxX, 5, accuracy: 0.3)
-        let face = PlatformFont.tiloMono(13)
+        // The code's glyph range includes the kern on its last character. The actual letters have
+        // four points of padding on both sides and both backticks sit outside the rounded tile.
+        let face = try XCTUnwrap(NSFont(name: "Menlo-Regular", size: 12))
+        let advance = ("billing#retry" as NSString).size(withAttributes: [.font: face]).width
+        XCTAssertEqual(code.minX - ground.minX, 4, accuracy: 0.3)
+        XCTAssertEqual(ground.maxX - (code.minX + advance), 4, accuracy: 0.3)
         XCTAssertEqual(ground.height, face.ascender - face.descender + 2, accuracy: 0.1)
         XCTAssertGreaterThanOrEqual(ground.minY, 0)
         XCTAssertLessThanOrEqual(ground.maxY, 22.5, "the ground stays inside its line")
@@ -155,9 +157,8 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(alpha(ground.maxX - 0.5, ground.maxY - 0.5), 0, accuracy: 0.3)
         XCTAssertEqual(alpha(ground.minX + 6, ground.minY + 1.5), 1, accuracy: 0.01, "past the corner the edge is straight")
         let middle = try XCTUnwrap(picture.colorAt(x: Int(ground.midX), y: Int(ground.midY))?.usingColorSpace(.sRGB))
-        let raised = try XCTUnwrap(Token.raised.platform(.light).usingColorSpace(.sRGB))
-        XCTAssertEqual(middle.redComponent, raised.redComponent, accuracy: 0.02)
-        XCTAssertEqual(middle.blueComponent, raised.blueComponent, accuracy: 0.02)
+        XCTAssertEqual(middle.redComponent, 0xe8 / 255.0, accuracy: 0.02)
+        XCTAssertEqual(middle.blueComponent, 0xef / 255.0, accuracy: 0.02)
     }
 
     func testCodeBeingWrittenKeepsItsGroundAndShowsItsSigns() throws {
@@ -165,8 +166,8 @@ final class LayoutTests: XCTestCase {
         let caret = (text as NSString).range(of: "retry").location
         let (storage, layout, _) = laidOut(text, caret: caret)
         let sign = (text as NSString).range(of: "`").location
-        XCTAssertEqual((storage.attribute(.font, at: sign, effectiveRange: nil) as? NSFont)?.pointSize, 15, "its signs show while it is written")
-        XCTAssertNil(storage.attribute(.kern, at: sign, effectiveRange: nil), "and take their own room")
+        XCTAssertEqual((storage.attribute(.font, at: sign, effectiveRange: nil) as? NSFont)?.pointSize, 14, "its signs show while it is written")
+        XCTAssertEqual(storage.attribute(.kern, at: sign, effectiveRange: nil) as? CGFloat, 4)
         XCTAssertEqual(layout.grounds().count, 1)
         // Two stretches of code keep a ground each, also on two lines.
         let (twoWords, two, _) = laidOut("`one` and\n`two`")

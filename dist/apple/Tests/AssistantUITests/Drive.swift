@@ -37,6 +37,8 @@ final class HeldWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
     override var canBecomeKey: Bool { true }
+    override var sheets: [NSWindow] { heldSheets }
+    override var attachedSheet: NSWindow? { heldSheets.first }
 
     override func orderFront(_ sender: Any?) { asked.append("orderFront") }
     override func orderFrontRegardless() { asked.append("orderFrontRegardless") }
@@ -48,6 +50,7 @@ final class HeldWindow: NSWindow {
 
     override func beginSheet(_ sheetWindow: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
         asked.append("beginSheet")
+        guard !heldSheets.contains(where: { $0 === sheetWindow }) else { return }
         heldSheets.append(sheetWindow)
         ends[ObjectIdentifier(sheetWindow)] = handler
     }
@@ -461,6 +464,13 @@ final class Recording: AssistantSource, @unchecked Sendable {
     func startSubAgent(job: String) async throws { note("startSubAgent(\(String(reflecting: job)))"); try await inner.startSubAgent(job: job) }
     func stop(_ subAgent: SubAgent.ID) async throws { note("stop(\(subAgent))"); try await inner.stop(subAgent) }
     func tasks() -> AsyncStream<[AssistantTask]> { inner.tasks() }
+    func readTaskDetail(_ id: AssistantTask.ID) async throws -> TaskDetail {
+        try await inner.readTaskDetail(id)
+    }
+    func setTaskStatus(_ id: AssistantTask.ID, status: String) async throws {
+        note("setTaskStatus(\(id), \(status))")
+        try await inner.setTaskStatus(id, status: status)
+    }
     func joinStops() -> AsyncStream<Bool> { inner.joinStops() }
     func pairingEnded() -> AsyncStream<String?> { inner.pairingEnded() }
     func pairingEndedDetails() -> AsyncStream<String?> { inner.pairingEndedDetails() }

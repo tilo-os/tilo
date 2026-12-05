@@ -25,9 +25,39 @@ public struct Composer: View {
                 draft.text = typed
                 model.drafts[chat] = draft
             })
+        Group {
+            #if os(macOS)
+            RosterComposer(chat: chat, text: text, placeholder: placeholder, listening: listening,
+                           attach: { picksFile = true }, remove: remove)
+            #else
+            phoneComposer(text: text)
+            #endif
+        }
+        .fileImporter(isPresented: $picksFile, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
+            guard case .success(let urls) = picked else { return }
+            var draft = model.drafts[chat] ?? Draft(text: "")
+            for url in urls where !draft.files.contains(where: { $0.url == url }) {
+                // The file stays the app's to read until the message is sent or the file is taken off.
+                _ = url.startAccessingSecurityScopedResource()
+                draft.files.append(Draft.File(url: url))
+            }
+            model.drafts[chat] = draft
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            var draft = model.drafts[chat] ?? Draft(text: "")
+            for url in urls where url.isFileURL && !draft.files.contains(where: { $0.url == url }) {
+                draft.files.append(Draft.File(url: url))
+            }
+            model.drafts[chat] = draft
+            return !urls.isEmpty
+        }
+    }
+
+    #if !os(macOS)
+    private func phoneComposer(text: Binding<String>) -> some View {
         let files = model.drafts[chat]?.files ?? []
         let isEmpty = (model.drafts[chat] ?? Draft(text: "")).isEmpty
-        VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 10) {
             if let answered = model.drafts[chat]?.answers {
                 // What is answered stands above the words, with a cross that drops it.
@@ -121,17 +151,6 @@ public struct Composer: View {
                     Text(problem).font(.small12).foregroundStyle(Token.ink3).lineLimit(2)
                 }
                 Spacer(minLength: 0)
-                #if os(macOS)
-                // The drawing shows how to send while something is being typed.
-                if !text.wrappedValue.isEmpty {
-                    HStack(spacing: 12) {
-                        KeyHint(keys: [AssistantWords.keyReturn.said], does: AssistantWords.send.said)
-                        KeyHint(keys: [AssistantWords.keyShift.said, AssistantWords.keyReturn.said], does: AssistantWords.newLine.said)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(AssistantWords.fieldHint.said.spoken)
-                }
-                #endif
             }
             .foregroundStyle(Token.ink2)
             .padding(.horizontal, 6)
@@ -143,25 +162,8 @@ public struct Composer: View {
         .frame(maxWidth: .infinity)
         // As tall as it is, whatever room is left: where room is short the conversation gives way.
         .fixedSize(horizontal: false, vertical: true)
-        .fileImporter(isPresented: $picksFile, allowedContentTypes: [.item], allowsMultipleSelection: true) { picked in
-            guard case .success(let urls) = picked else { return }
-            var draft = model.drafts[chat] ?? Draft(text: "")
-            for url in urls where !draft.files.contains(where: { $0.url == url }) {
-                // The file stays the app's to read until the message is sent or the file is taken off.
-                _ = url.startAccessingSecurityScopedResource()
-                draft.files.append(Draft.File(url: url))
-            }
-            model.drafts[chat] = draft
-        }
-        .dropDestination(for: URL.self) { urls, _ in
-            var draft = model.drafts[chat] ?? Draft(text: "")
-            for url in urls where url.isFileURL && !draft.files.contains(where: { $0.url == url }) {
-                draft.files.append(Draft.File(url: url))
-            }
-            model.drafts[chat] = draft
-            return !urls.isEmpty
-        }
     }
+    #endif
 
     private var placeholder: String {
         if chat == .main, model.isInSetupProcess {
@@ -216,35 +218,78 @@ extension Markdown.Mark {
     }
 }
 
-/// How the field shows Markdown while it is typed: the words formatted in place, every
-/// character kept, Markdown's own signs out of sight but where the person is writing.
+#if os(macOS)
+private extension Color {
+    func fieldColor(_ scheme: ColorScheme) -> NSColor {
+        var values = EnvironmentValues()
+        values.colorScheme = scheme
+        return NSColor(cgColor: resolve(in: values).cgColor)!
+    }
+}
+#else
+private extension Token {
+    func fieldColor(_ scheme: ColorScheme) -> PlatformColor { platform(scheme) }
+}
+#endif
+
+/// In-place Markdown formatting for the native text editor.
 @MainActor
 enum FieldStyle {
-    /// The ground under code in a line: its colour, kept with the letters it lies under. The
-    /// drawing pads code by one point above and below and five beside, and rounds it by five.
+    /// The ground under inline code, kept with its text so wrapping and editing move both.
     nonisolated static let ground = NSAttributedString.Key("so.tilo.assistant.field.ground")
+    #if os(macOS)
+    nonisolated static let groundPad: CGFloat = 4
+    nonisolated static let groundRadius: CGFloat = 4.5
+    nonisolated static let bodySize: CGFloat = 14
+    nonisolated static var codeFace: PlatformFont {
+        NSFont(name: "Menlo-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+    }
+    private static let listInset: CGFloat = 0
+    private static let listTopSpace: CGFloat = 0
+    private static let ink = RosterColor.ink, secondary = RosterColor.ink2, tertiary = RosterColor.ink3
+    private static let link = RosterColor.accent, codeBackground = RosterColor.tile
+
+    nonisolated static func font(_ size: CGFloat, bold: Bool = false) -> PlatformFont {
+        .systemFont(ofSize: size, weight: bold ? .bold : .regular)
+    }
+    #else
     nonisolated static let groundPad: CGFloat = 5
     nonisolated static let groundRadius: CGFloat = 5
+    nonisolated static let bodySize: CGFloat = 15
+    nonisolated static var codeFace: PlatformFont { PlatformFont.tiloMono(13) }
+    private static let listInset: CGFloat = 4.5
+    private static let listTopSpace: CGFloat = 4
+    private static let ink = Token.ink, secondary = Token.ink2, tertiary = Token.ink3
+    private static let link = Token.asst, codeBackground = Token.raised
+
+    nonisolated static func font(_ size: CGFloat, bold: Bool = false) -> PlatformFont {
+        .tilo(size, bold: bold)
+    }
+    #endif
     /// Marker drawn as a crisp round bullet dot for unordered Markdown lists when the caret is elsewhere.
     nonisolated static let bullet = NSAttributedString.Key("so.tilo.assistant.field.bullet")
     nonisolated static let bulletDiameter: CGFloat = 4.5
 
     static func base(_ scheme: ColorScheme) -> [NSAttributedString.Key: Any] {
-        [.font: PlatformFont.tilo(15), .foregroundColor: Token.ink.platform(scheme),
+        [.font: font(bodySize), .foregroundColor: ink.fieldColor(scheme),
          .paragraphStyle: paragraph(first: 0, rest: 0)]
     }
 
-    /// A line of the drawing for letters of this size: 1.45 times as tall.
+    /// The platform’s line height scaled to the letters in a heading or body paragraph.
     private static func line(_ size: CGFloat) -> CGFloat {
-        (PlatformFont.tilo(size).pointSize * 1.45).rounded()
+        #if os(macOS)
+        (size * 22 / bodySize).rounded()
+        #else
+        (font(size).pointSize * 1.45).rounded()
+        #endif
     }
 
     /// The system's text view sets letters at the foot of a taller line, where the drawing has
     /// them in its middle: the field is drawn this much higher, so its first line stands where
     /// the drawing's does and where the words "Message your assistant" stood before it.
     static var rise: CGFloat {
-        let font = PlatformFont.tilo(15)
-        return max(0, (line(15) - (font.ascender - font.descender)) / 2)
+        let face = font(bodySize)
+        return max(0, (line(bodySize) - (face.ascender - face.descender)) / 2)
     }
 
     static func apply(to storage: NSTextStorage, selection: NSRange?, scheme: ColorScheme) {
@@ -265,58 +310,76 @@ enum FieldStyle {
             case .strike:
                 storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: range)
             case .code:
-                storage.addAttribute(.font, value: PlatformFont.tiloMono(13), range: range)
+                storage.addAttribute(.font, value: codeFace, range: range)
+                #if os(macOS)
+                storage.addAttribute(ground, value: codeBackground.fieldColor(scheme), range: range)
+                // The space inside the code chip comes after the opening sign and before the closing one.
+                if range.location > 0 {
+                    storage.addAttribute(.kern, value: groundPad, range: NSRange(location: range.location - 1, length: 1))
+                }
+                storage.addAttribute(.kern, value: groundPad, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
+                #else
                 // Its ground reaches over its two signs, which give it the drawing's room on both sides.
                 let from = max(0, range.location - 1), to = min(length, range.location + range.length + 1)
-                storage.addAttribute(FieldStyle.ground, value: Token.raised.platform(scheme),
+                storage.addAttribute(FieldStyle.ground, value: codeBackground.fieldColor(scheme),
                                      range: NSRange(location: from, length: to - from))
+                #endif
             case .link:
-                storage.addAttribute(.foregroundColor, value: Token.asst.platform(scheme), range: range)
+                storage.addAttribute(.foregroundColor, value: link.fieldColor(scheme), range: range)
             case .heading(let level):
                 let size: CGFloat = level == 1 ? 20 : (level == 2 ? 17 : 15)
-                storage.addAttributes([.font: PlatformFont.tilo(size, bold: true),
+                storage.addAttributes([.font: font(size, bold: true),
                                        .paragraphStyle: paragraph(first: 0, rest: 0, size: size)], range: range)
             case .listItem(let ordered):
                 // A list stands a little off the words before it, and its entries begin where
                 // their lines go on under them.
                 let follows = marks.contains { $0.range.upperBound + 1 == mark.range.lowerBound && $0.isListItem }
-                let before: CGFloat = follows || mark.range.lowerBound == 0 ? 0 : 4
+                let before: CGFloat = follows || mark.range.lowerBound == 0 ? 0 : listTopSpace
                 var rest: CGFloat = 20
                 if let sign = marks.first(where: { $0.kind == .marker && mark.range.contains($0.range.lowerBound) }),
                    sign.range.upperBound < length, let signRange = self.range(sign.range, in: length) {
-                    // A list's number is set in figures of one width, as a page sets it.
-                    let face = ordered ? PlatformFont.tiloFigures(15) : PlatformFont.tilo(15)
+                    #if os(macOS)
+                    let face = font(bodySize)
+                    #else
+                    let face = ordered ? PlatformFont.tiloFigures(bodySize) : font(bodySize)
+                    #endif
                     storage.addAttribute(.font, value: face, range: signRange)
                     let written = storage.attributedSubstring(from: signRange).string + " "
                     let taken = (written as NSString).size(withAttributes: [.font: face]).width
-                    rest = max(rest, 4.5 + taken)
-                    if rest - 4.5 - taken > 0 {
-                        storage.addAttribute(.kern, value: rest - 4.5 - taken, range: NSRange(location: sign.range.upperBound, length: 1))
+                    rest = max(rest, listInset + taken)
+                    if rest - listInset - taken > 0 {
+                        storage.addAttribute(.kern, value: rest - listInset - taken, range: NSRange(location: sign.range.upperBound, length: 1))
                     }
                     if ordered {
-                        storage.addAttribute(.foregroundColor, value: Token.ink2.platform(scheme), range: signRange)
+                        #if os(macOS)
+                        let numberColor = tertiary.fieldColor(scheme)
+                        #else
+                        let numberColor = secondary.fieldColor(scheme)
+                        #endif
+                        storage.addAttribute(.foregroundColor, value: numberColor, range: signRange)
                     } else {
                         let touchesMarker = selection.map { $0.location <= sign.range.upperBound && $0.location + $0.length >= sign.range.lowerBound } ?? false
                         if touchesMarker {
-                            storage.addAttribute(.foregroundColor, value: Token.ink3.platform(scheme), range: signRange)
+                            storage.addAttribute(.foregroundColor, value: tertiary.fieldColor(scheme), range: signRange)
                         } else {
-                            storage.addAttributes([.foregroundColor: PlatformColor.clear, FieldStyle.bullet: Token.ink2.platform(scheme)], range: signRange)
+                            storage.addAttributes([.foregroundColor: PlatformColor.clear, FieldStyle.bullet: secondary.fieldColor(scheme)], range: signRange)
                         }
                     }
                 }
-                storage.addAttribute(.paragraphStyle, value: paragraph(first: 4.5, rest: rest, before: before), range: range)
+                storage.addAttribute(.paragraphStyle, value: paragraph(first: listInset, rest: rest, before: before), range: range)
             case .quote:
-                storage.addAttributes([.foregroundColor: Token.ink2.platform(scheme), .paragraphStyle: paragraph(first: 0, rest: 12)],
+                storage.addAttributes([.foregroundColor: secondary.fieldColor(scheme), .paragraphStyle: paragraph(first: 0, rest: 12)],
                                       range: range)
             case .codeBlock:
-                storage.addAttributes([.font: PlatformFont.tiloMono(13), .backgroundColor: Token.raised.platform(scheme)], range: range)
+                storage.addAttributes([.font: codeFace, .backgroundColor: codeBackground.fieldColor(scheme)], range: range)
             case .syntax:
-                storage.addAttribute(.foregroundColor, value: Token.ink3.platform(scheme), range: range)
+                storage.addAttribute(.foregroundColor, value: tertiary.fieldColor(scheme), range: range)
             case .marker:
                 // A list's number, a quote's sign and a fence stay as they are typed, in the words' own colour.
                 break
             }
         }
+        #if !os(macOS)
         let caret = selection.map { $0.location..<($0.location + $0.length) }
         for hidden in Markdown.hidden(in: marks, selection: caret) {
             guard let range = range(hidden) else { continue }
@@ -327,6 +390,7 @@ enum FieldStyle {
                 storage.addAttribute(.kern, value: FieldStyle.groundPad, range: range)
             }
         }
+        #endif
         storage.endEditing()
     }
 
@@ -334,7 +398,7 @@ enum FieldStyle {
         range.upperBound <= length ? NSRange(location: range.lowerBound, length: range.count) : nil
     }
 
-    private static func paragraph(first: CGFloat, rest: CGFloat, size: CGFloat = 15, before: CGFloat = 0) -> NSParagraphStyle {
+    private static func paragraph(first: CGFloat, rest: CGFloat, size: CGFloat = bodySize, before: CGFloat = 0) -> NSParagraphStyle {
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = line(size)
         paragraph.maximumLineHeight = line(size)
@@ -401,7 +465,7 @@ final class FieldLayout: NSLayoutManager {
     func grounds() -> [(rect: CGRect, colour: PlatformColor)] {
         guard let storage = textStorage, let container = textContainers.first else { return [] }
         var found: [(rect: CGRect, colour: PlatformColor)] = []
-        let face = PlatformFont.tiloMono(13)
+        let face = FieldStyle.codeFace
         ensureLayout(for: container)
         storage.enumerateAttribute(FieldStyle.ground, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
             guard let colour = value as? PlatformColor else { return }
@@ -415,7 +479,13 @@ final class FieldLayout: NSLayoutManager {
                 let tall = min(face.ascender - face.descender + 2, line.height)
                 // Never past its own line: the last line's foot is the field's.
                 let top = min(max(baseline - face.ascender - 1, line.minY), line.maxY - tall)
-                found.append((CGRect(x: rect.minX, y: top, width: rect.width, height: tall), colour))
+                #if os(macOS)
+                // The opening sign supplied the leading inset. TextKit includes the trailing kern in this rect.
+                let left = rect.minX - FieldStyle.groundPad
+                #else
+                let left = rect.minX
+                #endif
+                found.append((CGRect(x: left, y: top, width: rect.maxX - left, height: tall), colour))
             }
         }
         return found
@@ -424,7 +494,7 @@ final class FieldLayout: NSLayoutManager {
     func bullets() -> [(rect: CGRect, colour: PlatformColor)] {
         guard let storage = textStorage, let container = textContainers.first else { return [] }
         var found: [(rect: CGRect, colour: PlatformColor)] = []
-        let face = PlatformFont.tilo(15), d = FieldStyle.bulletDiameter
+        let face = FieldStyle.font(FieldStyle.bodySize), d = FieldStyle.bulletDiameter
         ensureLayout(for: container)
         storage.enumerateAttribute(FieldStyle.bullet, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
             guard let colour = value as? PlatformColor else { return }
@@ -531,9 +601,31 @@ final class FieldTextView: NSTextView {
     /// Handles Escape before the window's cancel shortcuts take it when stepping is active.
     var onCancelStepping: (() -> Bool)?
 
+    var focusChanged: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { focusChanged?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { focusChanged?(false) }
+        return accepted
+    }
+
     override func keyDown(with event: NSEvent) {
         keyFlags = event.modifierFlags
         super.keyDown(with: event)
+    }
+
+    override func drawInsertionPoint(in rect: NSRect, color: NSColor, turnedOn flag: Bool) {
+        var caret = rect
+        caret.size.height = min(17, rect.height)
+        caret.origin.y += (rect.height - caret.height) / 2
+        caret.size.width = 1.5
+        super.drawInsertionPoint(in: caret, color: color, turnedOn: flag)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -566,6 +658,7 @@ struct MarkdownField: NSViewRepresentable {
     let sent: () -> [Item]
     /// Registers an Escape handler for active stepping so window cancel shortcuts yield to it.
     let registerCancelStepping: ((@MainActor () -> Bool)?) -> Void
+    var focusChanged: (Bool) -> Void = { _ in }
     let onSend: () -> Void
     @Environment(\.colorScheme) private var scheme
 
@@ -585,6 +678,10 @@ struct MarkdownField: NSViewRepresentable {
         let view = FieldTextView(usingTextLayoutManager: false)
         view.textContainer?.replaceLayoutManager(FieldLayout())
         view.delegate = context.coordinator
+        view.focusChanged = { [weak coordinator = context.coordinator] focused in
+            // Programmatic focus can arrive during updateNSView.
+            Task { @MainActor in coordinator?.parent.focusChanged(focused) }
+        }
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
@@ -755,7 +852,7 @@ struct MarkdownField: NSViewRepresentable {
             let writing = writing ?? (view.window?.firstResponder === view)
             FieldStyle.apply(to: storage, selection: writing ? view.selectedRange() : nil, scheme: scheme)
             view.typingAttributes = FieldStyle.base(scheme)
-            view.insertionPointColor = Token.ink.platform(scheme)
+            view.insertionPointColor = RosterColor.accent.fieldColor(scheme)
         }
     }
 }

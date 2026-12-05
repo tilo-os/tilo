@@ -62,9 +62,18 @@ struct SecretCard: View {
     @Environment(AssistantModel.self) private var model
     @State private var typed = ""
     @State private var saving = false
+    #if os(macOS)
+    @Environment(\.rosterSampleSecrets) private var samples
+    #endif
 
     var body: some View {
         Bubble { MarkdownText(text: request.text) }
+        #if os(macOS)
+        RosterSecretBox(request: request, typed: $typed, saving: saving, pictured: !pictured.isEmpty,
+                        save: save, fetch: { typed = ""; model.fetchSecret(for: request.id) })
+            .padding(.top, 5)
+            .onDisappear { typed = "" }
+        #else
         CardBox(name: request.name,
                 note: refused ? "" : AssistantWords.keptInVault.said,
                 emphasis: request.state == .waiting ? .waiting : .quiet) {
@@ -94,6 +103,7 @@ struct SecretCard: View {
         }
         .onAppear { if typed.isEmpty { typed = pictured } }
         .onDisappear { typed = "" }
+        #endif
     }
 
     /// Whether where the secret belongs did not take it: nothing of it is kept then, and the
@@ -104,9 +114,19 @@ struct SecretCard: View {
     }
 
     private func save() {
-        guard !typed.isEmpty, !saving else { return }
+        guard !saving else { return }
+        let secret: Secret
+        if !typed.isEmpty {
+            secret = Secret(typed)
+        } else {
+            #if os(macOS)
+            guard let sample = samples[request.id] else { return }
+            secret = sample
+            #else
+            return
+            #endif
+        }
         // The field is emptied before the secret leaves: it is held in one place at a time.
-        let secret = Secret(typed)
         typed = ""
         saving = true
         Task {

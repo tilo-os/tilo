@@ -7,6 +7,11 @@ import SwiftUI
     var reviewing = false
     public init() {}
     public func open(_ task: AssistantTask.ID) { reviewing = false; last = task; id = task }
+    func clear() {
+        id = nil
+        last = nil
+        reviewing = false
+    }
     func review(_ task: AssistantTask.ID) { reviewing = true; last = task; id = task }
     var isShown: Bool { get { id != nil } set { if !newValue { id = nil; reviewing = false } } }
 }

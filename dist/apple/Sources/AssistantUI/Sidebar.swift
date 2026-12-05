@@ -30,6 +30,9 @@ public struct Sidebar: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+        RosterSidebar(chose: chose)
+        #else
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 Button {
@@ -172,6 +175,7 @@ public struct Sidebar: View {
         // One part of the window, read as one: the assistant, the main chat, the sub-agents, the person.
         .accessibilityElement(children: .contain)
         .accessibilityLabel(AssistantWords.sidebar.said)
+        #endif
     }
 }
 

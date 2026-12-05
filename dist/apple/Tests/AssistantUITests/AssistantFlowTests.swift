@@ -12,7 +12,7 @@ final class AssistantFlowTests: XCTestCase {
     struct Run {
         let app: MacApp; let window: HeldWindow; let drive: Drive
         var model: AssistantModel { app.model }
-        var sheets: [NSWindow] { window.heldSheets.reduce(into: []) { h, s in if !h.contains(where: { $0 === s }) { h.append(s) } } }
+        var sheets: [NSWindow] { window.sheets }
         var putAway: Int { window.asked.filter { $0 == "endSheet" }.count }
         func end(file: StaticString = #filePath, line: UInt = #line) {
             XCTAssertEqual(Drive.onScreen(), [], "a window of the run stood on a screen", file: file, line: line)
@@ -53,46 +53,82 @@ final class AssistantFlowTests: XCTestCase {
         let run = try await start(content); defer { run.end() }; let d = run.drive
         XCTAssertEqual(run.model.tasks(.readyForReview).map(\.id), ["maya", "deck-draft"])
         XCTAssertEqual(run.model.tasks.filter(\.isActivelyWorking).map(\.id), ["usage"])
-        let pill = "Find out why usage dropped, \(AssistantWords.atWork.said)"
-        XCTAssertTrue(d.has(pill, role: "AXButton") && d.node(AssistantWords.active.said, role: "AXButton")?.value == "\(AssistantWords.atWork.said), \(AssistantWords.waitingCount.said(["count": "3"]))")
+        let workingTitle = "Find out why usage dropped"
+        let workingPill = "\(workingTitle), \(AssistantWords.atWork.said)"
+        let waiting = AssistantWords.waitingCount.said(["count": "3"])
+        XCTAssertEqual(d.node(AssistantWords.active.said, role: "AXButton")?.value, "\(AssistantWords.atWork.said), \(waiting)")
 
-        // Review advances in-place and dismisses on last.
-        let sheet = try await run.openSheet { d.press(AssistantWords.review.said, role: "AXButton") }
-        XCTAssertTrue(d.shows("Reply to Maya at Northwind", in: sheet.contentView) && d.shows(AssistantWords.readyForReview.said, in: sheet.contentView))
-        d.press(AssistantWords.markDone.said, role: "AXButton", in: sheet.contentView)
-        await d.until("first resolved") { run.model.tasks.first { $0.id == "maya" }?.state == .resolved }
-        await d.until("next in same sheet") { d.shows("Board deck for Friday: first draft", in: sheet.contentView) }
-        XCTAssertTrue(run.sheets.count == 1 && run.sheets.first === sheet && run.putAway == 0)
-        d.press(AssistantWords.markDone.said, role: "AXButton", in: sheet.contentView)
-        await d.until("sheet dismissed") { run.window.heldSheets.isEmpty }
-        XCTAssertTrue(run.putAway == 1 && run.model.tasks(.readyForReview).isEmpty && run.model.tasks(.resolved).map(\.id.value).sorted() == ["deck-draft", "invoice", "maya"])
+        // Review two tasks in the same inspector, then return to the list.
+        let first = try XCTUnwrap(d.tree().first {
+            $0.isButton && $0.label == "Reply to Maya at Northwind, Important" && $0.value == AssistantWords.readyForReview.said
+        })
+        d.press(first)
+        await d.until("first task details") { run.model.openedTask.id == "maya" && d.has(AssistantWords.markDone.said, role: "AXButton") }
+        d.press(AssistantWords.markDone.said, role: "AXButton")
+        await d.until("second task details") {
+            run.model.tasks(.resolved).contains { $0.id == "maya" } && run.model.openedTask.id == "deck-draft" &&
+                d.tree().contains { $0.name == "Board deck for Friday: first draft" }
+        }
+        XCTAssertTrue(run.sheets.isEmpty)
+        d.press(AssistantWords.markDone.said, role: "AXButton")
+        await d.until("both tasks resolved") { run.model.openedTask.id == nil && run.model.tasks(.readyForReview).isEmpty }
+        XCTAssertEqual(run.model.tasks(.resolved).map(\.id.value).sorted(), ["deck-draft", "invoice", "maya"])
 
-        // Active task pill opens sheet, Escape closes sheet, Discuss populates draft.
-        let pillSheet = try await run.openSheet { d.press(pill, role: "AXButton") }
-        XCTAssertTrue(d.shows("Find out why usage dropped", in: pillSheet.contentView) && d.shows(AssistantWords.atWork.said, in: pillSheet.contentView))
-        d.key(Drive.Key.escape.0, code: Drive.Key.escape.1, in: pillSheet)
-        await d.until("pill sheet closed") { run.window.heldSheets.isEmpty }
+        // Escape returns from a running task to the list.
+        let row = try XCTUnwrap(d.tree().first { $0.isButton && $0.label.hasPrefix(workingTitle) })
+        d.press(row)
+        await d.until("running task") { run.model.openedTask.id == "usage" && d.has(AssistantWords.markDone.said, role: "AXButton") }
+        d.key(Drive.Key.escape.0, code: Drive.Key.escape.1)
+        await d.until("back to tasks") { run.model.openedTask.id == nil && d.has(AssistantWords.active.said, role: "AXButton") }
 
-        let usageSheet = try await run.openSheet { d.press(d.tree().first { $0.isButton && $0.label.hasPrefix("Find out why usage dropped") }) }
-        d.press(AssistantWords.discussInChat.said, role: "AXButton", in: usageSheet.contentView)
-        await d.until("draft populated") { run.window.heldSheets.isEmpty && run.model.drafts[.main]?.text == AssistantWords.taskDiscussDraft.said(["title": "Find out why usage dropped"]) + " " && run.model.place == .chat(.main) }
+        // Invoke the running task's VoiceOver action and verify the draft in the conversation.
+        d.press(try XCTUnwrap(d.tree().first { $0.isButton && $0.label.hasPrefix(workingTitle) }))
+        await d.until("running task details") { run.model.openedTask.id == "usage" && d.has(AssistantWords.markDone.said, role: "AXButton") }
+        let actions = d.tree().flatMap { node -> [NSAccessibilityCustomAction] in
+            guard node.object.responds(to: Selector(("accessibilityCustomActions"))) else { return [] }
+            return node.object.value(forKey: "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
+        }
+        let discuss = try XCTUnwrap(actions.first { $0.name == AssistantWords.discussInChat.said }, d.said())
+        if let handler = discuss.handler {
+            XCTAssertTrue(handler())
+        } else {
+            let target = try XCTUnwrap(discuss.target as? NSObject)
+            XCTAssertTrue(target.responds(to: discuss.selector))
+            _ = target.perform(discuss.selector)
+        }
+        await d.until("draft in conversation") {
+            run.model.openedTask.id == nil && run.model.place == .chat(.main) &&
+                run.model.drafts[.main]?.text == AssistantWords.taskDiscussDraft.said(["title": workingTitle]) + " "
+        }
 
-        // Resolved #30 Reopen moves to .upNext while keeping sheet open.
-        d.press(AssistantWords.resolved.said, role: "AXButton"); await d.until("resolved tab") { d.shows("Send the October invoice") }
-        let invSheet = try await run.openSheet { d.press(d.tree().first { $0.isButton && $0.label.hasPrefix("Send the October invoice") }) }
-        XCTAssertTrue(d.shows("#30", in: invSheet.contentView))
-        d.press(AssistantWords.reopen.said, role: "AXButton", in: invSheet.contentView)
-        await d.until("reopened") { run.model.tasks.first { $0.id == "invoice" }?.state == .upNext }; XCTAssertEqual(run.sheets.count, 1)
-        d.key(Drive.Key.escape.0, code: Drive.Key.escape.1, in: invSheet); await d.until("inv closed") { run.window.heldSheets.isEmpty }
+        // Reopening the invoice moves it to Up next while leaving its details open.
+        d.press(AssistantWords.resolved.said, role: "AXButton")
+        await d.until("resolved invoice") { d.has("Send the October invoice", role: "AXButton") }
+        d.press("Send the October invoice", role: "AXButton")
+        await d.until("numbered invoice and reopen action") { d.shows("#30") && d.has(AssistantWords.reopen.said, role: "AXButton") }
+        d.press(AssistantWords.reopen.said, role: "AXButton")
+        await d.until("reopened invoice") { run.model.tasks(.upNext).contains { $0.id == "invoice" } }
+        XCTAssertEqual(run.model.openedTask.id, "invoice")
+        d.key(Drive.Key.escape.0, code: Drive.Key.escape.1)
+        await d.until("invoice closed") { run.model.openedTask.id == nil && d.has(AssistantWords.upNext.said, role: "AXButton") }
 
-        // Escape clears add-task field before hiding panel; active task pill works in assistant view.
-        d.press(AssistantWords.active.said, role: "AXButton"); d.press(AssistantWords.addTask.said, role: "AXButton")
+        // The first Escape dismisses the addition field, the second hides the inspector.
+        d.press(AssistantWords.upNext.said, role: "AXButton")
+        await d.until("add task control") { d.has(AssistantWords.addTask.said, role: "AXButton") }
+        d.press(AssistantWords.addTask.said, role: "AXButton")
         await d.until("add field") { d.has(AssistantWords.add.said, role: "AXButton") }
         XCTAssertEqual(d.key(Drive.Key.escape.0, code: Drive.Key.escape.1), "the window")
-        await d.until("field closed") { !d.has(AssistantWords.add.said, role: "AXButton") }; await d.settle(150); XCTAssertTrue(run.model.showsPanel)
-        d.key(Drive.Key.escape.0, code: Drive.Key.escape.1); await d.until("panel closed") { !run.model.showsPanel }
-        d.press(AssistantWords.assistantView.said, role: "AXButton"); await d.until("pill in bar") { run.model.place == .assistantView && d.has(pill, role: "AXButton") }
-        _ = try await run.openSheet { d.press(pill, role: "AXButton") }; XCTAssertEqual(run.model.place, .assistantView)
+        await d.until("field closed") { !d.has(AssistantWords.add.said, role: "AXButton") }
+        XCTAssertTrue(run.model.showsPanel)
+        d.key(Drive.Key.escape.0, code: Drive.Key.escape.1)
+        await d.until("panel closed") { !run.model.showsPanel }
+
+        // The supervision view also offers its active work without leaving that view.
+        d.press(AssistantWords.assistantView.said, role: "AXButton")
+        await d.until("active task in assistant view") { run.model.place == .assistantView && d.has(workingPill, role: "AXButton") }
+        let sheet = try await run.openSheet { d.press(workingPill, role: "AXButton") }
+        XCTAssertTrue(d.shows(workingTitle, in: sheet.contentView))
+        XCTAssertEqual(run.model.place, .assistantView)
     }
 
     func testScheduleControlsQuietHoursEscapeAndFormatting() async throws {

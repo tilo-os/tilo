@@ -15,6 +15,7 @@ struct TurnLine: View {
     /// How tall the opened steps may stand before they scroll in a part of their own: no bound
     /// where what shows of the conversation is not known yet.
     let tallest: CGFloat
+    @Environment(\.wording) private var wording
     @Environment(\.accessibilityReduceMotion) private var reduced
     /// Where the steps were opened and where they were left. The conversation draws the line anew
     /// for every piece that comes, and a part that is drawn anew is asked for its end before it is
@@ -56,6 +57,31 @@ struct TurnLine: View {
     private var givesWay: Bool { Self.givesWay(for: turn, open: open) }
 
     private var line: some View {
+        #if os(macOS)
+        HStack(spacing: 8) {
+            RosterTile(thinks ? .thinking : .working, size: .x)
+            let hasSteps = turn?.steps.isEmpty == false
+            let namedStep: Bool = if case .step(.some)? = turn?.now { true } else { false }
+            Text(hasSteps || !namedStep ? "\(doing)…" : doing)
+                .foregroundStyle(RosterColor.ink2).lineLimit(1).truncationMode(thinks ? .head : .tail)
+            if let turn {
+                if hasSteps {
+                    TimelineView(.periodic(from: turn.began, by: 1)) { clock in
+                        Text("· \(Self.said(clock.date.timeIntervalSince(turn.began)))").monospacedDigit().fixedSize()
+                    }
+                    Text("· \(AssistantWords.counted(turn.steps.count, one: .stepOne, many: .stepMany))").fixedSize()
+                    RosterIcon(open ? "i-cd" : "i-cr", size: 12)
+                } else {
+                    let elapsed = max(0, wording.now.timeIntervalSince(turn.began))
+                    let units: Set<Duration.UnitsFormatStyle.Unit> = elapsed >= 60 ? [.minutes] : [.seconds]
+                    let time = Duration.seconds(elapsed).formatted(.units(allowed: units, width: .abbreviated).locale(wording.locale))
+                    Text("· \(time)").monospacedDigit().fixedSize()
+                }
+            }
+        }
+        .font(.system(size: 12.5)).lineHeight(.exact(points: 18)).foregroundStyle(RosterColor.ink3)
+        .accessibilityElement(children: .combine).opacity(givesWay ? 0 : 1).accessibilityHidden(givesWay)
+        #else
         HStack(spacing: 5) {
             Text("\(doing)…").lineLimit(1).truncationMode(thinks ? .head : .tail)
             if let turn {
@@ -75,6 +101,7 @@ struct TurnLine: View {
         .accessibilityElement(children: .combine)
         .opacity(givesWay ? 0 : 1)
         .accessibilityHidden(givesWay)
+        #endif
     }
 
     /// How long a turn has gone on, as a clock says it: minutes and seconds, and hours once there

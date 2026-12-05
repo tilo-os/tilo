@@ -60,9 +60,9 @@ final class SaidTests: XCTestCase {
 
         // Inside the middle: the bar's two buttons, the conversation oldest first, then the field and what stands under it.
         let tasksButton = try place(said, "the Tasks button") { $0.isButton && $0.label == W.hideTasks.said }
-        let rundown = try place(said, "the first task's line") { $0.isHeading && $0.label == "Morning rundown, scheduled, every day" }
+        let rundown = try place(said, "the first task's line") { $0.isButton && $0.label == "Morning rundown, scheduled, every day" }
         let quiet = try place(said, "the report") { $0.value.contains("Dima at Mento reached out") }
-        let maya = try place(said, "the important task's line") { $0.isHeading && $0.label == "Reply to Maya at Northwind, Important" }
+        let maya = try place(said, "the important task's line") { $0.isButton && $0.label == "Reply to Maya at Northwind, Important, 2 replies" }
         let replies = try place(said, "its replies") { $0.isButton && $0.label == W.counted(2, one: .showReplyOne, many: .showReplyMany) }
         let question = try place(said, "the question") { $0.label.contains("Maya, who invested in your seed") }
         XCTAssertEqual(said[question].value, W.waitsForAnswer.said, "a question that waits is read out as one")
@@ -79,15 +79,17 @@ final class SaidTests: XCTestCase {
         XCTAssertLessThan(attach, panel)
         XCTAssertEqual(said[waits].depth + 1, said[answer].depth, "the answers are read inside the question that waits")
 
-        // Inside the panel: its name, its two buttons, its four parts, then what waits, each group named with its count.
-        let add = try place(said, "Add a task") { $0.isButton && $0.label == W.addTask.said }
+        // The panel offers its close button, its four parts, then each group with its count.
+        let close = try place(said, "the panel's close button") { $0.isButton && $0.label == "Close the panel" }
         let active = try place(said, "Active") { $0.isButton && $0.label == W.active.said }
         let needsGroup = try place(said, "the needs-input group") { $0.isHeading && $0.label == "\(W.needsInput.said), 1" }
         let needs = try place(said, "what needs input") { $0.isButton && $0.label == "Find the Q3 board deck, Two versions exist. Which one?" }
         let group = try place(said, "the ready-for-review group") { $0.isHeading && $0.label == "\(W.readyForReview.said), 2" }
-        let important = try place(said, "the important task") { $0.isButton && $0.label == "Reply to Maya at Northwind, Important" }
-        XCTAssertEqual([panel, add, active, needsGroup, needs, group, important],
-                       [panel, add, active, needsGroup, needs, group, important].sorted())
+        let important = try place(said, "the important task") {
+            $0.isButton && $0.label == "Reply to Maya at Northwind, Important" && $0.value == W.readyForReview.said
+        }
+        XCTAssertEqual([panel, close, active, group, important, needsGroup, needs],
+                       [panel, close, active, group, important, needsGroup, needs].sorted())
         XCTAssertTrue(said[active].isSelected)
     }
 
@@ -98,12 +100,13 @@ final class SaidTests: XCTestCase {
         typealias W = AssistantWords
 
         drive.press("Usage drop: investigate, Coder, working", role: "AXButton")
-        await drive.until("the sub-agent's window") { drive.shows(W.jobFromMain.said) }
+        let jobCaption = String(localized: "The job, from the assistant")
+        await drive.until("the sub-agent's window") { drive.shows(jobCaption) }
         var said = drive.tree()
         drive.keep("mac-sub-agent")
         checkLabels(said)
         let head = try place(said, "the sub-agent's head") { $0.isHeading && $0.label.hasPrefix("Usage drop: investigate, Coder, ") }
-        let job = try place(said, "whose words the job is") { $0.label == W.jobFromMain.said || $0.value == W.jobFromMain.said }
+        let job = try place(said, "whose words the job is") { $0.name == jobCaption }
         let asked = try place(said, "the person's question") { $0.name == "\(W.you.said): is it only Safari?" }
         let field = try place(said, "the field") { $0.role == "AXTextArea" && $0.label == W.messageSubAgent.said }
         XCTAssertEqual([head, job, asked, field], [head, job, asked, field].sorted())
@@ -142,7 +145,7 @@ final class SaidTests: XCTestCase {
         checkLabels(said)
         let field = try place(said, "the protected field") { $0.subrole == "AXSecureTextField" }
         XCTAssertEqual(said[field].label, AssistantWords.secretField.said(["name": "LinkedIn"]))
-        let fine = try place(said, "what the field is") { $0.value == AssistantWords.secretFine.said }
+        let fine = try place(said, "what the field is") { $0.name == AssistantWords.secretFine.said }
         XCTAssertLessThan(field, fine)
         _ = try place(said, "where it is kept") { $0.value == AssistantWords.keptInVault.said || $0.label == AssistantWords.keptInVault.said }
         run.end()

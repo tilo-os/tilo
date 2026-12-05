@@ -33,7 +33,7 @@ final class MacDriveTests: XCTestCase {
             try XCTUnwrap(storage.attribute(.font, at: place(of: words, in: typed), effectiveRange: nil) as? NSFont)
         }
         XCTAssertTrue(NSFontManager.shared.traits(of: try font("Maya")).contains(.boldFontMask), "bold shows as bold while it is typed")
-        XCTAssertLessThan(try font("**Maya").pointSize, 1, "its signs are out of sight once the caret has left the word")
+        XCTAssertEqual(try font("**Maya").pointSize, 14, "its signs remain visible while the result is formatted")
         XCTAssertTrue(try font("q3").isFixedPitch)
         XCTAssertNotNil(storage.attribute(FieldStyle.ground, at: place(of: "q3", in: typed), effectiveRange: nil))
         XCTAssertNotNil(storage.attribute(.strikethroughStyle, at: place(of: "late", in: typed), effectiveRange: nil))
@@ -112,6 +112,28 @@ final class MacDriveTests: XCTestCase {
         XCTAssertEqual(NSPasteboard.general.changeCount, general, "the person's own pasteboard was not written")
     }
 
+    func testComposerAttachmentsCanBeRemovedAndSentFromTheToolbar() async throws {
+        var content = Drawing.content()
+        content.main = []
+        let run = try await Started.app(content, size: CGSize(width: 960, height: 640))
+        defer { run.end() }
+        let drive = run.drive
+        let names = ["September customer retention forecast and quarterly supporting figures.pdf", "metrics.csv"]
+        let files = names.map { Draft.File(url: FileManager.default.temporaryDirectory.appendingPathComponent($0)) }
+        run.model.drafts[.main] = Draft(text: "", files: files)
+        await drive.settle()
+
+        XCTAssertTrue(drive.has(AssistantWords.attach.said, role: "AXButton"))
+        XCTAssertTrue(drive.has(AssistantWords.dictate.said, role: "AXButton"))
+        drive.press(AssistantWords.removeFile.said(["name": names[0]]), role: "AXButton")
+        await drive.settle()
+        XCTAssertEqual(run.model.drafts[.main]?.files, [files[1]])
+        drive.press(AssistantWords.send.said, role: "AXButton")
+        await drive.until("the attachment to be sent") { run.source.calls("send").count == 1 }
+        XCTAssertEqual(run.source.calls("send"), [#"send("", files: ["metrics.csv"], main)"#])
+        XCTAssertNil(run.model.drafts[.main])
+    }
+
     // MARK: The sidebar and the sub-agents
 
     func testTheSidebarOpensASubAgentsWindowAndComesBack() async throws {
@@ -128,9 +150,14 @@ final class MacDriveTests: XCTestCase {
         XCTAssertTrue(said.contains { $0.isHeading && $0.label.hasPrefix("Usage drop: investigate, Coder, Claude Code on the cloud machine, ")
             && $0.label.hasSuffix(AssistantWords.cannotReadMain.said) }, "its head says who it is, where it runs and that it cannot read the main chat")
         XCTAssertTrue(said.contains { $0.role == "AXTextArea" && $0.label == AssistantWords.messageSubAgent.said })
-        XCTAssertTrue(drive.shows(AssistantWords.jobFromMain.said))
+        XCTAssertTrue(drive.shows(String(localized: "The job, from the assistant")))
         XCTAssertTrue(drive.shows("is it only Safari?"))
-        XCTAssertFalse(drive.has(AssistantWords.tasks.said, role: "AXHeading"), "a sub-agent's window is drawn without the panel")
+        XCTAssertFalse(drive.has(AssistantWords.tasks.said, role: "AXHeading"))
+        XCTAssertTrue(drive.has("About this sub-agent", role: "AXHeading"))
+        drive.press("Close the panel", role: "AXButton")
+        await drive.until("the inspector to close") { !drive.has("About this sub-agent", role: "AXHeading") }
+        drive.press(AssistantWords.showTasks.said, role: "AXButton")
+        await drive.until("the agent inspector to reopen") { drive.has("About this sub-agent", role: "AXHeading") }
         XCTAssertTrue(drive.node("Usage drop: investigate, Coder, working", role: "AXButton")?.isSelected ?? false)
         XCTAssertFalse(drive.node(AssistantWords.mainChat.said, role: "AXButton")?.isSelected ?? true)
         drive.picture("mac-driven-sub-agent")
@@ -165,9 +192,10 @@ final class MacDriveTests: XCTestCase {
         let drive = run.drive
         let both = drive.nodes(AssistantWords.newSubAgent.said, role: "AXButton").sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertEqual(both.count, 2, "the plus beside Sub-agents and the icon at the top right")
-        let plus = both[0], icon = both[1]
-        XCTAssertLessThan(plus.frame.maxX - run.window.frame.minX, Measure.sidebar)
-        XCTAssertGreaterThan(icon.frame.minX - run.window.frame.minX, Measure.sidebar)
+        let plus = try XCTUnwrap(both.first), icon = try XCTUnwrap(both.last)
+        let sidebar = try XCTUnwrap(drive.node(AssistantWords.sidebar.said, role: "AXGroup"))
+        XCTAssertTrue(sidebar.frame.contains(plus.frame))
+        XCTAssertGreaterThan(icon.frame.minX, sidebar.frame.maxX)
 
         // The icon: the job is typed, Return starts it.
         drive.press(icon)
@@ -257,6 +285,29 @@ final class MacDriveTests: XCTestCase {
 
     // MARK: The Tasks panel
 
+    func testResolvingATaskFromItsInspectorMovesItToResolved() async throws {
+        var content = Drawing.content()
+        content.tasks.removeAll { $0.id == "maya" }
+        let run = try await Started.app(content)
+        defer { run.end() }
+        let drive = run.drive
+        let title = "Board deck for Friday: first draft"
+        drive.press(title, role: "AXButton")
+        await drive.until("the task inspector") {
+            drive.has(AssistantWords.markDone.said, role: "AXButton") && drive.tree().contains { $0.name == title }
+        }
+        XCTAssertEqual(run.model.openedTask.id, "deck-draft")
+        drive.press(AssistantWords.markDone.said, role: "AXButton")
+        await drive.until("the resolved task at the source") {
+            run.source.calls("setTaskStatus") == ["setTaskStatus(deck-draft, done)"] &&
+                run.model.tasks(.resolved).contains { $0.id == "deck-draft" }
+        }
+        await drive.until("the task list") { drive.has(AssistantWords.active.said, role: "AXButton") }
+        XCTAssertFalse(drive.has(title, role: "AXButton"))
+        drive.press(AssistantWords.resolved.said, role: "AXButton")
+        await drive.until("the task under Resolved") { drive.has(title, role: "AXButton") }
+    }
+
     func testThePanelsFourPartsSwitchAndASwitchPausesAnEvent() async throws {
         let run = try await Started.app()
         defer { run.end() }
@@ -290,14 +341,17 @@ final class MacDriveTests: XCTestCase {
         await drive.until("the event to go on again") { run.source.calls("setOn").last == "setOn(true, ten-mails)" }
 
         // Opening one begins its name in the main chat's field: it is changed by telling the assistant.
-        drive.press(drive.tree().first { $0.isButton && $0.label.hasPrefix("Morning rundown") })
+        let schedule = try XCTUnwrap(drive.tree().first {
+            $0.isButton && $0.label.hasPrefix("Morning rundown") && $0.help == AssistantWords.changeByTelling.said
+        }, drive.said())
+        drive.press(schedule)
         await drive.until("its name in the field") { run.model.drafts[.main]?.text == "Morning rundown: " }
         await drive.until("the field to hold the keyboard") { run.window.firstResponder === (try? run.field()) }
 
         drive.press(AssistantWords.active.said, role: "AXButton")
         await drive.until("Active") { drive.shows("Board deck for Friday: first draft") }
         // The panel's own x puts it away.
-        drive.press(AssistantWords.close.said, role: "AXButton")
+        drive.press("Close the panel", role: "AXButton")
         await drive.until("the panel to be put away") { !drive.has(AssistantWords.tasks.said, role: "AXHeading") }
         XCTAssertTrue(drive.has(AssistantWords.showTasks.said, role: "AXButton"))
         drive.press(AssistantWords.showTasks.said, role: "AXButton")
@@ -568,10 +622,13 @@ final class MacDriveTests: XCTestCase {
         func inWindow(_ node: Node?) throws -> CGRect {
             try XCTUnwrap(node).frame.offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
         }
-        // Over the sidebar, above its first line.
+        // The window controls and the Assistant button share the sidebar toolbar.
         let head = try inWindow(drive.node(AssistantWords.assistantView.said, role: "AXButton"))
-        XCTAssertLessThan(lights.maxX, Measure.sidebar)
-        XCTAssertGreaterThanOrEqual(lights.minY, head.maxY, "the three buttons \(lights) stand above the sidebar's head \(head)")
+        let sidebar = try inWindow(drive.node(AssistantWords.sidebar.said, role: "AXGroup"))
+        let main = try inWindow(drive.node(AssistantWords.mainChat.said, role: "AXButton"))
+        XCTAssertTrue(sidebar.contains(lights))
+        XCTAssertLessThan(lights.maxX, head.minX)
+        XCTAssertGreaterThan(lights.minY, main.maxY)
         // The whole frame of the window, with its buttons, as it would stand on a screen.
         drive.picture("mac-driven-window")
 

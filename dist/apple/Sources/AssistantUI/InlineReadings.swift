@@ -19,9 +19,26 @@ enum InlineReadings {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let made = try? AttributedString(markdown: words, options: options) else { return nil }
         read += 1
-        kept[words] = made
+        #if os(macOS)
+        var styled = made
+        for run in made.runs {
+            guard var intent = run.inlinePresentationIntent else { continue }
+            if intent.contains(.stronglyEmphasized) {
+                intent.remove(.stronglyEmphasized)
+                styled[run.range].inlinePresentationIntent = intent
+                styled[run.range].font = .roster(size: 13.5, weight: 600)
+            }
+            if intent.contains(.code) {
+                styled[run.range].font = .system(size: 12, design: .monospaced)
+                styled[run.range].backgroundColor = RosterColor.tile
+            }
+        }
+        #else
+        let styled = made
+        #endif
+        kept[words] = styled
         order.append(words)
         if order.count > most { kept[order.removeFirst()] = nil }
-        return made
+        return styled
     }
 }

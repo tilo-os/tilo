@@ -140,7 +140,7 @@ private struct TaskRow: View {
     }
 }
 
-private struct AutomationRow: View {
+struct AutomationRow: View {
     let automation: Automation; let isLast: Bool; @Environment(AssistantModel.self) private var model; @Environment(\.wording) private var wording
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
