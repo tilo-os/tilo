@@ -428,6 +428,23 @@ impl AskedStore {
             .map(|kept| kept.at.clone())
     }
 
+    /// Whether `record` is a remote device's boot-unlock or key-certification ask
+    /// (never a local program's own call), which the person's direct local CLI on a
+    /// personal host with no Tilo desktop shell may answer.
+    #[must_use]
+    pub fn is_remote_device_ask(&self, record: &str) -> bool {
+        self.kept
+            .lock_recover()
+            .records
+            .iter()
+            .find(|kept| kept.at.record == record)
+            .is_some_and(|kept| {
+                kept.dispatch == "device-unlock"
+                    || (kept.request.target.address.action == "certifyKey"
+                        && !kept.caller.is_own_connection())
+            })
+    }
+
     fn write(
         &self,
         workspace: &str,
