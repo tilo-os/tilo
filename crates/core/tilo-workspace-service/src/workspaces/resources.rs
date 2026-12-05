@@ -3215,10 +3215,18 @@ impl Workspaces {
             now,
         );
         if let Err(why) = started {
-            if received.is_ok()
-                && candidate
-                    .publication()
-                    .has_sealed_write(app_id, document_id, envelope)
+            // A write its author made before an administrator removed them reaches no copy, as no
+            // member's write may now; it is still theirs, signed, of an app the workspace runs,
+            // and they are told it was refused.
+            let removed = hosted.peer().governance().removed_device(author)
+                && hosted.peer().governance().app_version(app_id).is_some()
+                && envelope.author.as_bytes() == &author
+                && collab_types::verify_op(envelope).is_ok();
+            if removed
+                || received.is_ok()
+                    && candidate
+                        .publication()
+                        .has_sealed_write(app_id, document_id, envelope)
             {
                 self.refuse_unstarted(hosted, (app_id, document_id), envelope, &why)
                     .await;

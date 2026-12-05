@@ -1451,15 +1451,20 @@ async fn a_replay_keeps_its_store_verdicts_with_the_copy_once() {
 
 /// A member an administrator's other device removed, through the workspace's action as its
 /// session runs it, has a write made before reach the store's holder after: the rules refuse it
-/// for the author's standing, so the copy never takes it and the store judges nothing of it.
+/// for the author's standing, so the copy never takes it, and the holder files its verdict for
+/// the author to read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_write_whose_author_an_admin_removed_is_refused_by_the_rules_alone() {
+async fn a_write_whose_author_an_admin_removed_is_refused_and_its_author_told() {
     use crate::workspaces::collaboration::signed_through;
     use crate::workspaces::fixtures::{WorkspaceMembershipCommand, entry_join, guest_device};
     let mut fixture = fixture().await;
     let (workspaces, workspace) = (fixture.workspaces.clone(), fixture.workspace.clone());
     runs_app(&workspaces, &workspace, APP).await.unwrap();
     let host = fixture.host_cert.clone();
+    let (member, (theirs_body, _, theirs_doc)) = (
+        fixture.author,
+        store_write(&fixture, 1..2, false, None).await,
+    );
     let (key, guest) = guest_device();
     entry_join(&workspaces, &host, &workspace, (&key, &guest), 9).await;
     (fixture.author, fixture.frames.key) = (guest.device_public_key, key);
@@ -1472,11 +1477,55 @@ async fn a_write_whose_author_an_admin_removed_is_refused_by_the_rules_alone() {
     let govern = |ask| workspaces.govern(&workspace, ask, &command);
     let removed = signed_through((&admin, &admin_key), [6; 32], govern).await;
     removed.expect("the administrator's device removes the member");
+    let at = (APP, doc.as_str());
+    // None of these is a removed member's own signed write of an app the workspace runs, and
+    // none gets a verdict: the write signed again by a device the workspace never named, with its
+    // signature broken, and carried for an app the workspace does not run.
+    let frame = (postcard::from_bytes(&body).unwrap(), body.clone());
+    let unnamed = ed25519_dalek::SigningKey::from_bytes(&[0x5a; 32]);
+    let mut theirs = envelope(&frame);
+    theirs.author = collab_types::Ed25519PublicKey::from_bytes(unnamed.verifying_key().to_bytes());
+    collab_types::sign_op(&mut theirs, &unnamed).unwrap();
+    let mut broken = envelope(&frame);
+    broken.signature.0[0] ^= 0xff;
+    let mut unrun = with_envelope(&frame, envelope(&frame));
+    if let neighbour_wire::NeighbourMsg::AppDocument { app_id, .. } = &mut unrun {
+        "test.not-run".clone_into(app_id);
+    }
+    let not_told = [
+        (
+            *theirs.author.as_bytes(),
+            with_envelope(&frame, theirs),
+            APP,
+        ),
+        (fixture.author, with_envelope(&frame, broken), APP),
+        (fixture.author, unrun, "test.not-run"),
+    ];
+    for (sender, message, app) in not_told {
+        let body = postcard::to_stdvec(&message).unwrap();
+        let _ = workspaces
+            .absorb_member_write(&workspace, sender, &body)
+            .await;
+        let held = workspaces.workspace(&workspace).await.unwrap();
+        let verdicts =
+            (held.lock().await.peer().workspace()).own_write_refusals(&host, (app, &doc), sender);
+        assert_eq!(verdicts, [], "{app}: no verdict");
+    }
+    // Nor is another member's write that the removed member's device carries.
+    let _ = workspaces
+        .absorb_member_write(&workspace, fixture.author, &theirs_body)
+        .await;
+    let held = workspaces.workspace(&workspace).await.unwrap();
+    let theirs = (held.lock().await.peer().workspace()).own_write_refusals(
+        &host,
+        (APP, &theirs_doc),
+        member,
+    );
+    assert_eq!(theirs, [], "another member's write: no verdict");
     let absorbed = workspaces.absorb_member_write(&workspace, fixture.author, &body);
     absorbed.await.unwrap();
     let held = workspaces.workspace(&workspace).await.unwrap();
     let hosted = held.lock().await;
-    let at = (APP, doc.as_str());
     let started = hosted.may_start(fixture.author, at, tilo_clock::wall());
     assert!(started.is_err(), "the rules refuse the write");
     let Ok(neighbour_wire::NeighbourMsg::AppDocument { envelope, .. }) =
@@ -1487,7 +1536,25 @@ async fn a_write_whose_author_an_admin_removed_is_refused_by_the_rules_alone() {
     let copied = (hosted.peer().publication()).has_sealed_write(APP, &doc, &envelope);
     assert!(!copied, "the copy never takes it in");
     let verdicts = (hosted.peer().workspace()).own_write_refusals(&host, at, fixture.author);
-    assert_eq!(verdicts, [], "nor files a verdict");
+    let [verdict] = verdicts.as_slice() else {
+        panic!("its author is told it was refused, once: {verdicts:?}")
+    };
+    assert_eq!(verdict.reason, collab_types::RefusalReason::Forbidden);
+    let changes: Vec<_> = envelope.claims.iter().map(|claim| claim.change).collect();
+    assert_eq!(verdict.changes, changes);
+    drop(hosted);
+    // They are told once: another write their device signs, however many, files nothing more.
+    let mut next = self::envelope(&frame);
+    next.seq += 1;
+    collab_types::sign_op(&mut next, &fixture.frames.key).unwrap();
+    let next = postcard::to_stdvec(&with_envelope(&frame, next)).unwrap();
+    let _ = workspaces
+        .absorb_member_write(&workspace, fixture.author, &next)
+        .await;
+    let held = workspaces.workspace(&workspace).await.unwrap();
+    let hosted = held.lock().await;
+    let verdicts = (hosted.peer().workspace()).own_write_refusals(&host, at, fixture.author);
+    assert_eq!(verdicts.len(), 1, "told once: {verdicts:?}");
     drop(hosted);
     fixture.server.shutdown().await;
 }

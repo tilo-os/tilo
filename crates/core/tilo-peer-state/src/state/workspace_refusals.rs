@@ -185,6 +185,24 @@ fn map_for(doc: &mut AutoCommit, parent: &ObjId, key: &str) -> Result<ObjId, Str
     }
 }
 
+/// The keys of `author`'s verdicts `entries` holds, but `entry`'s.
+fn verdicts_of(
+    doc: &AutoCommit,
+    entries: &ObjId,
+    author: &[u8; 32],
+    entry: &str,
+) -> Result<Vec<String>, String> {
+    let mut held = Vec::new();
+    for key in doc.keys(entries) {
+        if key != entry
+            && held_refusal(doc, entries, &key)?.is_some_and(|verdict| verdict.author == *author)
+        {
+            held.push(key);
+        }
+    }
+    Ok(held)
+}
+
 /// The verdict `key` holds under `entries`, when its bytes read as one.
 fn held_refusal(
     doc: &AutoCommit,
@@ -390,22 +408,20 @@ impl PeerWorkspaceMut<'_> {
                 return Ok(false);
             }
         }
+        // A removed member is told once that their writes are refused, not once for every write
+        // their device can still deliver: one verdict on them is all this device keeps.
+        if self.peer.governance().removed_device(refusal.author)
+            && !verdicts_of(&candidate, &entries, &refusal.author, &entry)?.is_empty()
+        {
+            return Ok(false);
+        }
         candidate
             .put(&entries, &entry, ScalarValue::Bytes(bytes))
             .map_err(|e| e.to_string())?;
         // A device the person revoked is told once why its writes stop, not
         // once per write: its earlier verdicts on that author go.
         if refusal.reason == RefusalReason::Revoked {
-            let mut earlier = Vec::new();
-            for held in candidate.keys(&entries) {
-                if held != entry
-                    && held_refusal(&candidate, &entries, &held)?
-                        .is_some_and(|held| held.author == refusal.author)
-                {
-                    earlier.push(held);
-                }
-            }
-            for held in earlier {
+            for held in verdicts_of(&candidate, &entries, &refusal.author, &entry)? {
                 candidate
                     .delete(&entries, &held)
                     .map_err(|e| e.to_string())?;
