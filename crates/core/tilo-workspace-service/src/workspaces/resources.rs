@@ -1949,7 +1949,7 @@ impl HostedWorkspace {
         (cert, key): (&tilo_user_identity::DeviceCert, &ed25519_dalek::SigningKey),
         refused: Vec<StoreRefused>,
     ) -> bool {
-        if self.member.is_some() {
+        if refused.is_empty() || self.member.is_some() {
             return false;
         }
         let refused = refused

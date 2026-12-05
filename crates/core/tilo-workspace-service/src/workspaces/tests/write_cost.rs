@@ -1558,3 +1558,23 @@ async fn a_write_whose_author_an_admin_removed_is_refused_and_its_author_told() 
     drop(hosted);
     fixture.server.shutdown().await;
 }
+
+/// A replay whose writes the store refused nothing of files no verdict, sends nothing and leaves
+/// the workspace as it was: most writes a replay takes are refused nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replay_the_store_refused_nothing_of_changes_nothing() {
+    let fixture = fixture().await;
+    let held = fixture
+        .workspaces
+        .workspace(&fixture.workspace)
+        .await
+        .unwrap();
+    let mut hosted = held.lock().await;
+    let before = (hosted.peer().workspace_heads(), hosted.unsent.len());
+    let host = (&fixture.host_cert, &fixture.host_key);
+    assert!(!hosted.refuse_stored(host, Vec::new()), "nothing is filed");
+    let after = (hosted.peer().workspace_heads(), hosted.unsent.len());
+    assert_eq!(after, before, "nothing changes or is sent");
+    drop(hosted);
+    fixture.server.shutdown().await;
+}
