@@ -4370,7 +4370,7 @@ template view editor_workspace(e: Editor, p: Project) {
                             }
                         }
                     }
-                    ui.NavList {
+                    ui.NavList(selected: p.id()) {
                         ui.NavSection(std.say("Projects")) {
                             for project in e.projects.sort_by(x -> x.name) {
                                 ui.NavItem(project.id(), project.name, icon: .film, item: project) {

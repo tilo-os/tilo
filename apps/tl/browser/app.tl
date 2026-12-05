@@ -3450,6 +3450,18 @@ view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
         ui.MenuItem("Bookmarks", icon: .star) {
             on choose: open_library(b, "bookmarks").then(open(b, view: library))
         }
+        ui.MenuItem("Downloads", icon: .download) {
+            on choose: open_library(b, "downloads").then(open(b, view: library))
+        }
+        ui.MenuItem("Extensions", icon: .puzzle) {
+            on choose: open_library(b, "extensions").then(open(b, view: library))
+        }
+        ui.MenuItem("Find this page’s logins", icon: .key) {
+            on choose: discover_logins(p)
+        }
+        ui.MenuItem("Saved logins", icon: .key) {
+            on choose: list_saved_logins(p)
+        }
         ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
             on choose: print_page(p)
         }
@@ -3547,7 +3559,6 @@ view page_view(p: Page) {
     state zoom: Float = p.zoom_level
     state reading: Bool = false
     state answer_text: Text = ""
-    state store_link: Text = ""
     let b = root Browser
     if p.fullscreen {
         page_presented(p, failed)
@@ -3588,22 +3599,19 @@ view page_view(p: Page) {
                 }
             }
             content: {
-                ui.Scroll(fill_height: true) {
-                    stack {
-                        page_banners(p)
-                        page_address(b, p, address, settled, zoom, reading)
-                        page_extension_bar(b, p)
-                        page_suggestions(b, p, address, settled)
-                        page_find(p)
-                        page_progress(p)
-                        page_body(b, p, failed)
-                        page_dialog(p, answer_text)
-                        page_logins(p)
-                        page_extensions(b, p, store_link)
-                        page_site(p)
-                        page_downloads(b, p)
-                        page_steps(p)
-                    }
+                stack(fill: 1.0, gap: .none) {
+                    page_banners(p)
+                    page_address(b, p, address, settled, zoom, reading)
+                    page_extension_bar(b, p)
+                    page_suggestions(b, p, address, settled)
+                    page_find(p)
+                    page_progress(p)
+                    page_body(b, p, failed)
+                    page_dialog(p, answer_text)
+                    page_logins(p)
+                    page_site(p)
+                    page_downloads(b, p)
+                    page_steps(p)
                 }
             }
         }
@@ -3641,11 +3649,12 @@ view page_address(
     zoom: State<Float>,
     reading: State<Bool>,
 ) {
-    stack(padding: .related) {
+    row(gap: .tight, align: .center, padding: .related) {
         ui.TextInput(
             bind: address,
             placeholder: if p.url == "" { "Address and search" } else { p.url },
             key: "l",
+            fill: 1.0,
         ) {
             on changed(typed: Text): typed_address(p, typed)
             on blur: address_left(p)
@@ -3657,7 +3666,7 @@ view page_address(
                 on tick: set(settled, address)
             }
         }
-        ui.Button("Bookmark", icon: .star, role: .plain) {
+        ui.Button("Bookmark", icon: .star, role: .plain, icon_only: true) {
             on press: bookmark(b, p.url, .some(p.title))
         }
         if is_store_page(p.url) {
@@ -3665,7 +3674,7 @@ view page_address(
                 on press: install_store_extension(p, p.url).then(list_extensions(p))
             }
         }
-        ui.Button("Questions", icon: .triangle_alert, role: .plain) {
+        ui.Button("Questions", icon: .triangle_alert, role: .plain, icon_only: true) {
             on press: refresh_page(p)
         }
         page_menu(b, p, zoom, reading)
@@ -3775,7 +3784,7 @@ view page_body(b: Browser, p: Page, failed: State<Text>) {
             on act: set(failed, "")
         }
     } else {
-        row(gap: .none, align: .stretch) {
+        row(gap: .none, align: .stretch, fill: 1.0) {
             layers(fill: 1.0) {
                 ui.WebView(
                     title: if p.title == "" { p.url } else { p.title },
@@ -3867,15 +3876,9 @@ view page_logins(p: Page) {
     if p.print_notice != "" {
         ui.Banner("Printing", message: p.print_notice, kind: .warning)
     }
-    stack(padding: .related) {
-        ui.Button("Find this page’s logins", icon: .key, role: .plain) {
-            on press: discover_logins(p)
-        }
-        ui.Button("Saved logins", icon: .key, role: .plain) {
-            on press: list_saved_logins(p)
-        }
-        if p.capture != "" {
-            ui.Button("Save the login", icon: .check, role: .plain) {
+    if p.capture != "" {
+        row(padding: .related, gap: .related) {
+            ui.Button("Save the login", icon: .check, role: .primary) {
                 on press: save_login(p)
             }
         }
@@ -4247,6 +4250,7 @@ view visit_page(v: Visit) {
 /// The library: the pages visited, the pages saved, the files downloaded and the extensions
 /// installed, the section the person chose open and the words they filter it by.
 view library(b: Browser) {
+    state store_link: Text = ""
     let l = b.libraries.first() ?? Library()
     let section = l.section
     let title = if section == "bookmarks" {
@@ -4281,7 +4285,13 @@ view library(b: Browser) {
             } else if section == "downloads" {
                 download_list(b, l.query)
             } else if section == "extensions" {
-                extension_list(b, l.query)
+                if let p = b.pages.find(x -> true) {
+                    ui.Scroll(fill_height: true) {
+                        page_extensions(b, p, store_link)
+                    }
+                } else {
+                    extension_list(b, l.query)
+                }
             } else {
                 history_list(b, l.query)
             }

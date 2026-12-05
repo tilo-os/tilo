@@ -542,7 +542,7 @@ view window(w: Windows) {
     let program = ws.apps.find(item -> item.id == chosen)
     ui.NavShell(content_kind: .page, title: "Windows Apps", sidebar_title: "Windows Apps") {
         sidebar: {
-            stack {
+            stack(padding: .section, gap: .related) {
                 if not ws.serving {
                     ui.StatusLine(
                         "The Windows compatibility service is not running",

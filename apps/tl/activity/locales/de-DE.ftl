@@ -68,6 +68,8 @@ d-qlpt7vlt = Ausgeführt von
     .w-started-by = Gestartet von { $name }
 
 d-k5cpej2o = Aktivität
+    .w-nothing-changed-yet = Noch keine Änderungen
+    .w-edits-by-people-and-ai-agents = Änderungen von Personen und KI-Agenten erscheinen hier, sobald sie passieren.
     .w-activity = Aktivität
     .w-what-s-new = Was neu ist
     .w-history = Verlauf

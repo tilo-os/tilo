@@ -61,31 +61,33 @@ view activity(w: Window) {
             }
         }
         content: {
-            std.page(w) {
-                // A chrome verb outside the window — catch up, explore one person's doings, open
-                // a change — asks it to show a place, narrowed or selected. The window takes the
-                // ask into its own state and says it was shown, so the session stops asking.
-                if let f = h.focus {
-                    if f.serial > claimed {
-                        every 1s: set(claimed, f.serial)
-                            .then(set(place, place_of(f.view)))
-                            .then(set(scope, "this-workspace"))
-                            .then(set(writer, f.author ?? ""))
-                            .then(set(lens, f.lens ?? ""))
-                            .then(set(first, f.entry ?? ""))
-                            .then(set(last, f.entry ?? ""))
-                            .then(set(path, f.path ?? ""))
-                            .then(
-                                history.focused(history.history, serial: f.serial),
-                            )
+            ui.Scroll(fill_height: true) {
+                stack(padding: .section, gap: .section) {
+                    // A chrome verb outside the window — catch up, explore one person's doings, open
+                    // a change — asks it to show a place, narrowed or selected. The window takes the
+                    // ask into its own state and says it was shown, so the session stops asking.
+                    if let f = h.focus {
+                        if f.serial > claimed {
+                            every 1s: set(claimed, f.serial)
+                                .then(set(place, place_of(f.view)))
+                                .then(set(scope, "this-workspace"))
+                                .then(set(writer, f.author ?? ""))
+                                .then(set(lens, f.lens ?? ""))
+                                .then(set(first, f.entry ?? ""))
+                                .then(set(last, f.entry ?? ""))
+                                .then(set(path, f.path ?? ""))
+                                .then(
+                                    history.focused(history.history, serial: f.serial),
+                                )
+                        }
                     }
-                }
-                if place == "whats-new" {
-                    whats_new(h, place, first, last)
-                } else if place == "history" {
-                    changes(h, found, scope, period, writer, lens, first, last, name, path)
-                } else {
-                    replay(h)
+                    if place == "whats-new" {
+                        whats_new(h, place, first, last)
+                    } else if place == "history" {
+                        changes(h, found, scope, period, writer, lens, first, last, name, path)
+                    } else {
+                        replay(h)
+                    }
                 }
             }
         }
@@ -238,6 +240,12 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
                 }
             }
         }
+    } else {
+        ui.EmptyState(
+            "Nothing changed yet",
+            message: "Edits by people and AI agents will appear here as they happen.",
+            icon: .sparkles,
+        )
     }
 }
 

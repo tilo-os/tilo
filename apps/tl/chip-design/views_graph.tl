@@ -125,31 +125,35 @@ fn world_height(p: Project) -> Float {
         .max(300.0)
 }
 
-/// How much of the canvas one design unit takes, fit to the box and then zoomed.
-fn graph_scale(p: Project, zoom: Int) -> Float {
-    (1.0 / world_width(p)).min(1.0 / world_height(p)) * (zoom.to_float() / 100.0)
+/// How much of the canvas one design unit takes horizontally and vertically, fit to the box and zoomed.
+fn graph_scale_x(p: Project, zoom: Int) -> Float {
+    0.94 / world_width(p) * (zoom.to_float() / 100.0)
+}
+
+fn graph_scale_y(p: Project, zoom: Int) -> Float {
+    0.9 / world_height(p).max(420.0) * (zoom.to_float() / 100.0)
 }
 
 fn offset_x(p: Project, zoom: Int, pan_x: Float) -> Float {
-    (1.0 - world_width(p) * graph_scale(p, zoom)) / 2.0 + pan_x
+    (1.0 - world_width(p) * graph_scale_x(p, zoom)) / 2.0 + pan_x
 }
 
 fn offset_y(p: Project, zoom: Int, pan_y: Float) -> Float {
-    (1.0 - world_height(p) * graph_scale(p, zoom)) / 2.0 + pan_y
+    (1.0 - world_height(p) * graph_scale_y(p, zoom)) / 2.0 + pan_y
 }
 
 fn box_x(p: Project, zoom: Int, op: Operator, pan_x: Float) -> Float {
-    offset_x(p, zoom, pan_x) + op.x.to_float() * graph_scale(p, zoom)
+    offset_x(p, zoom, pan_x) + op.x.to_float() * graph_scale_x(p, zoom)
 }
 
 fn box_y(p: Project, zoom: Int, op: Operator, pan_y: Float) -> Float {
-    offset_y(p, zoom, pan_y) + op.y.to_float() * graph_scale(p, zoom)
+    offset_y(p, zoom, pan_y) + op.y.to_float() * graph_scale_y(p, zoom)
 }
 
 /// One port's place down an operator's side: the inputs and outputs share out the height.
 fn port_y(p: Project, zoom: Int, op: Operator, index: Int, count: Int, pan_y: Float) -> Float {
     let across = (index.to_float() + 1.0) / (count.to_float() + 1.0)
-    box_y(p, zoom, op, pan_y) + node_height() * graph_scale(p, zoom) * across
+    box_y(p, zoom, op, pan_y) + node_height() * graph_scale_y(p, zoom) * across
 }
 
 /// The type the chosen output moves, and empty when no output is chosen.
@@ -223,7 +227,7 @@ fn connection_line(p: Project, zoom: Int, c: Connection, pan_x: Float, pan_y: Fl
         } else { 0 }
     } else { 0 }
     let x1 = if let op = from {
-        box_x(p, zoom, op, pan_x) + node_width() * graph_scale(p, zoom)
+        box_x(p, zoom, op, pan_x) + node_width() * graph_scale_x(p, zoom)
     } else { 0.0 }
     let y1 = if let op = from {
         port_y(p, zoom, op, from_index, op.outputs.len(), pan_y)
@@ -247,8 +251,8 @@ fn operator_shapes(
 ) -> List<ui.Shape> {
     let x = box_x(p, zoom, op, pan_x)
     let y = box_y(p, zoom, op, pan_y)
-    let w = node_width() * graph_scale(p, zoom)
-    let h = node_height() * graph_scale(p, zoom)
+    let w = node_width() * graph_scale_x(p, zoom)
+    let h = node_height() * graph_scale_y(p, zoom)
     let box = [
         ui.Shape.rect(
             x: x,

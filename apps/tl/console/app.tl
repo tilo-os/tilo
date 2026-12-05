@@ -83,14 +83,18 @@ view console(w: Window) {
             }
         }
         content: {
-            if place == "agents" {
-                agents(w, sessions, server, agent_filter, workspace_filter)
-            } else if place == "workspaces" {
-                workspaces(server)
-            } else if place == "connect" {
-                connect(server)
-            } else {
-                usage()
+            ui.Scroll(fill_height: true) {
+                stack(padding: .section, gap: .section) {
+                    if place == "agents" {
+                        agents(w, sessions, server, agent_filter, workspace_filter)
+                    } else if place == "workspaces" {
+                        workspaces(server)
+                    } else if place == "connect" {
+                        connect(server)
+                    } else {
+                        usage()
+                    }
+                }
             }
         }
     }
@@ -333,8 +337,6 @@ view filters(
                 on press: set(agent_filter, if agent_filter == client { "" } else { client })
             }
         }
-    }
-    row(gap: .related, wrap: true, align: .center) {
         ui.Button("Every workspace", toggled: workspace_filter == "") {
             on press: set(workspace_filter, "")
         }
