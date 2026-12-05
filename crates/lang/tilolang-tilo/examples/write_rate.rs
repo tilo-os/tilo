@@ -22,10 +22,6 @@ use tilolang_tilo::host::Host;
 use tilolang_tilo::resources::ResourceStore;
 
 const APP: &str = "so.tilo.tasks";
-const DISCUSSION: &str = include_str!("../../../../apps/tl/discussion/app.tl");
-const DISCUSSION_IDS: &str = include_str!("../../../../apps/tl/discussion/app.ids");
-const SOURCE: &str = include_str!("../../../../apps/tl/tasks/app.tl");
-const IDS: &str = include_str!("../../../../apps/tl/tasks/app.ids");
 const SINGLES: usize = 200;
 
 fn main() {
@@ -68,8 +64,10 @@ fn open(dir: &std::path::Path) -> Host {
     let port = LocalPort::at(dir.join("resources")).unwrap();
     let store = ResourceStore::new(Rc::new(port) as Rc<dyn Port>);
     let host = Host::open(store, Actor::from(MemberId::person("ada")), None, || None).unwrap();
-    host.load_builtin(DISCUSSION, DISCUSSION_IDS).unwrap();
-    host.load_builtin(SOURCE, IDS).unwrap();
+    // Tasks and the apps it names with `use`, each before it, as the tests load them.
+    for (source, ids) in tilolang_tilo::fixtures::TASKS_SET {
+        host.load_builtin(source, ids).unwrap();
+    }
     host
 }
 
