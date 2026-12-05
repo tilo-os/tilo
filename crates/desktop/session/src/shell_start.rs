@@ -40,12 +40,13 @@ pub enum Launch {
     Refused { why: String },
 }
 
-/// The link this session is the shell of this computer's service by: the one-use secret the
-/// service gave it when it started it (`runtime_collab::wire::shell::SHELL_TOKEN_ENV`), redeemed
-/// at once for the link with the one request that establishes one (`shells#link`), taken before
-/// anything else of the session runs. The variable goes with it: it named a secret for this
-/// process's own exec alone, so no program the session starts redeems it — a session started
-/// beside this one asks the service for a shell of its own instead.
+/// The link this session is the shell of this computer's service by: the daemon started it and
+/// handed it the link it made for it, at the descriptor
+/// (`runtime_collab::wire::shell::SHELL_LINK_FD_ENV`) that names it. A session a sign-in started
+/// instead is given the one-use secret it redeems for its link
+/// (`runtime_collab::wire::shell::SHELL_TOKEN_ENV`), which goes with it: no program the session
+/// starts holds either, so it starts no link of its own — one started beside this one asks the
+/// service for a shell of its own instead.
 ///
 /// [`Launch::None`] in a process the service did not start as the shell, which is every other
 /// one.
@@ -55,6 +56,16 @@ pub enum Launch {
     reason = "the variable names this process's own secret for its own exec; no other thread reads it yet and nothing else in the process uses it again"
 )]
 pub fn take_launch_link() -> Launch {
+    if let Some(fd) = named_descriptor(runtime_collab::wire::shell::SHELL_LINK_FD_ENV) {
+        use std::os::fd::FromRawFd as _;
+        // SAFETY: the daemon handed this process the descriptor of its link, and no program it
+        // starts may inherit it.
+        unsafe {
+            std::env::remove_var(runtime_collab::wire::shell::SHELL_LINK_FD_ENV);
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            return Launch::Shell(std::os::fd::OwnedFd::from_raw_fd(fd));
+        }
+    }
     let Ok(token) = std::env::var(runtime_collab::wire::shell::SHELL_TOKEN_ENV) else {
         // Said once at the start, so a sign-in whose session never got its link reads as that in
         // the session's log, rather than as a person the device later names nobody for.

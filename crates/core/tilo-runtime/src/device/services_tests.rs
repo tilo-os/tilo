@@ -1995,31 +1995,18 @@ async fn shell_helper(role: &str) {
     }
 }
 
-/// The shell the daemon started redeems the one-use token it was given, and the daemon answers
-/// it on the link that token admits.
+/// The shell the daemon started takes the link it was handed, and the daemon answers it on it.
 #[cfg(unix)]
 async fn the_started_shell_is_answered() {
     use runtime_collab::wire::shell::{ShellCall, ShellReply};
-    use std::io::Write as _;
-    let token = std::env::var(runtime_collab::wire::shell::SHELL_TOKEN_ENV)
-        .expect("the daemon gave its shell a token");
-    let socket = std::env::var(SHELL_NATIVE).expect("the daemon's own socket");
-    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(20)))
-        .unwrap();
-    writeln!(
-        &stream,
-        "{}",
-        serde_json::json!({"native": "shells#link", "token": token})
-    )
-    .unwrap();
-    let (framed, handed) = runtime_portal::fd_transport::recv_with_fd(&stream).unwrap();
-    let answer: serde_json::Value = serde_json::from_slice(&framed).unwrap();
-    assert!(answer["error"].is_null(), "{answer}");
-    let link = std::os::unix::net::UnixStream::from(
-        handed.expect("the daemon hands its shell's token a link"),
-    );
+    use std::os::fd::FromRawFd as _;
+    let fd = std::env::var(runtime_collab::wire::shell::SHELL_LINK_FD_ENV)
+        .expect("the daemon hands its shell a link")
+        .parse::<std::os::fd::RawFd>()
+        .expect("a descriptor");
+    // SAFETY: the daemon handed this process the descriptor of its link.
+    let link =
+        std::os::unix::net::UnixStream::from(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
     link.set_nonblocking(true).unwrap();
     let (shell, _) = runtime_collab::ShellClient::open(
         tokio::net::UnixStream::from_std(link).unwrap(),

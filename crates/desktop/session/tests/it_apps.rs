@@ -110,6 +110,8 @@ mod shell_a11y;
 mod shell_displays;
 #[path = "shell_screen.rs"]
 mod shell_screen;
+#[path = "shell_secret.rs"]
+mod shell_secret;
 #[path = "shell_themes.rs"]
 mod shell_themes;
 #[path = "theme_package_process.rs"]

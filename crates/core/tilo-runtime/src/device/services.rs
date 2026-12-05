@@ -1764,13 +1764,12 @@ impl Daemon {
         &self.shell_links
     }
 
-    /// Start `command` as the person's shell, given the one-use secret it redeems for its link
-    /// (`runtime_collab::wire::shell::SHELL_TOKEN_ENV`): the daemon starts the shell itself, so the
-    /// secret passes from it to that one process and to no other of the account, and the shell asks
-    /// for its link on the daemon's own socket, as it asks for one again when that link ends. A
-    /// session in a window sends the connection it draws on with its start (`window`, which the
-    /// native endpoint received); the shell is handed it at fd 4 as `WAYLAND_SOCKET`, the variable
-    /// a Wayland client takes its connection from.
+    /// Start `command` as the person's shell, handed the link the daemon made for it at fd 5
+    /// (`runtime_collab::wire::shell::SHELL_LINK_FD_ENV`): the link is the daemon's own, admitted
+    /// for the seat of the process it started, so no secret reaches the shell's environment and
+    /// nothing a program names can take it. A session in a window sends the connection it draws on
+    /// with its start (`window`, which the native endpoint received); the shell is handed it at
+    /// fd 4 as `WAYLAND_SOCKET`, the variable a Wayland client takes its connection from.
     ///
     /// # Errors
     /// The shell did not start.
@@ -1780,23 +1779,38 @@ impl Daemon {
         mut command: Command,
         window: Option<&runtime_portal::process_link::Descriptor>,
     ) -> io::Result<Child> {
+        use runtime_collab::wire::shell::SHELL_LINK_FD_ENV;
+        use std::io::Write as _;
         use std::os::fd::AsRawFd as _;
         /// Where a session's window connection is handed to the shell it starts.
         const WINDOW_FD: i32 = 4;
-        let token = hex::encode(self.shell_token());
+        /// Where the link the daemon made for the shell is handed to it.
+        const LINK_FD: i32 = 5;
+        // The link is connected now and opened once its seat is known, so it is admitted for the
+        // shell's own process and for no other.
+        let secret = self.shell_token();
+        let mut link = tilo_socket::connect(self.broker.app_socket())?;
+        let mut handed = vec![(link.as_raw_fd(), LINK_FD)];
         if let Some(window) = window {
-            launcher::inherit::hand_down(
-                &mut command,
-                vec![(window.as_raw_fd(), WINDOW_FD)],
-                false,
-            );
+            handed.push((window.as_raw_fd(), WINDOW_FD));
             command.env(WAYLAND_SOCKET_ENV, WINDOW_FD.to_string());
         } else {
             // The request's own environment named nothing this shell holds.
             command.env_remove(WAYLAND_SOCKET_ENV);
         }
-        command.env(runtime_collab::wire::shell::SHELL_TOKEN_ENV, token);
-        command.spawn()
+        launcher::inherit::hand_down(&mut command, handed, false);
+        command.env(SHELL_LINK_FD_ENV, LINK_FD.to_string());
+        let mut child = command.spawn()?;
+        let seat = crate::seats::seat_id(crate::seats::own_account(), child.id());
+        // The link is this daemon's, and its opening waits below until its seat is known: a shell
+        // that reached it first is no link this daemon admits.
+        if !self.shell_links.assign(&secret, seat) {
+            let _ = child.kill();
+            return Err(io::Error::other("the shell's link found no seat"));
+        }
+        link.write_all(runtime_collab::wire::shell::SHELL_MAGIC)?;
+        link.write_all(&secret)?;
+        Ok(child)
     }
 
     /// Where an app's search entries are published on its connection here, once the daemon

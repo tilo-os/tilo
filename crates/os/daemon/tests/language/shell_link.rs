@@ -673,8 +673,8 @@ fn the_sessions_own_actions_are_answered_through_the_daemons_dispatch() {
     });
 }
 
-/// A test's session is the daemon's shell as a sign-in starts it: the daemon runs, gives the
-/// shell the one-use secret it redeems for its link, and both stop together.
+/// A test's session is the daemon's shell as a sign-in starts it: the daemon runs, hands the
+/// shell the link it made for it, and both stop together.
 ///
 /// The person's shell is the desktop session's, which only a Linux device runs.
 #[cfg(target_os = "linux")]
@@ -693,7 +693,7 @@ fn a_shell_session_starts_the_persons_shell_on_its_link_and_stops_with_it() {
                 answered,
                 Ok(runtime_collab::wire::shell::ShellReply::Workspaces(ref held)) if !held.is_empty()
             ),
-            "the link the secret admits reaches the daemon's workspaces: {answered:?}"
+            "the link the daemon hands a shell it starts reaches its workspaces: {answered:?}"
         );
         assert!(
             std::os::unix::net::UnixStream::connect(&socket).is_ok(),
@@ -707,8 +707,8 @@ fn a_shell_session_starts_the_persons_shell_on_its_link_and_stops_with_it() {
     });
 }
 
-/// A started shell session's link, as the shell it starts redeems it: the session, the daemon's
-/// endpoint, and the shell's end of its link on `runtime`.
+/// A started shell session's link, as the daemon hands it to the shell: the session, the daemon's
+/// endpoint, and a link of the person's taken here, beside the shell it started.
 #[cfg(target_os = "linux")]
 fn started_shell(
     profile: &std::path::Path,
@@ -718,32 +718,22 @@ fn started_shell(
     std::path::PathBuf,
     ShellClient,
 ) {
-    use std::io::BufRead as _;
     let mut shell = std::process::Command::new("/bin/sh");
-    // The shell says the secret it was given, then waits: the link is the one that secret
-    // redeems.
+    // The shell stays up while the test calls the daemon beside it.
     shell
-        .args(["-c", "echo \"$TILO_SHELL_TOKEN\"; sleep 120"])
+        .args(["-c", "sleep 120"])
         .stdout(std::process::Stdio::piped());
-    let mut session =
+    let session =
         tilo_runtime::daemon::ShellSession::start(profile, shell, Duration::from_secs(120))
             .unwrap();
     let socket = session.native_socket().to_owned();
-    let mut said = String::new();
-    std::io::BufReader::new(
-        session
-            .shell()
-            .expect("the session's shell")
-            .stdout
-            .take()
-            .unwrap(),
-    )
-    .read_line(&mut said)
-    .unwrap();
-    let token = said.trim();
-    assert_eq!(token.len(), 64, "the shell is given one one-use secret");
-    let link = tilo_session_client::daemon_documents::link_from_token(&socket, token)
-        .expect("the secret admits the shell's link");
+    let link = session
+        .daemon()
+        .expect("the session's daemon")
+        .link_seat(Duration::from_secs(120))
+        .expect("the link the daemon admits a shell seat by")
+        .pop()
+        .expect("the link");
     let link = std::os::unix::net::UnixStream::from(link);
     link.set_nonblocking(true).unwrap();
     let _inside = runtime.enter();

@@ -1020,6 +1020,13 @@ impl ShellSession {
         self.shell.as_mut()
     }
 
+    /// The daemon this session runs over, for a test that takes a link of its own beside the
+    /// shell it started ([`Running::link_shell`]).
+    #[cfg(feature = "test-support")]
+    pub fn daemon(&self) -> Option<&Running> {
+        self.running.as_ref()
+    }
+
     /// Stop the shell, then the daemon, and return once both ended.
     ///
     /// # Errors

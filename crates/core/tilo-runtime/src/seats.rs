@@ -1119,16 +1119,28 @@ impl Seats {
             .filter_map(|(name, value)| Some((name.into(), value.as_str()?.into())))
             .collect();
         let window = received.lock_recover().pop();
+        let uid = seat.uid;
         let seats = self.clone();
         Answer::InOrder(Box::pin(async move {
             let started = seats.shells().await.and_then(|shells| {
+                let person = seats.device.person();
+                let serves = person.is_some_and(|person| shells.serves(person));
                 shells
                     .start(args, env, window)
+                    .map(|child| (child, person, serves))
                     .map_err(|error| format!("the shell did not start: {error}"))
             });
             Ok(Some(match started {
-                Ok(child) => {
+                Ok((child, person, serves)) => {
                     let pid = child.id();
+                    // The shell is the seat of the link the daemon handed it: the same process
+                    // reaches the person's workspaces again after this daemon restarts.
+                    if let Some(person) = person {
+                        if let Err(error) = seats.remember_seat(uid, pid, person) {
+                            tracing::warn!(%error, "a started shell's seat is not kept");
+                        }
+                        seats.record_person(uid, pid, person, serves);
+                    }
                     seats
                         .started
                         .lock_recover()

@@ -48,6 +48,10 @@ pub const SHELL_SECRET_BYTES: usize = 32;
 /// on the daemon's own socket.
 pub const SHELL_TOKEN_ENV: &str = "TILO_SHELL_TOKEN";
 
+/// Names the descriptor the daemon hands the shell it starts: the link it made for it, admitted
+/// for the seat only that process runs on ([`SHELL_LINK`] is not asked for it).
+pub const SHELL_LINK_FD_ENV: &str = "TILO_SHELL_LINK_FD";
+
 /// The request a shell makes for its link on the daemon's native socket: `{"native":"shells#link"}`,
 /// with the one-use secret a daemon gave it in `token` the first time, and none again for the same
 /// seat.

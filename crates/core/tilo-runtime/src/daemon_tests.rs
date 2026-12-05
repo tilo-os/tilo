@@ -2470,28 +2470,16 @@ fn a_session_started_with_a_link_starts_a_nested_shell_with_its_own_link_and_win
     use tilo_api::daemon::admission::Admission;
 
     if std::env::var_os(NESTED_SHELL).is_some() {
-        // The shell the daemon started: it redeems the one-use token it was given for a link of
-        // its own, which reaches the daemon, and the window connection the asking session sent
-        // came with its start.
-        let token = std::env::var(runtime_collab::wire::shell::SHELL_TOKEN_ENV)
-            .expect("the daemon gives its shell a token");
-        let socket = std::env::var(NESTED_SHELL_SOCKET).expect("the daemon's own socket");
-        let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        writeln!(
-            &stream,
-            "{}",
-            serde_json::json!({"native": "shells#link", "token": token})
-        )
-        .unwrap();
-        let (framed, handed) = runtime_portal::fd_transport::recv_with_fd(&stream).unwrap();
-        let answer: serde_json::Value = serde_json::from_slice(&framed).unwrap();
-        assert!(answer["error"].is_null(), "{answer}");
-        let link = std::os::unix::net::UnixStream::from(
-            handed.expect("the daemon answers its shell's token with a link"),
-        );
+        // The shell the daemon started takes the link it handed it, which reaches the daemon, and
+        // the window connection the asking session sent came with its start.
+        use std::os::fd::FromRawFd as _;
+        let fd = std::env::var(runtime_collab::wire::shell::SHELL_LINK_FD_ENV)
+            .expect("the daemon hands its shell a link")
+            .parse::<std::os::fd::RawFd>()
+            .expect("a descriptor");
+        // SAFETY: the daemon handed this process the descriptor of its link.
+        let link =
+            std::os::unix::net::UnixStream::from(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) });
         link.set_nonblocking(true).unwrap();
         assert_eq!(
             std::env::var("WAYLAND_SOCKET").as_deref(),

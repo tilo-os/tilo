@@ -1559,8 +1559,9 @@ impl Device {
         }
     }
 
-    /// This device's daemon's native endpoint: where a program of the person's on it calls.
-    fn native_socket(&self) -> PathBuf {
+    /// This device's daemon's native endpoint: where a program of the person's on it calls, and
+    /// where a test asks it what a bare program of the account would.
+    pub fn native_socket(&self) -> PathBuf {
         self.home
             .path()
             .join("runtime/tilo")
