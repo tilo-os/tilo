@@ -406,6 +406,12 @@ d-4faq5fwx = Zeile der öffnenden Apps
     .w-cancel = Abbrechen
 
 d-jwdlcu14 = Eintragsraster
+    .w-open = Öffnen
+    .w-open-in-terminal = Im Terminal öffnen
+    .w-open-with = Öffnen mit…
+    .w-copy = Kopieren
+    .w-cut = Ausschneiden
+    .w-move-to-trash = In den Papierkorb legen
 
 d-vzs2pkap = Eintrag komprimieren
     .doc = Packt den Eintrag unter `path` in ein neues Archiv daneben, nach ihm benannt: `zip` wählt ein ZIP, sonst TAR.ZST.

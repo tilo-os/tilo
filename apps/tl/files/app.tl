@@ -4143,24 +4143,56 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>) {
             // the card carries the entry's own words and a press names its path.
             grid(min: if s.zoom == 0 { 8rem } else if s.zoom == 2 { 16rem } else { 12rem }) {
                 for e in entries {
-                    ui.Card(title: e.name) {
+                    ui.Card(title: e.name, selected: acted_on(f).contains(e.path)) {
                         on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                         body: {
-                            ui.DragSource("", files: dragged(s, e), title: e.name) {
-                                if e.folder {
-                                    ui.DropTarget {
-                                        on drop_files(paths: List<Text>): drop_into(
-                                            f,
-                                            paths,
-                                            e.path,
-                                        )
-                                        // The card opens under a hand that rests on it too, as
-                                        // the row does.
-                                        on hover: go(f, e.path, carrying: true)
+                            layers {
+                                ui.ContextMenu {
+                                    ui.MenuItem("Open", icon: .external_link) {
+                                        on choose: if e.folder {
+                                            go(f, e.path)
+                                        } else { open_entry(f, e.path) }
+                                    }
+                                    if e.folder {
+                                        ui.MenuItem("Open in Terminal", icon: .terminal) {
+                                            on choose: open_terminal(f, e.path)
+                                        }
+                                    } else {
+                                        ui.MenuItem("Open with…", icon: .external_link) {
+                                            on choose: find_openers(f, e.path)
+                                        }
+                                    }
+                                    ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C") {
+                                        on choose: carry_row(f, e.path, false)
+                                    }
+                                    ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X") {
+                                        on choose: carry_row(f, e.path, true)
+                                    }
+                                    ui.MenuItem(
+                                        "Move to Trash",
+                                        icon: .trash_2,
+                                        destructive: true,
+                                        key: "Delete",
+                                    ) {
+                                        on choose: trash_row(f, e.path)
+                                    }
+                                }
+                                ui.DragSource("", files: dragged(s, e), title: e.name) {
+                                    if e.folder {
+                                        ui.DropTarget {
+                                            on drop_files(paths: List<Text>): drop_into(
+                                                f,
+                                                paths,
+                                                e.path,
+                                            )
+                                            // The card opens under a hand that rests on it too, as
+                                            // the row does.
+                                            on hover: go(f, e.path, carrying: true)
+                                            entry_card(s, e)
+                                        }
+                                    } else {
                                         entry_card(s, e)
                                     }
-                                } else {
-                                    entry_card(s, e)
                                 }
                             }
                         }
