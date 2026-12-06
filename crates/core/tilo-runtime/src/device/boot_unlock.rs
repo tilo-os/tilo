@@ -139,74 +139,87 @@ impl BootUnlock {
             ));
         }
         for candidate in &candidates {
-            let host = describe_host(candidate);
-            let deadline = tokio::time::Instant::now() + attempt_timeout;
-            let session = match tokio::time::timeout_at(
-                deadline,
-                tilo_api::daemon::enter::connect_signed(
-                    self.workspaces.signer(),
-                    candidate,
-                    Some(self.workspaces.lent()),
-                ),
-            )
-            .await
+            match self
+                .keep_recovery_key_on_candidate(candidate, action, &arguments, attempt_timeout)
+                .await
             {
-                Ok(Ok(session)) => session,
-                Ok(Err(error)) => {
-                    let why = format!("{error:#}");
-                    tracing::warn!(
-                        host = %host,
-                        why = %why,
-                        "could not reach host to keep recovery key"
-                    );
-                    failures.push(format!("{host}: {why}"));
-                    continue;
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        host = %host,
-                        within_s = attempt_timeout.as_secs(),
-                        "timed out reaching host to keep recovery key"
-                    );
-                    failures.push(format!(
-                        "{host}: timed out after {} s",
-                        attempt_timeout.as_secs()
-                    ));
-                    continue;
-                }
-            };
-            let kept =
-                tokio::time::timeout_at(deadline, session.host_action(action, arguments.clone()))
-                    .await;
-            session.close();
-            match kept {
-                Ok(Ok(value)) => return Ok(value),
-                Ok(Err(refused)) => {
-                    let why = refused.to_string();
-                    tracing::warn!(
-                        host = %host,
-                        why = %why,
-                        "host refused to keep recovery key"
-                    );
-                    failures.push(format!("{host}: {why}"));
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        host = %host,
-                        within_s = attempt_timeout.as_secs(),
-                        "host timed out keeping recovery key"
-                    );
-                    failures.push(format!(
-                        "{host}: timed out after {} s",
-                        attempt_timeout.as_secs()
-                    ));
-                }
+                Ok(value) => return Ok(value),
+                Err(failure) => failures.push(failure),
             }
         }
         Err(failed(format!(
             "could not keep recovery key on any host ({})",
             failures.join("; ")
         )))
+    }
+
+    async fn keep_recovery_key_on_candidate(
+        &self,
+        candidate: &tilo_device_identity::login::Device,
+        action: &str,
+        arguments: &serde_json::Map<String, Value>,
+        attempt_timeout: Duration,
+    ) -> Result<Value, String> {
+        let host = describe_host(candidate);
+        let deadline = tokio::time::sleep(attempt_timeout).deadline();
+        let session = match tokio::time::timeout_at(
+            deadline,
+            tilo_api::daemon::enter::connect_signed(
+                self.workspaces.signer(),
+                candidate,
+                Some(self.workspaces.lent()),
+            ),
+        )
+        .await
+        {
+            Ok(Ok(session)) => session,
+            Ok(Err(error)) => {
+                let why = format!("{error:#}");
+                tracing::warn!(
+                    host = %host,
+                    why = %why,
+                    "could not reach host to keep recovery key"
+                );
+                return Err(format!("{host}: {why}"));
+            }
+            Err(_) => {
+                tracing::warn!(
+                    host = %host,
+                    within_s = attempt_timeout.as_secs(),
+                    "timed out reaching host to keep recovery key"
+                );
+                return Err(format!(
+                    "{host}: timed out after {} s",
+                    attempt_timeout.as_secs()
+                ));
+            }
+        };
+        let kept =
+            tokio::time::timeout_at(deadline, session.host_action(action, arguments.clone())).await;
+        session.close();
+        match kept {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(refused)) => {
+                let why = refused.to_string();
+                tracing::warn!(
+                    host = %host,
+                    why = %why,
+                    "host refused to keep recovery key"
+                );
+                Err(format!("{host}: {why}"))
+            }
+            Err(_) => {
+                tracing::warn!(
+                    host = %host,
+                    within_s = attempt_timeout.as_secs(),
+                    "host timed out keeping recovery key"
+                );
+                Err(format!(
+                    "{host}: timed out after {} s",
+                    attempt_timeout.as_secs()
+                ))
+            }
+        }
     }
 
     /// Enrol the boot `args` names: answers `enrolled`, the enrolment response

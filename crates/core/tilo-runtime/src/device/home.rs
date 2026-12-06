@@ -366,7 +366,7 @@ pub(crate) async fn entered_while_running(home: &Home, device: &Device) -> Resul
                 Ok(Ok(entered)) => entered,
                 Ok(Err(error)) => {
                     failures.push(format!("{server}: {error:#}"));
-                    if index + 1 < candidates.len() {
+                    if index.saturating_add(1) < candidates.len() {
                         tracing::warn!(
                             %workspace,
                             host = %server,
@@ -380,7 +380,7 @@ pub(crate) async fn entered_while_running(home: &Home, device: &Device) -> Resul
                     failures.push(format!(
                         "{server}: did not let this device in within {within} s"
                     ));
-                    if index + 1 < candidates.len() {
+                    if index.saturating_add(1) < candidates.len() {
                         tracing::warn!(
                             %workspace,
                             host = %server,
@@ -578,6 +578,13 @@ fn refused(own: &str, why: Option<Refusal>) {
 }
 
 /// Outcome of attempting to take the person's own workspace in from one candidate host.
+enum JoinOutcome {
+    Admitted,
+    HandedOver,
+    Rejected { reason: String, refusal: Refusal },
+    TimedOut,
+}
+
 enum TakeInAttempt {
     /// Admitted by this host (or handed over while waiting); `bool` is whether the copy is held.
     Admitted(bool),
@@ -648,12 +655,6 @@ async fn try_take_in_from(
     // it over while this one waited on it. The copy that arrived is this device's to serve, so
     // waiting on the device that let go of it says nothing about what this one holds: that wait is
     // over, and it enters nothing. A device that answers neither way within the deadline is away.
-    enum JoinOutcome {
-        Admitted,
-        HandedOver,
-        Rejected { reason: String, refusal: Refusal },
-        TimedOut,
-    }
     let outcome = tokio::select! {
         answer = entered.join(own) => match answer {
             Ok(_) => JoinOutcome::Admitted,
@@ -748,7 +749,7 @@ async fn taken_in(
                 reason,
                 refusal,
             } => {
-                if index + 1 < candidates.len() {
+                if index.saturating_add(1) < candidates.len() {
                     tracing::warn!(
                         workspace = %own,
                         host = %host,
@@ -1076,15 +1077,15 @@ mod tests {
         let (this_key, self_hint) = make_hint(1, "self", true, true);
         let (_no_keys_key, no_keys_hint) = make_hint(2, "no-keys", false, false);
         let (laptop_key, laptop_hint) = make_hint(3, "laptop", true, false);
-        let (server_a_key, server_a_hint) = make_hint(4, "server-a", true, true);
-        let (server_b_key, server_b_hint) = make_hint(5, "server-b", true, true);
+        let (primary_worker_key, primary_worker_hint) = make_hint(4, "server-a", true, true);
+        let (backup_worker_key, backup_worker_hint) = make_hint(5, "server-b", true, true);
 
         let hosts = vec![
             self_hint,
             no_keys_hint,
             laptop_hint,
-            server_a_hint,
-            server_b_hint,
+            primary_worker_hint,
+            backup_worker_hint,
         ];
         let ordered = servers_among(&hosts, &this_key);
         let ordered_keys: Vec<[u8; 32]> = ordered
@@ -1093,12 +1094,12 @@ mod tests {
             .collect();
         assert_eq!(
             ordered_keys,
-            vec![server_a_key, server_b_key, laptop_key],
+            vec![primary_worker_key, backup_worker_key, laptop_key],
             "runs_work hosts come first, key-holding fallbacks follow, self and non-key hosts are excluded"
         );
         assert_eq!(
             server_among(&hosts, &this_key).map(|h| h.device_certificate.device_public_key),
-            Some(server_a_key),
+            Some(primary_worker_key),
             "server_among delegates to the first candidate of servers_among"
         );
     }
