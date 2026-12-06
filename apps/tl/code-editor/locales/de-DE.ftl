@@ -1291,6 +1291,15 @@ d-d3ucmsac = Gefunden
 
 d-bbheeez5 = Dateiansicht
     .w-no-files-yet = Noch keine Dateien
+    .w-filter-commands = Befehle filtern
+    .w-new-file = Neue Datei
+    .w-new-folder = Neuer Ordner
+    .w-save-all = Alle speichern
+    .w-check-file = Datei prüfen
+    .w-show-git-changes = Git-Änderungen zeigen
+    .w-show-problems-panel = Probleme-Bereich zeigen
+    .w-show-search-panel = Suchbereich zeigen
+    .w-show-terminal-panel = Terminal-Bereich zeigen
     .w-write-the-file = Datei schreiben
     .w-unsaved = Nicht gespeichert
     .w-changed-on-disk = Auf dem Datenträger geändert

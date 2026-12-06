@@ -3044,7 +3044,9 @@ view file_view(e: Entry) {
     state panel: Text = "problems"
     state goto: Text = ""
     state palette: Bool = false
+    state palette_query: Text = ""
     state help: Bool = false
+    state current: Option<Entry> = .some(e)
     ui.NavShell(content_kind: .page, title: e.name) {
         content: {
             ui.Scroll(fill_height: true) {
@@ -3077,6 +3079,9 @@ view file_view(e: Entry) {
                 }
             }
         }
+    }
+    if palette {
+        command_palette_sheet(p, current, panel, palette, palette_query)
     }
     if help {
         shortcuts_sheet(help)
