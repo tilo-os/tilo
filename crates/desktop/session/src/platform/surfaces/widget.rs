@@ -188,7 +188,6 @@ pub struct WidgetSurface {
     lifted: Vec<LiftedLayer>,
     /// Moves whenever the layer may show pixels of another frame entirely.
     generation: u64,
-    scene: vello::Scene,
     below: bool,
     /// Set by the tree while keys should come to it rather than to the
     /// focused window (an open menu or field).
@@ -290,7 +289,6 @@ impl WidgetSurface {
             whole: Some("a target nothing was drawn on"),
             lifted: Vec::new(),
             generation: 0,
-            scene: vello::Scene::new(),
             below,
             keyboard: None,
             held: None,
@@ -387,7 +385,7 @@ impl WidgetSurface {
     /// (`tilo_cpu_raster`).
     #[must_use]
     pub fn scene(&self) -> &vello::Scene {
-        &self.scene
+        self.host.scene()
     }
 
     /// Lay the tree out with the wells and the previews in effect, as `work`
@@ -1430,11 +1428,6 @@ impl ShellSurface for WidgetSurface {
             return false;
         }
         self.revision = self.revision.wrapping_add(1);
-        self.scene.reset();
-        // The host painted this frame in the surface's device pixels already
-        // ([`ui::app::Driver::scene`]): it is the frame as it stands, and scaling it by the
-        // display's scale again would draw the whole tree at twice its layout on a 2× display.
-        self.scene.append(self.host.scene(), None);
         self.backdrops = self
             .host
             .backdrops()
@@ -1467,13 +1460,11 @@ impl ShellSurface for WidgetSurface {
         }) {
             self.host.repaint_whole();
             self.with_reports(|host| host.poll_frame().unwrap_or(false));
-            self.scene.reset();
-            self.scene.append(self.host.scene(), None);
             // The whole of it is presented here; the next frame starts from it.
             let _ = self.host.take_painted_damage();
             damage = None;
         }
-        self.frames.present(&self.scene, damage.as_deref());
+        self.frames.present(self.host.scene(), damage.as_deref());
         true
     }
 }
