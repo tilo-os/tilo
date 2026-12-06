@@ -319,6 +319,19 @@ impl Open {
         }
     }
 
+    fn owes(&self) -> bool {
+        self.widgets
+            .host()
+            .root_widget()
+            .as_any()
+            .and_then(|any| any.downcast_ref::<AppWindow>())
+            .is_some_and(AppWindow::owes)
+    }
+
+    fn due(&self) -> bool {
+        self.fresh || self.press.is_some() || self.owes()
+    }
+
     /// Let the window and the instance answer each other until neither has more to say, and lay
     /// out what the window took, as the person's press the view took since it last ran.
     fn turn(&mut self) {
@@ -1105,8 +1118,15 @@ impl ShellSurface for PartView {
         // This view is the surface the compositor gave the keys to (or not): the tree draws its
         // carets and the app behind it hears the focus by that answer, never by one of its own.
         open.widgets.hold_keyboard(wanted);
-        open.turn();
-        open.draw()
+        if open.due() {
+            open.turn();
+        }
+        let mut drew = open.draw();
+        if open.owes() {
+            open.turn();
+            drew |= open.draw();
+        }
+        drew
     }
 
     fn next_deadline(&self) -> Option<std::time::Instant> {
