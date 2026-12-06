@@ -3333,7 +3333,7 @@ view timeline(
         // stands on the page's gutter, the edge the grid's days begin at, with the days' names
         // right under it: the line belongs to the grid it makes events on.
         stack(padding: .related) {
-            std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), new_event(c))
+            std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), quick_add(c))
         }
         // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a
         // window too short for all its hours it scrolls under the bar that keeps it there.
