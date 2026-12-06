@@ -108,7 +108,7 @@ action reply(c: Comment, text: RichText) -> Comment (
     field: comments,
 ) {
     require not text.is_empty() "Write a reply first"
-    comments.items.insert(Comment(text: text, reply_to: c))
+    comments.items.insert(Comment(text: text, reply_to: c, by_agent: invoker.kind() == .agent))
 }
 
 /// Marks a comment as taken care of, or opens it again. Whoever may read the thread may resolve
@@ -208,7 +208,9 @@ template view comment_thread(
                 role: .plain,
                 size: .small,
             ) {
-                on press: set(answering, not answering)
+                on press: if answering {
+                    set(answering, false).then(set(answer, RichText("")))
+                } else { set(answering, true) }
             }
             ui.Button(
                 if c.resolved { "Open again" } else { "Resolve" },
@@ -221,7 +223,12 @@ template view comment_thread(
             }
         }
         if answering {
-            std.composer(answer, "Write a reply", reply(c, answer), speakers: spoke)
+            std.composer(
+                answer,
+                "Write a reply",
+                reply(c, answer).then(set(answering, false)),
+                speakers: spoke,
+            )
         }
     }
 }
