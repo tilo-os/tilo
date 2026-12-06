@@ -28,7 +28,8 @@ use smithay::output::{Mode, Output, Scale};
 use smithay::reexports::calloop::LoopHandle;
 use smithay::utils::{Buffer, Physical, Point, Rectangle, Size, Transform};
 use winit::dpi::{LogicalSize, PhysicalSize};
-use winit::window::{Window as WinitWindow, WindowAttributes};
+use winit::platform::wayland::WindowExtWayland as _;
+use winit::window::{ResizeDirection, Window as WinitWindow, WindowAttributes};
 
 use super::{Backend, BackendError, Screenshot, failed, refuse_disabling};
 use crate::input::InputEvent;
@@ -157,6 +158,60 @@ struct Inner {
     closed: bool,
     /// Switched off: the window keeps its last frame and nothing is drawn.
     dark: bool,
+    /// Whether the host compositor's decoration preference has been settled.
+    decorations_settled: bool,
+    /// True on Wayland compositors without server-side decorations (e.g. GNOME),
+    /// where winit's fallback Adwaita titlebar is hidden and outer-edge drags resize.
+    frameless: bool,
+    /// Last pointer position in logical pixels, for edge-resize when frameless.
+    pointer: Option<(f64, f64)>,
+}
+
+/// Width in logical pixels of the outer resize grip when running frameless on a CSD host.
+const RESIZE_BORDER: f64 = 6.0;
+
+/// Linux `BTN_LEFT` evdev button code.
+const BTN_LEFT: u32 = 0x110;
+
+/// Hide winit's fallback Adwaita titlebar when the host compositor leaves decorations to the
+/// client (e.g. GNOME), matching Tilo UI windows (`ui-app`'s `linux_header`).
+fn settle_decorations(inner: &mut Inner) {
+    if inner.decorations_settled {
+        return;
+    }
+    match inner.host.window().server_side_decorations() {
+        Some(false) => {
+            inner.host.window().set_decorations(false);
+            inner.frameless = true;
+            inner.decorations_settled = true;
+        }
+        Some(true) => {
+            inner.decorations_settled = true;
+        }
+        None => {}
+    }
+}
+
+/// Which resize edge or corner `(x, y)` lies on inside a window of `extent` logical pixels.
+fn resize_edge(x: f64, y: f64, width: f64, height: f64) -> Option<ResizeDirection> {
+    if width <= RESIZE_BORDER * 2.0 || height <= RESIZE_BORDER * 2.0 {
+        return None;
+    }
+    let west = x < RESIZE_BORDER;
+    let east = x >= width - RESIZE_BORDER;
+    let north = y < RESIZE_BORDER;
+    let south = y >= height - RESIZE_BORDER;
+    match (north, south, west, east) {
+        (true, false, true, false) => Some(ResizeDirection::NorthWest),
+        (true, false, false, true) => Some(ResizeDirection::NorthEast),
+        (false, true, true, false) => Some(ResizeDirection::SouthWest),
+        (false, true, false, true) => Some(ResizeDirection::SouthEast),
+        (true, false, false, false) => Some(ResizeDirection::North),
+        (false, true, false, false) => Some(ResizeDirection::South),
+        (false, false, true, false) => Some(ResizeDirection::West),
+        (false, false, false, true) => Some(ResizeDirection::East),
+        _ => None,
+    }
 }
 
 /// The window backend. Created by [`NestedBackend::start`] from the window
@@ -233,7 +288,11 @@ impl NestedBackend {
             next_frame: Instant::now(),
             closed: false,
             dark: false,
+            decorations_settled: false,
+            frameless: false,
+            pointer: None,
         }));
+        settle_decorations(&mut inner.borrow_mut());
         let host = Rc::clone(&inner);
         handle
             .insert_source(events, move |event, (), data| {
@@ -352,11 +411,32 @@ fn handle_event(inner: &Rc<RefCell<Inner>>, state: &mut State, event: WinitEvent
                 .first()
                 .map_or_else(|| (1, 1).into(), |geometry| geometry.size);
             if let Some(event) = InputEvent::from_device(event, extent) {
+                let mut guard = inner.borrow_mut();
+                match event {
+                    InputEvent::PointerMotion { x, y } => {
+                        guard.pointer = Some((x, y));
+                    }
+                    InputEvent::PointerButton {
+                        button: BTN_LEFT,
+                        pressed: true,
+                    } if guard.frameless => {
+                        if let Some((x, y)) = guard.pointer
+                            && let Some(dir) =
+                                resize_edge(x, y, f64::from(extent.w), f64::from(extent.h))
+                        {
+                            let _ = guard.host.window().drag_resize_window(dir);
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+                drop(guard);
                 state.handle_input(event);
             }
         }
         WinitEvent::Resized { size, scale_factor } => {
             let mut inner = inner.borrow_mut();
+            settle_decorations(&mut inner);
             let Some(mode) = window_mode(size) else {
                 return;
             };
@@ -378,13 +458,26 @@ fn handle_event(inner: &Rc<RefCell<Inner>>, state: &mut State, event: WinitEvent
         }
         WinitEvent::Redraw => {
             let mut inner = inner.borrow_mut();
+            settle_decorations(&mut inner);
             inner.next_frame = Instant::now();
             let output = inner.output.clone();
             drop(inner);
             state.mark_redraw(&output, tilo_frame_metrics::paint_reason::PRESENTATION);
         }
-        WinitEvent::CloseRequested => inner.borrow_mut().closed = true,
+        WinitEvent::CloseRequested => {
+            let mut inner = inner.borrow_mut();
+            inner.closed = true;
+            inner.graphics = None;
+        }
         WinitEvent::Focus(_) => {}
+    }
+}
+
+impl Drop for NestedBackend {
+    fn drop(&mut self) {
+        // Release the EGL context and surface before process/TLS teardown so Mesa's
+        // eglDestroyContext never invokes a debug callback after TLS is destroyed.
+        self.inner.borrow_mut().graphics = None;
     }
 }
 
