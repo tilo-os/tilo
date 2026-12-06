@@ -639,7 +639,7 @@ impl Workspaces {
         let mut within = std::pin::pin!(tokio::time::sleep(within));
         loop {
             let kept = self.asked_record(workspace, invocation).await;
-            tracing::debug!(
+            tracing::info!(
                 %workspace,
                 %invocation,
                 kept = kept.is_some(),

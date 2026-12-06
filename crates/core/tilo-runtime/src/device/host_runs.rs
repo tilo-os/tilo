@@ -104,8 +104,10 @@ pub(super) fn settling(
             // Their workspaces, listed now that theirs is held: what this device offers their
             // keys, and what their own tilo reads.
             drop(workspaces.workspaces());
-            asked.serve_at_root(&workspaces, (*tickets).clone());
-            tracing::info!(workspace = %own, "serving at-root asks for person's workspace");
+            if super::services::holds_root_for_person(cert.user_public_key) {
+                asked.serve_at_root(&workspaces, (*tickets).clone());
+                tracing::info!(workspace = %own, "serving at-root asks for person's workspace");
+            }
             super::first_workspace::hold_person(workspaces.copies(), &cert).await?;
             Ok(true)
         })
