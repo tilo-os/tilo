@@ -3863,6 +3863,7 @@ view page_dialog(p: Page, answer_text: State<Text>) {
                     .some(if ask.kind == "prompt" { answer_text } else { "" }),
                 )
                 .then(refresh_page(p))
+            on act_secondary: answer_page_dialog(p, ask.request, false).then(refresh_page(p))
             on dismiss: answer_page_dialog(p, ask.request, false).then(refresh_page(p))
         }
     }
