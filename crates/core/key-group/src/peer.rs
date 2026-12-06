@@ -414,8 +414,11 @@ impl GroupPeer {
         else {
             return Ok(None);
         };
-        let mut peer = Self::restore(workspace, signer, &bytes, vault)?;
+        let (mut peer, migrated) = Self::restore_inner(workspace, signer, &bytes, vault)?;
         peer.states = states;
+        if migrated {
+            peer.save(vault)?;
+        }
         Ok(Some(peer))
     }
 
@@ -636,6 +639,15 @@ impl GroupPeer {
         bytes: &[u8],
         vault: &VaultKey,
     ) -> Result<Self> {
+        Self::restore_inner(workspace, signer, bytes, vault).map(|(peer, _)| peer)
+    }
+
+    fn restore_inner(
+        workspace: WorkspaceId,
+        signer: Box<dyn DeviceSigner>,
+        bytes: &[u8],
+        vault: &VaultKey,
+    ) -> Result<(Self, bool)> {
         let (file, record) = open_file(workspace, bytes, vault)?;
         let device = Ed25519PublicKey::from_bytes(signer.device_public_key());
         let owner = match &record {
@@ -653,31 +665,71 @@ impl GroupPeer {
         if owner.is_some_and(|owner| owner != device.as_bytes()) {
             return Err(Error::OtherDevice);
         }
-        Ok(Self {
-            workspace,
-            device,
-            signer,
-            record,
-            head: file.head,
-            branch: file.branch,
-            lost: file.lost,
-            parent: file.parent,
-            genesis: file.genesis,
-            genesis_frame: file.genesis_frame,
-            seen_epoch: file.seen_epoch,
-            welcome_outsiders: Vec::new(),
-            requests: file
-                .requests
-                .into_iter()
-                .map(|request| (request.device, request))
-                .collect(),
-            outbox: file.outbox,
-            orphaned: ContentKeyring::from_wire(file.orphaned)?,
-            states: None,
-            issued: file.issued,
-            unsigned: None,
-            founder: None,
-        })
+        let mut orphaned = ContentKeyring::from_wire(file.orphaned)?;
+        if let MemberRecord::Joined(group) = &record
+            && group.ciphersuite() != crate::CIPHERSUITE
+        {
+            orphaned.merge(group.keyring()).ok();
+            tracing::warn!(
+                %workspace,
+                old_suite = ?group.ciphersuite(),
+                new_suite = ?crate::CIPHERSUITE,
+                preserved_epochs = orphaned.len(),
+                "key group uses retired ciphersuite; retiring group while keeping its content keys"
+            );
+            return Ok((
+                Self {
+                    workspace,
+                    device,
+                    signer,
+                    record: MemberRecord::Waiting(Box::new(MemberKey::for_device(&device)?)),
+                    head: None,
+                    branch: Vec::new(),
+                    lost: Vec::new(),
+                    parent: None,
+                    genesis: None,
+                    genesis_frame: None,
+                    seen_epoch: None,
+                    welcome_outsiders: Vec::new(),
+                    requests: BTreeMap::new(),
+                    outbox: Vec::new(),
+                    orphaned,
+                    states: None,
+                    issued: 0,
+                    unsigned: None,
+                    founder: None,
+                },
+                true,
+            ));
+        }
+        Ok((
+            Self {
+                workspace,
+                device,
+                signer,
+                record,
+                head: file.head,
+                branch: file.branch,
+                lost: file.lost,
+                parent: file.parent,
+                genesis: file.genesis,
+                genesis_frame: file.genesis_frame,
+                seen_epoch: file.seen_epoch,
+                welcome_outsiders: Vec::new(),
+                requests: file
+                    .requests
+                    .into_iter()
+                    .map(|request| (request.device, request))
+                    .collect(),
+                outbox: file.outbox,
+                orphaned,
+                states: None,
+                issued: file.issued,
+                unsigned: None,
+                founder: None,
+            },
+            false,
+        ))
     }
 
     /// The content keys of the state `states` keeps for `workspace`, whichever device it names:
@@ -1151,6 +1203,13 @@ impl GroupPeer {
         !self.unshared().is_empty()
     }
 
+    /// Whether this device holds any orphaned content keys from a retired or
+    /// lost group state (even before joining or re-founding a new group).
+    #[must_use]
+    pub fn holds_orphaned_keys(&self) -> bool {
+        !self.orphaned.is_empty()
+    }
+
     /// The content keys of states this device left behind that its group
     /// lacks.
     fn unshared(&self) -> ContentKeyring {
@@ -1262,7 +1321,13 @@ impl GroupPeer {
             Ok(staged) => staged,
             // A key package MLS refuses would hold back every change: drop
             // those requests and commit the removals alone.
-            Err(_) if !joining.is_empty() => {
+            Err(error) if !joining.is_empty() => {
+                tracing::warn!(
+                    workspace = %self.workspace,
+                    %error,
+                    joining = joining.len(),
+                    "MLS stage_commit refused joining key packages"
+                );
                 for (device, _) in std::mem::take(&mut joining) {
                     self.requests.remove(&device);
                     outcome.refused.push(device);
@@ -1396,7 +1461,14 @@ impl GroupPeer {
             };
             match device_key_package(request) {
                 Ok(package) => joining.push((device, package)),
-                Err(_) => outcome.refused.push(device),
+                Err(error) => {
+                    tracing::warn!(
+                        workspace = %self.workspace,
+                        %error,
+                        "group access request key package refused"
+                    );
+                    outcome.refused.push(device);
+                }
             }
         }
         for device in &outcome.refused {
@@ -2050,6 +2122,81 @@ mod format_tests {
         assert!(
             GroupPeer::restore(workspace, Box::new(key), &exported, &vault).is_ok(),
             "state of this build reads as before"
+        );
+    }
+
+    #[test]
+    fn retired_ciphersuite_group_migrates_to_current_suite_keeping_content_keys() {
+        let vault = VaultKey::new([9; 32]);
+        let founder_key = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+        let joiner_key = ed25519_dalek::SigningKey::from_bytes(&[12; 32]);
+        let founder_pub = Ed25519PublicKey::from_bytes(founder_key.verifying_key().to_bytes());
+        let joiner_pub = Ed25519PublicKey::from_bytes(joiner_key.verifying_key().to_bytes());
+        let workspace = WorkspaceId::new();
+        let artifact = collab_types::ArtifactId::new();
+
+        // Build a peer whose joined group runs under the retired classical suite
+        // and seal content under it.
+        let mut peer =
+            GroupPeer::waiting(None, workspace, Box::new(founder_key.clone()), &vault).unwrap();
+        let classical_suite =
+            openmls::prelude::Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+        let classical_group = KeyGroup::found_with_ciphersuite(
+            workspace,
+            MemberKey::for_device(&founder_pub).unwrap(),
+            [0x42; 32],
+            classical_suite,
+        )
+        .unwrap();
+        let (old_meta, old_ciphertext) = classical_group
+            .seal_content(
+                artifact,
+                collab_types::ContentRetention::Delta,
+                b"pre-pq secret note",
+            )
+            .unwrap();
+        peer.record = MemberRecord::Joined(Box::new(classical_group));
+        peer.genesis = Some([0x42; 32]);
+        let exported = peer.export_sealed(&vault).unwrap();
+
+        // Restoring retires the classical group into Waiting while preserving
+        // its content keys in `orphaned`.
+        let mut restored =
+            GroupPeer::restore(workspace, Box::new(founder_key), &exported, &vault).unwrap();
+        assert!(!restored.knows_group());
+        assert!(restored.holds_orphaned_keys());
+        assert_eq!(
+            restored
+                .orphaned
+                .open(workspace, artifact, &old_meta, &old_ciphertext)
+                .unwrap()
+                .as_slice(),
+            b"pre-pq secret note"
+        );
+
+        // Re-founding uses the current hybrid PQ suite and admits a new hybrid PQ peer
+        // with the preserved historical content keys.
+        assert!(restored.found_now(&vault).unwrap());
+        assert!(restored.holds_unshared_keys());
+        let mut joiner = GroupPeer::waiting(None, workspace, Box::new(joiner_key), &vault).unwrap();
+        let request = joiner.access_request_now(1, true, &vault).unwrap().unwrap();
+        assert!(restored.learn_request(request).unwrap());
+        let allowed = BTreeSet::from([founder_pub, joiner_pub]);
+        let outcome = restored.reconcile_now(&allowed, &vault).unwrap();
+        assert_eq!(outcome.admitted, vec![joiner_pub]);
+        assert!(outcome.refused.is_empty());
+
+        for frame in restored.outbox().to_vec() {
+            joiner.receive(frame, &allowed, &vault).unwrap();
+        }
+        assert_eq!(
+            joiner
+                .keyring()
+                .unwrap()
+                .open(workspace, artifact, &old_meta, &old_ciphertext)
+                .unwrap()
+                .as_slice(),
+            b"pre-pq secret note"
         );
     }
 }

@@ -2388,7 +2388,9 @@ impl WorkspaceKeys {
         // A group other than the workspace's own is created by a device that needs its keys: one
         // taken up only because another device asked leaves the creating to the asker, which
         // reads it too, and joins whatever it makes.
-        let needed = entry.wanted || self.directory.carrier(workspace) == workspace;
+        let needed = entry.wanted
+            || entry.peer.holds_orphaned_keys()
+            || self.directory.carrier(workspace) == workspace;
         if !needed || !self.creates(workspace, wall) {
             return;
         }

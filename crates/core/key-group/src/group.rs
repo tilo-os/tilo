@@ -168,6 +168,30 @@ impl KeyGroup {
         Self::created(workspace, owner, group)
     }
 
+    #[cfg(test)]
+    pub(crate) fn found_with_ciphersuite(
+        workspace: WorkspaceId,
+        owner: MemberKey,
+        genesis: [u8; 32],
+        suite: Ciphersuite,
+    ) -> Result<Self> {
+        let config = MlsGroupCreateConfig::builder()
+            .ciphersuite(suite)
+            .capabilities(Capabilities::new(None, Some(&[suite]), None, None, None))
+            .use_ratchet_tree_extension(true)
+            .wire_format_policy(MIXED_PLAINTEXT_WIRE_FORMAT_POLICY)
+            .build();
+        let group = MlsGroup::new_with_group_id(
+            &owner.provider,
+            &owner.signer,
+            &config,
+            GroupId::from_slice(&genesis),
+            owner.credential_with_key(),
+        )
+        .map_err(Error::openmls)?;
+        Self::created(workspace, owner, group)
+    }
+
     /// The digest of the genesis frame this group was founded by, as every
     /// member's MLS group context carries it. `None` for a group named at
     /// random, as groups were before they were named after their genesis.
@@ -222,6 +246,12 @@ impl KeyGroup {
     /// Every content key this member holds.
     pub fn keyring(&self) -> &ContentKeyring {
         &self.keyring
+    }
+
+    /// The MLS ciphersuite this group runs under.
+    #[must_use]
+    pub fn ciphersuite(&self) -> Ciphersuite {
+        self.group.ciphersuite()
     }
 
     /// Seal an op payload for `artifact` under the current epoch's content
