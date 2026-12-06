@@ -91,7 +91,13 @@ impl HostConnections for Apps {
 
     fn runs(&self, workspace: &str, app: &str) -> bool {
         if crate::device::package_runs::runs_in_process(app) && !self.keeps_its_own_process(app) {
-            return self.connectors.runs(app, workspace);
+            if self.connectors.runs(app, workspace) {
+                return true;
+            }
+            if self.connectors.has_ended(app, workspace) {
+                return false;
+            }
+            return self.instances.no_view_running(app, workspace) > 0;
         }
         self.launched.no_window_running(app, workspace, None)
     }
@@ -194,6 +200,9 @@ impl Apps {
         holder: &str,
     ) -> Result<(), String> {
         if crate::device::package_runs::runs_in_process(app) && !self.keeps_its_own_process(app) {
+            if self.instances.no_view_running(app, workspace) > 0 {
+                return Ok(());
+            }
             // A tilolang app's outside connection is its origin's connector.
             if crate::device::package_runs::origin_of(app)?.is_none() {
                 return Err(format!(

@@ -310,6 +310,13 @@ impl Connectors {
             .any(|(of, _, inside)| of == app && inside == workspace)
     }
 
+    /// Whether a connector of `app` in `workspace` ended on its own since the last start or read.
+    pub(crate) fn has_ended(&self, app: &str, workspace: &str) -> bool {
+        self.deaths
+            .lock_recover()
+            .contains_key(&(workspace.to_owned(), app.to_owned()))
+    }
+
     /// What a connector of `app` in `workspace` that ended on its own said of why, and how long
     /// it ran: `None` when it did not end on its own since the last start.
     pub(crate) fn ended(
