@@ -277,20 +277,14 @@ view start_cards() {
                 ui.Card(title: "Notes") {
                     row(gap: .related, align: .center) {
                         ui.Icon(.file_text, size: .large)
-                        stack(gap: .tight) {
-                            ui.Text("Notes", role: .label)
-                            ui.Text("Write ideas down", role: .caption, secondary: true)
-                        }
+                        ui.Text("Write ideas down", role: .caption, secondary: true)
                     }
                     on activate: session.launchpad(card: "notes")
                 }
                 ui.Card(title: "Tasks") {
                     row(gap: .related, align: .center) {
                         ui.Icon(.list_checks, size: .large)
-                        stack(gap: .tight) {
-                            ui.Text("Tasks", role: .label)
-                            ui.Text("Write down what needs doing", role: .caption, secondary: true)
-                        }
+                        ui.Text("Write down what needs doing", role: .caption, secondary: true)
                     }
                     on activate: session.launchpad(card: "tasks")
                 }
@@ -299,30 +293,21 @@ view start_cards() {
                 ui.Card(title: "Connect an agent") {
                     row(gap: .related, align: .center) {
                         ui.Icon(.bot, size: .large)
-                        stack(gap: .tight) {
-                            ui.Text("Connect an agent", role: .label)
-                            ui.Text("Let an agent work here", role: .caption, secondary: true)
-                        }
+                        ui.Text("Let an agent work here", role: .caption, secondary: true)
                     }
                     on activate: session.launchpad(card: "agent")
                 }
                 ui.Card(title: "Invite people") {
                     row(gap: .related, align: .center) {
                         ui.Icon(.user_plus, size: .large)
-                        stack(gap: .tight) {
-                            ui.Text("Invite people", role: .label)
-                            ui.Text("Work on this with someone", role: .caption, secondary: true)
-                        }
+                        ui.Text("Work on this with someone", role: .caption, secondary: true)
                     }
                     on activate: session.launchpad(card: "invite")
                 }
                 ui.Card(title: "Catch up") {
                     row(gap: .related, align: .center) {
                         ui.Icon(.history, size: .large)
-                        stack(gap: .tight) {
-                            ui.Text("Catch up", role: .label)
-                            ui.Text("See what changed and why", role: .caption, secondary: true)
-                        }
+                        ui.Text("See what changed and why", role: .caption, secondary: true)
                     }
                     on activate: session.launchpad(card: "activity")
                 }
