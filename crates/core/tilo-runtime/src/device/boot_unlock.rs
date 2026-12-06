@@ -42,11 +42,17 @@ use super::workspaces::ServiceWorkspaces;
 
 /// How long a device of the person's that keeps their root has to take up the certificate
 /// before the enrolment says none can be reached.
+///
+/// Over a relay while a newly enrolled machine is still catching up on the person's workspace,
+/// the `asked` write and the root device's `seen` acknowledgement can take well past 30s.
+#[cfg(not(test))]
+const REACHED_WITHIN: Duration = Duration::from_secs(120);
+#[cfg(test)]
 const REACHED_WITHIN: Duration = Duration::from_secs(30);
 
 /// How long one host is given to connect and keep this machine's recovery key before trying
 /// the next candidate or failing with an actionable error.
-const KEEP_RECOVERY_KEY_ATTEMPT: Duration = Duration::from_secs(20);
+const KEEP_RECOVERY_KEY_ATTEMPT: Duration = Duration::from_secs(60);
 
 /// The fact a device publishes about disk unlock under, in its own entry of the person's devices.
 pub(crate) const UNLOCK_FACT: &str = "unlock";
