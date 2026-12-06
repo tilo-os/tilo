@@ -1581,7 +1581,9 @@ action draw_still(p: Project, at: Float) {
             }
             .err(why) => trouble(p, why),
         },
-        .err(why) => trouble(p, why),
+        .err(why) => {
+            if not why.contains("is no op") { trouble(p, why) }
+        }
     }
 }
 
@@ -3317,7 +3319,9 @@ action sample_key(p: Project, c: Clip, at: Float, x: Float, y: Float) {
             }
             .err(why) => trouble(p, why),
         },
-        .err(why) => trouble(p, why),
+        .err(why) => {
+            if not why.contains("is no op") { trouble(p, why) }
+        }
     }
 }
 
@@ -3707,7 +3711,9 @@ action play_cut(p: Project, at: Float, rate: Float) {
             }
             .err(why) => trouble(p, why),
         },
-        .err(why) => trouble(p, why),
+        .err(why) => {
+            if not why.contains("is no op") { trouble(p, why) }
+        }
     }
 }
 
@@ -4394,12 +4400,27 @@ template view editor_workspace(e: Editor, p: Project) {
         content: {
             stack(gap: .related, padding: .related, fill) {
                 // The preview monitor: live composited stream while playing, still frame when
-                // paused, or a clean prompt to add footage when empty.
+                // paused, a clean stage summary when clips are on the timeline, or an empty
+                // prompt when empty.
                 stack(gap: .tight, fill) {
                     if p.live != "" {
                         ui.Image("tilo-live://{p.live}", alt: p.name, fit: .contain, fill)
                     } else if p.still != "" {
                         ui.Image(p.still, alt: p.name, fit: .contain, fill)
+                    } else if not p.clips.is_empty() {
+                        ui.Card(fill) {
+                            stack(gap: .tight, padding: .section, align: .center, fill) {
+                                spacer()
+                                ui.Text(p.name, role: .title)
+                                ui.Text(
+                                    "{p.width}×{p.height} · {p.fps} fps · {clock(head)} / {clock(total(p))}",
+                                    role: .caption,
+                                    secondary: true,
+                                    numeric: true,
+                                )
+                                spacer()
+                            }
+                        }
                     } else {
                         ui.EmptyState(
                             std.say("Nothing to show yet"),
@@ -4408,189 +4429,184 @@ template view editor_workspace(e: Editor, p: Project) {
                             inline: true,
                         )
                     }
-                    if p.job != "" {
-                        row(gap: .tight, align: .center) {
-                            ui.ProgressBar(
-                                value: .some(
-                                    if p.job_total > 0 {
-                                        p.job_done.to_float() / p.job_total.to_float()
-                                    } else { 0.0 },
-                                ),
-                                label: std.say("Rendering the film"),
-                            )
-                            ui.Button(std.say("Stop the render"), icon: .x) {
-                                on press: cancel_render(p)
-                            }
-                        }
-                    }
-                    if p.trouble != "" {
-                        ui.Banner(
-                            std.say("The engine could not do that"),
-                            message: p.trouble,
-                            kind: .error,
-                            action: std.say("Dismiss"),
-                        ) {
-                            on act: clear_trouble(p)
-                        }
-                    }
-                    // The transport bar: frame stepping, J/K/L shuttle, timecode, render range.
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Button(
-                            "",
-                            icon: .chevrons_left,
-                            icon_only: true,
-                            accessible_name: std.say("Jump to the start"),
-                            key: "Home",
-                        ) {
-                            on press: jump_to(p, 0.0).then(set(playhead, 0.0))
-                        }
-                        ui.Button(
-                            "",
-                            icon: .skip_back,
-                            icon_only: true,
-                            accessible_name: std.say("Back a second"),
-                            key: if selected.is_empty() { .some("Shift+Left") } else { .none },
-                        ) {
-                            on press: jump_to(p, (playhead - 1.0).max(0.0))
-                                .then(
-                                    set(playhead, (playhead - 1.0).max(0.0)),
-                                )
-                        }
-                        ui.Button(
-                            "",
-                            icon: .chevron_left,
-                            icon_only: true,
-                            accessible_name: std.say("Back a frame"),
-                            key: if selected.is_empty() { .some("Left") } else { .none },
-                        ) {
-                            on press: jump_to(p, stepped(p, playhead, -1))
-                                .then(
-                                    set(playhead, stepped(p, playhead, -1)),
-                                )
-                        }
-                        // Shuttle: each press the same way doubles the speed, and the
-                        // other way starts again at normal speed that way.
-                        ui.Button(
-                            "",
-                            icon: .rewind,
-                            icon_only: true,
-                            accessible_name: std.say("Play backwards, faster with each press"),
-                            key: "j",
-                        ) {
-                            on press: session(e).then(shuttle(p, playhead, -1.0))
-                        }
-                        if live {
-                            ui.Button(
-                                "",
-                                icon: .pause,
-                                icon_only: true,
-                                role: .primary,
-                                accessible_name: std.say("Pause"),
-                                key: "Space",
-                            ) {
-                                on press: pause_cut(p)
-                            }
-                        } else {
-                            ui.Button(
-                                "",
-                                icon: .play,
-                                icon_only: true,
-                                role: .primary,
-                                accessible_name: std.say("Play the cut"),
-                                key: "Space",
-                            ) {
-                                on press: session(e).then(play_cut(p, playhead, 1.0))
-                            }
-                        }
-                        ui.Button(
-                            "",
-                            icon: .fast_forward,
-                            icon_only: true,
-                            accessible_name: std.say("Play faster with each press"),
-                            key: "l",
-                        ) {
-                            on press: session(e).then(shuttle(p, playhead, 1.0))
-                        }
-                        ui.Button(
-                            "",
-                            icon: .chevron_right,
-                            icon_only: true,
-                            accessible_name: std.say("Forward a frame"),
-                            key: if selected.is_empty() { .some("Right") } else { .none },
-                        ) {
-                            on press: jump_to(p, stepped(p, playhead, 1))
-                                .then(
-                                    set(playhead, stepped(p, playhead, 1)),
-                                )
-                        }
-                        ui.Button(
-                            "",
-                            icon: .skip_forward,
-                            icon_only: true,
-                            accessible_name: std.say("Forward a second"),
-                            key: if selected.is_empty() { .some("Shift+Right") } else { .none },
-                        ) {
-                            on press: jump_to(p, playhead + 1.0).then(set(playhead, playhead + 1.0))
-                        }
-                        ui.Button(
-                            "",
-                            icon: .chevrons_right,
-                            icon_only: true,
-                            accessible_name: std.say("Jump to the end"),
-                            key: "End",
-                        ) {
-                            on press: jump_to(p, total(p)).then(set(playhead, total(p)))
-                        }
-                        if live {
-                            ui.Text(motion_words(p), role: .caption, secondary: true)
-                        }
-                        ui.Text(clock(head), role: .label, numeric: true)
-                        ui.Text(
-                            "/ {clock(total(p))}",
-                            role: .caption,
-                            secondary: true,
-                            numeric: true,
+                }
+                if p.job != "" {
+                    row(gap: .tight, align: .center) {
+                        ui.ProgressBar(
+                            value: .some(
+                                if p.job_total > 0 {
+                                    p.job_done.to_float() / p.job_total.to_float()
+                                } else { 0.0 },
+                            ),
+                            label: std.say("Rendering the film"),
                         )
+                        ui.Button(std.say("Stop the render"), icon: .x) {
+                            on press: cancel_render(p)
+                        }
+                    }
+                }
+                if p.trouble != "" {
+                    ui.Banner(
+                        std.say("The engine could not do that"),
+                        message: p.trouble,
+                        kind: .error,
+                        action: std.say("Dismiss"),
+                    ) {
+                        on act: clear_trouble(p)
+                    }
+                }
+                // The transport bar: frame stepping, J/K/L shuttle, timecode, render range.
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Button(
+                        "",
+                        icon: .chevrons_left,
+                        icon_only: true,
+                        accessible_name: std.say("Jump to the start"),
+                        key: "Home",
+                    ) {
+                        on press: jump_to(p, 0.0).then(set(playhead, 0.0))
+                    }
+                    ui.Button(
+                        "",
+                        icon: .skip_back,
+                        icon_only: true,
+                        accessible_name: std.say("Back a second"),
+                        key: if selected.is_empty() { .some("Shift+Left") } else { .none },
+                    ) {
+                        on press: jump_to(p, (playhead - 1.0).max(0.0))
+                            .then(
+                                set(playhead, (playhead - 1.0).max(0.0)),
+                            )
+                    }
+                    ui.Button(
+                        "",
+                        icon: .chevron_left,
+                        icon_only: true,
+                        accessible_name: std.say("Back a frame"),
+                        key: if selected.is_empty() { .some("Left") } else { .none },
+                    ) {
+                        on press: jump_to(p, stepped(p, playhead, -1))
+                            .then(
+                                set(playhead, stepped(p, playhead, -1)),
+                            )
+                    }
+                    // Shuttle: each press the same way doubles the speed, and the
+                    // other way starts again at normal speed that way.
+                    ui.Button(
+                        "",
+                        icon: .rewind,
+                        icon_only: true,
+                        accessible_name: std.say("Play backwards, faster with each press"),
+                        key: "j",
+                    ) {
+                        on press: session(e).then(shuttle(p, playhead, -1.0))
+                    }
+                    if live {
                         ui.Button(
                             "",
-                            icon: .arrow_right,
+                            icon: .pause,
                             icon_only: true,
-                            accessible_name: std.say("Mark in"),
-                            key: "Shift+I",
+                            role: .primary,
+                            accessible_name: std.say("Pause"),
+                            key: "Space",
                         ) {
-                            on press: mark_in(p, playhead)
+                            on press: pause_cut(p)
                         }
+                    } else {
                         ui.Button(
                             "",
-                            icon: .arrow_left,
+                            icon: .play,
                             icon_only: true,
-                            accessible_name: std.say("Mark out"),
-                            key: "Shift+O",
+                            role: .primary,
+                            accessible_name: std.say("Play the cut"),
+                            key: "Space",
                         ) {
-                            on press: mark_out(p, playhead)
+                            on press: session(e).then(play_cut(p, playhead, 1.0))
                         }
-                        if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
-                            ui.Button(std.say("Clear"), icon: .x, key: "Shift+X") {
-                                on press: clear_marks(p)
-                            }
+                    }
+                    ui.Button(
+                        "",
+                        icon: .fast_forward,
+                        icon_only: true,
+                        accessible_name: std.say("Play faster with each press"),
+                        key: "l",
+                    ) {
+                        on press: session(e).then(shuttle(p, playhead, 1.0))
+                    }
+                    ui.Button(
+                        "",
+                        icon: .chevron_right,
+                        icon_only: true,
+                        accessible_name: std.say("Forward a frame"),
+                        key: if selected.is_empty() { .some("Right") } else { .none },
+                    ) {
+                        on press: jump_to(p, stepped(p, playhead, 1))
+                            .then(
+                                set(playhead, stepped(p, playhead, 1)),
+                            )
+                    }
+                    ui.Button(
+                        "",
+                        icon: .skip_forward,
+                        icon_only: true,
+                        accessible_name: std.say("Forward a second"),
+                        key: if selected.is_empty() { .some("Shift+Right") } else { .none },
+                    ) {
+                        on press: jump_to(p, playhead + 1.0).then(set(playhead, playhead + 1.0))
+                    }
+                    ui.Button(
+                        "",
+                        icon: .chevrons_right,
+                        icon_only: true,
+                        accessible_name: std.say("Jump to the end"),
+                        key: "End",
+                    ) {
+                        on press: jump_to(p, total(p)).then(set(playhead, total(p)))
+                    }
+                    if live {
+                        ui.Text(motion_words(p), role: .caption, secondary: true)
+                    }
+                    ui.Text(clock(head), role: .label, numeric: true)
+                    ui.Text("/ {clock(total(p))}", role: .caption, secondary: true, numeric: true)
+                    ui.Button(
+                        "",
+                        icon: .arrow_right,
+                        icon_only: true,
+                        accessible_name: std.say("Mark in"),
+                        key: "Shift+I",
+                    ) {
+                        on press: mark_in(p, playhead)
+                    }
+                    ui.Button(
+                        "",
+                        icon: .arrow_left,
+                        icon_only: true,
+                        accessible_name: std.say("Mark out"),
+                        key: "Shift+O",
+                    ) {
+                        on press: mark_out(p, playhead)
+                    }
+                    if p.mark_in >= 0.0 or p.mark_out >= 0.0 {
+                        ui.Button(std.say("Clear"), icon: .x, key: "Shift+X") {
+                            on press: clear_marks(p)
                         }
-                        ui.Button(
-                            "",
-                            icon: .image,
-                            icon_only: true,
-                            accessible_name: std.say("Frame"),
-                        ) {
-                            on press: preview(p, playhead)
-                        }
-                        if let s = e.playing {
-                            if let out = s.outputs.find(x -> x.device != "") {
-                                ui.LevelMeter(
-                                    source: out.device,
-                                    output: true,
-                                    running: live,
-                                    label: std.say("What the cut plays through"),
-                                )
-                            }
+                    }
+                    ui.Button(
+                        "",
+                        icon: .image,
+                        icon_only: true,
+                        accessible_name: std.say("Frame"),
+                    ) {
+                        on press: preview(p, playhead)
+                    }
+                    if let s = e.playing {
+                        if let out = s.outputs.find(x -> x.device != "") {
+                            ui.LevelMeter(
+                                source: out.device,
+                                output: true,
+                                running: live,
+                                label: std.say("What the cut plays through"),
+                            )
                         }
                     }
                 }
@@ -4840,7 +4856,7 @@ template view editor_workspace(e: Editor, p: Project) {
 /// Project settings, delivery format presets, render range and markers.
 template view project_inspector(p: Project) {
     ui.Section(std.say("The cut")) {
-        ui.TextInput(bind: p.name, title: true)
+        ui.TextInput(bind: p.name, placeholder: std.say("Project name"))
         row(gap: .tight, wrap: true) {
             ui.Chip(
                 "1080p 16:9",

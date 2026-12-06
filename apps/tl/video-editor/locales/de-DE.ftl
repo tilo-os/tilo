@@ -1787,6 +1787,8 @@ d-d4536bfd = Verlaufsworte
     .w-cubic-bezier = Kubische Bézier
     .w-spring = Feder
 d-kga7o3ur = Fenster
+    .w-fps = { $width }×{ $height } · { $fps } fps · { $clock } / { $clock2 }
+    .w-project-name = Projektname
     .w-edit = Bearbeiten
     .w-select-all-clips = Alle Clips auswählen
     .w-copy = Kopieren
@@ -2783,6 +2785,8 @@ d-uog5ccgf = Spuren leiser~present
 d-i6lazdy2 = Marke umbenennen~present
 
 d-bi2ut6h2 = Schnittbereich
+    .w-fps = { $width }×{ $height } · { $fps } fps · { $clock } / { $clock2 }
+    .w-project-name = Projektname
     .w-edit = Bearbeiten
     .w-select-all-clips = Alle Clips auswählen
     .w-copy = Kopieren

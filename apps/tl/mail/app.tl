@@ -3066,7 +3066,7 @@ view conversation(t: Thread) {
                     }
                     stack(fill, gap: .none) {
                         conversation_meta(t, is_snoozed)
-                        stack(fill: 1.0) {
+                        ui.Scroll(fill_height: true) {
                             expandable_messages(t, all_expanded)
                         }
                     }
@@ -3077,7 +3077,7 @@ view conversation(t: Thread) {
                         trash_offer(t)
                     }
                     conversation_meta(t, is_snoozed)
-                    stack(fill: 1.0) {
+                    ui.Scroll(fill_height: true) {
                         expandable_messages(t, all_expanded)
                     }
                 }

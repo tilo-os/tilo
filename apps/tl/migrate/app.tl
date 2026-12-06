@@ -780,13 +780,20 @@ view run_status(g: Migration) {
 /// An item of the source as a row: whether it is chosen, what it is, how many things it holds
 /// and what the review says of it.
 view item_row(g: Migration, x: Item) {
-    row(
-        x.title,
-        checkbox: x.chosen,
-        check: choose(g, x),
-        secondary: if x.note != "" { x.note },
-        meta: if x.count > 0 { "{x.count} {x.counts}" },
-    )
+    row(gap: .tight, align: .center) {
+        ui.Checkbox(bind: x.chosen) {
+            on check: choose(g, x)
+        }
+        stack(fill) {
+            text(x.title)
+            if x.note != "" {
+                text(x.note, role: .caption, secondary: true)
+            }
+        }
+        if x.count > 0 {
+            text("{x.count} {x.counts}", role: .caption, secondary: true, numeric: true)
+        }
+    }
 }
 
 /// A run as a row: its title, how many things it brought in, and taking it back.
