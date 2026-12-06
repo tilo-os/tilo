@@ -635,7 +635,8 @@ d-u2tma44r = Gerätebereich
 d-2abiywd2 = Kachel-Editor
     .w-customise-the-panel = Bedienfeld anpassen
     .w-panel-controls = Kacheln des Bedienfelds
-    .w-move-to-the-front = { $control_label } nach vorn holen
+    .w-move-up = { $control_label } nach oben verschieben
+    .w-move-down = { $control_label } nach unten verschieben
     .w-hide = { $control_label } ausblenden
     .w-not-on-the-panel = Nicht auf dem Panel
     .w-show = { $control_label } einblenden
@@ -858,6 +859,7 @@ d-uvwnwa4d = Agenten-Chip
 d-teccuwja = Schnelleinstellungen
 
 d-dd3gpi64 = Steuerungskachel
+    .w-hide = { $control_label } ausblenden
 
 d-vzdj2kff = Dreh-Kachel
     .w-rotation-lock = Drehsperre

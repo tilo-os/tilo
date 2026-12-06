@@ -100,26 +100,34 @@ view quick_settings_panel(fill_height: Bool, compact: Bool) {
 }
 
 /// One of the panel's tiles, by the name the person's setting keeps it under: the panel draws the
-/// controls it lists and nothing else, so a tile taken off is really gone.
+/// controls it lists and nothing else, so a tile taken off is really gone. Right-clicking any tile
+/// lets the person hide it directly.
 view control_tile(control: Text) {
-    if control == "wifi" {
-        wifi_tile()
-    } else if control == "bluetooth" {
-        bluetooth_tile()
-    } else if control == "vpn" {
-        vpn_tile()
-    } else if control == "night_light" {
-        night_light_tile()
-    } else if control == "airplane_mode" {
-        airplane_tile()
-    } else if control == "mobile_data" {
-        mobile_tile()
-    } else if control == "do_not_disturb" {
-        quiet_tile()
-    } else if control == "rotation_lock" {
-        rotation_tile()
-    } else if control == "power_mode" {
-        power_mode_tile()
+    layers {
+        ui.ContextMenu {
+            ui.MenuItem("Hide {control_label(control)}", icon: .eye_off) {
+                on choose: device.hide_control(device.quick_settings, control: control)
+            }
+        }
+        if control == "wifi" {
+            wifi_tile()
+        } else if control == "bluetooth" {
+            bluetooth_tile()
+        } else if control == "vpn" {
+            vpn_tile()
+        } else if control == "night_light" {
+            night_light_tile()
+        } else if control == "airplane_mode" {
+            airplane_tile()
+        } else if control == "mobile_data" {
+            mobile_tile()
+        } else if control == "do_not_disturb" {
+            quiet_tile()
+        } else if control == "rotation_lock" {
+            rotation_tile()
+        } else if control == "power_mode" {
+            power_mode_tile()
+        }
     }
 }
 
@@ -1283,6 +1291,9 @@ view controls_editor() {
     if open {
         ui.Section("Panel controls") {
             for c in qs.controls {
+                let prev = control_prev(qs.controls, c)
+                let next_after = control_after_next(qs.controls, c)
+                let is_last = qs.controls.last() == .some(c)
                 ui.ListRow(
                     control_label(c),
                     icon: if c == "bluetooth" {
@@ -1302,19 +1313,36 @@ view controls_editor() {
                     } else if c == "power_mode" { .gauge } else { .wifi },
                 ) {
                     trailing: {
-                        row(gap: .related, align: .center) {
-                            ui.Button(
-                                "Move {control_label(c)} to the front",
-                                icon: .arrow_up,
-                                icon_only: true,
-                                size: .small,
-                                role: .plain,
-                            ) {
-                                on press: device.move_control(
-                                    device.quick_settings,
-                                    control: c,
-                                    before: qs.controls.first(),
-                                )
+                        row(gap: .tight, align: .center) {
+                            if let before_c = prev {
+                                ui.Button(
+                                    "Move {control_label(c)} up",
+                                    icon: .arrow_up,
+                                    icon_only: true,
+                                    size: .small,
+                                    role: .plain,
+                                ) {
+                                    on press: device.move_control(
+                                        device.quick_settings,
+                                        control: c,
+                                        before: .some(before_c),
+                                    )
+                                }
+                            }
+                            if not is_last {
+                                ui.Button(
+                                    "Move {control_label(c)} down",
+                                    icon: .arrow_down,
+                                    icon_only: true,
+                                    size: .small,
+                                    role: .plain,
+                                ) {
+                                    on press: device.move_control(
+                                        device.quick_settings,
+                                        control: c,
+                                        before: next_after,
+                                    )
+                                }
                             }
                             ui.Button(
                                 "Hide {control_label(c)}",
@@ -1350,6 +1378,35 @@ view controls_editor() {
             }
         }
     }
+}
+
+/// The control immediately before `target` in `controls`, or `.none` when `target` is first.
+fn control_prev(controls: List<Text>, target: Text) -> Option<Text> {
+    let prev: Option<Text> = .none
+    for c in controls {
+        if c == target {
+            return prev
+        }
+        prev = .some(c)
+    }
+    return .none
+}
+
+/// The control two positions after `target` in `controls`, so `move_control(..., before:)` places
+/// `target` right after its immediate successor (or at the end when `.none`).
+fn control_after_next(controls: List<Text>, target: Text) -> Option<Text> {
+    let seen: Int = 0
+    for c in controls {
+        if seen == 2 {
+            return .some(c)
+        }
+        if seen == 1 {
+            seen = 2
+        } else if c == target {
+            seen = 1
+        }
+    }
+    return .none
 }
 
 /// The controls the panel does not show, in the one order they are offered back in.
