@@ -105,6 +105,7 @@ view desktop_frame(a: Layout, s: LayoutStrip, p: LayoutPlace, focused: Bool, lis
 view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool) {
     ui.WindowFrame(
         name: place_title(p),
+        glyph: window_glyph(.some(p)),
         focused: focused,
         lists_actions: lists_the_place(p),
         carries: if p.resource != "" { p.resource } else { the_place(p.key).id() },
@@ -114,6 +115,7 @@ view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool) {
         // window), so every frame's bar can be picked up and carried.
         // A press on the window's bar brings it forward, the keyboard in it.
         on press: session.activate(place: the_place(p.key))
+        on menu(at): bar_menu(.some(p), at)
         controls: {
             frame_buttons(a, p, focused and lists)
         }
@@ -173,7 +175,19 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
             role: .bar,
             target: menu_resource(p, lists),
         ) {
+            if let s = strip {
+                if s.maximized {
+                    ui.MenuItem("Restore", icon: .minimize_2) {
+                        on choose: session.maximize_strip(strip: the_strip(s.key), on: false)
+                    }
+                } else {
+                    ui.MenuItem("Maximize", icon: .maximize_2) {
+                        on choose: session.maximize_strip(strip: the_strip(s.key), on: true)
+                    }
+                }
+            }
             if a.rows.len() > 1 {
+                ui.MenuSeparator()
                 for r in a.rows {
                     if r.key != strip_row(a, p.strip) {
                         ui.MenuItem(r.name, icon: .navigation) {
@@ -181,6 +195,10 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
                         }
                     }
                 }
+            }
+            ui.MenuSeparator()
+            ui.MenuItem("Close", icon: .x) {
+                on choose: session.close(place: the_place(p.key))
             }
         }
         if shell.window_buttons != .macos and shell.window_buttons != .frameless {

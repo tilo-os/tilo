@@ -578,7 +578,19 @@ view network_section() {
                     stack(gap: .tight) {
                         ui.Text("Enter the password for {n.name}", role: .caption, secondary: true)
                         row(gap: .related, align: .center, wrap: true) {
-                            ui.TextInput(bind: password, placeholder: "Password", fill)
+                            ui.TextInput(
+                                bind: password,
+                                placeholder: "Password",
+                                secret: true,
+                                fill,
+                            ) {
+                                on submit: device.connect_wifi(
+                                    device.network,
+                                    password_for,
+                                    password,
+                                )
+                                on cancel: set(password_for, "")
+                            }
                             ui.Button(
                                 "Join",
                                 role: .primary,
@@ -616,7 +628,19 @@ view network_section() {
                     )
                     row(gap: .related, align: .center, wrap: true) {
                         ui.TextInput(bind: hidden_name, placeholder: "Network name", fill)
-                        ui.TextInput(bind: hidden_password, placeholder: "Password", fill)
+                        ui.TextInput(
+                            bind: hidden_password,
+                            placeholder: "Password",
+                            secret: true,
+                            fill,
+                        ) {
+                            on submit: device.connect_hidden_wifi(
+                                device.network,
+                                hidden_name,
+                                hidden_password,
+                            )
+                            on cancel: set(hidden, false)
+                        }
                         ui.Button(
                             "Join",
                             role: .primary,

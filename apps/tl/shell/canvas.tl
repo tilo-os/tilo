@@ -417,12 +417,15 @@ fn place_carries(p: LayoutPlace) -> Text {
 view framed_place(a: Layout, p: LayoutPlace, lists: Bool) {
     ui.WindowFrame(
         name: place_title(p),
+        glyph: window_glyph(.some(p)),
+        focused: p.key == front_place(a),
         carries: place_carries(p),
         lists_actions: lists_the_place(p),
         fill,
     ) {
         // A press on the window's bar brings it forward, the keyboard in it.
         on press: session.activate(place: the_place(p.key))
+        on menu(at): bar_menu(.some(p), at)
         controls: {
             place_controls(a, p, lists)
         }

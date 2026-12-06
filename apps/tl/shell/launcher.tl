@@ -309,7 +309,9 @@ agents action launcher_query(text: Text) {
 /// under it — opens the first row the text finds, or searches everywhere for it.
 action choose_launcher_row(choice: Text, current: Bool) {
     let kind = choice.split(":").at(0) ?? ""
-    let argument = choice.split(":").at(1) ?? ""
+    let argument = if choice.contains(":") {
+        choice.slice(kind.len() + 1, choice.len())
+    } else { "" }
     if kind == "app" {
         session.open_app(app: argument)
         close_launcher()
@@ -337,6 +339,8 @@ action choose_launcher_row(choice: Text, current: Bool) {
         } else if argument == "workspaces" {
             open_surface("workspaces")
         } else if argument == "notifications" { open_surface("centre") }
+    } else if kind == "level" {
+        open_surface("quick")
     } else if kind != "group" {
         // What was typed, with no row under it: the search's own first row when its rows are for
         // this text — what the person typed, never a query the search answered before it — else
