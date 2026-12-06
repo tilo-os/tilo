@@ -1504,6 +1504,7 @@ action list_groups(m: Messages) (icon: .users, label: "List private groups") {
     s.choice = ""
     s.pages = []
     s.group = ""
+    s.group_change_job = ""
     let st = status_of(.some(s))
     let jobs: List<Text> = []
     for a in service_accounts() {
@@ -1541,6 +1542,7 @@ action read_group_membership(m: Messages, service: Text, account: Text, group: T
     s.group_service = service
     s.group_account = account
     s.group = group
+    s.group_change_job = ""
     let ask = json.encode(GroupAsk(service: service, account: account, group: group))
     match engine.start("group", ask) {
         .ok(job) => {
@@ -1636,9 +1638,7 @@ action send_to_group(m: Messages, d: Draft) uses random (
             ),
             done: j -> group_sent(m, d, j),
         ) {
-            .ok(job) => {
-                s.group_history_job = job
-            }
+            .ok(job) => {}
             .err(why) => {
                 s.refused = "unavailable"
             }

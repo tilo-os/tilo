@@ -3173,7 +3173,8 @@ template view expandable_messages(t: Thread, all_expanded: Bool) {
 /// A message inside a multi-message conversation that can fold to a compact sender + preview row.
 view foldable_message(m: Message, initially_open: Bool, force_open: Bool) {
     state toggled: Bool = false
-    let is_open = force_open or if toggled { not initially_open } else { initially_open }
+    let base = force_open or initially_open
+    let is_open = if toggled { not base } else { base }
     if is_open {
         stack(gap: .tight) {
             row(distribute: .end) {

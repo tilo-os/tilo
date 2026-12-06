@@ -1122,7 +1122,14 @@ action repeat_every(e: Event, every: Int) (group: "Repeat", icon: .repeat, label
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require every >= 1 "It repeats at least once"
-    repeat_rule(e, e.repeat, every: every)
+    repeat_rule(
+        e,
+        e.repeat,
+        every: every,
+        until: e.recurrence_until,
+        count: e.recurrence_count,
+        weekdays: e.recurrence_weekdays,
+    )
 }
 
 /// The last day it repeats by, or none for a series that does not end.
@@ -1134,7 +1141,14 @@ action repeat_until(e: Event, until: Option<Date>) (
 ) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    repeat_rule(e, e.repeat, until: until)
+    repeat_rule(
+        e,
+        e.repeat,
+        every: e.recurrence_every,
+        until: until,
+        count: e.recurrence_count,
+        weekdays: e.recurrence_weekdays,
+    )
 }
 
 /// The last day it repeats by, as the day a moment names.
@@ -1150,7 +1164,14 @@ action repeat_until_at(e: Event, at: Time) uses time (
 action repeat_count(e: Event, count: Option<Int>) (group: "Repeat", icon: .hash, label: "Times") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    repeat_rule(e, e.repeat, count: count)
+    repeat_rule(
+        e,
+        e.repeat,
+        every: e.recurrence_every,
+        until: e.recurrence_until,
+        count: count,
+        weekdays: e.recurrence_weekdays,
+    )
 }
 
 /// Repeats an event as many times as the person typed.
@@ -2040,7 +2061,7 @@ fn rule_of(e: Event) -> Text {
             if e.recurrence_every > 1 { "INTERVAL={e.recurrence_every}" } else { "" },
             if let u = e.recurrence_until { "UNTIL={stamp_day(u)}" } else { "" },
             if let n = e.recurrence_count { "COUNT={n}" } else { "" },
-            if e.recurrence_weekdays.is_empty() {
+            if e.recurrence_weekdays.is_empty() or freq.contains("BYDAY=") {
                 ""
             } else {
                 "BYDAY={e.recurrence_weekdays.sort_by(d -> d).join(",")}"

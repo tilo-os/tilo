@@ -41,7 +41,9 @@ template view workbook_page(
     state rename_text: Text = ""
     state coloring: Bool = false
     state settings_open: Bool = false
-    let shown = open_sheet ?? w.sheets.first()
+    let shown = if let o = open_sheet {
+        w.sheets.find(x -> x == o) ?? w.sheets.first()
+    } else { w.sheets.first() }
     if let s = shown {
         // The workbook as the engine reads it, and what each of its cells shows.
         let book = book_of(w.sheets.map(x -> sheet_input(x)), currency_code(w.currency))

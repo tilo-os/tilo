@@ -991,23 +991,25 @@ action replace_in_file(
 
 fn replaced(text: Text, needle: Text, with: Text, case: Bool, word: Bool) -> Text {
     if case {
-        if word { replace_whole(text, needle, with) } else { text.replace(needle, with) }
-    } else { replace_folded(text, needle, with, 0) }
+        if word { replace_whole(text, needle, with, 0) } else { text.replace(needle, with) }
+    } else {
+        replace_folded(text, needle, with, word, 0)
+    }
 }
 
-fn replace_folded(text: Text, needle: Text, with: Text, from: Int) -> Text {
-    let at = where_in(text.lower(), needle.lower(), false, from)
+fn replace_folded(text: Text, needle: Text, with: Text, word: Bool, from: Int) -> Text {
+    let at = where_in(text.lower(), needle.lower(), word, from)
     if let at = at {
         let next = "{text.slice(0, at)}{with}{text.slice(at + needle.len(), text.len())}"
-        replace_folded(next, needle, with, at + with.len())
+        replace_folded(next, needle, with, word, at + with.len())
     } else { text }
 }
 
-fn replace_whole(text: Text, needle: Text, with: Text) -> Text {
-    let at = where_in(text, needle, true, 0)
+fn replace_whole(text: Text, needle: Text, with: Text, from: Int) -> Text {
+    let at = where_in(text, needle, true, from)
     if let at = at {
         let next = "{text.slice(0, at)}{with}{text.slice(at + needle.len(), text.len())}"
-        replace_whole(next, needle, with)
+        replace_whole(next, needle, with, at + with.len())
     } else { text }
 }
 

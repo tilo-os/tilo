@@ -1906,7 +1906,9 @@ view unread(all: Conversations) {
     let needing = all.channels.flat_map(
         x -> match x {
             c: Category => unread_in(c),
-            ch: TextChannel => if first_unseen(ch) != .none { [ch] } else { [] },
+            ch: TextChannel => if not ch.archived and first_unseen(ch) != .none {
+                [ch]
+            } else { [] },
             v: VoiceChannel => [],
             d: Direct => if d.people.contains(invoker) and first_unseen(d) != .none {
                 [d]
@@ -1939,7 +1941,9 @@ view unread(all: Conversations) {
 fn unread_in(c: Category) -> List<TextChannel | Direct> {
     c.channels.flat_map(
         x -> match x {
-            ch: TextChannel => if first_unseen(ch) != .none { [ch] } else { [] },
+            ch: TextChannel => if not ch.archived and first_unseen(ch) != .none {
+                [ch]
+            } else { [] },
             v: VoiceChannel => [],
         },
     )
