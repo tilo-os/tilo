@@ -47,51 +47,53 @@ template view workbook_page(
         let book = book_of(w.sheets.map(x -> sheet_input(x)), currency_code(w.currency))
         let rows = shown_sheet(values_of(book), s.name)
         let cells = shown_cells(rows)
-        std.page(w, canvas: true, fill: true) {
-            header: {
+        ui.NavShell(content_kind: .page, title: meta(w).title) {
+            actions: {
                 workbook_bar(w, s, area, formulas, panel, jumping, settings_open)
             }
-            ui.Docked(fill: 1.0) {
-                content: {
-                    stack(fill: 1.0) {
-                        formula_bar(w, s, area, typed, jumping)
-                        if typed.starts_with("=") {
-                            formula_hint_bar(typed)
-                        }
-                        if s.filter_col != "" and s.filter_value != "" {
-                            ui.Banner(
-                                "Filtered by column {s.filter_col} containing “{s.filter_value}”",
-                                kind: .info,
-                                icon: .list_filter,
-                                action: "Clear filter",
-                            ) {
-                                on act: clear_filter(s)
+            content: {
+                ui.Docked(fill: 1.0) {
+                    content: {
+                        stack(fill: 1.0) {
+                            formula_bar(w, s, area, typed, jumping)
+                            if typed.starts_with("=") {
+                                formula_hint_bar(typed)
                             }
-                        }
-                        if s.frozen_rows > 0 or s.frozen_cols > 0 {
-                            row(gap: .related, align: .center, padding: .tight) {
-                                ui.Icon(.pin, size: .small, secondary: true)
-                                text(
-                                    "Frozen: {s.frozen_rows} rows, {s.frozen_cols} cols",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                                spacer()
-                                ui.Button("Unfreeze", icon: .x, size: .small, role: .plain) {
-                                    on press: set_freeze(s, 0, 0)
+                            if s.filter_col != "" and s.filter_value != "" {
+                                ui.Banner(
+                                    "Filtered by column {s.filter_col} containing “{s.filter_value}”",
+                                    kind: .info,
+                                    icon: .list_filter,
+                                    action: "Clear filter",
+                                ) {
+                                    on act: clear_filter(s)
+                                }
+                            }
+                            if s.frozen_rows > 0 or s.frozen_cols > 0 {
+                                row(gap: .related, align: .center, padding: .tight) {
+                                    ui.Icon(.pin, size: .small, secondary: true)
+                                    text(
+                                        "Frozen: {s.frozen_rows} rows, {s.frozen_cols} cols",
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                    spacer()
+                                    ui.Button("Unfreeze", icon: .x, size: .small, role: .plain) {
+                                        on press: set_freeze(s, 0, 0)
+                                    }
+                                }
+                            }
+                            row(fill) {
+                                sheet_grid(w, s, area, typed, cells, formulas)
+                                if panel != "" {
+                                    side_panel(w, s, area, panel, book)
                                 }
                             }
                         }
-                        row(fill) {
-                            sheet_grid(w, s, area, typed, cells, formulas)
-                            if panel != "" {
-                                side_panel(w, s, area, panel, book)
-                            }
-                        }
                     }
-                }
-                foot: {
-                    workbook_tabs(w, s, open_sheet, area, renaming, rename_text, coloring, book)
+                    foot: {
+                        workbook_tabs(w, s, open_sheet, area, renaming, rename_text, coloring, book)
+                    }
                 }
             }
         }
