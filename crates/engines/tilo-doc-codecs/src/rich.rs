@@ -1717,7 +1717,7 @@ mod tests {
             0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
         ];
         let mut blobs = tilo_content::ContentInputs::new();
-        let hash = blobs.add(png.clone());
+        let hash = blobs.add(png);
         let blob_url = format!("{BLOB_SCHEME}{hash}");
 
         let mut blocks = blocks_of_markdown(&format!(
