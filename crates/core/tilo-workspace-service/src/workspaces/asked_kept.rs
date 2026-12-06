@@ -659,6 +659,22 @@ impl Workspaces {
                 break ended;
             }
         };
+        let final_state = self.asked_record(workspace, invocation).await;
+        let member_link_up = tilo_server_protocol::WorkspaceId::parse(workspace)
+            .and_then(|id| self.member_link(id).map(|_| id))
+            .is_some();
+        tracing::warn!(
+            %workspace,
+            %invocation,
+            ?ended,
+            reached,
+            kept = final_state.is_some(),
+            seen = ?final_state.as_ref().and_then(|k| k.seen.as_ref()),
+            taken = ?final_state.as_ref().and_then(|k| k.taken.as_ref()),
+            has_outcome = final_state.as_ref().is_some_and(|k| k.outcome.is_some()),
+            member_link_up,
+            "an asked call kept for the root ended without a terminal outcome"
+        );
         // Ended here: the record says so, so no device that keeps the root takes it up after.
         store.settle_for(
             invocation,

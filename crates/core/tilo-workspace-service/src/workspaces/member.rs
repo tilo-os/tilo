@@ -848,7 +848,21 @@ impl HostedWorkspace {
         ) {
             Ok(seen) => seen.changed || seen.metadata_changed,
             Err(error) => {
-                tracing::debug!(
+                let (app, doc, seq) = match message {
+                    NeighbourMsg::AppDocument {
+                        app_id,
+                        document_id,
+                        envelope,
+                        ..
+                    } => (app_id.as_str(), document_id.as_str(), envelope.seq),
+                    _ => ("", "", 0),
+                };
+                tracing::warn!(
+                    workspace = %self.workspace(),
+                    author = %hex::encode(&author[..4]),
+                    app,
+                    doc,
+                    seq,
                     %error,
                     "a member copy did not take in what its serving device wrote"
                 );
@@ -2514,7 +2528,7 @@ impl Workspaces {
         if let Some(link) = link
             && let Err(error) = link.send(message)
         {
-            tracing::debug!(%workspace_id, %error, "a member write did not reach the serving device");
+            tracing::warn!(%workspace_id, %error, "a member write did not reach the serving device");
         }
     }
 
