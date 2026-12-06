@@ -1477,7 +1477,17 @@ destructive action delete_channel(from: Conversations | Category, ch: TextChanne
 ) {
     require moderates(invoker) "Only the workspace's moderators delete a channel"
     match from {
-        all: Conversations => all.channels.remove(ch),
+        all: Conversations => {
+            all.channels.remove(ch)
+            for item in all.channels {
+                match item {
+                    cat: Category => cat.channels.remove(ch),
+                    t: TextChannel => {}
+                    v: VoiceChannel => {}
+                    d: Direct => {}
+                }
+            }
+        }
         c: Category => c.channels.remove(ch),
     }
 }
