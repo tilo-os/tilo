@@ -1823,11 +1823,18 @@ action touch_entry(f: Files, path: Text) uses files, time {
 }
 
 /// The entries the list reports as chosen, in the order they stand there.
-action choose(f: Files, paths: List<Text>) uses files {
+action choose(f: Files, paths: List<Text>) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.chosen = paths
     s.selected = paths.last() ?? ""
-    if let last = paths.last() { inspect(f, last) }
+    if let last = paths.last() {
+        inspect(f, last)
+        if s.columns and not workspace_place(last) and not s.listings.any(l -> l.path == last) {
+            if let entry = place_entry(f, last) {
+                if entry.folder { read_listing(f, last) }
+            }
+        }
+    }
 }
 
 /// Chooses every entry the folder shown places: what a press on "Select all" does.
