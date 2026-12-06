@@ -2661,7 +2661,7 @@ fn the_devices_agent(
 fn kept_ask(
     daemon: &Daemon,
     invocation: tilo_actions::InvocationId,
-    receipt: &tilo_actions::remote::InvocationReceipt,
+    asked: &impl std::fmt::Debug,
 ) -> tilo_actions::remote::asked::KeptAsk {
     let deadline = tilo_test_env::hang_deadline();
     loop {
@@ -2673,7 +2673,7 @@ fn kept_ask(
         }
         assert!(
             Instant::now() < deadline,
-            "the call waits for the person: receipt={receipt:?} asks={asks:?}"
+            "the call waits for the person: asked={asked:?} asks={asks:?}"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -2681,10 +2681,10 @@ fn kept_ask(
 
 /// Adding a computer is the person's own act: an agent of theirs that asks for a ticket is
 /// answered none, and the call waits as their asking card, showing the agent that asks. Waiting
-/// for the ticket served last to be taken answers which computer took it, and issues nothing.
+/// for the ticket served last to be taken answers which computer took it, so it waits for them
+/// the same way: the agent is handed no key, label or certificate of it until they say yes.
 #[test]
 fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
-    use tilo_actions::InvocationUpdate;
     use tilo_actions::remote::asked::AskedBy;
     use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
 
@@ -2741,34 +2741,32 @@ fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
         ask.facts.by
     );
 
-    // Waiting for the ticket served last to be taken is no ticket of its own: it is answered by
-    // the ticket server, which serves none, and never handed on to the person.
+    // Waiting for the ticket served last to be taken is theirs to allow too: the agent asks it,
+    // and is handed no computer's key, label or certificate while it waits.
     let waiting = issue(true);
     let invocation = waiting.invocation;
-    provider
+    let receipt = provider
         .invoke(&caller, waiting)
         .wait_timeout(tilo_test_env::hang_bound())
         .ok()
         .flatten()
         .expect("the daemon answers the call")
         .expect("the call is admitted");
-    let until = Instant::now() + Duration::from_secs(30);
-    let ended = loop {
-        if let Some(state) = crate::device::ticket::Tickets::observe(&daemon.tickets, &invocation)
-            && state.update.is_terminal()
-        {
-            break state.update;
-        }
-        assert!(Instant::now() < until, "the call ends");
-        std::thread::sleep(Duration::from_millis(25));
-    };
-    let InvocationUpdate::Failed { error, .. } = ended else {
-        panic!("no ticket is waiting, which the call says: {ended:?}");
-    };
     assert!(
-        error.message.contains("No ticket is waiting"),
-        "{:?}",
-        error.message
+        !matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "the agent is answered no computer's key itself: {:?}",
+        receipt.status
+    );
+    let ask = kept_ask(&daemon, invocation, &receipt);
+    assert_eq!(
+        ask.dispatch,
+        tilo_actions::remote::asked::AT_ROOT,
+        "the root of a device of theirs answers it"
+    );
+    assert!(
+        matches!(&ask.facts.by, AskedBy::Agent(named) if named.name == AGENT_TICKET_AGENT),
+        "the wait says which agent asks: {:?}",
+        ask.facts.by
     );
 }
 
@@ -2802,9 +2800,12 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     let cert = daemon.workspaces.device_cert();
     let person = Caller::authenticated(cert.user_public_key, cert.device_public_key);
     let person_key = cert.user_public_key;
-    let issue = || {
+    let issue = |wait: bool| {
         let mut argument = serde_json::Map::new();
         argument.insert("server".into(), true.into());
+        if wait {
+            argument.insert("wait".into(), true.into());
+        }
         invoke_json(
             tilo_device_identity::login::PROVIDER,
             tilo_device_identity::login::RESOURCE,
@@ -2853,7 +2854,7 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     };
 
     // The agent asks, and is answered no ticket: the call waits as its person's to answer.
-    let request = issue();
+    let request = issue(false);
     let invocation = request.invocation;
     let receipt = ask(request);
     assert!(
@@ -2891,7 +2892,7 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     tilo_device_identity::login::Ticket::parse(text).expect("the issued ticket is a ticket");
 
     // A no issues nothing.
-    let request = issue();
+    let request = issue(false);
     let invocation = request.invocation;
     ask(request);
     wait_until(
@@ -2924,7 +2925,7 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     );
 
     // Stopping a call that waits withdraws the question: nothing runs, and no ticket is issued.
-    let request = issue();
+    let request = issue(false);
     let invocation = request.invocation;
     ask(request);
     wait_until(
@@ -2950,7 +2951,7 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     let (program, as_program) = daemon
         .program_tree_from(Some(&workspace), "probe", None)
         .unwrap();
-    let request = issue();
+    let request = issue(false);
     let invocation = request.invocation;
     let answer = program
         .invoke(&as_program, request)
@@ -2988,7 +2989,7 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
         program_ended()
     );
 
-    let mut login = issue();
+    let mut login = issue(false);
     login.target.address = tilo_actions::ActionAddress::new(RESOURCE, LOG_IN);
     assert!(matches!(ask(login.clone()).status, ReceiptStatus::Accepted));
     let agent = tilo_actions::remote::device_agent_id(&cert.user_public_key, "");
@@ -3008,6 +3009,40 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     assert!(
         matches!(refused.ok().flatten(), Some(Err(_))),
         "their answer refuses it"
+    );
+
+    // Waiting for the ticket served last to be taken is put to them too: their no ends it
+    // with no computer's key, label or certificate.
+    let request = issue(true);
+    let invocation = request.invocation;
+    ask(request);
+    wait_until(
+        "the person is asked the wait too",
+        Box::new(|| requested(invocation)),
+    );
+    let at = store
+        .record(&invocation.0.to_string())
+        .expect("the wait waits for the person");
+    tilo_rt::app()
+        .handle()
+        .block_on(store.resolve(
+            &at,
+            &person,
+            &Resolve {
+                resolution: Offer::Decline,
+                ..Resolve::default()
+            },
+        ))
+        .expect("the answer is decided at once")
+        .expect("the person's no is taken");
+    wait_until(
+        "the no ends the wait",
+        Box::new(|| ended(invocation).is_some()),
+    );
+    assert!(
+        matches!(ended(invocation), Some(InvocationUpdate::Cancelled { .. })),
+        "a no answers the wait no computer's key: {:?}",
+        ended(invocation)
     );
 }
 
@@ -6142,5 +6177,1127 @@ fn the_run_a_persons_programs_are_handed_admits_them_until_the_device_is_revoked
         removed.to_string(),
         "This device was removed from your devices.",
         "the person reads why"
+    );
+}
+
+const PLAIN_MCP_ROOT_ACTIONS_TEST: &str =
+    "device::services::tests::a_plain_mcp_session_is_no_way_to_the_persons_root";
+
+/// A plain `tilo mcp` connection is a program of the person's, never them: certifyKey,
+/// releaseHalf and answerSignIn, which only their root signs, are refused on it, and the
+/// connection says which agent of theirs it is.
+#[test]
+fn a_plain_mcp_session_is_no_way_to_the_persons_root() {
+    use std::io::{BufRead as _, Write as _};
+    use std::os::unix::net::UnixStream;
+
+    let Some(root) = isolated_root(PLAIN_MCP_ROOT_ACTIONS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let socket = crate::device::local::tests::native_endpoint(&daemon, &root);
+
+    // A plain connection of the person's account, as `tilo mcp` opens one: no agent line, so
+    // the device's own MCP client, an agent of the person's and never the person.
+    let stream = UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    writeln!(
+        &stream,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "plain connection", "version": "0"}}})
+    )
+    .unwrap();
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let initialized: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        initialized["result"]["serverInfo"]["name"], "tilo-runtime",
+        "{initialized}"
+    );
+    let mut call = |id: u64, path: &str, args: &serde_json::Value| {
+        writeln!(
+            &stream,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {
+                "name": "tilo_do",
+                "arguments": {"path": path, "args": args, "wait_ms": 1500},
+                "_meta": {"so.tilo.mcp": {"structured": true}}}})
+        )
+        .unwrap();
+        let mut answer = String::new();
+        reader.read_line(&mut answer).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        answer
+    };
+    let hex32 = |byte: u8| hex::encode([byte; 32]);
+    let calls = [
+        ("devices#certifyKey", json!({"key": hex32(0x31)})),
+        (
+            "devices#releaseHalf",
+            json!({"cert": hex32(0x32), "sealed_half": hex32(0x33),
+                   "request_digest": hex32(0x34), "ephemeral": hex32(0x35)}),
+        ),
+        (
+            "devices#answerSignIn",
+            json!({"audience": "https://example.test", "challenge": hex32(0x36)}),
+        ),
+    ];
+    for (id, (path, args)) in calls.iter().enumerate() {
+        let answer = call(id as u64 + 2, path, args);
+        let structured = &answer["result"]["structuredContent"];
+        assert_eq!(
+            answer["result"]["isError"], true,
+            "a plain connection is answered no {path} by the root: {answer}"
+        );
+        assert_eq!(
+            structured["error"]["code"], "refused",
+            "a plain connection is refused {path} with its cause, not as the workspace's: {answer}"
+        );
+        let needs_press = crate::i18n::t("device-root-action-needs-your-press");
+        assert!(
+            structured["error"]["message"]
+                .as_str()
+                .is_some_and(|said| said.contains(needs_press.as_str())),
+            "a plain connection reads why {path} is the person's own press: {answer}"
+        );
+        assert!(
+            structured["result"].is_null(),
+            "a plain connection signs nothing for {path}: {answer}"
+        );
+    }
+
+    // The connection tells its client which agent of the person it is, as it does its agent.
+    let agent = device_agent_id(&daemon.workspaces.device_cert().user_public_key, MCP_CLIENT);
+    assert_eq!(
+        initialized["result"]["serverInfo"]["agent"],
+        agent.as_str(),
+        "the connection names the agent it acts as: {initialized}"
+    );
+}
+
+const AGENT_SESSION_ISSUE_TEST: &str =
+    "device::services::tests::an_agents_session_asks_its_person_for_a_ticket_and_signs_nothing";
+
+/// An agent's MCP session presents the agent, so the device judges it as one: a ticket it asks
+/// for, or waits for, is put to the person, and what only their root signs is refused it.
+#[test]
+fn an_agents_session_asks_its_person_for_a_ticket_and_signs_nothing() {
+    let Some(root) = isolated_root(AGENT_SESSION_ISSUE_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let mcp = daemon
+        .agent_session_in(("reviewer", "Reviewer"), &workspace, (None, None))
+        .expect("the agent's session starts");
+    assert!(
+        mcp.execution_caller().acting().is_agent(),
+        "the session presents its agent"
+    );
+    let call = |id: u64, path: &str, args: serde_json::Value| {
+        tilo_rt::app()
+            .block_on(
+                mcp.handle(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": "tilo_do",
+                    "arguments": {"path": path, "args": args, "wait_ms": 500},
+                    "_meta": {"so.tilo.mcp": {"structured": true}}}})),
+            )
+            .expect("the runtime runs the session's call")
+            .expect("the session answers")
+    };
+    let mut asked_ids = Vec::new();
+    for (id, args) in [(1, json!({})), (2, json!({"wait": true}))] {
+        let asked = call(id, "devices#issue", args);
+        let structured = &asked["result"]["structuredContent"];
+        assert_eq!(
+            structured["status"], "asked",
+            "the agent's ask waits for its person, and runs nothing: {asked}"
+        );
+        for key in ["ticket", "cert", "device", "label"] {
+            assert!(
+                structured.get(key).is_none(),
+                "no {key} is answered the agent before its person says yes: {asked}"
+            );
+        }
+        asked_ids.push(
+            structured["invocation_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+    }
+    // The wait is kept as the person's ask on a device that keeps their root, as the issue is:
+    // it issues nothing, but it would tell the agent which computer took their ticket.
+    let waiting = asked_ids[1]
+        .parse()
+        .expect("the wait answers the invocation it was asked under");
+    let ask = kept_ask(&daemon, waiting, &asked_ids[1]);
+    assert_eq!(
+        ask.dispatch,
+        tilo_actions::remote::asked::AT_ROOT,
+        "the root of a device of theirs answers the wait"
+    );
+    assert!(
+        matches!(&ask.facts.by, tilo_actions::remote::asked::AskedBy::Agent(named)
+            if named.name == "Reviewer"),
+        "the wait says which agent asks: {:?}",
+        ask.facts.by
+    );
+    // The device's record of the call names the agent, not the person whose run carries it.
+    let agent_id = mcp
+        .execution_caller()
+        .acting()
+        .agent_id()
+        .expect("the session acts as an agent")
+        .to_owned();
+    let recorded = daemon.invocations.listed(&workspace);
+    for id in &asked_ids {
+        let record = recorded
+            .iter()
+            .find(|record| record.request.invocation.to_string() == *id)
+            .unwrap_or_else(|| panic!("the ask {id} is recorded"));
+        assert!(
+            record.caller.acting().is_agent(),
+            "the call's record names the agent its connection is: {:?}",
+            record.caller.acting()
+        );
+        assert_eq!(
+            record.asked.acting().agent_id(),
+            Some(agent_id.as_str()),
+            "the record says which agent asked"
+        );
+    }
+    let refused = call(
+        3,
+        "devices#certifyKey",
+        json!({"key": hex::encode([0x41; 32])}),
+    );
+    assert_eq!(
+        refused["result"]["structuredContent"]["error"]["code"], "refused",
+        "an agent's session certifies no key: {refused}"
+    );
+}
+
+const AGENT_RUN_REFUSES_PERSONS_CALLER_TEST: &str =
+    "device::services::tests::an_agents_run_admits_no_caller_of_the_persons_own";
+
+/// Who acts is the caller a connection presents, and an agent's run admits no caller of the
+/// person's own: the person's admission caller arriving at it is a stranger, so its ticket
+/// answer is no person's either.
+#[test]
+fn an_agents_run_admits_no_caller_of_the_persons_own() {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let Some(root) = isolated_root(AGENT_RUN_REFUSES_PERSONS_CALLER_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (provider, agent) = the_devices_agent(&daemon, &workspace, AGENT_TICKET_AGENT);
+    assert!(
+        agent.acting().is_agent(),
+        "the run's connection is its agent"
+    );
+    let session = provider
+        .session
+        .as_ref()
+        .expect("the agent's run was admitted");
+    // The person's own caller, whose admission this run is: no caller of an agent's run.
+    let person = session.admission.caller().clone();
+    assert!(
+        !session.admits(&person),
+        "an agent's run admits no person's own caller"
+    );
+    let request = tilo_actions::remote::InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: tilo_device_identity::login::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_device_identity::login::RESOURCE,
+                tilo_device_identity::login::ISSUE,
+            ),
+        },
+        argument: InvokeArgument::Json(
+            json!({"wait": true})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+        ),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let refused = provider
+        .invoke(&person, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten();
+    // A root-only action names its cause at a run that is no person's own: it is the person's
+    // own press, which a run admitted for an agent has none of.
+    assert!(
+        matches!(
+            refused,
+            Some(Err(tilo_actions::remote::ActionCallError::Refused { ref reason }))
+                if reason.contains(
+                    crate::i18n::t("device-root-action-needs-your-press").as_str())
+        ),
+        "the person's own caller is no person at an agent's ticket answer: {refused:?}"
+    );
+}
+
+const AGENT_CONNECTION_ENDS_RUN_TEST: &str =
+    "device::services::tests::an_agents_connection_ends_the_run_it_was_admitted_in";
+
+/// The agent's connection is the run's own, in the execution the person's admission made: once
+/// it closes, the run it was admitted in ends, as a run's own connection ends its run.
+#[test]
+fn an_agents_connection_ends_the_run_it_was_admitted_in() {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let Some(root) = isolated_root(AGENT_CONNECTION_ENDS_RUN_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let provider = daemon.provider_for(&workspace).unwrap();
+    let admission = provider.admission().expect("the device admitted a run");
+    let person = admission.caller().clone();
+    let time = daemon.policy_origin.capture().unwrap();
+    let (host, connection, _cert, _agent) = provider
+        .agent_session_of(admission, &time, |person| {
+            (device_agent_id(person, MCP_CLIENT), MCP_CLIENT.to_owned())
+        })
+        .expect("the agent's session starts");
+    assert_eq!(
+        connection.execution_id(),
+        person.execution_id(),
+        "the connection presents the agent in the person's execution"
+    );
+    assert!(connection.acting().is_agent(), "{connection:?}");
+    assert!(
+        person.execution_is_live(),
+        "the run is live while its connection is"
+    );
+    // The connection ends: what the transport does to the run it served.
+    host.retire_execution(&connection);
+    assert!(
+        !person.execution_is_live(),
+        "the person's run ends with the connection admitted for it"
+    );
+}
+
+/// `devices#revoke` for `device`, as the person's own shell asks it: the device action every
+/// device of theirs serves, which keeps a revocation their root signs.
+fn revoke_device(device: [u8; 32]) -> InvokeRequest {
+    InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation: tilo_actions::InvocationId::new(),
+        target: RemoteActionTarget {
+            provider: tilo_device_identity::login::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_device_identity::login::RESOURCE,
+                tilo_device_identity::login::REVOKE,
+            ),
+        },
+        argument: InvokeArgument::Json(serde_json::Map::from_iter([(
+            "device".to_owned(),
+            hex::encode(device).into(),
+        )])),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    }
+}
+
+/// Revoke `device` through `tickets`, a device of the person's and the action its ticket server
+/// answers: the real action, run where this computer keeps their root, as their shell asks it.
+fn revoke_through(
+    daemon: &Daemon,
+    tickets: &Tickets,
+    caller: &Caller,
+    device: [u8; 32],
+    workspace: &str,
+) {
+    let receipt = device_action(
+        (&daemon.invocations, Some(&daemon.asked)),
+        tickets,
+        caller,
+        caller,
+        revoke_device(device),
+        workspace,
+    )
+    .wait_timeout(tilo_test_env::hang_bound())
+    .ok()
+    .flatten()
+    .expect("the device answers the revocation")
+    .expect("the person's revocation runs");
+    assert!(
+        matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Completed { .. }
+        ),
+        "the revocation runs where the person's root is: {:?}",
+        receipt.status
+    );
+}
+
+const PLAIN_MCP_KEY_REVOKED_TEST: &str =
+    "device::services::tests::a_plain_mcp_sessions_key_is_its_agent_and_its_revocation_ends_it";
+
+/// A plain `tilo mcp` connection acts under the key this device made for its `mcp` agent, so its
+/// person revoking that key ends the connection, rather than the session going on as the
+/// computer's own.
+#[test]
+fn a_plain_mcp_sessions_key_is_its_agent_and_its_revocation_ends_it() {
+    use std::io::{BufRead as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let Some(root) = isolated_root(PLAIN_MCP_KEY_REVOKED_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let device = daemon.workspaces.device_cert();
+    // The session a plain connection is handed acts under the key its agent has, never the
+    // computer's own.
+    let factory = daemon
+        .mcp_session_factory(&workspace)
+        .expect("the daemon hands a plain connection a session");
+    let plain = factory(tilo_mcp::Asked::default()).expect("the session opens");
+    let (person, key) = plain
+        .key()
+        .expect("the session acts under a key of its own");
+    assert_eq!(person, device.user_public_key);
+    assert_ne!(
+        key, device.device_public_key,
+        "a plain session is its agent, not the computer itself"
+    );
+    // A plain connection, as `tilo mcp` opens one: no agent line, so the device's own MCP
+    // client, an agent of the person's.
+    let socket = crate::device::local::tests::native_endpoint(&daemon, &root);
+    let stream = UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    let mut exchange = |sent: serde_json::Value| {
+        writeln!(&stream, "{sent}").unwrap();
+        let mut answer = String::new();
+        reader.read_line(&mut answer).unwrap();
+        serde_json::from_str::<serde_json::Value>(&answer)
+            .unwrap_or_else(|error| panic!("{error}: {answer}"))
+    };
+    let initialized = exchange(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "plain connection", "version": "0"}}}));
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "tilo-runtime");
+    let listed = exchange(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}));
+    assert!(listed["result"]["tools"].is_array(), "{listed}");
+    // Their root takes the agent's key back through the device action their shell asks, as they
+    // take a device back: this computer keeps their root, so it signs and runs the revocation
+    // here itself.
+    let caller = daemon
+        .provider_for(&workspace)
+        .unwrap()
+        .admission_caller()
+        .expect("the person's own run");
+    revoke_through(&daemon, &daemon.tickets, &caller, key, &workspace);
+    assert!(
+        daemon
+            .workspaces
+            .copies()
+            .revocations()
+            .revoked_at(&person, &key)
+            .is_some(),
+        "the device holds the agent's key revoked"
+    );
+    // The connection is cut, rather than answering as the computer's own, and told an agent's
+    // words: the key it presented is an agent's, which its person connects again, so it is no
+    // key to approve a new one of.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    // The connection's own loop looks for its ending every few milliseconds; the bound only
+    // catches one that was never cut.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut told = None;
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                let said: serde_json::Value =
+                    serde_json::from_str(&line).unwrap_or(serde_json::Value::Null);
+                if said.get("error").is_some() {
+                    told = Some(said);
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the connection ends once its key is revoked"
+        );
+    }
+    let told = told.expect("the connection tells its client why it ends");
+    assert_eq!(
+        told["error"]["message"],
+        crate::i18n::t("agent-key-revoked"),
+        "a plain session is told an agent's words: {told}"
+    );
+    assert_eq!(
+        told["error"]["data"]["code"],
+        tilo_actions::remote::KEY_REVOKED,
+        "the code says the key was revoked: {told}"
+    );
+    assert!(
+        told["error"]["data"]["next_steps"].is_null(),
+        "an agent's key is not one to approve again: {told}"
+    );
+}
+
+const PLAIN_MCP_COMPUTER_REVOKED_TEST: &str =
+    "device::services::tests::a_plain_mcp_connection_ends_when_its_computer_is_revoked";
+
+/// A plain `tilo mcp` connection is this computer's own: its person revoking the computer ends
+/// the connection there and then, as revoking the agent key it acts under does.
+#[test]
+fn a_plain_mcp_connection_ends_when_its_computer_is_revoked() {
+    use ed25519_dalek::SigningKey;
+    use std::io::{BufRead as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let Some(root) = isolated_root(PLAIN_MCP_COMPUTER_REVOKED_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let device = daemon.workspaces.device_cert();
+    let socket = crate::device::local::tests::native_endpoint(&daemon, &root);
+    let stream = UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    let mut exchange = |sent: serde_json::Value| {
+        writeln!(&stream, "{sent}").unwrap();
+        let mut answer = String::new();
+        reader.read_line(&mut answer).unwrap();
+        serde_json::from_str::<serde_json::Value>(&answer)
+            .unwrap_or_else(|error| panic!("{error}: {answer}"))
+    };
+    exchange(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "plain connection", "version": "0"}}}));
+    // Their root takes the computer back through the device action one of their other devices
+    // serves, as a person revokes this computer from another of theirs: this computer keeps the
+    // record the revocation is written into, and refuses the computer from that answer on.
+    let record = device_root_record().expect("the device keeps its person's root");
+    let person_root = tilo_identity::store::load_from_path(record).expect("the root reads");
+    let another = SigningKey::from_bytes(&[0x51; 32]);
+    let mut certificate = device.clone();
+    another
+        .verifying_key()
+        .to_bytes()
+        .clone_into(&mut certificate.device_public_key);
+    "another computer".clone_into(&mut certificate.device_label);
+    certificate.signature = [0; 64];
+    tilo_user_identity::sign_device_cert(&mut certificate, &person_root)
+        .expect("the root signs the other computer's certificate");
+    let elsewhere = {
+        let _entered = tilo_rt::part().handle().enter();
+        let kept = device_root_record().expect("the root's record reads again");
+        Tickets::new(
+            (another, certificate),
+            daemon.serving().endpoint(),
+            None,
+            Arc::new(move || Ok(Some(tilo_identity::store::load_from_path(kept.clone())?))),
+            None,
+            Some(Arc::clone(daemon.serving())),
+            tilo_device_identity::login::Place::at(
+                root.join("another-computer"),
+                tilo_device_identity::IdentityPaths::under(root.join("another-computer/keys")),
+            ),
+            daemon.serving().copies().action_service(),
+        )
+    };
+    let caller = daemon
+        .provider_for(&workspace)
+        .unwrap()
+        .admission_caller()
+        .expect("the person's own run");
+    revoke_through(
+        &daemon,
+        &elsewhere,
+        &caller,
+        device.device_public_key,
+        &workspace,
+    );
+    // The connection is cut, rather than going on as a computer its person took back.
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    // The connection's own loop looks for its ending every few milliseconds; the bound only
+    // catches one that was never cut.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut line = String::new();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the connection ends once its computer is revoked"
+        );
+    }
+}
+
+const AGENT_SEARCH_READS_TEST: &str =
+    "device::services::tests::an_agents_session_searches_what_the_agent_may_read";
+
+/// The device's search is answered by the reading agent: what a workspace's owner alone keeps,
+/// the agent capped below them finds in none of its results, and the person still finds it.
+#[test]
+fn an_agents_session_searches_what_the_agent_may_read() {
+    use tilo_workspace_records::search::Answers as _;
+
+    let Some(root) = isolated_root(AGENT_SEARCH_READS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let mcp = daemon
+        .agent_session_in(("reviewer", "Reviewer"), &workspace, (None, None))
+        .expect("the agent's session starts");
+    let search = daemon
+        .workspaces
+        .search()
+        .expect("the daemon keeps a search index");
+    // A document of the record a workspace's owner alone reads, found by its title.
+    search.index().apply(
+        &tilo_workspace_search::IndexKey::new("so.tilo.ownership", &workspace, "ownership"),
+        tilo_resource::search_index::IndexDelta {
+            upsert: vec![tilo_resource::search_index::IndexEntry {
+                key: "ownership".to_owned(),
+                resource: "ownership".to_owned(),
+                title: "Zanzibar labels".to_owned(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    let hits = |caller: &Caller| {
+        search
+            .find(caller, "zanzibar")
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+            .iter()
+            .map(|found| found.label.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        hits(&mcp.execution_caller()).is_empty(),
+        "an agent capped below the owner finds none of what they alone keep"
+    );
+    let person = daemon
+        .provider_for(&workspace)
+        .unwrap()
+        .admission_caller()
+        .expect("the person's run");
+    assert_eq!(
+        hits(&person),
+        ["Zanzibar labels"],
+        "the person finds what they alone keep"
+    );
+}
+
+const AGENT_DEVICE_SETTING_TEST: &str =
+    "device::services::tests::an_agents_connection_writes_no_device_setting_its_person_is_denied";
+
+/// A device setting written over an agent's connection is decided at the setting's node as the
+/// agent: the person's own write of the same setting is kept, and the agent's, refused where the
+/// workspace denies the agent there, keeps nothing.
+#[test]
+fn an_agents_connection_writes_no_device_setting_its_person_is_denied() {
+    use crate::device::records::{PROVIDER, RESOURCE, SET};
+    use tilo_actions::remote::DEVICE_SETTINGS_REFUSED;
+
+    const SETTING: &str = "session-wallpapers";
+
+    let Some(root) = isolated_root(AGENT_DEVICE_SETTING_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let provider = daemon.provider_for(&workspace).unwrap();
+    let admission = provider.admission().expect("the device admitted a run");
+    let time = daemon.policy_origin.capture().unwrap();
+    let (agent, connection, _cert, _named) = provider
+        .agent_session_of(admission, &time, |person| {
+            (device_agent_id(person, MCP_CLIENT), MCP_CLIENT.to_owned())
+        })
+        .expect("the agent's session starts");
+    let records = daemon
+        .workspaces
+        .device_records()
+        .expect("the person's services keep the device's records")
+        .clone();
+    let writing = |value: &serde_json::Value| {
+        InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: PROVIDER.to_owned(),
+                address: tilo_actions::ActionAddress::new(RESOURCE, SET),
+            },
+            serde_json::Map::from_iter([
+                ("name".to_owned(), json!(SETTING)),
+                ("value".to_owned(), value.clone()),
+            ]),
+        )
+    };
+    // The person's workspace denies their agent this setting.
+    let device = daemon.workspaces.device_cert().device_public_key;
+    let person = hex::encode(daemon.workspaces.device_cert().user_public_key);
+    let deny = tilo_action_policy::Grant {
+        id: tilo_action_policy::GrantId::new("deny:agent:device-setting"),
+        grantee: tilo_action_policy::Grantee::agent(
+            connection
+                .acting()
+                .agent_id()
+                .expect("the session acts as an agent"),
+            person.as_str(),
+        ),
+        node: tilo_workspace_service::workspaces::server_controls::settings_node(
+            &workspace, &device, SETTING,
+        ),
+        kinds: tilo_action_types::KindSet::ALL,
+        answer: tilo_action_policy::Answer::Deny,
+        lifetime: tilo_action_types::Lifetime::UntilRevoked,
+        granted_by: tilo_action_policy::Grantee::person(person.as_str()),
+    };
+    tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().commit_own_change(
+            &workspace,
+            tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member {
+                change: tilo_action_policy::Change::Grant(deny),
+            },
+            None,
+        ))
+        .expect("the person writes the workspace's grants");
+    let refused = answered(agent.invoke(&connection, writing(&json!({"hue": 1}))))
+        .expect("the device answers the agent's write");
+    let ReceiptStatus::Failed { error } = &refused.status else {
+        panic!(
+            "the agent's write is decided as the agent: {:?}",
+            refused.status
+        );
+    };
+    assert!(
+        error.message.contains(DEVICE_SETTINGS_REFUSED),
+        "the agent's write is refused at the setting's node as its own: {error:?}"
+    );
+    assert!(
+        records.get(SETTING).is_none(),
+        "the agent's refused write keeps nothing"
+    );
+    // The person's own shell writes the same setting, kept as theirs.
+    let (shell, in_shell) = daemon.own_shell_in(&workspace).unwrap();
+    let written = answered(shell.invoke(&in_shell, writing(&json!({"hue": 1}))))
+        .expect("the shell's call is admitted");
+    assert!(
+        matches!(written.status, ReceiptStatus::Completed { .. }),
+        "the person's write is kept: {:?}",
+        written.status
+    );
+    assert!(
+        records.get(SETTING).is_some(),
+        "the person's setting is kept"
+    );
+}
+
+/// A key the person made for their own programs (`seed` its key), reaching the one workspace it
+/// was made for, entered there as every key of theirs is, and the run admitted for it: its calls
+/// are the person's at the key.
+fn server_key_run(
+    daemon: &Daemon,
+    workspace: &str,
+    seed: u8,
+) -> (
+    RuntimeActionProvider,
+    Caller,
+    tilo_user_identity::DeviceCert,
+) {
+    let dir = super::this_accounts_root_dir().unwrap();
+    let record = tilo_identity::store::resolve_active_identity(&dir).unwrap();
+    let identity = tilo_identity::store::load_from_path(record).unwrap();
+    let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+    let now = tilo_clock::unix_now_ns();
+    let mut cert = tilo_user_identity::DeviceCert {
+        user_public_key: identity.group_public_key(),
+        device_public_key: key.verifying_key().to_bytes(),
+        device_label: "CI script".into(),
+        capabilities: DeviceCapabilities::own_key_grant(
+            tilo_user_identity::AgentScope::parse(workspace).unwrap(),
+        ),
+        issued_at_ns: now.saturating_sub(60_000_000_000),
+        expires_at_ns: Some(now.saturating_add(3_600_000_000_000)),
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut cert, &identity).unwrap();
+    tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().enter(
+            workspace,
+            (&cert, &key as &dyn collab_types::signer::DeviceSigner),
+        ))
+        .expect("the key enters the workspace");
+    let (run, caller) = daemon
+        .key_tree(&key, &cert, Some(workspace))
+        .expect("the key's run is admitted");
+    (run, caller, cert)
+}
+
+const SERVER_KEY_NOT_PERSON_TEST: &str =
+    "device::services::tests::a_server_keys_run_is_no_device_person";
+
+/// A server key is the key a person made for their own programs, reaching the one workspace it
+/// was made for. There it acts as them, and it is never this device's person: what this device
+/// answers its own person alone is refused it. The recovery words, a backup, a device's rename
+/// and its taking back, the identities it keeps, the server's controls and the update's, and the
+/// machines' disk recovery keys all answer it no, and it stops no agent's session here.
+#[test]
+fn a_server_keys_run_is_no_device_person() {
+    use tilo_action_services::{machines, mcp_server};
+    use tilo_actions::remote::{ActionCallError, ActionProvider as _};
+    use tilo_device_identity::login;
+
+    let Some(root) = isolated_root(SERVER_KEY_NOT_PERSON_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (run, caller, cert) = server_key_run(&daemon, &workspace, 0x5a);
+    assert!(
+        caller.acting().is_person(),
+        "a server key acts as its person, at the key: {caller:?}"
+    );
+    assert!(
+        !run.is_the_person(&caller),
+        "a server key's run is no device person: {caller:?}"
+    );
+    // A member session of the same key, as a device serving another host's workspace admits it,
+    // is no device person either: its session names no agent, and the key is not this device's.
+    let time = daemon.policy_origin.capture().unwrap();
+    let (member, member_caller) = daemon
+        .provider_for(&workspace)
+        .unwrap()
+        .member_session(&workspace, &cert, &time, None)
+        .expect("the key is served here as a member's");
+    assert!(
+        !member.is_the_person(&member_caller),
+        "a member session of a key is no device person: {member_caller:?}"
+    );
+    let device_call = |(resource, action): (&str, &str)| {
+        let target = RemoteActionTarget {
+            provider: login::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, action),
+        };
+        answered(run.invoke(
+            &caller,
+            InvokeRequest::plain(target, serde_json::Map::new()),
+        ))
+    };
+    for action in [
+        login::RECOVERY_WORDS,
+        login::BACKUP,
+        login::RENAME,
+        login::REVOKE,
+        login::UPDATE,
+        login::USE_IDENTITY,
+        login::REMOVE_IDENTITY,
+        login::PROTECT_IDENTITY,
+        login::CERTIFY_KEY,
+        login::RELEASE_HALF,
+        login::ANSWER_SIGN_IN,
+        login::ISSUE,
+    ] {
+        let answer = device_call((login::RESOURCE, action));
+        // What only the person's root signs is refused with its cause, their missing press; the
+        // rest of the device's own actions are refused as the permissions are.
+        let refused = match action {
+            login::CERTIFY_KEY
+            | login::RELEASE_HALF
+            | login::ANSWER_SIGN_IN
+            | login::REVOKE
+            | login::ISSUE => {
+                matches!(&answer, Err(ActionCallError::Refused { reason })
+                    if reason.contains(
+                        crate::i18n::t("device-root-action-needs-your-press").as_str()))
+            }
+            _ => matches!(&answer, Err(ActionCallError::NotPermitted)),
+        };
+        assert!(
+            refused,
+            "a server key is refused devices#{action}: {answer:?}"
+        );
+    }
+    // The server's controls and this computer's turn among its person's servers are the
+    // person's own asks, as its devices' are.
+    for (resource, action) in [
+        (super::super::ticket::SERVER, "status"),
+        (super::super::ticket::UPDATES, super::super::ticket::PREPARE),
+    ] {
+        let answer = device_call((resource, action));
+        assert!(
+            matches!(&answer, Err(ActionCallError::NotPermitted)),
+            "a server key is refused {resource}#{action}: {answer:?}"
+        );
+    }
+    // The machines' disk recovery keys are read on this device's person's own connection.
+    let keys = answered(run.invoke(
+        &caller,
+        InvokeRequest::plain(
+            machines::target(machines::RECOVERY_KEYS),
+            serde_json::Map::new(),
+        ),
+    ));
+    assert!(
+        matches!(&keys, Err(ActionCallError::Refused { reason })
+            if reason.contains("only you read your machines")),
+        "a server key reads no machine's recovery keys: {keys:?}"
+    );
+    // Stopping an agent's session on this device is the person's ask, never a key's.
+    let stopped = run.stop_or_go_on(
+        &caller,
+        &InvokeRequest::plain(mcp_server::target(mcp_server::STOP), serde_json::Map::new()),
+    );
+    assert!(
+        stopped.is_none(),
+        "a server key neither stops nor lets go on an agent's session"
+    );
+}
+
+const SERVER_KEY_READS_TEST: &str =
+    "device::services::tests::a_server_keys_run_is_read_as_the_person_at_the_key";
+
+/// The decisions that read who asks, read the caller alone. A key's run is the person at the key
+/// in the workspace its grant reaches, as their own programs there are, never an agent's: it
+/// reads that workspace's changes, and its tool calls are no agent's to list and stop.
+#[test]
+fn a_server_keys_run_is_read_as_the_person_at_the_key() {
+    use tilo_actions::remote::ActionProvider as _;
+
+    let Some(root) = isolated_root(SERVER_KEY_READS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let (run, caller, _cert) = server_key_run(&daemon, &workspace, 0x5c);
+    let feed = run
+        .change_feed()
+        .expect("this device reads its workspace's changes");
+    let page = answered(feed.since(&caller, None));
+    assert!(
+        page.is_ok(),
+        "a server key reads the changes of the workspace its grant reaches: {page:?}"
+    );
+    assert!(
+        run.tool_started(&caller, &tilo_actions::InvocationId::new(), "a-tool")
+            .is_none(),
+        "a server key's tool call is no agent's to list and stop"
+    );
+}
+
+const FOREIGN_PROGRAMS_TEST: &str =
+    "device::services::tests::a_persons_program_on_a_foreign_computer_is_the_person";
+
+/// The person's own programs on a computer their root certified as one Tilo does not control
+/// (stock macOS, or another Linux, keeping no root) are the person there, as on a computer that
+/// does: the call comes on this computer's own key, which is what decides who asks, never the cap
+/// its certificate carries. What only their root's press answers is still theirs to reach there.
+#[test]
+fn a_persons_program_on_a_foreign_computer_is_the_person() {
+    use tilo_actions::remote::ActionProvider as _;
+    use tilo_device_identity::login;
+
+    let Some(root) = isolated_root(FOREIGN_PROGRAMS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let _entered = tilo_rt::app().handle().enter();
+    let (programs, own) = daemon
+        .person()
+        .unwrap()
+        .programs_provider(&workspace)
+        .unwrap();
+    assert!(
+        programs.is_the_person(&own),
+        "the person's programs on this computer are the person: {own:?}"
+    );
+    // The same computer, certified as a foreign one: the person's program there is admitted as
+    // `admit_execution` admits one on that computer, on its own device key and marked foreign.
+    let account = super::this_accounts_root_dir().unwrap();
+    let record = tilo_identity::store::resolve_active_identity(&account).unwrap();
+    let identity = tilo_identity::store::load_from_path(record).unwrap();
+    let mut foreign = daemon.workspaces.device_cert();
+    foreign.capabilities.foreign = true;
+    tilo_user_identity::sign_device_cert(&mut foreign, &identity).unwrap();
+    let session = programs.session.as_ref().unwrap();
+    let admission = tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().admit_execution(
+            &workspace,
+            &daemon.actor,
+            &foreign,
+            session.admission.presentation().to_vec(),
+        ))
+        .expect("the person is admitted on their foreign computer");
+    let caller = admission.caller().clone();
+    assert!(
+        caller.is_foreign_device(),
+        "the computer is no Tilo OS one: {caller:?}"
+    );
+    let run = programs.run_as(AdmittedRuntimeSession {
+        policy_time: session.policy_time.clone(),
+        provider: Arc::clone(&session.provider),
+        admission,
+        agent: None,
+        delegated: None,
+        projection: None,
+        pressed: None,
+        own_shell: false,
+    });
+    assert!(
+        run.is_the_person(&caller),
+        "the person's program on their foreign computer is still them: {caller:?}"
+    );
+    // A ticket for a new computer: their program there reaches it as theirs, as their shell here
+    // does, and is not refused for that computer's cap.
+    let target = RemoteActionTarget {
+        provider: login::PROVIDER.to_owned(),
+        address: tilo_actions::ActionAddress::new(login::RESOURCE, login::ISSUE),
+    };
+    let issued = answered(run.invoke(
+        &caller,
+        InvokeRequest::plain(
+            target,
+            serde_json::Map::from_iter([("server".to_owned(), json!(false))]),
+        ),
+    ));
+    assert!(
+        issued.is_ok(),
+        "the person's program there asks for a ticket as their own: {issued:?}"
+    );
+}
+
+const PLAIN_MCP_ISSUE_TEST: &str =
+    "device::services::tests::a_plain_mcp_connection_asks_its_person_for_a_ticket";
+
+/// A plain `tilo mcp` connection is the person's `mcp` agent, never them: the ticket it asks for
+/// is put to its person as the agent's ask, and nothing is signed for it, even on a computer that
+/// keeps their root and signs their own asks here.
+#[test]
+fn a_plain_mcp_connection_asks_its_person_for_a_ticket() {
+    use std::io::{BufRead as _, Write as _};
+    use std::os::unix::net::UnixStream;
+
+    let Some(root) = isolated_root(PLAIN_MCP_ISSUE_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let socket = crate::device::local::tests::native_endpoint(&daemon, &root);
+    let stream = UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+    writeln!(
+        &stream,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "plain connection", "version": "0"}}})
+    )
+    .unwrap();
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    writeln!(
+        &stream,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "tilo_do",
+            "arguments": {"path": "devices#issue", "args": {}, "wait_ms": 1500},
+            "_meta": {"so.tilo.mcp": {"structured": true}}}})
+    )
+    .unwrap();
+    let mut answer = String::new();
+    reader.read_line(&mut answer).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let structured = &answer["result"]["structuredContent"];
+    assert_eq!(
+        structured["status"], "asked",
+        "the ticket a plain connection asks for waits for its person: {answer}"
+    );
+    assert!(
+        structured.get("ticket").is_none() && structured.get("cert").is_none(),
+        "nothing is signed for a plain connection before its person says yes: {answer}"
+    );
+    // The ask is the agent's, not the person's own: the connection presents its agent, and the
+    // record its person reads names it, never them.
+    let workspace = daemon.workspace().unwrap();
+    let asked = structured["invocation_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the ask answers its invocation: {answer}"))
+        .to_owned();
+    let recorded = daemon.invocations.listed(&workspace);
+    let record = recorded
+        .iter()
+        .find(|record| record.request.invocation.to_string() == asked)
+        .unwrap_or_else(|| panic!("the ask {asked} is recorded: {answer}"));
+    assert!(
+        record.caller.acting().is_agent(),
+        "a plain connection's ask is its agent's, not the person's own: {:?}",
+        record.caller.acting()
     );
 }

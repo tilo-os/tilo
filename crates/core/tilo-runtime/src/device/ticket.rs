@@ -1575,11 +1575,11 @@ impl Tickets {
     /// Whether `request` asks one of the device actions only the person's root signs
     /// ([`tilo_actions::ROOT_ONLY_TAG`]), as their catalogue rows say.
     ///
-    /// Only waiting for the ticket served last to be taken is none of them: it issues nothing,
-    /// and answers which computer took a ticket the person already let in ([`Self::only_waits`]).
+    /// Waiting for the ticket served last to be taken is one of them ([`Self::only_waits`]): it
+    /// issues nothing, but it answers which computer took a ticket the person let in, with that
+    /// computer's key, label and certificate, so only the person says yes to it.
     pub(crate) fn root_only(request: &InvokeRequest) -> bool {
         Self::listed(request).is_some_and(|action| action.contract.root_only())
-            && !Self::only_waits(request)
     }
 
     /// Whether `request` only waits for the ticket served last to be taken by a computer,

@@ -7413,7 +7413,7 @@ impl tilo_actions::remote::ChangeFeed for DeviceChanges {
         let provider = &self.0;
         let admitted = match &provider.session {
             Some(session) => {
-                session.agent.is_none() && session.check(caller, &provider.workspaces).is_ok()
+                !caller.acting().is_agent() && session.check(caller, &provider.workspaces).is_ok()
             }
             None => provider.admitted(caller),
         };
@@ -7510,14 +7510,12 @@ impl AdmittedRuntimeSession {
         }
     }
 
-    /// Whether this is a key's own run: the key its person approved, acting as the agent its
-    /// certificate names, on the device that key itself is. An agent a device of the person's
-    /// runs is another device's, so its acting key is never the admitted one.
-    fn is_key_run(&self) -> bool {
-        self.agent.as_ref().is_some_and(|agent| {
-            agent.acting().is_agent()
-                && agent.device_public_key() == self.admission.caller().device_public_key()
-        })
+    /// Whether `caller` is this key's own run: the key its person approved, acting as the agent
+    /// its certificate names, on the device that key itself is. An agent a device of the
+    /// person's runs is another device's, so its acting key is never the admitted one.
+    fn is_key_run(&self, caller: &Caller) -> bool {
+        caller.acting().is_agent()
+            && caller.device_public_key() == self.admission.caller().device_public_key()
     }
 
     /// Whether `caller` is who this run was admitted for. A program the person runs reaches
@@ -7525,18 +7523,18 @@ impl AdmittedRuntimeSession {
     /// calls own, never who makes them. A run projected into one execution admits only that one.
     fn admits(&self, caller: &Caller) -> bool {
         let Some(projection) = &self.projection else {
-            // A run with no projection admits the device's own admission, and the agent the run
-            // was made for: the connection of an unnamed agent presents the agent itself.
-            // Each call the person's shell carries for its agent comes in an execution of its
-            // own: that narrows what the call owns, never who makes it.
-            return caller == self.admission.caller()
-                || self.agent.as_ref().is_some_and(|agent| {
-                    caller == agent
-                        || match (agent.execution_lease(), caller.execution_lease()) {
-                            (None, Some(lease)) => *caller == agent.clone().in_execution(lease),
-                            _ => false,
-                        }
-                });
+            // A run with no projection admits whose it is: the agent the run was made for, in
+            // an execution of its own where the connection carries one, or the person whose
+            // admission it is. An agent's run admits no person's own caller: who acts is the
+            // caller it presents, and an agent's session is never the person.
+            let Some(agent) = &self.agent else {
+                return caller == self.admission.caller();
+            };
+            return caller == agent
+                || match (agent.execution_lease(), caller.execution_lease()) {
+                    (None, Some(lease)) => *caller == agent.clone().in_execution(lease),
+                    _ => false,
+                };
         };
         match (projection.execution_lease(), caller.execution_lease()) {
             (None, Some(lease)) => *caller == projection.clone().in_execution(lease),
@@ -7817,22 +7815,26 @@ impl RuntimeActionProvider {
             hex::encode(operator),
         );
         self.session.as_ref().is_some_and(|session| {
-            session.admits(caller)
-                && session
-                    .agent
-                    .as_ref()
-                    .is_some_and(|agent| agent.acting().member_id() == Some(&own))
+            session.admits(caller) && caller.acting().member_id() == Some(&own)
         })
     }
 
     /// Whether `caller` is the person's own run, not an agent's nor another member's: only the
-    /// device's person adds a device.
+    /// device's person adds a device. The key the call is certified by decides it: their own
+    /// programs on this computer reach it on this device's key, as their shell does on none
+    /// ([`tilo_workspace_service::workspaces::Workspaces::admit_execution`]), while a key of
+    /// theirs, another device's or a member session's is certified by a key that is not this
+    /// device's and is never them here, however the certificate caps the operating system it
+    /// runs on: a computer their root certified as a foreign one runs their programs as them.
     fn is_the_person(&self, caller: &Caller) -> bool {
-        let person = hex::encode(self.workspaces.device_cert().user_public_key);
+        let cert = self.workspaces.device_cert();
+        let person = hex::encode(cert.user_public_key);
         self.session.as_ref().is_some_and(|session| {
-            session.agent.is_none()
-                && session.admission.caller().acting().person_id() == Some(person.as_str())
-                && (session.admits(caller) || caller == session.admission.caller())
+            caller.acting().person_id() == Some(person.as_str())
+                && caller
+                    .device_public_key()
+                    .is_none_or(|key| *key == cert.device_public_key)
+                && session.admits(caller)
         })
     }
 
@@ -8121,9 +8123,10 @@ impl RuntimeActionProvider {
 
     /// A run of the person `admission` admits, delegated to the agent `agent` names (its id and
     /// name) from the person's public key: the provider its calls go through and the caller its
-    /// admission is. The agent acts under a key of its own this device makes it, its calls
-    /// signed by that key and taken by the broker as the agent's. A dispatch that already holds
-    /// the person's admission hands it here rather than admitting them a second time.
+    /// connection presents, the agent in the person's admitted run. The agent acts under a key
+    /// of its own this device makes it, its calls signed by that key and taken by the broker as
+    /// the agent's. A dispatch that already holds the person's admission hands it here rather
+    /// than admitting them a second time.
     pub(super) fn agent_session_of(
         &self,
         admission: Arc<tilo_workspace_service::workspaces::SessionAdmission>,
@@ -8245,7 +8248,16 @@ impl RuntimeActionProvider {
             )
             .map_err(io::Error::other)?;
         own_run.check().map_err(io::Error::other)?;
-        let caller = projection.clone().unwrap_or(caller);
+        // The admission stays the person's; the calls it carries are the agent's, whose key
+        // signs each and whose acting the changes they make name. The connection presents the
+        // agent too, in the run admitted for it (keeping any seat projection bound by its
+        // origin): what decides one of its calls reads who asks from the caller alone, and an
+        // agent's session is never the person.
+        let connection = projection.clone().unwrap_or_else(|| {
+            caller
+                .execution_lease()
+                .map_or_else(|| agent.clone(), |lease| agent.clone().in_execution(lease))
+        });
         let run = self.run_as(AdmittedRuntimeSession {
             policy_time: policy_time.clone(),
             provider: Arc::new(Signed::new(delegated, Some(signer))),
@@ -8256,9 +8268,7 @@ impl RuntimeActionProvider {
             pressed: None,
             own_shell: false,
         });
-        // The admission stays the person's; the calls it carries are the agent's, whose key
-        // signs each and whose acting the changes they make name.
-        Ok((run, caller, cert, agent))
+        Ok((run, connection, cert, agent))
     }
 
     /// This device's runtime, answering as `session`: the agent's run keeps the device's
@@ -8379,10 +8389,11 @@ impl RuntimeActionProvider {
     /// answers, as an app and an agent are.
     fn resolve_asked(
         &self,
+        caller: &Caller,
         request: &InvokeRequest,
         session: &AdmittedRuntimeSession,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        if session.agent.is_some() || !session.own_shell {
+        if caller.acting().is_agent() || !session.own_shell {
             return Pending::ready(Err(ActionCallError::Refused {
                 reason: tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM.to_owned(),
             }));
@@ -8450,10 +8461,10 @@ impl RuntimeActionProvider {
             return tree.answers.invoke(&device, request);
         }
         if tilo_actions::remote::asked::is_resolve(&request.target) {
-            return self.resolve_asked(&request, session);
+            return self.resolve_asked(caller, &request, session);
         }
         // What an agent asks shown goes on its person's layout, where their devices show it.
-        if session.agent.is_some()
+        if caller.acting().is_agent()
             && let Some(shown) = super::layout::show_on_layout(
                 &self.workspaces,
                 &self.workspace,
@@ -8471,17 +8482,17 @@ impl RuntimeActionProvider {
         // is answered where they pressed it. A key's call on the workspace's own tree is not
         // an agent's: this device answers it as the key, and what the tree offers it is
         // decided by the key's own grant.
-        let key_tree = self.asks_workspace_tree(&request.target) && session.is_key_run();
+        let key_tree = self.asks_workspace_tree(&request.target) && session.is_key_run(caller);
         if !key_tree
-            && let (Some(asked), Some(agent)) = (&self.asked, &session.agent)
-            && let (Some(id), Some(name)) = (agent.acting().agent_id(), agent.agent_called())
+            && let Some(asked) = &self.asked
+            && let (Some(id), Some(name)) = (caller.acting().agent_id(), caller.agent_called())
         {
             let run = super::asked::Run::Agent {
                 workspace: self.workspace.clone(),
                 agent: id.to_owned(),
                 name: name.to_owned(),
             };
-            let route = (Arc::clone(&session.provider), agent.clone());
+            let route = (Arc::clone(&session.provider), session.acting().clone());
             return asked.send(run, caller, route, request, None);
         }
         // The person's own call waits for them as its asked record too: where a program
@@ -8489,9 +8500,8 @@ impl RuntimeActionProvider {
         // theirs that is no agent of theirs calls as them, and its call waits for them the
         // same; what it asks of the workspace's own tree is decided by its grant below.
         if let Some(asked) = &self.asked
-            && session.agent.as_ref().is_none_or(|key| {
-                key.acting().agent_id().is_none() && !self.asks_workspace_tree(&request.target)
-            })
+            && caller.acting().agent_id().is_none()
+            && !self.asks_workspace_tree(&request.target)
         {
             let run = self.own_run(session, &request);
             let route = (Arc::clone(&session.provider), session.acting().clone());
@@ -8656,12 +8666,6 @@ impl RuntimeActionProvider {
             .map_or_else(|| caller.clone(), |session| session.acting().clone());
         let answered = Tickets::asks_for_a_person(&request)
             || self.is_the_person(caller)
-            // What only the person's root signs, asked by their own programs on this
-            // computer: the device signs it with the root it keeps, and hands the ask to a
-            // device of theirs that keeps it otherwise. A session reaches its daemon as the
-            // person's own agent ([`Self::agent_session`]), so this is the one way their
-            // session was ever to certify a key, take a recovery backup or answer a sign-in.
-            || (Tickets::root_only(&request) && self.is_own_client(caller))
             || (self
                 .session
                 .as_ref()
@@ -8671,8 +8675,9 @@ impl RuntimeActionProvider {
                     // asks for one hands the ask on to a device of theirs that keeps their
                     // root ([`device_action`]), which asks them once: it is never answered
                     // the ticket itself. Waiting for the ticket served last to be taken
-                    // issues nothing, and tells which computer took what they let in. A key
-                    // naming their device acts as them, and is answered neither.
+                    // issues nothing, but it answers that computer's key, label and
+                    // certificate, so it is put to the person the same way. A key naming
+                    // their device acts as them, and is answered neither.
                     || ((Tickets::adds_a_device(&request) || Tickets::only_waits(&request))
                         && caller.acting().is_agent())));
         // A program or agent of theirs asks to add this computer: its ticket shows them the card.
@@ -8682,7 +8687,14 @@ impl RuntimeActionProvider {
         if !answered {
             // This device publishes the action whatever this run may do with one: the answer is
             // the device's own refusal, never the broker's that its resource offers no such
-            // action.
+            // action. What only the person's root signs (certifyKey, releaseHalf, answerSignIn,
+            // and a ticket: issue, or its wait) is refused with its cause, their own press on a
+            // device of theirs, which a program's connection has none of.
+            if Tickets::root_only(&request) {
+                return Pending::ready(Err(ActionCallError::Refused {
+                    reason: crate::i18n::t("device-root-action-needs-your-press"),
+                }));
+            }
             return Pending::ready(Err(ActionCallError::NotPermitted));
         }
         // A root-signed answer is blocking work: it reads and writes the person's workspace.
@@ -8890,7 +8902,7 @@ impl RuntimeActionProvider {
             // it dispatches, so what the person's desktop serves on this device (its board, its
             // layout, their settings) is the agent's to find. What the seat keeps for the person
             // is not listed: their desktop alone reaches it.
-            if session.agent.is_some() && !session.is_key_run() && !session.own_shell {
+            if caller.acting().is_agent() && !session.is_key_run(caller) && !session.own_shell {
                 let answer = session
                     .provider
                     .query(session.acting(), query.clone())
@@ -9128,12 +9140,13 @@ impl ActionProvider for RuntimeActionProvider {
                 .agent_closed(&execution.to_string());
         }
         if let Some(session) = &self.session {
-            if caller
-                == session
-                    .projection
-                    .as_ref()
-                    .unwrap_or_else(|| session.admission.caller())
-            {
+            // The run's own connection ends its run, whether it presents the person or the
+            // agent the run was made for: the run's execution is what it retires.
+            let own = session
+                .projection
+                .as_ref()
+                .unwrap_or_else(|| session.admission.caller());
+            if session.admits(caller) && caller.execution_id() == own.execution_id() {
                 self.broker
                     .state()
                     .retire_execution(session.admission.caller());
@@ -9150,7 +9163,7 @@ impl ActionProvider for RuntimeActionProvider {
             return;
         };
         // Only the run's own connection may say what it is, and the person's own run is no agent.
-        if !session.admits(caller) || session.agent.is_none() {
+        if !session.admits(caller) || !caller.acting().is_agent() {
             return;
         }
         if let Some(execution) = caller.execution_id() {
@@ -9161,15 +9174,12 @@ impl ActionProvider for RuntimeActionProvider {
         // The workspace's record of its agents calls the agent what its client names itself,
         // keeping the id every run of it shares: a person reads "Claude Code" in the roster, not
         // the name the key its run acts under was made by.
-        let Some(agent) = session.agent.as_ref() else {
-            return;
-        };
-        let Some(agent_id) = agent.acting().agent_id().map(str::to_owned) else {
+        let Some(agent_id) = caller.acting().agent_id().map(str::to_owned) else {
             return;
         };
         // The agent's own person keeps its name, through their own run.
-        if agent.acting().acted_for_person().is_none()
-            || agent.acting().acted_for_person() != session.admission.caller().acting().person_id()
+        if caller.acting().acted_for_person().is_none()
+            || caller.acting().acted_for_person() != session.admission.caller().acting().person_id()
         {
             return;
         }
@@ -9439,7 +9449,9 @@ impl ActionProvider for RuntimeActionProvider {
         // Only an agent's session shares its calls this way: a person's own tool call is their
         // own act, not an agent's to list and stop.
         let session = self.session.as_ref()?;
-        session.agent.as_ref()?;
+        if !caller.acting().is_agent() {
+            return None;
+        }
         session.check(caller, &self.workspaces).ok()?;
         // The call is the agent's, as every call of its session is: its person reads it on
         // their invocations page and stops it from there.
@@ -9488,9 +9500,10 @@ impl ActionProvider for RuntimeActionProvider {
         let listed = if let Some(session) = &self.session {
             session.check(caller, &self.workspaces).ok()?;
             // The broker's signed host keeps no roster: an agent's run reads it as the agent.
-            match &session.agent {
-                Some(agent) => self.broker.state().here(agent),
-                None => session.provider.here(session.acting()),
+            if caller.acting().is_agent() {
+                self.broker.state().here(caller)
+            } else {
+                session.provider.here(session.acting())
             }
         } else {
             if !self.admitted(caller) {
@@ -9530,9 +9543,10 @@ impl ActionProvider for RuntimeActionProvider {
     {
         let followed = if let Some(session) = &self.session {
             session.check(caller, &self.workspaces).ok()?;
-            match &session.agent {
-                Some(agent) => self.broker.state().changed(agent, scope),
-                None => session.provider.changed(session.acting(), scope),
+            if caller.acting().is_agent() {
+                self.broker.state().changed(caller, scope)
+            } else {
+                session.provider.changed(session.acting(), scope)
             }
         } else {
             if !self.admitted(caller) {

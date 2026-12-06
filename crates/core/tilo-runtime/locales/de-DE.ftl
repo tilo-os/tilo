@@ -319,3 +319,12 @@ web-unreachable = { $app } konnte { $host } nicht erreichen: { $reason }
 web-timed-out = { $host } hat { $app } nicht innerhalb von { $seconds } Sekunden geantwortet.
 web-private-address = { $app } kann { $host } nicht von einer geteilten Seite aus erreichen: Eine Seite erreicht nur das öffentliche Internet.
 web-too-many-redirects = { $host } hat { $app } über zu viele Weiterleitungen weitergeschickt.
+
+# Was ein Agent hört, dessen Person seinen Schlüssel widerrufen hat, wenn seine Verbindung endet.
+agent-key-revoked = Der Zugriff dieses Agenten wurde widerrufen: seine Person hat ihm den Schlüssel entzogen, deshalb kann er nicht mehr für sie handeln. Verbinde ihn erneut, wenn er wieder zugelassen werden soll.
+
+# Warum eine Geräteaktion, die nur die Wurzel der Person unterschreibt, über eine Verbindung
+# abgelehnt wird, die keiner Person gehört, und was dann zu tun ist: Es lief nichts, und du
+# bestätigst es selbst in Tilo auf einem deiner Geräte. Die Worte verraten nicht, ob dieser
+# Computer deine Wurzel hält.
+device-root-action-needs-your-press = Nichts wurde ausgeführt: Das bestätigst nur du selbst in Tilo auf einem deiner Geräte. Ein Programm kann das nicht für dich tun.

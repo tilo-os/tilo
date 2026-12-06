@@ -62,6 +62,7 @@ fn endpoint() -> (tempfile::TempDir, PathBuf, HeldHost) {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     };
     std::thread::spawn(move || {
         super::accept(

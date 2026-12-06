@@ -320,3 +320,12 @@ web-unreachable = { $app } could not reach { $host }: { $reason }
 web-timed-out = { $host } did not answer { $app } within { $seconds } seconds.
 web-private-address = { $app } cannot reach { $host } from a shared page: a page reaches only the public internet.
 web-too-many-redirects = { $host } sent { $app } on through too many redirects.
+
+# What an agent whose key its person revoked is told as its connection ends: the same words a
+# call of its own is refused with (tilo_app_host::agents::agent_keys::REVOKED).
+agent-key-revoked = This agent's access was revoked: its person took its key back, so it can't act for them any more. Ask them to connect it again if they want it back.
+
+# Why a device action only the person's root signs is refused over a connection that is no
+# person's own, and what they do next: nothing ran, and they confirm it themselves in Tilo on a
+# device of theirs. The words say nothing of whether this computer keeps their root.
+device-root-action-needs-your-press = Nothing changed: this needs your own confirmation, in Tilo on one of your devices. A program can't confirm it for you.

@@ -137,6 +137,7 @@ tilo_test_env::scenario! {
                         None,
                         None,
                         None,
+                        None,
                     )
                     .unwrap();
                 }
@@ -191,6 +192,7 @@ tilo_test_env::scenario! {
                         workspace: "workspace".into(),
                     },
                     &std::sync::OnceLock::from(std::sync::Arc::clone(&search)),
+                    None,
                     None,
                     None,
                     None,
@@ -1162,6 +1164,7 @@ fn a_device_founds_its_person_only_when_its_own_account_asks() {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
     founding
         .join()
@@ -1352,6 +1355,7 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
     let socket = dir.path().join("native.sock");
     let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
@@ -1863,6 +1867,7 @@ fn a_second_person_on_the_computer_acts_as_their_own_certified_key() {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
     // Another person's connection is served by an endpoint of the key it acts as, which says
     // that key and its person as the workspace it serves.
@@ -1908,6 +1913,7 @@ fn a_second_person_on_the_computer_acts_as_their_own_certified_key() {
                 launch: None,
                 connections: None,
                 acting: None,
+                device: None,
             }
             .take(stream, slot, Some(seated))
         },
@@ -2311,6 +2317,7 @@ fn the_persons_own_daemon_starts_their_shell_when_their_account_asks() {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
     let socket = dir.path().join("native.sock");
     let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
@@ -2965,6 +2972,7 @@ fn root_reaches_the_person_in_their_own_daemon_and_the_device_under_the_system_u
             launch: None,
             connections: None,
             acting: None,
+            device: None,
         });
         let socket = dir.path().join("native.sock");
         let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
@@ -3178,6 +3186,7 @@ fn person_served_as_the_kernel_says(
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
     // A process the daemon started is the app it runs.
     native
@@ -3724,6 +3733,7 @@ fn an_unclaimed_system_daemon_answers_roots_sign_in_then_has_a_person() {
             launch: None,
             connections: None,
             acting: None,
+            device: None,
         });
         founding.join().expect("the founding call answered")
     });
@@ -4410,6 +4420,7 @@ fn a_founding_links_ask_that_arrives_in_two_parts_reaches_the_device() {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
     let stream = std::os::unix::net::UnixStream::connect(&founded.socket).unwrap();
     stream
@@ -4598,6 +4609,7 @@ fn a_programs_ask_what_the_device_is_reaches_the_device_not_an_agents_key() {
         launch: None,
         connections: None,
         acting: None,
+        device: None,
     });
 
     // The device's own account, as its files daemon runs: its own program, not the session the
@@ -4955,6 +4967,7 @@ fn a_sign_in_as_someone_else_answers_the_calls_in_flight_and_hands_nothing_on() 
             launch: None,
             connections: Some(Arc::clone(connections)),
             acting: None,
+            device: None,
         }
     };
 

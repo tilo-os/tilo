@@ -1609,6 +1609,7 @@ fn the_persons(
         launch: None,
         connections: Some(Arc::clone(session.connections())),
         acting: None,
+        device: Some(session.device_key()),
     }
 }
 
@@ -2122,6 +2123,7 @@ impl Native {
             launch: None,
             connections: None,
             acting: None,
+            device: None,
         }
     }
 
@@ -2555,6 +2557,7 @@ fn the_tenant(session: &Arc<Daemon>) -> Endpoint<<Daemon as RuntimeServices>::Ac
         // The tenant is served for the person's part, and closed with it.
         connections: Some(Arc::clone(session.connections())),
         acting: None,
+        device: None,
     }
 }
 
@@ -2661,6 +2664,9 @@ pub(crate) struct Endpoint<H> {
     /// that serves another person's key: each connection ends once their root revokes it
     /// ([`Connections::end_key`]).
     acting: Option<([u8; 32], [u8; 32])>,
+    /// The computer's own device key, for an endpoint that serves this computer's person: a
+    /// connection here ends on that key's revocation too, not only on the key it presents.
+    device: Option<[u8; 32]>,
 }
 
 /// A launcher's request to start an app on this computer, with what the connection sent with it.
@@ -2693,6 +2699,7 @@ pub(crate) fn agents_endpoint(
         launch: None,
         connections: Some(Arc::clone(daemon.connections())),
         acting: None,
+        device: None,
     }
 }
 
@@ -2723,6 +2730,7 @@ pub(crate) fn serve_agent_program(
         launch: None,
         connections: Some(Arc::clone(daemon.connections())),
         acting: None,
+        device: None,
     };
     // The person's shell follows the connection to know its agent session goes: once served, it
     // is shut for every end of it, so the shell and the client both see it end.
@@ -2761,6 +2769,7 @@ fn key_endpoint(session: &Arc<Daemon>) -> KeyTake {
             launch: None,
             connections: Some(Arc::clone(daemon.connections())),
             acting,
+            device: None,
         }
         .take(stream, slot, Some(seated))
     })
@@ -2922,6 +2931,7 @@ impl<H> Clone for Endpoint<H> {
             launch: self.launch.clone(),
             connections: self.connections.clone(),
             acting: self.acting,
+            device: self.device,
         }
     }
 }
@@ -3137,6 +3147,7 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
             seated,
             self.agents.as_ref(),
             held,
+            self.device,
         ) {
             tracing::debug!(%error, "native runtime client disconnected");
         }
@@ -3193,15 +3204,16 @@ struct Open {
     session: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
-/// The key a connection acts as, and how it ends once that key's person revokes it
+/// The keys a connection acts as, and how it ends once one of their person revokes it
 /// ([`Connections::end_key`]).
 struct Acting {
-    /// The person's root key, and the key itself.
-    key: ([u8; 32], [u8; 32]),
+    /// Each key of the person's, and its person's root: the key the connection presents, and the
+    /// computer's own where the connection is one of the person's own.
+    keys: Vec<([u8; 32], [u8; 32])>,
     /// What the connection tells its client as it ends, for a connection whose own loop reads
     /// its ending ([`HeldConnection::ended`]); `None` for one shut at once.
     told: Option<KeyRevoked>,
-    /// Set once the key was revoked: why the connection ends.
+    /// Set once a key was revoked: why the connection ends.
     ended: Option<KeyRevoked>,
 }
 
@@ -3312,7 +3324,7 @@ impl Connections {
             let Some(acting) = open
                 .acting
                 .as_mut()
-                .filter(|acting| acting.key == (*user, *device))
+                .filter(|acting| acting.keys.contains(&(*user, *device)))
             else {
                 continue;
             };
@@ -3380,10 +3392,27 @@ impl HeldConnection {
         };
         if let Some(open) = connections.open.lock_recover().get_mut(&self.1) {
             open.acting = Some(Acting {
-                key: (user, device),
+                keys: vec![(user, device)],
                 told,
                 ended: None,
             });
+        }
+    }
+
+    /// This connection acts as `device`, the key of the person `user`, too: its person revoking
+    /// that one ends it as well, as revoking the key it presents does.
+    pub(crate) fn also_acts_as(&self, user: [u8; 32], device: [u8; 32]) {
+        let Some(connections) = self.0.upgrade() else {
+            return;
+        };
+        if let Some(acting) = connections
+            .open
+            .lock_recover()
+            .get_mut(&self.1)
+            .and_then(|open| open.acting.as_mut())
+            .filter(|acting| !acting.keys.contains(&(user, device)))
+        {
+            acting.keys.push((user, device));
         }
     }
 
@@ -3662,7 +3691,12 @@ fn serve_seat(
 /// MCP requests as [`serve_lines`] does, overlapping one another. The session is admitted by
 /// `admit` the first time a request needs one, so a connection that only asks what this device
 /// is is answered without one. An `agent`'s connection hears first what [`Presence::answer_first`]
-/// answers.
+/// answers. `device` is this computer's own key, for an endpoint that serves its person: the
+/// connection ends on that key's revocation as on the key it presents.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one connection's serving: each argument is a lane it answers, or a key it ends on"
+)]
 fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'static>(
     stream: &Stream,
     input: impl Read + Send + 'static,
@@ -3672,6 +3706,7 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
     seated: Option<&Seated>,
     agent: Option<&Arc<Presence>>,
     held: Option<&HeldConnection>,
+    device: Option<[u8; 32]>,
 ) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     let connections = held.and_then(|held| held.0.upgrade());
@@ -3711,14 +3746,20 @@ fn serve_connection<H: tilo_actions::remote::ActionProvider + Send + Sync + 'sta
                         agents.visit();
                     }
                     // The connection acts as the session's key from here, and ends, told why, once
-                    // that key's person revokes it.
-                    if let (Some(held), Some((user, device))) = (held, admitted.key()) {
-                        let told = if agent.is_some() {
+                    // that key's person revokes it. A plain session is the person's `mcp` agent
+                    // as much as an agent line is, so it is told an agent's words.
+                    if let (Some(held), Some((user, key))) = (held, admitted.key()) {
+                        let told = if admitted.execution_caller().acting().is_agent() {
                             KeyRevoked::Agent
                         } else {
                             KeyRevoked::Key
                         };
-                        held.acts_as(user, device, Some(told));
+                        held.acts_as(user, key, Some(told));
+                        // The computer's own key is this connection's too: its person revoking
+                        // the computer ends it as well, as revoking the key it presents does.
+                        if let Some(computer) = device {
+                            held.also_acts_as(user, computer);
+                        }
                     }
                     if let Some(held) = held {
                         held.admit(Arc::clone(&admitted) as Arc<dyn std::any::Any + Send + Sync>);
@@ -3803,7 +3844,7 @@ impl KeyRevoked {
     fn said(self) -> String {
         match self {
             Self::Key => tilo_actions::remote::key_revoked(),
-            Self::Agent => tilo_app_host::agents::agent_keys::REVOKED.to_owned(),
+            Self::Agent => crate::i18n::t("agent-key-revoked"),
         }
     }
 

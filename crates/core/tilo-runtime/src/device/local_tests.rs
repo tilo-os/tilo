@@ -782,14 +782,37 @@ fn the_native_endpoint_serves_every_workspace_the_person_is_in_and_no_other() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(probe.asked().len(), 1, "their yes runs the call it answers");
-    // Their session certifies a key with the root kept here, as it does its agent's.
-    drop(session_client(&daemon, &socket, 4100));
+    // Their root certifies a key by their own shell alone: the plain session a program opens
+    // is refused it, and the press on their shell's link signs the same key.
     let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32])
         .verifying_key()
         .to_bytes();
-    let certified = tilo_device_identity::login::daemon::DeviceActions::at(&socket)
+    let refused = tilo_device_identity::login::daemon::DeviceActions::at(&socket)
         .ask_followed(CERTIFY_KEY, serde_json::json!({"key": hex::encode(key)}))
-        .unwrap_or_else(|refused| panic!("{}", refused.message));
+        .expect_err("a plain session certifies no key by itself");
+    assert!(
+        refused.message.contains("refused")
+            && refused
+                .message
+                .contains(crate::i18n::t("device-root-action-needs-your-press").as_str()),
+        "a plain session is refused the key, told it is the person's own press: {}",
+        refused.message
+    );
+    let certify = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: tilo_device_identity::login::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_device_identity::login::RESOURCE,
+                CERTIFY_KEY,
+            ),
+        },
+        serde_json::Map::from_iter([("key".to_owned(), serde_json::json!(hex::encode(key)))]),
+    );
+    let signed = answered(shell.invoke(&in_shell, certify)).expect("the shell's call is admitted");
+    let ReceiptStatus::Completed { output } = signed.status else {
+        panic!("their shell signs the key: {:?}", signed.status);
+    };
+    let certified = output.value.expect("the certify answers its certificate");
     assert!(certified["cert"].is_string(), "{certified}");
     assert!(
         tilo_rt::app()
