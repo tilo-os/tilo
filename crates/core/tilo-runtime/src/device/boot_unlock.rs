@@ -46,7 +46,7 @@ use super::workspaces::ServiceWorkspaces;
 /// Over a relay while a newly enrolled machine is still catching up on the person's workspace,
 /// the `asked` write and the root device's `seen` acknowledgement can take well past 30s.
 #[cfg(not(test))]
-const REACHED_WITHIN: Duration = Duration::from_secs(120);
+const REACHED_WITHIN: Duration = Duration::from_secs(300);
 #[cfg(test)]
 const REACHED_WITHIN: Duration = Duration::from_secs(30);
 
