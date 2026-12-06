@@ -184,9 +184,7 @@ action insert_block(n: Note, kind: Text) (
     } else if kind == "quote" {
         "> Quote"
     } else if kind == "callout" { "> **Note:** Key takeaway" } else { "---" }
-    let current = n.body.markdown(links: Map<Text>(), from: "").trim()
-    let combined = if current == "" { snippet } else { "{current}\n\n{snippet}" }
-    n.body = RichText.from_markdown(combined)
+    n.body = n.body.appended(RichText.from_markdown(snippet))
 }
 
 /// Moves a note to a place in the tree: at the end of `parent`'s own, or where `before` stands.
@@ -1448,18 +1446,24 @@ view notebook(nb: Notebook) {
             stack(gap: .related) {
                 row(gap: .tight, wrap: true) {
                     ui.Chip("Pinned", icon: .pin, selected: filter_mode == "pinned") {
-                        on press: set(filter_mode, "pinned")
+                        on press: set(
+                                filter_mode,
+                                if filter_mode == "pinned" { "" } else { "pinned" },
+                            )
                             .then(set(shown_tag, ""))
                             .then(set(open_note, .none))
                     }
                     ui.Chip("Archived", icon: .archive, selected: filter_mode == "archived") {
-                        on press: set(filter_mode, "archived")
+                        on press: set(
+                                filter_mode,
+                                if filter_mode == "archived" { "" } else { "archived" },
+                            )
                             .then(set(shown_tag, ""))
                             .then(set(open_note, .none))
                     }
                 }
                 note_outline(heading_lines, heading_levels, reveal)
-                notebook_tags(nb, shown_tag, open_note)
+                notebook_tags(nb, shown_tag, filter_mode, open_note)
             }
         }
         doc: {
@@ -1478,7 +1482,12 @@ view notebook(nb: Notebook) {
 /// choosing one shows those notes, the menu beside the chosen tag renames or deletes it, and
 /// the entry at the foot makes a tag. Choosing a tag puts the open note away; choosing a note
 /// of the tree shows it again.
-view notebook_tags(nb: Notebook, chosen: State<Text>, open_note: State<Option<Note>>) {
+view notebook_tags(
+    nb: Notebook,
+    chosen: State<Text>,
+    filter_mode: State<Text>,
+    open_note: State<Option<Note>>,
+) {
     stack(gap: .tight) {
         row(gap: .related, align: .center) {
             text("Tags", role: .label)
@@ -1492,8 +1501,10 @@ view notebook_tags(nb: Notebook, chosen: State<Text>, open_note: State<Option<No
             row(gap: .tight, align: .center, wrap: true) {
                 for tag in nb.tags {
                     row(gap: .tight, align: .center) {
-                        ui.Chip(tag.name, icon: .tag) {
-                            on press: set(chosen, tag.name).then(set(open_note, .none))
+                        ui.Chip(tag.name, icon: .tag, selected: chosen == tag.name) {
+                            on press: set(chosen, if chosen == tag.name { "" } else { tag.name })
+                                .then(set(filter_mode, ""))
+                                .then(set(open_note, .none))
                         }
                         text("{tagged_count(nb, tag)}", role: .caption, secondary: true)
                     }
