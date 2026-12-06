@@ -1420,7 +1420,7 @@ view notebook(nb: Notebook) {
     state reveal: Option<Text> = .none
     // Sidebar filter: `""` (normal), `pinned`, or `archived`.
     state filter_mode: Text = ""
-    on show(x: Note): set(open_note, x).then(set(filter_mode, ""))
+    on show(x: Note): set(open_note, x).then(set(filter_mode, "")).then(set(shown_tag, ""))
     std.tree(
         nb,
         nb.notes,
@@ -1451,7 +1451,14 @@ view notebook(nb: Notebook) {
                                 if filter_mode == "pinned" { "" } else { "pinned" },
                             )
                             .then(set(shown_tag, ""))
-                            .then(set(open_note, .none))
+                            .then(
+                                set(
+                                    open_note,
+                                    if filter_mode == "pinned" {
+                                        nb.notes.filter(n -> not n.archived).first()
+                                    } else { .none },
+                                ),
+                            )
                     }
                     ui.Chip("Archived", icon: .archive, selected: filter_mode == "archived") {
                         on press: set(
@@ -1459,7 +1466,14 @@ view notebook(nb: Notebook) {
                                 if filter_mode == "archived" { "" } else { "archived" },
                             )
                             .then(set(shown_tag, ""))
-                            .then(set(open_note, .none))
+                            .then(
+                                set(
+                                    open_note,
+                                    if filter_mode == "archived" {
+                                        nb.notes.filter(n -> not n.archived).first()
+                                    } else { .none },
+                                ),
+                            )
                     }
                 }
                 note_outline(heading_lines, heading_levels, reveal)
@@ -1877,7 +1891,7 @@ template view note_page(
                 }
             }
         }
-        std.linked(n, compact: true)
+        std.linked(n, compact: true, without: discussion.said_about(n))
         std.after_body {
             discussion.thread(n)
         }
