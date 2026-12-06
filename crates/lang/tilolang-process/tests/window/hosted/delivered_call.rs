@@ -556,3 +556,73 @@ fn a_link_opened_after_a_call_nobody_pressed_is_not_the_persons_press() {
         );
     }
 }
+
+// USER REQUIREMENT: a person typing in one page sees what an agent opened announced, and their
+// keys keep landing where they type; the page it opened is theirs to show.
+#[test]
+fn an_agents_link_is_announced_and_the_persons_keys_stay_where_they_type() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::new(HANDMADE, "ada");
+    session.stage("two books");
+    session.settle();
+    let title = session.field("title");
+    session.window.click_at(title.0, title.1);
+    session.settle();
+    session.window.type_text(" one");
+    session.settle();
+    let before = session.instance().instance().level_resources();
+    let root = format!("tl:{HANDMADE}:{}", root_id(&session, HANDMADE));
+    let mut link = serde_json::Map::new();
+    link.insert("link".to_owned(), "shelf:Lighthouse".into());
+    let agent = ui::tilo_actions::ActionInvoker::admitted(&ui::tilo_actions::Acting::agent(
+        "helper", "ada",
+    ));
+    session
+        .invoke(
+            Some(agent),
+            None,
+            &root,
+            collab_types::app_actions::OPEN_LINK,
+            &link,
+        )
+        .expect("the agent's link opens");
+    session.settle();
+    session.window.type_text(" two");
+    session.settle();
+    assert_eq!(
+        session.instance().instance().level_resources(),
+        before,
+        "the window stays on the page the person types in"
+    );
+    assert_eq!(
+        session.window.keyboard_field().as_deref(),
+        Some("Title"),
+        "the field they type in keeps the keyboard"
+    );
+    let Some(tilo_app_window::Value::Text(typed)) = session.field_value("title") else {
+        panic!("the title holds text");
+    };
+    assert!(
+        typed.contains(" one") && typed.contains(" two"),
+        "every key they typed is in the title: {typed:?}"
+    );
+    let notice = ui::window_toolbar::notice().expect("the window's bar says what opened");
+    assert_eq!(
+        notice.text, "Opened Lighthouse",
+        "it names the pin: {notice:?}"
+    );
+    let show = notice
+        .actions
+        .iter()
+        .find(|action| action.name == "Show")
+        .unwrap_or_else(|| panic!("the notice offers to show it: {notice:?}"));
+    ui::window_toolbar::deliver(ui::window_toolbar::ToolbarEvent::Action {
+        id: show.id.clone(),
+    });
+    session.settle();
+    let texts = labels(&mut session);
+    assert!(
+        texts.iter().any(|text| text == "Lighthouse") && texts.iter().any(|text| text == "Wiped"),
+        "Show shows the pin the link named, opened as no press: {texts:?}"
+    );
+}

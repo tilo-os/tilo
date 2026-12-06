@@ -558,6 +558,9 @@ pub struct Instance {
     /// note an action made opens in the notebook's tree beside it. A kind the window has no place
     /// for is left where it was, never opened as a page of its own.
     pressed_shows: Vec<(u64, String)>,
+    /// What a call nobody pressed here opened: it opens as no press, and the window says so and
+    /// offers to show it, never moving from where the person is ([`Self::opens_aside`]).
+    aside: Vec<String>,
     /// What the window's own view answered for showing this turn (`on show`): an `open` that
     /// answer asks of the same item is the page it names, never another round of showing it.
     answered_shows: Vec<ResourceRef>,
@@ -786,6 +789,7 @@ impl Instance {
             opens_to_place: Vec::new(),
             pressed_opens: Vec::new(),
             pressed_shows: Vec::new(),
+            aside: Vec::new(),
             answered_shows: Vec::new(),
             revealing: None,
             selecting: None,
@@ -1177,6 +1181,46 @@ impl Instance {
     /// what it made as a page of its own.
     pub fn shows_what_it_made(&mut self, press: u64, anchor: String) {
         self.pressed_shows.push((press, anchor));
+    }
+
+    /// Open `anchor` for a call nobody pressed at this window (an agent's, a script's): what
+    /// opening it does runs as no press, and the window says it opened with a Show the person
+    /// may press, while what they look at and type in stays where it is.
+    pub fn opens_aside(&mut self, anchor: String) {
+        self.aside.push(anchor);
+    }
+
+    /// Open what [`Self::opens_aside`] asked, and say so.
+    fn take_aside(&mut self) -> bool {
+        let aside = std::mem::take(&mut self.aside);
+        let Some(host) = self.host().filter(|_| !aside.is_empty()) else {
+            return false;
+        };
+        for anchor in aside {
+            let (anchor, _) = crate::search::split_anchor(&anchor);
+            let anchor = anchor
+                .strip_prefix("tl:")
+                .and_then(|rest| rest.split_once(':'))
+                .map_or(anchor, |(_, id)| id);
+            match host.open_plan(&self.app, anchor, None) {
+                Ok(plan) => {
+                    let Some(target) = plan.target else {
+                        continue;
+                    };
+                    self.run_opened(&target, 0);
+                    self.commit_planned();
+                    self.out.push(ToUi::Opened {
+                        words: Words::Phrase {
+                            id: "tilolang-opened".to_owned(),
+                            args: vec![("title".to_owned(), title_of(&host, &target))],
+                        },
+                        target: wire::resource(&target),
+                    });
+                }
+                Err(error) => self.named_nothing(&host, anchor, false, &error),
+            }
+        }
+        true
     }
 
     /// The host, once the instance opened it.
@@ -2467,6 +2511,7 @@ impl Instance {
     /// Show what a person's press made, and what search hits or agents asked the window to
     /// show.
     fn take_open_requests(&mut self) -> bool {
+        let aside = self.take_aside();
         // What a press made comes to the front as the person's input does, and takes the
         // keyboard; a search hit or an agent's `open` moved no hand, and lands at once.
         let (opens, mut shows) = one_per_press(
@@ -2491,7 +2536,7 @@ impl Instance {
             .collect();
         shows.retain(|(press, _)| self.opens_over(*press));
         if anchors.is_empty() && shows.is_empty() {
-            return false;
+            return aside;
         }
         let Some(host) = self.host() else {
             return false;

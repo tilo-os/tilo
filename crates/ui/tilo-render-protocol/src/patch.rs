@@ -679,6 +679,9 @@ pub enum ToUi {
         /// The notice offers Undo.
         undo: bool,
     },
+    /// The app opened `target` without moving the window, for a call nobody pressed here: the
+    /// notice says so in `words`, and its Show sends [`ToApp::Open`] of `target`.
+    Opened { words: Words, target: ResourceRef },
     /// The Ask bar, or none.
     Ask(Option<Ask>),
     /// The form of an action waiting for its arguments, or none: it closed (submitted,

@@ -312,6 +312,7 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Save(_)
         | ToUi::Heard(_)
         | ToUi::Notice { .. }
+        | ToUi::Opened { .. }
         | ToUi::Actions(_)
         | ToUi::Terminal { .. }
         | ToUi::Outputs(_)
@@ -616,6 +617,9 @@ pub struct AppWindow {
     shape: Shape,
     /// What the app said a part has no window to show, until its embedder takes it.
     notices: Vec<(wire::NoticeKind, String)>,
+    /// What the notice on screen offers to show, when it says the app opened something without
+    /// moving the window ([`ToUi::Opened`]): its button sends [`ToApp::Open`] of it, not Undo.
+    offers_to_show: Option<wire::ResourceRef>,
     /// The actions the app offers the person at this window, as their command palette lists them
     /// ([`ToUi::Actions`]), with the surface its resources publish.
     pub(crate) offered: crate::catalogue::Offered,
@@ -950,6 +954,7 @@ impl AppWindow {
             compose_at: None,
             shape: Shape::Window,
             notices: Vec::new(),
+            offers_to_show: None,
             offered: crate::catalogue::Offered::default(),
             app_id: String::new(),
             moved: moved::MovedCommands::default(),
@@ -1573,6 +1578,8 @@ impl AppWindow {
         // A batch may build or replace the shell that owns its notices.
         // Deliver them to the resulting view, including on the very first frame.
         let mut notices = Vec::new();
+        // What an agent opened aside, offered on the bar with Show, once the shell stands.
+        let mut announced = Vec::new();
         for message in messages {
             if self.recovering_page() {
                 // Stage only the proposed document. No calls, controls, or
@@ -1694,6 +1701,11 @@ impl AppWindow {
                 }
                 ToUi::Spaces { level, keys } => self.take_spaces(level, keys),
                 ToUi::Notice { words, kind, undo } => notices.push((words, kind, undo)),
+                // A part says it where its embedder says things, with nothing to show it in.
+                ToUi::Opened { words, .. } if self.shape == Shape::Part => {
+                    notices.push((words, wire::NoticeKind::Info, false));
+                }
+                ToUi::Opened { words, target } => announced.push((words, target)),
                 ToUi::Ask(ask) => self.rebuild_ask(ask.as_ref()),
                 ToUi::Form(form) => self.show_form(form.as_deref()),
                 ToUi::Actions(catalogue) => self.take_actions(&catalogue)?,
@@ -1781,6 +1793,12 @@ impl AppWindow {
         }
         for (words, kind, undo) in notices {
             self.notice(&words, kind, undo);
+        }
+        for (words, target) in announced {
+            if let Some(shell) = self.shell() {
+                shell.toast_with_action(say(&words), ToastKind::Info, "eye", t("tilolang-show"));
+                self.offers_to_show = Some(target);
+            }
         }
         if detail_closed {
             self.front_after_detail_closed();
@@ -2263,6 +2281,7 @@ impl AppWindow {
     }
 
     fn notice(&mut self, words: &Words, kind: wire::NoticeKind, undo: bool) {
+        self.offers_to_show = None;
         let text = say(words);
         // What the app says nothing of takes the one up down: the app's own way to take back a
         // notice it no longer means. A part has none of its own, and says nothing.
@@ -3479,7 +3498,10 @@ impl AppWindow {
         self.take_events();
         self.take_form_answer();
         if self.shell().and_then(NavShell::take_toast_action).is_some() {
-            self.out.push(ToApp::Undo);
+            self.out.push(match self.offers_to_show.take() {
+                Some(resource) => ToApp::Open { resource },
+                None => ToApp::Undo,
+            });
         }
         if self.save_report.is_none() && self.save.take_bar_action().is_some() {
             self.out.push(ToApp::SaveAgain);

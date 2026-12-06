@@ -163,6 +163,9 @@ tilolang-clear-selection = Clear selection
 tilolang-sort = Sort
 tilolang-dismiss-notice = Dismiss notice
 tilolang-undo = Undo
+tilolang-show = Show
+# A page an outside call opened without moving the window.
+tilolang-opened = Opened { $title }
 # Typed while the window was busy with a press that opened no field, and no field had the keyboard.
 tilolang-typing-unplaced = Nothing took what you typed: “{ $typed }”
 tilolang-stop = Stop

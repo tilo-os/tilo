@@ -373,6 +373,10 @@ impl<'a> Validator<'a> {
                 })
             }
             ToUi::Notice { words, .. } => self.words(words),
+            ToUi::Opened { words, target } => {
+                self.words(words)?;
+                self.target(target)
+            }
             ToUi::ShowRun { run } => self.key(run),
             ToUi::Speak(language) => self.key(language),
             ToUi::Ask(Some(ask)) => {

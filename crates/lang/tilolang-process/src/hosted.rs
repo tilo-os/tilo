@@ -4297,7 +4297,7 @@ impl Hosted {
         match open {
             Opening::File(file) => self.opened_file(file),
             Opening::Uri(link) => {
-                if let Err(why) = self.run_open_link(&link) {
+                if let Err(why) = self.run_open_link(&link, true) {
                     self.instance.failed(why);
                 }
             }
@@ -4338,7 +4338,9 @@ impl Hosted {
     /// Run the package's `open_link` with `link`, and open what it made: a `tube:` link shows
     /// the video, channel or playlist it names, as a press of a row shows one. An app that
     /// declares none says so rather than opening a window that took nothing.
-    fn run_open_link(&mut self, link: &str) -> Result<(), String> {
+    /// `shows` is whether what it names comes to the front ([`shows_in_front`]); else it opens
+    /// aside ([`tilolang_tilo::instance::Instance::opens_aside`]).
+    fn run_open_link(&mut self, link: &str, shows: bool) -> Result<(), String> {
         let Some((target, action)) = tilolang_tilo::meta::open_link(&self.bundle.meta) else {
             return Err(format!("`{}` does not open links", self.spec.app));
         };
@@ -4361,10 +4363,12 @@ impl Hosted {
         ) {
             Ok(InvokeOutcome::Done(Value::Ref(made))) => {
                 let made = Rc::unwrap_or_clone(made.target);
-                self.instance.opens_what_it_made(
-                    0,
-                    tilolang_tilo::naming::resource_id(&self.spec.app, &made.id_string()),
-                );
+                let made = tilolang_tilo::naming::resource_id(&self.spec.app, &made.id_string());
+                if shows {
+                    self.instance.opens_what_it_made(0, made);
+                } else {
+                    self.instance.opens_aside(made);
+                }
                 Ok(())
             }
             Ok(InvokeOutcome::Done(_)) => Ok(()),
@@ -6254,15 +6258,19 @@ impl Hosted {
             return Ok(Ran::Done(output));
         }
         if encoded.type_id == <OpenEffect as tilo_resource::Effect>::OPERATION {
+            let shows = shows_in_front(invoker, ambient);
             return self
-                .open_from_action(&encoded.payload, by_person)
+                .open_from_action(&encoded.payload, by_person, shows)
                 .map(Ran::Done);
         }
         if tilo_resource::share::handles(&encoded.type_id) {
             return self.shared(encoded.payload.as_slice()).map(Ran::Done);
         }
         if encoded.type_id == collab_types::app_actions::OPEN_LINK_OPERATION {
-            return self.open_link_from_action(&encoded.payload).map(Ran::Done);
+            let shows = shows_in_front(invoker, ambient);
+            return self
+                .open_link_from_action(&encoded.payload, shows)
+                .map(Ran::Done);
         }
         Err(Refused::new(
             "action_unknown",
@@ -6326,11 +6334,12 @@ impl Hosted {
     fn open_link_from_action(
         &mut self,
         payload: &[u8],
+        shows: bool,
     ) -> Result<tilo_actions::ActionOutput, Refused> {
         let collab_types::app_actions::AppLink::OpenLink { link } =
             collab_types::app_actions::AppLink::from_payload(payload)
                 .map_err(|error| Refused::new("action_invalid_arguments", error.to_string()))?;
-        self.run_open_link(&link)
+        self.run_open_link(&link, shows)
             .map_err(|why| Refused::new("action_failed", why))?;
         Ok(tilo_actions::ActionOutput::default())
     }
@@ -6339,10 +6348,16 @@ impl Hosted {
         &mut self,
         payload: &[u8],
         by_person: bool,
+        shows: bool,
     ) -> Result<tilo_actions::ActionOutput, Refused> {
-        // A search hit, or an agent's `open`: the window shows what it names.
+        // A search hit the person chose: the window shows what it names. An agent's `open`
+        // opens aside ([`shows_in_front`]).
         let open = <OpenEffect as tilo_resource::Effect>::from_payload(payload)
             .map_err(|error| Refused::new("action_invalid_arguments", error.to_string()))?;
+        if !shows {
+            self.instance.opens_aside(open.anchor().to_owned());
+            return Ok(tilo_actions::ActionOutput::default());
+        }
         self.instance.open_requests().borrow_mut().push(open);
         // A person who chose it comes to see it: the window showing it comes forward. An
         // agent's `open` leaves the person where they are.
@@ -7610,6 +7625,15 @@ fn press_line_of(
 #[must_use]
 pub fn memory_content() -> tilo_content::ContentStore {
     tilo_content::ContentStore::memory()
+}
+
+/// Whether an open a call asks for comes to the front of the window: a press the host that
+/// admitted the call attested, or the person's own system handing them what they followed (a link
+/// they opened, a search hit they chose). An agent's or an app's call nobody pressed moves nothing
+/// the person looks at or types in: what it names opens aside, and the window offers to show it.
+fn shows_in_front(invoker: &ActionInvoker, ambient: Option<&ActionContext>) -> bool {
+    ambient.is_some_and(|context| context.pressed)
+        || (invoker.acting.is_person() && invoker.acting.app.is_none())
 }
 
 /// The Playback action the media control `command` runs, and the arguments it takes beside the

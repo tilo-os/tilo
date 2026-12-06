@@ -132,6 +132,9 @@ tilolang-clear-selection = Auswahl aufheben
 tilolang-sort = Sortieren
 tilolang-dismiss-notice = Hinweis schließen
 tilolang-undo = Rückgängig
+tilolang-show = Anzeigen
+# A page an outside call opened without moving the window.
+tilolang-opened = { $title } geöffnet
 tilolang-typing-unplaced = Keine Eingabe hat übernommen, was du getippt hast: „{ $typed }“
 tilolang-stop = Anhalten
 tilolang-did = { $action }: { $title }
