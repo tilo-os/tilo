@@ -2692,7 +2692,7 @@ fn history_shapes(points: List<device.HistoryPoint>, week: Bool) -> List<ui.Shap
             anchor: .start,
         ),
         ui.Shape.text(x: 1.0, y: 0.04, text: "Now", role: .caption, ink: .muted, anchor: .end),
-        ui.Shape.text(x: 0.0, y: 0.97, text: "100%", role: .caption, ink: .muted, anchor: .start),
+        ui.Shape.text(x: 0.0, y: 0.12, text: "100%", role: .caption, ink: .muted, anchor: .start),
     ]
     [grid, [line], charged, labels].flat_map(s -> s)
 }
