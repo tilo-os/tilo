@@ -8330,7 +8330,8 @@ impl RuntimeActionProvider {
         let direct_remote_device_ask =
             !session.own_shell
                 && session.agent.is_none()
-                && caller.is_own_connection()
+                && self.is_the_person(caller)
+                && caller.device_public_key().is_none()
                 && caller.handing_seat().is_none()
                 && self.workspaces.copies().asked_store().is_some_and(|store| {
                     store.is_remote_device_ask(&request.target.address.resource)
