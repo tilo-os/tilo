@@ -605,10 +605,29 @@ impl Coverage {
             mask_bytes.saturating_add(cells_bytes).max(8),
             wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         );
+        let group = Self::bind_group(device, &layout, texture, &area, &mask, &cells);
+        Self {
+            pipeline,
+            group,
+            area,
+            mask,
+            cells,
+            readback,
+        }
+    }
+
+    fn bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        texture: &wgpu::Texture,
+        area: &wgpu::Buffer,
+        mask: &wgpu::Buffer,
+        cells: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("hosted-frame-coverage"),
-            layout: &layout,
+            layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -627,15 +646,7 @@ impl Coverage {
                     resource: cells.as_entire_binding(),
                 },
             ],
-        });
-        Self {
-            pipeline,
-            group,
-            area,
-            mask,
-            cells,
-            readback,
-        }
+        })
     }
 
     /// Record reading `area` (from [`cell_area`]) of the bound target texture, the frame
