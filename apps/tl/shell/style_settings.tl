@@ -173,10 +173,11 @@ view chrome_preset_strip(s: Shell) {
 /// The shell keeps no copy in its layout document.
 view theme_settings() {
     let a = settings.appearance
+    let active_look = if a.mode == "light" { a.light_theme } else { a.dark_theme }.lower()
     stack(gap: .related) {
         ui.ToggleGroup(caption: "Look", fill: true) {
             for look in ["Tilo", "Paper", "Moss", "Dusk", "Mono"] {
-                ui.Segment(look) {
+                ui.Segment(look, chosen: active_look == look.lower()) {
                     on press: settings.choose_theme(a, theme: look)
                 }
             }
