@@ -1805,6 +1805,10 @@ impl InstallerApp {
         self.dirty_structure = true;
     }
 
+    pub(crate) fn reboot_after_plan_failure(&mut self) -> bool {
+        self.run_power(PowerAction::Reboot)
+    }
+
     fn run_power(&mut self, action: PowerAction) -> bool {
         // Do not deliberately leave a disk-unlock factor in the live
         // session's clipboard after handing off to the installed system. If

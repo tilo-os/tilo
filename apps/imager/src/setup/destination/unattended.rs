@@ -188,22 +188,33 @@ impl PlannedInvocation {
     ///
     /// # Errors
     ///
-    /// The console cannot be served, or an install step refused; the wizard
-    /// then stays available on its console so a person can finish it.
+    /// An install step refused. When a hypervisor console port is attached
+    /// (`org.tilo.console.0`), the wizard stays available on its console so a
+    /// person or test harness can inspect it; on bare metal with no console
+    /// port, it reboots back into the retained OS instead of stranding the
+    /// headless machine in the live installer.
     pub fn install(self) -> Result<(), Box<dyn std::error::Error>> {
-        let console = start_console(
+        let console = match start_console(
             crate::setup::destination::effects::PROVIDER,
             crate::backend::destination::console::Endpoint::discover(
                 crate::setup::destination::effects::PROVIDER,
             ),
             private_io::stderr_is_terminal(),
             None,
-        )
-        .map_err(io::Error::other)?;
-        let mut app = InstallerApp::new().with_console(console.server.clone());
+        ) {
+            Ok(console) => Some(console),
+            Err(error) => {
+                eprintln!("Planned installation continuing without console socket: {error}");
+                None
+            }
+        };
+        let mut app = InstallerApp::new();
+        if let Some(console) = &console {
+            app = app.with_console(console.server.clone());
+        }
         app.enable_unattended_mode();
         if let Err(error) = app.apply_install_plan(&self.plan) {
-            return stay_with_error(&mut app, &console, &error);
+            return handle_planned_error(&mut app, console.as_ref(), &error);
         }
         match execute_plan(&mut app, &self.plan) {
             Ok(()) => {
@@ -213,7 +224,7 @@ impl PlannedInvocation {
                 );
                 Ok(())
             }
-            Err(error) => stay_with_error(&mut app, &console, &error),
+            Err(error) => handle_planned_error(&mut app, console.as_ref(), &error),
         }
     }
 }
@@ -314,6 +325,15 @@ struct Console {
 }
 
 impl Console {
+    fn has_port(&self) -> bool {
+        self.endpoints.iter().any(|endpoint| {
+            matches!(
+                endpoint,
+                crate::backend::destination::console::Endpoint::Port(_)
+            )
+        })
+    }
+
     #[cfg(test)]
     fn socket_path(&self) -> Option<&Path> {
         self.endpoints.iter().find_map(|endpoint| match endpoint {
@@ -426,6 +446,22 @@ fn drain_console(
         asked.answer(&mut installer_app::Console(app));
     }
     answered
+}
+
+fn handle_planned_error(
+    app: &mut InstallerApp,
+    console: Option<&Console>,
+    error: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(console) = console.filter(|console| console.has_port()) {
+        return stay_with_error(app, console, error);
+    }
+    app.note_unattended_error(error.to_owned());
+    eprintln!(
+        "Planned installation failed on headless machine: {error}; rebooting back to the previous OS."
+    );
+    app.reboot_after_plan_failure();
+    Err(io::Error::other(error.to_owned()).into())
 }
 
 fn stay_with_error(
@@ -1854,5 +1890,49 @@ mod tests {
                 .as_str()
                 .is_some_and(|error| !error.is_empty())
         );
+    }
+
+    #[test]
+    fn planned_failure_without_console_port_reboots_to_retained_os() {
+        use crate::backend::destination::install::PowerAction;
+
+        let fake = FakeBackend::with_disks(vec![disk()]);
+        let mut app = build_app(
+            &fake,
+            Protection {
+                tpm2: false,
+                secure_boot: false,
+                kernel_lockdown: false,
+                target_verified_boot: false,
+            },
+        );
+        app.enable_unattended_mode();
+
+        // No console at all (bare metal without XDG_RUNTIME_DIR or virtio port):
+        // must reboot back to the retained OS rather than stranding the server.
+        let err = handle_planned_error(&mut app, None, "enrollment timed out").unwrap_err();
+        assert!(err.to_string().contains("enrollment timed out"));
+        assert_eq!(*fake.power.lock().unwrap(), vec![PowerAction::Reboot]);
+        assert_eq!(
+            app.console_state()["unattended"]["error"].as_str(),
+            Some("enrollment timed out")
+        );
+
+        // Socket-only console (bare metal with XDG_RUNTIME_DIR but no hypervisor
+        // virtio-serial port): still reboots back to the retained OS.
+        fake.power.lock().unwrap().clear();
+        let directory = tempfile::tempdir().unwrap();
+        let socket_only = start_console(
+            crate::setup::destination::effects::PROVIDER,
+            Vec::new(),
+            true,
+            Some(directory.path().to_path_buf()),
+        )
+        .unwrap();
+        assert!(!socket_only.has_port());
+        let err =
+            handle_planned_error(&mut app, Some(&socket_only), "network unreachable").unwrap_err();
+        assert!(err.to_string().contains("network unreachable"));
+        assert_eq!(*fake.power.lock().unwrap(), vec![PowerAction::Reboot]);
     }
 }
