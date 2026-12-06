@@ -4957,19 +4957,13 @@ impl Workspaces {
             .member_device_key()
             .unwrap_or(self.inner.host.cert.device_public_key);
         let verdicts = match self.reading(id).await {
-            Some(reading) => reading
-                .replica
-                .read(|peer| peer.workspace().write_refusals()),
+            Some(reading) => (reading.replica)
+                .read(|peer| peer.workspace().write_refusals_of((app, record), own)),
             None => Vec::new(),
         };
         let mut refused = changes(reach.refused);
         for verdict in verdicts {
-            if verdict.author == own
-                && verdict.by != own
-                && verdict.reason.permanent()
-                && verdict.app == app
-                && verdict.record == record
-            {
+            if verdict.by != own && verdict.reason.permanent() {
                 refused.extend(verdict.changes.iter().map(hex::encode));
             }
         }

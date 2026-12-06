@@ -262,6 +262,31 @@ impl PeerWorkspace<'_> {
         held
     }
 
+    /// [`Self::write_refusals`] on `author`'s writes of `record` of `app`: each device's row is
+    /// read only where its verdicts on that record sort, so a view of one record reads none of the
+    /// verdicts the workspace holds on its others.
+    #[must_use]
+    pub fn write_refusals_of(self, at: (&str, &str), author: [u8; 32]) -> Vec<WriteRefusal> {
+        let doc = self.peer.core.workspace_doc.as_deref();
+        let rows =
+            doc.and_then(|doc| Some((doc, map_at(doc, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY)?)));
+        let Some((doc, rows)) = rows else {
+            return Vec::new();
+        };
+        let rows = doc
+            .keys(&rows)
+            .filter_map(|row| Some((super::device_rows::person_and_device(&row)?.1, row)));
+        rows.flat_map(|(device, row)| {
+            refusals_in_row(doc, &row, at, &author)
+                .into_iter()
+                .map(move |r| (device, r.1))
+        })
+        .filter_map(|(device, refusal)| {
+            (refusal.by == device && refusal.signed_by(&device)).then_some(refusal)
+        })
+        .collect()
+    }
+
     /// Whether this device's own row files a verdict on the write `message` carries, or on an
     /// earlier write of its author to the same record: the landed write clears it, and a write no
     /// verdict names has nothing here to clear. A read, so the frame a link brings asks before the
@@ -764,5 +789,65 @@ impl PeerWorkspaceMut<'_> {
         let mut candidate = workspace.clone();
         candidate.set_actor(self.peer.workspace_actor_for(&caller.device_public_key));
         Ok(Some(candidate))
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    /// A view reads one record's refusals among 10k the workspace holds on its others: the row
+    /// is read only where that record's verdicts sort, so even 10k signed copies of its own
+    /// verdict, held under other records, are never read as its.
+    #[test]
+    fn one_records_refusals_read_none_of_ten_thousand_held_on_others() {
+        let (mut peer, key, _, _, now) = crate::fixture::seeded();
+        let cert = crate::fixture::certificate_of(&peer, &key);
+        let op = collab_types::SignedOp::new_unsigned(
+            Vec::new(),
+            collab_types::ArtifactId::new(),
+            collab_types::Ed25519PublicKey::from_bytes([1; 32]),
+            collab_types::AttestationId::new(),
+            collab_types::OpKind::Change,
+            now,
+            1,
+        );
+        let (at, no) = (
+            ("test.app", "tab:1"),
+            crate::AdmissionError::forbidden("no"),
+        );
+        let filed =
+            peer.workspace_mut()
+                .refuse_changes(&cert, at, (&op, vec![[7; 32]]), &no, &key, now);
+        assert_eq!(filed, Ok(true));
+        let doc = &mut **peer.core.workspace_doc.as_mut().unwrap();
+        let rows = map_at(doc, &ROOT, WORKSPACE_WRITE_REFUSALS_KEY).unwrap();
+        let entries = map_at(doc, &rows, &doc.keys(&rows).next().unwrap()).unwrap();
+        let key = |record: &str| format!("test.app:{record}:{}", hex::encode([1; 32]));
+        let ours = doc
+            .get(&entries, key("tab:1"))
+            .unwrap()
+            .unwrap()
+            .0
+            .into_scalar()
+            .unwrap();
+        for other in 0..10_000 {
+            doc.put(&entries, key(&format!("tab:x{other}")), ours.clone())
+                .unwrap();
+        }
+        assert_eq!(peer.workspace().write_refusals_of(at, [1; 32]).len(), 1);
+        assert_eq!(
+            peer.workspace().write_refusals().len(),
+            10_001,
+            "the others are held"
+        );
+        // The record's own verdict, its signature broken, is not read as its.
+        let automerge::ScalarValue::Bytes(mut forged) = ours else {
+            panic!("a verdict is kept as bytes")
+        };
+        *forged.last_mut().unwrap() ^= 0xff;
+        let doc = &mut **peer.core.workspace_doc.as_mut().unwrap();
+        doc.put(&entries, key("tab:1"), forged).unwrap();
+        assert_eq!(peer.workspace().write_refusals_of(at, [1; 32]), []);
     }
 }
