@@ -15,15 +15,12 @@ impl App {
     /// The controls the window shows, as the frame on the screen placed them: what a listing
     /// names is what the person sees, never a tree a press has already moved and no frame has
     /// drawn ([`Self::keep_drawn_frame_targets`]). A listing before any frame has kept them, or
-    /// one read while a change is undrawn with nothing kept yet, reads the window afresh rather
-    /// than answering nothing.
+    /// one read while the window moves, reads the window afresh rather than answering the
+    /// controls of the frame it drew before the motion.
     #[cfg(feature = "native")]
     fn window_targets(&mut self) -> Vec<WindowTarget> {
-        if !self.accessibility.targets_asked {
-            self.accessibility.targets_asked = true;
-            if self.accessibility.presented_at.is_none() {
-                self.keep_now();
-            }
+        if self.accessibility.presented_at.is_none() || self.moves_with_nothing_undrawn() {
+            self.keep_now();
         }
         self.accessibility.presented_targets.clone()
     }
@@ -42,10 +39,20 @@ impl App {
         )
     }
 
-    /// Read the window as it stands and keep it as the frame on the screen.
+    /// Read the window as it stands and keep it as the frame on the screen, unless it is the
+    /// frame already kept.
     #[cfg(feature = "native")]
     fn keep_now(&mut self) {
         let at = self.drawn_at();
+        if self.accessibility.presented_at == Some(at) {
+            return;
+        }
+        self.keep_at(at);
+    }
+
+    /// Keep the window as it stands at `at` as what the frame on the screen shows.
+    #[cfg(feature = "native")]
+    fn keep_at(&mut self, at: (u64, u64)) {
         // The pass that told the shell these names read the same tree: the frame keeps what it
         // read, and neither walks the tree a second time.
         let shared = match &self.floating.press_names_sent {
@@ -60,19 +67,31 @@ impl App {
     }
 
     /// Keep the controls the frame just drawn shows, for the listings read before the next one
-    /// and for the person's presses made before it ([`Self::aim_at`]): called as the frame is
-    /// completed, before the shell is told what it drew, so the one walk serves all three. A
-    /// change the frame left undrawn is the next frame's, never this list's. A frame that changed
-    /// neither the tree nor its layout (a spinner turning) walks nothing.
+    /// and for the person's presses made before it ([`Self::aim_at`]).
+    ///
+    /// A frame drawn while the window moves is followed by another: in a scroll's glide that is
+    /// every frame, and walking the whole tree on each cost a frame of the scroll more than
+    /// drawing it ([`crate::app::driver`]). A frame the motion rests on — and every frame of a
+    /// window that is not moving — keeps them, and a reader asks for them before that
+    /// ([`Self::window_targets`], [`Self::shown_points`]).
     #[cfg(feature = "native")]
     pub(super) fn keep_drawn_frame_targets(&mut self) {
-        // What this frame drew is on the screen, whatever the next frame owes: a change still
-        // undrawn belongs to that frame, and is kept when it draws.
-        let at = self.drawn_at();
-        if self.accessibility.presented_at == Some(at) {
+        if self.surface_moving(tilo_process_services::time::now()) {
             return;
         }
         self.keep_now();
+    }
+
+    /// Whether the window is moving — a scroll's glide, a sheet sliding in, a fade — with nothing
+    /// it has not drawn pending: what the tree says is the frame on the screen, though that frame
+    /// is newer than the controls last kept.
+    #[cfg(feature = "native")]
+    fn moves_with_nothing_undrawn(&self) -> bool {
+        self.surface_moving(tilo_process_services::time::now())
+            && !self.needs_sync
+            && !self.layout.structure_dirty
+            && !self.layout.layout_dirty
+            && !self.rebuilt_since_frame()
     }
 
     /// The controls of this window's content as its accessibility tree
@@ -1331,10 +1350,10 @@ fn reached(points: &[Pointable], at: (f64, f64)) -> Option<usize> {
 #[cfg(feature = "native")]
 impl App {
     /// What the frame on the screen shows: what a press the person makes now was aimed at,
-    /// though the tree has changed since and no frame has laid it out. Before any frame, the
-    /// window as it stands.
+    /// though the tree has changed since and no frame has laid it out. Before any frame, or
+    /// while the window moves, the window as it stands.
     fn shown_points(&mut self) -> &[Pointable] {
-        if self.accessibility.presented_at.is_none() {
+        if self.accessibility.presented_at.is_none() || self.moves_with_nothing_undrawn() {
             self.keep_now();
         }
         &self.accessibility.presented_points

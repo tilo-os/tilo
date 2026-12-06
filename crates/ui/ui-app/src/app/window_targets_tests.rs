@@ -2485,3 +2485,68 @@ fn an_activation_of_the_editors_hint_takes_the_keyboard_without_a_click() {
         "the editor's widget holds the keyboard"
     );
 }
+
+/// A widget that says the window is moving while `moving` is set, as a scroll's glide and a
+/// sheet sliding in do: a frame it draws is followed by another.
+struct Glide(Rc<Cell<bool>>);
+
+impl tilo_ui_base::widget::Widget for Glide {
+    fn build_layout(
+        &mut self,
+        taffy: &mut taffy::TaffyTree<()>,
+        _theme: &tilo_ui_base::theme::Theme,
+        node_map: &mut std::collections::HashMap<
+            taffy::NodeId,
+            *mut dyn tilo_ui_base::widget::Widget,
+        >,
+    ) -> taffy::NodeId {
+        use tilo_ui_base::widget::TaffyTreeExt as _;
+        taffy.widget_leaf(taffy::Style::default(), node_map, self)
+    }
+    fn needs_animation_frame(&self) -> bool {
+        self.0.get()
+    }
+    fn name(&self) -> &'static str {
+        "Glide"
+    }
+}
+
+/// A window that is moving walks no tree to keep its controls: they are kept by the frame the
+/// motion rests on, and a listing read in between reads the window as it stands.
+#[test]
+fn a_moving_window_walks_no_tree_to_keep_its_controls() {
+    let moving = Rc::new(Cell::new(true));
+    let root = crate::widget::Column::new()
+        .push(Box::new(crate::widget::Button::new("go", "Go")))
+        .push(Box::new(Glide(Rc::clone(&moving))));
+    let mut app = app_with_root(crate::State::new(), Box::new(root));
+    layout_at(&mut app, 400, 300);
+    let walked = app.semantic_tree_builds();
+    for _ in 0..8 {
+        layout_at(&mut app, 400, 300);
+    }
+    assert_eq!(
+        app.semantic_tree_builds(),
+        walked,
+        "a moving window walks nothing to keep its controls, frame by frame"
+    );
+    // A listing read before the motion rests reads the window as it stands, so the control the
+    // person sees is named then too.
+    let controls = app.window_controls();
+    assert!(
+        controls.iter().any(|control| control.name == "Go"),
+        "a listing during the motion names the frame's control: {controls:?}"
+    );
+    let walked = app.semantic_tree_builds();
+    moving.set(false);
+    layout_at(&mut app, 400, 300);
+    assert!(
+        app.semantic_tree_builds() > walked,
+        "the frame the motion rests on keeps the controls once"
+    );
+    let controls = app.window_controls();
+    assert!(
+        controls.iter().any(|control| control.name == "Go"),
+        "the resting frame lists its control: {controls:?}"
+    );
+}

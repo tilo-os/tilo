@@ -765,9 +765,6 @@ pub(super) struct AccessibilityRuntime {
     /// drawn yet (`App::window_targets`).
     #[cfg(feature = "native")]
     pub(super) presented_targets: Vec<crate::window_targets::WindowTarget>,
-    /// Whether a listing has been asked for: until one has, no frame keeps its controls.
-    #[cfg(feature = "native")]
-    pub(super) targets_asked: bool,
     /// The semantic revision and layout count the kept controls were drawn at.
     #[cfg(feature = "native")]
     pub(super) presented_at: Option<(u64, u64)>,
@@ -812,8 +809,6 @@ impl AccessibilityRuntime {
             semantic_tree_presentation: 0,
             #[cfg(feature = "native")]
             presented_targets: Vec::new(),
-            #[cfg(feature = "native")]
-            targets_asked: false,
             #[cfg(feature = "native")]
             presented_at: None,
             #[cfg(feature = "native")]
