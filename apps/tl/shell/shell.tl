@@ -464,14 +464,8 @@ view frameless(a: Layout) {
 view desktop(a: Layout) {
     let lists = shell_lists(true, space.width_class == .expanded or space.width_class == .wide)
     if not space.compact {
-        layers(fill) {
+        style_shell(a, true) {
             traditional_desktop(a, lists, fill)
-            // The shell under the frames, its bar the traditional one, which lists the window in
-            // front's commands and offers no style switch of its own: the style the person
-            // switches by is the bar's of every other style, and the desktop's own bar is this
-            // style's.
-            shell_around(.none, true) {
-            }
         }
     } else {
         style_shell(a, true) {

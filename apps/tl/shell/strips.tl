@@ -566,11 +566,6 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
                                     // it says, with asking for the app again in this same place,
                                     // or dismissing it.
                                     crashed_card(window)
-                                } else if window.not_responding {
-                                    stack(gap: .tight, fill) {
-                                        hung_window(window)
-                                        place_content(p)
-                                    }
                                 } else {
                                     place_content(p)
                                 }
@@ -599,10 +594,10 @@ view strip_bar(
     if let w = shown_window_of(shown) {
         if w.bar_field == "find" or w.bar_field == "replace" {
             bar_search(w)
-        } else if shell.strips_tabs {
+        } else if shell.strips_tabs and placed.len() > 1 {
             strip_tabs(a, s, in_front, placed)
         }
-    } else if shell.strips_tabs {
+    } else if shell.strips_tabs and placed.len() > 1 {
         strip_tabs(a, s, in_front, placed)
     }
 }
@@ -1255,7 +1250,7 @@ view bar_search(w: device.Window) {
                 name: "Search",
             ) {
                 on changed(text): session.search(query: text, scope: "app", app: w.app_key)
-                on cancel: session.search(query: query, scope: "app", app: w.app_key)
+                on cancel: find_close(w)
             }
             ui.Button("Close the search", icon: .x, icon_only: true, role: .plain) {
                 on press: find_close(w)

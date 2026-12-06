@@ -102,27 +102,65 @@ fn describe(preset: ChromePreset) -> Text {
 }
 
 /// A preset's shell in miniature: where its bar and dock stand, how they sit, and what they hold,
-/// drawn with the same views the shell itself uses at the size a card gives them.
+/// drawn with the same views and materials the shell itself uses at the size a card gives them.
 view preview(preset: ChromePreset) {
     let has_bar = preset == .tilo
         or preset == .macos
         or preset == .gnome
-        or preset == .minimal
         or preset == .windows_desktop
     let has_dock = preset == .tilo
         or preset == .macos
         or preset == .windows
         or preset == .windows_desktop
-    stack(gap: .tight, height: 4.5rem) {
-        if has_bar {
-            row(align: .center, padding: .tight) {
-                preview_bar(preset)
+    stack(gap: .tight, height: 5rem) {
+        if preset == .minimal {
+            row(align: .center, distribute: .center, padding: .tight) {
+                ui.Badge("Top edge", tone: .neutral)
+            }
+        } else if has_bar {
+            ui.Chrome(
+                shape: .square,
+                material: if preset == .macos or preset == .windows_desktop {
+                    .glass
+                } else { .calm },
+            ) {
+                row(align: .center, padding: .tight) {
+                    preview_bar(preset)
+                }
             }
         }
-        spacer
-        if has_dock {
+        if preset == .windows_desktop {
+            row(gap: .tight, align: .center, distribute: .center, fill) {
+                ui.Chrome(shape: .rounded, material: .calm) {
+                    row(gap: .tight, padding: .tight) {
+                        ui.Icon(.app_window, size: .small)
+                        ui.Icon(.x, size: .small)
+                    }
+                }
+                ui.Chrome(shape: .rounded, material: .calm) {
+                    row(gap: .tight, padding: .tight) {
+                        ui.Icon(.file_text, size: .small)
+                        ui.Icon(.x, size: .small)
+                    }
+                }
+            }
+        } else {
+            spacer
+        }
+        if preset == .minimal {
             row(align: .center, distribute: .center, padding: .tight) {
-                preview_dock(preset)
+                ui.Badge("Bottom edge", tone: .neutral)
+            }
+        } else if has_dock {
+            row(align: .center, distribute: .center) {
+                ui.Chrome(
+                    shape: if preset == .windows { .square } else { .rounded },
+                    material: if preset == .windows { .calm } else { .glass },
+                ) {
+                    row(align: .center, padding: .tight) {
+                        preview_dock(preset)
+                    }
+                }
             }
         }
     }
@@ -146,19 +184,19 @@ view preview_bar(preset: ChromePreset) {
 
 /// The miniature dock: the launcher and three items, on the fit the preset gives it.
 view preview_dock(preset: ChromePreset) {
-    if preset == .macos or preset == .windows_desktop {
-        row(gap: .tight, align: .center) {
-            ui.Icon(.layout_grid, size: .small)
-            ui.Icon(.file_text, size: .small)
-            ui.Icon(.message_square, size: .small)
-            ui.Icon(.mail, size: .small)
-        }
-    } else {
+    if preset == .windows {
         row(gap: .tight, align: .center, fill) {
             ui.Icon(.layout_grid, size: .small)
             ui.Icon(.file_text, size: .small)
             ui.Icon(.message_square, size: .small)
             spacer
+            ui.Icon(.mail, size: .small)
+        }
+    } else {
+        row(gap: .tight, align: .center) {
+            ui.Icon(.layout_grid, size: .small)
+            ui.Icon(.file_text, size: .small)
+            ui.Icon(.message_square, size: .small)
             ui.Icon(.mail, size: .small)
         }
     }
@@ -175,7 +213,7 @@ view shell_settings(s: Shell) {
                         on check(on): show_bar(s, on)
                     }
                     ui.ToggleGroup(caption: "Edge", fill: true) {
-                        for edge in cases(Edge) {
+                        for edge in [Edge.top, Edge.bottom] {
                             ui.Segment(edge.label(), chosen: s.bar_edge == edge) {
                                 on press: bar_on(s, edge)
                             }

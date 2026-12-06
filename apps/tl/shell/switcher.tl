@@ -30,14 +30,18 @@ view switcher() {
         .filter(w -> w.workspace_key == front_workspace())
         .sort_by(w -> w.recency)
     let pick = all.find(w -> w.focused)
-    let front_app = if let p = pick { p.app_key } else { "" }
+    let front_app = if let p = pick {
+        p.app_key
+    } else if let first = all.first() { first.app_key } else { "" }
     let app_scope = device.overlays.switcher_scope == "app"
     let windows = if app_scope { all.filter(w -> w.app_key == front_app) } else { all }
     let count = windows.len()
     let compact = space.compact
     let per_page = page_size(compact, space.width, space.height)
     let at = if let p = pick { walk_place(windows, p) } else { 1 }
-    let from = if at > per_page / 2 { at - per_page / 2 } else { 1 }
+    let max_from = if count > per_page { count - per_page + 1 } else { 1 }
+    let raw_from = if at > per_page / 2 { at - per_page / 2 } else { 1 }
+    let from = if raw_from > max_from { max_from } else { raw_from }
     let shown = windows.filter(
         w -> walk_place(windows, w) >= from and walk_place(windows, w) < from + per_page,
     )
@@ -108,7 +112,7 @@ fn page_size(compact: Bool, width: Float, height: Float) -> Int {
 /// order (`recency`) is the shell's, so two windows of one app keep their places among the rest
 /// and the app's page counts them alone.
 fn walk_place(windows: List<device.Window>, w: device.Window) -> Int {
-    return windows.filter(v -> v.recency <= w.recency).len()
+    return (windows.index_of(w) ?? 0) + 1
 }
 
 /// One window of the walk: its picture or its app's glyph, its title, and the app it shows.

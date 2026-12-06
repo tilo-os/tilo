@@ -13,8 +13,11 @@
 /// every other page does.
 view overview() {
     state query: Text = device.overlays.spotlight
+    state renaming_strip: Text = ""
+    state renamed_strip: Text = ""
     let windows = device.windows.all.sort_by(w -> w.place)
     let here = windows.filter(w -> w.workspace_key == front_workspace())
+    let rows = layout.rows.filter(r -> r.workspace == front_workspace())
     // The page keeps its gutter and stands as tall as what it holds; the band's own scroll
     // moves it, so a phone scrolls the whole page down to the way in at its foot. A scroll of
     // the page's own would nest inside that one, and a scroller asked to fill a page that hugs
@@ -41,7 +44,7 @@ view overview() {
             workspaces_here()
             shared_out()
             if query == "" {
-                if here.is_empty() {
+                if here.is_empty() and rows.is_empty() {
                     ui.EmptyState(
                         "No windows",
                         message: "Open something to see its window",
@@ -49,8 +52,8 @@ view overview() {
                         inline: true,
                     )
                 }
-                for s in window_strips(here) {
-                    picture(here, s)
+                for r in rows {
+                    picture(here, r, rows.len() > 1, renaming_strip, renamed_strip)
                 }
             } else {
                 found(windows.matching(query))
@@ -189,12 +192,54 @@ fn share_words(share: workspace.SharedOut) -> Text {
 /// One strip: its windows as places leading to trailing, each at its share of the strip's
 /// width, opening what it shows and carrying its menu of moves. A phone's output holds one place
 /// across, so there the strip's places stand one under the other.
-view picture(windows: List<device.Window>, strip: Text) {
+view picture(
+    windows: List<device.Window>,
+    r: LayoutRow,
+    can_delete: Bool,
+    renaming_strip: State<Text>,
+    renamed_strip: State<Text>,
+) {
+    let strip = r.key
+    let label = if r.name != "" { r.name } else { strip_name(strip) }
     let fronts = windows
         .filter(v -> v.strip_key == strip and v.tab_index == 0)
         .sort_by(v -> v.place)
-    ui.Section(strip_name(strip)) {
-        if space.compact {
+    stack(gap: .tight) {
+        row(gap: .related, align: .center) {
+            if renaming_strip == strip {
+                ui.TextInput(bind: renamed_strip, autofocus: true, placeholder: "Strip name") {
+                    on submit: rename_strip(strip, renamed_strip).then(set(renaming_strip, ""))
+                    on cancel: set(renaming_strip, "")
+                }
+            } else {
+                ui.Button(label, role: .plain, size: .small, toggled: r.current) {
+                    on press: session.show_strip(workspace: front_workspace(), strip: strip)
+                }
+                ui.Button(
+                    "Rename strip",
+                    icon: .pencil,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: set(renamed_strip, label).then(set(renaming_strip, strip))
+                }
+                if can_delete {
+                    ui.Button(
+                        "Delete strip",
+                        icon: .trash_2,
+                        icon_only: true,
+                        role: .plain,
+                        size: .small,
+                    ) {
+                        on press: session.delete_strip(strip: strip)
+                    }
+                }
+            }
+        }
+        if fronts.is_empty() {
+            ui.EmptyState("Empty strip", icon: .layers, inline: true)
+        } else if space.compact {
             stack(gap: .related) {
                 for w in fronts {
                     window_place(w, 0.0, peek: false, compact: true, roomy: false)

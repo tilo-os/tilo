@@ -692,6 +692,7 @@ d-lwt7iwsj = Dock-Kachel
     .w-new-window = Neues Fenster
     .w-remove-from-the-dock = Aus dem Dock entfernen
     .w-pin-to-the-dock = An das Dock anheften
+    .w-close = Schließen
     .w-style-settings = Stileinstellungen
 
 d-dpqvjh2f = Launcher
@@ -719,6 +720,8 @@ d-5q3okayl = Layoutkarte
     .w-in-use = In Gebrauch
 
 d-mwph24zz = Vorschau
+    .w-top-edge = Oberer Rand
+    .w-bottom-edge = Unterer Rand
 
 d-cpowx55e = Vorschauleiste
     .w-file = Datei
@@ -817,12 +820,14 @@ d-rcjzvfxp = Übersicht
     .w-search-windows = Fenster durchsuchen
     .w-no-windows = Keine Fenster
     .w-open-something-to-see-its-window = Öffne etwas, um sein Fenster zu sehen
+    .w-strip-name = Streifenname
+    .w-rename-strip = Streifen umbenennen
+    .w-delete-strip = Streifen löschen
+    .w-empty-strip = Leerer Streifen
 
 d-766s7y4k = Arbeitsbereiche hier
     .w-here = { $len } hier
     .w-your-tilo = Dein Tilo
-
-d-7nxhynyj = Bild
 
 d-nxpbvfox = Fensterplatz
     .w-close = Schließen

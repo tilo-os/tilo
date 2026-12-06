@@ -34,31 +34,33 @@ view dock(s: Shell) {
 view dock_run(s: Shell) {
     let access = s.dock_edge == .left or s.dock_edge == .right
     let across = s.dock_fit == .full
-    let running = unfiled_running(s)
+    let running = if s.dock_running { unfiled_running(s) } else { [] }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
     // run centred in it would lift every other tile off the floor and push a badge past the
     // body's edge. They sit on the edge the dock stands on, so a tile grows into the page, as
     // the dock's setting says, and never takes its neighbours with it.
     if access {
-        stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
-            ui.DragRun(
-                axis: .vertical,
-                distribute: .center,
-                align: if s.dock_edge == .left { .start } else { .end },
-            ) {
-                on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                for item in s.dock_items {
-                    if item.pinned or s.dock_running {
-                        ui.DragItem(item, title: dock_item_name(item)) {
-                            on activate: if item.key == "launcher" {
-                                device.show_surface(device.overlays, surface: "launcher")
-                            } else { open_item(s, item.key) }
-                            dock_tile(s, item)
+        scroll(axis: .vertical) {
+            stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
+                ui.DragRun(
+                    axis: .vertical,
+                    distribute: .center,
+                    align: if s.dock_edge == .left { .start } else { .end },
+                ) {
+                    on drop(moved: DockItem, at: Int): place_item(s, moved, at)
+                    for item in s.dock_items {
+                        if item.pinned or s.dock_running {
+                            ui.DragItem(item, title: dock_item_name(item)) {
+                                on activate: if item.key == "launcher" {
+                                    device.show_surface(device.overlays, surface: "launcher")
+                                } else { open_item(s, item.key) }
+                                dock_tile(s, item)
+                            }
                         }
                     }
                 }
+                dock_running_tiles(s, running, vertical: true, to_end: s.dock_edge == .right)
             }
-            dock_running_tiles(s, running, vertical: true, to_end: s.dock_edge == .right)
         }
     } else if across {
         row(fill, gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
@@ -190,7 +192,7 @@ view dock_running_tiles(s: Shell, running: List<DockItem>, vertical: Bool, to_en
 /// a document reference, and the press names the one thing it needs, so a run's item reaches it
 /// without a `DockItem` parameter to fit.
 action open_item(s: Shell, key: Text (label: "App")) {
-    if let w = device.windows.all.find(w -> w.app_key == key) {
+    if let w = device.windows.all.sort_by(w -> w.recency).find(w -> w.app_key == key) {
         session.focus(window: window(w))
     } else { session.open_app(app: key) }
 }
@@ -232,6 +234,14 @@ view dock_tile(s: Shell, item: DockItem) {
                     } else {
                         ui.MenuItem("Pin to the dock", icon: .pin) {
                             on choose: pin(s, key: item.key, title: item.title, icon: item.icon)
+                        }
+                    }
+                    if let w = device.windows.all
+                            .sort_by(w -> w.recency)
+                            .find(w -> w.app_key == item.key) {
+                        ui.MenuSeparator()
+                        ui.MenuItem("Close", icon: .x) {
+                            on choose: session.close(place: the_place(w.key))
                         }
                     }
                 }

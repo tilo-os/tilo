@@ -651,9 +651,11 @@ view strip_part() {
                     }
                 }
                 if let at = strips.index_of(cur) {
-                    if let after = strips.at(at + 2) {
+                    if at + 1 < strips.len() {
                         ui.MenuItem("Move {cur.name} right", icon: .arrow_right) {
-                            on choose: session.move_strip(strip: cur.key, before: after.key)
+                            on choose: if let after = strips.at(at + 2) {
+                                session.move_strip(strip: cur.key, before: after.key)
+                            } else { session.move_strip(strip: cur.key) }
                         }
                     }
                 }
