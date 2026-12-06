@@ -379,6 +379,29 @@ pub(super) struct Fleet {
 }
 
 impl Fleet {
+    /// Build an entry for `workspace` served directly from this daemon's endpoint.
+    fn local_entry(&self, workspace: String) -> Entry {
+        let name = self
+            .workspaces
+            .as_ref()
+            .zip(WorkspaceId::parse(&workspace))
+            .and_then(|(workspaces, id)| workspaces.workspace(id))
+            .map(|described| described.name)
+            .unwrap_or_default();
+        // The session a computer enters over proves the certificate the workspace service
+        // serves under: the device's own, whose one key its service signs with.
+        let server_cert = self.workspaces.as_ref().map_or_else(
+            || self.cert.clone(),
+            |service| service.copies().device_cert().clone(),
+        );
+        tilo_api::daemon::enter::founded_entry(
+            &self.endpoint,
+            reached_here(&self.endpoint),
+            (workspace, name),
+            server_cert,
+        )
+    }
+
     /// Where a computer this device adds enters: the server this device enters through when this
     /// device currently reaches it (or holds no copy of the person's workspace itself); otherwise,
     /// when this device holds the person's workspace locally, this daemon's own endpoint; or, on
@@ -398,17 +421,7 @@ impl Fleet {
                 let workspace = tilo_workspace_service::workspaces::person_workspace::workspace_id(
                     service.copies(),
                 );
-                let name = WorkspaceId::parse(&workspace)
-                    .and_then(|id| service.workspace(id))
-                    .map(|described| described.name)
-                    .unwrap_or_default();
-                let server_cert = service.copies().device_cert().clone();
-                return Ok(tilo_api::daemon::enter::founded_entry(
-                    &self.endpoint,
-                    reached_here(&self.endpoint),
-                    (workspace, name),
-                    server_cert,
-                ));
+                return Ok(self.local_entry(workspace));
             }
             return tilo_api::daemon::enter::login_entry(&here);
         }
@@ -418,25 +431,7 @@ impl Fleet {
         // A computer enters the workspace this device holds, never a settling of it: a ticket is
         // issued with the workspace here, whatever its apps are still installing.
         let workspace = first.held().await?;
-        let name = self
-            .workspaces
-            .as_ref()
-            .zip(WorkspaceId::parse(&workspace))
-            .and_then(|(workspaces, id)| workspaces.workspace(id))
-            .map(|described| described.name)
-            .unwrap_or_default();
-        // The session a computer enters over proves the certificate the workspace service
-        // serves under: the device's own, whose one key its service signs with.
-        let server_cert = self.workspaces.as_ref().map_or_else(
-            || self.cert.clone(),
-            |service| service.copies().device_cert().clone(),
-        );
-        Ok(tilo_api::daemon::enter::founded_entry(
-            &self.endpoint,
-            reached_here(&self.endpoint),
-            (workspace, name),
-            server_cert,
-        ))
+        Ok(self.local_entry(workspace))
     }
 }
 

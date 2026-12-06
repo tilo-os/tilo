@@ -44,6 +44,10 @@ use super::workspaces::ServiceWorkspaces;
 /// before the enrolment says none can be reached.
 const REACHED_WITHIN: Duration = Duration::from_secs(30);
 
+/// How long one host is given to connect and keep this machine's recovery key before trying
+/// the next candidate or failing with an actionable error.
+const KEEP_RECOVERY_KEY_ATTEMPT: Duration = Duration::from_secs(20);
+
 /// The fact a device publishes about disk unlock under, in its own entry of the person's devices.
 pub(crate) const UNLOCK_FACT: &str = "unlock";
 
@@ -63,14 +67,25 @@ pub(crate) struct BootUnlock {
 
 impl BootUnlock {
     /// Hand this machine's disk recovery key (`key` in `args`) to its person's devices: the host
-    /// this device's login entered keeps it in the vault of their Servers workspace. Asked as
-    /// this device from the endpoint the daemon runs under its key, since only the daemon dials
-    /// as the device: a program of its own would dial from an endpoint the host does not take
-    /// for this device's.
+    /// this device's login entered (or another key-holding host of the person's workspace) keeps
+    /// it in the vault of their Servers workspace. Asked as this device from the endpoint the
+    /// daemon runs under its key, since only the daemon dials as the device: a program of its own
+    /// would dial from an endpoint the host does not take for this device's.
     ///
     /// # Errors
-    /// No key was given, this device joined no host, the host was not reached, or it refused.
+    /// No key was given, this device joined no host, no candidate host was reached within the
+    /// per-host timeout, or every candidate refused.
     pub(crate) async fn keep_recovery_key(&self, args: &Value) -> Result<Value, Refusal> {
+        self.keep_recovery_key_within(args, KEEP_RECOVERY_KEY_ATTEMPT)
+            .await
+    }
+
+    /// [`Self::keep_recovery_key`] with a caller-supplied per-host attempt timeout.
+    async fn keep_recovery_key_within(
+        &self,
+        args: &Value,
+        attempt_timeout: Duration,
+    ) -> Result<Value, Refusal> {
         let key = args
             .get("key")
             .and_then(Value::as_str)
@@ -79,28 +94,119 @@ impl BootUnlock {
             .ok_or_else(|| malformed("the recovery key is needed"))?;
         let arguments = serde_json::Map::from_iter([("key".to_owned(), key.into())]);
         let action = tilo_action_services::machines::KEEP_RECOVERY_KEY;
+        let mut failures = Vec::new();
         if let Some(session) = self.workspaces.session() {
-            return session
-                .host_action(action, arguments)
-                .await
-                .map_err(|refused| failed(refused.to_string()));
-        }
-        let login = self.login.as_ref().ok_or_else(|| {
-            failed("this computer joined no host of its person's to keep its recovery key")
-        })?;
-        let session = tilo_api::daemon::enter::connect_signed(
-            self.workspaces.signer(),
-            login,
-            Some(self.workspaces.lent()),
-        )
-        .await
-        .map_err(|error| failed(format!("{error:#}")))?;
-        let kept = session
-            .host_action(action, arguments)
+            match tokio::time::timeout(
+                attempt_timeout,
+                session.host_action(action, arguments.clone()),
+            )
             .await
-            .map_err(|refused| failed(refused.to_string()));
-        session.close();
-        kept
+            {
+                Ok(Ok(value)) => return Ok(value),
+                Ok(Err(refused)) => {
+                    tracing::warn!(
+                        why = %refused,
+                        "recovery key was not kept over active host session; trying candidate hosts"
+                    );
+                    failures.push(format!("active session: {refused}"));
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        within_s = attempt_timeout.as_secs(),
+                        "active host session timed out keeping recovery key; trying candidate hosts"
+                    );
+                    failures.push(format!(
+                        "active session: timed out after {} s",
+                        attempt_timeout.as_secs()
+                    ));
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(login) = &self.login {
+            seen.insert(login.server_cert.device_public_key);
+            candidates.push(login.clone());
+        }
+        for candidate in super::home::keeping_devices(&self.workspaces, &self.device).await {
+            if seen.insert(candidate.server_cert.device_public_key) {
+                candidates.push(candidate);
+            }
+        }
+        if candidates.is_empty() && failures.is_empty() {
+            return Err(failed(
+                "this computer joined no host of its person's to keep its recovery key",
+            ));
+        }
+        for candidate in &candidates {
+            let host = describe_host(candidate);
+            let deadline = tokio::time::Instant::now() + attempt_timeout;
+            let session = match tokio::time::timeout_at(
+                deadline,
+                tilo_api::daemon::enter::connect_signed(
+                    self.workspaces.signer(),
+                    candidate,
+                    Some(self.workspaces.lent()),
+                ),
+            )
+            .await
+            {
+                Ok(Ok(session)) => session,
+                Ok(Err(error)) => {
+                    let why = format!("{error:#}");
+                    tracing::warn!(
+                        host = %host,
+                        why = %why,
+                        "could not reach host to keep recovery key"
+                    );
+                    failures.push(format!("{host}: {why}"));
+                    continue;
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        host = %host,
+                        within_s = attempt_timeout.as_secs(),
+                        "timed out reaching host to keep recovery key"
+                    );
+                    failures.push(format!(
+                        "{host}: timed out after {} s",
+                        attempt_timeout.as_secs()
+                    ));
+                    continue;
+                }
+            };
+            let kept =
+                tokio::time::timeout_at(deadline, session.host_action(action, arguments.clone()))
+                    .await;
+            session.close();
+            match kept {
+                Ok(Ok(value)) => return Ok(value),
+                Ok(Err(refused)) => {
+                    let why = refused.to_string();
+                    tracing::warn!(
+                        host = %host,
+                        why = %why,
+                        "host refused to keep recovery key"
+                    );
+                    failures.push(format!("{host}: {why}"));
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        host = %host,
+                        within_s = attempt_timeout.as_secs(),
+                        "host timed out keeping recovery key"
+                    );
+                    failures.push(format!(
+                        "{host}: timed out after {} s",
+                        attempt_timeout.as_secs()
+                    ));
+                }
+            }
+        }
+        Err(failed(format!(
+            "could not keep recovery key on any host ({})",
+            failures.join("; ")
+        )))
     }
 
     /// Enrol the boot `args` names: answers `enrolled`, the enrolment response
@@ -511,6 +617,20 @@ fn hex_field(value: &Value, name: &str) -> Option<Vec<u8>> {
         .and_then(|text| hex::decode(text).ok())
 }
 
+/// Short identifier for a candidate host (short device key hex, plus relay URL if configured).
+fn describe_host(device: &tilo_device_identity::login::Device) -> String {
+    let short_id = hex::encode(&device.server_cert.device_public_key[..4]);
+    match device
+        .server_address
+        .as_ref()
+        .and_then(|addr| addr.relay_url.as_deref())
+        .filter(|url| !url.is_empty())
+    {
+        Some(relay) => format!("{short_id} (relay {relay})"),
+        None => short_id,
+    }
+}
+
 fn malformed(message: impl Into<String>) -> Refusal {
     Refusal {
         code: tilo_device_identity::login::MALFORMED_ASK,
@@ -522,5 +642,110 @@ fn failed(message: impl Into<String>) -> Refusal {
     Refusal {
         code: "device-action",
         message: message.into(),
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a fixture that cannot start is the test's failure"
+)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::SigningKey;
+    use tilo_device_identity::login::{Device, ServerAddress};
+    use tilo_user_identity::{DeviceCapabilities, sign_device_cert};
+
+    /// When every candidate host fails to keep the recovery key, the refusal names the attempted
+    /// host short ID, relay URL, and underlying failure reason, and never leaks the recovery key.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn keep_recovery_key_refusal_names_attempted_host_and_never_leaks_key() {
+        let (workspaces, dir, key, cert, _daemon) = ServiceWorkspaces::test_of_person().await;
+        let away_key = SigningKey::from_bytes(&[9; 32]);
+        let away_pubkey = away_key.verifying_key().to_bytes();
+        let away_short = hex::encode(&away_pubkey[..4]);
+        let root = (super::super::ticket_tests::root_in(dir.path().to_path_buf()))()
+            .expect("the person's root is kept")
+            .expect("the person's root is there");
+        let mut away_cert = DeviceCert {
+            user_public_key: cert.user_public_key,
+            device_public_key: away_pubkey,
+            device_label: "away-cloud".to_owned(),
+            capabilities: DeviceCapabilities::member(),
+            issued_at_ns: 1,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        sign_device_cert(&mut away_cert, &root).expect("root signs test server cert");
+        let relay_url = "https://live-eu1.tilo.sh/";
+        let away_id = iroh::PublicKey::from_bytes(&away_pubkey).expect("valid iroh public key");
+        let login = Device {
+            site: "https://tilo.sh/".to_owned(),
+            host_origin: "https://tilo.sh".to_owned(),
+            workspace: tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key),
+            workspace_name: None,
+            agent: "Your agent".to_owned(),
+            cert: cert.clone(),
+            server_cert: away_cert,
+            server_address: Some(ServerAddress {
+                relay_url: Some(relay_url.to_owned()),
+                endpoint_addr: iroh::EndpointAddr::new(away_id),
+                web: None,
+            }),
+        };
+        let tickets = Arc::new(Tickets::new(
+            (key, cert.clone()),
+            workspaces.endpoint(),
+            None,
+            super::super::ticket_tests::no_root(),
+            None,
+            Some(Arc::clone(&workspaces)),
+            tilo_device_identity::login::Place::at(
+                dir.path().join("place"),
+                tilo_device_identity::IdentityPaths::under(dir.path().join("keys")),
+            ),
+            workspaces.copies().action_service(),
+        ));
+        let store = tilo_remote_actions::asked::AskedStore::opened(None, None, Vec::new())
+            .expect("asked store opens");
+        let invocations: Arc<Invocations> = Arc::default();
+        let asked = DeviceAsked::new(
+            store,
+            Arc::clone(&invocations),
+            Box::new(|_| Err("nothing waits here".to_owned())),
+        );
+        let boot_unlock = BootUnlock {
+            device: cert,
+            login: Some(login),
+            tickets,
+            invocations,
+            asked,
+            workspaces,
+        };
+        let secret_recovery_key = "SUPER-SECRET-RECOVERY-KEY-9999-DO-NOT-LEAK";
+        let refusal = boot_unlock
+            .keep_recovery_key_within(
+                &json!({ "key": secret_recovery_key }),
+                Duration::from_millis(250),
+            )
+            .await
+            .expect_err("unreachable host must return a refusal");
+        assert!(
+            refusal.message.contains(&away_short),
+            "refusal should name attempted host short id {away_short}: {}",
+            refusal.message
+        );
+        assert!(
+            refusal.message.contains(relay_url),
+            "refusal should include relay URL {relay_url}: {}",
+            refusal.message
+        );
+        assert!(
+            !refusal.message.contains(secret_recovery_key),
+            "refusal must never leak the recovery key: {}",
+            refusal.message
+        );
     }
 }

@@ -171,7 +171,14 @@ impl Home {
             return false;
         }
         taken.asked = Some(std::time::Instant::now());
-        let (admitted, held) = taken_in(&self.workspaces, device, &self.person()).await;
+        let candidates = candidates_for(&self.workspaces, &self.cert, device).await;
+        let (admitted, held, entered_via) =
+            taken_in(&self.workspaces, &candidates, &self.person()).await;
+        if let Some(fallback) = entered_via
+            && fallback.server_cert.device_public_key != device.server_cert.device_public_key
+        {
+            *self.found.lock_recover() = Some(fallback);
+        }
         taken.admitted |= admitted;
         taken.held = held;
         held
@@ -336,43 +343,72 @@ pub(crate) async fn entered_while_running(home: &Home, device: &Device) -> Resul
         }));
     let workspace = WorkspaceId::parse(&device.workspace)
         .ok_or_else(|| format!("the login names no workspace: {}", device.workspace))?;
-    // One deadline for the whole entry: when it passes, the step still waiting says what it
-    // waited for.
-    let deadline = tokio::time::sleep(ENTER_WITHIN).deadline();
+    let candidates = if device.workspace == home.person() {
+        candidates_for(workspaces, &home.cert, device).await
+    } else {
+        vec![device.clone()]
+    };
     let within = ENTER_WITHIN.as_secs();
-    let server = hex::encode(&device.server_cert.device_public_key[..4]);
     // The session this device's service lent takes the workspace in as its host answers the
     // address it keeps it at, which is told here as it is kept. A copy the host does not take in
     // is the login's to say, not one to pass over: the person's list reads what the part keeps.
     let entering = async {
-        let entered = tokio::time::timeout_at(deadline, entered_here(workspaces, device))
-            .await
-            .map_err(|_| {
-                format!(
-                    "the workspace {workspace} this computer logged into is not here after \
-                     {within} s: the server its login enters through ({server}) has not let it \
-                     in, and no device handed it the workspace"
-                )
-            })?
-            .map_err(|error| {
-                format!("the workspace this computer logged into is not here yet: {error:#}")
-            })?;
-        let kept = workspaces
-            .kept_within(
-                workspace,
-                deadline.saturating_duration_since(tokio::time::Instant::now()),
+        let mut failures = Vec::new();
+        for (index, candidate) in candidates.iter().enumerate() {
+            let deadline = tokio::time::sleep(ENTER_WITHIN).deadline();
+            let server = short_host_id(candidate);
+            let entered = match tokio::time::timeout_at(
+                deadline,
+                entered_here(workspaces, candidate),
             )
-            .await;
-        entered.close();
-        if kept {
-            Ok(())
-        } else {
-            Err(format!(
-                "the workspace {workspace} this computer logged into is not here after {within} \
-                 s: the server its login enters through ({server}) let it in, but this device's \
-                 service has not taken the workspace in"
-            ))
+            .await
+            {
+                Ok(Ok(entered)) => entered,
+                Ok(Err(error)) => {
+                    failures.push(format!("{server}: {error:#}"));
+                    if index + 1 < candidates.len() {
+                        tracing::warn!(
+                            %workspace,
+                            host = %server,
+                            why = format!("{error:#}"),
+                            "the server did not take this device into the workspace; trying next host"
+                        );
+                    }
+                    continue;
+                }
+                Err(_) => {
+                    failures.push(format!(
+                        "{server}: did not let this device in within {within} s"
+                    ));
+                    if index + 1 < candidates.len() {
+                        tracing::warn!(
+                            %workspace,
+                            host = %server,
+                            within_s = within,
+                            "the server did not let this device into the workspace in time; trying next host"
+                        );
+                    }
+                    continue;
+                }
+            };
+            let kept = workspaces
+                .kept_within(
+                    workspace,
+                    deadline.saturating_duration_since(tokio::time::Instant::now()),
+                )
+                .await;
+            entered.close();
+            if kept {
+                return Ok(());
+            }
+            failures.push(format!(
+                "{server}: let this device in, but this device's service did not take the workspace in within {within} s"
+            ));
         }
+        Err(format!(
+            "the workspace {workspace} this computer logged into is not here: {}",
+            failures.join("; ")
+        ))
     };
     // The device the login names may have handed the workspace to this one, before this entry
     // or while it waits: that device serves it no more, and this one serves it itself. Its
@@ -541,47 +577,65 @@ fn refused(own: &str, why: Option<Refusal>) {
     };
 }
 
-/// Take the person's own workspace `own` in from the server `device` names, where this device
-/// holds no copy of it: the one that keeps their root writes their list there, and a server that
-/// keeps the workspace without that root writes none of it itself. The copy is a member copy,
-/// synced with the server as the copy of any workspace its login entered is.
-///
-/// Answers whether the server took this device in, and whether the copy it brings is here: a
-/// device the server admitted is not entered again for the copy, which comes over the link the
-/// admission names.
-///
-/// The device keeping it has [`LET_IN_WITHIN`] to let this one in, else it is away: said so in
-/// the person's words, and asked again by the next attempt.
-async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &str) -> (bool, bool) {
+/// Outcome of attempting to take the person's own workspace in from one candidate host.
+enum TakeInAttempt {
+    /// Admitted by this host (or handed over while waiting); `bool` is whether the copy is held.
+    Admitted(bool),
+    /// This host did not admit us.
+    Failed {
+        host: String,
+        reason: String,
+        refusal: Refusal,
+    },
+}
+
+/// Short hex identifier of a candidate host's device public key for logs and diagnostics.
+fn short_host_id(device: &Device) -> String {
+    hex::encode(&device.server_cert.device_public_key[..4])
+}
+
+/// Ordered candidate hosts starting with `primary`, followed by any other key-holding hosts of the
+/// person's workspace, deduplicated by host device key.
+async fn candidates_for(
+    workspaces: &ServiceWorkspaces,
+    cert: &DeviceCert,
+    primary: &Device,
+) -> Vec<Device> {
+    let mut candidates = vec![primary.clone()];
+    let mut seen = std::collections::BTreeSet::from([primary.server_cert.device_public_key]);
+    for fallback in keeping_devices(workspaces, cert).await {
+        if seen.insert(fallback.server_cert.device_public_key) {
+            candidates.push(fallback);
+        }
+    }
+    candidates
+}
+
+/// Attempt to take the person's own workspace `own` in from one candidate `device`.
+async fn try_take_in_from(
+    workspaces: &Arc<ServiceWorkspaces>,
+    device: &Device,
+    own: &str,
+) -> TakeInAttempt {
     let deadline = tokio::time::sleep(LET_IN_WITHIN).deadline();
-    let away = || {
-        tracing::warn!(
-            workspace = %own,
-            device = %hex::encode(&device.server_cert.device_public_key[..4]),
-            within_s = LET_IN_WITHIN.as_secs(),
-            "the device keeping the person's own workspace did not let this one in in time"
-        );
-        refused(
-            own,
-            Some(Refusal::Away {
-                device: device.server_cert.device_label.clone(),
-            }),
-        );
-    };
+    let host = short_host_id(device);
     let entered = match tokio::time::timeout_at(deadline, entered_here(workspaces, device)).await {
         Ok(Ok(entered)) => entered,
         Ok(Err(why)) => {
-            tracing::warn!(
-                why = format!("{why:#}"),
-                workspace = %own,
-                "the person's own workspace is not taken in from their server"
-            );
-            refused(own, Some(Refusal::entering(&why)));
-            return (false, false);
+            return TakeInAttempt::Failed {
+                host,
+                reason: format!("{why:#}"),
+                refusal: Refusal::entering(&why),
+            };
         }
         Err(_) => {
-            away();
-            return (false, false);
+            return TakeInAttempt::Failed {
+                host,
+                reason: format!("timed out after {} s", LET_IN_WITHIN.as_secs()),
+                refusal: Refusal::Away {
+                    device: device.server_cert.device_label.clone(),
+                },
+            };
         }
     };
     // Entered by its id at the device the login names, which admits this device as its person's:
@@ -594,46 +648,131 @@ async fn taken_in(workspaces: &Arc<ServiceWorkspaces>, device: &Device, own: &st
     // it over while this one waited on it. The copy that arrived is this device's to serve, so
     // waiting on the device that let go of it says nothing about what this one holds: that wait is
     // over, and it enters nothing. A device that answers neither way within the deadline is away.
-    let answered = tokio::select! {
-        answer = entered.join(own) => Some(match answer {
-            Ok(_) => {
-                refused(own, None);
-                true
-            }
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    workspace = %own,
-                    "the person's own workspace did not let this device in"
-                );
-                refused(own, Some(Refusal::joining(error)));
-                false
-            }
-        }),
-        () = kept_here(workspaces, own) => {
+    enum JoinOutcome {
+        Admitted,
+        HandedOver,
+        Rejected { reason: String, refusal: Refusal },
+        TimedOut,
+    }
+    let outcome = tokio::select! {
+        answer = entered.join(own) => match answer {
+            Ok(_) => JoinOutcome::Admitted,
+            Err(error) => JoinOutcome::Rejected {
+                reason: error.to_string(),
+                refusal: Refusal::joining(error),
+            },
+        },
+        () = kept_here(workspaces, own) => JoinOutcome::HandedOver,
+        () = tokio::time::sleep_until(deadline) => JoinOutcome::TimedOut,
+    };
+    match outcome {
+        JoinOutcome::Admitted => {
+            refused(own, None);
+            workspaces.hold(&entered).await;
+            // The copy its entry brings is taken in over the link the admission named, so it is
+            // here a moment after the admission and never by entering again.
+            let held = match WorkspaceId::parse(own) {
+                Some(id) => workspaces.kept_within(id, KEPT_WITHIN).await,
+                None => false,
+            };
+            entered.close();
+            TakeInAttempt::Admitted(held)
+        }
+        JoinOutcome::HandedOver => {
             tracing::info!(
                 workspace = %own,
                 "the person's own workspace was handed to this device while it waited to join it"
             );
             refused(own, None);
-            Some(true)
+            workspaces.hold(&entered).await;
+            entered.close();
+            TakeInAttempt::Admitted(true)
         }
-        () = tokio::time::sleep_until(deadline) => None,
-    };
-    let Some(admitted) = answered else {
-        away();
-        entered.close();
-        return (false, false);
-    };
-    workspaces.hold(&entered).await;
-    // The copy its entry brings is taken in over the link the admission named, so it is here a
-    // moment after the admission and never by entering again.
-    let held = match WorkspaceId::parse(own) {
-        Some(id) => workspaces.kept_within(id, KEPT_WITHIN).await,
-        None => false,
-    };
-    entered.close();
-    (admitted, held)
+        JoinOutcome::Rejected { reason, refusal } => {
+            entered.close();
+            TakeInAttempt::Failed {
+                host,
+                reason,
+                refusal,
+            }
+        }
+        JoinOutcome::TimedOut => {
+            entered.close();
+            TakeInAttempt::Failed {
+                host,
+                reason: format!(
+                    "did not let this device in within {} s",
+                    LET_IN_WITHIN.as_secs()
+                ),
+                refusal: Refusal::Away {
+                    device: device.server_cert.device_label.clone(),
+                },
+            }
+        }
+    }
+}
+
+/// Take the person's own workspace `own` in from the first reachable host in `candidates`, where
+/// this device holds no copy of it: the one that keeps their root writes their list there, and a
+/// server that keeps the workspace without that root writes none of it itself. The copy is a
+/// member copy, synced with the server as the copy of any workspace its login entered is.
+///
+/// Answers whether a host took this device in, whether the copy it brings is here, and which host
+/// admitted it: a device a host admitted is not entered again for the copy, which comes over the
+/// link the admission names.
+///
+/// Each host has [`LET_IN_WITHIN`] to let this one in, else the next candidate is tried. If every
+/// candidate fails, the failure is logged with every attempted host and the refusal is recorded in
+/// the person's words.
+async fn taken_in(
+    workspaces: &Arc<ServiceWorkspaces>,
+    candidates: &[Device],
+    own: &str,
+) -> (bool, bool, Option<Device>) {
+    let mut failures = Vec::new();
+    let mut last_refusal = None;
+    for (index, candidate) in candidates.iter().enumerate() {
+        match try_take_in_from(workspaces, candidate, own).await {
+            TakeInAttempt::Admitted(held) => {
+                if index > 0 {
+                    tracing::info!(
+                        workspace = %own,
+                        host = %short_host_id(candidate),
+                        "the person's own workspace was taken in from a fallback host"
+                    );
+                }
+                return (true, held, Some(candidate.clone()));
+            }
+            TakeInAttempt::Failed {
+                host,
+                reason,
+                refusal,
+            } => {
+                if index + 1 < candidates.len() {
+                    tracing::warn!(
+                        workspace = %own,
+                        host = %host,
+                        why = %reason,
+                        "the person's own workspace was not taken in from this host; trying next host"
+                    );
+                }
+                failures.push(format!("{host}: {reason}"));
+                last_refusal = Some(refusal);
+            }
+        }
+    }
+    if !failures.is_empty() {
+        tracing::warn!(
+            workspace = %own,
+            tried = failures.len(),
+            hosts = %failures.join("; "),
+            "the person's own workspace was not taken in from any host"
+        );
+    }
+    if let Some(why) = last_refusal {
+        refused(own, Some(why));
+    }
+    (false, false, None)
 }
 
 /// Answer once this device serves `workspace` itself, which it may already: it was handed here,
@@ -689,25 +828,8 @@ async fn kept_here(workspaces: &Arc<ServiceWorkspaces>, own: &str) {
     }
 }
 
-/// The device `cert` certifies as `own`'s copy of the person's workspace names its server: a
-/// host that keeps the workspace's keys and is not this device.
-async fn named_in(own: &ServiceWorkspaces, cert: &DeviceCert) -> Option<Device> {
-    let person = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
-    // This device's workspace service serves as the device's own key, which is a host of the
-    // workspace too, and never this device's server. A server this device is handing the
-    // workspace to is named before it keeps it, and named no more if the hand-over fails: it is
-    // gone to once it says it keeps all of it.
-    let copies = own.copies();
-    let service = copies.device_cert().device_public_key;
-    let hosts: Vec<_> = copies
-        .hosts(&person)
-        .await
-        .ok()?
-        .into_iter()
-        .filter(|hint| hint.host.device_public_key != service)
-        .filter(|hint| !copies.handing_to(&person, &hint.host.device_public_key))
-        .collect();
-    let server = server_among(&hosts, &cert.device_public_key)?;
+/// Build a [`Device`] login record targeting `server` for `cert` in the person's workspace `person`.
+fn device_for_hint(person: &str, cert: &DeviceCert, server: WorkspaceDeviceHintV1) -> Device {
     let relay_url = server
         .endpoint_addr
         .relay_urls()
@@ -716,7 +838,7 @@ async fn named_in(own: &ServiceWorkspaces, cert: &DeviceCert) -> Option<Device> 
     // The site the server answers at is the one its signed address names; one reached over
     // iroh alone names none.
     let origin = server.origin.clone();
-    Some(Device {
+    Device {
         site: origin
             .as_ref()
             .map_or_else(|| SITE.to_owned(), |origin| format!("{origin}/")),
@@ -727,7 +849,7 @@ async fn named_in(own: &ServiceWorkspaces, cert: &DeviceCert) -> Option<Device> 
                 server.endpoint_addr.id
             )
         }),
-        workspace: person,
+        workspace: person.to_owned(),
         workspace_name: None,
         agent: agent_of(&cert.device_label).to_owned(),
         cert: cert.clone(),
@@ -737,21 +859,66 @@ async fn named_in(own: &ServiceWorkspaces, cert: &DeviceCert) -> Option<Device> 
             endpoint_addr: server.endpoint_addr,
             web: None,
         }),
-    })
+    }
+}
+
+/// All candidate hosts that keep the person's workspace and are not this device, ordered with
+/// hosts that run work first and deduplicated by device key.
+pub(crate) async fn keeping_devices(own: &ServiceWorkspaces, cert: &DeviceCert) -> Vec<Device> {
+    let person = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+    // This device's workspace service serves as the device's own key, which is a host of the
+    // workspace too, and never this device's server. A server this device is handing the
+    // workspace to is named before it keeps it, and named no more if the hand-over fails: it is
+    // gone to once it says it keeps all of it.
+    let copies = own.copies();
+    let service = copies.device_cert().device_public_key;
+    let Ok(raw_hosts) = copies.hosts(&person).await else {
+        return Vec::new();
+    };
+    let hosts: Vec<_> = raw_hosts
+        .into_iter()
+        .filter(|hint| hint.host.device_public_key != service)
+        .filter(|hint| !copies.handing_to(&person, &hint.host.device_public_key))
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    servers_among(&hosts, &cert.device_public_key)
+        .into_iter()
+        .filter(|server| seen.insert(server.device_certificate.device_public_key))
+        .map(|server| device_for_hint(&person, cert, server))
+        .collect()
+}
+
+/// The device `cert` certifies as `own`'s copy of the person's workspace names its server: a
+/// host that keeps the workspace's keys and is not this device.
+async fn named_in(own: &ServiceWorkspaces, cert: &DeviceCert) -> Option<Device> {
+    keeping_devices(own, cert).await.into_iter().next()
+}
+
+/// All candidate servers among the signed addresses `hosts` of the person's workspace, for the
+/// device `this`: hosts that keep the workspace's keys and are not this device, ordered with
+/// hosts that run work first and remaining key-holding hosts as fallbacks.
+pub(crate) fn servers_among(
+    hosts: &[tilo_workspace_join::TransportHint],
+    this: &[u8; 32],
+) -> Vec<WorkspaceDeviceHintV1> {
+    let mut candidates: Vec<_> = hosts
+        .iter()
+        .filter_map(|hint| WorkspaceDeviceHintV1::from_transport_hint(hint).ok())
+        .filter(|host| host.holds_keys && host.device_certificate.device_public_key != *this)
+        .collect();
+    candidates.sort_by_key(|host| std::cmp::Reverse(host.runs_work));
+    candidates
 }
 
 /// The server among the signed addresses `hosts` of the person's workspace, for the device
 /// `this`: a host that keeps the workspace's keys and is not this device, one that runs the
 /// workspace's work first.
+#[cfg(test)]
 pub(crate) fn server_among(
     hosts: &[tilo_workspace_join::TransportHint],
     this: &[u8; 32],
 ) -> Option<WorkspaceDeviceHintV1> {
-    hosts
-        .iter()
-        .filter_map(|hint| WorkspaceDeviceHintV1::from_transport_hint(hint).ok())
-        .filter(|host| host.holds_keys && host.device_certificate.device_public_key != *this)
-        .max_by_key(|host| host.runs_work)
+    servers_among(hosts, this).into_iter().next()
 }
 
 /// The agent that runs on a device labelled `label`: what a login labels it first, as
@@ -855,5 +1022,84 @@ mod tests {
         )
         .await;
         assert!(*listed.lock().await, "the next look writes it");
+    }
+
+    /// `servers_among` prefers hosts that run work, keeps remaining key-holding hosts as
+    /// fallbacks, and excludes this device and hosts without keys; `server_among` picks the first.
+    #[test]
+    fn servers_among_orders_runs_work_first_retains_fallbacks_and_excludes_self() {
+        use ed25519_dalek::SigningKey;
+        use tilo_user_identity::{DeviceCapabilities, sign_device_cert};
+
+        let root = SigningKey::from_bytes(&[7; 32]);
+        let person = root.verifying_key().to_bytes();
+        let workspace_id = tilo_workspace_join::WorkspaceId::parse(
+            &tilo_server_protocol::servers::person_workspace_id(&person),
+        )
+        .expect("person workspace id parses");
+
+        let make_hint = |seed: u8, label: &str, holds_keys: bool, runs_work: bool| {
+            let key = SigningKey::from_bytes(&[seed; 32]);
+            let pubkey = key.verifying_key().to_bytes();
+            let mut cert = DeviceCert {
+                user_public_key: person,
+                device_public_key: pubkey,
+                device_label: label.to_owned(),
+                capabilities: DeviceCapabilities::member(),
+                issued_at_ns: 1,
+                expires_at_ns: None,
+                signature: [0; 64],
+                issuer: None,
+            };
+            sign_device_cert(&mut cert, &root).expect("root signs test cert");
+            let hint = WorkspaceDeviceHintV1 {
+                version: 1,
+                holds_keys,
+                runs_work,
+                takes_members_work: false,
+                label: label.to_owned(),
+                cloud: false,
+                origin: None,
+                workspace_id,
+                endpoint_addr: iroh::EndpointAddr::new(
+                    iroh::EndpointId::from_bytes(&pubkey).expect("valid endpoint id"),
+                ),
+                user_public_key: person,
+                device_certificate: cert,
+                packet_relay_url: "iroh:direct".into(),
+            }
+            .transport_hint(&key)
+            .expect("hint signs");
+            (pubkey, hint)
+        };
+
+        let (this_key, self_hint) = make_hint(1, "self", true, true);
+        let (_no_keys_key, no_keys_hint) = make_hint(2, "no-keys", false, false);
+        let (laptop_key, laptop_hint) = make_hint(3, "laptop", true, false);
+        let (server_a_key, server_a_hint) = make_hint(4, "server-a", true, true);
+        let (server_b_key, server_b_hint) = make_hint(5, "server-b", true, true);
+
+        let hosts = vec![
+            self_hint,
+            no_keys_hint,
+            laptop_hint,
+            server_a_hint,
+            server_b_hint,
+        ];
+        let ordered = servers_among(&hosts, &this_key);
+        let ordered_keys: Vec<[u8; 32]> = ordered
+            .iter()
+            .map(|h| h.device_certificate.device_public_key)
+            .collect();
+        assert_eq!(
+            ordered_keys,
+            vec![server_a_key, server_b_key, laptop_key],
+            "runs_work hosts come first, key-holding fallbacks follow, self and non-key hosts are excluded"
+        );
+        assert_eq!(
+            server_among(&hosts, &this_key).map(|h| h.device_certificate.device_public_key),
+            Some(server_a_key),
+            "server_among delegates to the first candidate of servers_among"
+        );
     }
 }
