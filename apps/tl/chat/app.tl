@@ -1125,6 +1125,13 @@ opened action open_thread(t: Thread) {
     }
 }
 
+/// Ensures the invoker has a draft for `t` when viewing a thread inline inside the channel drawer.
+action prepare_thread_draft(all: Conversations, t: Thread) {
+    if not all.drafts.any(d -> d.conversation == t and writes_in(d, invoker)) {
+        all.drafts.insert(Draft(conversation: t, body: RichText("")))
+    }
+}
+
 /// Whether a send names nothing to say: the draft's words when it sends one, else the body given.
 fn empty_writing(draft: Option<Draft>, body: RichText) -> Bool {
     if let writing = draft { writing.body.is_empty() } else { body.is_empty() }
@@ -2941,7 +2948,8 @@ template view channel_drawer(
                             icon: .message_square,
                             item: t,
                         ) {
-                            on activate: set(active_thread, .some(t))
+                            on activate: prepare_thread_draft(all, t)
+                                .then(set(active_thread, .some(t)))
                         }
                     }
                 }

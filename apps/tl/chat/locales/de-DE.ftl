@@ -1530,3 +1530,8 @@ d-eherktnd = Formatierung einfügen
     .doc = Fügt ein Formatierungs-Snippet (z. B. Codeblock oder Zitat) in den aktuellen Entwurf ein.
 
 d-eherktnd-snippet = Ausschnitt
+
+d-zzs5yegl = Thread-Entwurf vorbereiten
+    .doc = Stellt sicher, dass für diesen Thread ein Entwurf im Kanal-Drawer bereitsteht.
+
+d-zzs5yegl-t = Thread
