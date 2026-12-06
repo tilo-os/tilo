@@ -194,7 +194,8 @@ d-dgrvpxre = Ansicht senden~present
 
 d-dzzuovny = Ungelesen
     .w-unread = Ungelesen
-    .w-show-all = Alle { $n } zeigen
+    .w-all-caught-up = Alles gelesen
+    .w-no-unread-messages-across-your-channels = Keine ungelesenen Nachrichten in deinen Kanälen oder Direktnachrichten.
 
 d-ou6h2s2u = Fähigkeiten
     .w-new-skill = Neue Fähigkeit
@@ -220,6 +221,13 @@ d-gnhwq4qd = Beispielzeile
 
 d-5rkfnkg4 = Seitenleiste
     .w-channels = Kanäle
+    .w-new-voice-channel = Neuer Sprachkanal
+    .w-new-category = Neue Kategorie
+    .w-new-text-channel = Neuer Textkanal
+    .w-join-voice = Sprache beitreten
+    .w-rename-voice-channel = Sprachkanal umbenennen
+    .w-delete-voice-channel = Sprachkanal löschen
+    .w-ctrl-shift-v = Strg+Umschalt+V
     .w-no-channels-yet = Noch keine Kanäle
     .w-channels-are-where-your-workspace-talks = Kanäle sind, wo dein Arbeitsbereich spricht, jeder ein Thema.
     .w-notes-to-self = Notizen an mich
@@ -265,6 +273,8 @@ d-5rkfnkg4 = Seitenleiste
     .w-close-this-list = Diese Liste schließen
 
 d-ymtess4x = Kanal
+    .w-welcome-to = Willkommen in #{ $name }
+    .w-this-is-the-start-of = Das ist der Anfang von #{ $name }.
     .w-replay = { $name } erneut abspielen
     .w-about = Über { $name }
     .w-members = Mitglieder
