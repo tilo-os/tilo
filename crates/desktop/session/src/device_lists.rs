@@ -1041,6 +1041,16 @@ impl DeviceLists {
                         menu: item.item_is_menu,
                         badge,
                         attention: item.status == tilo_tray::ItemStatus::NeedsAttention,
+                        menu_entries: item
+                            .menu
+                            .into_iter()
+                            .map(|entry| tilo_device_surfaces::lists::TrayMenuEntry {
+                                entry_id: i64::from(entry.id),
+                                label: entry.label,
+                                enabled: entry.enabled,
+                                toggled: entry.toggled,
+                            })
+                            .collect(),
                     }
                 })
                 .collect()
@@ -1409,6 +1419,37 @@ impl DeviceLists {
             .map_err(ApiError::Failed)?;
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
+
+    /// Ask the running application's tray item `key` to show its own context menu.
+    fn context_menu_tray_item(&self, key: &str) -> Result<Started, ApiError> {
+        let Some(tray) = &self.tray else {
+            return Err(ApiError::Failed(
+                "no tray is served: the press reaches no application".to_owned(),
+            ));
+        };
+        tray.request_or_else(
+            key,
+            tilo_tray::TrayRequest::ContextMenu { x: 0, y: 0 },
+            |_| {},
+        )
+        .map_err(ApiError::Failed)?;
+        Ok(Started::Done(tilo_actions::ActionOutput::default()))
+    }
+
+    /// Choose one `com.canonical.dbusmenu` entry `id` of the running application's tray item `key`.
+    fn choose_tray_menu(&self, key: &str, id: i64) -> Result<Started, ApiError> {
+        let Some(tray) = &self.tray else {
+            return Err(ApiError::Failed(
+                "no tray is served: the press reaches no application".to_owned(),
+            ));
+        };
+        let entry_id = i32::try_from(id).map_err(|_| {
+            ApiError::InvalidArguments(format!("tray menu entry id {id} out of range"))
+        })?;
+        tray.request_or_else(key, tilo_tray::TrayRequest::Menu { id: entry_id }, |_| {})
+            .map_err(ApiError::Failed)?;
+        Ok(Started::Done(tilo_actions::ActionOutput::default()))
+    }
 }
 
 impl DeviceLists {
@@ -1616,9 +1657,13 @@ impl Service for DeviceLists {
                 self.live.act(effect)
             }
             TRAY_RESOURCE => {
-                let TrayEffect::OpenTrayItem { key } =
-                    decode::<TrayEffect>(&self.resources(), resource, action, arguments)?;
-                self.open_tray_item(&key)
+                match decode::<TrayEffect>(&self.resources(), resource, action, arguments)? {
+                    TrayEffect::OpenTrayItem { key } => self.open_tray_item(&key),
+                    TrayEffect::ContextMenuTrayItem { key } => self.context_menu_tray_item(&key),
+                    TrayEffect::ChooseTrayMenu { key, entry_id } => {
+                        self.choose_tray_menu(&key, entry_id)
+                    }
+                }
             }
             AGENTS_RESOURCE => {
                 let effect =

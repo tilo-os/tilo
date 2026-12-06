@@ -382,6 +382,28 @@ pub struct Tray {
     pub items: Vec<TrayItem>,
 }
 
+/// One menu entry exported by a running application's tray item (`com.canonical.dbusmenu`).
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    tilo_resource::JsonSchema,
+)]
+pub struct TrayMenuEntry {
+    /// The dbusmenu entry id chosen when the person activates it.
+    pub entry_id: i64,
+    /// The entry's label, with submenus flattened (`"Parent › Child"`).
+    pub label: String,
+    /// Whether the entry can be chosen right now.
+    pub enabled: bool,
+    /// Checked state for toggle/radio entries, when the item exports one.
+    pub toggled: Option<bool>,
+}
+
 /// A running application's tray item, as the bar shows it.
 #[derive(
     Clone,
@@ -404,6 +426,8 @@ pub struct TrayItem {
     pub badge: i64,
     /// Whether it wants the person: a pulsing dot, as a status notifier says with `NeedsAttention`.
     pub attention: bool,
+    /// The item's `com.canonical.dbusmenu` entries, when the application exports a menu.
+    pub menu_entries: Vec<TrayMenuEntry>,
 }
 
 /// What the tray offers.
@@ -415,6 +439,14 @@ pub enum TrayEffect {
     #[effect(kind = "outside")]
     #[effect(label = "session-tray-open")]
     OpenTrayItem { key: String },
+    /// Ask the running application's tray item `key` to show its own context menu
+    #[effect(kind = "outside")]
+    #[effect(label = "session-tray-menu")]
+    ContextMenuTrayItem { key: String },
+    /// Choose one `com.canonical.dbusmenu` entry `entry_id` of the running application's tray item `key`
+    #[effect(kind = "outside")]
+    #[effect(label = "session-tray-choose-menu")]
+    ChooseTrayMenu { key: String, entry_id: i64 },
 }
 
 /// What the wallpaper offers.

@@ -258,9 +258,9 @@ fn shown(guide: &Guide, touch: bool, host: Option<Host>) -> Shown {
                     .unwrap_or_default(),
                 rows: rows
                     .iter()
-                    .map(|(label, alternatives)| GuideRow {
-                        label: label.clone(),
-                        keys: reaching(alternatives, host)
+                    .map(|row| GuideRow {
+                        label: row.label.clone(),
+                        keys: reaching(&row.keys, host)
                             .into_iter()
                             .enumerate()
                             .map(|(index, binding): (usize, &KeyboardBinding)| GuideKeys {
@@ -268,6 +268,8 @@ fn shown(guide: &Guide, touch: bool, host: Option<Host>) -> Shown {
                                 alternative: index > 0,
                             })
                             .collect(),
+                        action: row.action.clone(),
+                        changed: row.changed,
                     })
                     .collect(),
             })

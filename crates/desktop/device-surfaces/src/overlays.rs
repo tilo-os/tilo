@@ -768,11 +768,15 @@ pub struct GuideGroup {
     pub rows: Vec<GuideRow>,
 }
 
-/// One essential: what it does and every chord that does it.
+/// One essential: what it does, every chord that does it, and (when rebindable) its action id.
 #[derive(Debug, Serialize, tilo_resource::JsonSchema)]
 pub struct GuideRow {
     pub label: String,
     pub keys: Vec<GuideKeys>,
+    /// The shortcut action id when this essential can be rebound (`device.listen` / `device.reset`).
+    pub action: Option<String>,
+    /// Whether the person changed this essential from its default chord.
+    pub changed: bool,
 }
 
 /// One chord, by its keys' names.

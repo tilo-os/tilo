@@ -79,6 +79,16 @@ impl Default for Faces {
     }
 }
 
+/// One essential row: its label, its current chords, and (when rebindable) its action id and
+/// whether it differs from the default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EssentialRow {
+    pub label: String,
+    pub keys: Vec<KeyboardBinding>,
+    pub action: Option<String>,
+    pub changed: bool,
+}
+
 /// What the guide shows: plain data the shell keeps current.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Guide {
@@ -91,7 +101,7 @@ pub struct Guide {
     pub pairs: Vec<Pair>,
     /// The essentials, in their three groups (windows, search, capture):
     /// what each does and the keys that do it, any of them.
-    pub essentials: Vec<Vec<(String, Vec<KeyboardBinding>)>>,
+    pub essentials: Vec<Vec<EssentialRow>>,
     /// What else to know about the keys.
     pub notes: Vec<String>,
     /// The shortcut whose new keys the next chord sets.
@@ -669,21 +679,24 @@ fn app_tab_note() -> String {
 
 /// The essential groups: the platform's own, then what the apps published,
 /// each action a row of its name and the chord that answers it.
-fn essentials(
-    table: &ShortcutConfig,
-    entries: &[ShortcutEntry],
-) -> Vec<Vec<(String, Vec<KeyboardBinding>)>> {
-    let mut groups: Vec<Vec<(String, Vec<KeyboardBinding>)>> = ESSENTIALS
+fn essentials(table: &ShortcutConfig, entries: &[ShortcutEntry]) -> Vec<Vec<EssentialRow>> {
+    let defaults = ShortcutConfig::default();
+    let mut groups: Vec<Vec<EssentialRow>> = ESSENTIALS
         .iter()
         .map(|group| {
             group
                 .iter()
                 .filter_map(|id| entries.iter().find(|entry| entry.id == *id))
                 .map(|entry| {
-                    (
-                        t(&entry.label_key),
-                        entry.chords.iter().map(keycaps).collect(),
-                    )
+                    let action = ShortcutAction::from_id(entry.id);
+                    let changed = action
+                        .is_some_and(|act| table.bindings.get(&act) != defaults.bindings.get(&act));
+                    EssentialRow {
+                        label: t(&entry.label_key),
+                        keys: entry.chords.iter().map(keycaps).collect(),
+                        action: action.map(|act| act.id().to_owned()),
+                        changed,
+                    }
                 })
                 .collect()
         })
@@ -695,7 +708,12 @@ fn essentials(
             table
                 .actions
                 .iter()
-                .map(|bound| (bound.label.clone(), vec![keycaps(&bound.chord)]))
+                .map(|bound| EssentialRow {
+                    label: bound.label.clone(),
+                    keys: vec![keycaps(&bound.chord)],
+                    action: None,
+                    changed: false,
+                })
                 .collect(),
         );
     }
@@ -943,8 +961,8 @@ mod tests {
             .essentials
             .iter()
             .flatten()
-            .find(|(name, _)| name == label)
-            .map(|(_, keys)| keys.clone())
+            .find(|row| row.label == label)
+            .map(|row| row.keys.clone())
             .expect("the guide names this essential")
     }
 
@@ -1024,10 +1042,10 @@ mod tests {
             let guide = keyboard_guide(&table);
             let published = guide.essentials.last().expect("the published group");
             assert_eq!(published.len(), 1);
-            assert_eq!(published[0].0, "Deploy");
-            assert_eq!(published[0].1.len(), 1);
+            assert_eq!(published[0].label, "Deploy");
+            assert_eq!(published[0].keys.len(), 1);
             assert_eq!(
-                published[0].1[0],
+                published[0].keys[0],
                 keycaps(&KeyChord::parse("Ctrl+Alt+D").unwrap())
             );
             assert!(
