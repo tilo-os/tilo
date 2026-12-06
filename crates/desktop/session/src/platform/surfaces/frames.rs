@@ -296,7 +296,7 @@ impl Gpu {
         let adapter = renderer
             .adapter_info()
             .filter(|info| !tilo_ui_base::gpu::rasterizes_on_cpu(info))?;
-        let (device, _, _) = renderer.target();
+        let (device, _, texture) = renderer.target();
         let Some(numbers) = tilo_presentation::device_numbers(node) else {
             tracing::warn!(?node, "hosted frames: no device node to draw on");
             return None;
@@ -337,8 +337,9 @@ impl Gpu {
                 .collect::<Option<_>>()?,
         });
         let words = size.0.div_ceil(32);
+        let coverage = Coverage::new(&device, texture, size);
         Some(Self {
-            coverage: Coverage::new(&device, size),
+            coverage,
             renderer,
             adapter,
             finished_frames: false,
@@ -420,9 +421,7 @@ impl Gpu {
         let Some(area) = covered(&changed).map(|area| cell_area(area, (width, height))) else {
             return;
         };
-        let read = self
-            .coverage
-            .read((&device, &queue), &mut encoder, texture, area, self.words);
+        let read = self.coverage.read(&queue, &mut encoder, area, self.words);
         queue.submit([encoder.finish()]);
         buffer.holds = Some(latest);
         let Some(read) = read.wait(&device) else {
@@ -497,7 +496,7 @@ fn cell_area(area: Region, (width, height): (u32, u32)) -> Region {
 /// (`coverage.wgsl`), and its buffers, sized for the whole frame.
 struct Coverage {
     pipeline: wgpu::ComputePipeline,
-    layout: wgpu::BindGroupLayout,
+    group: wgpu::BindGroup,
     area: wgpu::Buffer,
     mask: wgpu::Buffer,
     cells: wgpu::Buffer,
@@ -521,7 +520,7 @@ struct Pending<'a> {
 }
 
 impl Coverage {
-    fn new(device: &wgpu::Device, size: (u32, u32)) -> Self {
+    fn new(device: &wgpu::Device, texture: &wgpu::Texture, size: (u32, u32)) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("hosted-frame-coverage"),
             source: wgpu::ShaderSource::Wgsl(include_str!("coverage.wgsl").into()),
@@ -594,48 +593,22 @@ impl Coverage {
             })
         };
         let written = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
-        Self {
-            pipeline,
-            layout,
-            area: buffer(
-                "hosted-frame-coverage-area",
-                16,
-                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            ),
-            mask: buffer("hosted-frame-coverage-mask", mask_bytes.max(4), written),
-            cells: buffer("hosted-frame-coverage-cells", cells_bytes.max(4), written),
-            readback: buffer(
-                "hosted-frame-coverage-readback",
-                mask_bytes.saturating_add(cells_bytes).max(8),
-                wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            ),
-        }
-    }
-
-    /// Record reading `area` (from [`cell_area`]) of `texture`, the frame
-    /// `words` mask words wide.
-    fn read<'a>(
-        &'a self,
-        (device, queue): (&wgpu::Device, &wgpu::Queue),
-        encoder: &mut wgpu::CommandEncoder,
-        texture: &wgpu::Texture,
-        area: Region,
-        words: u32,
-    ) -> Pending<'a> {
-        let across = (area.width / 32).min(words);
-        let down = area.height / CELL;
-        let cells_across = across.saturating_mul(32 / CELL);
-        let uniform: [u32; 4] = [area.x, area.y, across, cells_across];
-        let bytes: Vec<u8> = uniform
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
-        // A queue write lands ahead of the submission the pass is in.
-        queue.write_buffer(&self.area, 0, &bytes);
+        let area = buffer(
+            "hosted-frame-coverage-area",
+            16,
+            wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        );
+        let mask = buffer("hosted-frame-coverage-mask", mask_bytes.max(4), written);
+        let cells = buffer("hosted-frame-coverage-cells", cells_bytes.max(4), written);
+        let readback = buffer(
+            "hosted-frame-coverage-readback",
+            mask_bytes.saturating_add(cells_bytes).max(8),
+            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("hosted-frame-coverage"),
-            layout: &self.layout,
+            layout: &layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -643,25 +616,54 @@ impl Coverage {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: self.area.as_entire_binding(),
+                    resource: area.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: self.mask.as_entire_binding(),
+                    resource: mask.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: self.cells.as_entire_binding(),
+                    resource: cells.as_entire_binding(),
                 },
             ],
         });
+        Self {
+            pipeline,
+            group,
+            area,
+            mask,
+            cells,
+            readback,
+        }
+    }
+
+    /// Record reading `area` (from [`cell_area`]) of the bound target texture, the frame
+    /// `words` mask words wide.
+    fn read<'a>(
+        &'a self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        area: Region,
+        words: u32,
+    ) -> Pending<'a> {
+        let across = (area.width / 32).min(words);
+        let down = area.height / CELL;
+        let cells_across = across.saturating_mul(32 / CELL);
+        let mut bytes = [0u8; 16];
+        bytes[0..4].copy_from_slice(&area.x.to_le_bytes());
+        bytes[4..8].copy_from_slice(&area.y.to_le_bytes());
+        bytes[8..12].copy_from_slice(&across.to_le_bytes());
+        bytes[12..16].copy_from_slice(&cells_across.to_le_bytes());
+        // A queue write lands ahead of the submission the pass is in.
+        queue.write_buffer(&self.area, 0, &bytes);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("hosted-frame-coverage"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &group, &[]);
+            pass.set_bind_group(0, &self.group, &[]);
             pass.dispatch_workgroups(across, down, 1);
         }
         let mask_bytes = u64::from(across)
