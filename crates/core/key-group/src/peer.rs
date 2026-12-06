@@ -2045,6 +2045,9 @@ fn admitted_with(
 /// requesting device.
 fn device_key_package(request: &MlsAccessRequestV1) -> Result<KeyPackage> {
     let package = crate::decode_key_package(&request.key_package)?;
+    if package.ciphersuite() != crate::CIPHERSUITE {
+        return Err(governance("key package uses a retired ciphersuite"));
+    }
     let credential = BasicCredential::try_from(package.leaf_node().credential().clone())
         .map_err(Error::openmls)?;
     if credential.identity() != request.device.as_bytes() {
