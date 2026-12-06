@@ -24,6 +24,8 @@ use smithay::reexports::calloop::{
     EventIterator, EventSource, Poll, PostAction, Readiness, Token, TokenFactory,
 };
 use smithay::utils::{Physical, Rectangle, Size};
+use winit::dpi::PhysicalSize;
+use winit::platform::wayland::WindowExtWayland as _;
 use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use winit::window::Window as WinitWindow;
 
@@ -368,10 +370,24 @@ impl WindowGraphics {
             ),
             _ => None,
         };
-        // The desktop is asked for a frame callback.
+        // The desktop is asked for a frame callback. Under fractional scaling on Wayland,
+        // winit leaves `wp_viewport` unset until `present_frame` so the destination size
+        // commits atomically with the buffer drawn for it; swapping without `present_frame`
+        // leaves the physical-pixel EGL buffer unscaled and overflowing the window frame.
         window.pre_present_notify();
-        self.surface
-            .swap_buffers(damage.as_deref_mut())
-            .map_err(|error| format!("present window: {error}"))
+        let frame_size = self
+            .bind_size
+            .map(|size| {
+                PhysicalSize::new(
+                    u32::try_from(size.w.max(1)).unwrap_or(1),
+                    u32::try_from(size.h.max(1)).unwrap_or(1),
+                )
+            })
+            .unwrap_or_else(|| window.inner_size());
+        let mut swapped = Ok(());
+        window.present_frame(frame_size, None, || {
+            swapped = self.surface.swap_buffers(damage.as_deref_mut());
+        });
+        swapped.map_err(|error| format!("present window: {error}"))
     }
 }
