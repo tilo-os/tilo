@@ -263,6 +263,9 @@ view window_place(w: device.Window, weight: Float, peek: Bool, compact: Bool, ro
                     ui.Text(app_line(w), role: .caption, secondary: true, lines: 1, truncate)
                     spacer
                     this_window_menu(w, .none, false)
+                    ui.Button("Close", icon: .x, icon_only: true, role: .plain, size: .small) {
+                        on press: session.close(place: the_place(w.key))
+                    }
                 }
             }
         }

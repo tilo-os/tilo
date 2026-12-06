@@ -805,6 +805,7 @@ d-766s7y4k = Arbeitsbereiche hier
 d-7nxhynyj = Bild
 
 d-nxpbvfox = Fensterplatz
+    .w-close = Schließen
 
 d-6nn35yb7 = Gefunden
     .w-nothing-matches = Nichts passt
