@@ -204,6 +204,10 @@ pub struct Live {
     shared: Arc<Shared>,
     content: ContentStore,
     allow_clipboard: AtomicBool,
+    /// Where the shell runs, as it was opened there: what an agent's ask is checked against
+    /// ([`crate::ops`]). Set once, at open; nothing an app records changes it. `None` for a
+    /// session that is no device shell (no process, an SSH channel).
+    target: Option<SessionTarget>,
     /// What wakes the window drawing this session, when one is: installed by the toolkit's
     /// handle once a view shows the grid.
     wake: Mutex<Option<Wake>>,
@@ -238,16 +242,17 @@ impl Live {
         wake: Option<Wake>,
     ) -> Result<Arc<Self>, OpenError> {
         let session = Session::with_options(target, requested_by, options)?;
-        Self::of(session, content, columns, rows, wake)
+        Self::of(session, Some(target.clone()), content, columns, rows, wake)
     }
 
-    /// Keep `session` live: start its reader and register it.
+    /// Keep `session` live, as the shell opened on `target`: start its reader and register it.
     ///
     /// # Errors
     ///
     /// Why the session could not start.
     pub fn of(
         session: Session,
+        target: Option<SessionTarget>,
         content: ContentStore,
         columns: u16,
         rows: u16,
@@ -277,6 +282,7 @@ impl Live {
             }),
             content,
             allow_clipboard: AtomicBool::new(false),
+            target,
             wake: Mutex::new(wake),
             editor,
         });
@@ -310,6 +316,7 @@ impl Live {
             }),
             content: ContentStore::memory(),
             allow_clipboard: AtomicBool::new(false),
+            target: None,
             wake: Mutex::new(None),
             editor: None,
         });
@@ -331,13 +338,19 @@ impl Live {
         rows: u16,
         wake: Option<Wake>,
     ) -> Result<Arc<Self>, OpenError> {
-        Self::of(Session::over(far), content, columns, rows, wake)
+        Self::of(Session::over(far), None, content, columns, rows, wake)
     }
 
     /// The session's own id, which the app's record and the window name it by.
     #[must_use]
     pub fn id(&self) -> &str {
         self.session.id()
+    }
+
+    /// Where the shell runs, as it was opened: `None` for a session that is no device shell.
+    #[must_use]
+    pub fn target(&self) -> Option<&SessionTarget> {
+        self.target.as_ref()
     }
 
     /// The pty session.
@@ -658,6 +671,15 @@ impl Live {
     ) -> std::io::Result<()> {
         use base64::Engine as _;
         const ANSWER_BYTES: usize = 3072;
+        // Only the key this shell marks with answers it, a key the engine made and the shell
+        // reads back. A key the caller chose would end the mark early (BEL closes an OSC), and
+        // what follows it would reach the prompt as typed keys.
+        if self.session.commands_key() != Some(key) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "an answer is only for the key its own shell asked with",
+            ));
+        }
         let b64 = base64::engine::general_purpose::STANDARD;
         let limit = ask.limit.clamp(1, 256);
         let mut seen = std::collections::HashSet::new();

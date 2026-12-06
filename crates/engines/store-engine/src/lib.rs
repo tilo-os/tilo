@@ -67,6 +67,7 @@ impl Provider for Store {
         op: &str,
         input: &str,
         asked: Option<tilolang_engine::Asked<'_>>,
+        _caller: tilolang_engine::Caller,
         moved: JobSink,
     ) -> Result<(), String> {
         let asked = asked.map(|asked| (asked.workspace, asked.invocation));

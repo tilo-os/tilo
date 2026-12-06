@@ -1155,7 +1155,13 @@ impl Platform for HostPlatform {
     /// content store, which this instance holds, so it is answered here; every other app's asks go
     /// to the registry ([`crate::engines::register_all`]), the content engines among them.
     #[cfg(feature = "app-launch")]
-    fn engine_call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
+    fn engine_call(
+        &self,
+        app: &str,
+        op: &str,
+        input: &str,
+        caller: tilolang_engine::Caller,
+    ) -> Result<String, String> {
         // The host the session handed this instance answers first, when it handed one: a test's
         // real engine stands for the device's own.
         if let Some(engine) = &self.engine {
@@ -1184,7 +1190,7 @@ impl Platform for HostPlatform {
         // A synchronous read belongs to this instance's workspace. It carries
         // no delegated invocation, so the device admits it as the app itself.
         let answer = tilo_action_line::continues(&self.workspace, None, || {
-            tilolang_engine::answer(engine_app, op, input)
+            tilolang_engine::answer_as(engine_app, op, input, caller)
         })?;
         if engine_app == tilo_terminal::ops::APP && op == "open" {
             let opened: serde_json::Value =
@@ -1204,7 +1210,8 @@ impl Platform for HostPlatform {
     }
 
     /// A job, started where its op runs: the device's shared engine host, or this process for
-    /// work that needs what the app's own process holds. The call it runs for is its caller.
+    /// work that needs what the app's own process holds. The call it runs for is its caller, and
+    /// its engine answers `admitted`, the run asking as the device admitted it.
     ///
     /// A job whose work is the app's own action (`handlers.step`) runs here, in batches.
     #[cfg(feature = "app-launch")]
@@ -1214,9 +1221,10 @@ impl Platform for HostPlatform {
         op: &str,
         input: &str,
         handlers: &tilolang_tilo::runtime::host_work::JobHandlers,
+        admitted: tilolang_engine::Caller,
     ) -> Result<String, String> {
         if let Some(engine) = &self.engine {
-            return engine.start(app, op, input, handlers);
+            return engine.start_as(app, op, input, handlers, admitted);
         }
         let step = handlers.step.is_some();
         let loaded = crate::loaded_engines::answers(app);
@@ -1268,6 +1276,7 @@ impl Platform for HostPlatform {
             invocation: &invocation,
             by: &by,
             handlers: &published,
+            admitted,
         };
         let answer = if step {
             match crate::engines::record_here(&caller, op) {
@@ -1354,6 +1363,7 @@ impl Platform for HostPlatform {
                         invocation: &invocation,
                         by: &by,
                         handlers: &serde_json::Value::Null,
+                        admitted: tilolang_engine::Caller::Unknown,
                     },
                     "check",
                 )

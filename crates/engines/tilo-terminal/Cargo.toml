@@ -22,6 +22,8 @@ uuid.workspace = true
 unicode-width = { version = "0.2.2" }
 # Where a session can run, and the environment records it can run in.
 tilo-environment = { version = "0.1.0", path = "../../core/environment" }
+# The catalogue a refusal is read from, in the language the person reads.
+tilo-label = { version = "0.1.0", path = "../../platform/tilo-label" }
 # The registry an app reaches its device's engines through (`engine.call`, `engine.start`).
 tilolang-engine = { version = "0.1.0", path = "../../lang/tilolang-engine" }
 

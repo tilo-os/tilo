@@ -322,6 +322,9 @@ pub struct Caller<'a> {
     /// What the app asked to run as the job moves and once it ends, as its runtime wrote it:
     /// carried to the device with the job.
     pub handlers: &'a serde_json::Value,
+    /// Who the run asking is, as its process admitted it: what an engine guarding what only the
+    /// person may do reads, never the input the app wrote.
+    pub admitted: tilolang_engine::Caller,
 }
 
 /// `engine.start` for `caller`: the job `op` of its app's engine started where it runs, answered
@@ -339,7 +342,15 @@ pub fn start(caller: &Caller<'_>, op: &str, input: &str) -> Result<String, Strin
         invocation: caller.invocation,
     };
     start_placed(caller, op, input, declared.needs, |job, moved| {
-        engine::begin_asked(caller.app, job, op, input, Some(asked), moved)
+        engine::begin_asked(
+            caller.app,
+            job,
+            op,
+            input,
+            Some(asked),
+            caller.admitted,
+            moved,
+        )
     })
 }
 

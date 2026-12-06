@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use support::{WORKSPACE, daemon};
 use tilo_store_engine::Store;
-use tilolang_engine::{Asked, JobSink, Provider as _, State};
+use tilolang_engine::{Asked, Caller, JobSink, Provider as _, State};
 
 fn install(input: &str, press: &str) -> Result<(State, Value), String> {
     let (send, receive) = mpsc::channel();
@@ -24,6 +24,7 @@ fn install(input: &str, press: &str) -> Result<(State, Value), String> {
             workspace: WORKSPACE,
             invocation: press,
         }),
+        Caller::Person,
         JobSink::new(move |state, detail| {
             if matches!(state, State::Done | State::Failed | State::Cancelled) {
                 let _ = send.send((state, detail));

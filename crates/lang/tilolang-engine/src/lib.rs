@@ -300,6 +300,28 @@ impl JobSink {
     }
 }
 
+/// Who asked an engine for work, as the process running the app's code admitted them: the
+/// person whose shell it is, or anything else (an agent, an automation, an app acting by
+/// itself), or a run nothing here can name. An engine that guards what only the person may do
+/// reads this, never the input the app's own code wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    /// The person, by their own call or their press in their window.
+    Person,
+    /// Software: an agent acting for someone, an automation, an app acting by itself.
+    Software,
+    /// A run whose caller this device does not have.
+    Unknown,
+}
+
+impl Caller {
+    /// Whether the person themselves asked: the only caller an engine lets at what is theirs.
+    #[must_use]
+    pub fn is_person(self) -> bool {
+        matches!(self, Self::Person)
+    }
+}
+
 /// One app's engine, as the crate that owns it answers the device's asks.
 /// Who asked a job to start: the workspace it runs in, and the invocation the work continues when
 /// a person's call asked for it. What a device change the work makes is admitted as.
@@ -325,6 +347,17 @@ pub trait Provider {
     /// An input the engine does not accept, or work it cannot do.
     fn call(&self, op: &str, input: &str) -> Result<String, String>;
 
+    /// [`Self::call`] for the run that asked, as the process admitted it. An engine that keeps
+    /// what only the person may touch answers by `caller`, never by the input the app wrote.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call`].
+    fn call_as(&self, op: &str, input: &str, caller: Caller) -> Result<String, String> {
+        let _ = caller;
+        self.call(op, input)
+    }
+
     /// One request started as the job `job`, which tells each move it makes to `moved`, its end
     /// last. `job` is what [`Self::cancel`] is asked with.
     ///
@@ -336,8 +369,27 @@ pub trait Provider {
         Err(format!("`{op}` is no work this device starts"))
     }
 
+    /// [`Self::start`] for the run that asked, as the process admitted it: what an engine
+    /// guarding what only the person may do reads instead of the input the app wrote.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    fn start_as(
+        &self,
+        job: &str,
+        op: &str,
+        input: &str,
+        caller: Caller,
+        moved: JobSink,
+    ) -> Result<(), String> {
+        let _ = caller;
+        self.start(job, op, input, moved)
+    }
+
     /// [`Self::start`] for a job a person's call asked for: `asked` names the workspace it runs in
-    /// and the invocation the work continues, which device changes it makes are admitted as.
+    /// and the invocation the work continues, which device changes it makes are admitted as; the
+    /// work answers `caller` as the process admitted it.
     ///
     /// # Errors
     ///
@@ -348,10 +400,11 @@ pub trait Provider {
         op: &str,
         input: &str,
         asked: Option<Asked<'_>>,
+        caller: Caller,
         moved: JobSink,
     ) -> Result<(), String> {
         let _ = asked;
-        self.start(job, op, input, moved)
+        self.start_as(job, op, input, caller, moved)
     }
 
     /// One stream started: a job that hands `push` its newest frame as each arrives, the app
@@ -500,6 +553,16 @@ pub fn answer(app: &str, op: &str, input: &str) -> Result<String, String> {
     engine_of(app).call(op, input)
 }
 
+/// [`answer`] for the run that asked: what an engine guarding the person's own reads to know
+/// whether the ask is theirs.
+///
+/// # Errors
+///
+/// As [`answer`].
+pub fn answer_as(app: &str, op: &str, input: &str, caller: Caller) -> Result<String, String> {
+    engine_of(app).call_as(op, input, caller)
+}
+
 /// The job op `op` of `app`'s engine, as its registration declares it.
 ///
 /// # Errors
@@ -525,8 +588,27 @@ pub fn begin(app: &str, job: &str, op: &str, input: &str, moved: JobSink) -> Res
     engine_of(app).start(job, op, input, moved)
 }
 
+/// [`begin`] for the run that asked, as the process admitted it: what an engine guarding what
+/// only the person may do reads instead of the input the app wrote.
+///
+/// # Errors
+///
+/// The engine's refusal, or that this device runs no such job for `app`.
+pub fn begin_as(
+    app: &str,
+    job: &str,
+    op: &str,
+    input: &str,
+    caller: Caller,
+    moved: JobSink,
+) -> Result<(), String> {
+    job_op(app, op)?;
+    engine_of(app).start_as(job, op, input, caller, moved)
+}
+
 /// [`begin`] for a job a person's call asked for: the work continues `asked`, so what it changes
-/// on the device is admitted as that call's.
+/// on the device is admitted as that call's, and it answers `caller` as the process admitted the
+/// run that asked.
 ///
 /// # Errors
 ///
@@ -537,10 +619,11 @@ pub fn begin_asked(
     op: &str,
     input: &str,
     asked: Option<Asked<'_>>,
+    caller: Caller,
     moved: JobSink,
 ) -> Result<(), String> {
     job_op(app, op)?;
-    engine_of(app).start_asked(job, op, input, asked, moved)
+    engine_of(app).start_asked(job, op, input, asked, caller, moved)
 }
 
 /// One stream started for `app`: its frames reach `push` as the device receives them.
@@ -619,21 +702,22 @@ pub fn record(
     })
 }
 
-/// The job `job` of `app` started in this process, running `op`: each move is heard here
-/// ([`job`]) and told to `also` (the device's record of it).
+/// The job `job` of `app` started in this process for `caller`, running `op`: each move is heard
+/// here ([`job`]) and told to `also` (the device's record of it).
 ///
 /// # Errors
 ///
-/// As [`begin`].
+/// As [`begin_as`].
 pub fn begin_here(
     app: &str,
     job: &str,
     op: &str,
     input: &str,
+    caller: Caller,
     also: impl Fn(State, &serde_json::Value) + Send + Sync + 'static,
 ) -> Result<(), String> {
     begin_here_with(app, job, op, also, |moved| {
-        begin(app, job, op, input, moved)
+        begin_as(app, job, op, input, caller, moved)
     })
 }
 

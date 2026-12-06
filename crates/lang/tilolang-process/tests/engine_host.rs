@@ -166,6 +166,7 @@ fn private_download_details_stay_in_the_page_process() {
         invocation: "inv-1",
         by: "person-1",
         handlers: &Value::Null,
+        admitted: tilolang_engine::Caller::Person,
     };
     let url = "https://private.example/report.pdf";
     let source = json!({ "url": url, "name": "report.pdf", "private_window": true });
@@ -230,6 +231,7 @@ fn engine_jobs_run_where_their_ops_may_run_and_say_every_move() {
         invocation: "inv-1",
         by: "person-1",
         handlers: &handlers,
+        admitted: tilolang_engine::Caller::Person,
     };
 
     // As the device's engine host: a job it is handed runs, and says each move.

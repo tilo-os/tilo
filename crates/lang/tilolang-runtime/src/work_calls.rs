@@ -148,13 +148,28 @@ impl Core {
     }
 
     fn engine_ask(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
+        let caller = self.caller();
         let answer = self.device_work("call", op, input, || {
             match self.engine_work.borrow().as_ref() {
-                Some(host) => answered(host.call(app, op, input)),
+                Some(host) => answered(host.call_as(app, op, input, caller)),
                 None => Value::Error(no_engine()),
             }
         })?;
         text_answer(answer)
+    }
+
+    /// Who the engine's answer is for: the invoker the innermost action being run acts for, as
+    /// the device admitted it. A run nothing here knows is no person's, so what it asks of a
+    /// person's own is refused rather than let in.
+    fn caller(&self) -> tilolang_engine::Caller {
+        let acting = self.acting.borrow();
+        match acting.as_ref() {
+            Some(who) if who.member_id().is_some_and(crate::ids::MemberId::is_person) => {
+                tilolang_engine::Caller::Person
+            }
+            Some(_) => tilolang_engine::Caller::Software,
+            None => tilolang_engine::Caller::Unknown,
+        }
     }
 
     /// One picture the device's engine answers: the same request as `engine.call`, whose answer
@@ -233,6 +248,7 @@ impl Core {
             ..handlers.clone()
         };
         let runtime = self.runtime();
+        let caller = self.caller();
         let actor = self.acting.borrow().clone();
         if step.is_some() && (runtime.is_none() || actor.is_none()) {
             return Err(
@@ -242,7 +258,7 @@ impl Core {
         }
         let answer = self.device_work("start", &op, input, || {
             let answer = match self.engine_work.borrow().as_ref() {
-                Some(host) => answered(host.start(app, &op, input, &handlers)),
+                Some(host) => answered(host.start_as(app, &op, input, &handlers, caller)),
                 None => Value::Error(no_engine()),
             };
             // The job begins where the device was asked, so a run that runs again after a call

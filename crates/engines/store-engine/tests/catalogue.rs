@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{WORKSPACE, daemon};
-use tilolang_engine::{Asked, JobSink, Provider as _, State};
+use tilolang_engine::{Asked, Caller, JobSink, Provider as _, State};
 
 #[test]
 fn a_window_reads_updates_only_for_its_workspace() {
@@ -89,6 +89,7 @@ fn job(id: &str, op: &str, input: &Value) -> Result<(State, Value), String> {
             workspace: WORKSPACE,
             invocation: "",
         }),
+        Caller::Person,
         JobSink::new(move |state, detail| {
             if matches!(state, State::Done | State::Failed | State::Cancelled) {
                 let _ = send.send((state, detail));

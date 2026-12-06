@@ -140,6 +140,23 @@ pub trait EngineHost {
     /// cannot do the work.
     fn call(&self, app: &str, op: &str, input: &str) -> Result<String, String>;
 
+    /// [`Self::call`] for `caller`, the run asking as the device admitted it: what an engine
+    /// guarding what only the person may do reads instead of the input the app wrote.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call`].
+    fn call_as(
+        &self,
+        app: &str,
+        op: &str,
+        input: &str,
+        caller: tilolang_engine::Caller,
+    ) -> Result<String, String> {
+        let _ = caller;
+        self.call(app, op, input)
+    }
+
     /// One request started as a job: the same arguments as [`Self::call`], and what the job
     /// runs as it moves (`handlers`), answered with the job's path
     /// (`devices/<device>/jobs/<job>`), which [`Self::job`] and [`Self::cancel`] take. The
@@ -156,6 +173,24 @@ pub trait EngineHost {
         input: &str,
         handlers: &JobHandlers,
     ) -> Result<String, String>;
+
+    /// [`Self::start`] for `caller`, the run asking as the device admitted it: what an engine
+    /// guarding what only the person may do reads instead of the input the app wrote.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    fn start_as(
+        &self,
+        app: &str,
+        op: &str,
+        input: &str,
+        handlers: &JobHandlers,
+        caller: tilolang_engine::Caller,
+    ) -> Result<String, String> {
+        let _ = caller;
+        self.start(app, op, input, handlers)
+    }
 
     /// One stream started: a job that keeps running and hands `push` its newest frame as each one
     /// arrives, the app showing it by `tilo-live://<job>`. The device wakes the app's window after

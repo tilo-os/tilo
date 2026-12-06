@@ -749,19 +749,26 @@ pub trait Platform {
         None
     }
 
-    /// The device's own work for `app`: an op answered now. The engines this session runs for its
-    /// apps answer it ([`tilolang_engine`]); one it does not run is refused.
+    /// The device's own work for `app`: an op answered now, for `caller` as the device admitted
+    /// the run asking. The engines this session runs for its apps answer it
+    /// ([`tilolang_engine`]); one it does not run is refused.
     ///
     /// # Errors
     ///
     /// The engine's refusal.
-    fn engine_call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
-        tilolang_engine::answer(app, op, input)
+    fn engine_call(
+        &self,
+        app: &str,
+        op: &str,
+        input: &str,
+        caller: tilolang_engine::Caller,
+    ) -> Result<String, String> {
+        tilolang_engine::answer_as(app, op, input, caller)
     }
 
-    /// The device's own work for `app`, started as a job that runs `handlers` as it moves:
-    /// answered with the job's path. A platform with no device to hand it to runs it in its own
-    /// process, and its views follow it there.
+    /// The device's own work for `app`, started as a job that runs `handlers` as it moves, for
+    /// `caller` as the device admitted the run asking: answered with the job's path. A platform
+    /// with no device to hand it to runs it in its own process, and its views follow it there.
     ///
     /// A start whose work is the app's own action (`handlers.step`) runs in the instance: the
     /// job's path is named here, and the runtime runs its batches as the instance is turned.
@@ -775,6 +782,7 @@ pub trait Platform {
         op: &str,
         input: &str,
         handlers: &tilolang_runtime::host_work::JobHandlers,
+        caller: tilolang_engine::Caller,
     ) -> Result<String, String> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let job = format!(
@@ -785,7 +793,7 @@ pub trait Platform {
             // The app's own action is the work: the runtime runs it, and the record is here.
             return Ok(job);
         }
-        tilolang_engine::begin_here(app, &job, op, input, |_, _| {})?;
+        tilolang_engine::begin_here(app, &job, op, input, caller, |_, _| {})?;
         Ok(job)
     }
 
@@ -938,7 +946,18 @@ pub struct PlatformEngine(pub(super) Rc<dyn Platform>);
 
 impl tilolang_runtime::host_work::EngineHost for PlatformEngine {
     fn call(&self, app: &str, op: &str, input: &str) -> Result<String, String> {
-        self.0.engine_call(app, op, input)
+        self.0
+            .engine_call(app, op, input, tilolang_engine::Caller::Unknown)
+    }
+
+    fn call_as(
+        &self,
+        app: &str,
+        op: &str,
+        input: &str,
+        caller: tilolang_engine::Caller,
+    ) -> Result<String, String> {
+        self.0.engine_call(app, op, input, caller)
     }
 
     fn start(
@@ -948,7 +967,19 @@ impl tilolang_runtime::host_work::EngineHost for PlatformEngine {
         input: &str,
         handlers: &tilolang_runtime::host_work::JobHandlers,
     ) -> Result<String, String> {
-        self.0.engine_start(app, op, input, handlers)
+        self.0
+            .engine_start(app, op, input, handlers, tilolang_engine::Caller::Unknown)
+    }
+
+    fn start_as(
+        &self,
+        app: &str,
+        op: &str,
+        input: &str,
+        handlers: &tilolang_runtime::host_work::JobHandlers,
+        caller: tilolang_engine::Caller,
+    ) -> Result<String, String> {
+        self.0.engine_start(app, op, input, handlers, caller)
     }
 
     fn stream(

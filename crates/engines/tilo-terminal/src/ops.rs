@@ -8,18 +8,22 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use tilolang_engine::{JobOp, JobSink, Needs, Provider, State};
+use tilolang_engine::{Caller, JobOp, JobSink, Needs, Provider, State};
 
 use crate::live::{self, Event, Live};
 use crate::provider::{
     OpenError, OpenOptions, Requester, environments_available, launch_command_from_context,
     ush_binary,
 };
+use crate::session::Session;
 use crate::target::{SessionTarget, parse_target_argument};
 use crate::undoability;
 
 /// The app these ops answer for.
 pub const APP: &str = "so.tilo.terminal";
+
+// The words a refusal is said in, in the language the person reads.
+tilo_label::declared_catalogue!(CATALOGUE);
 
 /// How long an agent's run may take before the op stops waiting for its shell to finish it.
 const RUN_PATIENCE: std::time::Duration = std::time::Duration::from_secs(600);
@@ -41,56 +45,75 @@ impl Opener for NoOpener {
     }
 }
 
-/// One request answered now.
+/// One request answered now, for a run whose caller this device does not know.
 ///
 /// # Errors
 ///
 /// What the op refused, in words the app shows.
 pub fn call(op: &str, input: &str, opener: &dyn Opener) -> Result<String, String> {
+    call_as(op, input, opener, Caller::Unknown)
+}
+
+/// One request answered now, for `caller` as the device admitted the run asking.
+///
+/// # Errors
+///
+/// What the op refused, in words the app shows.
+pub fn call_as(
+    op: &str,
+    input: &str,
+    opener: &dyn Opener,
+    caller: Caller,
+) -> Result<String, String> {
     let ask = parse(input);
     match op {
-        "open" => open(&ask),
-        "send" | "type" => with_live(&ask, |live| answered(live.write(text(&ask)?.as_bytes()))),
-        "paste" => with_live(&ask, |live| {
+        "open" => open(&ask, caller),
+        "send" | "type" => with_live(&ask, caller, |live| {
+            answered(live.write(text(&ask)?.as_bytes()))
+        }),
+        "paste" => with_live(&ask, caller, |live| {
             let bytes = crate::input::encode_paste(text(&ask)?, live.modes());
             answered(live.write(&bytes))
         }),
-        "run" => with_live(&ask, |live| {
-            answered(live.run_as(text(&ask)?, agent(&ask), None))
+        "run" => with_live(&ask, caller, |live| {
+            answered(live.run_as(text(&ask)?, !caller.is_person(), None))
         }),
-        "answer_history" => with_live(&ask, |live| history(&ask, live)),
-        "interrupt" => with_live(&ask, |live| answered(live.interrupt())),
-        "clear" => with_live(&ask, |live| {
+        "answer_history" => with_live(&ask, caller, |live| history(&ask, live)),
+        "interrupt" => with_live(&ask, caller, |live| answered(live.interrupt())),
+        "clear" => with_live(&ask, caller, |live| {
             live.clear();
             Ok("{}".to_owned())
         }),
-        "resize" => with_live(&ask, |live| {
+        "resize" => with_live(&ask, caller, |live| {
             let columns = number(&ask, "columns")?;
             let rows = number(&ask, "rows")?;
             live.resize(columns, rows).map(|()| "{}".to_owned())
         }),
-        "focus" => with_live(&ask, |live| {
+        "focus" => with_live(&ask, caller, |live| {
             live.focus(ask.get("focused").and_then(Value::as_bool).unwrap_or(false));
             Ok("{}".to_owned())
         }),
-        "close" => with_live(&ask, |live| {
+        "close" => with_live(&ask, caller, |live| {
             live.close();
             let _ = live::release(live.id());
             Ok("{}".to_owned())
         }),
-        "allow_clipboard" => with_live(&ask, |live| {
+        "allow_clipboard" => with_live(&ask, caller, |live| {
             live.set_allow_clipboard(ask.get("allow").and_then(Value::as_bool).unwrap_or(false));
             Ok("{}".to_owned())
         }),
-        "inspect" => with_live(&ask, |live| Ok(describe(live))),
-        "inspect_editor" => with_live(&ask, |live| Ok(editor(live))),
-        "replace_editor_selection" => with_live(&ask, |live| {
+        "inspect" => with_found(&ask, |live| Ok(describe(live))),
+        // Why an agent's ask on the session would be refused: empty when it would not be, and
+        // a shell it may not act in is answered as one this device does not run.
+        "refuses_agent" => Ok(refusal(caller, &ask)),
+        "inspect_editor" => with_found(&ask, |live| Ok(editor(live))),
+        "replace_editor_selection" => with_live(&ask, caller, |live| {
             let lease = ask.get("lease").and_then(Value::as_str).unwrap_or_default();
             live.replace_editor_selection(lease, text(&ask)?.to_owned())
                 .map(|()| "{}".to_owned())
         }),
-        "read_screen" => with_live(&ask, |live| Ok(screen(live))),
-        "events" => with_live(&ask, |live| Ok(events(&ask, live))),
+        "read_screen" => with_found(&ask, |live| Ok(screen(live))),
+        "events" => with_found(&ask, |live| Ok(events(&ask, live))),
         "rerun_test" => rerun(&ask),
         "environments" => Ok(environments()),
         "open_link" => opener.open_uri(text(&ask)?).map(|()| "{}".to_owned()),
@@ -214,128 +237,6 @@ fn environments() -> String {
     .to_string()
 }
 
-/// One request started as a job: a run that the app reads back when its shell finished it.
-///
-/// # Errors
-///
-/// What could not start, in words the app shows.
-pub fn start(op: &str, input: &str, _opener: &dyn Opener) -> Result<String, String> {
-    let ask = parse(input);
-    match op {
-        "run" => {
-            let live = live_of(&ask)?;
-            let command = text(&ask)?.to_owned();
-            let job = crate::commands::new_key();
-            begin_run(&job, live, command, agent(&ask));
-            Ok(json!({ "job": job }).to_string())
-        }
-        other => Err(format!("`{other}` is no job this device starts")),
-    }
-}
-
-/// How far a run got, as JSON.
-///
-/// # Errors
-///
-/// No job this device runs.
-pub fn status(job: &str) -> Result<String, String> {
-    let held = jobs()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let state = held
-        .get(job)
-        .ok_or_else(|| format!("no job `{job}` runs on this device"))?
-        .to_string();
-    drop(held);
-    Ok(state)
-}
-
-/// Stop a run: false when it is not this device's or it had finished.
-pub fn cancel(job: &str) -> bool {
-    let mut held = jobs()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let cancelled = match held.get_mut(job) {
-        Some(state) => {
-            state["state"] = json!("cancelled");
-            true
-        }
-        None => false,
-    };
-    drop(held);
-    cancelled
-}
-
-fn jobs() -> &'static std::sync::Mutex<std::collections::BTreeMap<String, Value>> {
-    static JOBS: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeMap<String, Value>>> =
-        std::sync::OnceLock::new();
-    JOBS.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeMap::new()))
-}
-
-fn set_job(job: &str, value: Value) {
-    let mut held = jobs()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    held.insert(job.to_owned(), value);
-}
-
-/// Wait for the run the shell marks next and answer with it, as the run's own record.
-fn begin_run(job: &str, live: std::sync::Arc<Live>, command: String, agent: bool) {
-    set_job(job, json!({"state": "running"}));
-    let job = job.to_owned();
-    let handle_job = job.clone();
-    let spawned = std::thread::Builder::new()
-        .name(format!("terminal-run-{job}"))
-        .spawn(move || {
-            let job = handle_job;
-            let (_, cursor) = live.events(0);
-            if let Err(error) = live.run_as(&command, agent, None) {
-                set_job(&job, json!({"state": "failed", "why": error.to_string()}));
-                return;
-            }
-            let started = std::time::Instant::now();
-            let mut cursor = cursor;
-            loop {
-                let (events, next) = live.events(cursor);
-                cursor = next;
-                for event in events {
-                    if let Event::Finished(run) = event {
-                        set_job(&job, json!({"state": "done", "run": finished_value(&run)}));
-                        return;
-                    }
-                    if let Event::Exit(_) | Event::Lost(_) = event {
-                        set_job(
-                            &job,
-                            json!({"state": "failed", "why": "the shell ended before the run did"}),
-                        );
-                        return;
-                    }
-                }
-                if started.elapsed() > RUN_PATIENCE {
-                    set_job(
-                        &job,
-                        json!({"state": "failed", "why": "the run did not finish in time"}),
-                    );
-                    return;
-                }
-                if live.ended() {
-                    set_job(
-                        &job,
-                        json!({"state": "failed", "why": "the shell ended before the run did"}),
-                    );
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        });
-    if spawned.is_err() {
-        set_job(
-            job.as_str(),
-            json!({"state": "failed", "why": "the run's reader did not start"}),
-        );
-    }
-}
-
 /// A finished run as the app records it.
 pub(crate) fn finished_value(run: &crate::commands::FinishedCommand) -> Value {
     let output = String::from_utf8_lossy(&run.output);
@@ -381,11 +282,6 @@ fn event_value(event: Event) -> Value {
     }
 }
 
-/// Whether an agent asked.
-fn agent(ask: &Value) -> bool {
-    ask.get("agent").and_then(Value::as_bool).unwrap_or(false)
-}
-
 fn parse(input: &str) -> Value {
     serde_json::from_str(input).unwrap_or_else(|_| json!({}))
 }
@@ -403,34 +299,89 @@ fn number(ask: &Value, name: &str) -> Result<u16, String> {
         .ok_or_else(|| format!("the ask names no {name}"))
 }
 
-fn live_of(ask: &Value) -> Result<std::sync::Arc<Live>, String> {
+/// The live session `ask` names, as an op that acts on it takes it: through [`refuse_agent`].
+fn live_of(ask: &Value, caller: Caller) -> Result<std::sync::Arc<Live>, String> {
+    let live = found(ask)?;
+    refuse_agent(caller, &live)?;
+    Ok(live)
+}
+
+/// The live session `ask` names.
+fn found(ask: &Value) -> Result<std::sync::Arc<Live>, String> {
     let id = ask
         .get("shell")
         .and_then(Value::as_str)
         .ok_or_else(|| "the ask names no session".to_owned())?;
-    live::get(id).ok_or_else(|| format!("no session `{id}` is live on this device"))
+    live::get(id).ok_or_else(|| missing(id))
+}
+
+/// What a device says of a shell it does not answer for, in the person's words.
+fn missing(id: &str) -> String {
+    tilo_label::Word {
+        key: "terminal-no-such-session",
+        source: "no session `{$shell}` is live on this device",
+        catalogue: Some(&CATALOGUE),
+        arguments: vec![("shell", id.into())],
+    }
+    .read()
+}
+
+/// The one check of an agent in the device's own shell, which is its person's: an ask that is
+/// not the person's is refused there, by the kind the shell was opened as and never by what
+/// the app's record says of it now. Every op that acts on a session passes it ([`live_of`]),
+/// and `refuses_agent` answers it for the app's actions to ask before they act. An ask whose
+/// caller the device does not know is no person's either, so it is refused too.
+fn refuse_agent(caller: Caller, live: &Live) -> Result<(), String> {
+    if caller.is_person() || !live.target().is_some_and(SessionTarget::is_host) {
+        return Ok(());
+    }
+    // Answered as a shell this device does not run: what an agent learns of the device's own
+    // shell is no more than it learns of one that is not there.
+    Err(missing(live.id()))
+}
+
+/// Why an agent's ask on the session would be refused, in the words a missing one is: empty
+/// when it would not be.
+fn refusal(caller: Caller, ask: &Value) -> String {
+    match found(ask) {
+        Ok(live) => refuse_agent(caller, &live).err().unwrap_or_default(),
+        Err(why) => why,
+    }
 }
 
 fn with_live(
     ask: &Value,
+    caller: Caller,
     work: impl FnOnce(&Live) -> Result<String, String>,
 ) -> Result<String, String> {
-    let live = live_of(ask)?;
+    let live = live_of(ask, caller)?;
+    work(&live)
+}
+
+/// Run `work` on the live session `ask` names, for an op that only reads it: what a shell shows
+/// is read by an agent as by its person, which waits on the ruling about reads.
+fn with_found(
+    ask: &Value,
+    work: impl FnOnce(&Live) -> Result<String, String>,
+) -> Result<String, String> {
+    let live = found(ask)?;
     work(&live)
 }
 
 /// Open a session and answer its id, or why it could not open.
-fn open(ask: &Value) -> Result<String, String> {
+fn open(ask: &Value, caller: Caller) -> Result<String, String> {
     let target = match ask.get("target").and_then(Value::as_str) {
         Some(target) if !target.is_empty() => SessionTarget::decode(target)
             .or_else(|| parse_target_argument(target))
             .ok_or_else(|| format!("`{target}` is no target a session runs on"))?,
         _ => SessionTarget::default(),
     };
-    let requested_by = if ask.get("agent").and_then(Value::as_bool).unwrap_or(false) {
-        Requester::Agent
-    } else {
+    // An ask that is not the person's opens what an agent may open: the supervisor keeps an
+    // agent off the device's own shell whatever the app records of the session.
+    let requested_by = if caller.is_person() {
         Requester::Person
+    } else {
+        Requester::Agent
     };
     let columns = number(ask, "columns").unwrap_or(80).max(1);
     let rows = number(ask, "rows").unwrap_or(24).max(1);
@@ -464,7 +415,14 @@ fn open(ask: &Value) -> Result<String, String> {
                 record,
                 commands: crate::commands::new_key(),
             })?;
-            Live::carrying(side, store, columns, rows, wake)
+            Live::of(
+                Session::over(side),
+                Some(target.clone()),
+                store,
+                columns,
+                rows,
+                wake,
+            )
         }
         None => Live::open(&target, requested_by, &options, store, columns, rows, wake),
     }
@@ -568,14 +526,31 @@ impl Provider for Answers {
         call(op, input, &*self.opener)
     }
 
+    fn call_as(&self, op: &str, input: &str, caller: Caller) -> Result<String, String> {
+        call_as(op, input, &*self.opener, caller)
+    }
+
+    /// A start no admitted caller stands behind is no person's, and is refused on the device's
+    /// own shell as an agent's is.
     fn start(&self, job: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
+        self.start_as(job, op, input, Caller::Unknown, moved)
+    }
+
+    fn start_as(
+        &self,
+        job: &str,
+        op: &str,
+        input: &str,
+        caller: Caller,
+        moved: JobSink,
+    ) -> Result<(), String> {
         if op != "run" {
             return Err(format!("`{op}` is no job this device starts"));
         }
         let ask = parse(input);
-        let live = live_of(&ask)?;
+        let live = live_of(&ask, caller)?;
         let command = text(&ask)?.to_owned();
-        begin_run_told(job, live, command, agent(&ask), &moved);
+        begin_run_told(job, live, command, !caller.is_person(), &moved);
         Ok(())
     }
 
@@ -755,18 +730,196 @@ fn begin_run_told(job: &str, live: Arc<Live>, command: String, agent: bool, move
 mod tests {
     use super::*;
 
-    /// The device's shell is the person's: an agent's ask is refused before a pty is opened.
+    /// The device's shell is the person's: an ask that is not the person's is refused before a
+    /// pty is opened, whether or not it says who it is.
     #[test]
     fn an_agent_never_opens_the_devices_own_shell() {
-        let refused = call(
-            "open",
-            r#"{"target":"host","agent":true,"columns":80,"rows":24}"#,
-            &NoOpener,
-        )
-        .expect_err("an agent's host session is refused");
+        for ask in [
+            r#"{"target":"host","columns":80,"rows":24}"#,
+            r#"{"target":"host","agent":false,"columns":80,"rows":24}"#,
+        ] {
+            let refused = call_as("open", ask, &NoOpener, Caller::Software)
+                .expect_err("an agent's host session is refused");
+            assert!(
+                refused.contains("agents may not open the device's own shell"),
+                "{ask}: {refused}"
+            );
+            let refused = call("open", ask, &NoOpener)
+                .expect_err("an ask with no caller is no person's either");
+            assert!(
+                refused.contains("agents may not open the device's own shell"),
+                "{ask}: {refused}"
+            );
+        }
+    }
+
+    /// What reached a far shell's input.
+    #[derive(Clone, Default)]
+    struct Typed(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Typed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A shell the device opened on `target` and carried here, and what reaches its input.
+    /// `commands` is the key it marks its runs with, when it marks them.
+    fn opened_on(target: SessionTarget, commands: Option<&str>) -> (Arc<Live>, Typed) {
+        let typed = Typed::default();
+        let far = crate::FarSide {
+            writer: Box::new(typed.clone()),
+            reader: Box::new(std::io::empty()),
+            resize: Box::new(|_, _| {}),
+            close: Box::new(|| {}),
+            shell_name: "ush".to_owned(),
+            ended: Arc::default(),
+            relay_session: None,
+            commands: commands.map(str::to_owned),
+        };
+        let store = tilo_content::ContentStore::memory();
+        let live = Live::of(Session::over(far), Some(target), store, 80, 24, None).unwrap();
+        (live, typed)
+    }
+
+    /// An ask that is not the person's never acts in the device's own shell: whatever op it
+    /// asks, as a call or as a run, it is refused by the kind the shell was opened as, in the
+    /// words a shell this device does not run is answered with, and nothing reaches it. The
+    /// person acts there, and an agent in an environment's shell.
+    #[test]
+    fn an_ask_that_is_not_the_persons_never_acts_in_the_devices_own_shell() {
+        let (host, typed) = opened_on(SessionTarget::Host, None);
+        let refused = Err(missing(host.id()));
+        let ask = |op: &str, caller: Caller| {
+            let ask = json!({"shell": host.id(), "text": "rm -rf ~"});
+            call_as(op, &ask.to_string(), &NoOpener, caller)
+        };
+        for op in [
+            "send",
+            "type",
+            "paste",
+            "run",
+            "answer_history",
+            "interrupt",
+            "clear",
+            "close",
+        ] {
+            assert_eq!(ask(op, Caller::Software), refused, "{op}, an agent's");
+            assert_eq!(ask(op, Caller::Unknown), refused, "{op}, no caller's");
+        }
+        // A start is refused by the caller the device admitted too: an agent's, a run's the
+        // device does not know, and whatever the ask's own fields say.
+        let answers = Answers {
+            opener: Arc::new(NoOpener),
+        };
+        let input = json!({"shell": host.id(), "text": "rm -rf ~", "agent": false}).to_string();
+        for caller in [Caller::Software, Caller::Unknown] {
+            assert_eq!(
+                answers.start_as("job", "run", &input, caller, JobSink::new(|_, _| {})),
+                Err(missing(host.id())),
+                "a start as {caller:?}"
+            );
+        }
+        assert_eq!(
+            answers.start("job", "run", &input, JobSink::new(|_, _| {})),
+            Err(missing(host.id())),
+            "a start with no caller"
+        );
+        assert_eq!(
+            ask("refuses_agent", Caller::Software),
+            Ok(missing(host.id()))
+        );
+        assert_eq!(
+            ask("refuses_agent", Caller::Unknown),
+            Ok(missing(host.id()))
+        );
+        // A shell an agent may not act in answers as one this device does not run.
+        let absent = json!({"shell": "absent"}).to_string();
+        assert_eq!(
+            call_as("refuses_agent", &absent, &NoOpener, Caller::Software),
+            Ok(missing("absent"))
+        );
+        assert_eq!(
+            call_as("send", &absent, &NoOpener, Caller::Software),
+            Err(missing("absent"))
+        );
         assert!(
-            refused.contains("agents may not open the device's own shell"),
-            "{refused}"
+            typed.0.lock().unwrap().is_empty(),
+            "nothing reached the shell"
+        );
+        assert_eq!(ask("refuses_agent", Caller::Person), Ok(String::new()));
+        assert_eq!(
+            ask("send", Caller::Person),
+            Ok("{}".to_owned()),
+            "the person types there"
+        );
+        assert!(!typed.0.lock().unwrap().is_empty());
+
+        let (environment, typed) = opened_on(SessionTarget::default_environment(), None);
+        for op in [
+            "send",
+            "paste",
+            "run",
+            "interrupt",
+            "clear",
+            "refuses_agent",
+        ] {
+            let ask = json!({"shell": environment.id(), "text": "ls"});
+            assert!(
+                call_as(op, &ask.to_string(), &NoOpener, Caller::Software).is_ok(),
+                "{op}"
+            );
+        }
+        assert!(
+            !typed.0.lock().unwrap().is_empty(),
+            "the agent works in an environment"
+        );
+    }
+
+    /// A shell's history answer is only written for the key the shell itself asked with: a key
+    /// the caller chose could end the mark early (BEL closes it) and type what follows at the
+    /// prompt, which is how an agent ran a command in the person's shell.
+    #[test]
+    fn history_answers_only_the_key_the_shell_asked_with() {
+        let key = "0123456789abcdef0123456789abcdef";
+        let (host, typed) = opened_on(SessionTarget::Host, Some(key));
+        let ask = |key: &str| {
+            json!({
+                "shell": host.id(),
+                "key": key,
+                "skip": 0,
+                "limit": 1,
+                "matching": "",
+                "lines": ["ls"],
+            })
+            .to_string()
+        };
+        for key in [
+            "x\u{0007}\u{0015}echo agent-recall-$((6*7))\r",
+            "not-hex",
+            "",
+        ] {
+            assert!(
+                call_as("answer_history", &ask(key), &NoOpener, Caller::Person).is_err(),
+                "{key:?} is not the shell's key"
+            );
+        }
+        assert!(
+            typed.0.lock().unwrap().is_empty(),
+            "nothing reached the shell's input"
+        );
+        assert_eq!(
+            call_as("answer_history", &ask(key), &NoOpener, Caller::Person),
+            Ok("{}".to_owned())
+        );
+        assert!(
+            !typed.0.lock().unwrap().is_empty(),
+            "the shell's own key is answered"
         );
     }
 
