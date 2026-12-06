@@ -379,13 +379,37 @@ pub(super) struct Fleet {
 }
 
 impl Fleet {
-    /// Where a computer this device adds enters: the server this device enters through, or, on
+    /// Where a computer this device adds enters: the server this device enters through when this
+    /// device currently reaches it (or holds no copy of the person's workspace itself); otherwise,
+    /// when this device holds the person's workspace locally, this daemon's own endpoint; or, on
     /// one no ticket made, the person's workspace here through this daemon's endpoint. A computer
     /// that holds no copy of it adds nobody.
     async fn entered(&self) -> Result<Entry, String> {
         if let Some(home) = &self.home
             && let Some(here) = home.get().await
         {
+            if let Some(service) = &self.workspaces
+                && service.session().is_none()
+                && tilo_workspace_service::workspaces::person_workspace::holds_person_workspace(
+                    service.copies(),
+                )
+                .await
+            {
+                let workspace = tilo_workspace_service::workspaces::person_workspace::workspace_id(
+                    service.copies(),
+                );
+                let name = WorkspaceId::parse(&workspace)
+                    .and_then(|id| service.workspace(id))
+                    .map(|described| described.name)
+                    .unwrap_or_default();
+                let server_cert = service.copies().device_cert().clone();
+                return Ok(tilo_api::daemon::enter::founded_entry(
+                    &self.endpoint,
+                    reached_here(&self.endpoint),
+                    (workspace, name),
+                    server_cert,
+                ));
+            }
             return tilo_api::daemon::enter::login_entry(&here);
         }
         let first = self.first.as_ref().ok_or_else(|| {
@@ -634,6 +658,85 @@ mod tests {
                 .expect("the person's servers read"),
             before,
             "a server already taken in writes nothing a second time"
+        );
+    }
+
+    /// When a device holds the person's workspace locally and has no live session to its remote
+    /// home server, a computer it adds enters through this device itself rather than the
+    /// unreachable remote home.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn unreachable_home_falls_back_to_issuer_when_issuer_holds_person_workspace() {
+        let (issuer, directory, issuer_key, issuer_cert, _daemon) =
+            crate::device::workspaces::ServiceWorkspaces::test_of_person().await;
+        let person = issuer_cert.user_public_key;
+        person_workspace::found_named_by_the_fixture(issuer.copies())
+            .await
+            .expect("the person's own workspace is founded");
+        let root = (super::super::super::ticket_tests::root_in(directory.path().to_path_buf()))()
+            .expect("the person's root is kept")
+            .expect("the person's root is there");
+        let away_key =
+            SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
+        let mut away_cert = DeviceCert {
+            user_public_key: person,
+            device_public_key: away_key.verifying_key().to_bytes(),
+            device_label: "away-cloud".to_owned(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: tilo_clock::unix_now_ns().saturating_sub(1_000_000_000),
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut away_cert, &root)
+            .expect("the person's root signs the away server's certificate");
+        let away_id = iroh::PublicKey::from_bytes(&away_cert.device_public_key)
+            .expect("away server key is a valid iroh public key");
+        let away_login = tilo_device_identity::login::Device {
+            site: "https://tilo.sh/".to_owned(),
+            host_origin: "https://tilo.sh".to_owned(),
+            workspace: person_workspace::workspace_id(issuer.copies()),
+            workspace_name: None,
+            agent: "Your agent".to_owned(),
+            cert: issuer_cert.clone(),
+            server_cert: away_cert.clone(),
+            server_address: Some(tilo_device_identity::login::ServerAddress {
+                relay_url: Some("https://live-eu1.tilo.sh/".to_owned()),
+                endpoint_addr: iroh::EndpointAddr::new(away_id),
+                web: None,
+            }),
+        };
+        let home = Arc::new(crate::device::home::Home::new(
+            Arc::clone(&issuer),
+            issuer_cert.clone(),
+            Some(away_login),
+        ));
+        let fleet = Fleet {
+            key: issuer_key,
+            cert: issuer_cert.clone(),
+            endpoint: issuer.endpoint(),
+            home: Some(home),
+            root: super::super::super::ticket_tests::root_in(directory.path().to_path_buf()),
+            first: None,
+            workspaces: Some(Arc::clone(&issuer)),
+            service: issuer.copies().action_service(),
+        };
+        assert!(
+            issuer.session().is_none(),
+            "fixture has no live session to the unreachable remote home"
+        );
+        let entry = fleet
+            .entered()
+            .await
+            .expect("issuer holding the person's workspace provides an entry");
+        assert_eq!(
+            entry.server_cert.device_public_key,
+            issuer.copies().device_cert().device_public_key,
+            "entry names the issuing device, not the unreachable remote home"
+        );
+        assert_eq!(
+            entry.workspace,
+            person_workspace::workspace_id(issuer.copies()),
+            "entry names the person's workspace held locally"
         );
     }
 }
