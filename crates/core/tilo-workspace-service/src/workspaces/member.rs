@@ -3388,10 +3388,6 @@ impl Workspaces {
     /// Answers the oldest epoch a write it took in still waits for the key of, if one does: the
     /// copy waits for the group's keys to hold that epoch and runs this again
     /// ([`Self::take_part_in_keys`]).
-    #[expect(
-        clippy::significant_drop_tightening,
-        reason = "the copy stays held until every kept write is in, so a write that comes meanwhile is judged after them"
-    )]
     pub(super) async fn take_in_what_keys_open(
         &self,
         workspace: &str,
@@ -3405,7 +3401,7 @@ impl Workspaces {
             let unopened = hosted.unopened.replace(Unopened::new());
             (hosted.workspace_id(), unopened)
         };
-        let frames = match unopened {
+        let mut frames = match unopened {
             Some(unopened) => unopened.into_values().collect(),
             None => match self.inner.records.retained_after(workspace_id, &[]).await {
                 Ok(retained) => retained,
@@ -3416,16 +3412,24 @@ impl Workspaces {
                 }
             },
         };
+        // Open asked-calls records first so root-device approvals and unlocks do not wait
+        // minutes behind a large workspace's historical app documents.
+        frames.sort_by_key(|(_, message)| {
+            !matches!(
+                message,
+                NeighbourMsg::AppDocument { app_id, .. }
+                    if app_id == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
+            )
+        });
         #[cfg(test)]
         recalls::tried(workspace, frames.len());
-        let mut hosted = state.lock().await;
         let mut took = false;
         let mut waiting: Option<collab_types::EncryptionMetadata> = None;
         for (author, message) in frames {
             // Taking each in again is work for this thread alone, none of it waiting: a copy of a
-            // large workspace takes minutes the first time. The device's other work runs between
-            // two of them, its endpoint among it, so its server still hears from it and a dial it
-            // makes is answered rather than timing out.
+            // large workspace takes minutes the first time. Release the workspace lock between
+            // frames so live incoming writes (such as root-device approvals) and local reads do
+            // not starve behind a full history replay.
             tokio::task::yield_now().await;
             let NeighbourMsg::AppDocument {
                 app_id,
@@ -3436,6 +3440,7 @@ impl Workspaces {
             else {
                 continue;
             };
+            let mut hosted = state.lock().await;
             // A resource's document is the store's, which takes it in as it does at the copy's
             // start ([`Self::recall_member_resources`]).
             if collab_types::is_store_document(document_id) {
@@ -3469,11 +3474,13 @@ impl Workspaces {
             } else if envelope.encryption.is_some() {
                 hosted.keep_unopened(author, &message);
             }
+            drop(hosted);
             // The keys may have made a kept record readable: whoever follows it is told once it
             // is taken in, as reads do not wait for this copy's lock and would find it missing.
             self.wrote(workspace, app_id, document_id);
         }
         if took {
+            let mut hosted = state.lock().await;
             self.keep_soon(&mut hosted);
         }
         waiting
