@@ -573,7 +573,7 @@ impl Workspaces {
 /// wait before the device founds the group itself (`key_group::founding_wait`) and the work a first write does beside it, so a
 /// fresh workspace's first write is not refused for keys that are about to arrive.
 #[cfg(all(feature = "device-keys", not(target_arch = "wasm32")))]
-pub const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+pub const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(180);
 #[cfg(all(feature = "device-keys", not(target_arch = "wasm32")))]
 const _: () = assert!(OPEN_WAIT.as_secs() > key_group::founding_wait().as_secs());
 

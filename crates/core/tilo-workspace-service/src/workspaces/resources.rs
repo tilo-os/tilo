@@ -2513,6 +2513,38 @@ impl HostedWorkspace {
         VerbGrants::of(access, app, author, now)
     }
 
+    fn draft_resource_bytes(
+        &self,
+        doc: &str,
+        writes: &[tilo_resource_store::Written],
+        snapshot: bool,
+        founding: bool,
+    ) -> Result<Vec<u8>, String> {
+        let delta: Vec<u8> = writes
+            .iter()
+            .flat_map(|write| write.change.raw_bytes().iter().copied())
+            .collect();
+        if !snapshot || founding {
+            return Ok(delta);
+        }
+        let existing = self
+            .resources
+            .store
+            .lock()
+            .document(doc)
+            .map(automerge::Automerge::save);
+        let mut merged = match existing {
+            Some(existing) => {
+                automerge::Automerge::load(&existing).map_err(|error| error.to_string())?
+            }
+            None => automerge::Automerge::new(),
+        };
+        merged
+            .load_incremental(&delta)
+            .map_err(|error| error.to_string())?;
+        Ok(merged.save())
+    }
+
     async fn draft_resource_document(
         &self,
         peer: &tilo_peer_state::StatePeer,
@@ -2577,13 +2609,14 @@ impl HostedWorkspace {
                 made.insert(write.change.hash());
             }
         }
+        // Asked-calls records are written as self-contained checkpoints so a newly joined device
+        // can apply a root device's approval immediately, without waiting for hundreds of
+        // historical workspace deltas to catch up first.
+        let snapshot = founding || app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
         // The changes as they are, one after another: a founding's whole document too, which
         // every holder loads from its changes as from a saved document, without the
         // compression a save of a few changes spends most of its time setting up.
-        let bytes: Vec<u8> = writes
-            .iter()
-            .flat_map(|write| write.change.raw_bytes().iter().copied())
-            .collect();
+        let bytes = self.draft_resource_bytes(&write.doc, writes, snapshot, founding)?;
         #[cfg(test)]
         write_work::sealed(bytes.len());
         let (envelopes, _) = tilo_peer_state::owner::draft_local_write(
@@ -2596,7 +2629,7 @@ impl HostedWorkspace {
                 readers: named,
                 changes: &bytes,
                 founding,
-                snapshot: founding,
+                snapshot,
                 sealed: Some(&keys),
                 commit: action,
                 running_version: true,
