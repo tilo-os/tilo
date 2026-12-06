@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_device_identity::login::daemon::canonical_hex;
+use tilo_device_identity::login::daemon::{canonical_hex, refusal_in};
 use tilo_device_identity::login::{Device, LOG_IN, ServerAddress};
 
 /// What the native endpoint is asked for who the asking account is.
@@ -84,7 +84,10 @@ fn home_of(home: &Value) -> Option<Device> {
 /// # Errors
 /// No daemon answers there, or its answer is no `account#who`.
 pub fn who() -> Result<Who, String> {
-    let answer = ask_at(&super::this_computer()?.native(), &json!({"native": WHO}))?;
+    let answer = ask_at(
+        &super::this_computer_own()?.native(),
+        &json!({"native": WHO}),
+    )?;
     who_of(&answer)
 }
 
@@ -94,7 +97,7 @@ pub fn who() -> Result<Who, String> {
 /// # Errors
 /// The daemon does not answer in `within`, or answered what is no account's who.
 pub fn who_within(within: Duration) -> Result<Who, String> {
-    who_at_within(&super::this_computer()?.native(), within)
+    who_at_within(&super::this_computer_own()?.native(), within)
 }
 
 /// [`who_within`] at `socket`, for a caller that already knows where the daemon listens.
@@ -110,6 +113,9 @@ pub fn who_at_within(socket: &Path, within: Duration) -> Result<Who, String> {
 }
 
 fn who_of(answer: &Value) -> Result<Who, String> {
+    if let Some(refused) = refusal_in(answer) {
+        return Err(refused.to_string());
+    }
     Ok(Who {
         person: key_of(answer, "person"),
         device: key_of(answer, "device").ok_or("the daemon named no device key")?,
@@ -147,6 +153,10 @@ pub fn home() -> Result<Option<Device>, String> {
 /// Found this computer's person through its daemon, with `founding` as it is asked, and answered
 /// who this account is to the daemon once it names the person it made: the founding starts the
 /// person's part, and an answer read before that part serves them names none.
+///
+/// A program in a shell asks the shell's endpoint, which answers action frames alone: founding
+/// there is refused, and no person is made. A person is set up from Tilo's own screen, where they
+/// read what it asks ([`super::this_computer`]).
 ///
 /// # Errors
 /// No daemon answers, it could not found the person, or its part did not serve them in time.
@@ -196,7 +206,7 @@ fn logging_in(args: Value) -> Result<Who, String> {
     let before = who()?.home;
     // The call is the person's to answer on another of their devices: the daemon reports the
     // stage it is in, and answers what it made once they have.
-    let receipt = super::this_computer()?.act_followed(LOG_IN, args)?;
+    let receipt = super::this_computer_own()?.act_followed(LOG_IN, args)?;
     let sign_in_required = receipt.get("sign_in_required") == Some(&Value::Bool(true));
     // The person's part starts again as the device the login made: answered once it serves it,
     // which is another than before, or the same once it was seen to start again.
@@ -239,7 +249,7 @@ fn logging_in(args: Value) -> Result<Who, String> {
 /// No daemon answers, the key is to be another person's than `signer`'s, or the daemon refused
 /// the certificate.
 pub fn certify_my_key(signer: &dyn tilo_user_identity::StatementSigner) -> Result<bool, String> {
-    certify_key_at(&super::this_computer()?.native(), signer)
+    certify_key_at(&super::this_computer_own()?.native(), signer)
 }
 
 /// Certify the key this computer's daemon made for this account with the root the daemon keeps
@@ -250,7 +260,7 @@ pub fn certify_my_key(signer: &dyn tilo_user_identity::StatementSigner) -> Resul
 /// # Errors
 /// No daemon answers, it keeps no root of this person's, or it refused the certificate.
 pub fn certify_here() -> Result<bool, String> {
-    certify_here_at(&super::this_computer()?.native())
+    certify_here_at(&super::this_computer_own()?.native())
 }
 
 /// [`certify_here`], at the daemon whose native endpoint is `socket`.
@@ -279,17 +289,8 @@ fn certified_at(socket: &Path, asked: &Value, args: &Value) -> Result<bool, Stri
         None => json!({"native": SEATS_CERTIFIED}),
     };
     let answer = ask_at(socket, &request)?;
-    if let Some(error) = answer.get("error") {
-        return Err(error.as_str().map_or_else(
-            || {
-                error
-                    .pointer("/message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("the daemon refused the certificate")
-                    .to_owned()
-            },
-            str::to_owned,
-        ));
+    if let Some(refused) = refusal_in(&answer) {
+        return Err(refused.to_string());
     }
     Ok(answer.get("key").is_some())
 }
@@ -364,4 +365,135 @@ fn ask_at_within(
         .read_line(&mut line)
         .map_err(|error| error.to_string())?;
     serde_json::from_str(&line).map_err(|error| format!("this computer's daemon answered: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead as _, Write as _};
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    /// A socket at `path` answering each connection with `answers` in turn, one line each way.
+    fn answering(path: &Path, answers: Vec<String>) {
+        let listener = UnixListener::bind(path).unwrap();
+        std::thread::spawn(move || {
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                writeln!(stream, "{answer}").unwrap();
+            }
+        });
+    }
+
+    const REFUSED: &str = "an app's connection speaks the action wire alone";
+    const ERR: &str = r#"{"err":{"code":"not_permitted","message":"an app's connection speaks the action wire alone"}}"#;
+
+    /// A refused `account#who` is read as the refusal it says: the action wire's `err`, and the
+    /// one string a shell endpoint refuses in. Never as a daemon that named no device.
+    #[test]
+    fn a_refused_who_is_read_as_its_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("who.sock");
+        answering(&socket, vec![ERR.to_owned()]);
+        assert_eq!(
+            who_at_within(&socket, Duration::from_secs(5)).expect_err("a refusal is no who"),
+            REFUSED
+        );
+
+        let said = "this shell does not reach Tilo: Tilo's daemon is starting again";
+        let closed = dir.path().join("closed.sock");
+        answering(&closed, vec![format!(r#"{{"error":"{said}"}}"#)]);
+        assert_eq!(
+            who_at_within(&closed, Duration::from_secs(5)).expect_err("a refusal is no who"),
+            said
+        );
+    }
+
+    /// A refused certification is read as the refusal it says: never as a daemon with nothing to
+    /// certify.
+    #[test]
+    fn a_refused_certificate_is_read_as_its_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("certify.sock");
+        answering(
+            &socket,
+            vec![
+                r#"{"certify":{"person":"00","key":"00"}}"#.to_owned(),
+                ERR.to_owned(),
+            ],
+        );
+        assert_eq!(
+            certify_here_at(&socket).expect_err("a refusal is no certificate"),
+            REFUSED
+        );
+    }
+
+    /// The certification of this account's key asks the daemon's own endpoint: a program in a
+    /// terminal certifies there, where its workspace calls reach the shell's endpoint as
+    /// Terminal. The shell's endpoint names no key to certify, so a certification that went
+    /// there would certify nothing.
+    #[test]
+    fn a_certification_here_asks_the_daemons_own_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("run");
+        tilo_files::native::private::directory(&runtime).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", dir.path())
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .remove("TILO_RUNTIME_PROFILE");
+        let shell = dir.path().join("shell.sock");
+        let own = dir.path().join("own.sock");
+        // The shell's endpoint names no key to certify; the daemon's own names one, and answers
+        // the certification it is asked with.
+        answering(&shell, vec![r#"{"device":"00"}"#.to_owned()]);
+        answering(
+            &own,
+            vec![
+                r#"{"device":"00","certify":{"person":"00","key":"00"}}"#.to_owned(),
+                r#"{"key":"00"}"#.to_owned(),
+            ],
+        );
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        assert!(
+            certify_here().expect("the daemon certifies the key"),
+            "the certification is asked at the daemon's own endpoint"
+        );
+    }
+
+    /// Certifying the key another person signed in on this computer acts as asks the daemon's
+    /// own endpoint too: the key it certifies is the one the shell's endpoint never names.
+    #[test]
+    fn certifying_another_persons_sign_in_asks_the_daemons_own_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("run");
+        tilo_files::native::private::directory(&runtime).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", dir.path())
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .remove("TILO_RUNTIME_PROFILE");
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+        let person = hex::encode(signer.verifying_key().to_bytes());
+        let key = hex::encode([9_u8; 32]);
+        let shell = dir.path().join("shell.sock");
+        let own = dir.path().join("own.sock");
+        answering(&shell, vec![r#"{"device":"00"}"#.to_owned()]);
+        answering(
+            &own,
+            vec![
+                format!(r#"{{"device":"00","certify":{{"person":"{person}","key":"{key}"}}}}"#),
+                format!(r#"{{"key":"{key}"}}"#),
+            ],
+        );
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        assert!(
+            certify_my_key(&signer).expect("the daemon certifies the key"),
+            "the certification is asked at the daemon's own endpoint"
+        );
+    }
 }

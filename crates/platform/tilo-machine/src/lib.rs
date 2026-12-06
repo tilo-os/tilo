@@ -49,6 +49,19 @@ pub fn named_daemon_native() -> Option<std::path::PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
+/// The variable naming the daemon's own native endpoint to a program in a shell whose
+/// [`DAEMON_NATIVE_VAR`] names an endpoint of the shell's app: the two are the same daemon, and
+/// the program asks `who`, `login`, `found` and `status` of it as the account's own.
+pub const DAEMON_OWN_VAR: &str = "TILO_DAEMON_OWN";
+
+/// The endpoint [`DAEMON_OWN_VAR`] names, when it names an absolute path.
+#[must_use]
+pub fn named_daemon_own() -> Option<std::path::PathBuf> {
+    std::env::var_os(DAEMON_OWN_VAR)
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
 /// The profile an account's own device daemon keeps its state in, under its home: its store, its
 /// device's key and certificates, and the sockets of a profile named apart. Tilo OS's system unit
 /// keeps its profile outside every home instead.

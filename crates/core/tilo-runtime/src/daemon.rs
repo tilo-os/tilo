@@ -1484,6 +1484,10 @@ impl crate::seats::Shells for PersonShells {
         // again: named after the request's environment is taken, so a program that named another
         // places no link, neither this one nor one the shell asks for after it ends.
         command.env(tilo_machine::DAEMON_NATIVE_VAR, &self.1);
+        // Nor does a request name the endpoint the started session asks `who`, `found` and
+        // `certify` of: it derives that itself, and a program that placed its own there would
+        // answer the session's asks for it.
+        command.env_remove(tilo_machine::DAEMON_OWN_VAR);
         daemon.start_shell(command, window.as_ref())
     }
 

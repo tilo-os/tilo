@@ -46,9 +46,10 @@ fn the_real_session_links_through_the_service_and_carries_no_secret_in_its_envir
 }
 
 /// A bare program of the person's account asks the daemon to start a real session, naming a
-/// runtime directory of its own and the endpoint it listens at there. The session links through
-/// the daemon's descriptor, and each ask it makes of its daemon — as it starts, and when its link
-/// ends and it asks for another — goes to the daemon, never to the service the program named.
+/// runtime directory of its own and the endpoint it listens at there, and naming the session's
+/// own endpoint too. The session starts without that name, links through the daemon's descriptor,
+/// and each ask it makes of its daemon — as it starts, and when its link ends and it asks for
+/// another — goes to the daemon, never to the service the program named.
 #[test]
 fn a_shell_a_program_started_links_and_relinks_to_the_daemon_never_to_the_program() {
     let mut device = started_and_linked();
@@ -79,6 +80,12 @@ fn a_shell_a_program_started_links_and_relinks_to_the_daemon_never_to_the_progra
         tilo_machine::DAEMON_NATIVE_VAR.into(),
         native.display().to_string().into(),
     );
+    // Nor is the daemon's own endpoint the program's to place, where the session asks who its
+    // account is: the daemon drops it from the environment it starts the session with.
+    env.insert(
+        tilo_machine::DAEMON_OWN_VAR.into(),
+        native.display().to_string().into(),
+    );
     let listener = UnixListener::bind(&native).expect("a service of the program's");
     listener.set_nonblocking(true).expect("a service looked at");
     // The service answers what reaches it, so a session sent to it waits for nothing.
@@ -106,7 +113,18 @@ fn a_shell_a_program_started_links_and_relinks_to_the_daemon_never_to_the_progra
     let mut line = String::new();
     answers.read_line(&mut line).expect("the daemon answers");
     let started: serde_json::Value = serde_json::from_str(&line).expect("an answer");
-    assert!(started["pid"].as_u64().is_some(), "no shell: {started}");
+    let pid = started["pid"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no shell: {started}"));
+    // The session runs without the program's own endpoint: it derives that itself, as one the
+    // daemon started.
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).expect("the shell's environment");
+    assert!(
+        !String::from_utf8_lossy(&environ)
+            .split('\0')
+            .any(|pair| pair.starts_with(&format!("{}=", tilo_machine::DAEMON_OWN_VAR))),
+        "the session's own endpoint is not the program's to place"
+    );
     let linked = || -> Option<bool> {
         let stream = UnixStream::connect(&control).ok()?;
         let _ = stream.set_read_timeout(Some(tilo_test_env::hang_left()));

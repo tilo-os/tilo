@@ -200,6 +200,11 @@ pub fn login_invited(link: &str, name: Option<&str>, agent: Option<&str>) -> Res
 /// that holds the root needs no ticket. The daemon serving the login then takes in every workspace
 /// of the person's that server keeps, and answers its asks for the content it holds of them.
 ///
+/// The daemon is waited for ready before the login: a program in a terminal founds no person
+/// there, since this login joins this computer at a server and a person made here would be one
+/// it replaced ([`ensure_daemon_joining`]); anywhere else the wait founds this computer's person
+/// first, as this computer's first command always has.
+///
 /// # Errors
 /// This computer holds no identity, `host` is no server's line, the server is not reached or keeps
 /// no workspace of the person's, or the login cannot be kept.
@@ -214,9 +219,8 @@ pub fn login_at_server(host: &str) -> Result<ExitCode> {
         Ok(read) => read,
         Err(_) => host.to_owned(),
     };
-    tilo_api::daemon::this_computer()
-        .and_then(|place| place.wait_for_native(ANSWERING))
-        .map_err(anyhow::Error::msg)?;
+    let own = tilo_api::daemon::this_computer_own().map_err(anyhow::Error::msg)?;
+    wait_for_own_daemon(&own)?;
     // The daemon logs in there, names the server among the hosts of your own workspace, and
     // enters through it from now on.
     let who = tilo_api::daemon::who::log_in_at(line.trim()).map_err(anyhow::Error::msg)?;
@@ -460,15 +464,37 @@ pub(crate) fn report(
 /// How long a command waits for this computer's daemon to serve its API, its service started.
 const ANSWERING: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// Wait for this computer's daemon to be ready at `own`: a program in a shell founds no person
+/// there, and any other caller founds this computer's person when it has none, as this
+/// computer's first command always has.
+fn wait_for_own_daemon(own: &tilo_api::daemon::DaemonPlace) -> Result<()> {
+    let waited = if tilo_api::daemon::named_daemon_own().is_some() {
+        own.wait_for_native_joining(ANSWERING)
+    } else {
+        own.wait_for_native(ANSWERING)
+    };
+    waited.map_err(anyhow::Error::msg)
+}
+
 /// Start this computer's daemon's service and wait until its native endpoint answers: a
 /// connection there, where the actions a ticket is served and logged in with are called.
+///
+/// A connection from here carries the workspace actions its callers make (`tilo device`,
+/// `tilo server`), so it stays the shell's endpoint as every workspace call in a shell is: the
+/// daemon's own endpoint is for the calls that ask who the account is ([`tilo_api::daemon::who`]),
+/// and a command in a shell acts as that shell's app. Readiness is read at the daemon's own
+/// endpoint all the same: the shell's endpoint answers action frames alone, and refuses the
+/// `who` a daemon says it serves with. A command in a shell founds nobody there: a program in a
+/// terminal never sets up this computer's person.
 ///
 /// # Errors
 /// The service did not start, or the daemon did not answer in time.
 pub(crate) fn ensure_daemon() -> Result<std::os::unix::net::UnixStream> {
-    tilo_api::daemon::this_computer()
-        .and_then(|place| place.reach_native(ANSWERING))
-        .map_err(anyhow::Error::msg)
+    let own = tilo_api::daemon::this_computer_own().map_err(anyhow::Error::msg)?;
+    wait_for_own_daemon(&own)?;
+    let shell = tilo_api::daemon::this_computer().map_err(anyhow::Error::msg)?;
+    tilo_files::native::socket::connect(&shell.native())
+        .map_err(|error| anyhow::Error::msg(error.to_string()))
 }
 
 /// [`ensure_daemon`] for a login that makes this computer another person's device: no person is
@@ -479,7 +505,7 @@ pub(crate) fn ensure_daemon() -> Result<std::os::unix::net::UnixStream> {
 /// # Errors
 /// The service did not start, or the daemon did not answer in time.
 pub(crate) fn ensure_daemon_joining() -> Result<std::os::unix::net::UnixStream> {
-    tilo_api::daemon::this_computer()
+    tilo_api::daemon::this_computer_own()
         .and_then(|place| place.reach_native_joining(ANSWERING))
         .map_err(anyhow::Error::msg)
 }
@@ -487,12 +513,26 @@ pub(crate) fn ensure_daemon_joining() -> Result<std::os::unix::net::UnixStream> 
 /// [`ensure_daemon`], founding this account's person with `founding` when this computer has none
 /// yet: the connection, and the founding answer (the first tickets it asked for among it) when a
 /// person was founded now.
+///
+/// A program in a shell founds nobody: the shell names it the endpoint its calls act at, which
+/// answers action frames alone and refuses a founding. It is told where the account's identity
+/// is, in the person's language ([`crate::i18n`]). Anywhere else the daemon is read ready at its
+/// own endpoint, which founds nobody, and the founding is then asked where this account's first
+/// command asks it, this computer's.
 pub(crate) fn ensure_daemon_founding(
     founding: &tilo_api::daemon::Founding,
 ) -> Result<(std::os::unix::net::UnixStream, Option<serde_json::Value>)> {
-    tilo_api::daemon::this_computer()
-        .and_then(|place| place.reach_native_founding(ANSWERING, founding))
-        .map_err(anyhow::Error::msg)
+    if tilo_api::daemon::named_daemon_native().is_some() {
+        return Err(anyhow!(crate::i18n::t("founding-in-a-terminal")));
+    }
+    let own = tilo_api::daemon::this_computer_own().map_err(anyhow::Error::msg)?;
+    own.wait_for_native_joining(ANSWERING)
+        .map_err(anyhow::Error::msg)?;
+    let place = tilo_api::daemon::this_computer().map_err(anyhow::Error::msg)?;
+    let answer = place.found(founding).map_err(anyhow::Error::msg)?;
+    let stream = tilo_files::native::socket::connect(&place.native())
+        .map_err(|error| anyhow::Error::msg(error.to_string()))?;
+    Ok((stream, answer))
 }
 
 /// Have this computer's daemon keep the workspace the login `became` names, and say where its
@@ -803,6 +843,178 @@ mod tests {
                 &tilo_api::daemon::enter::address_of(&reached).unwrap()
             ),
             reached
+        );
+    }
+
+    /// The daemon a command wakes for its workspace actions is the shell's endpoint: in a
+    /// terminal that is the shell's app's, and `tilo device` and `tilo server` act as it does.
+    /// The daemon's own endpoint named beside it is for the calls that ask who the account is,
+    /// and a command's actions never go there.
+    #[cfg(unix)]
+    #[test]
+    fn the_daemon_a_command_wakes_is_the_shells_endpoint() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::net::UnixListener;
+
+        /// A daemon at `path` that answers every line with `answer`, as one serving the person
+        /// answers a `who`.
+        fn answering(path: &Path, answer: String) {
+            let listener = UnixListener::bind(path).unwrap();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                    let mut line = String::new();
+                    if std::io::BufReader::new(stream.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .is_ok_and(|read| read > 0)
+                    {
+                        let _ = writeln!(stream, "{answer}");
+                    }
+                }
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("run");
+        tilo_files::native::private::directory(&runtime).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", dir.path())
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .remove("TILO_RUNTIME_PROFILE");
+        let device = hex::encode([7_u8; 32]);
+        let shell = dir.path().join("shell.sock");
+        let own = dir.path().join("own.sock");
+        // The shell's endpoint answers action frames alone: it refuses the `who` a daemon says it
+        // serves with, as the one a session started does.
+        answering(
+            &shell,
+            json!({"error": {
+                "code": "not_permitted",
+                "message": "an app's connection speaks the action wire alone",
+            }})
+            .to_string(),
+        );
+        answering(&own, json!({"device": device, "claimed": true}).to_string());
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        let stream = ensure_daemon().unwrap();
+        assert_eq!(
+            stream.peer_addr().unwrap().as_pathname(),
+            Some(shell.as_path()),
+            "a command's workspace actions keep the shell's endpoint"
+        );
+    }
+
+    /// A command in a shell (`tilo device list`, `tilo server`) reads its daemon's readiness at
+    /// the daemon's own endpoint and founds nobody there: on a computer with no person yet, a
+    /// program in a terminal never sets up this computer's person.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_in_a_shell_founds_nobody() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::sync::{Arc, Mutex};
+
+        /// A daemon at `path` that records every line it is sent, answers `who` with `who`, and
+        /// refuses anything else: a found it is asked is one a command in a shell must not ask.
+        fn serving(path: &Path, who: String, asked: Arc<Mutex<Vec<String>>>) {
+            let listener = UnixListener::bind(path).unwrap();
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    loop {
+                        let mut line = String::new();
+                        if !reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                            break;
+                        }
+                        let who_asked = line.contains("account#who");
+                        asked.lock().unwrap().push(line);
+                        let answer = if who_asked {
+                            who.clone()
+                        } else {
+                            json!({"error": "a terminal founds nobody"}).to_string()
+                        };
+                        let _ = writeln!(stream, "{answer}");
+                    }
+                }
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("run");
+        tilo_files::native::private::directory(&runtime).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", dir.path())
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .remove("TILO_RUNTIME_PROFILE");
+        let device = hex::encode([7_u8; 32]);
+        let shell = dir.path().join("shell.sock");
+        let own = dir.path().join("own.sock");
+        // The shell's endpoint answers the actions the command's workspace calls make; readiness
+        // is read at the daemon's own endpoint.
+        let _shell = UnixListener::bind(&shell).unwrap();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        serving(
+            &own,
+            json!({"device": device, "claimed": false, "person": null}).to_string(),
+            Arc::clone(&asked),
+        );
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        ensure_daemon().expect("a command reaches its daemon through a shell");
+        let asked = asked.lock().unwrap();
+        assert!(
+            !asked.iter().any(|line| line.contains("devices#found")),
+            "a command in a shell founds nobody: {asked:?}"
+        );
+        drop(asked);
+    }
+
+    /// A login that joins this computer at a ticket's person asks `who` at the daemon's own
+    /// endpoint and keeps its connection there: a program in a terminal asks there, where its
+    /// workspace calls reach the shell's endpoint as Terminal.
+    #[cfg(unix)]
+    #[test]
+    fn a_joining_login_reaches_the_daemons_own_endpoint() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::net::UnixListener;
+
+        /// A daemon at `path` that answers every line with `who`, as one serving no person yet.
+        fn answering(path: &Path, who: Value) {
+            let listener = UnixListener::bind(path).unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().map_while(Result::ok) {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                        let _ = writeln!(stream, "{who}");
+                    }
+                }
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("run");
+        tilo_files::native::private::directory(&runtime).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", dir.path())
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .remove("TILO_RUNTIME_PROFILE");
+        let who = json!({"device": hex::encode([7_u8; 32]), "claimed": false, "person": null});
+        let shell = dir.path().join("shell.sock");
+        let own = dir.path().join("own.sock");
+        answering(&shell, who.clone());
+        answering(&own, who);
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        let stream = ensure_daemon_joining().expect("the daemon answers");
+        assert_eq!(
+            stream.peer_addr().unwrap().as_pathname(),
+            Some(own.as_path()),
+            "a joining login reaches the daemon's own endpoint"
         );
     }
 

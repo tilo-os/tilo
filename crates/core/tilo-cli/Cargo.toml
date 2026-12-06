@@ -76,6 +76,8 @@ tilo-mcp = { path = "../tilo-mcp" }
 # The API: its description (`tilo sdk gen --lang openapi`), the routes the hosted
 # commands call, and the same routes served in process as this computer's key.
 tilo-api = { path = "../tilo-api" }
+# The words a refusal says in place of machinery, in the person's language.
+tilo-i18n = { version = "0.1.0", path = "../../ui/tilo-i18n" }
 # The apps this build ships, native and tilolang, with the surface each signs into its
 # manifest: what `tilo sdk gen` writes its types from, the same list search and the Store read.
 fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../fleet-catalogue", features = ["surfaces"] }

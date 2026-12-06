@@ -311,6 +311,152 @@ fn a_host_shell_ends_with_the_supervisor_that_served_it() {
     drop(session);
 }
 
+/// A host shell whose workspace calls reach no daemon of its own drops the daemon's own endpoint
+/// the supervisor inherited: a program in it names no daemon that is not the person's own.
+///
+/// No socket of a daemon can be placed here: the account's runtime directory is longer than a
+/// socket's address allows, so the shell is given no endpoint of its own, and what it inherits is
+/// not passed on: an inherited endpoint is never the shell's.
+#[test]
+fn a_host_shell_that_reaches_no_daemon_drops_the_endpoint_it_inherited() {
+    crate::serve_handoff::require_trusted_loader!();
+    let dir = tempfile::tempdir().unwrap();
+    let _env = identities(dir.path(), OWNER, OWNER);
+    let socket = dir.path().join("ush.sock");
+    let store_root = dir.path().join("store");
+    Store::at(&store_root).ensure().unwrap();
+    ush::records::testing::keep_serving(Store::at(&store_root).records_root());
+    let long = dir.path().join("r".repeat(120));
+    std::fs::create_dir_all(&long).unwrap();
+
+    let mut supervisor = std::process::Command::new(tilo_test_env::package_binary!("tilo-ush"))
+        .arg("serve")
+        .arg("--socket")
+        .arg(&socket)
+        .env("TILO_USH_HOME", &store_root)
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_RUNTIME_DIR", &long)
+        .env("TMPDIR", &long)
+        .env("TILO_DAEMON_OWN", "/inherited/own.sock")
+        .env_remove("TILO_MACHINE")
+        .env_remove("TILO_DAEMON_NATIVE")
+        .env_remove("TILO_RUNTIME_PROFILE")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .dies_with_the_test()
+        .spawn_locked()
+        .expect("the supervisor starts");
+    let deadline = tilo_test_env::hang_deadline();
+    while !socket.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(socket.exists(), "the supervisor bound its socket");
+    assert_eq!(
+        allow(&socket, None, Some(Lifetime::UntilRevoked)),
+        ServeResponse::Allowed
+    );
+    let control = control(&socket, Some(TERMINAL_APP_ID));
+    let request = serde_json::json!({
+        "op": "open-session",
+        "target": {"kind": "host"},
+        "requested_by": "person",
+    });
+    let (response, session) = crate::control::ask(&control, &request);
+    assert!(
+        matches!(response, ServeResponse::Session { .. }),
+        "{response:?}"
+    );
+    let crate::control::Session { master, lease } =
+        session.expect("a pty arrives with the session");
+    let mut shell = std::fs::File::from(master);
+    // The shell says what it has: the split quotes keep the needle out of the command it echoes.
+    shell
+        .write_all(b"echo \"own=[${TILO_DAEMON_OWN}]=e\"\"nd\"\n")
+        .unwrap();
+    let seen = read_until(&shell, "own=[]=end", tilo_test_env::hang_bound());
+    assert!(
+        seen.contains("own=[]=end"),
+        "the shell inherited a daemon endpoint: {seen:?}"
+    );
+    drop(lease);
+    supervisor.kill().expect("kill the supervisor");
+    let _ = supervisor.wait();
+}
+
+/// A host shell whose workspace calls reach this computer's daemon names that daemon's own
+/// endpoint beside the shell's: a program typed in the terminal asks `who`, logs in and certifies
+/// there, where its workspace calls reach the shell's endpoint as Terminal.
+#[test]
+fn a_host_shell_names_the_daemons_own_endpoint_beside_the_shells() {
+    crate::serve_handoff::require_trusted_loader!();
+    let dir = tempfile::tempdir().unwrap();
+    let _env = identities(dir.path(), OWNER, OWNER);
+    let socket = dir.path().join("ush.sock");
+    let store_root = dir.path().join("store");
+    Store::at(&store_root).ensure().unwrap();
+    ush::records::testing::keep_serving(Store::at(&store_root).records_root());
+    // A runtime directory short enough for the daemon's socket, so this account's daemon is
+    // reached here and the shell is named its own endpoint.
+    let run = dir.path().join("run");
+    std::fs::create_dir_all(&run).unwrap();
+
+    let mut supervisor = std::process::Command::new(tilo_test_env::package_binary!("tilo-ush"))
+        .arg("serve")
+        .arg("--socket")
+        .arg(&socket)
+        .env("TILO_USH_HOME", &store_root)
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_STATE_HOME", dir.path().join("state"))
+        .env("XDG_RUNTIME_DIR", &run)
+        .env("TILO_DAEMON_OWN", "/inherited/own.sock")
+        .env_remove("TILO_MACHINE")
+        .env_remove("TILO_DAEMON_NATIVE")
+        .env_remove("TILO_RUNTIME_PROFILE")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .dies_with_the_test()
+        .spawn_locked()
+        .expect("the supervisor starts");
+    let deadline = tilo_test_env::hang_deadline();
+    while !socket.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(socket.exists(), "the supervisor bound its socket");
+    assert_eq!(
+        allow(&socket, None, Some(Lifetime::UntilRevoked)),
+        ServeResponse::Allowed
+    );
+    let control = control(&socket, Some(TERMINAL_APP_ID));
+    let request = serde_json::json!({
+        "op": "open-session",
+        "target": {"kind": "host"},
+        "requested_by": "person",
+    });
+    let (response, session) = crate::control::ask(&control, &request);
+    assert!(
+        matches!(response, ServeResponse::Session { .. }),
+        "{response:?}"
+    );
+    let crate::control::Session { master, lease } =
+        session.expect("a pty arrives with the session");
+    let mut shell = std::fs::File::from(master);
+    let named = format!("own=[{}]=end", run.join("tilo/native.sock").display());
+    // The shell says what it has: the split quotes keep the needle out of the command it echoes.
+    shell
+        .write_all(b"echo \"own=[${TILO_DAEMON_OWN}]=e\"\"nd\"\n")
+        .unwrap();
+    let seen = read_until(&shell, "]=end", tilo_test_env::hang_bound());
+    assert!(
+        seen.contains(&named),
+        "the shell names the daemon's own endpoint: {seen:?}"
+    );
+    drop(lease);
+    supervisor.kill().expect("kill the supervisor");
+    let _ = supervisor.wait();
+}
+
 /// The pid of the shell the supervisor started for a session under `sessions`: the one process
 /// whose command line names one of its directories' `shell.bash`.
 fn shell_named_by(sessions: &Path) -> Option<u32> {

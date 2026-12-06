@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde_json::{Value, json};
-use tilo_api::daemon::{DaemonPlace, this_computer, unreachable_answer};
+use tilo_api::daemon::{DaemonPlace, this_computer, this_computer_own, unreachable_answer};
 
 use crate::login::NOT_LOGGED_IN;
 
@@ -132,7 +132,7 @@ const PEER_ANSWERING: Duration = Duration::from_secs(5);
 pub(crate) fn ask_peer() -> Option<Value> {
     let login = crate::login::Place::here(crate::identity::paths()).ok()?;
     crate::login::served_device_key(login.keys())?;
-    this_computer().ok()?.status(PEER_ANSWERING)
+    this_computer_own().ok()?.status(PEER_ANSWERING)
 }
 
 #[cfg(test)]
@@ -190,5 +190,66 @@ mod tests {
         )
         .unwrap();
         assert_eq!(called["result"]["isError"], true);
+    }
+
+    /// The peer status `tilo mcp` reads is asked at the daemon's own endpoint: a program in a
+    /// terminal asks there for who its account is, where its workspace calls reach the shell's
+    /// endpoint as Terminal.
+    #[cfg(unix)]
+    #[test]
+    fn a_peers_status_is_asked_at_the_daemons_own_endpoint() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::path::Path;
+
+        use crate::login::Device;
+
+        /// A daemon at `path` that answers the peer status with `result`.
+        fn answering(path: &Path, result: Value) {
+            let listener = UnixListener::bind(path).unwrap();
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().map_while(Result::ok) {
+                    let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                    // The agent's line, then the status request.
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    line.clear();
+                    if reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                        let _ = writeln!(
+                            stream,
+                            "{}",
+                            json!({"jsonrpc": "2.0", "id": 1, "result": result})
+                        );
+                    }
+                }
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let device = Device {
+            site: "https://tilo.sh/".into(),
+            host_origin: "https://eu1.tilo.sh".into(),
+            workspace: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0".into(),
+            workspace_name: None,
+            agent: "Reviewer".into(),
+            server_cert: crate::login::certified_for_test(&root, &root, "eu1.tilo.sh"),
+            cert: crate::login::certified_for_test(&root, &key, "Reviewer"),
+            server_address: None,
+        };
+        let mut env = tilo_test_env::ScopedEnv::new();
+        let _taken = crate::login::keep_for_test(&mut env, dir.path(), &key, &device);
+        let shell = dir.path().join("shell.sock");
+        let own = dir.path().join("own.sock");
+        answering(&shell, json!({"device": "the shell's app"}));
+        answering(&own, json!({"device": "the daemon"}));
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        assert_eq!(
+            ask_peer(),
+            Some(json!({"device": "the daemon"})),
+            "the peer status is asked at the daemon's own endpoint"
+        );
     }
 }

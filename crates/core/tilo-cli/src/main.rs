@@ -88,6 +88,7 @@ mod docs;
 mod folders;
 mod health;
 mod hosted;
+mod i18n;
 mod identity;
 mod login;
 mod machine;
@@ -1829,7 +1830,7 @@ const DAEMON_ANSWERING: Duration = Duration::from_secs(2);
 /// waited on beyond a moment: a unit's check reads a daemon that runs, and is told at once when
 /// none does.
 fn daemon_status(json: bool) -> Result<ExitCode> {
-    let place = tilo_api::daemon::this_computer().map_err(anyhow::Error::msg)?;
+    let place = tilo_api::daemon::this_computer_own().map_err(anyhow::Error::msg)?;
     let native = place.native();
     let status = place.status(DAEMON_ANSWERING);
     let answering = status.is_some();
@@ -2278,6 +2279,56 @@ mod tests {
             },
         };
         assert!(!acts_in_a_workspace(&command));
+    }
+
+    /// `tilo status --daemon` asks the daemon's own endpoint, where it answers who it is: a
+    /// program in a shell has the shell's endpoint beside it too, and the shell's app answers no
+    /// status line. The shell's endpoint is silent here, so an answer is the own endpoint's.
+    #[cfg(unix)]
+    #[test]
+    fn the_daemon_status_asks_the_daemons_own_endpoint() {
+        use std::io::{BufRead as _, Write as _};
+        use std::os::unix::net::UnixListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = dir.path().join("run");
+        tilo_files::native::private::directory(&runtime).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("HOME", dir.path())
+            .set("XDG_RUNTIME_DIR", &runtime)
+            .remove("TILO_RUNTIME_PROFILE");
+        let shell = dir.path().join("shell.sock");
+        let _app = UnixListener::bind(&shell).unwrap();
+        // The daemon itself: it answers the status call, and nothing else is read of it.
+        let own = dir.path().join("own.sock");
+        let listener = UnixListener::bind(&own).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+                // One reader for the connection: a new `BufReader` per line would read the
+                // next line into its own buffer and drop it with the reader.
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if !reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                        break;
+                    }
+                    if line.contains(tilo_api::daemon::PEER_STATUS) {
+                        let answer = serde_json::json!({"result": {"workspace": "home"}});
+                        let _ = writeln!(stream, "{answer}");
+                        break;
+                    }
+                }
+            }
+        });
+        env.set("TILO_DAEMON_NATIVE", &shell)
+            .set("TILO_DAEMON_OWN", &own);
+        assert_eq!(
+            daemon_status(true).unwrap(),
+            ExitCode::SUCCESS,
+            "the daemon's own endpoint answered its status call"
+        );
     }
 
     /// A command that takes `-w` acts in the workspace this computer logged

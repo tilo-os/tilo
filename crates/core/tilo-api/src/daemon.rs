@@ -36,6 +36,8 @@ pub const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SYSTEM_PROFILE: &str = tilo_machine::DAEMON_SYSTEM_PROFILE;
 pub use tilo_device_identity::login::daemon::{DeviceRefusal, socket_fits};
 pub use tilo_machine::system_daemon;
+/// The endpoints a shell names its programs: the shell app's own, and the daemon's own beside it.
+pub use tilo_machine::{named_daemon_native, named_daemon_own};
 
 /// Where this computer's daemon listens: the one place every client finds it, and the daemon
 /// binds. Under Tilo OS's system unit its sockets are in its runtime directory; a person's own
@@ -64,6 +66,22 @@ pub fn this_computer() -> Result<DaemonPlace, String> {
     // ([`tilo_machine::DAEMON_NATIVE_VAR`]), in place of its account's own: the rest of the place
     // is the one this account derives.
     Ok(match tilo_machine::named_daemon_native() {
+        Some(native) => DaemonPlace { native, ..place },
+        None => place,
+    })
+}
+
+/// Where this computer's daemon is for the calls that ask who its account is (`who`, `login`,
+/// `found`, `status`, `certify`): the daemon itself, at the endpoint a shell names beside its own
+/// ([`tilo_machine::DAEMON_OWN_VAR`]), because the shell's endpoint is the shell's app's and
+/// answers action frames alone. A shell that names no own endpoint keeps [`this_computer`]'s
+/// place, as does every program outside a shell.
+///
+/// # Errors
+/// As [`this_computer`].
+pub fn this_computer_own() -> Result<DaemonPlace, String> {
+    let place = this_computer()?;
+    Ok(match tilo_machine::named_daemon_own() {
         Some(native) => DaemonPlace { native, ..place },
         None => place,
     })
@@ -298,6 +316,15 @@ impl DaemonPlace {
     /// The service did not start, or no daemon answered in `within`.
     pub fn wait_for_native(&self, within: Duration) -> Result<(), String> {
         self.wait_for(within, Unclaimed::Found(None)).map(drop)
+    }
+
+    /// [`Self::wait_for_native`] for a computer about to become another person's device: the
+    /// daemon is waited for and no person is founded, as [`Self::reach_native_joining`] does.
+    ///
+    /// # Errors
+    /// The service did not start, or no daemon answered in `within`.
+    pub fn wait_for_native_joining(&self, within: Duration) -> Result<(), String> {
+        self.wait_for(within, Unclaimed::Joined).map(drop)
     }
 
     /// An agent's connection to the daemon ([`Self::connect`]), starting the service when none

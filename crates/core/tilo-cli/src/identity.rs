@@ -360,6 +360,11 @@ fn not_issued(why: &str) -> Result<std::process::ExitCode> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::path::Path;
+    #[cfg(unix)]
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
     /// A person made on this computer account as its daemon makes one
@@ -446,5 +451,184 @@ mod tests {
         assert_eq!(held().unwrap().unwrap().public_key(), ada.public_key());
         let wrong = restore("abandon ability able").err().expect("three words");
         assert!(wrong.to_string().contains("24 words"), "{wrong:#}");
+    }
+
+    /// A daemon at `path` that records every line it is sent, answers a `who` with `who`, and
+    /// refuses anything else: a call a program in a shell must not make is a line it answers no
+    /// to.
+    #[cfg(unix)]
+    fn answering(path: &Path, who: serde_json::Value, asked: &Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead as _, Write as _};
+
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        let asked = Arc::clone(asked);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if !reader.read_line(&mut line).is_ok_and(|read| read > 0) {
+                        break;
+                    }
+                    let asking_who = line.contains("account#who");
+                    asked.lock().unwrap().push(line);
+                    let answer = if asking_who {
+                        who.clone()
+                    } else {
+                        serde_json::json!({"error": "the daemon refuses a founding here"})
+                    };
+                    let _ = writeln!(stream, "{answer}");
+                }
+            }
+        });
+    }
+
+    /// The environment of a test whose terminal names both of its daemon's endpoints, as the
+    /// shell runtime does: the shell's for the program's workspace calls, the daemon's own at
+    /// `own` for who its account is. The daemon's own endpoint is answered; the shell's is not,
+    /// and a call that goes there instead is refused by the connection itself.
+    #[cfg(unix)]
+    fn in_a_terminal(env: &mut tilo_test_env::ScopedEnv, dir: &Path) -> std::path::PathBuf {
+        let own = dir.join("own.sock");
+        env.set("TILO_DAEMON_NATIVE", dir.join("shell.sock"))
+            .set("TILO_DAEMON_OWN", &own);
+        own
+    }
+
+    #[cfg(unix)]
+    fn a_fresh_computer(env: &mut tilo_test_env::ScopedEnv, dir: &Path) {
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        env.set("HOME", dir)
+            .set("XDG_CONFIG_HOME", dir.join("config"))
+            .set("XDG_STATE_HOME", dir.join("state"))
+            .set("TILO_IDENTITY_ROOT", dir.join("system"))
+            .set("XDG_RUNTIME_DIR", dir.join("run"))
+            .set(tilo_identity::store::FILE_SECRETS_ENV, "1")
+            .remove("TILO_RUNTIME_PROFILE");
+    }
+
+    /// `tilo login --server` in a terminal, on a computer that holds its person's root but whose
+    /// daemon names no person: the daemon is waited for ready at its own endpoint, which founds
+    /// nobody there.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_login_in_a_terminal_founds_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        a_fresh_computer(&mut env, dir.path());
+        let _taken = took_the_device_key();
+        made_here("Ada");
+        let own = in_a_terminal(&mut env, dir.path());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        answering(
+            &own,
+            serde_json::json!({
+                "device": hex::encode([7_u8; 32]),
+                "claimed": false,
+                "person": null,
+            }),
+            &asked,
+        );
+        crate::login::login_at_server("https://eu1.tilo.example")
+            .expect_err("no server answers here");
+        assert!(
+            !asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("devices#found")),
+            "a server login in a terminal founds nobody"
+        );
+    }
+
+    /// `tilo login --server` outside a terminal, on a computer that holds its person's root but
+    /// whose daemon names no person: the daemon is waited for ready and founds this computer's
+    /// person, as this computer's first command always has.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_login_outside_a_terminal_founds_the_person() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        a_fresh_computer(&mut env, dir.path());
+        let _taken = took_the_device_key();
+        made_here("Ada");
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let native = tilo_api::daemon::this_computer().unwrap().native();
+        answering(
+            &native,
+            serde_json::json!({
+                "device": hex::encode([7_u8; 32]),
+                "claimed": false,
+                "person": null,
+            }),
+            &asked,
+        );
+        crate::login::login_at_server("https://eu1.tilo.example")
+            .expect_err("no server answers here");
+        assert!(
+            asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("devices#found")),
+            "a server login outside a terminal founds this computer's person"
+        );
+    }
+
+    /// What a program in a terminal is told when it asks to set up a person: where the account's
+    /// identity is, never the shell endpoint's machinery.
+    #[cfg(unix)]
+    const FOUNDING_IN_A_TERMINAL: &str = "This account joined with a ticket from one of your \
+        devices, and its Tilo identity is on that device. A program in a terminal can't set up \
+        another one here.";
+
+    /// `tilo login --new-identity` in a terminal founds nobody: the account a session runs for
+    /// without an identity of its own joined with a ticket, and the command says where its
+    /// identity is.
+    #[cfg(unix)]
+    #[test]
+    fn a_founding_in_a_terminal_says_where_the_identity_is() {
+        assert_eq!(founding_in_a_terminal(&[]), FOUNDING_IN_A_TERMINAL);
+    }
+
+    /// A founding that issues first tickets is refused in a terminal in the same words: asking
+    /// for tickets says nothing about where the account's identity is.
+    #[cfg(unix)]
+    #[test]
+    fn a_founding_that_issues_tickets_in_a_terminal_says_the_same() {
+        assert_eq!(
+            founding_in_a_terminal(&[tilo_api::daemon::TicketKind::Server]),
+            FOUNDING_IN_A_TERMINAL
+        );
+    }
+
+    /// Asks `tilo login --new-identity` with `tickets` in a terminal on a fresh computer: what it
+    /// is refused, after checking no founding was asked.
+    #[cfg(unix)]
+    fn founding_in_a_terminal(tickets: &[tilo_api::daemon::TicketKind]) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        a_fresh_computer(&mut env, dir.path());
+        let own = in_a_terminal(&mut env, dir.path());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        answering(
+            &own,
+            serde_json::json!({
+                "device": hex::encode([7_u8; 32]),
+                "claimed": false,
+                "person": null,
+            }),
+            &asked,
+        );
+        let refused = new_identity(None, false, tickets).expect_err("a terminal founds no person");
+        assert!(
+            !asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("devices#found")),
+            "a terminal asks no founding"
+        );
+        refused.to_string()
     }
 }

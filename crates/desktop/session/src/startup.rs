@@ -659,7 +659,8 @@ mod tests {
             .set("TILO_IDENTITY_ROOT", &system)
             .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1")
             .set(tilo_machine::DAEMON_PROFILE_VAR, &profile)
-            .remove(tilo_machine::DAEMON_NATIVE_VAR);
+            .remove(tilo_machine::DAEMON_NATIVE_VAR)
+            .remove(tilo_machine::DAEMON_OWN_VAR);
         // This account signed in with an identity made here, and setup has not run: the record
         // is there, and nothing says setup stopped at a step.
         let identity_path = tilo_identity::store::active_identity_path().unwrap();
@@ -776,7 +777,8 @@ mod tests {
             .set("TILO_IDENTITY_ROOT", &system)
             .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1")
             .set(tilo_machine::DAEMON_PROFILE_VAR, &profile)
-            .remove(tilo_machine::DAEMON_NATIVE_VAR);
+            .remove(tilo_machine::DAEMON_NATIVE_VAR)
+            .remove(tilo_machine::DAEMON_OWN_VAR);
         tilo_identity::sources::test_trust::install();
         // This computer enrolled the person, and the account holds no identity of its own yet.
         let paths = firstboot::collaboration_identity_paths();

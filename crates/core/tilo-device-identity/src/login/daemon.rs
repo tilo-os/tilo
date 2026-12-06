@@ -680,6 +680,22 @@ fn closed() -> DeviceRefusal {
     }
 }
 
+/// The refusal an answer line names, under `error` or the action wire's `err`, in its own words:
+/// a refusal said in one string, or a message object's `message`.
+#[must_use]
+pub fn refusal_in(answer: &Value) -> Option<DeviceRefusal> {
+    let error = answer.get("error").or_else(|| answer.get("err"))?;
+    Some(DeviceRefusal::said(error.as_str().map_or_else(
+        || {
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| error.to_string(), str::to_owned)
+        },
+        str::to_owned,
+    )))
+}
+
 /// The daemon's answer line `answer`: its typed answer, its words, and whether it says it failed.
 fn parse_answer(answer: &str) -> Result<(Value, String, bool), DeviceRefusal> {
     let answer: Value = serde_json::from_str(answer.trim()).map_err(|_| {
@@ -688,13 +704,8 @@ fn parse_answer(answer: &str) -> Result<(Value, String, bool), DeviceRefusal> {
             answer.trim()
         ))
     })?;
-    if let Some(error) = answer.get("error") {
-        return Err(DeviceRefusal::said(
-            error
-                .get("message")
-                .and_then(Value::as_str)
-                .map_or_else(|| error.to_string(), str::to_owned),
-        ));
+    if let Some(refused) = refusal_in(&answer) {
+        return Err(refused);
     }
     let text = answer
         .pointer("/result/content/0/text")
@@ -869,6 +880,21 @@ mod tests {
         let mode = std::fs::metadata(&sockets).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700, "{mode:o}");
         assert_eq!(socket_fits(&native_in(&sockets)), Ok(()));
+    }
+
+    /// A line that refuses a request names its refusal under `err`, as the action wire writes
+    /// it: it is read as the refusal it is, never as an empty result.
+    #[test]
+    fn a_lines_refusal_is_read_as_a_refusal() {
+        let refused = parse_answer(
+            r#"{"err":{"code":"not_permitted","message":"an app's connection speaks the action wire alone"}}"#,
+        )
+        .expect_err("a refusal is no result");
+        assert_eq!(refused.code, REFUSED);
+        assert_eq!(
+            refused.message,
+            "an app's connection speaks the action wire alone"
+        );
     }
 
     /// With no daemon listening, a device action is refused as the service not running: never

@@ -110,8 +110,8 @@ const WAYLAND_SOCKET_ENV: &str = "WAYLAND_SOCKET";
 
 /// What a daemon says on a computer that holds no Tilo identity and has no login.
 pub const SET_UP_FIRST: &str = "This computer has no Tilo identity yet: set it up with \
-     `tilo login --new-identity`, or with `tilo login` and the code from your Tilo tab (Set up \
-     with your agent).";
+     `tilo login --new-identity` in a plain terminal, or with `tilo login` and the code from your \
+     Tilo tab (Set up with your agent).";
 
 /// This computer's daemon, as the device. Drop applications first.
 pub struct Daemon {
@@ -904,8 +904,8 @@ pub(crate) fn device_identity_dir(
             format!(
                 "this computer's Tilo profile ({}) records no account that made its person, so \
                  this device cannot tell whose identity to start: set its person up with `tilo \
-                 login --new-identity`, or log in with a ticket from one of the person's devices \
-                 (`tilo login <ticket>`).",
+                 login --new-identity` in a plain terminal, or log in with a ticket from one of \
+                 the person's devices (`tilo login <ticket>`).",
                 profile.display()
             ),
         ));
@@ -918,7 +918,7 @@ pub(crate) fn device_identity_dir(
                 "this computer's Tilo profile records account {uid} as the one that made its \
                  person, but that account keeps no identity record here: log in with a ticket \
                  from one of the person's devices (`tilo login <ticket>`), or set a new identity \
-                 up here with `tilo login --new-identity`."
+                 up here with `tilo login --new-identity` in a plain terminal."
             ),
         ));
     };
@@ -929,7 +929,7 @@ pub(crate) fn device_identity_dir(
                 "this computer's Tilo profile records account {uid} as the one that made its \
                  person, but that account's identity record here cannot be read: log in with a \
                  ticket from one of the person's devices (`tilo login <ticket>`), or set a new \
-                 identity up here with `tilo login --new-identity`."
+                 identity up here with `tilo login --new-identity` in a plain terminal."
             ),
         )
     })?;
@@ -942,7 +942,7 @@ pub(crate) fn device_identity_dir(
                  person, but that account's identity names another person than this device's \
                  certificate does: log in with a ticket from the certificate's person's devices \
                  (`tilo login <ticket>`), or set a new identity up here with `tilo login \
-                 --new-identity`."
+                 --new-identity` in a plain terminal."
             ),
         ));
     }

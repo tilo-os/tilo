@@ -1592,6 +1592,196 @@ fn a_shells_endpoint_acts_as_terminal_where_the_daemon_sees_no_process_of_the_pe
     shell.wait().unwrap();
 }
 
+const OWN_COMPUTER_TEST: &str =
+    "device::local::tests::a_terminals_own_computer_calls_reach_the_daemon";
+
+/// A program in the device's own shell asks the daemon itself who its account is (`who`,
+/// `login`), where its workspace calls reach the shell's endpoint as Terminal. The shell
+/// runtime names both: the daemon's own endpoint and the shell's. `found` is not one of those: it
+/// sets people up on Tilo's own screen, so it stays on the shell's endpoint, which refuses every
+/// line that is no action frame, and makes no person here. `tilo status --daemon` asks the own
+/// endpoint too, and its own test in the CLI says so.
+#[test]
+fn a_terminals_own_computer_calls_reach_the_daemon() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const TERMINAL: &str = tilo_app_id::apps::TERMINAL;
+    let Some(root) = isolated_root(OWN_COMPUTER_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let socket = native_endpoint(&daemon, &root);
+    let endpoint = ush::shell_record::ShellEndpoint::serve(
+        &root.join("shells"),
+        "s",
+        socket.clone(),
+        (TERMINAL, ""),
+    )
+    .unwrap();
+    // This account's own endpoint as this computer derives it, with the daemon's socket at it.
+    let runtime = root.join("run");
+    let own = runtime.join("tilo");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&socket, own.join("native.sock")).unwrap();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set("XDG_RUNTIME_DIR", &runtime)
+        .remove(tilo_machine::DAEMON_PROFILE_VAR);
+    let account = tilo_api::daemon::this_computer().unwrap();
+    let account_who =
+        tilo_api::daemon::who::who_at_within(&account.native(), std::time::Duration::from_secs(5))
+            .expect("the account's own endpoint answers who");
+
+    // The device's own shell, as `serve_host` names it: the daemon's own endpoint for who its
+    // programs are, and the shell's endpoint for their workspace calls.
+    env.set(tilo_machine::DAEMON_NATIVE_VAR, endpoint.path())
+        .set(tilo_machine::DAEMON_OWN_VAR, &socket);
+    // A workspace call keeps the shell's endpoint: `tilo do` and `tilo ls` in the device's own
+    // shell still act as Terminal, as the socket every workspace command names is the shell's.
+    assert_eq!(
+        tilo_api::calls::daemon_socket().unwrap(),
+        endpoint.path(),
+        "a workspace call keeps the shell's endpoint"
+    );
+    let who = tilo_api::daemon::who::who_within(std::time::Duration::from_secs(5))
+        .expect("who reaches the daemon itself");
+    assert_eq!(who.person, account_who.person, "the account's person");
+    assert_eq!(who.device, account_who.device, "the account's device");
+
+    // A login names the same daemon: it answers that an agent is needed, not that it speaks
+    // the action wire alone as an app's endpoint does.
+    let login = tilo_api::daemon::who::log_in("a ticket", "", "")
+        .expect_err("a login with no agent is refused");
+    assert!(
+        login.contains("the agent that runs on this computer is needed"),
+        "the login reaches the daemon's own actions: {login}"
+    );
+
+    // Founding in a terminal makes nobody: it stays on the shell's endpoint, which refuses every
+    // line that is no action frame, and the account's person stays the one this computer serves.
+    let found = tilo_api::daemon::this_computer()
+        .unwrap()
+        .found(&tilo_api::daemon::Founding::default());
+    let refused = found.expect_err("a terminal sets up no person");
+    assert!(
+        refused.contains("an app's connection speaks the action wire alone"),
+        "the call is refused in the daemon's words: {refused}"
+    );
+    let after =
+        tilo_api::daemon::who::who_at_within(&account.native(), std::time::Duration::from_secs(5))
+            .expect("the account's own endpoint answers who");
+    assert_eq!(
+        after.person, account_who.person,
+        "the account's person stays"
+    );
+}
+
+const OWN_SOCKET_TEST: &str = "device::local::tests::a_recorded_programs_connection_to_the_daemons_own_socket_speaks_the_action_wire_alone";
+
+/// A process of the person's account that the daemon does not record asks the daemon's own
+/// socket who its account is and is answered, as the person's own programs are. One the daemon
+/// records as an app — what a program in a shell is — is refused there: `who`, `found` and
+/// `logIn` all speak the action wire alone. The refusal is the daemon's admission of the
+/// connection, never a check in a client.
+#[test]
+fn a_recorded_programs_connection_to_the_daemons_own_socket_speaks_the_action_wire_alone() {
+    use std::io::{BufRead as _, Write as _};
+    const TERMINAL: &str = tilo_app_id::apps::TERMINAL;
+
+    /// What the daemon at `socket` answers `ask`, made on a connection from process `pid`.
+    fn answer(socket: &Path, pid: u32, ask: &Value) -> Value {
+        PEER.store(OWN, Ordering::SeqCst);
+        PEER_PID.store(pid, Ordering::SeqCst);
+        let mut stream = UnixStream::connect(socket).unwrap();
+        stream.write_all(format!("{ask}\n").as_bytes()).unwrap();
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(stream).read_line(&mut line);
+        serde_json::from_str(line.trim()).unwrap_or(Value::Null)
+    }
+
+    let Some(root) = isolated_root(OWN_SOCKET_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let socket = native_endpoint(&daemon, &root);
+    let who = serde_json::json!({"native": tilo_api::daemon::who::WHO});
+
+    // A process the daemon records as nothing is the person's own: who it is is answered.
+    let unrecorded = answer(&socket, 0, &who);
+    assert!(
+        unrecorded.get("device").and_then(Value::as_str).is_some(),
+        "an unrecorded process of the account is answered who it is: {unrecorded}"
+    );
+
+    // A process recorded as an app is refused every line that is no action frame, on every
+    // verb a terminal's program asks of the daemon itself.
+    let mut app = a_process();
+    daemon.apps().record_started(app.id(), TERMINAL, &workspace);
+    let log_in = serde_json::json!({"ticket": "K7Q-MX2P", "agent": "", "label": ""});
+    for ask in [
+        who,
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tilo_device_identity::login::FOUND, "arguments": {}}}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": tilo_device_identity::login::LOG_IN, "arguments": log_in}}),
+    ] {
+        let refused = answer(&socket, app.id(), &ask);
+        assert_eq!(
+            refused.pointer("/error/message").and_then(Value::as_str),
+            Some("an app's connection speaks the action wire alone"),
+            "a recorded app's {ask} is refused as the action wire alone: {refused}"
+        );
+    }
+    app.kill().unwrap();
+    app.wait().unwrap();
+}
+
+const A_PROGRAMS_FRAME_TEST: &str =
+    "device::local::tests::a_frame_of_the_account_that_is_not_the_linked_seat_is_a_program";
+
+/// A connection of the person's account that is not their session's link is a program of theirs,
+/// and its frames act as one: the device installs a development build for the person's own
+/// connection alone, never for a plain program of the account. The seat's own connection would
+/// be that person's own act; a process that dialled the socket itself is not, whatever account it
+/// runs under.
+#[test]
+fn a_frame_of_the_account_that_is_not_the_linked_seat_is_a_program() {
+    let Some(root) = isolated_root(A_PROGRAMS_FRAME_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let socket = native_endpoint(&daemon, &root);
+    // Whom a client names does not count: the daemon decides by the account connecting.
+    let anyone = Caller::local_system();
+    let request = tilo_actions::remote::InvokeRequest::plain(
+        tilo_actions::remote::RemoteActionTarget {
+            provider: crate::device::packages::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                crate::device::packages::resource(&daemon.device_key()),
+                "install-dev",
+            ),
+        },
+        serde_json::Map::new(),
+    );
+    let answered = line_client(&socket, OWN)
+        .invoke(&anyone, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answered the call");
+    let refusal = match answered {
+        Err(error) => error.to_string(),
+        Ok(receipt) => match receipt.status {
+            tilo_actions::remote::ReceiptStatus::Rejected { error } => error.to_string(),
+            other => panic!("a plain program installed a development build: {other:?}"),
+        },
+    };
+    assert!(
+        refusal.contains("a development build is installed by the person"),
+        "the call is judged a program's, not the person's own act: {refusal}"
+    );
+}
+
 /// What the daemon answers `ask`, made on a connection from `pid` of the person's account: the
 /// answer's line, `Null` when it is none.
 fn told_line(socket: &Path, pid: u32, ask: &runtime_portal::native::ShellLine) -> Value {

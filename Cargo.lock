@@ -16308,6 +16308,7 @@ dependencies = [
  "tilo-formats",
  "tilo-fs",
  "tilo-fs-protocol",
+ "tilo-i18n",
  "tilo-identity",
  "tilo-machine",
  "tilo-mcp",

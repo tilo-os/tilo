@@ -151,6 +151,57 @@ fn a_computer_with_no_identity_at_all_stays_up_and_founds_its_person() {
     drop(environment);
 }
 
+const TERMINAL_FOUNDING_TEST: &str = "device::founding_tests::a_terminals_program_founds_no_one";
+
+/// A computer nobody set up, reached by a program in a Tilo terminal: the shell runtime names the
+/// shell's endpoint as the program's daemon and the daemon's own endpoint beside it, as
+/// `serve_host` names them. A terminal's program asks `found` where its calls act, the shell's
+/// endpoint, which answers action frames alone and refuses it: no person is founded, and the
+/// daemon still names none.
+#[test]
+fn a_terminals_program_founds_no_one() {
+    use crate::device::services::tests::isolated_profile;
+
+    let Some(profile) = isolated_profile(TERMINAL_FOUNDING_TEST) else {
+        return;
+    };
+    let environment = isolated_environment();
+    let running = crate::daemon::Running::start(&profile).unwrap();
+    let socket = running.native_socket().to_owned();
+    let fresh = ask(&socket, &json!({"native": "account#who"}));
+    assert_eq!(fresh["claimed"], false, "{fresh}");
+    assert_eq!(fresh["person"], Value::Null, "{fresh}");
+
+    // The device's own shell, as `serve_host` names it: the daemon's own endpoint for who its
+    // programs are, and the shell's endpoint for their workspace calls.
+    let endpoint = ush::shell_record::ShellEndpoint::serve(
+        &profile.join("shells"),
+        "s",
+        socket.clone(),
+        (tilo_app_id::apps::TERMINAL, ""),
+    )
+    .unwrap();
+    let mut env = tilo_test_env::ScopedEnv::new();
+    env.set(tilo_machine::DAEMON_NATIVE_VAR, endpoint.path())
+        .set(tilo_machine::DAEMON_OWN_VAR, &socket);
+    let refused = tilo_api::daemon::who::found(&tilo_api::daemon::Founding::default())
+        .expect_err("a terminal's program sets up no person");
+    assert!(
+        refused.contains("this shell does not reach Tilo"),
+        "the call is refused in words: {refused}"
+    );
+    drop(env);
+    let after = ask(&socket, &json!({"native": "account#who"}));
+    assert_eq!(after["claimed"], false, "{after}");
+    assert_eq!(
+        after["person"],
+        Value::Null,
+        "no person is founded: {after}"
+    );
+    running.stop().unwrap();
+    drop(environment);
+}
+
 const PLAIN_CONNECTION_TEST: &str =
     "device::founding_tests::a_plain_connection_to_a_founding_daemon_prints_a_device_ticket";
 

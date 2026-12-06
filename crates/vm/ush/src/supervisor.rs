@@ -1334,6 +1334,16 @@ fn serve_host(
         return Ok(Served::Refused);
     };
     let mut shell = crate::host::host_command(&account, term, command, rc.as_deref(), commands);
+    // The shell's own programs ask the daemon itself who its account is, where their workspace
+    // calls reach the shell's endpoint as Terminal. Only a Host request `decide_host` admitted
+    // reaches here: Terminal's, by the person, on the device they own, with their allow.
+    match crate::images::device_actions() {
+        Some(daemon) => shell.env(tilo_machine::DAEMON_OWN_VAR, daemon.native()),
+        // A shell whose workspace calls reach no daemon of its own keeps none the supervisor
+        // inherited: the endpoint it names is the person's daemon, and this shell is no
+        // person's own.
+        None => shell.env_remove(tilo_machine::DAEMON_OWN_VAR),
+    };
     if let Some(endpoint) = &endpoint {
         shell.env(tilo_machine::DAEMON_NATIVE_VAR, endpoint.path());
     }
@@ -1661,6 +1671,9 @@ fn spawn_attached(
         Some(daemon) => cmd.env(tilo_machine::DAEMON_NATIVE_VAR, daemon),
         None => cmd.env_remove(tilo_machine::DAEMON_NATIVE_VAR),
     };
+    // An environment's guest is the app's, never the person's own shell: its own-computer calls
+    // stay its app's even where the supervisor inherited the person's daemon itself.
+    cmd.env_remove(tilo_machine::DAEMON_OWN_VAR);
     match launch.commands {
         Some(key) => cmd.env(crate::command_marks::KEY_ENV, key),
         None => cmd.env_remove(crate::command_marks::KEY_ENV),
@@ -1925,6 +1938,69 @@ mod tests {
                 .then_some(())
         });
         master.write_all(b"exit\n").unwrap();
+        child.wait().unwrap();
+    }
+
+    /// An environment's guest is the app's, never the person's own shell: the daemon's own
+    /// endpoint the supervisor inherited is not passed on to it, while the rest of its
+    /// environment is.
+    #[test]
+    fn an_environments_guest_inherits_no_daemons_own_endpoint() {
+        use std::io::{Read as _, Write as _};
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("guest");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf 'own=[%s] kept=[%s]\\n' \"$TILO_DAEMON_OWN\" \"$TILO_TEST_CONTROL\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set("TILO_USH_BIN", &script)
+            .set("TILO_DAEMON_OWN", "/inherited/own.sock")
+            .set("TILO_TEST_CONTROL", "kept");
+        let store = Store::at(dir.path().join("store"));
+        crate::records::testing::keep_serving(store.records_root());
+        store.ensure().unwrap();
+        let launch = Launch {
+            store: &store,
+            environment: None,
+            term: "xterm-256color",
+            host_root: dir.path(),
+            command: &[],
+            commands: None,
+            editor: None,
+            daemon: None,
+        };
+        let (mut master, slave) = open_pty(80, 24).unwrap();
+        let (mut child, _diagnostics) = spawn_attached(&launch, &slave).unwrap();
+        drop(slave);
+        let mut reader = master.try_clone().unwrap();
+        let (seen_tx, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buffer = [0_u8; 4096];
+            while let Ok(n) = reader.read(&mut buffer) {
+                if n == 0 || seen_tx.send(buffer[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut output = Vec::new();
+        tilo_test_env::wait_for("the guest's environment", || {
+            while let Ok(chunk) = seen.try_recv() {
+                output.extend(chunk);
+            }
+            String::from_utf8_lossy(&output)
+                .contains("kept=[kept]")
+                .then_some(())
+        });
+        assert!(
+            String::from_utf8_lossy(&output).contains("own=[] kept=[kept]"),
+            "the guest inherited the daemon's own endpoint: {}",
+            String::from_utf8_lossy(&output)
+        );
+        let _ = master.write_all(b"\n");
         child.wait().unwrap();
     }
 

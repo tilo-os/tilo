@@ -322,7 +322,8 @@ mod tests {
             .set("XDG_RUNTIME_DIR", &runtime)
             .set(tilo_machine::DAEMON_PROFILE_VAR, &profile)
             .remove("XDG_STATE_HOME")
-            .remove(tilo_machine::DAEMON_NATIVE_VAR);
+            .remove(tilo_machine::DAEMON_NATIVE_VAR)
+            .remove(tilo_machine::DAEMON_OWN_VAR);
         // The daemon a profile named apart serves listens where this account's clients reach it.
         let login = tilo_paths::state_dir().unwrap().join("tilo/device");
         let (sockets, _) = tilo_device_identity::login::daemon::sockets(&login).unwrap();
