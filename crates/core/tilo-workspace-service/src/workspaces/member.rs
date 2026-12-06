@@ -3720,6 +3720,7 @@ impl Workspaces {
                 let Ok(body) = postcard::to_allocvec(&frame.message) else {
                     continue;
                 };
+                log_refused_asked_frame(&name, &frame);
                 if frame.fresh
                     && frame.report.is_ok()
                     && let Err(error) = workspaces
@@ -3938,6 +3939,29 @@ impl Workspaces {
         }
         drop(hosted);
         Ok(())
+    }
+}
+
+/// Log when an `asked` calls document frame arrived refused on a member copy so silent drops show up.
+fn log_refused_asked_frame(name: &str, frame: &tilo_peer_state::direct::Heard) {
+    if let Err(ref refusal) = frame.report
+        && let NeighbourMsg::AppDocument {
+            app_id,
+            document_id,
+            ..
+        } = &frame.message
+        && app_id == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
+    {
+        tracing::warn!(
+            %name,
+            author = %hex::encode(&frame.author[..4]),
+            %document_id,
+            fresh = frame.fresh,
+            retained = frame.retained,
+            landed = frame.landed,
+            ?refusal,
+            "an asked-calls document frame arrived refused on a member copy"
+        );
     }
 }
 

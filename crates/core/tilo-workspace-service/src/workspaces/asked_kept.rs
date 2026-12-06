@@ -366,6 +366,17 @@ fn part(doc: &mut automerge::AutoCommit, part: &str) -> Result<automerge::ObjId,
     }
 }
 
+/// Every map `doc` keeps `part` under (including concurrent Automerge conflicts).
+fn kept_maps(doc: &automerge::AutoCommit, part: &str) -> Result<Vec<automerge::ObjId>, String> {
+    let mut maps = Vec::new();
+    for (value, id) in doc.get_all(ROOT, part).map_err(|error| error.to_string())? {
+        if matches!(value, Value::Object(ObjType::Map)) {
+            maps.push(id);
+        }
+    }
+    Ok(maps)
+}
+
 /// The map `doc` keeps `part` under, where it has one.
 fn kept_map(doc: &automerge::AutoCommit, part: &str) -> Result<Option<automerge::ObjId>, String> {
     Ok(
@@ -376,64 +387,69 @@ fn kept_map(doc: &automerge::AutoCommit, part: &str) -> Result<Option<automerge:
     )
 }
 
-/// The text `doc` keeps under `key` of `map`, where it keeps one.
-fn text_of(
+/// The text `doc` keeps under `key` of any map in `maps`, where any keeps one.
+fn text_of_any(
     doc: &automerge::AutoCommit,
-    map: Option<&automerge::ObjId>,
+    maps: &[automerge::ObjId],
     key: &str,
 ) -> Result<Option<String>, String> {
-    let Some(map) = map else {
-        return Ok(None);
-    };
-    match doc.get(map, key).map_err(|error| error.to_string())? {
-        Some((Value::Scalar(value), _)) => match value.as_ref() {
-            automerge::ScalarValue::Str(text) => Ok(Some(text.to_string())),
-            _ => Err(format!("{key} is no kept call")),
-        },
-        Some(_) => Err(format!("{key} is no kept call")),
-        None => Ok(None),
+    for map in maps {
+        match doc.get(map, key).map_err(|error| error.to_string())? {
+            Some((Value::Scalar(value), _)) => match value.as_ref() {
+                automerge::ScalarValue::Str(text) => return Ok(Some(text.to_string())),
+                _ => return Err(format!("{key} is no kept call")),
+            },
+            Some(_) => return Err(format!("{key} is no kept call")),
+            None => {}
+        }
     }
+    Ok(None)
 }
 
 /// The calls `bytes`, a workspace's record of them, keeps: the call as it was asked, with each
 /// mark written beside it by the device that said it.
 fn read(bytes: &[u8]) -> Result<Vec<KeptAsk>, String> {
     let doc = automerge::AutoCommit::load(bytes).map_err(|error| error.to_string())?;
-    let Some((Value::Object(ObjType::Map), calls)) =
-        doc.get(ROOT, CALLS).map_err(|error| error.to_string())?
-    else {
+    let calls_maps = kept_maps(&doc, CALLS)?;
+    if calls_maps.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let (seen, taken, outcome, edited) = (
-        kept_map(&doc, SEEN)?,
-        kept_map(&doc, TAKEN)?,
-        kept_map(&doc, OUTCOME)?,
-        kept_map(&doc, EDITED)?,
+        kept_maps(&doc, SEEN)?,
+        kept_maps(&doc, TAKEN)?,
+        kept_maps(&doc, OUTCOME)?,
+        kept_maps(&doc, EDITED)?,
     );
+    let mut seen_keys = std::collections::HashSet::new();
     let mut kept = Vec::new();
-    for key in doc.keys(&calls) {
-        let Some(text) = text_of(&doc, Some(&calls), key.as_str())? else {
-            return Err(format!("{key} is no kept call"));
-        };
-        let mut ask: KeptAsk =
-            serde_json::from_str(&text).map_err(|error| format!("{key}: {error}"))?;
-        // The marks are the record's own keys: a call written before them keeps none of what it
-        // once carried inside itself.
-        ask.seen = None;
-        ask.taken = None;
-        ask.outcome = None;
-        ask.edited = None;
-        ask.seen = text_of(&doc, seen.as_ref(), key.as_str())?;
-        ask.taken = text_of(&doc, taken.as_ref(), key.as_str())?;
-        ask.outcome = text_of(&doc, outcome.as_ref(), key.as_str())?
-            .map(|text| serde_json::from_str(&text))
-            .transpose()
-            .map_err(|error| format!("{key}: {error}"))?;
-        ask.edited = text_of(&doc, edited.as_ref(), key.as_str())?
-            .map(|text| serde_json::from_str(&text))
-            .transpose()
-            .map_err(|error| format!("{key}: {error}"))?;
-        kept.push(ask);
+    for calls in &calls_maps {
+        for key in doc.keys(calls) {
+            if !seen_keys.insert(key.clone()) {
+                continue;
+            }
+            let Some(text) = text_of_any(&doc, std::slice::from_ref(calls), key.as_str())? else {
+                return Err(format!("{key} is no kept call"));
+            };
+            let mut ask: KeptAsk =
+                serde_json::from_str(&text).map_err(|error| format!("{key}: {error}"))?;
+            // The marks are the record's own keys: a call written before them keeps none of what it
+            // once carried inside itself.
+            ask.seen = None;
+            ask.taken = None;
+            ask.outcome = None;
+            ask.edited = None;
+            ask.seen = text_of_any(&doc, &seen, key.as_str())?;
+            ask.taken = text_of_any(&doc, &taken, key.as_str())?;
+            ask.outcome = text_of_any(&doc, &outcome, key.as_str())?
+                .map(|text| serde_json::from_str(&text))
+                .transpose()
+                .map_err(|error| format!("{key}: {error}"))?;
+            ask.edited = text_of_any(&doc, &edited, key.as_str())?
+                .map(|text| serde_json::from_str(&text))
+                .transpose()
+                .map_err(|error| format!("{key}: {error}"))?;
+            kept.push(ask);
+        }
     }
     Ok(kept)
 }
@@ -458,6 +474,16 @@ impl Workspaces {
                     Change::Keep(ask, _) => Some(ask.clone()),
                     Change::Forget(_) => None,
                 };
+                let summary = match &change {
+                    Change::Keep(ask, parts) => Some((
+                        ask.at.workspace.clone(),
+                        parts.has(KeptPart::Asked),
+                        parts.has(KeptPart::Seen),
+                        parts.has(KeptPart::Taken),
+                        parts.has(KeptPart::Outcome),
+                    )),
+                    Change::Forget(_) => None,
+                };
                 if let Err(why) = write(&workspaces, change).await {
                     tracing::error!(%why, %record, "a workspace's record of its asked calls was not written");
                     // A call nobody can be asked about ends now, telling whoever follows it
@@ -465,6 +491,16 @@ impl Workspaces {
                     if let Some(ask) = kept {
                         workspaces.unkept(*ask, &format!("{UNKEPT}: {why}"));
                     }
+                } else if let Some((workspace, asked, seen, taken, outcome)) = summary {
+                    tracing::info!(
+                        %workspace,
+                        %record,
+                        asked,
+                        seen,
+                        taken,
+                        outcome,
+                        "wrote a workspace's record of its asked calls"
+                    );
                 }
             }
         });
