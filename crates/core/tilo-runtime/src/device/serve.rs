@@ -672,7 +672,15 @@ fn status_answer(presence: &Arc<Presence>, runtime: &tokio::runtime::Handle) -> 
         Some((at, status)) => (at.elapsed(), status),
         None => (
             WORKERS.since_beat(),
-            json!({"pid": std::process::id(), "session": "starting", "mounted": [], "workspaces": [], "failed": []}),
+            json!({
+                "pid": std::process::id(),
+                "session": "starting",
+                "endpoint_serving": super::endpoint_serving(),
+                "stage": super::startup_stage(),
+                "mounted": [],
+                "workspaces": [],
+                "failed": [],
+            }),
         ),
     };
     if let Some(status) = status.as_object_mut() {
@@ -1492,5 +1500,32 @@ mod tests {
             .expect("the second holder opens the files once the first lets go")
             .unwrap();
         waiter.join().unwrap();
+    }
+
+    /// `tilo status` reports whether the local device endpoint (`tilo-actions/1`) is serving and
+    /// which startup stage is running before the person's part takes over.
+    #[test]
+    fn status_reports_endpoint_serving_and_startup_stage() {
+        let runtime = bridge_runtime().unwrap();
+        super::super::serving(None);
+        super::super::set_endpoint_serving(false);
+        super::super::set_startup_stage(Some("opening the device's workspaces"));
+
+        let before = runtime.block_on(super::super::status());
+        assert_eq!(before["session"], "starting", "{before}");
+        assert_eq!(before["endpoint_serving"], false, "{before}");
+        assert_eq!(
+            before["stage"], "opening the device's workspaces",
+            "{before}"
+        );
+
+        super::super::set_endpoint_serving(true);
+        let serving = runtime.block_on(super::super::status());
+        assert_eq!(serving["session"], "starting", "{serving}");
+        assert_eq!(serving["endpoint_serving"], true, "{serving}");
+
+        super::super::serving(None);
+        super::super::set_startup_stage(None);
+        assert!(!super::super::endpoint_serving());
     }
 }

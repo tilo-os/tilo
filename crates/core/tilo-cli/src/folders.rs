@@ -601,6 +601,37 @@ pub(crate) fn describe(status: &serde_json::Value) -> String {
     if let Some(why) = text("not_in") {
         let _ = writeln!(said, "{why}");
     }
+    if let Some(serving) = status
+        .get("endpoint_serving")
+        .and_then(serde_json::Value::as_bool)
+    {
+        match (serving, text("session")) {
+            (true, Some("entering")) => {
+                let _ = writeln!(
+                    said,
+                    "Local device endpoint is serving; remote session is still entering."
+                );
+            }
+            (true, Some("starting")) => {
+                if let Some(stage) = text("stage") {
+                    let _ = writeln!(
+                        said,
+                        "Local device endpoint is serving; finishing startup ({stage})."
+                    );
+                } else {
+                    let _ = writeln!(said, "Local device endpoint is serving; finishing startup.");
+                }
+            }
+            (false, Some("starting")) => {
+                if let Some(stage) = text("stage") {
+                    let _ = writeln!(said, "Local device endpoint is not serving yet ({stage}).");
+                } else {
+                    let _ = writeln!(said, "Local device endpoint is not serving yet.");
+                }
+            }
+            _ => {}
+        }
+    }
     let mounted = status
         .get("mounted")
         .and_then(serde_json::Value::as_array)
@@ -768,6 +799,49 @@ mod tests {
             "{}",
             describe(&no_host)
         );
+    }
+
+    /// `tilo status` distinguishes local device endpoint readiness from remote session entry
+    /// so an unreachable cloud host does not look like a dead local daemon.
+    #[test]
+    fn status_distinguishes_local_endpoint_readiness_from_remote_session() {
+        let entering = serde_json::json!({
+            "device": "laptop",
+            "host": "https://tilo.sh",
+            "session": "entering",
+            "endpoint_serving": true,
+            "mounted": [],
+        });
+        let said = describe(&entering);
+        assert!(
+            said.contains("Local device endpoint is serving; remote session is still entering.\n"),
+            "{said}"
+        );
+
+        let starting = serde_json::json!({
+            "session": "starting",
+            "endpoint_serving": false,
+            "stage": "opening the device's workspaces",
+            "not_in": "this device's person's services are not running yet",
+            "mounted": [],
+        });
+        let said = describe(&starting);
+        assert!(
+            said.contains(
+                "Local device endpoint is not serving yet (opening the device's workspaces).\n"
+            ),
+            "{said}"
+        );
+
+        let connected = serde_json::json!({
+            "device": "laptop",
+            "host": "https://tilo.sh",
+            "session": "connected",
+            "endpoint_serving": true,
+            "mounted": [],
+        });
+        let said = describe(&connected);
+        assert!(!said.contains("Local device endpoint"), "{said}");
     }
 
     /// What `tilo folders` says of a folder whose sync stands as `status`, on a computer that

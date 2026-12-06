@@ -2815,6 +2815,16 @@ impl Daemon {
         founding: Option<&Arc<super::unclaimed::Founding>>,
         bound: Option<iroh::Endpoint>,
     ) -> io::Result<Self> {
+        let daemon_start = founding.is_some();
+        if daemon_start {
+            super::set_endpoint_serving(false);
+        }
+        let mut stage = |what: &str| {
+            if daemon_start {
+                super::set_startup_stage(Some(what));
+            }
+            stage(what);
+        };
         // Every listing it answers names its actions in the language its caller reads.
         tilo_ui_base::i18n::install_resource_words();
         let place = tilo_api::daemon::this_computer().map_err(io::Error::other)?;
@@ -3305,7 +3315,7 @@ impl Daemon {
         let replica_slot = take_work::files::ReplicaSlot::default();
         let taking = take_work.is_some();
         let take_work =
-            take_work_action_service(root, &workspaces, take_work, &replica_slot, stage)?;
+            take_work_action_service(root, &workspaces, take_work, &replica_slot, &mut stage)?;
         let entering = take_work.as_ref().map(take_work::TakesWork::entering);
         // The one action service the daemon's router answers the device actions on: the work
         // this member takes from its server when it takes any, else its workspaces'. A ticket's
@@ -3516,6 +3526,7 @@ impl Daemon {
             vpn,
             speakers: speakers.as_ref(),
         });
+        super::set_endpoint_serving(true);
         let founding_for_unlock = founding;
         // Only the devices that record still certifies are heard, and a device the person takes
         // back leaves the local network's answer at once.
@@ -3861,13 +3872,19 @@ impl Daemon {
         // rather than waited for. Founding waits on the service saying it kept the workspace;
         // one that cannot happen ends the call with why instead of as done.
         if let Some(founding) = founding {
-            let admittance = match founded {
-                Some(workspace) => {
+            match founded {
+                Some(workspace) if !workspaces.keeps_now(workspace) => {
                     let copies = Arc::clone(&workspaces);
                     let named = workspace.to_string();
-                    block_on_owned(async move {
-                        match tokio::time::timeout(BINDING, copies.copies().workspace_kept(&named))
-                            .await
+                    let founding = Arc::clone(founding);
+                    let person = identity.cert.user_public_key;
+                    let tickets = Arc::clone(&tickets);
+                    tilo_rt::part().handle().spawn(async move {
+                        let admittance = match tokio::time::timeout(
+                            BINDING,
+                            copies.copies().workspace_kept(&named),
+                        )
+                        .await
                         {
                             Ok(held) => held,
                             Err(_) => Err(format!(
@@ -3875,16 +3892,17 @@ impl Daemon {
                                  within {} seconds",
                                 BINDING.as_secs()
                             )),
+                        };
+                        match admittance {
+                            Ok(()) => founding.serving(person, tickets),
+                            Err(why) => founding.failed(format!(
+                                "your own workspace is not bound on this computer, so it is not \
+                                 founded: {why}"
+                            )),
                         }
-                    })
+                    });
                 }
-                None => Ok(()),
-            };
-            match admittance {
-                Ok(()) => founding.serving(identity.cert.user_public_key, Arc::clone(&tickets)),
-                Err(why) => founding.failed(format!(
-                    "your own workspace is not bound on this computer, so it is not founded: {why}"
-                )),
+                _ => founding.serving(identity.cert.user_public_key, Arc::clone(&tickets)),
             }
         }
         // A read an app's join asks the person about waits here as its asked record.
@@ -3988,7 +4006,8 @@ impl Daemon {
             },
             taking,
             founded,
-            stage,
+            daemon_start,
+            &mut stage,
         );
         if let Some(replicas) = &replicas {
             let _ = replica_slot.set(Arc::downgrade(replicas));
@@ -9943,6 +9962,7 @@ fn take_work_files(
     parts: &TakenFiles<'_>,
     takes: bool,
     founded: Option<WorkspaceId>,
+    background: bool,
     stage: &mut dyn FnMut(&str),
 ) -> Option<Arc<take_work::files::Replicas>> {
     let home = tilo_paths::home()?;
@@ -9973,10 +9993,28 @@ fn take_work_files(
         .filter(|_| takes || founded.is_some())
         .collect();
     if !workspaces.is_empty() {
-        stage("showing the workspaces' files");
-    }
-    for (workspace, name, _) in workspaces {
-        let _ = hold_files(&replicas, &name, workspace);
+        if background {
+            let replicas = Arc::clone(&replicas);
+            let copies = parts.workspaces.copies().clone();
+            if let Err(error) = std::thread::Builder::new()
+                .name("tilo-hold-files".into())
+                .spawn(move || {
+                    for (workspace, name, _) in workspaces {
+                        if copies.stopped() {
+                            return;
+                        }
+                        let _ = hold_files(&replicas, &name, workspace);
+                    }
+                })
+            {
+                tracing::warn!(%error, "no thread mounts the workspaces' files");
+            }
+        } else {
+            stage("showing the workspaces' files");
+            for (workspace, name, _) in workspaces {
+                let _ = hold_files(&replicas, &name, workspace);
+            }
+        }
     }
     Some(replicas)
 }

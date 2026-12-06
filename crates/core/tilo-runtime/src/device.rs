@@ -241,9 +241,38 @@ pub(crate) fn hold(daemon: &Arc<services::Daemon>, stop: &serve::Stop) -> Result
 /// The presence of the device this process serves, while it serves one: what its native
 /// endpoint answers [`tilo_api::daemon::PEER_STATUS`] about.
 static HELD: std::sync::Mutex<Option<Arc<presence::Presence>>> = std::sync::Mutex::new(None);
+/// Whether this device's iroh endpoint (`tilo-actions/1`) is currently accepting connections.
+static ENDPOINT_SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The startup stage currently running while the person's services are coming up.
+static STARTUP_STAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Say whether this device's iroh endpoint (`tilo-actions/1`) is accepting connections.
+pub(crate) fn set_endpoint_serving(serving: bool) {
+    ENDPOINT_SERVING.store(serving, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether this device's iroh endpoint (`tilo-actions/1`) is accepting connections.
+pub(crate) fn endpoint_serving() -> bool {
+    ENDPOINT_SERVING.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Record the startup stage currently running, or clear it once the person's part is serving.
+pub(crate) fn set_startup_stage(stage: Option<&str>) {
+    *STARTUP_STAGE.lock_recover() = stage.map(str::to_owned);
+}
+
+/// The startup stage currently running, if any.
+pub(crate) fn startup_stage() -> Option<String> {
+    STARTUP_STAGE.lock_recover().clone()
+}
 
 /// Say which presence this process serves the device with, or that it serves none now.
 pub(crate) fn serving(presence: Option<Arc<presence::Presence>>) {
+    if presence.is_some() {
+        set_startup_stage(None);
+    } else {
+        set_endpoint_serving(false);
+    }
     *HELD.lock_recover() = presence;
 }
 
@@ -266,6 +295,8 @@ pub(crate) async fn status() -> Value {
             "person": null,
             "host": null,
             "session": "starting",
+            "endpoint_serving": endpoint_serving(),
+            "stage": startup_stage(),
             "not_in": "this device's person's services are not running yet",
             "mounted": [],
             "workspaces": [],
@@ -302,6 +333,7 @@ pub(crate) async fn peer_status(presence: &presence::Presence) -> Value {
         "person": device.map(Device::user),
         "host": device.map(|device| &device.host_origin),
         "session": phase,
+        "endpoint_serving": endpoint_serving(),
         "not_in": not_in,
         "mounted": mounted,
         "workspaces": workspaces,
