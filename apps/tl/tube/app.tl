@@ -2496,9 +2496,10 @@ view video_page(v: Video) {
                     }
                 }
             }
-            if left >= 1.0 and not held {
+            let left_sec = left * v.duration.to_float()
+            if left_sec >= 1.0 and not held {
                 ui.Button(
-                    "Resume from {clock(left.to_int())}",
+                    "Resume from {clock(left_sec.to_int())}",
                     icon: .play,
                     size: .small,
                     role: .primary,

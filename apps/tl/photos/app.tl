@@ -1203,6 +1203,7 @@ action save_album(lib: Library) (icon: .check, label: "Save album") {
     let known = lib.photos.map(p -> p.id)
     let chosen = draft.photos.filter(id -> known.contains(id))
     if chosen.len() != draft.photos.len() {
+        draft.photos = chosen
         lib.notice = "Someone else changed this album. Review it and save again."
         return
     }
@@ -1950,19 +1951,6 @@ view library(lib: Library) {
                     )
                 } else if drafting(lib, place) {
                     album_editor(lib, album_delete_confirm)
-                } else if let album = lib.albums.find(a -> a.id == place) {
-                    album_place(
-                        lib,
-                        album,
-                        place,
-                        viewing,
-                        selecting,
-                        selection,
-                        confirming,
-                        shared,
-                        comparing,
-                        big,
-                    )
                 } else if let p = lib.photos.find(x -> x.id == viewing) {
                     ui.PageSlide(level: 1) {
                         viewer(
@@ -1977,6 +1965,19 @@ view library(lib: Library) {
                             comparing,
                         )
                     }
+                } else if let album = lib.albums.find(a -> a.id == place) {
+                    album_place(
+                        lib,
+                        album,
+                        place,
+                        viewing,
+                        selecting,
+                        selection,
+                        confirming,
+                        shared,
+                        comparing,
+                        big,
+                    )
                 } else if place == "people" {
                     people_list(lib, place, viewing)
                 } else if place == "analysis" {

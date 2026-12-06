@@ -5681,7 +5681,7 @@ view well(
                     )
                 }
                 ui.MenuItem("Save the artwork", icon: .save, key: "Ctrl+S") {
-                    on choose: save_artwork(a)
+                    on choose: file.save(save_artwork(a), name: "{a.title}.artwork")
                 }
                 ui.MenuItem("PNG, full size", key: "Ctrl+Shift+E") {
                     on choose: file.save(export_picture(a, "png", 1.0), name: "Artwork.png")

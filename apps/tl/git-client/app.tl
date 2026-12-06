@@ -581,7 +581,18 @@ fn files_of(items: List<Text>) -> List<CommitFile> {
     items.flat_map(
         t -> match json.decode<WireFile>(t) {
             .ok(w) => [
-                CommitFile(path: w.path, kind: w.kind, additions: w.additions, binary: w.binary),
+                CommitFile(
+                    path: w.path,
+                    old_path: w.old_path,
+                    kind: w.kind,
+                    additions: w.additions,
+                    deletions: w.deletions,
+                    binary: w.binary,
+                    language: w.language,
+                    unified: w.unified,
+                    left: w.left,
+                    right: w.right,
+                ),
             ],
             .err(_) => [],
         },
@@ -1539,10 +1550,10 @@ view changes(g: Repository) {
                 }
             }
             overview: {
-                if s.path == "" {
-                    open_page(g)
-                } else if s.browsing {
+                if s.browsing {
                     picker(g, s)
+                } else if s.path == "" {
+                    open_page(g)
                 } else {
                     ui.Docked {
                         foot: {

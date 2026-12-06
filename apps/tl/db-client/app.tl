@@ -1864,6 +1864,7 @@ view connect_dialog(
                 local_password,
             )
             .then(set(open, false))
+        on act_secondary: set(open, false)
         on dismiss: set(open, false)
     }
 }
@@ -1887,6 +1888,7 @@ view confirm_dialog(d: Database, s: Session) {
             }
         }
         on act_primary: confirm_run(d)
+        on act_secondary: dismiss_run(d)
         on dismiss: dismiss_run(d)
     }
 }

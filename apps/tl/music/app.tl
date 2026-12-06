@@ -1196,32 +1196,28 @@ view queue_page(lib: Library) {
                                     secondary: song.artist,
                                     icon: if p.track == song.id { .speaker } else { .music },
                                 )
+                                let q_idx = if let qi = p.queue.find(i -> i.ref == song.id) {
+                                    p.queue.index_of(qi) ?? 0
+                                } else { 0 }
                                 ui.Button(
                                     "Move up in the queue",
                                     icon: .arrow_up,
                                     icon_only: true,
                                     role: .plain,
-                                    enabled: (p.queue.index_of(item_of(song)) ?? 0) > 0,
+                                    enabled: q_idx > 0,
                                     description: "This item is already first in the queue",
                                 ) {
-                                    on press: playback.queue_up(
-                                        p,
-                                        p.queue.index_of(item_of(song)) ?? 0,
-                                    )
+                                    on press: playback.queue_up(p, q_idx)
                                 }
                                 ui.Button(
                                     "Move down in the queue",
                                     icon: .arrow_down,
                                     icon_only: true,
                                     role: .plain,
-                                    enabled: (p.queue.index_of(item_of(song)) ?? 0)
-                                        < p.queue.len() - 1,
+                                    enabled: q_idx < p.queue.len() - 1,
                                     description: "This item is already last in the queue",
                                 ) {
-                                    on press: playback.queue_down(
-                                        p,
-                                        p.queue.index_of(item_of(song)) ?? 0,
-                                    )
+                                    on press: playback.queue_down(p, q_idx)
                                 }
                                 ui.Button(
                                     "Remove from queue",
@@ -1229,10 +1225,7 @@ view queue_page(lib: Library) {
                                     icon_only: true,
                                     role: .plain,
                                 ) {
-                                    on press: playback.queue_remove(
-                                        p,
-                                        p.queue.index_of(item_of(song)) ?? 0,
-                                    )
+                                    on press: playback.queue_remove(p, q_idx)
                                 }
                             }
                         }

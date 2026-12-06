@@ -295,7 +295,7 @@ fn code_of(one: Text) -> Option<Int> {
         return .none
     }
     if let at = ascii_table().find(one) {
-        if at < 60 { .some(32 + at) } else if at < 61 { .none } else { .some(33 + at) }
+        if at < 60 { .some(32 + at) } else { .some(33 + at) }
     } else { .none }
 }
 

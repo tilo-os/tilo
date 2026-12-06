@@ -1681,7 +1681,7 @@ view settings_page(c: Camera, page: State<Text>) {
     stack(gap: .related, padding: .related) {
         row(gap: .tight, wrap: true, align: .center) {
             ui.Button("Back to the camera", icon: .arrow_left, key: "Esc") {
-                on press: set(page, "camera")
+                on press: set(page, "camera").then(start_look(c))
             }
             ui.Button("Camera privacy settings", icon: .shield) {
                 on press: open_camera_privacy()

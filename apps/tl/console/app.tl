@@ -982,7 +982,7 @@ view connect(server: mcp.Server) {
 
 /// The MCP configuration an agent adds to reach the server, as one line for any client.
 fn client_config(endpoint: Text) -> Text {
-    "\{\"mcpServers\": \{\"tilo\": \{\"type\": \"http\", \"url\": \"{endpoint}\"\}\}\}\}"
+    "\{\"mcpServers\": \{\"tilo\": \{\"type\": \"http\", \"url\": \"{endpoint}\"\}\}\}"
 }
 
 /// Where a grant lets the agent work, in words.

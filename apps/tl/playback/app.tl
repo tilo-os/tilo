@@ -274,15 +274,22 @@ action next(p: Playback) {
     if p.queue.is_empty() {
         return
     }
-    let last = p.queue.len() - 1
-    let at = if p.queue_at + 1 > last {
-        if p.repeat == "all" { 0 } else { last }
-    } else { p.queue_at + 1 }
-    select(p, at)
     if p.repeat == "one" {
         p.at = 0.0
         p.state = .playing
+        return
     }
+    let last = p.queue.len() - 1
+    if p.queue_at + 1 > last {
+        if p.repeat == "all" {
+            select(p, 0)
+        } else {
+            p.state = .stopped
+            p.at = 0.0
+        }
+        return
+    }
+    select(p, p.queue_at + 1)
 }
 
 /// The item before this one.
@@ -340,6 +347,11 @@ action shuffle_toggle(p: Playback, shuffle: Bool = not p.shuffle) uses random {
                 if item.ref != playing.ref { p.queue.insert(item) }
             }
             p.queue_at = 0
+        } else {
+            for item in shuffled {
+                p.queue.insert(item)
+            }
+            p.queue_at = 0
         }
     }
 }
@@ -364,7 +376,17 @@ action queue_play_next(p: Playback, item: Item) (icon: .skip_forward, label: "Pl
 action queue_remove(p: Playback, index: Int, queue_at: Int = p.queue_at) {
     if let item = p.queue.at(index) {
         p.queue.remove(item)
-        p.queue_at = if index < queue_at { (queue_at - 1).max(0) } else { queue_at }
+        if p.queue.is_empty() {
+            p.queue_at = 0
+            p.track = ""
+            p.state = .stopped
+            p.at = 0.0
+        } else if index == queue_at {
+            let next_at = queue_at.min(p.queue.len() - 1).max(0)
+            select(p, next_at)
+        } else {
+            p.queue_at = if index < queue_at { (queue_at - 1).max(0) } else { queue_at }
+        }
     }
 }
 
