@@ -6258,18 +6258,18 @@ impl Hosted {
             return Ok(Ran::Done(output));
         }
         if encoded.type_id == <OpenEffect as tilo_resource::Effect>::OPERATION {
-            let shows = shows_in_front(invoker, ambient);
+            let in_front = shows_in_front(invoker, ambient, &self.spec.app);
             return self
-                .open_from_action(&encoded.payload, by_person, shows)
+                .open_from_action(&encoded.payload, by_person, in_front)
                 .map(Ran::Done);
         }
         if tilo_resource::share::handles(&encoded.type_id) {
             return self.shared(encoded.payload.as_slice()).map(Ran::Done);
         }
         if encoded.type_id == collab_types::app_actions::OPEN_LINK_OPERATION {
-            let shows = shows_in_front(invoker, ambient);
+            let in_front = shows_in_front(invoker, ambient, &self.spec.app);
             return self
-                .open_link_from_action(&encoded.payload, shows)
+                .open_link_from_action(&encoded.payload, in_front)
                 .map(Ran::Done);
         }
         Err(Refused::new(
@@ -7638,11 +7638,18 @@ pub fn memory_content() -> tilo_content::ContentStore {
 
 /// Whether an open a call asks for comes to the front of the window: a press the host that
 /// admitted the call attested, or the person's own system handing them what they followed (a link
-/// they opened, a search hit they chose). An agent's or an app's call nobody pressed moves nothing
-/// the person looks at or types in: what it names opens aside, and the window offers to show it.
-fn shows_in_front(invoker: &ActionInvoker, ambient: Option<&ActionContext>) -> bool {
+/// they opened, a search hit they chose), which reaches a window of `app` straight or through
+/// `app`'s own instance that has no window. An agent's or another app's call nobody pressed moves
+/// nothing the person looks at or types in: what it names opens aside, and the window offers to
+/// show it.
+fn shows_in_front(invoker: &ActionInvoker, ambient: Option<&ActionContext>, app: &str) -> bool {
     ambient.is_some_and(|context| context.pressed)
-        || (invoker.acting.is_person() && invoker.acting.app.is_none())
+        || (invoker.acting.is_person()
+            && invoker
+                .acting
+                .app
+                .as_ref()
+                .is_none_or(|through| through.as_str() == app))
 }
 
 /// The Playback action the media control `command` runs, and the arguments it takes beside the
