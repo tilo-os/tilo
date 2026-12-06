@@ -684,6 +684,10 @@ impl Inner {
                         bar_covered: edges.bar_covered,
                         dock_reached: edges.dock_reached,
                         dock_covered: edges.dock_covered,
+                        left_reached: edges.left_reached,
+                        left_covered: edges.left_covered,
+                        right_reached: edges.right_reached,
+                        right_covered: edges.right_covered,
                         mode: shown.mode,
                         modes: shown.modes.clone(),
                         hdr: shown.hdr,
@@ -718,6 +722,10 @@ impl Inner {
             bar_covered: self.edges.values().any(|edges| edges.bar_covered),
             dock_reached: self.edges.values().any(|edges| edges.dock_reached),
             dock_covered: self.edges.values().any(|edges| edges.dock_covered),
+            left_reached: self.edges.values().any(|edges| edges.left_reached),
+            left_covered: self.edges.values().any(|edges| edges.left_covered),
+            right_reached: self.edges.values().any(|edges| edges.right_reached),
+            right_covered: self.edges.values().any(|edges| edges.right_covered),
             trusted_tools: self.tools.clone(),
         };
         reading.level = reading.brightness();

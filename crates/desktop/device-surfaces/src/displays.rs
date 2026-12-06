@@ -290,6 +290,18 @@ pub struct Reading {
     /// Whether a window stands where a dock rides.
     #[serde(default)]
     pub dock_covered: bool,
+    /// Whether the pointer is at the left edge.
+    #[serde(default)]
+    pub left_reached: bool,
+    /// Whether a window stands along the left edge.
+    #[serde(default)]
+    pub left_covered: bool,
+    /// Whether the pointer is at the right edge.
+    #[serde(default)]
+    pub right_reached: bool,
+    /// Whether a window stands along the right edge.
+    #[serde(default)]
+    pub right_covered: bool,
     /// The display tools this device lets make risky changes without asking. A tool's changes
     /// apply at once; every other program's wait to be kept.
     #[serde(default)]
@@ -371,6 +383,18 @@ pub struct Display {
     /// Whether a window stands where a dock would ride on this display.
     #[serde(default)]
     pub dock_covered: bool,
+    /// Whether the pointer is at this display's left edge.
+    #[serde(default)]
+    pub left_reached: bool,
+    /// Whether a window stands along this display's left edge.
+    #[serde(default)]
+    pub left_covered: bool,
+    /// Whether the pointer is at this display's right edge.
+    #[serde(default)]
+    pub right_reached: bool,
+    /// Whether a window stands along this display's right edge.
+    #[serde(default)]
+    pub right_covered: bool,
     /// What it shows now, when its current mode is known.
     pub mode: Option<Mode>,
     /// Every mode it offers, as its panel and the signal to it allow.

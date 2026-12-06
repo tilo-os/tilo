@@ -89,6 +89,22 @@ impl WindowRect {
             self.y < bottom && self.y + self.height > bottom - band
         }
     }
+
+    fn covers_side(&self, edge_left: bool, band: f64, outputs: (i32, i32, u32, u32)) -> bool {
+        let (x0, y0, width, height) = outputs;
+        let (top, bottom) = (f64::from(y0), f64::from(y0) + f64::from(height));
+        let vertical = self.y < bottom && self.y + self.height > top;
+        if !vertical {
+            return false;
+        }
+        if edge_left {
+            let left = f64::from(x0);
+            self.x < left + band && self.x + self.width > left
+        } else {
+            let right = f64::from(x0) + f64::from(width);
+            self.x < right && self.x + self.width > right - band
+        }
+    }
 }
 
 /// What the screen says of the edges a bar or dock that shows only sometimes rides: whether
@@ -103,13 +119,17 @@ pub struct ScreenEdges {
     pub bar_covered: bool,
     pub dock_reached: bool,
     pub dock_covered: bool,
+    pub left_reached: bool,
+    pub left_covered: bool,
+    pub right_reached: bool,
+    pub right_covered: bool,
 }
 
 /// What a screen says of its edges: the pointer at `pointer` and the windows `windows`, over
 /// `outputs` (their bounding box, `(x, y, w, h)`), for a bar of `bar_band` and a dock of
 /// `dock_band` logical pixels: each size is the person's own. The pointer is at an edge when it
-/// rests within [`reach_pad`] of the top or bottom output edge there, or over the band a shown
-/// bar or dock would take.
+/// rests within [`reach_pad`] of any output edge there, or over the band a shown bar or dock
+/// would take.
 #[must_use]
 pub fn screen_edges(
     outputs: (i32, i32, u32, u32),
@@ -121,16 +141,27 @@ pub fn screen_edges(
     let (x, y) = pointer;
     let (left, right) = (f64::from(x0), f64::from(x0) + f64::from(width));
     let (top, bottom) = (f64::from(y0), f64::from(y0) + f64::from(height));
-    let over = x >= left && x < right;
+    let over_x = x >= left && x < right;
+    let over_y = y >= top && y < bottom;
     let pad = reach_pad();
-    let at_top = over && y >= top - pad && y <= top + pad;
-    let at_bottom = over && y <= bottom + pad && y >= bottom - pad;
+    let at_top = over_x && y >= top - pad && y <= top + pad;
+    let at_bottom = over_x && y <= bottom + pad && y >= bottom - pad;
+    let at_left = over_y && x >= left - pad && x <= left + pad;
+    let at_right = over_y && x <= right + pad && x >= right - pad;
     ScreenEdges {
         // A bar reached for is reached at its own edge, or by the pointer coming to rest on
         // the band it shows in.
-        bar_reached: at_top || (over && y >= top - pad && y <= top + bar_band),
-        dock_reached: at_bottom || (over && y <= bottom + pad && y >= bottom - dock_band),
+        bar_reached: at_top || (over_x && y >= top - pad && y <= top + bar_band),
+        dock_reached: at_bottom || (over_x && y <= bottom + pad && y >= bottom - dock_band),
         bar_covered: windows.iter().any(|w| w.covers(true, bar_band, outputs)),
         dock_covered: windows.iter().any(|w| w.covers(false, dock_band, outputs)),
+        left_reached: at_left || (over_y && x >= left - pad && x <= left + dock_band),
+        left_covered: windows
+            .iter()
+            .any(|w| w.covers_side(true, dock_band, outputs)),
+        right_reached: at_right || (over_y && x <= right + pad && x >= right - dock_band),
+        right_covered: windows
+            .iter()
+            .any(|w| w.covers_side(false, dock_band, outputs)),
     }
 }
