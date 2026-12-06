@@ -235,7 +235,9 @@ view desktop_style_settings(s: Shell) {
         // A toggle carries its setting's name beside its switch and the whole row turns it, so the
         // row is the toggle alone: a text of the name beside it would say the setting twice, and
         // the two would meet at the panel's width.
-        toggle("Show the top bar", bind: s.bar_shown)
+        ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+            on check(on): show_bar(s, on)
+        }
         ui.ToggleGroup(caption: "Bar edge", fill: true) {
             for edge in [Edge.top, Edge.bottom] {
                 ui.Segment(edge.label(), chosen: s.bar_edge == edge) {
@@ -257,7 +259,9 @@ view desktop_style_settings(s: Shell) {
                 }
             }
         }
-        toggle("Show the dock", bind: s.dock_shown)
+        ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
+            on check(on): show_dock(s, on)
+        }
         // Each choice is one strip of the setting's cases, the case it holds filled, and a press
         // runs that setting's own action at the case pressed: one press here and an agent's call
         // change the dock the same way.
@@ -282,7 +286,9 @@ view desktop_style_settings(s: Shell) {
                 }
             }
         }
-        toggle("Magnify the item under the pointer", bind: s.dock_zoom)
+        ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
+            on check(on): set_dock_zoom(s, on)
+        }
         if s.dock_zoom {
             ui.Slider(
                 bind: s.dock_zoom_amount,
@@ -305,12 +311,16 @@ view desktop_style_settings(s: Shell) {
 
 /// The strips style's settings: whether a strip of several places shows its tab bar.
 view strips_style_settings(s: Shell) {
-    toggle("Show the tabs of a strip", bind: s.strips_tabs)
+    ui.Toggle(shown: s.strips_tabs, label: "Show the tabs of a strip") {
+        on check(on): set_strips_tabs(s, on)
+    }
 }
 
 /// The frames style's settings: whether a place let go on the canvas lands on the grid.
 view frames_style_settings(s: Shell) {
-    toggle("Snap places to a grid", bind: s.frames_snap)
+    ui.Toggle(shown: s.frames_snap, label: "Snap places to a grid") {
+        on check(on): set_frames_snap(s, on)
+    }
 }
 
 /// The frameless style's settings. None of its own yet: it shows each place as its own view and

@@ -66,7 +66,8 @@ check_inputs() {
     local rc=0
     case $1 in
         session-cli | session-tilolang | app-open-tilolang)
-            printf '%s\n' crates/lang Cargo.toml Cargo.lock .cargo vendor \
+            printf '%s\n' crates/lang crates/desktop/device-surfaces/device-surface.json \
+                crates/ui/ui-graph/components.json Cargo.toml Cargo.lock .cargo vendor \
                 ':(exclude)crates/lang/*/tests/**' \
                 ':(exclude)crates/lang/*/benches/**' \
                 ':(exclude)crates/lang/*/examples/**' ;;

@@ -200,6 +200,14 @@ d-vpvxtlm4 = Dock erreicht
 
 d-divvrgkh = Dock verdeckt
 
+d-azgrtczo = Links erreicht
+
+d-i34bc7rx = Links verdeckt
+
+d-ojklgysb = Rechts erreicht
+
+d-m3tizgv6 = Rechts verdeckt
+
 d-fnckswva-filter-bar_reached = Leiste erreicht
 
 d-fnckswva-filter-bar_covered = Leiste verdeckt
@@ -207,6 +215,14 @@ d-fnckswva-filter-bar_covered = Leiste verdeckt
 d-fnckswva-filter-dock_reached = Dock erreicht
 
 d-fnckswva-filter-dock_covered = Dock verdeckt
+
+d-fnckswva-filter-left_reached = Links erreicht
+
+d-fnckswva-filter-left_covered = Links verdeckt
+
+d-fnckswva-filter-right_reached = Rechts erreicht
+
+d-fnckswva-filter-right_covered = Rechts verdeckt
 
 d-rfgelicn = Zeigen
     .doc = Wann eine Leiste oder ein Dock zeigt.

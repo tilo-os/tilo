@@ -666,6 +666,10 @@ type Edges {
     bar_covered: Bool
     dock_reached: Bool
     dock_covered: Bool
+    left_reached: Bool
+    left_covered: Bool
+    right_reached: Bool
+    right_covered: Bool
 }
 
 /// The edges of the display this part draws on: its own row of the device's displays, found by the
@@ -684,16 +688,48 @@ fn edges_here() -> Edges {
                 bar_covered: display.bar_covered,
                 dock_reached: display.dock_reached,
                 dock_covered: display.dock_covered,
+                left_reached: display.left_reached,
+                left_covered: display.left_covered,
+                right_reached: display.right_reached,
+                right_covered: display.right_covered,
             )
         }
     }
-    return Edges(bar_reached: false, bar_covered: false, dock_reached: false, dock_covered: false)
+    return Edges(
+        bar_reached: false,
+        bar_covered: false,
+        dock_reached: false,
+        dock_covered: false,
+        left_reached: false,
+        left_covered: false,
+        right_reached: false,
+        right_covered: false,
+    )
+}
+
+/// Whether the pointer is at `edge` on this display.
+fn edge_reached(edges: Edges, edge: Edge) -> Bool {
+    if edge == .top {
+        edges.bar_reached
+    } else if edge == .bottom {
+        edges.dock_reached
+    } else if edge == .left { edges.left_reached } else { edges.right_reached }
+}
+
+/// Whether a window stands along `edge` on this display.
+fn edge_covered(edges: Edges, edge: Edge) -> Bool {
+    if edge == .top {
+        edges.bar_covered
+    } else if edge == .bottom {
+        edges.dock_covered
+    } else if edge == .left { edges.left_covered } else { edges.right_covered }
 }
 
 /// Whether the top bar shows now: the person's settings, and what this display says of its edge.
 fn bar_shows(s: Shell) -> Bool {
     let edges = edges_here()
-    s.bar_shown and shows(s.bar_showing, edges.bar_reached, edges.bar_covered)
+    s.bar_shown
+        and shows(s.bar_showing, edge_reached(edges, s.bar_edge), edge_covered(edges, s.bar_edge))
 }
 
 /// Whether the shell's bar lists the window in front's actions now: the traditional desktop's
@@ -741,5 +777,9 @@ fn dock_shows(s: Shell) -> Bool {
     let edges = edges_here()
     s.dock_shown
         and (not frames_style() or bar_is_traditional(s) or s.tuned)
-        and shows(s.dock_showing, edges.dock_reached, edges.dock_covered)
+        and shows(
+            s.dock_showing,
+            edge_reached(edges, s.dock_edge),
+            edge_covered(edges, s.dock_edge),
+        )
 }

@@ -171,7 +171,9 @@ view shell_settings(s: Shell) {
             layouts(s)
             section("Top bar") {
                 form {
-                    toggle("Show the top bar", bind: s.bar_shown)
+                    ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+                        on check(on): show_bar(s, on)
+                    }
                     ui.ToggleGroup(caption: "Edge", fill: true) {
                         for edge in cases(Edge) {
                             ui.Segment(edge.label(), chosen: s.bar_edge == edge) {
@@ -212,7 +214,9 @@ view shell_settings(s: Shell) {
             }
             section("Dock") {
                 form {
-                    toggle("Show the dock", bind: s.dock_shown)
+                    ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
+                        on check(on): show_dock(s, on)
+                    }
                     ui.ToggleGroup(caption: "Edge", fill: true) {
                         for edge in cases(Edge) {
                             ui.Segment(edge.label(), chosen: s.dock_edge == edge) {
@@ -267,7 +271,11 @@ view bar_parts(s: Shell) {
             }
         }
         row(gap: .related) {
-            button(show_app_menus(s))
+            if s.bar_parts.any(p -> p.kind == BarPartKind.app_menu) {
+                button(hide_app_menus(s))
+            } else {
+                button(show_app_menus(s))
+            }
         }
     }
 }
@@ -287,9 +295,15 @@ view part_row(s: Shell, part: BarPart) {
 view dock_settings(s: Shell) {
     stack(gap: .section) {
         form {
-            toggle("Running apps", bind: s.dock_running)
-            toggle("Launcher entry", bind: s.dock_launcher)
-            toggle("Magnify the item under the pointer", bind: s.dock_zoom)
+            ui.Toggle(shown: s.dock_running, label: "Running apps") {
+                on check(on): set_dock_running(s, on)
+            }
+            ui.Toggle(shown: s.dock_launcher, label: "Launcher entry") {
+                on check(on): set_dock_launcher(s, on)
+            }
+            ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
+                on check(on): set_dock_zoom(s, on)
+            }
             if s.dock_zoom {
                 ui.Slider(
                     bind: s.dock_zoom_amount,
