@@ -375,15 +375,15 @@ impl WindowGraphics {
         // commits atomically with the buffer drawn for it; swapping without `present_frame`
         // leaves the physical-pixel EGL buffer unscaled and overflowing the window frame.
         window.pre_present_notify();
-        let frame_size = self
-            .bind_size
-            .map(|size| {
+        let frame_size = self.bind_size.map_or_else(
+            || window.inner_size(),
+            |size| {
                 PhysicalSize::new(
                     u32::try_from(size.w.max(1)).unwrap_or(1),
                     u32::try_from(size.h.max(1)).unwrap_or(1),
                 )
-            })
-            .unwrap_or_else(|| window.inner_size());
+            },
+        );
         let mut swapped = Ok(());
         window.present_frame(frame_size, None, || {
             swapped = self.surface.swap_buffers(damage.as_deref_mut());

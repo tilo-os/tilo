@@ -158,13 +158,18 @@ struct Inner {
     closed: bool,
     /// Switched off: the window keeps its last frame and nothing is drawn.
     dark: bool,
-    /// Whether the host compositor's decoration preference has been settled.
-    decorations_settled: bool,
-    /// True on Wayland compositors without server-side decorations (e.g. GNOME),
-    /// where winit's fallback Adwaita titlebar is hidden and outer-edge drags resize.
-    frameless: bool,
+    /// Host window decoration state: unsettled until first configure, host-decorated (SSD), or
+    /// frameless on Wayland compositors without SSD (e.g. GNOME) with outer-edge resize.
+    frame: HostFrame,
     /// Last pointer position in logical pixels, for edge-resize when frameless.
     pointer: Option<(f64, f64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostFrame {
+    Unsettled,
+    Decorated,
+    Frameless,
 }
 
 /// Width in logical pixels of the outer resize grip when running frameless on a CSD host.
@@ -176,17 +181,16 @@ const BTN_LEFT: u32 = 0x110;
 /// Hide winit's fallback Adwaita titlebar when the host compositor leaves decorations to the
 /// client (e.g. GNOME), matching Tilo UI windows (`ui-app`'s `linux_header`).
 fn settle_decorations(inner: &mut Inner) {
-    if inner.decorations_settled {
+    if inner.frame != HostFrame::Unsettled {
         return;
     }
     match inner.host.window().server_side_decorations() {
         Some(false) => {
             inner.host.window().set_decorations(false);
-            inner.frameless = true;
-            inner.decorations_settled = true;
+            inner.frame = HostFrame::Frameless;
         }
         Some(true) => {
-            inner.decorations_settled = true;
+            inner.frame = HostFrame::Decorated;
         }
         None => {}
     }
@@ -288,8 +292,7 @@ impl NestedBackend {
             next_frame: Instant::now(),
             closed: false,
             dark: false,
-            decorations_settled: false,
-            frameless: false,
+            frame: HostFrame::Unsettled,
             pointer: None,
         }));
         settle_decorations(&mut inner.borrow_mut());
@@ -419,7 +422,7 @@ fn handle_event(inner: &Rc<RefCell<Inner>>, state: &mut State, event: WinitEvent
                     InputEvent::PointerButton {
                         button: BTN_LEFT,
                         pressed: true,
-                    } if guard.frameless => {
+                    } if guard.frame == HostFrame::Frameless => {
                         if let Some((x, y)) = guard.pointer
                             && let Some(dir) =
                                 resize_edge(x, y, f64::from(extent.w), f64::from(extent.h))
