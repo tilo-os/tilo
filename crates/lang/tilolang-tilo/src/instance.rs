@@ -666,6 +666,9 @@ pub struct Instance {
     /// typed: what those presses made stands where the view lists it, and opens no page in place
     /// of the one they moved on in.
     moved_on_after: u64,
+    /// How many times the person put the keyboard in a field or typed: what a step that waited
+    /// made opens only if this has not moved since it began ([`Self::moved_on_since`]).
+    moves: u64,
     /// How many of the window's gestures the act being carried out stands for: a run of typing
     /// the window sent while the instance was busy is taken as one change, and counted as the
     /// gestures it was, so the window knows the values the app sends after it took them all.
@@ -831,6 +834,7 @@ impl Instance {
             rich_chains: rich_chain::Chains::default(),
             ahead: std::collections::VecDeque::new(),
             moved_on_after: 0,
+            moves: 0,
             taking: 1,
             delivered: 0,
             ran: 0,
@@ -1152,6 +1156,19 @@ impl Instance {
     /// press it answers, or 0 when no press of theirs made it.
     pub fn opens_what_it_made(&mut self, press: u64, anchor: String) {
         self.pressed_opens.push((press, anchor));
+    }
+
+    /// A mark of where the person is now: a step that waits keeps it, and what it made opens
+    /// once it ended only if they did not move on since ([`Self::moved_on_since`]).
+    #[must_use]
+    pub const fn moves(&self) -> u64 {
+        self.moves
+    }
+
+    /// Whether the person put the keyboard in a field or typed since [`Self::moves`] said `mark`.
+    #[must_use]
+    pub const fn moved_on_since(&self, mark: u64) -> bool {
+        self.moves != mark
     }
 
     /// Show what another action the person chose made, where the window shows the kind of thing
@@ -2869,6 +2886,7 @@ impl Instance {
         let pressed = matches!(message, ToApp::Fire { .. });
         if moves_on(&message) {
             self.moved_on_after = self.fired;
+            self.moves = self.moves.wrapping_add(1);
         }
         let press = self.carried(message);
         // A press may run one of the app's actions: the frame after it takes in what the action
@@ -2897,6 +2915,7 @@ impl Instance {
             self.ahead.extend(self.rich_chains.coalesced(arrived));
             if moved_while_waiting || self.ahead.iter().any(|(message, _)| moves_on(message)) {
                 self.moved_on_after = self.fired;
+                self.moves = self.moves.wrapping_add(1);
             }
             self.take_open_requests();
             self.poll_views();

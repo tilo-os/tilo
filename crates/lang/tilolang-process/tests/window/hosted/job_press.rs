@@ -160,6 +160,53 @@ fn a_press_that_waits_opens_nothing_when_the_person_moved_on_while_it_ran() {
     );
 }
 
+// USER REQUIREMENT: a file opened into the app whose work waits leaves the page the person moved
+// on in once it ends: what it made is on the desk, and their typing stays where they typed.
+#[test]
+fn a_file_whose_work_waits_opens_nothing_when_the_person_moved_on_while_it_ran() {
+    let content = tilolang_process::hosted::memory_content();
+    let hash = content.put(b"paint this").expect("the file is kept");
+    Session::keeping_files_in(&content);
+    let (mut session, painter) = desk();
+    session
+        .instance_mut()
+        .open_file(runtime_portal::process_link::OpenedFile {
+            hash,
+            name: Some("plan.txt".to_owned()),
+        });
+    session.settle();
+    assert!(
+        made(&session).is_empty(),
+        "the work has not ended, so the desk holds nothing it made"
+    );
+    let said = session.field(SAID);
+    session.window.click_at(said.0, said.1);
+    session.settle();
+    session.window.type_text(TYPED);
+    session.settle();
+
+    end(&painter, &mut session);
+
+    assert_eq!(made(&session).len(), 1, "what the work made is on the desk");
+    let desk = desk_address(&session);
+    let windows = &session.instance().instance();
+    assert_eq!(
+        windows.level_resources(),
+        BTreeSet::from([desk]),
+        "the page the work made did not open in front of the page they moved on in"
+    );
+    assert_eq!(
+        session.window.keyboard_field().as_deref(),
+        Some(SAID_PLACEHOLDER),
+        "what they were typing in keeps the keyboard"
+    );
+    assert_eq!(
+        session.field_value(SAID),
+        Some(tilo_app_window::Value::Text(TYPED.to_owned())),
+        "their typing is whole in the field they typed it in"
+    );
+}
+
 // USER REQUIREMENT: a press that made something still opens it when the person stayed where
 // they pressed: holding a press's page back changes nothing for them.
 #[test]

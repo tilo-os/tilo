@@ -55,3 +55,11 @@ action not_painted(d: Desk, why: Text) -> Made {
     d.said = why
     d.made.insert(Made(text: ""))
 }
+
+/// Paints a text file the desk is opened with, by the same work a press of Make runs.
+action paint_file(d: Desk, file: File) -> Made (opens: ["text/plain", .txt]) {
+    match engine.start("page.paint", "") {
+        .ok(job) => painted(d, engine.wait(job)),
+        .err(why) => not_painted(d, why),
+    }
+}

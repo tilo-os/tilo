@@ -2176,6 +2176,10 @@ pub struct Hosted {
     /// The window's presses that run here and wait, by their run: the press and whether its
     /// action is primary, so what it made shows as that press's once the run ends.
     waited_presses: RefCell<BTreeMap<String, (u64, bool)>>,
+    /// Where the person was ([`tilolang_tilo::instance::Instance::moves`]) when the file the app
+    /// was opened with began a run that waits, by that run: what it made opens once it ended
+    /// only if they did not move on meanwhile.
+    waited_opens: RefCell<BTreeMap<String, u64>>,
     /// What each awaited job said of itself last, as its served invocation was told, and how
     /// many times it was told: a job's move is told once.
     jobs_told: RefCell<BTreeMap<String, (u64, serde_json::Value)>>,
@@ -2886,6 +2890,7 @@ impl Hosted {
             stopping: RefCell::default(),
             awaited_jobs: RefCell::default(),
             waited_presses: RefCell::default(),
+            waited_opens: RefCell::default(),
             jobs_told: RefCell::default(),
             sending: false,
             asked_on: AskedOn::Here,
@@ -4437,6 +4442,7 @@ impl Hosted {
             // another app or on a person, which answers nobody here.
             Ok(InvokeOutcome::Done(_) | InvokeOutcome::Asked(_)) => None,
             Ok(InvokeOutcome::Waits { run, call }) => {
+                self.keep_open(&run, Some(self.instance.moves()));
                 self.waiting(
                     Awaits::Call(call),
                     Some(run),
@@ -4446,6 +4452,7 @@ impl Hosted {
                 None
             }
             Ok(InvokeOutcome::WaitsJob { run, job }) => {
+                self.keep_open(&run, Some(self.instance.moves()));
                 self.waiting(Awaits::Job(job), Some(run), None, (None, None, None, None));
                 None
             }
@@ -5169,6 +5176,32 @@ impl Hosted {
         }
     }
 
+    /// Show the record `id` a run no invocation serves made once it ended: a window's press that
+    /// waited (`pressed`), whose answer shows as that press's, or the action the app was opened
+    /// with, which opens it in the window as a primary action's answer opens when it never waited
+    /// ([`Self::open_declared`]), unless the person moved on since it began (`opened`).
+    fn show_what_a_wait_made(
+        &mut self,
+        id: &str,
+        pressed: Option<(u64, bool)>,
+        opened: Option<u64>,
+    ) {
+        let made = tilolang_tilo::naming::resource_id(&self.spec.app, id);
+        match pressed {
+            Some((press, primary)) => self.instance.answer_made(primary, [made], Some(press)),
+            None if opened.is_some_and(|mark| self.instance.moved_on_since(mark)) => {}
+            None => self.instance.opens_what_it_made(0, made),
+        }
+    }
+
+    /// Keep where the person was (`mark`) with the run `run` of the file the app was opened with,
+    /// which waits ([`Self::waited_opens`]).
+    fn keep_open(&self, run: &tilolang_tilo::runtime::ids::RunId, mark: Option<u64>) {
+        if let Some(mark) = mark {
+            self.waited_opens.borrow_mut().insert(run.clone(), mark);
+        }
+    }
+
     /// Ask the dispatch how the call `invocation`, which a run or view handler waits on, stands
     /// once it has moved on: the answer waits until it ends, or for a while, and then asked again.
     /// A call the dispatch runs in the background is answered this way, never on its own.
@@ -5587,6 +5620,7 @@ impl Hosted {
             _ => step(host.runtime(), run),
         };
         let pressed = self.waited_presses.borrow_mut().remove(run);
+        let opened = self.waited_opens.borrow_mut().remove(run);
         drop(acting);
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
@@ -5622,24 +5656,12 @@ impl Hosted {
                         }
                     }
                 } else if let Value::Ref(made) = &value {
-                    // A run no invocation serves is a window's press that waited, whose answer
-                    // shows as that press's, or the action the app was opened with: what it made
-                    // opens in the window, as a primary action's answer opens when it never
-                    // waited ([`Self::open_declared`]).
-                    let made = tilolang_tilo::naming::resource_id(
-                        &self.spec.app,
-                        &made.target.id_string(),
-                    );
-                    match pressed {
-                        Some((press, primary)) => {
-                            self.instance.answer_made(primary, [made], Some(press));
-                        }
-                        None => self.instance.opens_what_it_made(0, made),
-                    }
+                    self.show_what_a_wait_made(&made.target.id_string(), pressed, opened);
                 }
             }
             Ok(RunOutcome::Waits { run, call }) => {
                 self.keep_press(&run, pressed);
+                self.keep_open(&run, opened);
                 self.waiting(
                     Awaits::Call(call),
                     Some(run),
@@ -5649,6 +5671,7 @@ impl Hosted {
             }
             Ok(RunOutcome::WaitsJob { run, job }) => {
                 self.keep_press(&run, pressed);
+                self.keep_open(&run, opened);
                 self.waiting(
                     Awaits::Job(job),
                     Some(run),
