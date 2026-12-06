@@ -457,11 +457,281 @@ fn handle_planned_error(
         return stay_with_error(app, console, error);
     }
     app.note_unattended_error(error.to_owned());
+    record_plan_failure_diagnostic(app, error);
     eprintln!(
         "Planned installation failed on headless machine: {error}; rebooting back to the previous OS."
     );
     app.reboot_after_plan_failure();
     Err(io::Error::other(error.to_owned()).into())
+}
+
+const PLAN_FAILURE_LOG_RELATIVE: &str = "EFI/tilo-staging/last-failure.txt";
+const PLAN_FAILURE_JOURNAL_LINES: usize = 80;
+const PLAN_FAILURE_INSTALLER_MARKER: &str = "===TILO-INSTALLER-JOURNAL===";
+const PLAN_FAILURE_RUNTIME_MARKER: &str = "===TILO-RUNTIME-JOURNAL===";
+const PLAN_FAILURE_HELPER_OUTPUT_LIMIT: usize = 512 * 1024;
+const PLAN_FAILURE_HELPER_TIMEOUT: Duration = Duration::from_secs(15);
+const PLAN_FAILURE_JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn format_utc_timestamp(unix_secs: u64) -> String {
+    format!("unix:{unix_secs}")
+}
+
+fn contains_hex_secret(line: &str) -> bool {
+    let mut run = 0usize;
+    for byte in line.bytes() {
+        if byte.is_ascii_hexdigit() {
+            run = run.saturating_add(1);
+            if run >= 64 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+fn redact_diagnostic_line(line: &str) -> String {
+    let Some(cleaned) = installer_app::redact_recovery_material(line) else {
+        return "[redacted]".to_owned();
+    };
+    let lower = cleaned.to_ascii_lowercase();
+    if lower.contains("recovery-key")
+        || lower.contains("recovery_key")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("passphrase")
+        || contains_hex_secret(&cleaned)
+    {
+        return "[redacted]".to_owned();
+    }
+    cleaned
+}
+
+fn sanitize_journal_lines(raw: &str, max_lines: usize) -> Vec<String> {
+    let filtered: Vec<&str> = raw
+        .lines()
+        .filter(|line| !line.contains("noq_proto"))
+        .collect();
+    let skip = filtered.len().saturating_sub(max_lines);
+    filtered
+        .into_iter()
+        .skip(skip)
+        .map(redact_diagnostic_line)
+        .collect()
+}
+
+fn format_plan_failure_diagnostic(
+    timestamp_utc: &str,
+    error: &str,
+    installer_journal: &str,
+    runtime_journal: &str,
+) -> String {
+    let mut out = String::new();
+    let _ = std::fmt::Write::write_fmt(
+        &mut out,
+        format_args!(
+            "timestamp_utc: {timestamp_utc}\nerror: {}\n",
+            redact_diagnostic_line(error)
+        ),
+    );
+    let sections = [
+        (
+            "journalctl -b 0 -t tilo-installer -t tilo-install",
+            sanitize_journal_lines(installer_journal, PLAN_FAILURE_JOURNAL_LINES),
+        ),
+        (
+            "journalctl -b 0 -u tilo-runtime.service",
+            sanitize_journal_lines(runtime_journal, PLAN_FAILURE_JOURNAL_LINES),
+        ),
+    ];
+    for (header, lines) in sections {
+        out.push_str("\n=== ");
+        out.push_str(header);
+        out.push_str(" ===\n");
+        if lines.is_empty() {
+            out.push_str("(no log entries)\n");
+        } else {
+            for line in lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+    }
+    if out.len() > bounded_command::MAX_INPUT_BYTES {
+        let mut limit = bounded_command::MAX_INPUT_BYTES;
+        while limit > 0 && !out.is_char_boundary(limit) {
+            limit = limit.saturating_sub(1);
+        }
+        out.truncate(limit);
+    }
+    out
+}
+
+fn write_plan_failure_diagnostic_to(esp_root: &Path, content: &str) -> io::Result<PathBuf> {
+    let path = esp_root.join(PLAN_FAILURE_LOG_RELATIVE);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = std::fs::File::create(&path)?;
+    file.write_all(content.as_bytes())?;
+    file.flush()?;
+    file.sync_all()?;
+    Ok(path)
+}
+
+fn split_helper_journals(output: &str) -> (String, String) {
+    let mut installer = String::new();
+    let mut runtime = String::new();
+    let mut section = 0u8;
+    for line in output.lines() {
+        if line == PLAN_FAILURE_INSTALLER_MARKER {
+            section = 1;
+            continue;
+        }
+        if line == PLAN_FAILURE_RUNTIME_MARKER {
+            section = 2;
+            continue;
+        }
+        match section {
+            1 => {
+                installer.push_str(line);
+                installer.push('\n');
+            }
+            2 => {
+                runtime.push_str(line);
+                runtime.push('\n');
+            }
+            _ => {}
+        }
+    }
+    (installer, runtime)
+}
+
+fn collect_plan_failure_journals() -> (String, String) {
+    let helper = crate::backend::destination::install::INSTALL_BIN;
+    if Path::new(helper).is_file()
+        && let Ok(output) = bounded_command::run(
+            helper,
+            &["--plan-failure-journals"],
+            None,
+            PLAN_FAILURE_HELPER_OUTPUT_LIMIT,
+            PLAN_FAILURE_HELPER_TIMEOUT,
+        )
+        && output.status.success()
+    {
+        return split_helper_journals(&String::from_utf8_lossy(&output.stdout));
+    }
+    let run_journal = |args: &[&str]| -> String {
+        bounded_command::run(
+            "journalctl",
+            args,
+            None,
+            PLAN_FAILURE_HELPER_OUTPUT_LIMIT,
+            PLAN_FAILURE_JOURNAL_TIMEOUT,
+        )
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+    };
+    let installer = run_journal(&[
+        "-b",
+        "0",
+        "-t",
+        "tilo-installer",
+        "-t",
+        "tilo-install",
+        "--no-pager",
+    ]);
+    let runtime = run_journal(&["-b", "0", "-u", "tilo-runtime.service", "--no-pager"]);
+    (installer, runtime)
+}
+
+fn mounted_staging_esp(partuuid: &str) -> Option<PathBuf> {
+    if !crate::backend::destination::internal_handoff::is_guid(partuuid) {
+        return None;
+    }
+    let source = format!("PARTUUID={partuuid}");
+    let output = bounded_command::run(
+        "findmnt",
+        &["-rn", "-o", "TARGET", "-S", &source],
+        None,
+        4096,
+        PLAN_FAILURE_JOURNAL_TIMEOUT,
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let target = String::from_utf8_lossy(&output.stdout);
+    let line = target.lines().next()?.trim();
+    (!line.is_empty()).then(|| PathBuf::from(line))
+}
+
+fn record_plan_failure_diagnostic(app: &InstallerApp, error: &str) {
+    let helper = crate::backend::destination::install::INSTALL_BIN;
+    let helper_available = Path::new(helper).is_file();
+    if !helper_available && rustix::process::geteuid().as_raw() != 0 {
+        eprintln!(
+            "Warning: could not write {PLAN_FAILURE_LOG_RELATIVE} to staging ESP: \
+             {helper} is unavailable."
+        );
+        return;
+    }
+    let partuuid = app.staging_esp_partuuid().map(str::to_owned).or_else(|| {
+        crate::backend::destination::internal_handoff::load()
+            .ok()
+            .flatten()
+            .map(|handoff| handoff.staging_esp.partuuid)
+    });
+    let (installer_journal, runtime_journal) = collect_plan_failure_journals();
+    let timestamp = format_utc_timestamp(tilo_clock::unix_now());
+    let diagnostic =
+        format_plan_failure_diagnostic(&timestamp, error, &installer_journal, &runtime_journal);
+    if helper_available {
+        let mut args = vec!["--write-plan-failure"];
+        if let Some(uuid) = partuuid.as_deref() {
+            args.push("--staging-esp-partuuid");
+            args.push(uuid);
+        }
+        match bounded_command::run(
+            helper,
+            &args,
+            Some(diagnostic.as_bytes()),
+            PLAN_FAILURE_HELPER_OUTPUT_LIMIT,
+            PLAN_FAILURE_HELPER_TIMEOUT,
+        ) {
+            Ok(output) if output.status.success() => return,
+            Ok(output) => {
+                let detail = output.stderr_diagnostic();
+                eprintln!(
+                    "Warning: could not write {PLAN_FAILURE_LOG_RELATIVE} to staging ESP \
+                     (status {}): {detail}",
+                    output.status,
+                );
+                return;
+            }
+            Err(err) => {
+                eprintln!(
+                    "Warning: could not write {PLAN_FAILURE_LOG_RELATIVE} to staging ESP: {err}"
+                );
+                return;
+            }
+        }
+    }
+    if let Some(esp_root) = partuuid.as_deref().and_then(mounted_staging_esp) {
+        if let Err(err) = write_plan_failure_diagnostic_to(&esp_root, &diagnostic) {
+            eprintln!(
+                "Warning: could not write {PLAN_FAILURE_LOG_RELATIVE} under {}: {err}",
+                esp_root.display()
+            );
+        }
+    } else {
+        eprintln!(
+            "Warning: could not locate mounted staging ESP to write {PLAN_FAILURE_LOG_RELATIVE}."
+        );
+    }
 }
 
 fn stay_with_error(
@@ -1934,5 +2204,75 @@ mod tests {
             handle_planned_error(&mut app, Some(&socket_only), "network unreachable").unwrap_err();
         assert!(err.to_string().contains("network unreachable"));
         assert_eq!(*fake.power.lock().unwrap(), vec![PowerAction::Reboot]);
+    }
+
+    #[test]
+    fn plan_failure_diagnostic_formats_redacts_filters_and_writes_to_esp_path() {
+        assert_eq!(format_utc_timestamp(0), "unix:0");
+        assert_eq!(format_utc_timestamp(1_796_538_506), "unix:1796538506");
+
+        let hex_secret = "a1b2c3d4".repeat(8);
+        assert_eq!(hex_secret.len(), 64);
+
+        let mut installer_lines = Vec::new();
+        for idx in 0..95 {
+            installer_lines.push(format!("installer line {idx}"));
+            installer_lines.push(format!("DEBUG noq_proto::connection noise {idx}"));
+        }
+        installer_lines.push("recovery-key: ABCD-1234-EFGH-5678-IJKL-9012".into());
+        installer_lines.push("::tilo-recovery-key::raw-key-material".into());
+        installer_lines.push("auth Token=topsecretvalue".into());
+        installer_lines.push("disk passphrase=my-disk-pass".into());
+        installer_lines.push("client SECRET value".into());
+        installer_lines.push(format!("key material {hex_secret} end"));
+        let installer_raw = installer_lines.join("\n");
+
+        let runtime_raw = [
+            "INFO tilo_runtime: starting",
+            "TRACE noq_proto::frame dropped packet",
+            "WARN tilo_runtime: enrollment timed out",
+            "bearer token: xyz-123",
+        ]
+        .join("\n");
+
+        let formatted = format_plan_failure_diagnostic(
+            "2026-12-06T06:28:26Z",
+            "The installation failed: enrollment timed out",
+            &installer_raw,
+            &runtime_raw,
+        );
+
+        assert!(formatted.contains("timestamp_utc: 2026-12-06T06:28:26Z\n"));
+        assert!(formatted.contains("error: The installation failed: enrollment timed out\n"));
+        assert!(formatted.contains("=== journalctl -b 0 -t tilo-installer -t tilo-install ==="));
+        assert!(formatted.contains("=== journalctl -b 0 -u tilo-runtime.service ==="));
+        assert!(formatted.contains("INFO tilo_runtime: starting"));
+        assert!(formatted.contains("WARN tilo_runtime: enrollment timed out"));
+        assert!(formatted.contains("installer line 94"));
+        assert!(
+            !formatted.contains("installer line 0\n"),
+            "older lines beyond the 80-line cap must be trimmed"
+        );
+        assert!(!formatted.contains("noq_proto"));
+        assert!(!formatted.contains("ABCD-1234"));
+        assert!(!formatted.contains("raw-key-material"));
+        assert!(!formatted.contains("topsecretvalue"));
+        assert!(!formatted.contains("my-disk-pass"));
+        assert!(!formatted.contains("client SECRET"));
+        assert!(!formatted.contains(&hex_secret));
+        assert!(!formatted.contains("xyz-123"));
+        assert!(formatted.contains("[redacted]"));
+
+        let esp_dir = tempfile::tempdir().unwrap();
+        let written = write_plan_failure_diagnostic_to(esp_dir.path(), &formatted).unwrap();
+        assert_eq!(written, esp_dir.path().join(PLAN_FAILURE_LOG_RELATIVE));
+        assert_eq!(std::fs::read_to_string(&written).unwrap(), formatted);
+
+        let helper_out = format!(
+            "{PLAN_FAILURE_INSTALLER_MARKER}\nline a\n{PLAN_FAILURE_RUNTIME_MARKER}\nline b\n"
+        );
+        let (inst, rt) = split_helper_journals(&helper_out);
+        assert_eq!(inst, "line a\n");
+        assert_eq!(rt, "line b\n");
     }
 }

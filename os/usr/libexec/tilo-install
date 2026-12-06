@@ -371,6 +371,93 @@ if { [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --cached-target ]; }; } && [
   exec /usr/libexec/tilo-vm-install-proof code-refresh-probe "$0" ${2:+"$2"}
 fi
 
+# Headless planned-install failure observability: collect boot journals as root
+# (the unprivileged greetd session cannot read system-unit journals) and write
+# the redacted plain-text diagnostic to EFI/tilo-staging/last-failure.txt on
+# the FAT32 staging ESP before rolling back to the retained OS.
+if [ "$#" -eq 1 ] && [ "$1" = --plan-failure-journals ]; then
+  printf '%s\n' '===TILO-INSTALLER-JOURNAL==='
+  { journalctl -b 0 -t tilo-installer -t tilo-install --no-pager 2>/dev/null || true; } \
+    | { grep -v 'noq_proto' || true; } | tail -n 120
+  printf '%s\n' '===TILO-RUNTIME-JOURNAL==='
+  { journalctl -b 0 -u tilo-runtime.service --no-pager 2>/dev/null || true; } \
+    | { grep -v 'noq_proto' || true; } | tail -n 120
+  exit 0
+fi
+
+if [ "$#" -ge 1 ] && [ "$1" = --write-plan-failure ]; then
+  shift
+  esp_partuuid=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --staging-esp-partuuid) esp_partuuid="${2:-}"; shift 2 ;;
+      *) die "unknown --write-plan-failure argument: $1" ;;
+    esac
+  done
+  diag_tmp="$(mktemp /run/tilo-plan-failure-diag.XXXXXX)"
+  esp_mnt=""
+  remounted_ro_target=""
+  cleanup_plan_failure() {
+    rm -f -- "$diag_tmp"
+    if [ -n "$remounted_ro_target" ]; then
+      mount -o remount,ro -- "$remounted_ro_target" 2>/dev/null || true
+    fi
+    if [ -n "$esp_mnt" ]; then
+      umount -- "$esp_mnt" 2>/dev/null || true
+      rmdir -- "$esp_mnt" 2>/dev/null || true
+    fi
+  }
+  trap cleanup_plan_failure EXIT
+  head -c 65536 > "$diag_tmp"
+  esp_dev=""
+  if [ -n "$esp_partuuid" ] \
+    && [[ "$esp_partuuid" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+    esp_dev="$(blkid -l -o device -t PARTUUID="$esp_partuuid" 2>/dev/null || true)"
+  fi
+  if [ -z "$esp_dev" ]; then
+    while read -r dev dtype fstype; do
+      [ "$dtype" = part ] && [ "$fstype" = vfat ] || continue
+      existing_mnt="$(findmnt -rn -o TARGET -S "$dev" 2>/dev/null | head -n 1 || true)"
+      if [ -n "$existing_mnt" ]; then
+        if [ -f "$existing_mnt/EFI/tilo-staging/handoff.json" ]; then
+          esp_dev="$dev"
+          break
+        fi
+      else
+        probe_mnt="$(mktemp -d /run/tilo-plan-failure-probe.XXXXXX)"
+        if mount -t vfat -o ro -- "$dev" "$probe_mnt" 2>/dev/null; then
+          if [ -f "$probe_mnt/EFI/tilo-staging/handoff.json" ]; then
+            esp_dev="$dev"
+          fi
+          umount -- "$probe_mnt" 2>/dev/null || true
+        fi
+        rmdir -- "$probe_mnt" 2>/dev/null || true
+        [ -n "$esp_dev" ] && break
+      fi
+    done < <(lsblk -lnpo NAME,TYPE,FSTYPE 2>/dev/null || true)
+  fi
+  [ -n "$esp_dev" ] && [ -b "$esp_dev" ] || die "staging ESP partition not found"
+  target_mnt=""
+  mount_opts=""
+  if read -r target_mnt mount_opts < <(findmnt -rn -o TARGET,OPTIONS -S "$esp_dev" 2>/dev/null | head -n 1); then
+    if ! printf '%s\n' "$mount_opts" | grep -Eq '(^|,)rw(,|$)'; then
+      mount -o remount,rw -- "$target_mnt" || die "could not remount staging ESP read-write"
+      remounted_ro_target="$target_mnt"
+    fi
+  else
+    esp_mnt="$(mktemp -d /run/tilo-plan-failure-esp.XXXXXX)"
+    mount -t vfat -o rw -- "$esp_dev" "$esp_mnt" || die "could not mount staging ESP read-write"
+    target_mnt="$esp_mnt"
+  fi
+  mkdir -p -- "$target_mnt/EFI/tilo-staging"
+  dest="$target_mnt/EFI/tilo-staging/last-failure.txt"
+  cat -- "$diag_tmp" > "$dest"
+  sync -f -- "$dest" 2>/dev/null || sync
+  sync
+  printf 'wrote %s\n' "$dest"
+  exit 0
+fi
+
 # --- parse args --------------------------------------------------------------
 DISK=""
 USERNAME=""

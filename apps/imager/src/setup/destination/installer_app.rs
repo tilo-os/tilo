@@ -1805,6 +1805,12 @@ impl InstallerApp {
         self.dirty_structure = true;
     }
 
+    pub(crate) fn staging_esp_partuuid(&self) -> Option<&str> {
+        self.internal_handoff
+            .as_ref()
+            .map(|handoff| handoff.staging_esp.partuuid.as_str())
+    }
+
     pub(crate) fn reboot_after_plan_failure(&mut self) -> bool {
         self.run_power(PowerAction::Reboot)
     }
