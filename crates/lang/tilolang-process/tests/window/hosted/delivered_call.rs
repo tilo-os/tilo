@@ -626,3 +626,54 @@ fn an_agents_link_is_announced_and_the_persons_keys_stay_where_they_type() {
         "Show shows the pin the link named, opened as no press: {texts:?}"
     );
 }
+
+// USER REQUIREMENT: a program's act on a window with no workspace is no press of the person's:
+// what it made is announced, and their keys keep landing where they type.
+#[test]
+fn a_programs_press_on_a_local_window_is_announced_and_the_keys_stay_where_they_type() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::local(HANDMADE, "ada");
+    session.stage("two books");
+    session.settle();
+    let title = session.field("title");
+    session.window.click_at(title.0, title.1);
+    session.settle();
+    session.window.type_text(" one");
+    session.settle();
+    let before = session.instance().instance().level_resources();
+    // An accessibility action carries no press the compositor proves.
+    let button = session.window.node_named("New book").expect("New book").0;
+    session
+        .window
+        .a11y_action(button, &ui::a11y::Action::Activate);
+    session.settle();
+    session.window.type_text(" two");
+    session.settle();
+    let texts = labels(&mut session);
+    assert!(
+        texts.iter().any(|text| text.starts_with("Untitled")),
+        "the book is made: {texts:?}"
+    );
+    assert_eq!(
+        session.instance().instance().level_resources(),
+        before,
+        "the window stays on the page the person types in"
+    );
+    assert_eq!(
+        session.window.keyboard_field().as_deref(),
+        Some("Title"),
+        "the field they type in keeps the keyboard"
+    );
+    let Some(tilo_app_window::Value::Text(typed)) = session.field_value("title") else {
+        panic!("the title holds text");
+    };
+    assert!(
+        typed.contains(" one") && typed.contains(" two"),
+        "every key they typed is in the title: {typed:?}"
+    );
+    let notice = ui::window_toolbar::notice().expect("the window's bar says what opened");
+    assert_eq!(
+        notice.text, "Opened Untitled",
+        "it names the book: {notice:?}"
+    );
+}

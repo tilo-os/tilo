@@ -6817,6 +6817,15 @@ impl Hosted {
         match ran {
             // A press that ran as a call waits as that call, kept with the rest of it.
             Ok(Ran::Waits { .. }) if call.is_some() => {}
+            // A press no serial proves at a window with no broker (a program's act on it, an
+            // accessibility action) is no press of the person's: what it made opens aside.
+            Ok(Ran::Done(output)) if serial.is_none() && self.connection.is_local() => {
+                if self.is_primary(&address)
+                    && let Some(made) = output.resources.first()
+                {
+                    self.instance.opens_aside(made.clone());
+                }
+            }
             // The person pressed it at the window.
             Ok(Ran::Done(output)) => self.show_answer(&address, &output, true, Some(press)),
             // It calls another app and waits on the answer: the run goes on when it comes. A
