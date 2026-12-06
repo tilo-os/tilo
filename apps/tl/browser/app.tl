@@ -3416,6 +3416,7 @@ view page_window(b: Browser) {
                     "No page is open",
                     message: "Open a page to browse: its address, or what to search for.",
                     icon: .globe,
+                    action: "New page",
                 ) {
                     on act: new_page(b)
                 }
@@ -3780,7 +3781,13 @@ view page_progress(p: Page) {
 /// shown.
 view page_body(b: Browser, p: Page, failed: State<Text>) {
     if failed != "" {
-        ui.EmptyState("This page could not be shown", message: failed, icon: .globe, error: true) {
+        ui.EmptyState(
+            "This page could not be shown",
+            message: failed,
+            icon: .globe,
+            error: true,
+            action: "Try again",
+        ) {
             on act: set(failed, "")
         }
     } else {
@@ -4338,7 +4345,9 @@ view download_list(b: Browser, query: Text) {
         ui.Scroll(fill_height: true) {
             stack {
                 for d in found {
-                    ui.ListRow(title: d.name, secondary: d.url, mark: .download)
+                    ui.ListRow(title: d.name, secondary: d.url, mark: .download) {
+                        on activate: go(b, d.url)
+                    }
                 }
             }
         }
@@ -4367,17 +4376,31 @@ view extension_list(b: Browser, query: Text) {
 
 /// A page's row in the library: what it was called, where it is and when it was last read.
 view visit_row(v: Visit) {
-    ui.ListRow(title: v.title, secondary: v.url, mark: .clock)
+    let b = root Browser
+    ui.ListRow(title: v.title, secondary: v.url, mark: .clock) {
+        on activate: go(b, v.url)
+    }
 }
 
 /// A page taken in from another browser, as its row in the library.
 view imported_row(v: ImportedVisit) {
-    ui.ListRow(title: v.title, secondary: v.url, mark: .cloud_download)
+    let b = root Browser
+    ui.ListRow(title: v.title, secondary: v.url, mark: .cloud_download) {
+        on activate: go(b, v.url)
+    }
 }
 
 /// A bookmark's row in the library: its name over its address.
 view bookmark_row(k: Bookmark) {
-    ui.ListRow(title: k.title, secondary: k.url, mark: .star)
+    let b = root Browser
+    ui.ListRow(title: k.title, secondary: k.url, mark: .star) {
+        on activate: go(b, k.url)
+        trailing: {
+            ui.Button("Edit", icon: .pencil, icon_only: true, role: .plain, size: .small) {
+                on press: open(k)
+            }
+        }
+    }
 }
 
 /// The folders the bookmarks stand in, each once and in the order they first stand there, the

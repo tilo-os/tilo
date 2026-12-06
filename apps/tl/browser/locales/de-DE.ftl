@@ -411,6 +411,7 @@ d-r7exe3by = Seitenfenster
     .w-browser = Browser
     .w-no-page-is-open = Keine Seite offen
     .w-open-a-page-to-browse-its = Öffne eine Seite zum Browsen: ihre Adresse oder wonach du suchst.
+    .w-new-page = Neue Seite
 
 d-vsaswu4a = Seitenansicht
     .w-downloads = Downloads
@@ -419,6 +420,7 @@ d-vsaswu4a = Seitenansicht
     .w-pause-history = Verlauf pausieren
     .w-bookmark = Lesezeichen
     .w-this-page-could-not-be-shown = Diese Seite konnte nicht gezeigt werden
+    .w-try-again = Erneut versuchen
     .w-back = Zurück
     .w-forward = Vorwärts
     .w-reload = Neu laden
@@ -533,6 +535,7 @@ d-2ow3mpb2 = Besuchszeile
 d-okndzb5z = Importierte Zeile
 
 d-qgyn4224 = Lesezeichenzeile
+    .w-edit = Bearbeiten
 
 d-b7sixoyk = Adresszeile
 
