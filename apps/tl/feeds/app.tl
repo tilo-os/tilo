@@ -290,6 +290,12 @@ destructive action unsubscribe(lib: Library, feed: Feed) (
     label: "Unsubscribe",
     did: "unsubscribed from a feed",
 ) {
+    let target = "feed:{feed.id()}"
+    for r in lib.readers {
+        if r.place == target {
+            r.place = "all"
+        }
+    }
     for a in lib.articles.filter(x -> x.feed.id() == feed.id()) {
         lib.articles.remove(a)
     }
@@ -319,6 +325,12 @@ destructive action delete_folder(lib: Library, folder: Folder) (
     label: "Delete folder",
     did: "deleted a folder",
 ) {
+    let target = "folder:{folder.id()}"
+    for r in lib.readers {
+        if r.place == target {
+            r.place = "all"
+        }
+    }
     for feed in lib.feeds.filter(f -> f.folder == .some(folder)) {
         feed.folder = .none
     }
@@ -359,7 +371,7 @@ action mark_read(lib: Library, place: Text = "") (
 /// Marks an article read, or unread.
 action set_read(a: Article, read: Bool = not a.read) (
     icon: .mail,
-    label: if read { "Mark as unread" } else { "Mark as read" },
+    label: if read { "Mark as read" } else { "Mark as unread" },
 ) {
     a.read = read
 }
@@ -367,7 +379,7 @@ action set_read(a: Article, read: Bool = not a.read) (
 /// Stars an article, or takes the star back.
 action star(a: Article, starred: Bool = not a.starred) (
     icon: .star,
-    label: if starred { "Remove star" } else { "Star article" },
+    label: if starred { "Star article" } else { "Remove star" },
     on: a.starred,
 ) {
     a.starred = starred
@@ -724,8 +736,9 @@ fn place_articles(lib: Library, place: Text) -> List<Article> {
         lib.articles.filter(a -> a.feed.id() == id).sort_by(.published, desc)
     } else if place.starts_with("folder:") {
         let id = place.slice(7, place.len())
-        let folder = lib.folders.find(f -> f.id() == id)
-        lib.articles.filter(a -> a.feed.folder == folder).sort_by(.published, desc)
+        if let folder = lib.folders.find(f -> f.id() == id) {
+            lib.articles.filter(a -> a.feed.folder == .some(folder)).sort_by(.published, desc)
+        } else { [] }
     } else if place.starts_with("tag:") {
         let tag = place.slice(4, place.len())
         lib.articles.filter(a -> a.tags.contains(tag)).sort_by(.published, desc)
