@@ -3246,7 +3246,7 @@ fn only_the_persons_root_signs_these_device_actions() {
 /// Log the computer `key` in with `ticket`, on the profile below `dir`, and answer the device it
 /// became, the workspace service its daemon starts again running as it, and the key it files as
 /// the device with, which its device actions sign as while the lock lives.
-async fn logged_in_computer(
+pub(super) async fn logged_in_computer(
     ticket: &str,
     dir: &std::path::Path,
     key: &SigningKey,
