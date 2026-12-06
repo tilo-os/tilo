@@ -75,12 +75,12 @@ pub(super) fn settling(
 ) -> super::first_workspace::Settling {
     // A device that comes to hold their own workspace after its daemon started — one whose copy
     // arrives later — is settled by that hold, not only by a call that reaches the workspace.
-    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-        runtime.spawn(super::first_workspace::settle_as_workspaces_arrive(
-            Arc::clone(first),
-            workspaces.copies().clone(),
-        ));
-    }
+    let runtime =
+        tokio::runtime::Handle::try_current().unwrap_or_else(|_| tilo_rt::part().handle().clone());
+    runtime.spawn(super::first_workspace::settle_as_workspaces_arrive(
+        Arc::clone(first),
+        workspaces.copies().clone(),
+    ));
     let workspaces = Arc::downgrade(workspaces);
     let (asked, tickets, cert) = (Arc::downgrade(asked), Arc::downgrade(tickets), cert.clone());
     Arc::new(move || {
@@ -104,8 +104,9 @@ pub(super) fn settling(
             // Their workspaces, listed now that theirs is held: what this device offers their
             // keys, and what their own tilo reads.
             drop(workspaces.workspaces());
-            super::first_workspace::hold_person(workspaces.copies(), &cert).await?;
             asked.serve_at_root(&workspaces, (*tickets).clone());
+            tracing::info!(workspace = %own, "serving at-root asks for person's workspace");
+            super::first_workspace::hold_person(workspaces.copies(), &cert).await?;
             Ok(true)
         })
     })

@@ -731,19 +731,30 @@ impl Workspaces {
     async fn asked_at_root(&self) -> Vec<KeptAsk> {
         let mut kept = std::mem::take(&mut *self.inner.unkept_asks.lock_recover());
         for workspace in self.ids().await {
-            if let Ok(Some(bytes)) = self
+            match self
                 .resource_document(
                     &workspace.to_string(),
                     WORKSPACE_INVOCATIONS_PROVIDER,
                     RECORD,
                 )
                 .await
-                && let Ok(calls) = read(&bytes)
             {
-                // What this device waits on itself is its own to read and forget.
-                kept.extend(calls.into_iter().filter(|call| {
-                    call.dispatch == AT_ROOT && !self.awaits_at_root(call.request.invocation)
-                }));
+                Ok(Some(bytes)) => match read(&bytes) {
+                    Ok(calls) => {
+                        // What this device waits on itself is its own to read and forget.
+                        kept.extend(calls.into_iter().filter(|call| {
+                            call.dispatch == AT_ROOT
+                                && !self.awaits_at_root(call.request.invocation)
+                        }));
+                    }
+                    Err(error) => {
+                        tracing::warn!(%workspace, %error, "the record of asked calls for the root does not read");
+                    }
+                },
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%workspace, %error, "the record of asked calls for the root could not be opened");
+                }
             }
         }
         kept
