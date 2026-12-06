@@ -67,6 +67,9 @@ view shell_view(a: Layout) screen "Desktop shell" {
             ui.MenuItem("Overview", icon: .layout_grid) {
                 on choose: session.overview()
             }
+            ui.MenuItem("Style settings", icon: .settings) {
+                on choose: open_style_settings(shell)
+            }
         }
         // The chosen style's own settings, over whatever the style drew: the system's one
         // settings place for a style, opened from the bar's style menu (`style_menu`,
@@ -164,7 +167,7 @@ view bar() {
                 and (wide or not part_gives_way(part, roomy))
                 and (not elsewhere or part_keeps_compact(part.kind))
                 and not (part.kind == .people and nobody)
-                and (not frames_style() or canvas_keeps(part)) {
+                and (not frames_style() or canvas_keeps(part) or s.tuned) {
                 ui.DragItem(
                     part,
                     title: part_name(part.kind),
@@ -174,7 +177,21 @@ view bar() {
                         .trailing
                     } else if part.kind == .spacer { .space } else { .leading },
                 ) {
-                    bar_part(part, narrow, compact, wide)
+                    if part.kind == .spacer {
+                        bar_part(part, narrow, compact, wide)
+                    } else {
+                        layers {
+                            ui.ContextMenu {
+                                ui.MenuItem("Hide {part_name(part.kind)}", icon: .eye_off) {
+                                    on choose: show_part(s, part, on: false)
+                                }
+                                ui.MenuItem("Style settings", icon: .settings) {
+                                    on choose: open_style_settings(s)
+                                }
+                            }
+                            bar_part(part, narrow, compact, wide)
+                        }
+                    }
                 }
             }
         }

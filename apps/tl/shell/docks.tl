@@ -61,29 +61,35 @@ view dock_run(s: Shell) {
             dock_running_tiles(s, running, vertical: true, to_end: s.dock_edge == .right)
         }
     } else if across {
-        scroll(axis: .horizontal) {
-            row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
-                ui.DragRun(
-                    axis: .horizontal,
-                    align: if s.dock_edge == .top { .start } else { .end },
-                ) {
-                    trailing: {
-                        clock_or_news(space.compact, bar_is_narrow(space.width))
-                        bell()
-                    }
-                    on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                    for item in s.dock_items {
-                        if item.pinned or s.dock_running {
-                            ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: if item.key == "launcher" {
-                                    device.show_surface(device.overlays, surface: "launcher")
-                                } else { open_item(s, item.key) }
-                                dock_tile(s, item)
+        row(fill, gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
+            scroll(axis: .horizontal, fill) {
+                row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
+                    ui.DragRun(
+                        axis: .horizontal,
+                        align: if s.dock_edge == .top { .start } else { .end },
+                    ) {
+                        on drop(moved: DockItem, at: Int): place_item(s, moved, at)
+                        for item in s.dock_items {
+                            if item.pinned or s.dock_running {
+                                ui.DragItem(item, title: dock_item_name(item)) {
+                                    on activate: if item.key == "launcher" {
+                                        device.show_surface(device.overlays, surface: "launcher")
+                                    } else { open_item(s, item.key) }
+                                    dock_tile(s, item)
+                                }
                             }
                         }
                     }
+                    dock_running_tiles(s, running, vertical: false, to_end: s.dock_edge != .top)
                 }
-                dock_running_tiles(s, running, vertical: false, to_end: s.dock_edge != .top)
+            }
+            row(gap: .tight, align: .center) {
+                ui.Button("Style settings", icon: .settings, icon_only: true, role: .plain) {
+                    on press: open_style_settings(s)
+                }
+                clock_or_news(space.compact, bar_is_narrow(space.width))
+                bell()
+                person_menu()
             }
         }
     } else {
@@ -211,21 +217,39 @@ view dock_tile(s: Shell, item: DockItem) {
         zoom: if s.dock_zoom { s.dock_zoom_amount } else { 0.0 },
         axis: if access { .vertical } else { .horizontal },
     ) {
-        ui.Button(
-            name,
-            icon: item.icon,
-            icon_only: true,
-            role: .plain,
-            size: if s.dock_size == .small {
-                .small
-            } else if s.dock_size == .large { .large } else { .regular },
-            count: item.badge,
-            dot: item.attention,
-            alert: item.attention,
-        ) {
-            on press: if item.key == "launcher" {
-                device.show_surface(device.overlays, surface: "launcher")
-            } else { open_item(s, item.key) }
+        layers {
+            ui.ContextMenu {
+                if item.key != "launcher" {
+                    if let held = s.dock_items.find(i -> i.key == item.key) {
+                        ui.MenuItem("Remove from the dock", icon: .pin) {
+                            on choose: unpin(s, held)
+                        }
+                    } else {
+                        ui.MenuItem("Pin to the dock", icon: .pin) {
+                            on choose: pin(s, key: item.key, title: item.title, icon: item.icon)
+                        }
+                    }
+                }
+                ui.MenuItem("Style settings", icon: .settings) {
+                    on choose: open_style_settings(s)
+                }
+            }
+            ui.Button(
+                name,
+                icon: item.icon,
+                icon_only: true,
+                role: .plain,
+                size: if s.dock_size == .small {
+                    .small
+                } else if s.dock_size == .large { .large } else { .regular },
+                count: item.badge,
+                dot: item.attention,
+                alert: item.attention,
+            ) {
+                on press: if item.key == "launcher" {
+                    device.show_surface(device.overlays, surface: "launcher")
+                } else { open_item(s, item.key) }
+            }
         }
     }
 }

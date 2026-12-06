@@ -121,26 +121,50 @@ view style_settings_body() {
         // The same switch the bar's menu and the viewing's own settings page offer, by the same
         // `show_style`: one action, whichever of them a person presses.
         style_switch(viewing)
-        if chosen == "so.tilo.shell:desktop" {
-            desktop_style_settings(s)
-        } else if chosen == "so.tilo.shell:strips" {
+        if chosen == "so.tilo.shell:strips" {
             strips_style_settings(s)
         } else if chosen == "so.tilo.shell:frames" {
             frames_style_settings(s)
         } else if chosen == "so.tilo.shell:frameless" {
             frameless_style_settings(s)
-        } else if let declared = styles.installed.offered.find(x -> x.style == chosen) {
-            // A style another package declares: its own settings are its own document's, which the
-            // system cannot read (`shell.md` §6: "A style an agent writes gets settings the same
-            // way: by declaring actions on its own document"). Its description stands here, and
-            // Settings opens it.
-            ui.Text(
-                "{style_label(declared)} comes from {declared.package}, and its settings are its package's own.",
-                role: .caption,
-                secondary: true,
-            )
+        } else if chosen != "so.tilo.shell:desktop" {
+            if let declared = styles.installed.offered.find(x -> x.style == chosen) {
+                // A style another package declares: its own settings are its own document's, which
+                // the system cannot read (`shell.md` §6: "A style an agent writes gets settings the
+                // same way: by declaring actions on its own document").
+                ui.Text(
+                    "{style_label(declared)} comes from {declared.package}, and its settings are its package's own.",
+                    role: .caption,
+                    secondary: true,
+                )
+            }
         }
+        // Chrome presets and orthogonal bar/dock/window-decoration controls are available on
+        // every spatial style so a person can freely mix-and-match without an agent.
+        chrome_preset_strip(s)
+        desktop_style_settings(s)
         theme_settings()
+    }
+}
+
+/// Compact one-click chrome preset selector ("Tilo", "Like macOS", "Like Windows", "Like GNOME",
+/// "Traditional desktop", "Minimal") with "Custom, based on X" status and Reset.
+view chrome_preset_strip(s: Shell) {
+    stack(gap: .tight) {
+        row(gap: .related, align: .center) {
+            ui.Text(access(s), role: .subheading)
+            if s.tuned {
+                spacer
+                button(reset(s))
+            }
+        }
+        ui.ToggleGroup(caption: "Chrome preset", fill: true) {
+            for preset in cases(ChromePreset) {
+                ui.Segment(preset_title(preset), chosen: s.preset == preset and not s.tuned) {
+                    on press: apply(s, preset)
+                }
+            }
+        }
     }
 }
 
@@ -200,10 +224,31 @@ view theme_settings() {
 /// strip of choices that sets it, so what a person changes stands beside what it changes.
 view desktop_style_settings(s: Shell) {
     stack(gap: .related) {
+        ui.ToggleGroup(caption: "Window buttons", fill: true) {
+            for style in cases(WindowButtons) {
+                ui.Segment(style.label(), chosen: s.window_buttons == style) {
+                    on press: set_window_buttons(s, style)
+                }
+            }
+        }
         // A toggle carries its setting's name beside its switch and the whole row turns it, so the
         // row is the toggle alone: a text of the name beside it would say the setting twice, and
         // the two would meet at the panel's width.
         toggle("Show the top bar", bind: s.bar_shown)
+        ui.ToggleGroup(caption: "Bar edge", fill: true) {
+            for edge in [Edge.top, Edge.bottom] {
+                ui.Segment(edge.label(), chosen: s.bar_edge == edge) {
+                    on press: bar_on(s, edge)
+                }
+            }
+        }
+        ui.ToggleGroup(caption: "Bar fit", fill: true) {
+            for fit in cases(Fit) {
+                ui.Segment(fit.label(), chosen: s.bar_fit == fit) {
+                    on press: set_bar_fit(s, fit)
+                }
+            }
+        }
         ui.ToggleGroup(caption: "Bar size", fill: true) {
             for size in cases(Size) {
                 ui.Segment(size.label(), chosen: s.bar_size == size) {
@@ -219,6 +264,13 @@ view desktop_style_settings(s: Shell) {
             for edge in cases(Edge) {
                 ui.Segment(edge.label(), chosen: s.dock_edge == edge) {
                     on press: dock_on(s, edge)
+                }
+            }
+        }
+        ui.ToggleGroup(caption: "Dock fit", fill: true) {
+            for fit in cases(Fit) {
+                ui.Segment(fit.label(), chosen: s.dock_fit == fit) {
+                    on press: set_dock_fit(s, fit)
                 }
             }
         }

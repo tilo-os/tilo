@@ -488,6 +488,8 @@ d-72tgr4px = Uhr
 
 d-3ezewqgy = Leiste
     .w-top-bar = Obere Leiste
+    .w-hide = { $part_name } ausblenden
+    .w-style-settings = Stileinstellungen
 
 d-pvl6wwx6 = Leistenteil
     .w-tilo = Tilo
@@ -662,11 +664,15 @@ d-6a3axsap = Oberfläche
 d-ojscef66 = Dock
 
 d-lwre5gd7 = Dock-Lauf
+    .w-style-settings = Stileinstellungen
 
 d-fr6w4hgp = Kacheln laufender Apps
 
 d-lwt7iwsj = Dock-Kachel
     .w-new = { $title }, { $badge } neu
+    .w-remove-from-the-dock = Aus dem Dock entfernen
+    .w-pin-to-the-dock = An das Dock anheften
+    .w-style-settings = Stileinstellungen
 
 d-dpqvjh2f = Launcher
     .w-row = Zeile
@@ -1242,10 +1248,14 @@ d-htrvh33d = Stilbereich
     .w-close = Schließen
 
 d-tcyusdmx = Einstellungen des Desktopstils
+    .w-window-buttons = Fensterschaltflächen
     .w-show-the-top-bar = Obere Leiste zeigen
+    .w-bar-edge = Leistenkante
+    .w-bar-fit = Leistenform
     .w-bar-size = Größe der Leiste
     .w-show-the-dock = Dock zeigen
     .w-dock-edge = Dock-Kante
+    .w-dock-fit = Dock-Form
     .w-dock-size = Dock-Größe
     .w-magnify-the-item-under-the-pointer = Den Eintrag unter dem Zeiger vergrößern
     .w-magnification = Vergrößerung
@@ -1298,6 +1308,7 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-invite-someone = Jemanden einladen
     .w-workspace-settings = Einstellungen des Arbeitsbereichs
     .w-overview = Übersicht
+    .w-style-settings = Stileinstellungen
 
 d-54b5rqo4 = Zeilen der Shell
     .w-no-window-here-yet = Noch kein Fenster hier
@@ -2869,3 +2880,27 @@ d-o7vjltts = Schrittfrage
 d-kk4alxga = Vorwärts
 
 d-3lu6wcs3 = Fenster
+
+d-d2tips34 = Fensterschaltflächen
+    .doc = Stil der Fensterschaltflächen, unabhängig vom räumlichen Stil und der Voreinstellung.
+
+d-cejnvssb-filter-window_buttons = Fensterschaltflächen
+
+d-ksbfm452 = Fensterschaltflächen
+    .doc = Wie Fensterschaltflächen aussehen und sich verhalten.
+
+d-kljco3ih = Tilo
+
+d-sf6xs5px = macOS
+
+d-p37d3si3 = Windows
+
+d-i6oxjfyl = Rahmenlos
+
+d-e6imeztb = Fensterschaltflächen
+    .doc = Wählt den Stil der Fensterschaltflächen unabhängig von der Voreinstellung.
+
+d-e6imeztb-style = Stil
+
+d-emz6ohhw = Voreinstellungsleiste
+    .w-chrome-preset = Voreinstellung

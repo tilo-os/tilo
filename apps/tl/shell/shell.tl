@@ -56,7 +56,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                 gap: if bar_shows(s) and s.bar_fit != .full { .related } else { .sibling },
                 fill,
             ) {
-                if bar_shows(s) {
+                if bar_shows(s) and s.bar_edge == .top {
                     bar_on_edge(s, traditional)
                 }
                 if side_takes_room {
@@ -78,6 +78,9 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     band {
                         content
                     }
+                }
+                if bar_shows(s) and s.bar_edge != .top {
+                    bar_on_edge(s, traditional)
                 }
             }
             if dock_takes_room {

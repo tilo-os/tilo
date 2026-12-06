@@ -72,6 +72,19 @@ enum Size {
     large
 }
 
+/// How window frame controls look and behave: Tilo's own strip controls, macOS-style buttons,
+/// Windows-style minimize/maximize/close, or frameless (controls hidden until hovered/menu).
+enum WindowButtons {
+    /// Tilo
+    tilo
+    /// macOS
+    macos
+    /// Windows
+    windows
+    /// Frameless
+    frameless
+}
+
 /// One part a person can put on the top bar, in their order. The case's icon is the glyph the
 /// settings and the drag ghost show for it.
 enum BarPartKind {
@@ -164,6 +177,9 @@ type Shell {
     /// Strips: whether a strip of several places shows its tab bar. Off, the strip shows the
     /// place in front alone and the others are reached by the window's own menu.
     strips_tabs: Bool = true
+    /// Window decoration button style: independent of spatial style and bar/dock preset so a
+    /// person can mix-and-match any window frame style with any layout.
+    window_buttons: WindowButtons = .tilo
     /// Frames: whether a place let go on the canvas lands on the style's grid, so frames line
     /// up as they are placed. Off, a place stays exactly where it was let go.
     frames_snap: Bool = true
@@ -292,6 +308,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = false
+        s.window_buttons = .tilo
     } else if layout == .macos {
         s.bar_shown = true
         s.bar_edge = .top
@@ -308,6 +325,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = true
+        s.window_buttons = .macos
     } else if layout == .windows {
         s.bar_shown = false
         s.dock_shown = true
@@ -319,6 +337,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = false
+        s.window_buttons = .windows
     } else if layout == .windows_desktop {
         s.bar_shown = true
         s.bar_edge = .top
@@ -335,6 +354,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = true
+        s.window_buttons = .macos
     } else if layout == .gnome {
         s.bar_shown = true
         s.bar_edge = .top
@@ -346,6 +366,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_showing = .always
         s.dock_running = true
         s.dock_launcher = true
+        s.window_buttons = .tilo
     } else {
         s.bar_shown = true
         s.bar_edge = .top
@@ -353,10 +374,16 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.bar_finish = .translucent
         s.bar_showing = .edge_reveal
         s.bar_size = .small
-        s.dock_shown = false
+        s.dock_shown = true
         s.dock_showing = .edge_reveal
         s.dock_running = true
         s.dock_launcher = true
+        s.window_buttons = .frameless
+    }
+    if s.dock_launcher and not s.dock_items.any(i -> i.key == "launcher") {
+        let launcher = DockItem(key: "launcher", icon: "layout-grid")
+        s.dock_items.insert(launcher)
+        s.dock_items.move(launcher, to: 0)
     }
     if (layout == .macos or layout == .windows_desktop)
         and not s.bar_parts.any(p -> p.kind == BarPartKind.app_menu) {
@@ -366,6 +393,16 @@ primary action apply(s: Shell, layout: ChromePreset) (
             s.bar_parts.move(brand, after: after)
         }
     }
+}
+
+/// Chooses the window frame decoration button style independently of the chrome preset.
+action set_window_buttons(s: Shell, style: WindowButtons) (
+    icon: .app_window,
+    label: "Window buttons",
+    group: "Windows",
+) {
+    s.window_buttons = style
+    s.tuned = true
 }
 
 /// Puts the focused app's menus on the bar, after the system's: what the app in front can do
@@ -578,6 +615,7 @@ action place_item(s: Shell, item: DockItem, position: Int) (icon: .arrow_up_down
         s.dock_items.insert(made)
         s.dock_items.move(made, to: position)
     }
+    s.tuned = true
 }
 
 /// Pins a resource or an app to the dock, before `next` (or at the end when no neighbour is
@@ -614,7 +652,9 @@ action unpin(s: Shell, item: DockItem) (icon: .pin, label: "Remove from the dock
 /// screen edge — reveals either, and neither shows while a window covers it and the pointer is
 /// elsewhere.
 fn shows(when: Showing, reached: Bool, covered: Bool) -> Bool {
-    if when == .always { true } else if when == .no_overlap { not covered } else { reached }
+    if when == .always {
+        true
+    } else if when == .no_overlap { not covered or reached } else { reached }
 }
 
 /// What one display says of its own edges: whether the pointer is at its top or bottom edge, and
@@ -700,6 +740,6 @@ fn bar_is_traditional(s: Shell) -> Bool {
 fn dock_shows(s: Shell) -> Bool {
     let edges = edges_here()
     s.dock_shown
-        and (not frames_style() or bar_is_traditional(s))
+        and (not frames_style() or bar_is_traditional(s) or s.tuned)
         and shows(s.dock_showing, edges.dock_reached, edges.dock_covered)
 }
