@@ -219,7 +219,9 @@ async fn write(workspaces: &Workspaces, change: Change) -> Result<(), String> {
                 let arrived = async {
                     loop {
                         match writes.recv().await {
-                            Ok(write) if write.workspace != workspace => {}
+                            Ok(write)
+                                if write.workspace != workspace
+                                    || write.app != WORKSPACE_INVOCATIONS_PROVIDER => {}
                             Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                                 return true;
                             }
@@ -602,15 +604,23 @@ impl Workspaces {
                 }
                 reached |= kept.seen.is_some() || kept.taken.is_some();
             }
-            tokio::select! {
-                write = writes.recv() => match write {
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => {
-                        break NotAtRoot::Unkept("this device stopped".to_owned());
-                    }
-                },
-                () = reach.as_mut(), if !reached => break NotAtRoot::Unreached(reached_within),
-                () = answer.as_mut() => break NotAtRoot::Unanswered(answered_within),
+            let next = loop {
+                tokio::select! {
+                    write = writes.recv() => match write {
+                        Ok(write)
+                            if write.workspace != workspace
+                                || write.app != WORKSPACE_INVOCATIONS_PROVIDER => {}
+                        Ok(_) | Err(RecvError::Lagged(_)) => break None,
+                        Err(RecvError::Closed) => {
+                            break Some(NotAtRoot::Unkept("this device stopped".to_owned()));
+                        }
+                    },
+                    () = reach.as_mut(), if !reached => break Some(NotAtRoot::Unreached(reached_within)),
+                    () = answer.as_mut() => break Some(NotAtRoot::Unanswered(answered_within)),
+                }
+            };
+            if let Some(ended) = next {
+                break ended;
             }
         };
         // Ended here: the record says so, so no device that keeps the root takes it up after.
@@ -653,12 +663,17 @@ impl Workspaces {
             }) {
                 return true;
             }
-            tokio::select! {
-                write = writes.recv() => match write {
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return false,
-                },
-                () = within.as_mut() => return false,
+            loop {
+                tokio::select! {
+                    write = writes.recv() => match write {
+                        Ok(write)
+                            if write.workspace != workspace
+                                || write.app != WORKSPACE_INVOCATIONS_PROVIDER => {}
+                        Ok(_) | Err(RecvError::Lagged(_)) => break,
+                        Err(RecvError::Closed) => return false,
+                    },
+                    () = within.as_mut() => return false,
+                }
             }
         }
     }
