@@ -75,13 +75,32 @@ view guide_keys(g: device.ShortcutGuide) {
                     ui.Text(r.label, role: .caption)
                     row(gap: .related, align: .center) {
                         if r.keys.is_empty() {
-                            ui.Text(g.words.unassigned, role: .caption, secondary: true)
+                            if let act = r.action {
+                                ui.Button(g.words.unassigned, size: .small, role: .plain) {
+                                    on press: device.listen(g, action: act)
+                                }
+                            } else {
+                                ui.Text(g.words.unassigned, role: .caption, secondary: true)
+                            }
                         }
                         for k in r.keys {
                             if k.alternative {
                                 ui.Text("/", role: .caption, secondary: true)
                             }
-                            ui.InputHint(k.keys)
+                            if let act = r.action {
+                                ui.InputHint(k.keys, label: r.label) {
+                                    on press: device.listen(g, action: act)
+                                }
+                            } else {
+                                ui.InputHint(k.keys)
+                            }
+                        }
+                        if r.changed {
+                            if let act = r.action {
+                                ui.Button(g.words.reset, size: .small) {
+                                    on press: device.reset(g, first: act, second: act)
+                                }
+                            }
                         }
                     }
                 }

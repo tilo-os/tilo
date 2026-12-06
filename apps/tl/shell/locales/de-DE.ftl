@@ -514,6 +514,8 @@ d-pvl6wwx6 = Leistenteil
     .w-redo-layout-change = Layoutänderung wiederholen
     .w-settings = Einstellungen
     .w-about-this-computer = Über diesen Computer
+    .w-open = Öffnen
+    .w-show-menu = Menü zeigen
     .w-open-your-card = { $ask }: deine Karte öffnen
     .w-open-your-card-2 = { $person }: deine Karte öffnen
     .w-you-open-your-card = Du: deine Karte öffnen
@@ -809,6 +811,7 @@ d-7gaoxgif = Bedienelemente einer Kante
 
 d-rcjzvfxp = Übersicht
     .w-overview = Übersicht
+    .w-new-strip = Neuer Streifen
     .w-new-workspace = Neuer Arbeitsbereich
     .w-join-a-workspace = Einem Arbeitsbereich beitreten
     .w-search-windows = Fenster durchsuchen

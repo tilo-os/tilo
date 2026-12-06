@@ -405,18 +405,49 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
                 row(gap: .related, align: .center) {
                     for item in device.tray.items {
                         // A press opens the item's window, or its menu when it is one: the app's
-                        // own, placed by the app. The app's unread count rides the control, and a
-                        // pulsing mark says it wants the person.
-                        ui.Button(
-                            item.title,
-                            role: .bar,
-                            size: if shell.bar_size == .small {
-                                .small
-                            } else if shell.bar_size == .large { .large } else { .regular },
-                            count: item.badge,
-                            alert: item.attention,
-                        ) {
-                            on press: device.open_tray_item(device.tray, key: item.key)
+                        // own, placed by the app. Right-clicking opens its dbusmenu entries (or
+                        // asks the app for its context menu). The app's unread count rides the
+                        // control, and a pulsing mark says it wants the person.
+                        layers {
+                            ui.ContextMenu {
+                                if item.menu_entries.is_empty() {
+                                    ui.MenuItem("Open", icon: .external_link) {
+                                        on choose: device.open_tray_item(device.tray, key: item.key)
+                                    }
+                                    ui.MenuItem("Show menu", icon: .menu) {
+                                        on choose: device.context_menu_tray_item(
+                                            device.tray,
+                                            key: item.key,
+                                        )
+                                    }
+                                } else {
+                                    for entry in item.menu_entries {
+                                        ui.MenuItem(
+                                            entry.label,
+                                            disabled: not entry.enabled,
+                                            checked: entry.toggled == .some(true),
+                                        ) {
+                                            on choose: device.choose_tray_menu(
+                                                device.tray,
+                                                key: item.key,
+                                                entry_id: entry.entry_id,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            ui.Button(
+                                item.title,
+                                icon: if item.menu { .menu } else { .app_window },
+                                role: .bar,
+                                size: if shell.bar_size == .small {
+                                    .small
+                                } else if shell.bar_size == .large { .large } else { .regular },
+                                count: item.badge,
+                                alert: item.attention,
+                            ) {
+                                on press: device.open_tray_item(device.tray, key: item.key)
+                            }
                         }
                     }
                 }

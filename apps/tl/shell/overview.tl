@@ -25,6 +25,9 @@ view overview() {
                 ui.Text("Overview", role: .heading)
                 ui.Text(front_workspace_name(), role: .caption, secondary: true)
                 spacer
+                ui.Button("New strip", icon: .plus, size: .small) {
+                    on press: session.new_strip()
+                }
                 ui.Button("New workspace", icon: .plus, size: .small) {
                     on press: session.new_workspace()
                 }
