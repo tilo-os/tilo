@@ -1025,7 +1025,7 @@ const CONTROL_IN_APP_ONLY: &str = "The control protocol is served here to a prog
 /// Tell a control client it is served nothing here, in the control protocol's own framing, then
 /// let it go.
 fn refuse_control(mut stream: UnixStream, message: &str) {
-    let reply = serde_json::json!({"err": {
+    let reply = serde_json::json!({"error": {
         "code": "not_allowed",
         "message": message,
     }});

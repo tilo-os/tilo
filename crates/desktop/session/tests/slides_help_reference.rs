@@ -88,7 +88,7 @@ fn a_chord_sent_right_after_a_press_reaches_what_it_opened() {
     ] {
         let answer = device.ask(&op);
         assert!(
-            answer.get("err").is_none(),
+            answer.get("error").is_none(),
             "{} sends the chord: {answer}\n{}",
             device.label,
             device.diagnostic()

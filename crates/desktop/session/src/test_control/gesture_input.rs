@@ -154,9 +154,9 @@ mod tests {
     fn a_client_keeps_its_own_gestures_and_the_shell_takes_three() {
         let refused = swipe_events(&json!({"fingers": 2, "dx": 100.0, "dy": 0.0}), None)
             .expect_err("two fingers are the client's");
-        assert_eq!(refused["err"]["code"], "client_gesture");
+        assert_eq!(refused["error"]["code"], "client_gesture");
         assert!(
-            refused["err"]["message"]
+            refused["error"]["message"]
                 .as_str()
                 .is_some_and(|message| message.contains("3 or more"))
         );

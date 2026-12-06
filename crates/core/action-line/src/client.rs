@@ -633,12 +633,12 @@ fn read_answers(mut read: impl BufRead, shared: &std::sync::Weak<Shared>) {
             let refusal: Option<serde_json::Value> = serde_json::from_slice(line).ok();
             let message = refusal
                 .as_ref()
-                .and_then(|refusal| refusal.pointer("/err/message"))
+                .and_then(|refusal| refusal.pointer("/error/message"))
                 .and_then(serde_json::Value::as_str)
                 .map_or_else(|| String::from_utf8_lossy(line).into_owned(), str::to_owned);
             let code = refusal
                 .as_ref()
-                .and_then(|refusal| refusal.pointer("/err/code"))
+                .and_then(|refusal| refusal.pointer("/error/code"))
                 .and_then(serde_json::Value::as_str);
             let why = if code == Some("not_permitted") {
                 ActionCallError::Refused { reason: message }

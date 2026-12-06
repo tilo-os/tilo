@@ -42,7 +42,7 @@ fn bar_ground(device: &Device, name: &str) -> f64 {
     let path = device.directory().join(format!("{name}.png"));
     let answer = device.ask(&json!({ "op": "snapshot", "path": path }));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} shows its display: {answer}",
         device.label
     );
@@ -83,7 +83,7 @@ fn switched(device: &Device, switch: &tilo_actions::remote::RemoteActionTarget, 
     let asked = Instant::now();
     let answer = device.act_wait(switch, &json!({ "on": on }));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} switches dark mode {on}: {answer}",
         device.label
     );

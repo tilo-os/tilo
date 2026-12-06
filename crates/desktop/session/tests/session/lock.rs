@@ -981,7 +981,7 @@ fn a_check_reads_the_lock_screen_the_displays_show_and_unlocking_puts_the_shell_
         }),
     );
     assert_eq!(
-        refused["err"]["code"], "session_locked",
+        refused["error"]["code"], "session_locked",
         "a locked session takes no picture through its development socket: {refused}"
     );
     assert!(

@@ -83,7 +83,7 @@ fn click(device: &Device, name: &str) -> Value {
 fn wheel_down(device: &Device, pixels: f64) {
     let answer = device.ask(&json!({"op": "scroll", "dx": 0.0, "dy": -pixels}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} wheels the page down: {answer}\n{}",
         device.label,
         device.diagnostic()

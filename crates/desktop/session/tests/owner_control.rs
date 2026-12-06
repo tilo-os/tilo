@@ -347,11 +347,11 @@ fn the_owner_socket_serves_the_action_model_and_the_state_it_shows() {
     for op in DEV_ONLY {
         let refused = ask(&mut session, &owner, &json!({"op": op}));
         assert_eq!(
-            refused["err"]["code"], "not_permitted",
+            refused["error"]["code"], "not_permitted",
             "{op} is not the owner's socket's: {refused}"
         );
         assert!(
-            refused["err"]["message"]
+            refused["error"]["message"]
                 .as_str()
                 .is_some_and(|message| message.contains(op)),
             "{op} is named in its refusal: {refused}"
@@ -359,7 +359,7 @@ fn the_owner_socket_serves_the_action_model_and_the_state_it_shows() {
         // The development socket is unchanged: the same op reaches what answers it.
         let dev_answer = ask(&mut session, &dev, &json!({"op": op}));
         assert_ne!(
-            dev_answer["err"]["code"], "not_permitted",
+            dev_answer["error"]["code"], "not_permitted",
             "a development session answers {op}: {dev_answer}"
         );
     }
@@ -369,12 +369,12 @@ fn the_owner_socket_serves_the_action_model_and_the_state_it_shows() {
         &owner,
         &json!({"op": "provision_test_identity"}),
     );
-    assert_eq!(minted["err"]["code"], "not_permitted", "{minted}");
+    assert_eq!(minted["error"]["code"], "not_permitted", "{minted}");
 
     // An op the protocol does not answer is unsupported on both sockets, and each names its own.
     let unknown = ask(&mut session, &owner, &json!({"op": "nonsense"}));
-    assert_eq!(unknown["err"]["code"], "unsupported", "{unknown}");
-    let message = unknown["err"]["message"].as_str().unwrap();
+    assert_eq!(unknown["error"]["code"], "unsupported", "{unknown}");
+    let message = unknown["error"]["message"].as_str().unwrap();
     assert!(!message.contains("`snapshot`"), "{unknown}");
     assert!(message.contains("`state_dump`"), "{unknown}");
 }
@@ -467,7 +467,7 @@ fn unlock_through_the_development_socket(
         &json!({"op": "snapshot", "path": locked_png.to_string_lossy()}),
     );
     assert_eq!(
-        shot["err"]["code"], "session_locked",
+        shot["error"]["code"], "session_locked",
         "a locked session takes no picture: {shot}"
     );
     assert!(

@@ -451,7 +451,7 @@ def drive_pointer(ctl: Control, hz: float, seconds: float, width: int, height: i
 
 
 def response_ok(reply: dict) -> bool:
-    return isinstance(reply, dict) and "err" not in reply
+    return isinstance(reply, dict) and "error" not in reply
 
 
 def process_cpu_ticks(pid: int) -> int:

@@ -101,7 +101,7 @@ fn appearance_setter(device: &Device) -> tilo_actions::remote::RemoteActionTarge
 fn choose(device: &Device, setter: &tilo_actions::remote::RemoteActionTarget, dark: bool) {
     let answer = device.act(setter, &json!({ "on": dark }));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} switches the appearance: {answer}\n{}",
         device.label,
         device.warnings()

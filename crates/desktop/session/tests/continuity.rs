@@ -117,7 +117,7 @@ fn a_window_moves_onto_a_screen_of_another_device() {
     // offers them once that has reached it: until then it is opened again.
     let screen = tilo_test_env::wait_for("the menu offers the phone's screen", || {
         let opened = laptop.act(&open, &json!({ "tab": tab }));
-        assert!(opened.get("err").is_none(), "the menu opens: {opened}");
+        assert!(opened.get("error").is_none(), "the menu opens: {opened}");
         if targets_ending(&laptop, "Move to display").is_empty() {
             return None;
         }
@@ -162,7 +162,7 @@ fn a_window_moves_onto_a_screen_of_another_device() {
     let phone_key = hex::encode(phone.cert.device_public_key);
     let moved = laptop.act(&move_tab, &json!({"tab": tab, "to": {"device": phone_key}}));
     assert!(
-        moved.get("err").is_none(),
+        moved.get("error").is_none(),
         "an agent moves the window as a person does: {moved}"
     );
     waited(

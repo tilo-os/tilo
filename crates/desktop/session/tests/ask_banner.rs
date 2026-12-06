@@ -755,7 +755,7 @@ fn each_answers_control_is_pressed_by_what_it_does() {
         &json!({"op": "click_named", "identity": allow}),
     );
     assert!(
-        again.get("err").is_some(),
+        again.get("error").is_some(),
         "an answer it no longer offers is refused: {again}"
     );
 

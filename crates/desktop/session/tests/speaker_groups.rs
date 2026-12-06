@@ -43,7 +43,7 @@ fn write(device: &Device, action: &str, arguments: serde_json::Value) {
     };
     let answer = device.act_wait(&target, &arguments);
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} ran {action}: {answer}\n{}",
         device.label,
         device.diagnostic()

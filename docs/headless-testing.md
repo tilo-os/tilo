@@ -263,7 +263,7 @@ Successful action (click_*, drag, key, type, modifiers, snapshot,
   {"ok":{"frame":0}}
 
 Error:
-  {"err":{"code":"unknown_target","message":"no addressable widget named ..."}}
+  {"error":{"code":"unknown_target","message":"no addressable widget named ..."}}
 ```
 
 Error codes: `parse_error` (malformed JSON or unknown command), `unknown_target`, `unavailable`, `unknown_action`, `unreadable`, `input_failed`, `stale_cursor`, `identity_exists`, `dev_image_only`, `provision_failed`.

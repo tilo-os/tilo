@@ -294,7 +294,7 @@ fn choose_from_search(
     let search = shell_action(device, SHELL_RESOURCE, LayoutEffect::SEARCH.id);
     let answer = device.act_wait(&search, &json!({"query": query}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} searches for {query}: {answer}",
         device.label
     );
@@ -318,7 +318,7 @@ fn choose_from_search(
     );
     let answer = device.act_wait(&row.expect("a row shows it"), &json!({}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} chooses {what}: {answer}",
         device.label
     );

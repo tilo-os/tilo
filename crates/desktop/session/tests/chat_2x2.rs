@@ -568,7 +568,7 @@ fn chat_opens_first_in_a_workspace_made_after_the_session_restarted() {
         &json!({"name": "Research"}),
     );
     assert!(
-        made.get("err").is_none(),
+        made.get("error").is_none(),
         "a workspace of the person's: {made}"
     );
     tilo_test_env::wait_for("Research in front", || {
@@ -604,7 +604,7 @@ fn chat_opens_on_a_device_alone_in_a_workspace_it_made_and_in_its_branch() {
         &json!({"name": "Research"}),
     );
     assert!(
-        made.get("err").is_none(),
+        made.get("error").is_none(),
         "a workspace of the person's: {made}"
     );
     let research = tilo_test_env::wait_for("Research in front", || {
@@ -617,7 +617,7 @@ fn chat_opens_on_a_device_alone_in_a_workspace_it_made_and_in_its_branch() {
         &at("so.tilo.session", "desktop:chrome", "branch-workspace"),
         &json!({"source": research, "name": "Question A"}),
     );
-    assert!(branched.get("err").is_none(), "the branch: {branched}");
+    assert!(branched.get("error").is_none(), "the branch: {branched}");
     tilo_test_env::wait_for("the branch in front", || {
         laptop.showing().filter(|shown| *shown != research)
     });
@@ -647,7 +647,7 @@ fn a_running_apps_open_is_listed_and_brings_its_window_forward() {
     // Chat runs, and its open is listed all the same.
     let open = laptop.open_target(CHAT);
     let opened = laptop.act_wait(&open, &json!({}));
-    assert!(opened.get("err").is_none(), "Chat's open: {opened}");
+    assert!(opened.get("error").is_none(), "Chat's open: {opened}");
     tilo_test_env::wait_for("Chat's window in front", || {
         chat_windows(&laptop)
             .iter()
@@ -787,7 +787,7 @@ fn action_on(device: &Device, resource: &str, action: &str) -> RemoteActionTarge
 /// output of one that succeeded and `Err` with the words of one that did not.
 fn invoke(device: &Device, action: &RemoteActionTarget, args: &Value) -> Result<Value, String> {
     let answer = device.act_wait(action, args);
-    if let Some(error) = answer.get("err") {
+    if let Some(error) = answer.get("error") {
         return Err(error["message"].as_str().unwrap_or_default().to_owned());
     }
     match answer["update"]["state"].as_str() {
@@ -956,7 +956,7 @@ fn open_conversation(device: &Device, peer: &str) {
     let open = action_on(device, "shell:layout", "open");
     let answer = device.act_wait(&open, &json!({"resource": conversation}));
     assert!(
-        answer.get("err").is_none() && answer["update"]["state"] != json!("failed"),
+        answer.get("error").is_none() && answer["update"]["state"] != json!("failed"),
         "{} opens its conversation with {peer}: {answer}",
         device.label
     );
@@ -1013,7 +1013,7 @@ fn choose(device: &Device, notice: &Value) {
     let act = action_on(device, "session:notifications", "act");
     let answer = device.act_wait(&act, &json!({"notification": notice["id"], "action": key}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} chooses {key} on {notice}: {answer}",
         device.label
     );

@@ -2,7 +2,7 @@
 //! the device admin drives their own desktop, over one protocol — one JSON request
 //! per line, tagged by `op`, and one answer per line: `{"ok": ..}`,
 //! `{"answer": ..}`, `{"state": ..}`, `{"targets": ..}` or
-//! `{"err": {"code": .., "message": ..}}`.
+//! `{"error": {"code": .., "message": ..}}`.
 //! The development test-control socket (`--test-control PATH` or
 //! `$TILO_TEST_CONTROL`, development builds only) answers every op below,
 //! including injected input, screenshots and fixtures. The owner's own socket,
@@ -2208,7 +2208,7 @@ fn refusal(code: &str, message: &str) -> Json {
 }
 
 fn refusal_json(code: &str, message: &str) -> Json {
-    json!({"err": {"code": code, "message": message}})
+    json!({"error": {"code": code, "message": message}})
 }
 
 /// The session's change signal, as its watchers and the held action requests read it: what the session

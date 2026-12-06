@@ -228,7 +228,7 @@ mod tests {
 
         let refused: Value =
             serde_json::from_str(&answer_line(&provider, &caller, b"{}", Duration::ZERO)).unwrap();
-        assert_eq!(refused["err"]["code"], "parse_error");
+        assert_eq!(refused["error"]["code"], "parse_error");
         let answered = frame_line(RemoteActionMessage::Receipt(receipt));
         let refused: Value = serde_json::from_str(&answer_line(
             &provider,
@@ -237,7 +237,7 @@ mod tests {
             Duration::ZERO,
         ))
         .unwrap();
-        assert_eq!(refused["err"]["code"], "parse_error");
+        assert_eq!(refused["error"]["code"], "parse_error");
     }
 
     /// A follow is answered on the connection that made the call, as the caller that made it:
@@ -283,7 +283,7 @@ mod tests {
             "the follow is answered as the caller that made the call"
         );
         assert!(
-            !written.text().contains("\"err\""),
+            !written.text().contains("\"error\""),
             "the follow is answered: {}",
             written.text()
         );

@@ -119,8 +119,8 @@ def answer_of(line: bytes, what: str) -> Any:
         reply = json.loads(line)
     except json.JSONDecodeError as error:
         raise BenchError(f"{what}: the answer is not JSON: {error}") from error
-    if "err" in reply:
-        err = reply["err"]
+    if "error" in reply:
+        err = reply["error"]
         raise BenchError(f"{what}: refused with {err.get('code')}: {err.get('message')}")
     if "answer" in reply:
         return reply["answer"]

@@ -30,10 +30,10 @@ fn frame_line_in(message: RemoteActionMessage, workspace: Option<&str>) -> Strin
     }
 }
 
-/// The line that refuses a line which is no request at all: `{"err": {"code", "message"}}`.
+/// The line that refuses a line which is no request at all: `{"error": {"code", "message"}}`.
 #[must_use]
 pub fn line_refusal(code: &str, message: &str) -> String {
-    json!({ "err": { "code": code, "message": message } }).to_string()
+    json!({ "error": { "code": code, "message": message } }).to_string()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -64,7 +64,7 @@ def sheet_rows(ctx) -> list[dict]:
 
 def press(ctx, name: str) -> None:
     reply = ctx.vm.raw({"op": "click_named", "name": name})
-    if isinstance(reply, dict) and reply.get("err"):
+    if isinstance(reply, dict) and reply.get("error"):
         raise CheckFailed(f"pressing {name!r} on the sheet was refused: {reply}")
 
 

@@ -66,7 +66,7 @@ fn look(device: &Device, name: &str) -> Look {
     let path = device.directory().join(format!("{name}.png"));
     let answer = device.ask(&json!({"op": "snapshot", "path": path}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} shows its display: {answer}",
         device.label
     );
@@ -128,7 +128,7 @@ fn switched(device: &Device, switch: &tilo_actions::remote::RemoteActionTarget, 
     let answer = device.act_wait(switch, &json!({ "on": on }));
     let acted = asked.elapsed();
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "the person switches dark mode {on}: {answer}"
     );
     // The window's next frame: drawn within a moment of the switch, without anything else
@@ -164,7 +164,7 @@ fn a_tl_apps_window_draws_its_next_frame_in_the_theme_the_person_switched_to() {
     });
     // The person's desktop starts in the light theme, whatever this device starts in.
     let answer = device.act_wait(&switch, &json!({"on": false}));
-    assert!(answer.get("err").is_none(), "the light theme: {answer}");
+    assert!(answer.get("error").is_none(), "the light theme: {answer}");
     let light = tilo_test_env::wait_for("the window to settle in the light theme", || {
         settled(&device);
         let light = look(&device, "light");

@@ -134,7 +134,7 @@ fn play_on(site: &Site, device: &Device, seen_on: &[&Device]) -> (String, String
     let (start, title) = video_action(device, "play", None);
     let played = device.act_confirming(&start, &json!({}));
     assert!(
-        played.get("err").is_none() && !played["update"].to_string().contains("Failed"),
+        played.get("error").is_none() && !played["update"].to_string().contains("Failed"),
         "{} plays {title}: {played}",
         device.label
     );
@@ -193,7 +193,7 @@ fn a_video_is_paused_from_the_lock_screen() {
         .expect("the lock screen offers its transport");
     let pressed = phone.act_wait(&transport, &json!({}));
     assert!(
-        pressed.get("err").is_none(),
+        pressed.get("error").is_none(),
         "the lock screen's play button: {pressed}"
     );
 
@@ -220,7 +220,7 @@ fn an_offline_devices_live_rows_go() {
     for (collapsed, shown) in [(true, false), (false, true)] {
         let kept = phone.act_wait(&collapse, &json!({"key": key, "off": collapsed}));
         assert!(
-            kept.get("err").is_none(),
+            kept.get("error").is_none(),
             "{title} kept off the bar: {kept}"
         );
         waited(

@@ -298,7 +298,7 @@ impl Desktop {
 pub fn refusal_of_process(socket: &ControlSocket, answer: &serde_json::Value) -> Option<String> {
     match socket {
         ControlSocket::Admin(_) => {
-            let err = answer.get("err")?;
+            let err = answer.get("error")?;
             (err.get("code").and_then(serde_json::Value::as_str) == Some("not_permitted")).then(
                 || {
                     err.get("message")
@@ -309,7 +309,7 @@ pub fn refusal_of_process(socket: &ControlSocket, answer: &serde_json::Value) ->
             )
         }
         ControlSocket::Agent(_) => {
-            // The control protocol answers `answer` or `err`; a JSON-RPC
+            // The control protocol answers `answer` or `error`; a JSON-RPC
             // error is the socket's MCP framing refusing before any request.
             answer.get("jsonrpc")?;
             Some(
@@ -371,14 +371,14 @@ mod tests {
     #[test]
     fn only_the_sessions_refusals_of_the_process_hand_on() {
         let admin = ControlSocket::Admin("/a".into());
-        let refused = serde_json::json!({"err": {"code": "not_permitted", "message": "no"}});
+        let refused = serde_json::json!({"error": {"code": "not_permitted", "message": "no"}});
         let mcp = serde_json::json!({"jsonrpc": "2.0", "error": {"message": "not admitted"}});
         assert_eq!(
             refusal_of_process(&ControlSocket::Agent("/b".into()), &mcp).as_deref(),
             Some("not admitted")
         );
         assert_eq!(refusal_of_process(&admin, &refused).as_deref(), Some("no"));
-        let unknown = serde_json::json!({"err": {"code": "unknown_action", "message": "x"}});
+        let unknown = serde_json::json!({"error": {"code": "unknown_action", "message": "x"}});
         assert_eq!(refusal_of_process(&admin, &unknown), None);
         for answering in [
             ControlSocket::Named("/c".into()),

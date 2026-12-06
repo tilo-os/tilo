@@ -64,7 +64,7 @@ fn a_call_of_a_tilolang_app_with_nothing_shown_never_opens_a_view() {
     let answer = laptop.act_wait(&start_action(&site.workspace), &json!({}));
     assert!(
         answer
-            .get("err")
+            .get("error")
             .is_some_and(|error| error.to_string().contains("could not run without a window")),
         "the call is answered by the process start: {answer}"
     );

@@ -390,10 +390,11 @@ mod tests {
     }
 
     const REFUSED: &str = "an app's connection speaks the action wire alone";
-    const ERR: &str = r#"{"err":{"code":"not_permitted","message":"an app's connection speaks the action wire alone"}}"#;
+    const ERR: &str = r#"{"error":{"code":"not_permitted","message":"an app's connection speaks the action wire alone"}}"#;
 
-    /// A refused `account#who` is read as the refusal it says: the action wire's `err`, and the
-    /// one string a shell endpoint refuses in. Never as a daemon that named no device.
+    /// A refused `account#who` is read as the refusal it says: the refusal key the action wire
+    /// and the daemon's own lines share, and the one string a shell endpoint refuses in. Never as
+    /// a daemon that named no device.
     #[test]
     fn a_refused_who_is_read_as_its_refusal() {
         let dir = tempfile::tempdir().unwrap();

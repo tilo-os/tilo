@@ -47,7 +47,7 @@ use crate::common::helpers::device_click_target as click;
 fn type_text(device: &Device, text: &str) {
     let answer = device.ask(&json!({"op": "type", "text": text}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} types {text:?}: {answer}",
         device.label
     );
@@ -107,7 +107,7 @@ fn a_list_row_is_pressed_by_its_title_and_opens_what_it_names() {
     type_text(&device, "Buy milk");
     let answer = device.ask(&json!({"op": "key", "key": "Enter"}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses Enter: {answer}",
         device.label
     );

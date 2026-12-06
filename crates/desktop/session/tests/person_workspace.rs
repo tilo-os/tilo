@@ -92,7 +92,7 @@ fn choose_mode(device: &Device, mode: &str) {
     let until = tilo_test_env::hang_deadline();
     loop {
         let answer = device.act(&target, &edit);
-        match answer["err"]["code"].as_str() {
+        match answer["error"]["code"].as_str() {
             Some("unknown_action") => assert!(
                 Instant::now() < until,
                 "{} is never offered appearance's setter of its mode: {answer}\n{}",
@@ -102,7 +102,7 @@ fn choose_mode(device: &Device, mode: &str) {
             Some(CONFIRMATION_REQUIRED) => {
                 let answered = device.act_confirming(&target, &edit);
                 assert!(
-                    answered.get("err").is_none(),
+                    answered.get("error").is_none(),
                     "{} sets appearance.mode: {answered}\n{}",
                     device.label,
                     device.diagnostic()
@@ -191,7 +191,7 @@ fn a_device_writes_its_person_workspace_and_reads_it_back_after_a_restart() {
     );
     let asked = laptop.act(&new_workspace(), &json!({}));
     assert!(
-        asked.get("err").is_none(),
+        asked.get("error").is_none(),
         "{} makes a workspace: {asked}\n{}",
         laptop.label,
         laptop.diagnostic()
@@ -229,7 +229,7 @@ fn make_workspace(device: &Device, own: &str) -> String {
     let before = device.on_shell();
     let asked = device.act(&new_workspace(), &json!({}));
     assert!(
-        asked.get("err").is_none(),
+        asked.get("error").is_none(),
         "{} makes a workspace: {asked}\n{}",
         device.label,
         device.diagnostic()

@@ -161,7 +161,7 @@ fn a_member_whose_part_does_not_let_them_invite_is_refused() {
 
     let answer = crate::common::people::shell_answer(&bob_laptop, &json!({"role": "editor"}));
     assert_eq!(
-        answer["err"]["code"],
+        answer["error"]["code"],
         json!("refused"),
         "a reader's invitation request is refused: {answer}\n{}",
         bob_laptop.diagnostic()

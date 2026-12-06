@@ -297,7 +297,7 @@ def mint_identity(session: Session, env: dict) -> None:
                 continue
             answered = bool(parsed.get("answer", {}).get("throwaway"))
             # A second session reads the identity the first one left.
-            answered |= parsed.get("err", {}).get("code") == "identity_exists"
+            answered |= parsed.get("error", {}).get("code") == "identity_exists"
         if not answered:
             sys.exit(
                 "FAIL: the session minted no identity: "

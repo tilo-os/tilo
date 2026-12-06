@@ -77,7 +77,7 @@ fn a_session_relinks_to_its_daemon_after_it_restarts() {
     // link that is gone nor lost.
     let refused = device.act(&target, &json!({"on": true}));
     assert!(
-        refused.get("err").is_some(),
+        refused.get("error").is_some(),
         "a call made while the daemon is away is refused, saying so: {refused}"
     );
     // It comes back over the state it kept; the session asks it for a new link for the same seat,
@@ -119,7 +119,7 @@ fn a_session_relinks_to_its_daemon_after_it_restarts() {
         .expect("the settings action is listed again");
     let answer = device.act_wait(&target, &json!({"on": true}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "the person's action runs on the link they were reconnected on: {answer}\n{}",
         device.diagnostic()
     );

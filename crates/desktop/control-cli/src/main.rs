@@ -289,7 +289,7 @@ fn answer_once_shown(
     loop {
         let response = round_trip(stream, cmd_json)?;
         let unknown = response
-            .pointer("/err/code")
+            .pointer("/error/code")
             .and_then(serde_json::Value::as_str)
             == Some("unknown_target");
         if !(unknown
@@ -851,7 +851,7 @@ fn print_labelled(response: &serde_json::Value) {
 }
 
 fn print_response(cmd: &Command, response: &serde_json::Value) -> u8 {
-    if let Some(err) = response.get("err") {
+    if let Some(err) = response.get("error") {
         let code = err
             .get("code")
             .and_then(|v| v.as_str())
@@ -1145,7 +1145,7 @@ mod tests {
     /// a person reads is the one the desktop applied.
     #[test]
     fn an_admin_socket_refusal_is_shown_in_the_desktops_words() {
-        let refused = serde_json::json!({"err": {
+        let refused = serde_json::json!({"error": {
             "code": "not_permitted",
             "message": "programs inside a sandboxed app can't use tilo-control"
         }});
@@ -1154,7 +1154,7 @@ mod tests {
             Some("tilo-control: programs inside a sandboxed app can't use tilo-control")
         );
         assert_eq!(admin_socket_refusal(SocketKind::Named, &refused), None);
-        let other = serde_json::json!({"err": {"code": "unknown_action", "message": ""}});
+        let other = serde_json::json!({"error": {"code": "unknown_action", "message": ""}});
         assert_eq!(admin_socket_refusal(SocketKind::Admin, &other), None);
     }
 

@@ -686,7 +686,7 @@ mod tests {
             let refused: Value =
                 serde_json::from_str(&server.exchange(&mut app, r#"{"op":"type","text":"x"}"#))
                     .unwrap();
-            assert_eq!(refused["err"]["code"], "not_implemented");
+            assert_eq!(refused["error"]["code"], "not_implemented");
             let other =
                 tilo_action_line::frame_line(RemoteActionMessage::Invoke(InvokeRequest::plain(
                     RemoteActionTarget {
@@ -795,7 +795,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let refused: Value = serde_json::from_str(&asking.join().unwrap()).unwrap();
-            assert_eq!(refused["err"]["code"], "timeout");
+            assert_eq!(refused["error"]["code"], "timeout");
         }
     }
 }

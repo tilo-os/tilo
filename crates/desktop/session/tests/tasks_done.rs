@@ -101,7 +101,7 @@ fn a_task_marked_done_in_its_window_is_done_in_what_the_workspace_publishes() {
     device.type_text(TASK);
     let answer = device.ask(&json!({"op": "key", "key": "Enter"}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses Enter: {answer}",
         device.label
     );

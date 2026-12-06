@@ -631,7 +631,7 @@ pub fn show(device: &Device, site: &Site) {
         &json!({"workspace": site.workspace}),
     );
     assert!(
-        shown.get("err").is_none(),
+        shown.get("error").is_none(),
         "{} shows {}: {shown}\n{}",
         device.label,
         site.name,
@@ -2148,7 +2148,7 @@ impl Device {
         let _ = self.ask(&json!({"op": "pointer_move", "x": x, "y": y}));
         let pressed = self.ask(&json!({"op": "click_at", "x": x, "y": y}));
         assert!(
-            pressed.get("err").is_none(),
+            pressed.get("error").is_none(),
             "{} presses the card's answer at {x},{y}: {pressed}",
             self.label
         );
@@ -2980,7 +2980,7 @@ impl Device {
     pub fn app_act(&self, app: &str, operation: &str, args: &Value) -> Value {
         let target = self.app_action(app, operation);
         let answer = self.act_wait(&target, args);
-        if answer["err"]["code"].as_str() == Some(CONFIRMATION_REQUIRED) {
+        if answer["error"]["code"].as_str() == Some(CONFIRMATION_REQUIRED) {
             return self.act_confirming(&target, args);
         }
         answer
@@ -3119,14 +3119,14 @@ impl Device {
             format!("{}'s host to open the workspace {app} opens in", self.label),
             || {
                 let answer = self.act(&target, &json!({}));
-                let unopened = answer["err"]["message"]
+                let unopened = answer["error"]["message"]
                     .as_str()
                     .is_some_and(|message| message.contains("no host opened the workspace"));
                 (!unopened).then_some(answer)
             },
         );
         assert!(
-            answer.get("err").is_none(),
+            answer.get("error").is_none(),
             "{} opens {app}: {answer}\n{}",
             self.label,
             self.read_line_of_log()
@@ -3227,7 +3227,7 @@ impl Device {
     }
 
     /// Invoke `target` on this device, as a program of the person's does, answered once it is
-    /// admitted: `{"update": …}` with where it stands, or `{"err": {"code", "message"}}`.
+    /// admitted: `{"update": …}` with where it stands, or `{"error": {"code", "message"}}`.
     pub fn act(&self, target: &RemoteActionTarget, args: &Value) -> Value {
         self.invoke(target, args, false, false)
     }
@@ -3308,7 +3308,7 @@ impl Device {
         };
         let mut state = match receipt.status {
             ReceiptStatus::Rejected { error } => {
-                return json!({"err": {"code": error.code(), "message": error.to_string()}});
+                return json!({"error": {"code": error.code(), "message": error.to_string()}});
             }
             ReceiptStatus::Accepted => InvocationUpdate::Accepted { invocation },
             ReceiptStatus::Completed { output } => {
@@ -3357,7 +3357,7 @@ impl Device {
     pub fn press(&self, named: &str) {
         let answer = self.ask(&json!({"op": "click_named", "name": named}));
         assert!(
-            answer.get("err").is_none(),
+            answer.get("error").is_none(),
             "{} presses {named}: {answer}\n{}",
             self.label,
             self.diagnostic()
@@ -3368,7 +3368,7 @@ impl Device {
     pub fn type_text(&self, text: &str) {
         let answer = self.ask(&json!({"op": "type", "text": text}));
         assert!(
-            answer.get("err").is_none(),
+            answer.get("error").is_none(),
             "{} types: {answer}",
             self.label
         );
@@ -3798,7 +3798,7 @@ pub fn set_setting(device: &Device, section: &str, field: &str, value: &Value) {
     let edit = json!({"value": value});
     let until = tilo_test_env::hang_deadline();
     let mut answer = device.act_confirming(&target, &edit);
-    while answer["err"]["code"].as_str() == Some("unknown_action") {
+    while answer["error"]["code"].as_str() == Some("unknown_action") {
         assert!(
             Instant::now() < until,
             "{} is never offered {section}'s setter of {field}: {answer}\n{}",

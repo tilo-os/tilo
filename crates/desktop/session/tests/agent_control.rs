@@ -668,7 +668,7 @@ fn refused_control(session: &mut Session, socket: &std::path::Path, when: &str) 
     ] {
         let refused = control(session, socket, &request);
         assert_eq!(
-            refused.pointer("/err/code").and_then(Value::as_str),
+            refused.pointer("/error/code").and_then(Value::as_str),
             Some("not_allowed"),
             "{when}, the control protocol answers no `{}`: {refused}",
             request
@@ -677,7 +677,7 @@ fn refused_control(session: &mut Session, socket: &std::path::Path, when: &str) 
                 .unwrap_or_default()
         );
         let message = refused
-            .pointer("/err/message")
+            .pointer("/error/message")
             .and_then(Value::as_str)
             .unwrap_or_default();
         assert!(

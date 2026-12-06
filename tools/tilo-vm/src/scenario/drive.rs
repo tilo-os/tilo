@@ -577,7 +577,7 @@ mod tests {
         }
 
         fn refuse(code: &str) -> Value {
-            json!({"err": {"code": code, "message": "refused by the fake"}})
+            json!({"error": {"code": code, "message": "refused by the fake"}})
         }
 
         fn answer(&mut self, id: &str, args: &Value, phrase: Option<&str>) -> Value {
@@ -665,7 +665,7 @@ mod tests {
                 &Value::Object(args),
                 phrase,
             );
-            match reply.get("err") {
+            match reply.get("error") {
                 Some(err) => Err(ConsoleError::Refused {
                     code: err["code"].as_str().unwrap_or_default().to_owned(),
                     message: err["message"].as_str().unwrap_or_default().to_owned(),

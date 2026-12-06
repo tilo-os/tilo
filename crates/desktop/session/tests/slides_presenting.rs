@@ -72,7 +72,7 @@ const TELEVISION: (u32, u32) = (1920, 1080);
 fn shot(device: &Device, laptop: Laptop, name: &str) -> image::RgbaImage {
     let path = device.directory().join(format!("{name}.png"));
     let answer = device.ask(&json!({"op": "snapshot", "path": path}));
-    assert!(answer.get("err").is_none(), "the displays: {answer}");
+    assert!(answer.get("error").is_none(), "the displays: {answer}");
     let picture = image::open(&path).expect("the picture reads").to_rgba8();
     if let Some(dir) = std::env::var_os("TL_SHELL_SHOTS") {
         let dir = std::path::Path::new(&dir);
@@ -135,7 +135,7 @@ fn press(device: &Device, name: &str) {
         "x": at(0) + at(2) / 2.0,
         "y": at(1) + at(3) / 2.0,
     }));
-    assert!(answer.get("err").is_none(), "the deck's {name}: {answer}");
+    assert!(answer.get("error").is_none(), "the deck's {name}: {answer}");
 }
 
 use crate::common::helpers::install_in_workspace;
@@ -183,7 +183,7 @@ fn write_the_deck(device: &Device) {
     });
     let answer = device.act_wait(&add_slides, &json!({ "outline": OUTLINE }));
     assert!(
-        answer.get("err").is_none() && answer["update"]["state"] != "failed",
+        answer.get("error").is_none() && answer["update"]["state"] != "failed",
         "the deck is written: {answer}"
     );
 }
@@ -231,7 +231,7 @@ fn presents_from(laptop: Laptop) {
     } else {
         let answer = device.ask(&json!({"op": "key", "key": "p"}));
         assert!(
-            answer.get("err").is_none(),
+            answer.get("error").is_none(),
             "the deck's Present key: {answer}"
         );
     }
@@ -268,7 +268,7 @@ fn presents_from(laptop: Laptop) {
 
     for (dark, theme) in [(false, "light"), (true, "dark")] {
         let answer = device.act_wait(&switch, &json!({ "on": dark }));
-        assert!(answer.get("err").is_none(), "the {theme} theme: {answer}");
+        assert!(answer.get("error").is_none(), "the {theme} theme: {answer}");
         settled(&device);
         let picture = shot(&device, laptop, &format!("{name}-{theme}"));
         // The slide keeps its own colours in either theme, on the television and the laptop.

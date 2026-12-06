@@ -107,7 +107,7 @@ def request(path: str, payload: dict, timeout: float = 15.0, answers=None) -> di
 def unwrap(reply: dict, key: str) -> object:
     if key in reply:
         return reply[key]
-    err = reply.get("err") or {}
+    err = reply.get("error") or {}
     if not isinstance(err, dict):
         raise Unreachable("invalid console error response")
     raise Refused(err.get("code", "unknown"), err.get("message", ""))
@@ -138,8 +138,8 @@ def invoke(path: str, provider: str, action: str, arguments: dict, phrase: str |
     }}}
     reply = request(path, frame, timeout, lambda reply: (
         (reply.get("message") or {}).get("Receipt") or {}).get("invocation") == invocation
-        or "err" in reply)
-    if "err" in reply:
+        or "error" in reply)
+    if "error" in reply:
         unwrap(reply, "answer")
     status = reply["message"]["Receipt"]["status"]
     if isinstance(status, dict) and "Completed" in status:

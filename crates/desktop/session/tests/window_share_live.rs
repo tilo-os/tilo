@@ -331,7 +331,7 @@ fn bring_to_front(device: &Device, workspace: &str) {
         &json!({"workspace": workspace}),
     );
     assert!(
-        shown.get("err").is_none(),
+        shown.get("error").is_none(),
         "{} shows {workspace}: {shown}",
         device.label
     );

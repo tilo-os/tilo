@@ -88,7 +88,7 @@ fn a_seat_taken_on_either_device_is_taken_in_the_others_open_window() {
     // The first member takes the first seat, through the action its Sit here button invokes.
     let sat: Value = first.app_act(POKER, "sit", &json!({"seat": 1}));
     assert!(
-        sat.get("err").is_none(),
+        sat.get("error").is_none(),
         "{} takes a seat: {sat}\n{}",
         first.label,
         first.diagnostic()
@@ -103,7 +103,7 @@ fn a_seat_taken_on_either_device_is_taken_in_the_others_open_window() {
     // The first member gets up again: the seat is open in both windows.
     let left = first.app_act(POKER, "leave", &json!({}));
     assert!(
-        left.get("err").is_none(),
+        left.get("error").is_none(),
         "{} leaves the table: {left}\n{}",
         first.label,
         first.diagnostic()
@@ -115,7 +115,7 @@ fn a_seat_taken_on_either_device_is_taken_in_the_others_open_window() {
     // their seat.
     let sat = second.app_act(POKER, "sit", &json!({"seat": 2}));
     assert!(
-        sat.get("err").is_none(),
+        sat.get("error").is_none(),
         "{} takes a seat: {sat}\n{}",
         second.label,
         second.diagnostic()

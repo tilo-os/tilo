@@ -91,7 +91,7 @@ fn public(app: &mut InstallerApp, doc: &mut AutoCommit) -> String {
 }
 
 /// Invoke `action@resource` with `args`: `{"answer": ..}` with what it answered, or
-/// `{"err": {"code", "message"}}` with why it was refused or failed. A test spells the
+/// `{"error": {"code", "message"}}` with why it was refused or failed. A test spells the
 /// confirmation it gives in `args`: `confirmation_phrase` types the phrase. `confirm` claims a yes
 /// the call writes itself, which answers nothing: only the system's confirm view gives one.
 fn invoke(app: &mut InstallerApp, _doc: &mut AutoCommit, id: &str, args: &Value) -> Value {
@@ -124,17 +124,17 @@ fn invoke(app: &mut InstallerApp, _doc: &mut AutoCommit, id: &str, args: &Value)
     match receipt.status {
         ReceiptStatus::Completed { output } => json!({ "answer": output.value }),
         ReceiptStatus::Failed { error } => {
-            json!({ "err": { "code": error.code, "message": error.message } })
+            json!({ "error": { "code": error.code, "message": error.message } })
         }
         ReceiptStatus::Rejected { error } => {
-            json!({ "err": { "code": error.code(), "message": error.to_string() } })
+            json!({ "error": { "code": error.code(), "message": error.to_string() } })
         }
         other => panic!("a console action answers once it ran: {other:?}"),
     }
 }
 
 fn refused(reply: &Value) -> Option<&str> {
-    reply.pointer("/err/code").and_then(Value::as_str)
+    reply.pointer("/error/code").and_then(Value::as_str)
 }
 
 fn state(app: &mut InstallerApp, _doc: &mut AutoCommit) -> Value {

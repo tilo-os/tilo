@@ -79,7 +79,7 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
         .expect("the laptop publishes the window menu");
     tilo_test_env::wait_for("the laptop's menu offers the phone's screen", || {
         let opened = laptop.act(&menu, &json!({ "tab": tab }));
-        assert!(opened.get("err").is_none(), "the menu opens: {opened}");
+        assert!(opened.get("error").is_none(), "the menu opens: {opened}");
         if targets_ending(&laptop, "Move to display").is_empty() {
             return None;
         }
@@ -95,7 +95,7 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
         .unwrap_or_else(|| panic!("the laptop publishes a window's resize"));
     let resized = laptop.act(&resize, &json!({ "permille": 300 }));
     assert!(
-        resized.get("err").is_none(),
+        resized.get("error").is_none(),
         "a window is resized by its own action: {resized}"
     );
 
@@ -105,7 +105,7 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
         .unwrap_or_else(|| panic!("the laptop publishes a window's move"));
     let unknown = laptop.act(&move_it, &json!({ "to": { "display": "9999" } }));
     assert!(
-        unknown["err"]["message"]
+        unknown["error"]["message"]
             .as_str()
             .is_some_and(|why| why.contains("Display unavailable")),
         "a display the desktop does not have is refused by name: {unknown}"
@@ -116,7 +116,7 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
     let phone_key = hex::encode(phone.cert.device_public_key);
     let moved = laptop.act(&move_it, &json!({ "to": { "device": phone_key } }));
     assert!(
-        moved.get("err").is_none(),
+        moved.get("error").is_none(),
         "a window is moved onto another device's screen by its own action: {moved}"
     );
     waits_showing(
@@ -140,7 +140,7 @@ fn a_window_moves_and_resizes_by_its_own_published_actions() {
     };
     let refused = laptop.act(&missing, &json!({ "to": { "device": phone_key } }));
     assert!(
-        refused["err"]["message"]
+        refused["error"]["message"]
             .as_str()
             .is_some_and(|why| why.contains("not on this desktop")),
         "a window the desktop does not hold is refused by name: {refused}"

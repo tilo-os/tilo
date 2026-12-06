@@ -328,9 +328,9 @@ fn a_copy_started_while_the_host_is_away_refuses_its_apps_actions_saying_why() {
     let passwords = copy.app_action(PASSWORDS, LIST_LOGINS);
     let started = std::time::Instant::now();
     let refused = copy.act(&passwords, &serde_json::json!({}));
-    let said = refused["err"]["message"].as_str().unwrap_or_default();
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
     assert_eq!(
-        refused["err"]["code"], "remote_actions_unavailable",
+        refused["error"]["code"], "remote_actions_unavailable",
         "{refused}"
     );
     assert!(
@@ -614,7 +614,7 @@ fn show_held(device: &Device, workspace: &str) {
         &json!({"workspace": workspace}),
     );
     assert!(
-        shown.get("err").is_none(),
+        shown.get("error").is_none(),
         "{} shows {workspace}: {shown}",
         device.label
     );

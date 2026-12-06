@@ -535,7 +535,7 @@ fn part_allow(device: &crate::common::people::Device) -> Option<serde_json::Valu
 fn part_click(device: &crate::common::people::Device, target: &serde_json::Value) {
     let name = target["name"].as_str().expect("a control's name");
     let named = device.ask(&serde_json::json!({"op": "click_named", "name": name}));
-    if named.get("err").is_none() {
+    if named.get("error").is_none() {
         return;
     }
     let rect = target["rect"].as_array().expect("a rect");
@@ -546,7 +546,7 @@ fn part_click(device: &crate::common::people::Device, target: &serde_json::Value
         "y": at(1) + at(3) / 2.0,
     }));
     assert!(
-        pointed.get("err").is_none(),
+        pointed.get("error").is_none(),
         "{} presses {name:?}: {named} and {pointed}\n{}",
         device.label,
         device.diagnostic()
@@ -657,7 +657,7 @@ fn a_launched_native_parts_reads_are_its_apps_and_the_persons() {
         &at("so.tilo.session", "desktop:chrome", "new-workspace"),
         &json!({"name": "Research"}),
     );
-    assert!(made.get("err").is_none(), "the second workspace: {made}");
+    assert!(made.get("error").is_none(), "the second workspace: {made}");
     let elsewhere = tilo_test_env::wait_for("Research in front", || {
         device.showing().filter(|shown| *shown != first)
     });
@@ -668,7 +668,7 @@ fn a_launched_native_parts_reads_are_its_apps_and_the_persons() {
         &at("so.tilo.session", "desktop:chrome", "switch-workspace"),
         &json!({"workspace": first}),
     );
-    assert!(shown.get("err").is_none(), "the first workspace: {shown}");
+    assert!(shown.get("error").is_none(), "the first workspace: {shown}");
     // The device's workspace host comes up after its person's services: an open asked before it
     // is refused, and asked again once it serves.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
@@ -699,7 +699,7 @@ fn a_launched_native_parts_reads_are_its_apps_and_the_persons() {
     // The app's own action names the other workspace on its record, which its part follows.
     let pointed = device.act_wait(&part_action(&device, "point_at"), &json!({"w": elsewhere}));
     assert!(
-        pointed.get("err").is_none(),
+        pointed.get("error").is_none(),
         "the record names it: {pointed}"
     );
     part_answer(&device);

@@ -680,11 +680,12 @@ fn closed() -> DeviceRefusal {
     }
 }
 
-/// The refusal an answer line names, under `error` or the action wire's `err`, in its own words:
-/// a refusal said in one string, or a message object's `message`.
+/// The refusal an answer line names, under `error`, in its own words: a refusal said in one
+/// string, or a message object's `message`. The action wire and the daemon's own lines name it
+/// under the same key, so one spelling is read wherever the answer came from.
 #[must_use]
 pub fn refusal_in(answer: &Value) -> Option<DeviceRefusal> {
-    let error = answer.get("error").or_else(|| answer.get("err"))?;
+    let error = answer.get("error")?;
     Some(DeviceRefusal::said(error.as_str().map_or_else(
         || {
             error
@@ -706,6 +707,13 @@ fn parse_answer(answer: &str) -> Result<(Value, String, bool), DeviceRefusal> {
     })?;
     if let Some(refused) = refusal_in(&answer) {
         return Err(refused);
+    }
+    // A line that names no result either says nothing a caller may act on. Read as an empty
+    // answer, it would take a refusal it did not understand for a success.
+    if answer.get("result").is_none() {
+        return Err(DeviceRefusal::said(format!(
+            "Tilo answered neither a result nor a refusal: {answer}"
+        )));
     }
     let text = answer
         .pointer("/result/content/0/text")
@@ -882,18 +890,37 @@ mod tests {
         assert_eq!(socket_fits(&native_in(&sockets)), Ok(()));
     }
 
-    /// A line that refuses a request names its refusal under `err`, as the action wire writes
-    /// it: it is read as the refusal it is, never as an empty result.
+    /// A line that refuses a request names its refusal under `error`, as the action wire and the
+    /// daemon's own lines write it: it is read as the refusal it is, never as an empty result.
     #[test]
     fn a_lines_refusal_is_read_as_a_refusal() {
         let refused = parse_answer(
-            r#"{"err":{"code":"not_permitted","message":"an app's connection speaks the action wire alone"}}"#,
+            r#"{"error":{"code":"not_permitted","message":"an app's connection speaks the action wire alone"}}"#,
         )
         .expect_err("a refusal is no result");
         assert_eq!(refused.code, REFUSED);
         assert_eq!(
             refused.message,
             "an app's connection speaks the action wire alone"
+        );
+    }
+
+    /// A line that names neither a result nor a refusal is refused: read as an empty answer it
+    /// would take an answer it did not understand for a success.
+    #[test]
+    fn a_line_that_names_no_result_and_no_refusal_is_refused() {
+        let refused = parse_answer(r#"{"jsonrpc":"2.0","id":1}"#)
+            .expect_err("a line with neither says nothing");
+        assert!(
+            refused.message.contains("neither a result nor a refusal"),
+            "{refused:?}"
+        );
+        // The refusal's own key is `error`, and the action wire's old `err` is no key here.
+        let old = parse_answer(r#"{"err":{"code":"not_permitted","message":"an app's"}}"#)
+            .expect_err("an `err` line names no result");
+        assert!(
+            old.message.contains("neither a result nor a refusal"),
+            "{old:?}"
         );
     }
 

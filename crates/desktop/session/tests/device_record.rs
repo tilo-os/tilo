@@ -123,7 +123,7 @@ fn a_browser_approved_on_the_web_is_in_the_desktop_s_settings_list() {
         &json!({ "host": site.line() }),
     );
     assert!(
-        handed.get("err").is_none(),
+        handed.get("error").is_none(),
         "the desktop hands the site its person's workspace: {handed}\n{}",
         desktop.diagnostic()
     );

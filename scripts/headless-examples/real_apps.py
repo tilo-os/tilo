@@ -405,8 +405,8 @@ def control_call(socket_path: Path | str, payload: dict | str, timeout: float = 
                 f"the control socket {socket_path} did not answer {payload.get('op')} "
                 f"in {timeout + wait:g} s ({error}){main_loop_wait(socket_path)}") from error
     reply = json.loads(buf.partition(b"\n")[0])
-    if "err" in reply:
-        raise Refused(payload.get("op"), reply["err"])
+    if "error" in reply:
+        raise Refused(payload.get("op"), reply["error"])
     return reply
 
 

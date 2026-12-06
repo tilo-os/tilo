@@ -43,7 +43,7 @@ fn show(device: &Device, workspace: &str) {
         &json!({ "workspace": workspace }),
     );
     assert!(
-        shown.get("err").is_none(),
+        shown.get("error").is_none(),
         "{} shows {workspace}: {shown}\n{}",
         device.label,
         device.diagnostic()
@@ -111,7 +111,7 @@ fn a_window_the_added_device_writes_is_on_the_laptop_and_closes_there() {
         &json!({ "tab": notes.to_string() }),
     );
     assert!(
-        closed.get("err").is_none(),
+        closed.get("error").is_none(),
         "{} closes the laptop's window: {closed}\n{}",
         phone.label,
         phone.diagnostic()
@@ -150,7 +150,7 @@ fn a_window_the_added_device_writes_is_on_the_laptop_and_closes_there() {
         &json!({ "tab": calculator.to_string() }),
     );
     assert!(
-        closed.get("err").is_none(),
+        closed.get("error").is_none(),
         "{} closes the window: {closed}\n{}",
         phone.label,
         phone.diagnostic()

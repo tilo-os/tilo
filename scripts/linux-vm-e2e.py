@@ -59,7 +59,7 @@ class Control:
                     break
                 response += chunk
         decoded = json.loads(response)
-        if "err" in decoded:
+        if "error" in decoded:
             raise Failure(f"control request failed: {request}: {decoded}")
         return decoded
 

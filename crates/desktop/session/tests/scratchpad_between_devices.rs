@@ -176,7 +176,7 @@ fn press_in_the_note(device: &Device) {
         "y": y + height / 2.0,
     }));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses in its note: {answer}\n{}",
         device.label,
         device.diagnostic()

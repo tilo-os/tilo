@@ -44,7 +44,7 @@ use crate::common::helpers::device_wait_prefix as drawn;
 fn press(device: &Device, name: &str) {
     let answer = device.ask(&json!({"op": "click_named", "name": name}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses {name:?}: {answer}\n{}",
         device.label,
         device.diagnostic()

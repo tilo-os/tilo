@@ -411,7 +411,7 @@ def main() -> int:
                     break
                 reply += chunk
         check("a control connection outside the session's apps is refused",
-              (json.loads(reply or b"{}").get("err") or {}).get("code") == "not_allowed",
+              (json.loads(reply or b"{}").get("error") or {}).get("code") == "not_allowed",
               reply.decode()[:140])
 
         print("\n[4] each agent's face on the bar opens its own card")

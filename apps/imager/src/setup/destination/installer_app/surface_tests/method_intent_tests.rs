@@ -218,7 +218,7 @@ tilo_test_env::scenario! {
             "select-disk@installer.disk:/dev/sda",
             &json!({}),
         );
-        let reason = reply.pointer("/err/message").and_then(Value::as_str).unwrap_or_default();
+        let reason = reply.pointer("/error/message").and_then(Value::as_str).unwrap_or_default();
         assert!(
             reason.contains("too_small: This disk is too small: Tilo needs at least 35 GiB"),
             "{reply}"

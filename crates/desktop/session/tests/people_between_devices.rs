@@ -236,7 +236,7 @@ fn snapshot(device: &Device, name: &str) {
         .expect("the captures' directory");
     let answer = device.ask(&json!({"op": "snapshot", "path": path.to_string_lossy()}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} takes a picture at {}: {answer}\n{}",
         device.label,
         path.display(),
@@ -459,7 +459,7 @@ fn choose_light(device: &Device) {
             });
         let answer = device.act_wait(&target, &json!({ "value": value }));
         assert!(
-            answer.get("err").is_none(),
+            answer.get("error").is_none(),
             "{} sets {field} to {value}: {answer}\n{}",
             device.label,
             device.diagnostic()

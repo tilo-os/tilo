@@ -146,7 +146,7 @@ fn a_snapshot_through_the_test_control_socket_shows_the_shells_bar() {
 
     // What the socket does not answer, it says so.
     let refused = ask(&mut session, &socket, &json!({"op": "nonsense"}));
-    assert_eq!(refused["err"]["code"], "unsupported", "{refused}");
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
 }
 
 /// The seeded apps publish notes, tasks, chat and mail, each filled by its first scenario: the

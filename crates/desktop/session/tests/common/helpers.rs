@@ -368,7 +368,7 @@ pub fn device_click_target(device: &Device, target: &Value) {
         "y": at(1) + at(3) / 2.0,
     }));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} clicks {}: {answer}\n{}",
         device.label,
         target["name"],
@@ -382,7 +382,7 @@ pub fn device_press(device: &Device, name: &str) {
     device_wait_drawn(device, name);
     let answer = device.ask(&json!({"op": "click_named", "name": name}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses {name:?}: {answer}\n{}",
         device.label,
         device.diagnostic()
@@ -409,7 +409,7 @@ pub fn install_in_workspace(device: &Device, app: &str) {
     tilo_runtime::device::install_package(&package, &mut |verb, arguments| {
         let target = RemoteActionTarget::workspace_governance(&workspace, verb);
         let answer = device.act_wait(&target, &arguments);
-        if answer.get("err").is_some() || answer["update"]["state"] == "failed" {
+        if answer.get("error").is_some() || answer["update"]["state"] == "failed" {
             return Err(answer.to_string());
         }
         Ok(answer)
@@ -547,7 +547,7 @@ pub fn hosting_of(device: &Device, workspace: &str) -> Value {
 pub fn press_key(device: &Device, key: &str) {
     let answer = device.ask(&json!({"op": "key", "key": key}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses {key}: {answer}\n{}",
         device.label,
         device.diagnostic()
@@ -559,7 +559,7 @@ pub fn press_key(device: &Device, key: &str) {
 pub fn device_snapshot(device: &Device, path: &std::path::Path) {
     let answer = device.ask(&json!({"op": "snapshot", "path": path.display().to_string()}));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} takes a snapshot at {}: {answer}\n{}",
         device.label,
         path.display(),
@@ -818,7 +818,7 @@ pub fn device_open_here(device: &Device, resource: &str) {
         .unwrap_or_else(|| panic!("{} publishes the layout's open", device.label));
     tilo_test_env::wait_for(format!("{} to open {resource}", device.label), || {
         let opened = device.act(&open, &json!({ "resource": resource }));
-        opened.get("err").is_none().then_some(())
+        opened.get("error").is_none().then_some(())
     });
 }
 
@@ -860,7 +860,7 @@ pub fn device_make_issue(device: &Device, app: &str, title: &str) {
     device.wait_for_window(app);
     let made = device.app_act(app, "new_task", &json!({ "title": title }));
     assert!(
-        made.get("err").is_none(),
+        made.get("error").is_none(),
         "{} made no task: {made}",
         device.label
     );

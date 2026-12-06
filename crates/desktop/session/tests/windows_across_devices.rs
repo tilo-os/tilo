@@ -99,7 +99,7 @@ fn a_window_opened_on_one_of_the_persons_devices_is_one_tab_and_closes_on_both()
         &json!({ "tab": tab.to_string() }),
     );
     assert!(
-        closed.get("err").is_none(),
+        closed.get("error").is_none(),
         "{} closes the window: {closed}\n{}",
         phone.label,
         phone.diagnostic()

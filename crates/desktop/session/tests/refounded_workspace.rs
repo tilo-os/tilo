@@ -81,7 +81,7 @@ fn a_device_the_owner_has_not_added_making_the_workspace_on_a_server_leaves_it_w
         &at("so.tilo.session", "desktop:chrome", "new-workspace"),
         &json!({"workspace": site.workspace, "name": "Acme"}),
     );
-    assert!(asked.get("err").is_none(), "the shell answers: {asked}");
+    assert!(asked.get("error").is_none(), "the shell answers: {asked}");
     // The shell puts no workspace of its own under the hosted one's id: one this computer holds
     // nothing of is entered or joined first.
     assert!(

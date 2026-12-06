@@ -60,7 +60,7 @@ fn a_picture_copied_on_one_device_pastes_on_the_other() {
     let deadline = tilo_test_env::hang_deadline();
     loop {
         let receipt = desk.act_wait(&paste, &json!({ "copy": key }));
-        assert!(receipt.get("err").is_none(), "desk: {receipt}");
+        assert!(receipt.get("error").is_none(), "desk: {receipt}");
         if on_desk
             .paste(&["image/png"])
             .is_some_and(|(mime, bytes)| mime == "image/png" && bytes == picture)

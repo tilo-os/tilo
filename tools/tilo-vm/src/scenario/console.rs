@@ -152,7 +152,7 @@ pub trait Console {
 }
 
 fn refusal_or_protocol(reply: &Value) -> ConsoleError {
-    match reply.get("err") {
+    match reply.get("error") {
         Some(err) => ConsoleError::Refused {
             code: err
                 .get("code")
@@ -262,7 +262,7 @@ impl Console for SocketConsole {
         let seq = format!("tilo-vm-{}-{}", std::process::id(), self.next);
         let reply = self.request(&json!({ "op": "state_dump", "seq": seq }), |reply| {
             reply.get("seq").and_then(Value::as_str) == Some(seq.as_str())
-                || (reply.get("err").is_some() && reply.get("seq").is_none())
+                || (reply.get("error").is_some() && reply.get("seq").is_none())
         })?;
         reply
             .get("state")
@@ -284,7 +284,7 @@ impl Console for SocketConsole {
                 .pointer("/message/Receipt/invocation")
                 .and_then(Value::as_str)
                 == Some(invocation.as_str())
-                || reply.get("err").is_some()
+                || reply.get("error").is_some()
         })?;
         receipt_value(&reply)
     }

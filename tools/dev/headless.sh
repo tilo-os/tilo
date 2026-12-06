@@ -247,8 +247,8 @@ want = (want_str == "true")
 mode_name = "dark" if want else "light"
 frame = real_apps.invocation("tilo.settings", "settings/appearance", "set-dark-mode", {"on": want}, 10000)
 resp = json.loads(subprocess.check_output([ctl, "--socket", control, "raw", json.dumps(frame)], text=True))
-if "err" in resp:
-    err = resp["err"]
+if "error" in resp:
+    err = resp["error"]
     sys.stderr.write(f"headless.sh: theme switch refused: {err}\n")
     sys.exit(1)
 deadline = time.monotonic() + 15.0

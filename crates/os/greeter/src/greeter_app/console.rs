@@ -598,9 +598,9 @@ mod tests {
                     .any(|action| action.address.action == "sign-in")
             );
             let invoked = invoke(&mut app, "sign-in", &json!({}));
-            assert_eq!(invoked["err"]["code"], "invalid_arguments");
+            assert_eq!(invoked["error"]["code"], "invalid_arguments");
             let typed = super::console_tests::line(&mut app, r#"{"op":"type","text":"hunter2"}"#);
-            assert_eq!(typed["err"]["code"], "not_implemented");
+            assert_eq!(typed["error"]["code"], "not_implemented");
         }
 
         phase the_host_publishes_every_greeter_action_it_can_run;
@@ -732,7 +732,7 @@ mod tests {
             }
             assert_eq!(app.console_state()["screen_reader"], true);
             let refused = invoke(&mut app, "high-contrast", &json!({}));
-            assert_eq!(refused["err"]["code"], "invalid_arguments");
+            assert_eq!(refused["error"]["code"], "invalid_arguments");
         }
 
         phase sign_in_accepts_input_only_while_the_window_has_the_keyboard;
@@ -890,14 +890,14 @@ mod authentication_tests {
                 "configure-session-diagnostics",
                 &json!({"presentation":true,"gpu_stages":true,"gpu_timestamps":false,"gpu_dispatch_timestamps":true}),
             );
-            assert_eq!(refused["err"]["code"], "invalid_arguments");
+            assert_eq!(refused["error"]["code"], "invalid_arguments");
             assert_eq!(app.console_state()["session_diagnostics"], options);
             let refused = invoke(
                 &mut app,
                 "configure-session-diagnostics",
                 &json!({"presentation":true,"gpu_stages":true,"gpu_timestamps":true,"gpu_dispatch_timestamps":false,"environment":{"TILO_NATIVE_SCENARIO":SECRET}}),
             );
-            assert_eq!(refused["err"]["code"], "invalid_arguments");
+            assert_eq!(refused["error"]["code"], "invalid_arguments");
             assert!(!refused.to_string().contains(SECRET));
             let disabled = json!({"presentation":false,"gpu_stages":false,"gpu_timestamps":false,"gpu_dispatch_timestamps":false});
             let reply = invoke(&mut app, "configure-session-diagnostics", &disabled);
@@ -909,7 +909,7 @@ mod authentication_tests {
             assert_eq!(app.console_state()["session_diagnostics"], disabled);
             app.phase = AuthPhase::Authenticating;
             let refused = invoke(&mut app, "configure-session-diagnostics", &options);
-            assert_eq!(refused["err"]["code"], "refused");
+            assert_eq!(refused["error"]["code"], "refused");
             assert_eq!(app.console_state()["session_diagnostics"], disabled);
             assert!(
                 GreeterApp::for_shot(AuthScenario::PersonalSessions)
@@ -1049,7 +1049,7 @@ mod authentication_tests {
                 "respond-challenge",
                 &json!({"challenge":first.id.to_string(),"response":SECRET}),
             );
-            assert_eq!(refusal["err"]["code"], "invalid_arguments");
+            assert_eq!(refusal["error"]["code"], "invalid_arguments");
             assert!(!refusal.to_string().contains(SECRET));
             let answer = invoke(
                 &mut app,
@@ -1116,7 +1116,7 @@ mod authentication_tests {
                 "respond-challenge",
                 &json!({"challenge":challenge.id.to_string(),"response":SECRET}),
             );
-            assert_eq!(refusal["err"]["code"], "refused");
+            assert_eq!(refusal["error"]["code"], "refused");
             assert!(!refusal.to_string().contains(SECRET));
             ack_tx.send(()).unwrap();
             let mut doc = AutoCommit::new();
@@ -1157,16 +1157,16 @@ mod authentication_tests {
                 vec!["/usr/bin/gnome-session"]
             );
             let refused = request(&mut app, "choose-session", json!({"session":"/bin/attacker"}));
-            assert_eq!(refused["err"]["code"], "invalid_arguments");
+            assert_eq!(refused["error"]["code"], "invalid_arguments");
             let refused = request(
                 &mut app,
                 "sign-in",
                 json!({"password":SECRET,"username":"root"}),
             );
-            assert_eq!(refused["err"]["code"], "invalid_arguments");
+            assert_eq!(refused["error"]["code"], "invalid_arguments");
             app.phase = AuthPhase::Authenticating;
             let refused = request(&mut app, "sign-in", json!({"password":SECRET}));
-            assert_eq!(refused["err"]["code"], "refused");
+            assert_eq!(refused["error"]["code"], "refused");
             assert!(!refused.to_string().contains(SECRET));
             assert!(app.password_buffer.lock().unwrap().is_empty());
         }
@@ -1370,7 +1370,7 @@ pub(super) mod console_tests {
     }
 
     /// Invoke the greeter's `action` with `args`: `{"answer": ..}` with what it answered, or
-    /// `{"err": {"code", "message"}}` with why it was refused or failed.
+    /// `{"error": {"code", "message"}}` with why it was refused or failed.
     pub fn invoke(app: &mut GreeterApp, action: &str, args: &Value) -> Value {
         invoke_in(app, &AutoCommit::new(), action, args)
     }
@@ -1405,10 +1405,10 @@ pub(super) mod console_tests {
         match receipt.status {
             ReceiptStatus::Completed { output } => json!({ "answer": output.value }),
             ReceiptStatus::Failed { error } => {
-                json!({ "err": { "code": error.code, "message": error.message } })
+                json!({ "error": { "code": error.code, "message": error.message } })
             }
             ReceiptStatus::Rejected { error } => {
-                json!({ "err": { "code": error.code(), "message": error.to_string() } })
+                json!({ "error": { "code": error.code(), "message": error.to_string() } })
             }
             other => panic!("a console action answers once it ran: {other:?}"),
         }

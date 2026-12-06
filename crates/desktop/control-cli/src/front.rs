@@ -104,7 +104,7 @@ fn ask(desktop: &mut Desktop, message: RemoteActionMessage) -> Result<RemoteActi
     let answer = desktop
         .request(&frame)
         .map_err(|why| unreachable_sentence(&why))?;
-    if let Some(err) = answer.get("err") {
+    if let Some(err) = answer.get("error") {
         return Err(err
             .get("message")
             .and_then(Value::as_str)

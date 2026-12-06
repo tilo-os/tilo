@@ -39,7 +39,11 @@ fn copy(device: &Device, text: &str) {
         || device.offered("session:clipboard", "copy"),
     );
     let receipt = device.act_wait(&copy, &json!({ "text": text }));
-    assert!(receipt.get("err").is_none(), "{}: {receipt}", device.label);
+    assert!(
+        receipt.get("error").is_none(),
+        "{}: {receipt}",
+        device.label
+    );
 }
 
 /// Where `device`'s pointer is.
@@ -86,7 +90,7 @@ fn waited(what: &str, devices: &[&Device], mut done: impl FnMut() -> bool) {
 fn ok(device: &Device, request: &Value) {
     let answer = device.ask(request);
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} {request}: {answer}",
         device.label
     );

@@ -74,7 +74,7 @@ fn shell(device: &Device, resource: &str, action: &str, arguments: &Value) {
     });
     let answer = device.act_wait(&target, arguments);
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} runs the shell's {action}: {answer}",
         device.label
     );

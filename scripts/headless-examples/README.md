@@ -236,7 +236,7 @@ The socket accepts newline-delimited JSON. Every command produces exactly one JS
 // Responses:
 {"targets": [{"name": "...", "rect": [x, y, w, h]}, ...]}
 {"ok":      {"frame": 0}}
-{"err":     {"code": "unknown_target", "message": "..."}}
+{"error":     {"code": "unknown_target", "message": "..."}}
 ```
 
 Error codes that show up in normal use:

@@ -132,7 +132,7 @@ fn refusing_admin(dir: &Path) -> PathBuf {
             let _ = writeln!(
                 stream,
                 "{}",
-                serde_json::json!({"err": {"code": "not_permitted", "message": "an app's process"}})
+                serde_json::json!({"error": {"code": "not_permitted", "message": "an app's process"}})
             );
         }
     });

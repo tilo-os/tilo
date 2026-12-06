@@ -167,7 +167,7 @@ fn title_rect(device: &Device) -> [f64; 4] {
                 "dy": middle - cy,
             }));
             assert!(
-                answer.get("err").is_none(),
+                answer.get("error").is_none(),
                 "{} wheels its window to the item: {answer}\n{}",
                 device.label,
                 device.diagnostic()
@@ -193,7 +193,7 @@ fn press_in_the_title(device: &Device) {
         "y": y + height / 2.0,
     }));
     assert!(
-        answer.get("err").is_none(),
+        answer.get("error").is_none(),
         "{} presses in its title: {answer}\n{}",
         device.label,
         device.diagnostic()
@@ -350,7 +350,7 @@ fn an_edit_on_one_members_checklist_reaches_the_other_with_its_caret_and_history
     // The first member adds an item, through the action its Add button invokes.
     let added = first.app_act(SHARED_CHECKLIST, "add", &json!({"title": ADDED}));
     assert!(
-        added.get("err").is_none(),
+        added.get("error").is_none(),
         "{} adds {ADDED:?}: {added}\n{}",
         first.label,
         first.diagnostic()

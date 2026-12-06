@@ -1513,7 +1513,7 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     PEER_PROCESS.store(0, Ordering::SeqCst);
     // An app's connection is refused before it reaches the seats, or by them.
     assert!(
-        (taken["err"].is_object() || refused_for(&taken, "another account")) && fd.is_none(),
+        (taken["error"].is_object() || refused_for(&taken, "another account")) && fd.is_none(),
         "{taken}"
     );
     // Her session shows it before her services serve her: it waits, and meanwhile neither it nor
@@ -3246,11 +3246,11 @@ fn a_plain_socket_peer_is_the_person_only_from_the_persons_own_account() {
     // A process the daemon started is the app it runs, and is served that app's actions alone.
     let app = asked_as(&socket, own, launched);
     assert_eq!(
-        app["err"]["code"], "not_permitted",
+        app["error"]["code"], "not_permitted",
         "an app's process is no person: {app}"
     );
     assert!(
-        app["err"]["message"]
+        app["error"]["message"]
             .as_str()
             .is_some_and(|why| why.contains("apps' workspaces")),
         "the app's endpoint answers, not the person's: {app}"
