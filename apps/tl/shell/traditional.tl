@@ -37,7 +37,7 @@ view traditional_desktop(a: Layout, lists: Bool) {
         // the canvas. Without it the drop reaches nothing and the window stays where it was.
         on drop(target: host.Resource, at: List<Int>): place_dropped(target, at)
         for s in a.strips {
-            if s.placed {
+            if s.placed and s.display == device.screen.output {
                 for p in places_of(a, s.key) {
                     if p.key != front {
                         desktop_frame(a, s, p, false, lists)
@@ -46,7 +46,7 @@ view traditional_desktop(a: Layout, lists: Bool) {
             }
         }
         for s in a.strips {
-            if s.placed {
+            if s.placed and s.display == device.screen.output {
                 for p in places_of(a, s.key) {
                     if p.key == front {
                         desktop_frame(a, s, p, true, lists)
@@ -148,7 +148,24 @@ fn place_own_title(p: LayoutPlace) -> Text {
 /// front's resource (`lists`), the frame's menu keeps the shell's controls alone, so every action
 /// stands once.
 view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
+    let strip = a.strips.find(s -> s.key == p.strip)
     row(gap: .tight, align: .center) {
+        if shell.window_buttons == .macos {
+            ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
+                on press: session.close(place: the_place(p.key))
+            }
+            if let s = strip {
+                if s.maximized {
+                    ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .bar) {
+                        on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+                    }
+                } else {
+                    ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .bar) {
+                        on press: session.maximize_strip(strip: the_strip(s.key), on: true)
+                    }
+                }
+            }
+        }
         ui.MenuButton(
             "This window",
             icon: .more_horizontal,
@@ -166,8 +183,21 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
                 }
             }
         }
-        ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
-            on press: session.close(place: the_place(p.key))
+        if shell.window_buttons != .macos and shell.window_buttons != .frameless {
+            if let s = strip {
+                if s.maximized {
+                    ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .bar) {
+                        on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+                    }
+                } else {
+                    ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .bar) {
+                        on press: session.maximize_strip(strip: the_strip(s.key), on: true)
+                    }
+                }
+            }
+            ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
+                on press: session.close(place: the_place(p.key))
+            }
         }
     }
 }
@@ -293,6 +323,7 @@ view traditional_bar() {
             on press: session.overview()
         }
         action_bar(layout, room)
+        style_menu(space.compact)
         spacer
         clock_or_news(space.compact, bar_is_narrow(space.width))
         if room != .one {
@@ -304,8 +335,6 @@ view traditional_bar() {
         network_status()
         battery_status(space.compact)
         bell()
-        if layout.person != "" {
-            ui.Avatar(name: layout.person)
-        }
+        person_menu()
     }
 }

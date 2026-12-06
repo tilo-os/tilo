@@ -847,18 +847,61 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
         }
         // The window's own controls are the size the frame's glass pill is laid out for
         // (`CONTROL_PX`): a regular face is wider than the pill, and its glyph lands outside it.
-        if s.maximized {
-            ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .plain, size: .small) {
-                on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+        // Honor the person's independent `shell.window_buttons` choice (`tilo`, `macos`,
+        // `windows`, `frameless`).
+        if shell.window_buttons == .macos {
+            if let p = shown {
+                ui.Button("Close", icon: .x, icon_only: true, role: .plain, size: .small) {
+                    on press: session.close(place: the_place(p.key))
+                }
             }
-        } else {
-            ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .plain, size: .small) {
-                on press: session.maximize_strip(strip: the_strip(s.key), on: true)
+            if s.maximized {
+                ui.Button(
+                    "Restore",
+                    icon: .minimize_2,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+                }
+            } else {
+                ui.Button(
+                    "Maximize",
+                    icon: .maximize_2,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: session.maximize_strip(strip: the_strip(s.key), on: true)
+                }
             }
-        }
-        if let p = shown {
-            ui.Button("Close", icon: .x, icon_only: true, role: .plain, size: .small) {
-                on press: session.close(place: the_place(p.key))
+        } else if shell.window_buttons != .frameless {
+            if s.maximized {
+                ui.Button(
+                    "Restore",
+                    icon: .minimize_2,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+                }
+            } else {
+                ui.Button(
+                    "Maximize",
+                    icon: .maximize_2,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: session.maximize_strip(strip: the_strip(s.key), on: true)
+                }
+            }
+            if let p = shown {
+                ui.Button("Close", icon: .x, icon_only: true, role: .plain, size: .small) {
+                    on press: session.close(place: the_place(p.key))
+                }
             }
         }
     }

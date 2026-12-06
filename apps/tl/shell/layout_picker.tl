@@ -9,17 +9,29 @@
 /// The layout picker: a card per preset, the one in use marked, and the sentence saying where
 /// the settings stand.
 view layouts(s: Shell) {
-    section("Layouts") {
-        row(gap: .related, align: .center) {
-            ui.Text(access(s), role: .subheading)
-            if s.tuned {
-                spacer
-                button(reset(s))
+    stack(gap: .section) {
+        style_switch(viewing)
+        section("Window buttons") {
+            ui.ToggleGroup(caption: "Window buttons", fill: true) {
+                for style in cases(WindowButtons) {
+                    ui.Segment(style.label(), chosen: s.window_buttons == style) {
+                        on press: set_window_buttons(s, style)
+                    }
+                }
             }
         }
-        grid(min: 15rem, gap: .section) {
-            for preset in cases(ChromePreset) {
-                layout_card(s, preset)
+        section("Layouts") {
+            row(gap: .related, align: .center) {
+                ui.Text(access(s), role: .subheading)
+                if s.tuned {
+                    spacer
+                    button(reset(s))
+                }
+            }
+            grid(min: 15rem, gap: .section) {
+                for preset in cases(ChromePreset) {
+                    layout_card(s, preset)
+                }
             }
         }
     }
@@ -243,13 +255,13 @@ view shell_settings(s: Shell) {
     }
 }
 
-/// The bar's parts, in the person's order, each shown or hidden, and the two the bar can
-/// gain.
+/// The bar's parts, in the person's order, each shown or hidden, drag-reorderable in place.
 view bar_parts(s: Shell) {
     section("Parts, in order") {
-        ui.VirtualList {
+        ui.DragRun(axis: .vertical) {
+            on drop(moved: BarPart, at: Int): place_part(s, moved, at)
             for part in s.bar_parts {
-                ui.ListItem(item: part) {
+                ui.DragItem(part, title: part_name(part.kind)) {
                     part_row(s, part)
                 }
             }
@@ -271,21 +283,41 @@ view part_row(s: Shell, part: BarPart) {
     }
 }
 
-/// The dock's settings the form does not hold: what it shows besides the pinned items.
+/// The dock's settings and pinned items (drag-reorderable, unpinnable).
 view dock_settings(s: Shell) {
-    form {
-        toggle("Running apps", bind: s.dock_running)
-        toggle("Launcher entry", bind: s.dock_launcher)
-        toggle("Magnify the item under the pointer", bind: s.dock_zoom)
-        if s.dock_zoom {
-            ui.Slider(
-                bind: s.dock_zoom_amount,
-                label: "Magnification",
-                min: 0.1,
-                max: 1.5,
-                step: 0.1,
-                shows_value: true,
-            )
+    stack(gap: .section) {
+        form {
+            toggle("Running apps", bind: s.dock_running)
+            toggle("Launcher entry", bind: s.dock_launcher)
+            toggle("Magnify the item under the pointer", bind: s.dock_zoom)
+            if s.dock_zoom {
+                ui.Slider(
+                    bind: s.dock_zoom_amount,
+                    label: "Magnification",
+                    min: 0.1,
+                    max: 1.5,
+                    step: 0.1,
+                    shows_value: true,
+                )
+            }
+        }
+        section("Pinned items") {
+            ui.DragRun(axis: .vertical) {
+                on drop(moved: DockItem, at: Int): place_item(s, moved, at)
+                for item in s.dock_items {
+                    ui.DragItem(item, title: dock_item_name(item)) {
+                        ui.ListRow(dock_item_name(item), icon: item.icon) {
+                            trailing: {
+                                if item.key != "launcher" {
+                                    ui.Button("Remove", icon: .x, icon_only: true, role: .plain) {
+                                        on press: unpin(s, item)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -211,6 +211,8 @@ fn dock_item_name(item: DockItem) -> Text {
 /// a neighbouring item makes room in the same frame rather than a rebuild later.
 view dock_tile(s: Shell, item: DockItem) {
     let title = dock_item_name(item)
+    let is_running = item.running
+        or item.key != "launcher" and device.windows.all.any(w -> w.app_key == item.key)
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let access = s.dock_edge == .left or s.dock_edge == .right
     ui.Magnify(
@@ -220,6 +222,9 @@ view dock_tile(s: Shell, item: DockItem) {
         layers {
             ui.ContextMenu {
                 if item.key != "launcher" {
+                    ui.MenuItem("New window", icon: .plus) {
+                        on choose: session.open_app(app: item.key)
+                    }
                     if let held = s.dock_items.find(i -> i.key == item.key) {
                         ui.MenuItem("Remove from the dock", icon: .pin) {
                             on choose: unpin(s, held)
@@ -243,7 +248,7 @@ view dock_tile(s: Shell, item: DockItem) {
                     .small
                 } else if s.dock_size == .large { .large } else { .regular },
                 count: item.badge,
-                dot: item.attention,
+                dot: item.attention or is_running,
                 alert: item.attention,
             ) {
                 on press: if item.key == "launcher" {

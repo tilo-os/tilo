@@ -670,6 +670,7 @@ d-fr6w4hgp = Kacheln laufender Apps
 
 d-lwt7iwsj = Dock-Kachel
     .w-new = { $title }, { $badge } neu
+    .w-new-window = Neues Fenster
     .w-remove-from-the-dock = Aus dem Dock entfernen
     .w-pin-to-the-dock = An das Dock anheften
     .w-style-settings = Stileinstellungen
@@ -692,6 +693,7 @@ d-dpqvjh2f = Launcher
     .w-open = Öffnen
 
 d-outvdzmi = Layouts
+    .w-window-buttons = Fensterschaltflächen
     .w-layouts = Layouts
 
 d-5q3okayl = Layoutkarte
@@ -729,6 +731,8 @@ d-e25dashr = Dockeinstellungen
     .w-launcher-entry = Launcher-Eintrag
     .w-magnify-the-item-under-the-pointer = Den Eintrag unter dem Zeiger vergrößern
     .w-magnification = Vergrößerung
+    .w-pinned-items = Angeheftete Einträge
+    .w-remove = Entfernen
 
 d-clgbrhsn = Hinweise
 
@@ -1052,6 +1056,8 @@ d-fabwkpdf = Rahmen klassisch
 
 d-efc4bnyi = Rahmenknöpfe
     .w-this-window = Dieses Fenster
+    .w-restore = Wiederherstellen
+    .w-maximize = Maximieren
     .w-close = Schließen
 
 d-u55srubm = Aktionsleiste
