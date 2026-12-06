@@ -542,7 +542,7 @@ view preview_pane(d: Document) {
                         role: .plain,
                         size: .small,
                     ) {
-                        on press: fit_width(d, (space.width - 32.0).to_int())
+                        on press: fit_width(d, (space.width * space.rem - 32.0).to_int())
                     }
                     ui.Button(
                         "The pages' thumbnails",
@@ -615,7 +615,7 @@ view page_sheet(
 ) {
     let index = (d.pages.index_of(p) ?? 0) + 1
     let width = if p.picture_width > 0 { p.picture_width.to_float() } else { 600.0 } * 1dp
-    stack(gap: .related, max: 380dp) {
+    stack(gap: .related, max: width) {
         if p.picture == "" {
             ui.Skeleton(.media, aspect: .portrait)
         } else {

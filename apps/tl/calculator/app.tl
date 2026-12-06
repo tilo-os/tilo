@@ -2315,15 +2315,15 @@ fn grid2d(xmin: Float, xmax: Float, ymin: Float, ymax: Float) -> List<ui.Shape> 
         ui.Shape.text(
             x: 0.005,
             y: 0.03,
-            text: said(ymin),
+            text: said(ymax),
             role: .caption,
             ink: .muted,
             anchor: .start,
         ),
         ui.Shape.text(
             x: 0.005,
-            y: 0.06,
-            text: said(ymax),
+            y: 0.95,
+            text: said(ymin),
             role: .caption,
             ink: .muted,
             anchor: .start,
@@ -2382,7 +2382,7 @@ fn dots_for(
     steps()
         .map(
             (v, i) -> ui.Shape.ellipse(
-                cx: sample_x(xmin, xmax, i),
+                cx: across(xmin, xmax, sample_x(xmin, xmax, i)),
                 cy: dot_y(expr, deg, answer, memory, sample_x(xmin, xmax, i), ymin, ymax),
                 rx: if i == picked { 0.014 } else { 0.007 },
                 ry: if i == picked { 0.014 } else { 0.007 },

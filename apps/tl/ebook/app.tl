@@ -590,7 +590,7 @@ fn shelf(lib: Library, who: Actor) -> List<Book> {
     if lib.sort_by == "author" {
         shown.sort_by(.author)
     } else if lib.sort_by == "added" {
-        shown.sort_by(.added)
+        shown.sort_by(.added, desc)
     } else if lib.sort_by == "recent" {
         shown.sort_by(b -> my_chapter(b, who), desc)
     } else { shown.sort_by(.title) }
@@ -1467,12 +1467,19 @@ template view find_line(b: Book, chapter: Int, find: Text, hit: State<Int>, reve
         text(matches_said(hits.len()), role: .caption, secondary: true)
         spacer()
         ui.Button("Previous passage", icon: .arrow_up, size: .small) {
-            on press: set(hit, if hit > 0 { hit - 1 } else { 0 })
-                .then(set(reveal, hit_at(hits_in(b, chapter, find), hit - 1)))
+            on press: set(hit, (hit - 1).max(0))
+                .then(
+                    set(reveal, hit_at(hits_in(b, chapter, find), (hit - 1).max(0))),
+                )
         }
         ui.Button("Next passage", icon: .arrow_down, size: .small) {
-            on press: set(hit, hit + 1)
-                .then(set(reveal, hit_at(hits_in(b, chapter, find), hit + 1)))
+            on press: set(hit, (hit + 1).min((hits.len() - 1).max(0)))
+                .then(
+                    set(
+                        reveal,
+                        hit_at(hits_in(b, chapter, find), (hit + 1).min((hits.len() - 1).max(0))),
+                    ),
+                )
         }
     }
 }
@@ -1720,7 +1727,7 @@ view book_page(b: Book) {
     state pages: Int = 1
     // How this window shows the page: a page at a time, one column scrolled, or two pages
     // side by side.
-    state mode: Text = "paged"
+    state mode: Text = library.reading_mode
     // In-reader quick settings and annotations panels.
     state show_settings: Bool = false
     state show_marks: Bool = false

@@ -451,19 +451,39 @@ view page_sheet(
                 aspect: p.width / p.height,
             ) {
                 on press_at(at: List<Float>): press(d, p, at, tool, colour)
-                    .then(set(note, pressed_note(tool)))
                     .then(read_page(d, p))
-                    .then(set(note, link_said(d, p, at)))
+                    .then(
+                        set(
+                            note,
+                            if link_said(d, p, at) != "" {
+                                link_said(d, p, at)
+                            } else { pressed_note(tool) },
+                        ),
+                    )
                     .then(
                         set(
                             from,
-                            if tool == "select" or tool == "picture" { .some(at) } else { .none },
+                            if tool == "select"
+                                or tool == "picture"
+                                or tool == "highlight"
+                                or tool == "underline"
+                                or tool == "strikeout"
+                                or tool == "squiggly" {
+                                .some(at)
+                            } else { .none },
                         ),
                     )
                     .then(
                         set(
                             to,
-                            if tool == "select" or tool == "picture" { .some(at) } else { .none },
+                            if tool == "select"
+                                or tool == "picture"
+                                or tool == "highlight"
+                                or tool == "underline"
+                                or tool == "strikeout"
+                                or tool == "squiggly" {
+                                .some(at)
+                            } else { .none },
                         ),
                     )
                     .then(set(stroke, if tool == "ink" { at } else { [] }))

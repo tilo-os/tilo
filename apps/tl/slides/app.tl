@@ -1552,6 +1552,7 @@ view deck(d: Deck) {
                         d,
                         shown,
                         current,
+                        presenting,
                         presenter,
                         notes_shown,
                         blanked,
@@ -2307,6 +2308,7 @@ view present_view(
     d: Deck,
     shown: Option<Slide>,
     current: State<Text>,
+    presenting: State<Bool>,
     presenter: State<Bool>,
     notes_shown: State<Bool>,
     blanked: State<Text>,
@@ -2476,7 +2478,10 @@ view present_view(
                 }
                 ui.ToolbarSpacer()
                 ui.ToolbarButton("End", icon: .square, labelled: true, key: "Escape", priority: 6) {
-                    on press: end_presenting(d).then(set(blanked, "")).then(set(typed, ""))
+                    on press: end_presenting(d)
+                        .then(set(presenting, false))
+                        .then(set(blanked, ""))
+                        .then(set(typed, ""))
                 }
             }
         }

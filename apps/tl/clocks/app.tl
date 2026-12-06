@@ -938,7 +938,7 @@ view stopwatch_place(c: Clocks) {
             ui.Card {
                 stack(gap: .related) {
                     if let since = c.stopwatch.since {
-                        ui.Countdown(at: since, label: "Stopwatch")
+                        ui.Countdown(at: since - Duration(c.stopwatch.elapsed), label: "Stopwatch")
                     } else {
                         text(left_text(.some(c.stopwatch.elapsed)), role: .display)
                     }
@@ -1010,7 +1010,7 @@ view live(c: Clocks) {
                 stack(fill) {
                     ui.Text("Stopwatch", role: .label)
                     if let since = c.stopwatch.since {
-                        ui.Countdown(at: since)
+                        ui.Countdown(at: since - Duration(c.stopwatch.elapsed))
                     } else {
                         ui.Text(
                             left_text(.some(c.stopwatch.elapsed)),
