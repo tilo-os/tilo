@@ -47,6 +47,7 @@ inst_hook() { printf 'hook:%s:%s:%s\n' "$1" "$2" "$3" >>"$work/events"; }
 inst_simple() { printf 'simple:%s:%s\n' "$1" "${2:-}" >>"$work/events"; }
 inst_libdir_dir() { printf 'libdir:%s\n' "$*" >>"$work/events"; }
 inst_libdir_file() { printf 'libfile:%s\n' "$*" >>"$work/events"; }
+instmods() { printf 'mods:%s:%s\n' "${hostonly:-}" "$*" >>"$work/events"; }
 NetworkManager() { echo 1.0; }
 # shellcheck disable=SC2034 # the sourced module consumes these
 dbussystem=/usr/share/dbus-1/system.d systemdsystemunitdir=/usr/lib/systemd/system initdir="$work/initdir"
@@ -55,9 +56,11 @@ mkdir -p "$initdir/etc"
 moddir="$module"
 # shellcheck source=/dev/null
 . "$module/module-setup.sh"
+installkernel
 install
 
 cat >"$work/expected-events" <<EOF
+mods::=drivers/net/ethernet =drivers/net/phy =drivers/net/usb virtio_net
 multiple:awk bash cat chmod cryptsetup dd find grep install ln lsblk readlink rm seq sleep systemd-ask-password systemd-cryptsetup systemd-escape tr udevadm tpm2_createprimary tpm2_flushcontext tpm2_getcap tpm2_getpolicydigest tpm2_load tpm2_loadexternal tpm2_nvread tpm2_nvreadpublic tpm2_pcrread tpm2_policyauthorize tpm2_policyauthvalue tpm2_policynv tpm2_policypcr tpm2_policyor tpm2_quote tpm2_readpublic tpm2_startauthsession tpm2_unseal tpm2_verifysignature systemctl systemd-creds ip NetworkManager
 hook:cmdline:90:$module/parse-tilo-root.sh
 simple:/usr/libexec/tilo/tilo-rollback:/usr/bin/tilo-rollback

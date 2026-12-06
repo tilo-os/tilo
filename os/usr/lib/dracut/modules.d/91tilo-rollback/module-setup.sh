@@ -19,6 +19,14 @@ depends() {
     return 0
 }
 
+installkernel() {
+    # Sibling unlock brings up the machine's wired (or USB-ethernet) link in
+    # the initramfs without pulling in dracut's network-root modules. Include
+    # Ethernet and PHY drivers explicitly so bare-metal NICs (igc, igb, r8169,
+    # e1000e, etc.) appear before the root is open.
+    hostonly='' instmods =drivers/net/ethernet =drivers/net/phy =drivers/net/usb virtio_net || :
+}
+
 install() {
     inst_multiple awk bash cat chmod cryptsetup dd find grep install ln lsblk \
         readlink rm seq sleep systemd-ask-password systemd-cryptsetup systemd-escape \

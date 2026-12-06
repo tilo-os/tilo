@@ -224,7 +224,8 @@ cat >"$work/bin/attach" <<'EOF'
 #!/bin/bash
 [ "$1" = attach ] && [ "$2" = root ] && [ "$4" = - ]
 case ",$5," in *,tries=0,*) ;; *) exit 1 ;; esac
-case ",$5," in *,timeout=0,*) ;; *) exit 1 ;; esac
+expected_timeout="${TILO_TEST_EXPECT_TIMEOUT:-0}"
+case ",$5," in *",timeout=$expected_timeout,"*) ;; *) exit 1 ;; esac
 case ",$5," in *,password-cache=no,*) ;; *) exit 1 ;; esac
 case ",$5," in *,tpm2-device=auto,*) ;; *) exit 1 ;; esac
 case ",$5," in *,fido2-device=auto,*) ;; *) exit 1 ;; esac
@@ -272,7 +273,7 @@ TILO_ROOT_CRYPTSETUP="$work/bin/attach" TILO_ROOT_UNLOCK="${TILO_TEST_UNLOCK:-tr
 TILO_ROOT_SIGNIN="${TILO_TEST_SIGNIN:-$work/bin/absent}" \
 TILO_ROOT_AUTH="${TILO_TEST_SIBLING:-false}" TILO_ROOT_SYSTEMCTL="$work/bin/systemctl" \
 TILO_TEST_ORDER_LOG="$work/order" TILO_TEST_OPTIONS_LOG="$work/options" \
-TILO_ROOT_PLYMOUTH="$work/bin/plymouth" TILO_TEST_PLYMOUTH_LOG="$work/plymouth-events" \
+TILO_ROOT_PLYMOUTH="${TILO_TEST_PLYMOUTH:-$work/bin/plymouth}" TILO_TEST_PLYMOUTH_LOG="$work/plymouth-events" \
 TILO_ROOT_ALLOW_NONBLOCK=1 "$repo/os/usr/libexec/tilo-root-discover"
 }
 encrypted_discover
@@ -309,6 +310,20 @@ fi
 printf '%s\n' "start --no-block $sibling_unit" attach "stop $sibling_unit" >"$work/expected-order"
 cmp "$work/expected-order" "$work/order"
 echo 'ok: a sibling unlock runs beside the prompt and is stopped once it is done'
+
+# On a headless image (no Plymouth), sibling unlock uses a bounded attach timeout
+# and tilo-root-generator sets FailureAction=reboot so a failed trial boot falls
+# back cleanly instead of hanging forever at a console prompt.
+TILO_ROOT_PLYMOUTH="$work/bin/plymouth" root_generator "$work/generator-desktop" "$work/initrd-release"
+! grep -qx 'FailureAction=reboot' "$(loaded "$work/generator-desktop" tilo-root-discover.service)"
+TILO_ROOT_PLYMOUTH="$work/bin/no-such-plymouth" root_generator "$work/generator-headless" "$work/initrd-release"
+grep -qx 'FailureAction=reboot' "$(loaded "$work/generator-headless" tilo-root-discover.service)"
+rm -rf "$work/run/tilo-root" "$work/order"
+TILO_TEST_PLYMOUTH="$work/bin/no-such-plymouth" \
+  TILO_TEST_EXPECT_TIMEOUT=600 \
+  TILO_TEST_SIBLING="$work/bin/sibling" \
+  encrypted_discover
+echo 'ok: headless sibling unlock bounds attach timeout and reboots on failure'
 
 # A root people sign in to: the sign-in runs first. When it opens the volume
 # the attach consumes its key file, nothing else asks, and the key file is
