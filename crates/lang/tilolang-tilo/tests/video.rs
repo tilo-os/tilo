@@ -331,7 +331,8 @@ mod cases {
         };
         let clip = Rc::unwrap_or_clone(clip.target);
         // What the host does once the press ran: show what it made, then tell the window it ran.
-        instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &clip.id_string()));
+        let anchor = tilolang_tilo::naming::resource_id(APP, &clip.id_string());
+        instance.opens_what_it_made(0, anchor);
         instance.show_ran();
         instance.sync();
 

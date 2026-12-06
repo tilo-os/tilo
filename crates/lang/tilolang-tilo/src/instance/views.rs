@@ -997,33 +997,45 @@ impl Instance {
         true
     }
 
-    /// The opens the views asked for.
+    /// The opens the views asked for, as the press `press` asked them (0 for none).
     ///
     /// A window's own view is where an item is shown: a row chosen or activated asks it (`open`
     /// from the root view without a view named), and the view answers as its `on show` says, or
     /// the item's page opens where it answers nothing. What that answer asks in turn (`on show`
     /// opening the item it was shown) is the page it names, followed in the next round.
-    pub(super) fn follow_opens(&mut self) {
+    pub(super) fn follow_opens(&mut self, press: u64) {
+        let events = self.view_events(press);
+        self.follow_events(events);
+    }
+
+    /// What the views asked since they were last asked, as the press `press` asked it.
+    pub(super) fn view_events(&self, press: u64) -> Vec<(Level, ViewEvent, u64)> {
+        let mut events = Vec::new();
+        for (level, view) in [
+            (Level::Root, self.root.as_ref()),
+            (Level::Detail, self.detail.as_ref()),
+        ] {
+            if let Some(view) = view {
+                let asked = view.view.borrow_mut().poll_events();
+                events.extend(asked.into_iter().map(|event| (level, event, press)));
+            }
+        }
+        events
+    }
+
+    /// Carry out `events`, each as the press that asked it: what an open's answer asks in turn
+    /// is that press's too, so a page an agent's open leads to never runs as the person's press.
+    pub(super) fn follow_events(&mut self, mut events: Vec<(Level, ViewEvent, u64)>) {
         // An answer to showing an item may open what it shows (`on show` -> `open`): follow
         // what that asks too, as the page it names, but never let a view's answer loop on
         // itself.
         const OPEN_WAVES: usize = 4;
         for wave in 0..OPEN_WAVES {
-            let mut events = Vec::new();
-            for (level, view) in [
-                (Level::Root, self.root.as_ref()),
-                (Level::Detail, self.detail.as_ref()),
-            ] {
-                let Some(view) = view else {
-                    continue;
-                };
-                let asked = view.view.borrow_mut().poll_events();
-                events.extend(asked.into_iter().map(|event| (level, event)));
-            }
             if events.is_empty() {
                 return;
             }
-            for (level, event) in events {
+            let mut next = Vec::new();
+            for (level, event, press) in std::mem::take(&mut events) {
                 match event {
                     ViewEvent::Open {
                         target,
@@ -1045,11 +1057,12 @@ impl Instance {
                             // The window shows it where its own view says (`on show`), as a
                             // resource's own row does; a type the view answers nothing for
                             // opens its page, as it always has.
-                            self.show_in_window(&target, front, self.last_fire);
+                            self.show_in_window(&target, front, press);
                             self.commit_planned();
                         } else {
-                            self.open_detail(&target, view.as_deref(), front, self.last_fire);
+                            self.open_detail(&target, view.as_deref(), front, press);
                         }
+                        next.extend(self.view_events(press));
                     }
                     // The run's log is the system's: the window's host shows it.
                     ViewEvent::Review { run, .. } => self.out.push(ToUi::ShowRun { run }),
@@ -1118,8 +1131,11 @@ impl Instance {
                     }
                 }
             }
+            events = next;
         }
-        tracing::debug!("a view kept answering what it showed; the pages it asked stand");
+        if !events.is_empty() {
+            tracing::debug!("a view kept answering what it showed; the pages it asked stand");
+        }
     }
 
     /// Put the link of `target`, a resource of `app`, on the person's clipboard, minted as other

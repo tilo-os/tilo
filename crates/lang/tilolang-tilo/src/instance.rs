@@ -665,12 +665,6 @@ pub struct Instance {
     /// the window sent while the instance was busy is taken as one change, and counted as the
     /// gestures it was, so the window knows the values the app sends after it took them all.
     taking: u64,
-    /// The number of the last press of a view's own control the instance made: its frame runs
-    /// it, where an invocation is run by the host after the presses it came with.
-    last_fire: u64,
-    /// The press the host took from [`Self::take_chosen`] and runs: the item an action it runs
-    /// shows is what the person typed after that press goes into.
-    taken_press: u64,
     /// How many presses the instance ran in order: an invocation is run by the host after the
     /// presses it came with, so a later press can run before it.
     ran: u64,
@@ -830,8 +824,6 @@ impl Instance {
             ahead: std::collections::VecDeque::new(),
             moved_on_after: 0,
             taking: 1,
-            last_fire: 0,
-            taken_press: 0,
             ran: 0,
             ran_ahead: BTreeSet::new(),
             fired_told: 0,
@@ -1124,24 +1116,20 @@ impl Instance {
         crate::share::answer(&payload, app, self.link_home.as_ref())
     }
 
-    /// The call running now is the window's press `fired`, run once the person said yes to
-    /// it: what it makes opens for that press, as when they pressed and it ran at once.
-    pub fn answers_press(&mut self, fired: u64) {
-        self.taken_press = fired;
-    }
-
-    /// Show what the person's own step made, as a press of the action that made it does: it
-    /// comes to the front as their input does, and takes the keyboard.
-    pub fn opens_what_it_made(&mut self, anchor: String) {
-        self.pressed_opens.push((self.taken_press, anchor));
+    /// Show what a step made for the window's `press` that caused it, as a press of the action
+    /// that made it does: it comes to the front as their input does, and takes the keyboard. A
+    /// step nobody pressed (a link handed over, an app opened on a file) is press 0, so what it
+    /// opens never runs as a press the person made before it.
+    pub fn opens_what_it_made(&mut self, press: u64, anchor: String) {
+        self.pressed_opens.push((press, anchor));
     }
 
     /// Show what another action the person chose made, where the window shows the kind of thing
     /// it is: a note an action made opens in the notebook's tree it stands in. The window's view
     /// decides; a kind it has no place for is left as it was, since only a primary action opens
     /// what it made as a page of its own.
-    pub fn shows_what_it_made(&mut self, anchor: String) {
-        self.pressed_shows.push((self.taken_press, anchor));
+    pub fn shows_what_it_made(&mut self, press: u64, anchor: String) {
+        self.pressed_shows.push((press, anchor));
     }
 
     /// The host, once the instance opened it.
@@ -1729,7 +1717,6 @@ impl Instance {
     /// it ran, before the press after it.
     pub fn take_chosen(&mut self) -> Option<Chosen> {
         let (chosen, call) = self.asked.chosen.pop_front()?;
-        self.taken_press = chosen.fired;
         self.lend(call);
         Some(chosen)
     }
@@ -2447,7 +2434,7 @@ impl Instance {
                 .chain(
                     std::mem::take(&mut *self.open_requests.borrow_mut())
                         .into_iter()
-                        .map(|open| (open, ui::Front::Action, self.last_fire)),
+                        .map(|open| (open, ui::Front::Action, 0)),
                 )
                 .collect();
         let mut shows = std::mem::take(&mut self.pressed_shows);
@@ -2458,6 +2445,8 @@ impl Instance {
         let Some(host) = self.host() else {
             return false;
         };
+        // What the views asked before this step is no press of what it shows.
+        let mut asked = self.view_events(0);
         for (open, front, press) in anchors {
             // A hit names the published resource (`tl:<app>:<id>`) or the resource's id, and
             // the paragraph of its text to show when it is a hit on one.
@@ -2501,6 +2490,7 @@ impl Instance {
                             None => self.show_in_window(&target, Some(front), press),
                             Some(view) => self.open_detail(&target, Some(view), Some(front), press),
                         }
+                        asked.extend(self.view_events(press));
                     }
                     self.commit_planned();
                 }
@@ -2526,6 +2516,7 @@ impl Instance {
                             front: ui::Front::Input,
                             shows: Some((press, wire::resource(&target))),
                         });
+                        asked.extend(self.view_events(press));
                     }
                     self.commit_planned();
                 }
@@ -2535,9 +2526,9 @@ impl Instance {
             }
         }
         // Showing an item runs the view's answer for it (`on show`), which may itself open a
-        // page (`open(x)`): that ask is taken in this same step, so the page a primary action
-        // made opens in the frame that ran it.
-        self.follow_opens();
+        // page (`open(x)`): that ask is taken in this same step, as the press of what was shown
+        // asked it, so the page a primary action made opens in the frame that ran it.
+        self.follow_events(asked);
         true
     }
 
@@ -2845,7 +2836,7 @@ impl Instance {
         if moves_on(&message) {
             self.moved_on_after = self.fired;
         }
-        self.carried(message);
+        let press = self.carried(message);
         // A press may run one of the app's actions: the frame after it takes in what the action
         // wrote, which the store told the views of, and what is published of it. The store is not
         // what moved — a press that only sets view state writes nothing, and a press that writes
@@ -2875,16 +2866,19 @@ impl Instance {
             }
             self.take_open_requests();
             self.poll_views();
-            self.press_ran(self.last_fire);
+            self.press_ran(press);
             self.tell_took();
         }
     }
 
     /// Carry out one of the person's acts and say what followed it: its refusal in the bar
     /// (unless the store refused its write, which the save status says with its Retry), the save
-    /// it made, and what an action it ran made.
-    fn carried(&mut self, message: ToApp) {
+    /// it made, and what an action it ran made. The press the window numbered `message`, or 0
+    /// when it is none: what it opens and makes goes by that number, never by one kept from
+    /// before.
+    fn carried(&mut self, message: ToApp) -> u64 {
         let mut ran: Option<Ran> = None;
+        let fired = self.fired;
         self.retry_act = retryable(&message);
         let written = self.store.last_written();
         if announces_saving(&message) {
@@ -2919,15 +2913,17 @@ impl Instance {
             let redo = self.told_undoable.is_some_and(|(_, redo)| redo);
             self.say_undoable(true, redo);
         }
+        let press = if self.fired == fired { 0 } else { self.fired };
         if let Some(ran) = ran {
             let _phase = tilo_resource::profiling::Phase::start("instance.event.after_action");
-            self.after_action(ran);
+            self.after_action(ran, press);
         }
         // Bind an action's notice to its own write, even if another press
         // is processed before this frame is sent.
         self.take_said();
-        self.follow_opens();
+        self.follow_opens(press);
         self.retry_act = None;
+        press
     }
 
     /// Carry out what the window told `self` of, answering what it could not do in words; `ran`
@@ -3099,7 +3095,7 @@ impl Instance {
             {
                 target.ty = ty;
             }
-            self.show_in_window(&target, Some(ui::Front::Input), self.last_fire);
+            self.show_in_window(&target, Some(ui::Front::Input), 0);
         }
     }
 
@@ -3163,7 +3159,6 @@ impl Instance {
     ) -> Result<(), Words> {
         // Counted whatever comes of it: the window waits for every press it sent.
         self.fired = self.fired.saturating_add(1);
-        self.last_fire = self.fired;
         let Some(view) = self.view(level) else {
             return Ok(());
         };
@@ -3422,7 +3417,6 @@ impl Instance {
     fn choose(&mut self, address: ActionAddress, argument: Option<String>, by: InvokedBy) {
         let fired = self.fired.saturating_add(1);
         self.fired = fired;
-        self.last_fire = fired;
         if argument.is_none() && self.open_chosen_form(&address) {
             // The press ran: it opened the form. The window waits for every press it sent, so it
             // is told this one ran now, and what the form's answer runs is a press of its own.
@@ -4002,7 +3996,7 @@ impl Instance {
 
     /// What follows an action a person ran from a control: a destructive one offers Undo,
     /// naming what it was run on; what a primary one made is shown.
-    fn after_action(&mut self, ran: Ran) {
+    fn after_action(&mut self, ran: Ran, press: u64) {
         let Ran {
             aref,
             result,
@@ -4043,7 +4037,7 @@ impl Instance {
             (Some("primary"), _) => {
                 // What a primary action made opens beside the list, as the person asked for it.
                 if let Some(made) = made_resource(&result) {
-                    self.pressed_opens.push((self.last_fire, made.id_string()));
+                    self.pressed_opens.push((press, made.id_string()));
                 }
             }
             _ => {}
@@ -4055,7 +4049,7 @@ impl Instance {
         if role != Some("primary")
             && let Some(made) = made_resource(&result)
         {
-            self.pressed_shows.push((self.last_fire, made.id_string()));
+            self.pressed_shows.push((press, made.id_string()));
         }
     }
 

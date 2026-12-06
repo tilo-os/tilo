@@ -298,7 +298,7 @@ fn only_the_receiving_window_opens_and_closes_the_made_document() {
     assert_eq!(next.front_resource().as_ref(), Some(&quiet));
     assert_eq!(items(&next).len(), 2, "an item launch skips the blank page");
     assert!(ui_text_values(&next.root_tree().unwrap()).contains(&"Quiet".to_owned()));
-    next.opens_what_it_made(quiet.clone());
+    next.opens_what_it_made(0, quiet.clone());
     next.show_ran();
     for item in items(&next) {
         assert_eq!(

@@ -60,6 +60,8 @@ mod find;
 mod form_answers;
 #[path = "hosted/history.rs"]
 mod history;
+#[path = "hosted/job_press.rs"]
+mod job_press;
 #[path = "hosted/mail.rs"]
 mod mail;
 #[path = "hosted/marks.rs"]

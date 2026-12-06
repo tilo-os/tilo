@@ -128,7 +128,8 @@ fn make_an_event(instance: &Instance) -> (ResourceRef, tilolang_runtime::Meta) {
 fn deleting_the_event_closes_its_page_in_one_update() {
     let (mut instance, mut far, _asked, _stalled) = window();
     let (made, meta) = make_an_event(&instance);
-    instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &made.id_string()));
+    let anchor = tilolang_tilo::naming::resource_id(APP, &made.id_string());
+    instance.opens_what_it_made(0, anchor);
     instance.show_ran();
     instance.sync();
     let _ = opened_page(&mut far);
@@ -183,7 +184,8 @@ fn opened_page(far: &mut End) -> patch::Node {
 fn a_member_removed_from_its_collection_closes_its_page() {
     let (mut instance, mut far, _asked, _stalled) = window();
     let (made, meta) = make_an_event(&instance);
-    instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &made.id_string()));
+    let anchor = tilolang_tilo::naming::resource_id(APP, &made.id_string());
+    instance.opens_what_it_made(0, anchor);
     instance.show_ran();
     instance.sync();
     let _ = opened_page(&mut far);

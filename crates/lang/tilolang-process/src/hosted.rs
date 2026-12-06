@@ -2173,6 +2173,9 @@ pub struct Hosted {
     children: Rc<RefCell<BTreeMap<String, Child>>>,
     /// The runs that wait for a job they started to end (`engine.wait`), by the job's path.
     awaited_jobs: RefCell<BTreeMap<String, Child>>,
+    /// The window's presses that run here and wait, by their run: the press and whether its
+    /// action is primary, so what it made shows as that press's once the run ends.
+    waited_presses: RefCell<BTreeMap<String, (u64, bool)>>,
     /// What each awaited job said of itself last, as its served invocation was told, and how
     /// many times it was told: a job's move is told once.
     jobs_told: RefCell<BTreeMap<String, (u64, serde_json::Value)>>,
@@ -2882,6 +2885,7 @@ impl Hosted {
             presses,
             stopping: RefCell::default(),
             awaited_jobs: RefCell::default(),
+            waited_presses: RefCell::default(),
             jobs_told: RefCell::default(),
             sending: false,
             asked_on: AskedOn::Here,
@@ -4318,11 +4322,10 @@ impl Hosted {
         ) {
             Ok(InvokeOutcome::Done(Value::Ref(made))) => {
                 let made = Rc::unwrap_or_clone(made.target);
-                self.instance
-                    .opens_what_it_made(tilolang_tilo::naming::resource_id(
-                        &self.spec.app,
-                        &made.id_string(),
-                    ));
+                self.instance.opens_what_it_made(
+                    0,
+                    tilolang_tilo::naming::resource_id(&self.spec.app, &made.id_string()),
+                );
                 Ok(())
             }
             Ok(InvokeOutcome::Done(_)) => Ok(()),
@@ -4423,11 +4426,10 @@ impl Hosted {
             }
         };
         if let Some(made) = made {
-            self.instance
-                .opens_what_it_made(tilolang_tilo::naming::resource_id(
-                    &self.spec.app,
-                    &made.id_string(),
-                ));
+            self.instance.opens_what_it_made(
+                0,
+                tilolang_tilo::naming::resource_id(&self.spec.app, &made.id_string()),
+            );
         }
     }
 
@@ -5138,6 +5140,16 @@ impl Hosted {
         }
     }
 
+    /// Keep the window's press `pressed` with the run `run` that waits, so what it made shows as
+    /// that press's once it ends ([`Self::waited_presses`]).
+    fn keep_press(&self, run: &tilolang_tilo::runtime::ids::RunId, pressed: Option<(u64, bool)>) {
+        if let Some(pressed) = pressed {
+            self.waited_presses
+                .borrow_mut()
+                .insert(run.clone(), pressed);
+        }
+    }
+
     /// Ask the dispatch how the call `invocation`, which a run or view handler waits on, stands
     /// once it has moved on: the answer waits until it ends, or for a while, and then asked again.
     /// A call the dispatch runs in the background is answered this way, never on its own.
@@ -5555,6 +5567,7 @@ impl Hosted {
             (Some(served), Some(waiting)) => waiting.resume(served, || step(host.runtime(), run)),
             _ => step(host.runtime(), run),
         };
+        let pressed = self.waited_presses.borrow_mut().remove(run);
         drop(acting);
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
@@ -5590,17 +5603,23 @@ impl Hosted {
                         }
                     }
                 } else if let Value::Ref(made) = &value {
-                    // A run no invocation serves is the action the app was opened with: once its
-                    // call is answered, what it made opens in the window, as a primary action's
-                    // answer opens when it never waited ([`Self::open_declared`]).
-                    self.instance
-                        .opens_what_it_made(tilolang_tilo::naming::resource_id(
-                            &self.spec.app,
-                            &made.target.id_string(),
-                        ));
+                    // A run no invocation serves is a window's press that waited, whose answer
+                    // shows as that press's, or the action the app was opened with: what it made
+                    // opens in the window, as a primary action's answer opens when it never
+                    // waited ([`Self::open_declared`]).
+                    let made = tilolang_tilo::naming::resource_id(
+                        &self.spec.app,
+                        &made.target.id_string(),
+                    );
+                    match pressed {
+                        Some((press, false)) => self.instance.shows_what_it_made(press, made),
+                        Some((press, true)) => self.instance.opens_what_it_made(press, made),
+                        None => self.instance.opens_what_it_made(0, made),
+                    }
                 }
             }
             Ok(RunOutcome::Waits { run, call }) => {
+                self.keep_press(&run, pressed);
                 self.waiting(
                     Awaits::Call(call),
                     Some(run),
@@ -5609,6 +5628,7 @@ impl Hosted {
                 );
             }
             Ok(RunOutcome::WaitsJob { run, job }) => {
+                self.keep_press(&run, pressed);
                 self.waiting(
                     Awaits::Job(job),
                     Some(run),
@@ -6747,15 +6767,20 @@ impl Hosted {
                 // under the open one, or a page imported, opens in the notebook's tree.
                 for anchor in output.resources {
                     if opens_what_it_made {
-                        self.instance.opens_what_it_made(anchor);
+                        self.instance.opens_what_it_made(press, anchor);
                     } else {
-                        self.instance.shows_what_it_made(anchor);
+                        self.instance.shows_what_it_made(press, anchor);
                     }
                 }
             }
             // It calls another app and waits on the answer: the run goes on when it comes. A
             // press answers nobody, so nothing is answered for it.
-            Ok(Ran::Waits { on, run, .. }) => self.waiting(on, run, None, (None, None, None, None)),
+            Ok(Ran::Waits { on, run, .. }) => {
+                if let Some(run) = &run {
+                    self.keep_press(run, Some((press, opens_what_it_made)));
+                }
+                self.waiting(on, run, None, (None, None, None, None));
+            }
             Err(refused) => self.instance.failed(refused.message),
         }
         // What the press queued outside the workspace waits as a declared effect, and the
@@ -6854,12 +6879,11 @@ impl Hosted {
             return false;
         };
         self.store_moved();
-        self.instance.answers_press(asked.fired);
         for anchor in output.resources.iter().cloned() {
             if asked.opens_what_it_made {
-                self.instance.opens_what_it_made(anchor);
+                self.instance.opens_what_it_made(asked.fired, anchor);
             } else {
-                self.instance.shows_what_it_made(anchor);
+                self.instance.shows_what_it_made(asked.fired, anchor);
             }
         }
         true

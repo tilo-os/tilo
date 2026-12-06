@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tilolang_tilo::bundle::Bundle;
 
 use super::{
-    CHAT, DETAILBOX, DIRTYBOX, FIELDBOX, GALLERY, HANDMADE, NOTES, OPENBY, RICHBODY, SIGNED, SIZES,
-    SOUND, STATEBOX, TASKS, TODAY,
+    CHAT, DETAILBOX, DIRTYBOX, FIELDBOX, GALLERY, HANDMADE, JOBPRESS, NOTES, OPENBY, RICHBODY,
+    SIGNED, SIZES, SOUND, STATEBOX, TASKS, TODAY,
 };
 
 /// The package in `dir` (from this crate's), built with the packages it uses.
@@ -89,6 +89,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.typst-editor" => "../../../apps/tl/typst-editor",
         OPENBY => "tests/window/openby",
         HANDMADE => "tests/window/handmade",
+        JOBPRESS => "tests/window/jobpress",
         SOUND => "tests/window/sound",
         SIZES => "tests/window/sizes",
         "so.tilo.lang.prefs" => "tests/window/prefs",

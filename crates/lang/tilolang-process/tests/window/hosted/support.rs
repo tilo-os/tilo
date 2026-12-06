@@ -31,6 +31,8 @@ const TYPST: &str = "so.tilo.typst-editor";
 const OPENBY: &str = "so.tilo.lang.openby";
 /// The shelf, whose window its own view composes of the toolkit's components.
 const HANDMADE: &str = "so.tilo.lang.handmade";
+/// The desk whose one press runs a job on the device and, once it ended, paints what it made.
+const JOBPRESS: &str = "so.tilo.lang.jobpress";
 /// The card with one control over a device the app keeps no resource of: an action of another
 /// app, decided where that app publishes the device's catalogue.
 const SOUND: &str = "so.tilo.lang.sound";
@@ -307,6 +309,19 @@ impl Window {
             Self::Harness(window) => window.a11y_nodes(),
             Self::Live(app) => app.build_a11y_tree_update(1.0).nodes,
         }
+    }
+
+    /// The words the text field holding the keyboard shows when it is empty, as the window tells
+    /// a reader: which field the person's next key reaches. `None` when no field holds it.
+    fn keyboard_field(&mut self) -> Option<String> {
+        let update = match self {
+            Self::Harness(window) => window.a11y_tree_update(),
+            Self::Live(app) => app.build_a11y_tree_update(1.0),
+        };
+        let focus = update.focus;
+        let (_, node) = update.nodes.into_iter().find(|(id, _)| *id == focus)?;
+        let words = node.placeholder().or_else(|| node.label())?;
+        Some(words.trim().to_owned())
     }
 
     /// The node the window shows named `name`, the menu's own row first: a page behind a menu
@@ -1213,6 +1228,13 @@ impl Session {
     /// `Driver::frame_schedule` says whether the window came to rest.
     fn settle(&mut self) {
         self.settle_inner(true);
+    }
+
+    /// The wake the device that holds a job sends when its record moves, as the workspace's own
+    /// record read wakes the host: what a test says in place of a device whose job ended, so the
+    /// frame that reads the run on runs.
+    fn job_moved(&self) {
+        (self.woken.waker())();
     }
 
     fn settle_host(&mut self) {

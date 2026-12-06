@@ -769,15 +769,18 @@ impl WebUiPage {
             "show_made" => {
                 let opens = cmd.get("opens").and_then(Json::as_bool).unwrap_or(false);
                 if let Some(resources) = cmd.get("resources").and_then(Json::as_array) {
-                    self.protocol.instance.answers_press(0);
                     for anchor in resources.iter().filter_map(Json::as_str) {
                         if anchor.is_empty() {
                             continue;
                         }
                         if opens {
-                            self.protocol.instance.opens_what_it_made(anchor.to_owned());
+                            self.protocol
+                                .instance
+                                .opens_what_it_made(0, anchor.to_owned());
                         } else {
-                            self.protocol.instance.shows_what_it_made(anchor.to_owned());
+                            self.protocol
+                                .instance
+                                .shows_what_it_made(0, anchor.to_owned());
                         }
                     }
                 }
