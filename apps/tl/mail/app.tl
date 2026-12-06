@@ -3158,10 +3158,10 @@ template view expandable_messages(t: Thread, all_expanded: Bool) {
     let collapsible = t.messages.len() > 1
     ui.VirtualList(page_column: true, at_measure: true) {
         for m in t.messages {
-            let start_open = all_expanded or not collapsible or newest == .some(m)
+            let start_open = not collapsible or newest == .some(m)
             ui.ListItem(item: m) {
                 if collapsible {
-                    foldable_message(m, start_open)
+                    foldable_message(m, start_open, all_expanded)
                 } else {
                     message(m)
                 }
@@ -3171,9 +3171,9 @@ template view expandable_messages(t: Thread, all_expanded: Bool) {
 }
 
 /// A message inside a multi-message conversation that can fold to a compact sender + preview row.
-view foldable_message(m: Message, initially_open: Bool) {
+view foldable_message(m: Message, initially_open: Bool, force_open: Bool) {
     state toggled: Bool = false
-    let is_open = if toggled { not initially_open } else { initially_open }
+    let is_open = force_open or if toggled { not initially_open } else { initially_open }
     if is_open {
         stack(gap: .tight) {
             row(distribute: .end) {
