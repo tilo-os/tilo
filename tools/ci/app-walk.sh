@@ -28,11 +28,11 @@ trap 'stopped_at="${FUNCNAME[0]:-the script} at ${BASH_SOURCE:-?}:${LINENO}: $BA
 
 # Every line the walk says is stamped with the seconds since the job began, so a slow walk says
 # where its time went: the seat, the packages it builds, the session's start, each step.
-began=${EPOCHREALTIME/./}
+began=${EPOCHREALTIME/[.,]/}
 stamped() {
     local line
     while IFS= read -r line; do
-        printf '[%4ds] %s\n' $(( (${EPOCHREALTIME/./} - began) / 1000000 )) "$line"
+        printf '[%4ds] %s\n' $(( (${EPOCHREALTIME/[.,]/} - began) / 1000000 )) "$line"
     done
 }
 

@@ -109,9 +109,9 @@ session_args=()
 die() { printf 'nested-session: %s\n' "$*" >&2; exit 1; }
 # What this script says carries the time since it started: a start a person waits out says
 # where the wait went, in the one log it is read from.
-began=${EPOCHREALTIME/./}
+began=${EPOCHREALTIME/[.,]/}
 say() {
-    local now=${EPOCHREALTIME/./} ms
+    local now=${EPOCHREALTIME/[.,]/} ms
     ms=$(( (now - began) / 1000 ))
     printf '[%3d.%03ds] ==> %s\n' $(( ms / 1000 )) $(( ms % 1000 )) "$*" >&2
 }
