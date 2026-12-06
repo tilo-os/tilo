@@ -861,7 +861,7 @@ view window(p: PrintCentre) {
                     on press: send_to_printer(p)
                 }
             }
-            if here == "scan" and scan_page_count(p) > 0 {
+            if here == "scan" {
                 ui.Button("Scan a page", icon: .scan_line, role: .primary) {
                     on press: scan_page(p)
                 }
@@ -885,7 +885,13 @@ view window(p: PrintCentre) {
                     if printers.pending.contains("find") {
                         ui.StatusLine("Looking for printers on your network.", status: .active)
                     }
-                    if not printers.serving {
+                    if here == "scan" {
+                        if let scan = p.scans.first() {
+                            scan_pane(p, scan, scanners, cropping, crop_edges)
+                        } else {
+                            scan_form(p, scanners)
+                        }
+                    } else if not printers.serving {
                         ui.EmptyState(
                             "No printer service",
                             message: "This computer cannot print: no printer service is answering.",
@@ -907,10 +913,6 @@ view window(p: PrintCentre) {
                         } else {
                             print_form(p, printers)
                         }
-                    } else if let scan = p.scans.first() {
-                        scan_pane(p, scan, scanners, cropping, crop_edges)
-                    } else {
-                        scan_form(p, scanners)
                     }
                 }
             }

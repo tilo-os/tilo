@@ -967,7 +967,6 @@ trigger settling(v: Vault) every 10s: settle(v)
 fn holds_old_secrets(item: Item) -> Bool {
     not item.password.is_empty()
         or not item.notes.is_empty()
-        or not item.username.is_empty()
         or not item.origins.is_empty()
         or not item.fields.keys().is_empty()
 }
@@ -1016,7 +1015,6 @@ action carry(v: Vault, item: Item) (icon: .key, label: "Move the secret into the
     }
     item.password = ""
     item.notes = ""
-    item.username = ""
     for o in item.origins.map(o -> o) {
         item.origins.remove(o)
     }
@@ -1280,30 +1278,35 @@ view vault_window(v: Vault) {
                 }
             }
             content: {
-                if let item = opened {
-                    if item.entry != "" {
-                        std.document_page {
-                            item_page(v, item, showing, shown, seen, ask_delete, true)
+                layers(fill) {
+                    if let item = opened {
+                        if item.entry != "" {
+                            std.document_page {
+                                item_page(v, item, showing, shown, seen, ask_delete, true)
+                            }
+                        } else {
+                            ui.EmptyState("This item is no longer in the vault", icon: .shield)
+                        }
+                    } else if all.is_empty() {
+                        // The vault holds nothing yet: this is the window's one empty state. It offers
+                        // the window's primary action (the shell keeps the bar from repeating it) and,
+                        // under it, the way to import from a browser's CSV.
+                        ui.EmptyState(
+                            "Nothing saved yet",
+                            message: .some(
+                                "Logins, secure notes, Wi-Fi passwords and API keys you save are kept here.",
+                            ),
+                            icon: .shield,
+                            hint: "Import passwords",
+                        ) {
+                            on hint_act: file.choose(preview_csv(v), accept: ["text/csv", ".csv"])
                         }
                     } else {
-                        ui.EmptyState("This item is no longer in the vault", icon: .shield)
+                        ui.EmptyState("No item selected", icon: .shield)
                     }
-                } else if all.is_empty() {
-                    // The vault holds nothing yet: this is the window's one empty state. It offers
-                    // the window's primary action (the shell keeps the bar from repeating it) and,
-                    // under it, the way to import from a browser's CSV.
-                    ui.EmptyState(
-                        "Nothing saved yet",
-                        message: .some(
-                            "Logins, secure notes, Wi-Fi passwords and API keys you save are kept here.",
-                        ),
-                        icon: .shield,
-                        hint: "Import passwords",
-                    ) {
-                        on hint_act: file.choose(preview_csv(v), accept: ["text/csv", ".csv"])
+                    if not v.pending.is_empty() {
+                        import_preview(v)
                     }
-                } else {
-                    ui.EmptyState("No item selected", icon: .shield)
                 }
             }
         }

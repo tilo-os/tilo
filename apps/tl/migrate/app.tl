@@ -782,7 +782,7 @@ view run_status(g: Migration) {
 view item_row(g: Migration, x: Item) {
     row(gap: .tight, align: .center) {
         ui.Checkbox(bind: x.chosen) {
-            on check: choose(g, x)
+            on check: choose(g, x, x.chosen)
         }
         stack(fill) {
             text(x.title)

@@ -1438,6 +1438,7 @@ view add_rule_dialog(
                 source,
             )
             .then(set(open, false))
+        on act_secondary: set(open, false)
         on dismiss: set(open, false)
     }
 }
@@ -1466,6 +1467,7 @@ view switch_dialog(f: Firewall, pending: State<Text>) {
             on act_primary: if stopping {
                 stop(f).then(set(pending, ""))
             } else { enter_panic(f).then(set(pending, "")) }
+            on act_secondary: set(pending, "")
             on dismiss: set(pending, "")
         }
     }

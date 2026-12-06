@@ -254,8 +254,9 @@ action set_search(l: Logs, value: Text) {
 
 /// Shows one record's detail.
 action choose(l: Logs, key: Text) {
-    require key != l.selected "This record is already shown"
-    l.selected = key
+    if key != l.selected {
+        l.selected = key
+    }
 }
 
 /// Clears every journal filter.

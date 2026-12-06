@@ -2697,6 +2697,7 @@ view places_side(a: Atlas, chosen: State<Text>, seen: List<Float>, directions: B
                             "Nothing nearby yet",
                             message: "Look for what stands around the map.",
                             icon: .compass,
+                            action: "Look nearby",
                         ) {
                             on act: find_nearby(a)
                         }

@@ -884,6 +884,7 @@ d-oeeojlox = Karte
     .w-search-places = Search places
     .w-results = Results
     .w-nearby = Nearby
+    .w-look-nearby = In der Nähe suchen
     .w-saved-places = Gespeicherte Orte
     .w-recent = Recent
     .w-search-for-a-place-or-an = Search for a place or an address to see it here.

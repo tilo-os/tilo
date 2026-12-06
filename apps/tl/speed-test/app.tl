@@ -147,7 +147,10 @@ primary action start(st: SpeedTest) uses time, web (
     label: "Run speed test",
     did: "ran a speed test",
 ) {
-    applies st.runs.is_empty() "A test is running"
+    applies not st.runs.any(r -> running(r.phase)) "A test is running"
+    for old in st.runs {
+        st.runs.remove(old)
+    }
     let run = st.runs.insert(Run())
     st.next_poll = .none
     if ping_stage(run) {
@@ -164,7 +167,7 @@ action stop(st: SpeedTest) uses time (
     label: "Stop the test",
     did: "stopped a speed test",
 ) {
-    applies not st.runs.is_empty() "No test is running"
+    applies st.runs.any(r -> running(r.phase)) "No test is running"
     st.next_poll = .none
     for run in st.runs {
         st.runs.remove(run)

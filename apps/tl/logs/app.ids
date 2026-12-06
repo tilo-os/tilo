@@ -31,7 +31,6 @@ Severity.notice = 77mgxiik
 Severity.warning = lnknco5l
 boot_options = s5zz2dmn
 choose@Logs = j2hd2odo
-choose@Logs~present = kz4ajotr
 clear_filters@Logs = u6of4uob
 copy_entry@device.JournalEntry = v3wcvt43
 copy_message@device.JournalEntry = jnxcvadn
@@ -66,5 +65,6 @@ unit_options = ods4f2ph
 window = yij3luub
 
 # retired
+choose@Logs~present = kz4ajotr
 trigger tail = lerc2ls3
 window.chosen = piitzxiq

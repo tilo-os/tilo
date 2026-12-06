@@ -1313,6 +1313,7 @@ view connection_form(
                         on act_primary: {
                             delete_connection(r, c).then(set(asking, "").then(set(screen, "list")))
                         }
+                        on act_secondary: set(asking, "")
                         on dismiss: set(asking, "")
                     }
                 }
@@ -1446,6 +1447,7 @@ view confirmation(
                     let _ = connect(c)
                     set(asking, "").then(set(open, c.id)).then(set(place, "session"))
                 }
+                on act_secondary: set(asking, "")
                 on dismiss: set(asking, "")
             }
         } else if asking == "disconnect" {
@@ -1463,6 +1465,7 @@ view confirmation(
                 on act_primary: {
                     disconnect(c).then(set(asking, "").then(set(place, "all")))
                 }
+                on act_secondary: set(asking, "")
                 on dismiss: set(asking, "")
             }
         } else if asking == "trust" {
@@ -1484,6 +1487,7 @@ view confirmation(
                 on act_primary: {
                     trust_host_key(c, key.fingerprint).then(connect(c)).then(set(asking, ""))
                 }
+                on act_secondary: set(asking, "")
                 on dismiss: set(asking, "")
             }
         }

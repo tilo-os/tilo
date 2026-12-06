@@ -1592,7 +1592,7 @@ view add_place_dialog(w: Locations, reader: Searching, adding: State<Bool>) {
                 max_visible: 6,
                 status: search_words(reader),
             ) {
-                on accept(choice): accept_found(w, reader, choice)
+                on accept(choice): accept_found(w, reader, choice).then(set(adding, false))
                 for at in reader.found.map((found, at) -> at) {
                     if let found = reader.found.at(at) {
                         ui.Suggestion("{at}", label: found_line(found), icon: .map_pin)

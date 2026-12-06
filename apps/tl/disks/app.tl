@@ -460,7 +460,10 @@ view overview_pane(
                 on press: device.eject(device.disks, device: drive.name)
             }
         }
-        let refused = erase_reason(drive, chosen_part)
+        let active_part = if drive.partitions.any(p -> p.name == chosen_part) {
+            chosen_part
+        } else { "" }
+        let refused = erase_reason(drive, active_part)
         ui.Button(
             "Delete…",
             icon: .trash,
@@ -468,7 +471,7 @@ view overview_pane(
             enabled: refused == "",
             description: refused,
         ) {
-            on press: set(formatting, if chosen_part == "" { drive.name } else { chosen_part })
+            on press: set(formatting, if active_part == "" { drive.name } else { active_part })
         }
     }
     if let part = chosen_partition(drive, chosen_part) {

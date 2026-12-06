@@ -517,7 +517,7 @@ view places_page(a: Analyzer) {
                 ui.Section(title: "Recent") {
                     for r in recent {
                         ui.ListRow(r.label, secondary: r.path, icon: .clock) {
-                            on activate: open_place(a, r.path)
+                            on activate: measure_choice(a, r.path)
                         }
                     }
                 }

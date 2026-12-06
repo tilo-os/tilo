@@ -3632,8 +3632,8 @@ view window(w: Workbench) {
     state showing: Text = "overview"
     state draft: Option<Draft> = .none
     state chosen: Option<Shortcut> = .none
-    let open_draft: Option<Draft> = if let chosen = draft {
-        .some(chosen)
+    let open_draft: Option<Draft> = if let d = draft {
+        w.drafts.find(one -> one == d)
     } else if w.opened != "" {
         w.drafts.find(one -> one.shortcut_id == w.opened)
     } else if showing == "draft" { w.drafts.last() } else { .none }
@@ -3674,6 +3674,7 @@ view window(w: Workbench) {
                         for s in w.shortcuts {
                             ui.NavItem("saved:{s.shortcut_id}", s.name, icon: .play) {
                                 on select: set(showing, "saved")
+                                    .then(set(draft, .none))
                                     .then(set(chosen, .some(s)))
                                     .then(close_draft(w))
                             }
@@ -4447,7 +4448,9 @@ view save_sheet(w: Workbench, d: Draft) {
         primary: if d.problems.is_empty() { "Save shortcut" } else { "Close" },
         secondary: "Cancel",
     ) {
-        on act_primary: save(w, d).then(show_sheet(w, ""))
+        on act_primary: if d.problems.is_empty() {
+            save(w, d).then(show_sheet(w, ""))
+        } else { show_sheet(w, "") }
         on act_secondary: show_sheet(w, "")
         on dismiss: show_sheet(w, "")
         body: {

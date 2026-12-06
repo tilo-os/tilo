@@ -991,8 +991,8 @@ view replay(h: history.Activity) {
                     if running { "Pause" } else { "Play" },
                     icon: if running { .pause } else { .play },
                 ) {
-                    on press: set(at, if playing { at } else if at >= total - 1 { 0 } else { at })
-                        .then(set(playing, not playing))
+                    on press: set(at, if running { at } else if at >= total - 1 { 0 } else { at })
+                        .then(set(playing, not running))
                 }
                 ui.Button("Forward", icon: .chevron_right) {
                     on press: set(at, (at + 1).min(total - 1)).then(set(playing, false))

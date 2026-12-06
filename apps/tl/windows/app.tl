@@ -1108,7 +1108,7 @@ view confirmation_dialogs(
             secondary: "Cancel",
             destructive: true,
         ) {
-            on act_primary: delete_setup_data(confirm_target)
+            on act_primary: delete_setup_data(confirm_target).then(set(confirm_kind, ""))
             on act_secondary: set(confirm_kind, "")
             on dismiss: set(confirm_kind, "")
         }
@@ -1124,7 +1124,7 @@ view confirmation_dialogs(
             secondary: "Cancel",
             destructive: false,
         ) {
-            on act_primary: continue_in_windows(confirm_target)
+            on act_primary: continue_in_windows(confirm_target).then(set(confirm_kind, ""))
             on act_secondary: set(confirm_kind, "")
             on dismiss: set(confirm_kind, "")
         }
@@ -1140,7 +1140,7 @@ view confirmation_dialogs(
             secondary: "Cancel",
             destructive: true,
         ) {
-            on act_primary: uninstall_program(confirm_target)
+            on act_primary: uninstall_program(confirm_target).then(set(confirm_kind, ""))
             on act_secondary: set(confirm_kind, "")
             on dismiss: set(confirm_kind, "")
         }

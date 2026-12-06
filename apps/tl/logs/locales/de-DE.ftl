@@ -231,10 +231,7 @@ d-cctmzqe2 = Ausgewählter Eintrag
 
 d-j2hd2odo = Eintrag wählen
     .doc = Zeigt die Felder eines Eintrags.
-    .w-this-record-is-already-shown = Dieser Eintrag wird bereits gezeigt
 
 d-j2hd2odo-key = Schlüssel
-
-d-kz4ajotr = Einen Eintrag wählen~present
 
 d-zm44yd25 = Live folgen umschalten
