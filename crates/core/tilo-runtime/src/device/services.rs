@@ -7651,7 +7651,7 @@ pub(crate) fn device_action(
         Tickets::listed(&request).is_some_and(|action| action.contract.requires_confirmation());
     // A process can connect directly even on a computer with a desktop. The
     // absence of a seat proves nothing about who approved this request.
-    let program = caller.handed_program().is_some();
+    let program = caller.handed_program().is_some() || caller.is_from_another_device();
     let judged = if confirmed && !program {
         asked_by
     } else {

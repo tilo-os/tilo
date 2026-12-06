@@ -48,6 +48,8 @@ mod call_media;
 mod carry;
 #[cfg(test)]
 mod catalogue_language_tests;
+#[cfg(test)]
+mod screenless_tests;
 /// The dispatch the turns of the workspaces' agents run here call through.
 mod turn_dispatch;
 // What the daemon's program mounts beside the core: services, and the machine's own hooks.
