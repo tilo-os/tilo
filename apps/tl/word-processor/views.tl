@@ -62,7 +62,7 @@ view writer(d: Document) {
         actions: {
             toolbar(d, format_ask, asked, panel, ruler, outline, zoom, link_open, change_ids.len())
             spacer()
-            file_menu(d)
+            file_menu(d, panel)
         }
         sidebar: {
             if outline {
@@ -104,6 +104,9 @@ view writer(d: Document) {
         }
         content: {
             stack(fill: 1.0) {
+                if not d.view_only and d.projections.any(p -> p.auto_sync) {
+                    every 5s: sync_all_projections(d)
+                }
                 if ruler {
                     ruler_band(d, format_ask, asked)
                 }
@@ -116,21 +119,6 @@ view writer(d: Document) {
                         message: "Save a copy with Save as to write in it.",
                         kind: .warning,
                     )
-                }
-                if d.record_changes {
-                    ui.Banner(
-                        "Recording changes",
-                        message: if change_ids.is_empty() {
-                            "Edits are tracked as suggestions until accepted or rejected."
-                        } else {
-                            "{change_ids.len()} tracked changes waiting for review."
-                        },
-                        kind: .info,
-                        icon: .message_square,
-                        action: "Review",
-                    ) {
-                        on act: set(panel, "review")
-                    }
                 }
                 if d.notice != "" {
                     ui.Banner(
@@ -187,70 +175,87 @@ view writer(d: Document) {
                     }
                 }
                 ui.Scroll(fill_height: true) {
-                    page {
-                        stack(gap: .group) {
-                            ui.TextInput(
-                                bind: d.title,
-                                title: true,
-                                placeholder: "Untitled Document",
-                            )
-                            ui.Reactions(reactions: d.reactions) {
-                                on toggle(e): react(d, e)
+                    stack(gap: .none) {
+                        if d.record_changes {
+                            ui.Banner(
+                                "Recording changes",
+                                message: if change_ids.is_empty() {
+                                    "Edits are tracked as suggestions until accepted or rejected."
+                                } else {
+                                    "{change_ids.len()} tracked changes waiting for review."
+                                },
+                                kind: .info,
+                                icon: .message_square,
+                                action: "Review",
+                            ) {
+                                on act: set(panel, "review")
                             }
-                            stack(gap: .related) {
-                                ui.BlockEditor(
-                                    bind: d.body,
-                                    placeholder: "Start writing",
-                                    reveal: reveal,
-                                    format: format_ask,
-                                    page: d.paper,
-                                    header: if d.header == "" { d.title } else { d.header },
-                                    footer: d.footer,
-                                    margin_top: d.margin_top,
-                                    margin_right: d.margin_right,
-                                    margin_bottom: d.margin_bottom,
-                                    margin_left: d.margin_left,
-                                    zoom: zoom,
-                                    read_only: d.view_only,
-                                    spellcheck: d.spelling,
-                                    spell_language: if d.spell_language == "" {
-                                        .none
-                                    } else { .some(d.spell_language) },
-                                    record_changes: d.record_changes,
-                                    markup: .some(markup),
-                                    insert: if d.chosen == "" {
-                                        .none
-                                    } else { .some("{d.chosen}:{d.chosen_count}") },
-                                    slash: ["image"],
-                                ) {
-                                    on headings(words, levels): set(heading_lines, words)
-                                        .then(
-                                            set(heading_levels, levels),
-                                        )
-                                    on changes(ids, kinds): set(change_ids, ids)
-                                        .then(
-                                            set(change_kinds, kinds),
-                                        )
-                                    on change_words(words): set(change_words, words)
-                                    on selection(block, range): set(comment_at, block)
-                                        .then(
-                                            set(comment_start, range.at(0) ?? 0),
-                                        )
-                                        .then(
-                                            set(comment_end, range.at(1) ?? 0),
-                                        )
-                                    on comment(id): set(comment_open, id)
-                                        .then(
-                                            set(panel, "comments"),
-                                        )
-                                    on page_count(count): set(page_count, count)
-                                    on page_shown(sheet): set(page_shown, sheet)
-                                    on slash_image: file.choose(
-                                        place_image(d),
-                                        accept: ["image/png", "image/jpeg", "image/webp"],
-                                    )
+                        }
+                        page {
+                            stack(gap: .group) {
+                                ui.TextInput(
+                                    bind: d.title,
+                                    title: true,
+                                    placeholder: "Untitled Document",
+                                )
+                                ui.Reactions(reactions: d.reactions) {
+                                    on toggle(e): react(d, e)
                                 }
-                                std.linked(d, compact: true)
+                                stack(gap: .related) {
+                                    ui.BlockEditor(
+                                        bind: d.body,
+                                        placeholder: "Start writing",
+                                        reveal: reveal,
+                                        format: format_ask,
+                                        page: d.paper,
+                                        header: if d.header == "" { d.title } else { d.header },
+                                        footer: d.footer,
+                                        margin_top: d.margin_top,
+                                        margin_right: d.margin_right,
+                                        margin_bottom: d.margin_bottom,
+                                        margin_left: d.margin_left,
+                                        zoom: zoom,
+                                        read_only: d.view_only,
+                                        spellcheck: d.spelling,
+                                        spell_language: if d.spell_language == "" {
+                                            .none
+                                        } else { .some(d.spell_language) },
+                                        record_changes: d.record_changes,
+                                        markup: .some(markup),
+                                        insert: if d.chosen == "" {
+                                            .none
+                                        } else { .some("{d.chosen}:{d.chosen_count}") },
+                                        slash: ["image"],
+                                    ) {
+                                        on headings(words, levels): set(heading_lines, words)
+                                            .then(
+                                                set(heading_levels, levels),
+                                            )
+                                        on changes(ids, kinds): set(change_ids, ids)
+                                            .then(
+                                                set(change_kinds, kinds),
+                                            )
+                                        on change_words(words): set(change_words, words)
+                                        on selection(block, range): set(comment_at, block)
+                                            .then(
+                                                set(comment_start, range.at(0) ?? 0),
+                                            )
+                                            .then(
+                                                set(comment_end, range.at(1) ?? 0),
+                                            )
+                                        on comment(id): set(comment_open, id)
+                                            .then(
+                                                set(panel, "comments"),
+                                            )
+                                        on page_count(count): set(page_count, count)
+                                        on page_shown(sheet): set(page_shown, sheet)
+                                        on slash_image: file.choose(
+                                            place_image(d),
+                                            accept: ["image/png", "image/jpeg", "image/webp"],
+                                        )
+                                    }
+                                    std.linked(d, compact: true)
+                                }
                             }
                         }
                     }
@@ -261,7 +266,7 @@ view writer(d: Document) {
         // measures it at the window's width and keeps the page above it: words and sheets a
         // person reads a line of at any size, never a line the page pushes past its edge.
         band: {
-            status_band(d, page_shown, page_count, zoom, change_ids.len())
+            status_band(d, page_shown, page_count, zoom, change_ids.len(), panel)
         }
     }
     ui.ModalDialog(
@@ -407,6 +412,15 @@ template view toolbar(
         ) {
             on press: set(panel, if panel == "review" { "" } else { "review" })
         }
+        ui.ToolbarButton(
+            "Projections",
+            icon: .refresh,
+            toggled: panel == "projections",
+            dot: not d.projections.is_empty(),
+            priority: 6,
+        ) {
+            on press: set(panel, if panel == "projections" { "" } else { "projections" })
+        }
         ui.ToolbarButton("Ruler", icon: .ruler, toggled: ruler, priority: 5) {
             on press: set(ruler, not ruler)
         }
@@ -437,7 +451,7 @@ template view toolbar(
 /// The File menu: a new page from a template, a file opened into the document, the document
 /// saved back to the file it was opened from, and what it is written out as — Markdown, plain
 /// text, HTML, Word, OpenDocument, rich text, EPUB or a PDF.
-view file_menu(d: Document) {
+view file_menu(d: Document, panel: State<Text>) {
     state pending_template: Text = ""
     // A bar's action cell is a small control's square: the File menu keeps its glyph there and
     // its words as what a reader hears.
@@ -456,6 +470,16 @@ view file_menu(d: Document) {
                     then: saved -> rebound(d, saved, saved_format(d)),
                 )
             } else { save(d) }
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("File projections…", icon: .link) {
+            on choose: set(panel, "projections")
+        }
+        ui.MenuItem("Project as Word (.docx)", icon: .file_text) {
+            on choose: project_to(d, "{file_name(d)}.docx").then(set(panel, "projections"))
+        }
+        ui.MenuItem("Project as OpenDocument (.odt)", icon: .file_text) {
+            on choose: project_to(d, "{file_name(d)}.odt").then(set(panel, "projections"))
         }
         ui.MenuSeparator()
         ui.MenuItem("Save as Markdown…", icon: .download) {
@@ -533,17 +557,19 @@ view file_menu(d: Document) {
             } else { set(pending_template, "proposal") }
         }
     }
-    ui.ModalDialog(
-        title: "Replace this document?",
-        open: pending_template != "",
-        primary: "Replace",
-        secondary: "Cancel",
-        icon: .file_text,
-    ) {
-        on act_primary: new_document(d, pending_template).then(set(pending_template, ""))
-        on act_secondary: set(pending_template, "")
-        on dismiss: set(pending_template, "")
-        text("Undo brings the current document back.", role: .caption, secondary: true)
+    if pending_template != "" {
+        ui.ModalDialog(
+            title: "Replace this document?",
+            open: true,
+            primary: "Replace",
+            secondary: "Cancel",
+            icon: .file_text,
+        ) {
+            on act_primary: new_document(d, pending_template).then(set(pending_template, ""))
+            on act_secondary: set(pending_template, "")
+            on dismiss: set(pending_template, "")
+            text("Undo brings the current document back.", role: .caption, secondary: true)
+        }
     }
 }
 
@@ -761,6 +787,8 @@ template view side_panel(
                     comment_on(d, comment_draft, comment_at, comment_start, comment_end),
                     open: comment_open,
                 )
+            } else if panel == "projections" {
+                projections_panel(d)
             } else {
                 review_panel(d, change_ids, change_kinds, change_words, markup)
             }
@@ -774,7 +802,122 @@ fn panel_name(panel: Text) -> Text {
         "Page setup"
     } else if panel == "format" {
         "Text"
-    } else if panel == "comments" { "Comments" } else { "Review" }
+    } else if panel == "comments" {
+        "Comments"
+    } else if panel == "projections" { "File projections" } else { "Review" }
+}
+
+/// Manages live bidirectional `.docx` / `.odt` file projections for `d`.
+view projections_panel(d: Document) {
+    state new_path: Text = ""
+    state import_path: Text = ""
+    stack(gap: .group) {
+        text(
+            "Keep this document projected as a live .docx or .odt file in your workspace. Edits here push to the file, and external edits in Word or LibreOffice pull back with full history.",
+            role: .caption,
+            secondary: true,
+        )
+        section("Add projection") {
+            stack(gap: .related) {
+                ui.TextInput(bind: new_path, placeholder: "{file_name(d)}.docx") {
+                    on submit(typed: Text): project_to(d, typed).then(set(new_path, ""))
+                }
+                row(gap: .tight, wrap: true) {
+                    ui.Button("Project .docx", icon: .link, role: .primary, size: .small) {
+                        on press: project_to(
+                                d,
+                                if new_path.trim() == "" {
+                                    "{file_name(d)}.docx"
+                                } else { new_path.trim() },
+                            )
+                            .then(set(new_path, ""))
+                    }
+                    ui.Button("Project .odt", icon: .link, size: .small) {
+                        on press: project_to(
+                                d,
+                                if new_path.trim() == "" {
+                                    "{file_name(d)}.odt"
+                                } else { new_path.trim() },
+                            )
+                            .then(set(new_path, ""))
+                    }
+                }
+            }
+        }
+        section("Active projections") {
+            if d.projections.is_empty() {
+                ui.EmptyState(
+                    "No active projections",
+                    message: "Project this document as .docx or .odt above.",
+                    icon: .link,
+                    inline: true,
+                )
+            } else {
+                stack(gap: .related) {
+                    for p in d.projections {
+                        ui.Card(title: p.path) {
+                            stack(gap: .tight) {
+                                row(gap: .tight, align: .center, wrap: true) {
+                                    ui.Badge(p.format.upper(), tone: .neutral)
+                                    ui.Badge(
+                                        if p.state == "conflict" {
+                                            "Conflict"
+                                        } else if p.state == "error" {
+                                            "Error"
+                                        } else if p.state == "pulled" {
+                                            "Pulled"
+                                        } else { "Synced" },
+                                        tone: if p.state == "conflict" {
+                                            .warning
+                                        } else if p.state == "error" { .danger } else { .success },
+                                    )
+                                }
+                                if p.detail != "" {
+                                    text(p.detail, role: .caption, secondary: true)
+                                }
+                                ui.Toggle(shown: p.auto_sync, label: "Auto-sync") {
+                                    on check(on): set_projection_auto_sync(p, on)
+                                }
+                                row(gap: .tight, wrap: true) {
+                                    ui.Button("Sync", icon: .refresh, size: .small) {
+                                        on press: sync_projection(d, p)
+                                    }
+                                    ui.Button("Push", icon: .upload, size: .small, role: .plain) {
+                                        on press: push_projection(d, p)
+                                    }
+                                    if p.format != "pdf" {
+                                        ui.Button(
+                                            "Pull",
+                                            icon: .download,
+                                            size: .small,
+                                            role: .plain,
+                                        ) {
+                                            on press: pull_projection(d, p)
+                                        }
+                                    }
+                                    ui.Button("Stop", icon: .unlink, size: .small, role: .plain) {
+                                        on press: remove_projection(d, p)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        section("Import and link file") {
+            stack(gap: .related) {
+                ui.TextInput(bind: import_path, placeholder: "Path to .docx or .odt in workspace") {
+                    on submit(typed: Text): import_from_path(d, typed, link_projection: true)
+                        .then(set(import_path, ""))
+                }
+                ui.Button("Import & link", icon: .file_plus, size: .small) {
+                    on press: import_from_path(d, import_path, link_projection: true)
+                        .then(set(import_path, ""))
+                }
+            }
+        }
+    }
 }
 
 /// The words' own look, as the toolbar's commands set it: the face, the size, the ink and the
@@ -1242,6 +1385,7 @@ view status_band(
     page_count: Int,
     zoom: State<Float>,
     pending_changes: Int,
+    panel: State<Text>,
 ) {
     let words = d.body.text.words()
     let read_mins = if words <= 0 { 0 } else { (words + 199) / 200 }
@@ -1275,18 +1419,25 @@ view status_band(
             text("·", role: .caption, secondary: true)
             text(d.paper, role: .caption, secondary: true)
         }
+        if not space.compact and not d.projections.is_empty() {
+            text("·", role: .caption, secondary: true)
+            ui.Button(
+                if d.projections.len() == 1 {
+                    "Projected: {d.projections.first()?.format ?? "file"}"
+                } else { "{d.projections.len()} projections" },
+                icon: .link,
+                role: .plain,
+                size: .small,
+            ) {
+                on press: set(panel, if panel == "projections" { "" } else { "projections" })
+            }
+        }
         spacer()
         row(gap: .tight, align: .center) {
             ui.Button("Zoom out", icon: .zoom_out, icon_only: true, role: .plain, size: .small) {
                 on press: set(zoom, (zoom * 0.8).clamp(0.4, 3.0))
             }
-            ui.MenuButton("{zoom_percent(zoom)}%", role: .plain, size: .small) {
-                for step in zoom_steps() {
-                    ui.MenuItem("{zoom_percent(step)}%", checked: zoom == step) {
-                        on choose: set(zoom, step)
-                    }
-                }
-            }
+            text("{zoom_percent(zoom)}%", role: .caption, secondary: true)
             ui.Button("Zoom in", icon: .zoom_in, icon_only: true, role: .plain, size: .small) {
                 on press: set(zoom, (zoom * 1.25).clamp(0.4, 3.0))
             }

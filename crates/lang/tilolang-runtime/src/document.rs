@@ -53,19 +53,23 @@ impl Core {
                 let blobs = self.blobs.borrow();
                 let kept = kept_bytes(blobs.as_deref(), &kept);
                 let bytes = if format == "pdf" {
-                    tilo_doc_codecs::rich::document_from_blocks(&blocks)
-                        .map_err(|why| why.to_string())
-                        .and_then(|document| {
-                            tilo_doc_pdf::render_pdf(
-                                &document.as_ref().materialize(),
-                                &tilo_content::NoContent,
-                            )
-                            .map_err(|why| format!("{why:?}"))
-                        })
+                    tilo_doc_codecs::rich::document_from_blocks_with_styles(
+                        &blocks,
+                        rich.styles.as_ref(),
+                    )
+                    .map_err(|why| why.to_string())
+                    .and_then(|document| {
+                        tilo_doc_pdf::render_pdf(
+                            &document.as_ref().materialize(),
+                            &tilo_content::NoContent,
+                        )
+                        .map_err(|why| format!("{why:?}"))
+                    })
                 } else {
                     let pictures = Blobs(blobs.as_deref());
-                    tilo_doc_codecs::rich::document_written_tracking(
+                    tilo_doc_codecs::rich::document_written_full(
                         &blocks,
+                        rich.styles.as_ref(),
                         &format,
                         kept.as_deref(),
                         &pictures,

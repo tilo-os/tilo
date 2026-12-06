@@ -57,18 +57,25 @@ pub fn blocks_of_html(html: &str) -> Result<Vec<BlockView>, CodecError> {
     Ok(editor_blocks(&document.as_ref().materialize().blocks))
 }
 
-/// A document file (Word, `OpenDocument`, RTF, HTML, Markdown or plain text) as the blocks a
-/// rich-text field holds, with what the file carries about its words: a comment is a `comment`
-/// mark over the words it is about, valued with a [`CommentStamp`]; a tracked change is an `ins`
-/// or `del` mark valued with a [`ChangeStamp`]. The editor keeps both when it edits the words, so
-/// [`document_of_blocks`] writes them back out.
+/// Everything a document file (Word, `OpenDocument`, RTF, HTML, Markdown or plain text) carries
+/// for a rich-text editor: its blocks (with comments and tracked changes stamped as marks), its
+/// named style table (`word/styles.xml` / `styles.xml`), and any embedded media (images) keyed by
+/// content hash so the host can place them in its content store.
+pub struct RichDocumentImport {
+    pub blocks: Vec<BlockView>,
+    pub styles: BTreeMap<String, BTreeMap<String, AttrVal>>,
+    pub media: tilo_content::ContentInputs,
+}
+
+/// A document file (Word, `OpenDocument`, RTF, HTML, Markdown or plain text) read with its
+/// blocks, named styles, and embedded media.
 ///
 /// # Errors
 ///
 /// Why the file is not a document: a format this build has no codec for, or more than
 /// [`crate::convert::MAX_DOCUMENT_BYTES`].
-pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, CodecError> {
-    let (document, _) = crate::convert::import(ext, bytes)?;
+pub fn import_document_rich(ext: &str, bytes: &[u8]) -> Result<RichDocumentImport, CodecError> {
+    let (document, media) = crate::convert::import(ext, bytes)?;
     let snapshot = document.as_ref().materialize();
     // The file's comments and changes are stamped on its blocks before a table's cells are
     // gathered into the paragraph the editor keeps a table as, so a comment or a change inside a
@@ -86,7 +93,25 @@ pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, Cod
                 && block.children.is_empty())
         });
     }
-    Ok(blocks)
+    Ok(RichDocumentImport {
+        blocks,
+        styles: snapshot.styles,
+        media,
+    })
+}
+
+/// A document file (Word, `OpenDocument`, RTF, HTML, Markdown or plain text) as the blocks a
+/// rich-text field holds, with what the file carries about its words: a comment is a `comment`
+/// mark over the words it is about, valued with a [`CommentStamp`]; a tracked change is an `ins`
+/// or `del` mark valued with a [`ChangeStamp`]. The editor keeps both when it edits the words, so
+/// [`document_of_blocks`] writes them back out.
+///
+/// # Errors
+///
+/// Why the file is not a document: a format this build has no codec for, or more than
+/// [`crate::convert::MAX_DOCUMENT_BYTES`].
+pub fn blocks_of_document(ext: &str, bytes: &[u8]) -> Result<Vec<BlockView>, CodecError> {
+    import_document_rich(ext, bytes).map(|imported| imported.blocks)
 }
 
 /// The comments `bytes` carry, as JSON: each one's author, when it was written, what it says, and
@@ -198,6 +223,27 @@ pub fn document_written(
     document_written_tracking(blocks, ext, from, content, None)
 }
 
+/// [`document_written`] with `track` and optional named `styles` from the editor's style table.
+///
+/// # Errors
+///
+/// As [`document_written`].
+pub fn document_written_full(
+    blocks: &[BlockView],
+    styles: Option<&BTreeMap<String, BTreeMap<String, AttrVal>>>,
+    ext: &str,
+    from: Option<&[u8]>,
+    content: &dyn tilo_content::ContentSource,
+    track: Option<bool>,
+) -> Result<Vec<u8>, CodecError> {
+    match from {
+        Some(original) => {
+            document_into_tracking_with_styles(original, ext, blocks, styles, content, track)
+        }
+        None => document_of_blocks_tracking_with_styles(blocks, styles, ext, content, track),
+    }
+}
+
 /// [`document_written`] with `track`: whether the document records the changes its writers make,
 /// written into the file (see [`document_of_blocks_tracking`]).
 ///
@@ -211,10 +257,24 @@ pub fn document_written_tracking(
     content: &dyn tilo_content::ContentSource,
     track: Option<bool>,
 ) -> Result<Vec<u8>, CodecError> {
-    match from {
-        Some(original) => document_into_tracking(original, ext, blocks, content, track),
-        None => document_of_blocks_tracking(blocks, ext, content, track),
+    document_written_full(blocks, None, ext, from, content, track)
+}
+
+fn document_of_blocks_tracking_with_styles(
+    blocks: &[BlockView],
+    styles: Option<&BTreeMap<String, BTreeMap<String, AttrVal>>>,
+    ext: &str,
+    content: &dyn tilo_content::ContentSource,
+    track: Option<bool>,
+) -> Result<Vec<u8>, CodecError> {
+    let mut document = document_from_blocks_with_styles(blocks, styles)?;
+    set_tracking(&mut document, track);
+    #[cfg(feature = "epub")]
+    if ext.eq_ignore_ascii_case("epub") {
+        return crate::export_epub::render_epub(&document.as_ref().materialize(), content)
+            .map_err(|why| CodecError::Export(why.to_string()));
     }
+    crate::convert::export(&document, content, ext)
 }
 
 /// Whether the document file `bytes` of `ext` records the changes its writers make: Word's
@@ -253,6 +313,35 @@ fn set_tracking(document: &mut tilo_doc::Document, track: Option<bool>) {
 /// The document property a file's tracked-changes flag is written from.
 pub const PROPERTY: &str = "track-changes";
 
+/// [`document_from_blocks`], also writing the editor's named `styles` into the document's style
+/// table when present.
+///
+/// # Errors
+///
+/// As [`document_from_blocks`].
+pub fn document_from_blocks_with_styles(
+    blocks: &[BlockView],
+    styles: Option<&BTreeMap<String, BTreeMap<String, AttrVal>>>,
+) -> Result<tilo_doc::Document, CodecError> {
+    let expanded = expand_tables(blocks)?;
+    let mut document = tilo_doc::Document::new();
+    let written = {
+        let mut dm = document.as_mut();
+        if let Some(styles) = styles {
+            for (name, props) in styles {
+                dm.set_style(name, props);
+            }
+        }
+        let marks = register_marks(&mut dm, &expanded);
+        marks.applied(&expanded)
+    };
+    {
+        let mut dm = document.as_mut();
+        tilo_doc::reconcile::reconcile_body(&mut dm, &written);
+    }
+    Ok(document)
+}
+
 /// The document `blocks` say, with the comments and tracked changes their marks carry, as the
 /// format codecs write: a file of one of those formats, a PDF rendered from it, or what a caller
 /// reads of it before writing.
@@ -262,18 +351,7 @@ pub const PROPERTY: &str = "track-changes";
 /// Why the blocks cannot be a document: a table's source is not a table, or a mark's stamp is not
 /// one the export can write.
 pub fn document_from_blocks(blocks: &[BlockView]) -> Result<tilo_doc::Document, CodecError> {
-    let expanded = expand_tables(blocks)?;
-    let mut document = tilo_doc::Document::new();
-    let written = {
-        let mut dm = document.as_mut();
-        let marks = register_marks(&mut dm, &expanded);
-        marks.applied(&expanded)
-    };
-    {
-        let mut dm = document.as_mut();
-        tilo_doc::reconcile::reconcile_body(&mut dm, &written);
-    }
-    Ok(document)
+    document_from_blocks_with_styles(blocks, None)
 }
 
 /// `blocks` written into the document `original` says, of `ext`: the words, comments and tracked
@@ -326,10 +404,26 @@ pub fn document_into_tracking(
     content: &dyn tilo_content::ContentSource,
     track: Option<bool>,
 ) -> Result<Vec<u8>, CodecError> {
+    document_into_tracking_with_styles(original, ext, blocks, None, content, track)
+}
+
+fn document_into_tracking_with_styles(
+    original: &[u8],
+    ext: &str,
+    blocks: &[BlockView],
+    styles: Option<&BTreeMap<String, BTreeMap<String, AttrVal>>>,
+    content: &dyn tilo_content::ContentSource,
+    track: Option<bool>,
+) -> Result<Vec<u8>, CodecError> {
     let expanded = expand_tables(blocks)?;
     let (mut document, inputs) = crate::convert::import(ext, original)?;
     let written = {
         let mut dm = document.as_mut();
+        if let Some(styles) = styles {
+            for (name, props) in styles {
+                dm.set_style(name, props);
+            }
+        }
         // The body's marks carry every comment and change the file had, stamped, and every one
         // the page made; the records the file was read with are written again from those marks.
         dm.clear_comments();
@@ -775,7 +869,10 @@ fn picture_block(block: &BlockView) -> Option<BlockView> {
     if block.kind != "paragraph" {
         return None;
     }
-    let address = block.text.trim().strip_prefix("![](")?.strip_suffix(')')?;
+    let trimmed = block.text.trim();
+    let rest = trimmed.strip_prefix("![")?;
+    let (alt, after_bracket) = rest.split_once("](")?;
+    let address = after_bracket.strip_suffix(')')?;
     let hash = address.strip_prefix(BLOB_SCHEME)?;
     if hash.is_empty() || hash.contains(' ') || hash.contains(')') {
         return None;
@@ -788,6 +885,11 @@ fn picture_block(block: &BlockView) -> Option<BlockView> {
     image
         .attrs
         .insert("blob".to_owned(), AttrVal::Str(hash.to_owned()));
+    if !alt.is_empty() {
+        image
+            .attrs
+            .insert("alt".to_owned(), AttrVal::Str(alt.to_owned()));
+    }
     if let Some(kept) = block
         .str_attr(PICTURE_ATTRS)
         .and_then(|json| serde_json::from_str::<BTreeMap<String, AttrVal>>(json).ok())
@@ -1600,5 +1702,67 @@ mod tests {
         package.parts.retain(|(name, _)| name != "settings.xml");
         let bytes = package.write_odf().expect("the package writes");
         assert!(tracks_changes("odt", &bytes));
+    }
+
+    #[test]
+    /// Full `.docx` and `.odt` export + import preserve both named styles (`word/styles.xml` /
+    /// `styles.xml`) and embedded images (`tilo-blob://<hash>` -> `ContentInputs`).
+    fn docx_and_odt_preserve_named_styles_and_embedded_images() {
+        // Minimal 1x1 PNG so image embedding and decoding work without external assets.
+        let png: Vec<u8> = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        let mut blobs = tilo_content::ContentInputs::new();
+        let hash = blobs.add(png.clone());
+        let blob_url = format!("{BLOB_SCHEME}{hash}");
+
+        let mut blocks = blocks_of_markdown(&format!(
+            "# Title\n\nStyled body.\n\n![pixel]({blob_url})\n"
+        ))
+        .expect("markdown parses");
+        blocks[1]
+            .attrs
+            .insert("style".to_owned(), AttrVal::Str("Callout".to_owned()));
+
+        let mut styles = BTreeMap::new();
+        styles.insert(
+            "Callout".to_owned(),
+            BTreeMap::from([
+                (
+                    tilo_doc::schema::STYLE_FONT.to_owned(),
+                    AttrVal::Str("serif".to_owned()),
+                ),
+                (
+                    tilo_doc::schema::STYLE_SIZE.to_owned(),
+                    AttrVal::Float(13.0),
+                ),
+                (tilo_doc::schema::STYLE_BOLD.to_owned(), AttrVal::Bool(true)),
+            ]),
+        );
+
+        for ext in ["docx", "odt"] {
+            let written = document_written_full(&blocks, Some(&styles), ext, None, &blobs, None)
+                .unwrap_or_else(|why| panic!("{ext} exports: {why}"));
+            let imported = import_document_rich(ext, &written)
+                .unwrap_or_else(|why| panic!("{ext} imports: {why}"));
+            assert!(
+                imported.media.get(&hash).is_some(),
+                "{ext} round-tripped the embedded PNG image"
+            );
+            assert!(
+                imported.blocks.iter().any(|b| b.text.contains(&blob_url)),
+                "{ext} kept the picture reference {blob_url}: {:?}",
+                imported.blocks
+            );
+            assert!(
+                imported.styles.contains_key("Callout"),
+                "{ext} preserved the named style Callout: {:?}",
+                imported.styles
+            );
+        }
     }
 }

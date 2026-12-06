@@ -846,9 +846,8 @@ fn named_style_def_xml(id: &str, props: &BTreeMap<String, AttrVal>) -> String {
     {
         let _ = write!(pp, r#" fo:margin-left="{}px""#, fmt_num(v));
     }
-    let display = gets(STYLE_NAME)
-        .map(|n| format!(r#" style:display-name="{}""#, escape_attr(n)))
-        .unwrap_or_default();
+    let display_name = gets(STYLE_NAME).unwrap_or(id);
+    let display = format!(r#" style:display-name="{}""#, escape_attr(display_name));
     format!(
         r#"<style:style style:name="{name}" style:family="paragraph"{display}><style:paragraph-properties{pp}/><style:text-properties{tp}/></style:style>"#
     )

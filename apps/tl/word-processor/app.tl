@@ -36,6 +36,27 @@ type AnswerStamp {
     text: Text
 }
 
+/// A live file projection of a document into the workspace's files (e.g. `.docx` or `.odt`).
+/// Tracks the last synced file content hash (`last_file_url`) and document snapshot
+/// (`last_body_snapshot`) so edits in either direction sync cleanly without infinite loops and
+/// detect two-sided conflicts.
+type Projection (title: path) {
+    /// Workspace file path, e.g. `Reports/Q3 report.docx` or `Reports/Q3 report.odt`.
+    path: Text = ""
+    /// Lowercase file extension (`docx`, `odt`, `rtf`, `html`, `md`, `txt`, `pdf`).
+    format: Text = "docx"
+    /// Whether changes automatically sync between the document and `path` while open.
+    auto_sync: Bool = true
+    /// Content-addressed URL (`tilo-blob://<hash>`) of the file bytes at the last sync.
+    last_file_url: Text = ""
+    /// Markdown snapshot of `d.body` at the last sync, used to detect local edits.
+    last_body_snapshot: Text = ""
+    /// Sync state: `"synced"`, `"pulled"`, `"conflict"`, or `"error"`.
+    state: Text = "synced"
+    /// Human-readable status or error detail.
+    detail: Text = ""
+}
+
 /// A document: what a person writes, together with anyone else at it. Its words are its body —
 /// the paragraphs, headings, lists, quotes, code and tables the shared editor edits — and who
 /// wrote what, when, comes from the log rather than from a field.
@@ -107,6 +128,10 @@ type Document (untitled: "Untitled Document") {
     /// someone accepts or rejects it. A Word or OpenDocument file keeps the answer with the
     /// document, so a file opened with it on goes on recording.
     record_changes: Bool = false
+    /// Live bidirectional file projections of this document (e.g. `.docx`, `.odt`) in workspace
+    /// files: edits in Writer project outward, and external edits in Word/LibreOffice import back
+    /// through CRDT reconciliation.
+    projections: Collection<Projection>
 }
 
 root document: Document
@@ -766,6 +791,221 @@ action save_to(d: Document, path: Text) -> Result<Text, Text> uses files (
             .err(why) => .err("Couldn’t write {path}: {why}"),
         },
         .err(why) => .err("Couldn’t write the document as .{as_format}: {why}"),
+    }
+}
+
+/// Projects `d` as a live file at `path` (e.g. `Reports/Plan.docx` or `Reports/Plan.odt`) in
+/// workspace files and immediately writes the projected bytes. Subsequent edits in Writer push
+/// outward, and external edits to `path` pull back into `d` via CRDT reconciliation.
+action project_to(
+    d: Document,
+    path: Text,
+    auto_sync: Bool = true,
+) -> Result<Text, Text> uses files (icon: .link, label: "Project to a file") {
+    require not d.view_only "This document is open to view only"
+    require path.trim() != "" "Name the file path to project to, such as Plan.docx or Plan.odt"
+    require extension_of(path.trim()) == "docx"
+        or extension_of(path.trim()) == "odt"
+        or extension_of(path.trim()) == "rtf"
+        or extension_of(path.trim()) == "html"
+        or extension_of(path.trim()) == "md"
+        or extension_of(path.trim()) == "txt"
+        or extension_of(path.trim()) == "pdf" "Use a supported extension (.docx, .odt, .rtf, .html, .md, .txt, or .pdf)"
+    let clean = path.trim()
+    let fmt = extension_of(clean)
+    let p = if let existing = d.projections.find(x -> x.path == clean) {
+        existing.format = fmt
+        existing.auto_sync = auto_sync
+        existing
+    } else {
+        d.projections.insert(Projection(path: clean, format: fmt, auto_sync: auto_sync))
+    }
+    push_projection(d, p)
+}
+
+/// Writes `d` outward to its projected file `p.path` in `p.format`, preserving unmodeled XML
+/// parts, embedded images, styles, comments, and tracked changes, and records the written hash.
+action push_projection(d: Document, p: Projection) -> Result<Text, Text> uses files (
+    icon: .upload,
+    label: "Push to projected file",
+) {
+    require not d.view_only "This document is open to view only"
+    let name = name_of_path(p.path, "{file_name(d)}.{p.format}")
+    let made = written_document(d, name, p.format, kept_of(d, p.format), threads_of(d))
+    match made.bytes() {
+        .ok(bytes) => match File.write(p.path, bytes) {
+            .ok(_) => {
+                p.last_file_url = made.url
+                p.last_body_snapshot = d.body.markdown
+                p.state = "synced"
+                p.detail = ""
+                return .ok(p.path)
+            }
+            .err(why) => {
+                p.state = "error"
+                p.detail = "Couldn’t write {p.path}: {why}"
+                return .err(p.detail)
+            }
+        },
+        .err(why) => {
+            p.state = "error"
+            p.detail = "Couldn’t encode .{p.format}: {why}"
+            return .err(p.detail)
+        }
+    }
+}
+
+/// Imports external changes from `p.path` (e.g. edited in LibreOffice or Word) back into `d` via
+/// CRDT reconciliation so untouched blocks, history, and undo stay intact.
+action pull_projection(d: Document, p: Projection) -> Result<Text, Text> uses files (
+    icon: .download,
+    label: "Pull from projected file",
+) {
+    require not d.view_only "This document is open to view only"
+    require p.format != "pdf" "PDF projections are one-way exports and cannot be pulled back"
+    match File.read(p.path) {
+        .ok(bytes) => {
+            let source = File.of_bytes(name_of_path(p.path, "{file_name(d)}.{p.format}"), bytes)
+            match RichText.from_document(source) {
+                .ok(body) => {
+                    d.body = body
+                    if d.format == "" or d.format == p.format {
+                        d.format = p.format
+                        d.kept = source.url
+                    }
+                    d.brought = brought_of(source)
+                    d.record_changes = source.tracks_changes()
+                    p.last_file_url = source.url
+                    p.last_body_snapshot = d.body.markdown
+                    p.state = "pulled"
+                    p.detail = "Imported external edits from {p.path}"
+                    return .ok(p.path)
+                }
+                .err(why) => {
+                    p.state = "error"
+                    p.detail = "Couldn’t read {p.path}: {why}"
+                    return .err(p.detail)
+                }
+            }
+        }
+        .err(why) => {
+            p.state = "error"
+            p.detail = "Couldn’t read {p.path}: {why}"
+            return .err(p.detail)
+        }
+    }
+}
+
+/// Synchronizes `d` with its projected file `p` in both directions:
+/// - only document changed -> pushes outward to `.docx`/`.odt`
+/// - only file on disk changed -> pulls inward via CRDT reconciliation
+/// - both changed -> marks `"conflict"` without overwriting either side
+action sync_projection(d: Document, p: Projection) -> Result<Text, Text> uses files (
+    icon: .refresh,
+    label: "Sync projection",
+) {
+    require not d.view_only "This document is open to view only"
+    let local_changed = p.last_body_snapshot != "" and d.body.markdown != p.last_body_snapshot
+    if p.format == "pdf" {
+        if local_changed or p.last_file_url == "" {
+            return push_projection(d, p)
+        } else {
+            p.state = "synced"
+            p.detail = ""
+            return .ok(p.path)
+        }
+    }
+    match File.read(p.path) {
+        .ok(bytes) => {
+            let current = File.of_bytes(name_of_path(p.path, "{file_name(d)}.{p.format}"), bytes)
+            let disk_changed = p.last_file_url != "" and current.url != p.last_file_url
+            if local_changed and disk_changed {
+                p.state = "conflict"
+                p.detail = "Both the document and {p.path} changed — choose Push or Pull"
+                return .err(p.detail)
+            } else if disk_changed {
+                return pull_projection(d, p)
+            } else if local_changed or p.last_file_url == "" {
+                return push_projection(d, p)
+            } else {
+                p.state = "synced"
+                p.detail = ""
+                return .ok(p.path)
+            }
+        }
+        .err(_) => push_projection(d, p),
+    }
+}
+
+/// Synchronizes every auto-sync projection of `d`.
+action sync_all_projections(d: Document) uses files (
+    icon: .refresh,
+    label: "Sync all projections",
+) {
+    if d.view_only {
+        return
+    }
+    for p in d.projections.filter(x -> x.auto_sync) {
+        let _ = sync_projection(d, p)
+    }
+}
+
+/// Toggles automatic syncing for projection `p`.
+action set_projection_auto_sync(p: Projection, on: Bool) (label: "Auto-sync projection") {
+    p.auto_sync = on
+}
+
+/// Stops projecting `d` to `p.path` without deleting the file from workspace files.
+action remove_projection(d: Document, p: Projection) (icon: .unlink, label: "Stop projecting") {
+    d.projections.remove(p)
+}
+
+/// Imports a document file at `path` (`.docx`, `.odt`, `.rtf`, `.html`, `.md`, `.txt`) into `d`
+/// via CRDT reconciliation and optionally links it as a live bidirectional projection.
+action import_from_path(
+    d: Document,
+    path: Text,
+    link_projection: Bool = true,
+) -> Result<Text, Text> uses files (icon: .file_plus, label: "Import from file path") {
+    require not d.view_only "This document is open to view only"
+    require path.trim() != "" "Name the file path to import"
+    let clean = path.trim()
+    let fmt = extension_of(clean)
+    match File.read(clean) {
+        .ok(bytes) => {
+            let source = File.of_bytes(name_of_path(clean, "Document.{fmt}"), bytes)
+            match RichText.from_document(source) {
+                .ok(body) => {
+                    d.body = body
+                    if d.title.trim() == "" {
+                        d.title = stem_of(name_of_path(clean, "Untitled Document"))
+                    }
+                    d.started = "blank"
+                    d.format = fmt
+                    d.kept = source.url
+                    d.brought = brought_of(source)
+                    d.record_changes = source.tracks_changes()
+                    d.notice = ""
+                    if link_projection and fmt != "" {
+                        let p = if let existing = d.projections.find(x -> x.path == clean) {
+                            existing.format = fmt
+                            existing
+                        } else {
+                            d.projections.insert(
+                                Projection(path: clean, format: fmt, auto_sync: true),
+                            )
+                        }
+                        p.last_file_url = source.url
+                        p.last_body_snapshot = d.body.markdown
+                        p.state = "synced"
+                        p.detail = "Linked from {clean}"
+                    }
+                    return .ok(clean)
+                }
+                .err(why) => .err("Couldn’t read {clean}: {why}"),
+            }
+        }
+        .err(why) => .err("Couldn’t read {clean}: {why}"),
     }
 }
 

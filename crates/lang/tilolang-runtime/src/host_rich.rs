@@ -161,10 +161,21 @@ impl Core {
                     tilo_doc_codecs::convert::MAX_DOCUMENT_BYTES
                 ))
             }
-            Ok(bytes) => tilo_doc_codecs::rich::blocks_of_document(&ext, &bytes)
-                .map(|blocks| RichValue {
-                    blocks,
-                    styles: None,
+            Ok(bytes) => tilo_doc_codecs::rich::import_document_rich(&ext, &bytes)
+                .map(|imported| {
+                    // Persist any embedded images from the .docx/.odt package into the device's
+                    // content store so `tilo-blob://<hash>` renders and re-exports across formats.
+                    for (hash, media_bytes) in imported.media.iter() {
+                        let _ = self.keep_bytes(hash, "application/octet-stream", media_bytes);
+                    }
+                    RichValue {
+                        blocks: imported.blocks,
+                        styles: if imported.styles.is_empty() {
+                            None
+                        } else {
+                            Some(imported.styles)
+                        },
+                    }
                 })
                 .map_err(|why| format!("{} is not a document: {why}", file.name)),
             Err(why) => Err(why),

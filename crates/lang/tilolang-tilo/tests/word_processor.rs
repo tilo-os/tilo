@@ -1811,5 +1811,206 @@ view member_row(p: Member) {
                 "the page goes on recording, as the file did"
             );
         }
+
+        phase bidirectional_docx_and_odt_projections_sync_and_detect_conflicts;
+        {
+            use std::cell::RefCell;
+            use std::collections::BTreeMap;
+            use std::rc::Rc;
+            use tilolang_runtime::files::{Entry, FileTarget, FilesHost};
+
+            #[derive(Clone, Default)]
+            struct MemDisk {
+                files: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
+            }
+
+            impl FilesHost for MemDisk {
+                fn list(&self, _path: &str) -> Result<Vec<Entry>, String> {
+                    Ok(Vec::new())
+                }
+                fn stat(&self, _path: &str) -> Result<Option<Entry>, String> {
+                    Ok(None)
+                }
+                fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+                    self.files
+                        .borrow()
+                        .get(path)
+                        .cloned()
+                        .ok_or_else(|| format!("not found: {path}"))
+                }
+                fn write(&self, path: &str, bytes: &[u8]) -> Result<Entry, String> {
+                    self.files
+                        .borrow_mut()
+                        .insert(path.to_owned(), bytes.to_vec());
+                    Ok(Entry {
+                        name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+                        path: path.to_owned(),
+                        folder: false,
+                        size: i64::try_from(bytes.len()).unwrap_or(0),
+                        modified: 0,
+                        hidden: false,
+                    })
+                }
+                fn remove(&self, path: &str) -> Result<bool, String> {
+                    Ok(self.files.borrow_mut().remove(path).is_some())
+                }
+                fn watch(&self, _path: &str, _run: &str) -> Result<String, String> {
+                    Err("unused".to_owned())
+                }
+                fn open(&self, _file: FileTarget<'_>) -> Result<(), String> {
+                    Ok(())
+                }
+            }
+
+            let is_ok = |outcome: &InvokeOutcome| {
+                matches!(outcome, InvokeOutcome::Done(Value::Enum(e)) if e.variant == "ok")
+            };
+            let is_err = |outcome: &InvokeOutcome| {
+                matches!(outcome, InvokeOutcome::Done(Value::Enum(e)) if e.variant == "err")
+            };
+
+            let writer = Writer::new();
+            let disk = MemDisk::default();
+            writer.rt.set_device_files(disk.clone());
+
+            writer.one(
+                "append_paragraph",
+                vec![Value::resource(&writer.doc), Value::text("Initial plan text.")],
+            );
+
+            // Project the same Document simultaneously as both .docx and .odt.
+            let res_docx = writer.call(
+                "project_to",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::text("Reports/Plan.docx"),
+                    Value::Bool(true),
+                ],
+            );
+            assert!(is_ok(&res_docx), "project_to .docx succeeded: {res_docx:?}");
+            let res_odt = writer.call(
+                "project_to",
+                vec![
+                    Value::resource(&writer.doc),
+                    Value::text("Reports/Plan.odt"),
+                    Value::Bool(true),
+                ],
+            );
+            assert!(is_ok(&res_odt), "project_to .odt succeeded: {res_odt:?}");
+
+            let docx_bytes = disk
+                .files
+                .borrow()
+                .get("Reports/Plan.docx")
+                .cloned()
+                .expect("Plan.docx was written");
+            let odt_bytes = disk
+                .files
+                .borrow()
+                .get("Reports/Plan.odt")
+                .cloned()
+                .expect("Plan.odt was written");
+            assert!(
+                tilo_doc_codecs::convert::markdown_of("docx", &docx_bytes)
+                    .unwrap()
+                    .contains("Initial plan text.")
+            );
+            assert!(
+                tilo_doc_codecs::convert::markdown_of("odt", &odt_bytes)
+                    .unwrap()
+                    .contains("Initial plan text.")
+            );
+
+            // Edit Document locally -> sync_all_projections pushes outward to both .docx and .odt.
+            writer.one(
+                "append_paragraph",
+                vec![Value::resource(&writer.doc), Value::text("Added inside Writer.")],
+            );
+            writer.one("sync_all_projections", vec![Value::resource(&writer.doc)]);
+            let odt_after_push = disk
+                .files
+                .borrow()
+                .get("Reports/Plan.odt")
+                .cloned()
+                .expect("Plan.odt updated");
+            assert!(
+                tilo_doc_codecs::convert::markdown_of("odt", &odt_after_push)
+                    .unwrap()
+                    .contains("Added inside Writer.")
+            );
+
+            // Simulate LibreOffice editing Reports/Plan.odt externally -> sync_all_projections pulls inward.
+            let external_blocks =
+                tilo_doc_codecs::rich::blocks_of_markdown("Initial plan text.\n\nEdited in LibreOffice.")
+                    .unwrap();
+            let external_odt =
+                tilo_doc_codecs::rich::document_of_blocks(&external_blocks, "odt").unwrap();
+            disk.files
+                .borrow_mut()
+                .insert("Reports/Plan.odt".to_owned(), external_odt);
+            writer.one("sync_all_projections", vec![Value::resource(&writer.doc)]);
+            assert!(
+                writer.body().contains("Edited in LibreOffice."),
+                "external .odt edit pulled into Document: {}",
+                writer.body()
+            );
+
+            // Verify 3-way conflict detection when both Document and Reports/Plan.docx change.
+            let projs = match writer.rt.read(&writer.doc, "projections").unwrap() {
+                Value::List(items) => items,
+                other => panic!("expected projections list, got {other:?}"),
+            };
+            let docx_proj = projs
+                .iter()
+                .find_map(|v| match v {
+                    Value::Ref(r)
+                        if writer.rt.read(&r.target, "format").ok()
+                            == Some(Value::text("docx")) =>
+                    {
+                        Some(r.target.clone())
+                    }
+                    _ => None,
+                })
+                .expect("docx projection exists");
+            // First sync docx so both sides share a clean baseline.
+            writer.one(
+                "push_projection",
+                vec![Value::resource(&writer.doc), Value::resource(&docx_proj)],
+            );
+            // Now modify both Document and disk file.
+            writer.one(
+                "append_paragraph",
+                vec![Value::resource(&writer.doc), Value::text("Local Writer edit.")],
+            );
+            let ext_docx_blocks =
+                tilo_doc_codecs::rich::blocks_of_markdown("External Word edit.").unwrap();
+            let ext_docx =
+                tilo_doc_codecs::rich::document_of_blocks(&ext_docx_blocks, "docx").unwrap();
+            disk.files
+                .borrow_mut()
+                .insert("Reports/Plan.docx".to_owned(), ext_docx);
+            let conflict_res = writer.call(
+                "sync_projection",
+                vec![Value::resource(&writer.doc), Value::resource(&docx_proj)],
+            );
+            assert!(
+                is_err(&conflict_res),
+                "two-sided edit must report conflict: {conflict_res:?}"
+            );
+            assert_eq!(
+                writer.rt.read(&docx_proj, "state").unwrap(),
+                Value::text("conflict")
+            );
+            // Resolving via push_projection restores synced state and writes Writer's version.
+            let resolved = writer.call(
+                "push_projection",
+                vec![Value::resource(&writer.doc), Value::resource(&docx_proj)],
+            );
+            assert!(is_ok(&resolved), "push_projection resolves conflict: {resolved:?}");
+            assert_eq!(
+                writer.rt.read(&docx_proj, "state").unwrap(),
+                Value::text("synced")
+            );
+        }
     }
 }

@@ -257,6 +257,7 @@ d-gij47fxu = Bereichsname
     .w-text = Text
     .w-comments = Kommentare
     .w-review = Überprüfen
+    .w-file-projections = Dateiprojektionen
 
 d-pnlur6tt = Absatz anhängen~present
 
@@ -422,11 +423,11 @@ d-xxexkmsk = Writer
     .w-insert = Einfügen
     .w-https-example-com = https://example.com
     .w-link-text-optional = Linktext (optional)
-
-d-qgcdvpjd = Dateimenü
     .w-file = Datei
     .w-open = Öffnen…
-    .w-save = Speichern
+    .w-file-projections = Dateiprojektionen…
+    .w-project-as-word-docx = Als Word (.docx) projizieren
+    .w-project-as-opendocument-odt = Als OpenDocument (.odt) projizieren
     .w-save-as-markdown = Als Markdown speichern…
     .w-save-as-plain-text = Als reinen Text speichern…
     .w-export-as-html = Als HTML exportieren…
@@ -441,9 +442,13 @@ d-qgcdvpjd = Dateimenü
     .w-start-from-meeting-notes = Mit Besprechungsnotizen beginnen
     .w-start-from-a-proposal = Mit einem Vorschlag beginnen
     .w-replace-this-document = Dieses Dokument ersetzen?
-    .w-replace = Ersetzen
-    .w-cancel = Abbrechen
     .w-undo-brings-the-current-document-back = Rückgängig stellt das aktuelle Dokument wieder her.
+    .w-agent = Agent
+    .w-resolved = Erledigt
+    .w-file-2 = Datei
+    .w-projected = Projiziert: { $value }
+    .w-projections = Projektionen
+    .w-projections-2 = { $len } Projektionen
 
 d-yhubhh7t = In eine Zelle schreiben
     .doc = Schreibt `text` in eine Zelle einer Tabelle des Dokuments, in `row` vom Kopf ab 1 gezählt und `column` von links ab 1: nur die Wörter dieser Zelle ändern sich, wie beim Tippen im Raster des Editors.
@@ -690,3 +695,122 @@ d-bs4pyjy3 = Markierungsname
     .w-no-markup = Keine Markierungen
     .w-simple-markup = Einfache Markierungen
     .w-all-markup = Alle Markierungen
+
+d-lvctfsyx = Projektion
+    .doc = Eine Live-Dateiprojektion eines Dokuments in die Dateien des Arbeitsbereichs (z. B. .docx oder .odt).
+    .noun = { $count ->
+        [one] Projektion
+       *[other] Projektionen
+    }
+
+d-lprbrpaz = Pfad
+    .doc = Dateipfad im Arbeitsbereich, z. B. Berichte/Plan.docx.
+
+d-yqcujf3w = Format
+    .doc = Dateiendung in Kleinbuchstaben (`docx`, `odt`, `rtf`, `html`, `md`, `txt`, `pdf`).
+
+d-4qbqxgv3 = Automatisch synchronisieren
+    .doc = Ob Änderungen zwischen Dokument und Datei automatisch synchronisiert werden, solange das Dokument geöffnet ist.
+
+d-4dsdqapj = Letzte Datei-URL
+    .doc = Inhaltsadressierte URL (`tilo-blob://<hash>`) der Dateibytes beim letzten Abgleich.
+
+d-ty2zlq6p = Letzter Textstand
+    .doc = Markdown-Stand von `d.body` beim letzten Abgleich, um lokale Änderungen zu erkennen.
+
+d-tdopvogm = Status
+    .doc = Synchronisationsstatus: `"synced"`, `"pulled"`, `"conflict"` oder `"error"`.
+
+d-yhrnh2xa = Detail
+    .doc = Lesbares Status- oder Fehlerdetail.
+
+d-lvctfsyx-filter-auto_sync = Automatisch synchronisieren
+
+d-xhculxuh = Projektionen
+    .doc = Bidirektionale Live-Dateiprojektionen dieses Dokuments.
+
+d-3nof4x2h = In Datei projizieren
+    .doc = Projiziert `d` als Live-Datei unter `path` (z. B. `Berichte/Plan.docx` oder `Berichte/Plan.odt`).
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
+    .w-name-the-file-path-to-project = Nennen Sie den Dateipfad für die Projektion, etwa Plan.docx oder Plan.odt
+    .w-use-a-supported-extension-docx-odt = Verwenden Sie eine unterstützte Endung (.docx, .odt, .rtf, .html, .md, .txt oder .pdf)
+
+d-3nof4x2h-path = Pfad
+
+d-3nof4x2h-auto_sync = Automatisch synchronisieren
+
+d-4cbk25wg = In projizierte Datei schreiben
+    .doc = Schreibt `d` in die projizierte Datei `p.path` im Format `p.format` und bewahrt Bilder, Stile, Kommentare, Änderungen und XML-Teile.
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
+
+d-4cbk25wg-p = Projektion
+
+d-5ahymxc5 = Aus projizierter Datei übernehmen
+    .doc = Importiert externe Änderungen aus `p.path` per CRDT-Abgleich zurück in `d`, sodass Verlauf und Rückgängig erhalten bleiben.
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
+    .w-pdf-projections-are-one-way-exports = PDF-Projektionen sind reine Exporte und können nicht zurückübernommen werden
+
+d-5ahymxc5-p = Projektion
+
+d-pmdgwqxi = Projektion abgleichen
+    .doc = Synchronisiert `d` bidirektional mit der projizierten Datei `p` und markiert Konflikte, wenn beide Seiten geändert wurden.
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
+
+d-pmdgwqxi-p = Projektion
+
+d-eub42dsn = Alle Projektionen abgleichen
+    .doc = Synchronisiert jede automatisch synchronisierte Projektion von `d`.
+
+d-tnkcbuui = Auto-Sync umschalten
+    .doc = Schaltet die automatische Synchronisation für Projektion `p` um.
+
+d-tnkcbuui-on = An
+
+d-irdrvgf4 = Projektion beenden
+    .doc = Beendet die Projektion von `d` nach `p.path`, ohne die Datei im Arbeitsbereich zu löschen.
+
+d-irdrvgf4-p = Projektion
+
+d-gjcy4wrx = Von Dateipfad importieren
+    .doc = Importiert eine Dokumentdatei unter `path` (`.docx`, `.odt`, `.rtf`, `.html`, `.md`, `.txt`) in `d` und verknüpft sie optional als Live-Projektion.
+    .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
+    .w-name-the-file-path-to-import = Nennen Sie den zu importierenden Dateipfad
+
+d-gjcy4wrx-path = Pfad
+
+d-gjcy4wrx-link_projection = Projektion verknüpfen
+
+d-2jc5zxpu = Dateiname
+    .w-document = Dokument
+
+d-oejrvlhg = In Datei projizieren~present
+
+d-zhtznsu6 = In projizierte Datei schreiben~present
+
+d-b32mcopf = Aus projizierter Datei übernehmen~present
+
+d-wvkmxm7z = Projektion abgleichen~present
+
+d-wrgdvxk4 = Von Dateipfad importieren~present
+
+d-5qmdmj4q = Projektionsbereich
+    .w-keep-this-document-projected-as-a = Halten Sie dieses Dokument als Live-.docx- oder .odt-Datei im Arbeitsbereich projiziert. Änderungen hier werden geschrieben, externe Bearbeitungen aus Word oder LibreOffice mit vollem Verlauf übernommen.
+    .w-add-projection = Projektion hinzufügen
+    .w-docx = { $file_name }.docx
+    .w-project-docx = .docx projizieren
+    .w-project-odt = .odt projizieren
+    .w-active-projections = Aktive Projektionen
+    .w-no-active-projections = Keine aktiven Projektionen
+    .w-project-this-document-as-docx-or = Projizieren Sie dieses Dokument oben als .docx oder .odt.
+    .w-conflict = Konflikt
+    .w-error = Fehler
+    .w-pulled = Übernommen
+    .w-synced = Synchronisiert
+    .w-auto-sync = Auto-Sync
+    .w-sync = Abgleichen
+    .w-push = Schreiben
+    .w-pull = Übernehmen
+    .w-stop = Beenden
+    .w-import-and-link-file = Datei importieren und verknüpfen
+    .w-path-to-docx-or-odt-in = Pfad zu .docx oder .odt im Arbeitsbereich
+    .w-import-link = Importieren & verknüpfen
