@@ -920,6 +920,14 @@ elif machine_daemon_answers_in "$runtime"; then
     # The same, for a runtime beside the seat: the daemon that serves this session made it.
     mkdir -p -m 700 "$runtime"
 else
+    # A prior killed session can leave FUSE mounts (doc, gvfs) under $runtime.
+    if [[ -d $runtime ]]; then
+        for mp in "$runtime/doc" "$runtime/gvfs"; do
+            if [[ -e $mp ]]; then
+                fusermount3 -uz "$mp" 2>/dev/null || fusermount -uz "$mp" 2>/dev/null || umount -l "$mp" 2>/dev/null || true
+            fi
+        done
+    fi
     rm -rf "$runtime"
     mkdir -m 700 "$runtime"
 fi
