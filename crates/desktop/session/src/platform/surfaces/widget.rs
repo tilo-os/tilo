@@ -1151,6 +1151,7 @@ impl ShellSurface for WidgetSurface {
     fn set_backdrops(&mut self, images: Vec<Option<tilo_session_core::surface::BackdropImage>>) {
         self.provided.resize(images.len(), None);
         self.provided.truncate(images.len());
+        let mut updated = false;
         for (slot, image) in images.into_iter().enumerate() {
             if let (Some(image), Some(provided)) = (image, self.provided.get_mut(slot)) {
                 *provided = Some(ui::raster::rgba8_premultiplied(
@@ -1162,9 +1163,12 @@ impl ShellSurface for WidgetSurface {
                 // Its material is drawn again where it lies, not only where a widget changed:
                 // the frame that takes the images draws whole.
                 self.whole = Some("its material");
+                updated = true;
             }
         }
-        self.owe();
+        if updated {
+            self.owe();
+        }
     }
 
     fn accepts_pointer(&self, x: f64, y: f64) -> bool {
@@ -1422,7 +1426,7 @@ impl ShellSurface for WidgetSurface {
         } else {
             self.with_reports(|host| host.poll_frame().unwrap_or(false))
         };
-        if !(drew || owed != Owed::Nothing) {
+        if !drew {
             return false;
         }
         self.revision = self.revision.wrapping_add(1);

@@ -101,15 +101,19 @@ impl ShellSurface for ShellPart {
     }
 
     fn pointer_motion(&mut self, x: f64, y: f64) {
-        self.input = true;
         self.pointer = (x, y);
         self.widgets.pointer_motion(x, y);
         self.follow_lifted_float();
+        if self.owes() {
+            self.input = true;
+        }
     }
 
     fn pointer_leave(&mut self) {
-        self.input = true;
         self.widgets.pointer_leave();
+        if self.owes() {
+            self.input = true;
+        }
     }
 
     fn pointer_button(&mut self, button: u32, pressed: bool) {
@@ -395,13 +399,13 @@ impl ShellSurface for ShellPart {
         // The toolkit takes input in at its frame: what the person pressed reports there, and
         // the instance hears of it now rather than at the next input.
         if input {
-            if self.turn() {
+            if self.owes() && self.turn() {
                 drew |= self.draw();
             }
             // The toolkit took the input in: a menu the part opened, or a surface of the
             // shell's, may have opened or closed with it.
             self.follow_cover();
-            if self.draw() {
+            if self.widgets.wants_frame() && self.draw() {
                 drew = true;
             }
         }
