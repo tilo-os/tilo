@@ -5698,7 +5698,12 @@ impl Daemon {
         })?;
         let person = self.person()?;
         let provider = person.provider(workspace)?;
-        Ok(provider.invoke(&person.caller(workspace), request))
+        let acting = if caller.is_own_connection() && caller.handing_seat().is_none() {
+            person.caller(workspace).on_own_connection()
+        } else {
+            person.caller(workspace)
+        };
+        Ok(provider.invoke(&acting, request))
     }
 
     /// Hand the app broker the device's dispatch answer for a call that resolves an asked
