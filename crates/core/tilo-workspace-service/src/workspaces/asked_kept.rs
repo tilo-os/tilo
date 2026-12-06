@@ -243,7 +243,7 @@ async fn write(workspaces: &Workspaces, change: Change) -> Result<(), String> {
 }
 
 /// How long a site waits for the record of asked calls the person's device founded to reach it.
-const CONTENT_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
+const CONTENT_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// [`write`] as `device`.
 async fn write_as(
