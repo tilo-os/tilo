@@ -982,6 +982,99 @@ mod tests {
         );
     }
 
+    /// An app or an agent asking for a dictation asks the person: the card appears, and their yes
+    /// is what lets the microphone listen, for that one dictation. A second dictation needs a
+    /// second yes.
+    #[test]
+    fn an_apps_dictation_request_asks_the_person_who_grants_that_one_dictation() {
+        let services = Rc::new(RefCell::new(tilo_service::Services::default()));
+        let dictation = Dictation::mount(&services, Overlays::new());
+        let mut compositor = Compositor::headless(Box::new(tilo_compositor::StackPolicy))
+            .expect("an in-process compositor");
+        let clipboard = Clipboard::new(std::sync::Arc::new(|| {}));
+        let own = own(Ok(OWN_FIELD_STATE));
+        let now = Instant::now();
+
+        // An app asks through the app wire's route: the request is not refused, it asks the person.
+        let asked = services.borrow_mut().invoke_for(
+            "org.example.Spy",
+            "",
+            tilo_dictation::DICTATION,
+            "start",
+            &Map::new(),
+        );
+        assert!(asked.as_ref().is_some_and(Result::is_ok), "{asked:?}");
+        dictation.step(&mut compositor, &own, &clipboard, false, now);
+        let prompt = dictation
+            .card
+            .borrow()
+            .prompt
+            .clone()
+            .expect("the card appears");
+        assert_eq!(
+            prompt.stage,
+            Stage::Asking,
+            "the card asks about the microphone"
+        );
+        assert!(prompt.reading().open, "the person's card is up");
+        let first = prompt.id;
+        assert_eq!(
+            dictation.link.status(),
+            DictationStatus::Consent,
+            "nothing listens before the person answers"
+        );
+
+        // The person's own yes is what starts it, for the dictation the card named.
+        services
+            .borrow_mut()
+            .invoke(
+                DICTATION_CARD,
+                "allow",
+                &Map::from_iter([("session".to_owned(), serde_json::json!(first))]),
+            )
+            .expect("the card is published")
+            .expect("the person's yes is taken");
+        dictation.step(&mut compositor, &own, &clipboard, false, now);
+        assert!(
+            matches!(
+                dictation.link.status(),
+                DictationStatus::Loading | DictationStatus::Listening
+            ),
+            "the person's yes started the microphone: {:?}",
+            dictation.link.status()
+        );
+
+        // An agent asks through its own route, in a session that has not answered anything yet:
+        // the card appears for that dictation, and nothing listens until the person says yes to
+        // it in turn.
+        let services = Rc::new(RefCell::new(tilo_service::Services::default()));
+        let dictation = Dictation::mount(&services, Overlays::new());
+        let asked = services.borrow_mut().invoke_by(
+            &tilo_actions::ActionInvoker::agent("helper", "ada".to_owned()),
+            tilo_dictation::DICTATION,
+            "start",
+            &Map::new(),
+        );
+        assert!(asked.as_ref().is_some_and(Result::is_ok), "{asked:?}");
+        dictation.step(&mut compositor, &own, &clipboard, false, now);
+        let prompt = dictation
+            .card
+            .borrow()
+            .prompt
+            .clone()
+            .expect("the card asks the person");
+        assert_eq!(
+            prompt.stage,
+            Stage::Asking,
+            "the agent's dictation asks too"
+        );
+        assert_eq!(
+            dictation.link.status(),
+            DictationStatus::Consent,
+            "the agent's dictation waits for the person's own yes"
+        );
+    }
+
     tilo_test_env::scenario! {
         fn dictated_text_goes_into_the_field_that_holds_the_keys;
 
