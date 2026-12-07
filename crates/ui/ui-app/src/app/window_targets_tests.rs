@@ -18,7 +18,7 @@ use tilo_ui_base::component::Described;
 
 use super::App;
 use super::AppSurface;
-use super::framework_history_tests::{app_with_root, layout};
+use super::testing::{app_with_root, layout};
 
 /// A window showing one button, `go`, counting its presses, on a shell-ui
 /// connection whose shell end the test holds.

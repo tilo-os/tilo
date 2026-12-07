@@ -8,9 +8,8 @@
 )]
 
 mod owned_text;
-pub use owned_text::OwnedText;
-
 pub use crate::test_app_widget;
+pub use owned_text::OwnedText;
 /// The kind a test app names ([`test_app_widget!`](crate::test_app_widget)), for the macro to name
 /// it where it expands.
 #[doc(hidden)]

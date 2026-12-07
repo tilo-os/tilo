@@ -310,16 +310,6 @@ fn reading(correlation: u64, result: Result<serde_json::Value, String>) -> Remot
 pub(in crate::app) struct StandIn(Served);
 
 impl StandIn {
-    /// `device` deciding the questions of the window `person` is at.
-    pub(in crate::app) fn new(device: ShownDevice, person: Acting) -> Self {
-        Self(Served {
-            providers: HashMap::new(),
-            reads: HashMap::new(),
-            held: Vec::new(),
-            shown: Some((Box::new(move |_, actions| device(actions)), person, None)),
-        })
-    }
-
     /// The answer to `message` when it asks what the window shows: `None` for anything else, and
     /// for an ask waiting until the answer changes.
     pub(in crate::app) fn asked(
@@ -385,28 +375,7 @@ impl Driver {
     /// of the workspace each question names, which the person at the window owns. Whether that
     /// moved what the window shows.
     pub(super) fn decide_unasked(&self) -> bool {
-        let mut followed: Vec<tilo_ui_base::permissions::SharedPermissions> = Vec::new();
-        let root = crate::bound_dispatch::callback_binding(&*self.app.root_widget);
-        let components = self
-            .app
-            .bindings
-            .nodes
-            .values()
-            .filter_map(|node| node.binding.as_ref())
-            .map(|binding| {
-                crate::bound_dispatch::callback_binding_of(&**binding)
-                    .permissions
-                    .clone()
-            });
-        for permissions in root
-            .map(|binding| binding.permissions)
-            .into_iter()
-            .chain(components)
-        {
-            if !followed.iter().any(|known| known.ptr_eq(&permissions)) {
-                followed.push(permissions);
-            }
-        }
+        let followed: Vec<tilo_ui_base::permissions::SharedPermissions> = Vec::new();
         let person = self.app.local_author().clone();
         let owner = move |actions: &[ShownAction]| {
             actions

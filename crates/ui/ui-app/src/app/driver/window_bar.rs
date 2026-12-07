@@ -104,15 +104,6 @@ impl Driver {
 
     /// The window's title, which names its bar: the app's.
     fn window_title(&self) -> String {
-        #[cfg(feature = "model")]
-        if let Some(bound) = self
-            .app
-            .root_widget
-            .as_any()
-            .and_then(|root| root.downcast_ref::<crate::widget::BoundAppWidget>())
-        {
-            return crate::AppWidget::app_title(bound).to_owned();
-        }
         self.window_app
             .as_ref()
             .map(|(_, title)| title.clone())

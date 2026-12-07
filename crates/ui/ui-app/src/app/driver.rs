@@ -291,9 +291,6 @@ pub struct Driver {
     jobs: jobs::Jobs,
     /// What a host that poses and compares frames keeps of them ([`session`]).
     records: session::FrameRecords,
-    /// The owner models a worker woke for this tree's components ([`session`]).
-    #[cfg(feature = "model")]
-    wakes: session::OwnerWakes,
     /// What a host placed over the app ([`uicore`]).
     overlay: uicore::Overlay,
     /// The pictures last handed to a page's composition ([`pictures`]).
@@ -371,8 +368,6 @@ impl Driver {
             metrics: metrics::Metrics::default(),
             jobs: jobs::Jobs::default(),
             records: session::FrameRecords::default(),
-            #[cfg(feature = "model")]
-            wakes: session::OwnerWakes::default(),
             overlay: uicore::Overlay::default(),
             pictures: pictures::Pictures::default(),
             cards: cards::Cards::default(),
@@ -504,113 +499,6 @@ impl Driver {
         let mut driver = Self::for_root(state, root, viewport, theme);
         driver.window_app = Some((kind, title));
         driver
-    }
-
-    /// Mount a prepared component without a display, GPU or service discovery.
-    ///
-    /// # Errors
-    /// As [`App::from_component`].
-    #[cfg(feature = "model")]
-    pub fn from_component(
-        component: crate::application::AppComponent,
-        viewport: (u32, u32),
-        inputs: crate::application::ComponentRunnerInputs,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        #[cfg(feature = "model")]
-        let stand_in = component.harness_device();
-        let mut driver = Self::built(
-            App::from_component_using(component, inputs, super::AppConstructionInputs::component)?,
-            viewport,
-        );
-        // The workspace is the window's before its first frame: what mounting asks of the
-        // workspace is asked through the peer, and kept for whoever reads the window's requests.
-        driver.app.needs_sync = true;
-        driver.connect_peer();
-        // The driver's peer answers in its place.
-        #[cfg(feature = "model")]
-        {
-            driver.app.collaboration.stand_in = None;
-        }
-        #[cfg(feature = "model")]
-        if let Some(device) = stand_in {
-            driver.decide_shown_actions(Box::new(move |_, actions| device(actions)));
-        }
-        Ok(driver)
-    }
-
-    /// Mount `component` in a surface of [`crate::headless::MOUNT_VIEWPORT`] with the fixture fonts
-    /// and the dark theme.
-    ///
-    /// # Errors
-    /// The setup failure a live window fails with when the component cannot be mounted.
-    #[cfg(feature = "model")]
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn mount(
-        component: crate::application::AppComponent,
-    ) -> Result<Self, crate::launch_error::LaunchError> {
-        // A bare mount, not a window: no workspace stands behind it, so what the component asks
-        // of one waits, as an unlaunched component's does.
-        let viewport = crate::headless::MOUNT_VIEWPORT;
-        let app = App::from_component_using(
-            component,
-            crate::headless::fixture_runner_inputs(),
-            super::AppConstructionInputs::component,
-        )?;
-        let mut driver = Self::built(app, viewport);
-        driver.first_frame();
-        Ok(driver)
-    }
-
-    /// Stand a managed root up and run its first frame.
-    ///
-    /// # Errors
-    /// Refuses invalid scope metadata or unavailable mounted document ownership.
-    #[cfg(feature = "model")]
-    pub fn from_managed_root(
-        state: State,
-        root: crate::history_mode::ManagedRoot,
-        viewport: (u32, u32),
-    ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
-        Self::from_managed_root_with(state, root, viewport, DriverInputs::themed(Theme::dark()))
-    }
-
-    /// [`Self::from_managed_root`] with caller-owned fonts and identity.
-    ///
-    /// # Errors
-    /// As [`Self::from_managed_root`].
-    #[cfg(feature = "model")]
-    pub fn from_managed_root_with_controlled_inputs(
-        state: State,
-        root: crate::history_mode::ManagedRoot,
-        viewport: (u32, u32),
-        theme: Theme,
-        text: TextRenderer,
-        author: tilo_actions::MemberId,
-    ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
-        Self::from_managed_root_with(
-            state,
-            root,
-            viewport,
-            DriverInputs {
-                theme,
-                text,
-                author,
-            },
-        )
-    }
-
-    #[cfg(feature = "model")]
-    fn from_managed_root_with(
-        state: State,
-        root: crate::history_mode::ManagedRoot,
-        viewport: (u32, u32),
-        inputs: DriverInputs,
-    ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
-        root.history.validate()?;
-        root.history.validate_root(root.widget.as_ref())?;
-        let mut app = App::displayless(state, root.widget, inputs);
-        app.install_history(root.history)?;
-        Ok(Self::on_app(app, viewport))
     }
 
     /// The app this driver runs.
@@ -782,7 +670,9 @@ impl Driver {
             let _grid = tilo_ui_base::widget::layout::enter_device_scale(self.surface.scale.get());
             let tree = tilo_ui_base::widget::layout::TreeId::of(&self.app.layout.taffy);
             tilo_ui_base::widget::layout::placing_again_in(tree, || {
-                self.app.apply_history_presentation(root);
+                self.app
+                    .root_widget
+                    .apply_layout(&self.app.layout.taffy, root, Point::ZERO);
             });
             // What stood under a still pointer may have moved: the next press replays where the
             // pointer is, as a frame that placed moved geometry does.
@@ -966,24 +856,7 @@ impl Driver {
 
     /// Serve one batch of the owner models a worker woke, as a live host's idle pass does: a
     /// refusal keeps the rest queued and the next pass retries.
-    fn service_idle_owner_models(&mut self) {
-        // Only Tilo's model hosts components whose models a worker wakes.
-        #[cfg(feature = "model")]
-        self.service_woken_owner_models();
-    }
-
-    #[cfg(feature = "model")]
-    fn service_woken_owner_models(&mut self) {
-        if !self.has_pending_owner_models() {
-            return;
-        }
-        if let Err(error) = self.service_pending_owner_models() {
-            tracing::warn!(
-                ?error,
-                "ui: a woken component's model was refused; retry remains pending"
-            );
-        }
-    }
+    fn service_idle_owner_models(&self) {}
 
     /// A wake reached the host: run the frame that takes up what landed. The wake is the app's own,
     /// as a window's host turns the event a wake sends it into the app's pending sync.
@@ -1029,18 +902,7 @@ impl Driver {
     /// Offer the hosted component's store what the app changed, laying nothing out: the write the
     /// next frame shows. Whether a component is hosted.
     fn tick_writes(&self) -> bool {
-        #[cfg(feature = "model")]
-        let hosted = {
-            let binding = crate::bound_dispatch::callback_binding(&*self.app.root_widget);
-            if let Some(binding) = &binding {
-                binding.records.tick();
-            }
-            binding.is_some()
-        };
-        // Only Tilo's model hosts a component with a store of its own.
-        #[cfg(not(feature = "model"))]
-        let hosted = false;
-        hosted
+        false
     }
 
     /// Whether the workspace peer holds something for the app it has not taken yet. Only Tilo's
@@ -1895,43 +1757,24 @@ impl Driver {
 
     /// The first widget of type `T` in the tree, without running a frame.
     pub fn widget_mut<T: 'static>(&mut self) -> Option<&mut T> {
-        /// The component a widget belongs to, the nearest above it: with Tilo's model only.
-        #[cfg(feature = "model")]
-        type Owner = Option<crate::bound_dispatch::CallbackBinding>;
-        #[cfg(not(feature = "model"))]
-        type Owner = ();
-        fn find(
-            widget: &mut dyn Widget,
-            ty: TypeId,
-            owner: Owner,
-        ) -> Option<(&mut dyn Widget, Owner)> {
-            #[cfg(feature = "model")]
-            let owner = crate::bound_dispatch::callback_binding(widget).or(owner);
+        fn find(widget: &mut dyn Widget, ty: TypeId) -> Option<&mut dyn Widget> {
             if widget
                 .as_any_mut()
                 .is_some_and(|any| (*any).type_id() == ty)
             {
-                return Some((widget, owner));
+                return Some(widget);
             }
             widget
                 .children_mut()
                 .into_iter()
-                .find_map(|child| find(child, ty, owner.clone()))
+                .find_map(|child| find(child, ty))
         }
         self.app.needs_sync = true;
         self.app.layout.layout_dirty = true;
         // What the caller changes may be anything the widget publishes: nothing the app derived
         // from it before stands.
         self.app.invalidate_widget_resource_cache();
-        let (found, _owner) = find(
-            self.app.root_widget.as_mut(),
-            TypeId::of::<T>(),
-            Owner::default(),
-        )?;
-        #[cfg(feature = "model")]
-        if let Some(owner) = _owner {
-            owner.note_input();
-        }
+        let found = find(self.app.root_widget.as_mut(), TypeId::of::<T>())?;
         found.as_any_mut()?.downcast_mut::<T>()
     }
 
@@ -2025,53 +1868,8 @@ impl Driver {
         pick.icon()
     }
 
-    /// What the app wants its process to do (open another window, quit), once.
-    #[cfg(feature = "model")]
-    pub fn take_process_intent(&mut self) -> Option<crate::widget::AppProcessIntent> {
-        let bound = self
-            .app
-            .root_widget
-            .as_any_mut()?
-            .downcast_mut::<crate::widget::BoundAppWidget>()?;
-        crate::AppWidget::take_process_intent(bound)
-    }
-
-    /// The document as JSON: the mounted component's record when one is, else the app's own
-    /// document.
+    /// The document as JSON.
     pub fn dump_json(&mut self) -> String {
-        #[cfg(feature = "model")]
-        if let Some(binding) = crate::bound_dispatch::callback_binding(&*self.app.root_widget) {
-            let records = &binding.records;
-            let Some(mut dump) = records.read(&binding.checkout.id, |doc| {
-                serde_json::to_value(automerge::AutoSerde::from(doc))
-            }) else {
-                return "{\"error\":\"canonical record unavailable\"}".into();
-            };
-            // The parts of a chain the record keeps beside it (a notebook's notes) are dumped with
-            // it, each under its record's id.
-            let parts: serde_json::Map<String, serde_json::Value> = records
-                .open_resources()
-                .into_iter()
-                .filter(|held| held.id.chain_part().is_some())
-                .filter_map(|held| {
-                    let part = records
-                        .read(&held.id, |doc| {
-                            serde_json::to_value(automerge::AutoSerde::from(doc))
-                        })?
-                        .ok()?;
-                    Some((held.id.as_str().to_owned(), part))
-                })
-                .collect();
-            if !parts.is_empty()
-                && let Ok(serde_json::Value::Object(fields)) = &mut dump
-            {
-                fields.insert("parts".into(), serde_json::Value::Object(parts));
-            }
-            return dump
-                .ok()
-                .and_then(|value| serde_json::to_string_pretty(&value).ok())
-                .unwrap_or_else(|| "{}".into());
-        }
         serde_json::to_string_pretty(&automerge::AutoSerde::from(&self.app.state.doc))
             .unwrap_or_else(|_| "{}".into())
     }
@@ -2482,50 +2280,8 @@ impl Driver {
         }
     }
 
-    /// What the window presents while its History is open: History, with the palette while it is
-    /// up, else the app's own surface while it stays visible.
-    fn history_inspection(
-        &self,
-        sibling_counts: &mut HashMap<String, usize>,
-    ) -> Option<InspectionNode> {
-        #[cfg(feature = "model")]
-        let presentation = {
-            let history = self.app.history.as_deref()?;
-            let mut presentation =
-                crate::headless::collect_inspection(history, "", sibling_counts, None);
-            if let Some(palette) = self
-                .app
-                .actions
-                .action_palette
-                .as_deref()
-                .filter(|palette| palette.is_presented())
-            {
-                presentation
-                    .children
-                    .push(crate::headless::collect_inspection(
-                        palette,
-                        "",
-                        sibling_counts,
-                        None,
-                    ));
-            } else if history.live_visible() {
-                presentation
-                    .children
-                    .push(crate::headless::collect_inspection(
-                        self.app.root_widget.as_ref(),
-                        "",
-                        sibling_counts,
-                        None,
-                    ));
-            }
-            Some(presentation)
-        };
-        #[cfg(not(feature = "model"))]
-        let presentation = {
-            let _ = sibling_counts;
-            None
-        };
-        presentation
+    fn history_inspection(&self, _counts: &mut HashMap<String, usize>) -> Option<InspectionNode> {
+        None
     }
 
     /// Certify the laid-out app against the action-native contract.
@@ -2538,12 +2294,7 @@ impl Driver {
         // where the window serves one. A control bound to either is not stale.
         resources.push(crate::widget::search_request::search_resource());
         #[cfg(feature = "model")]
-        {
-            resources.push(self.app.history.as_ref().map_or_else(
-                || crate::history_api::history_resource(false, false),
-                |history| history.api_resource(),
-            ));
-        }
+        resources.push(crate::history_api::history_resource(false, false));
         let bindings =
             tilo_ui_base::widget::controls::control_action_bindings(self.app.root_widget.as_ref());
         let inventoried_controls = bindings
@@ -2812,7 +2563,7 @@ impl Driver {
         let app = &*self.app;
         let exported = app.bindings.exported_nodes(&app.layout.node_map);
         let palette = app.palette_presented();
-        let mut update = if !app.presents_history() && !palette && app.window_box.is_drawn() {
+        let mut update = if !palette && app.window_box.is_drawn() {
             // The box with no window around it is read over the app, as it is drawn.
             let roots: [&dyn Widget; 2] = [app.root_widget.as_ref(), &app.window_box];
             tilo_ui_base::accesskit_bridge::build_presentation_tree_bound(
@@ -2821,7 +2572,7 @@ impl Driver {
                 exported.focus(app.focused_node),
                 scale,
             )
-        } else if !app.presents_history() && !palette {
+        } else if !palette {
             tilo_ui_base::accesskit_bridge::build_tree_update_bound(
                 app.root_widget.as_ref(),
                 &exported.nodes,
@@ -3197,7 +2948,7 @@ impl Driver {
     pub fn resources(&self) -> Vec<tilo_actions::ResourceSpec> {
         let _entry = self.app.enter_wake_scope();
         let mut resources = Vec::new();
-        crate::bound_dispatch::collect_widget_resources(
+        super::collect_widget_resources(
             self.app.root_widget.as_ref(),
             &self.app.state.doc,
             &mut resources,
@@ -3222,8 +2973,7 @@ impl Driver {
     /// one address without building every resource the tree holds.
     #[must_use]
     pub fn resource(&self, id: &str) -> Option<tilo_actions::ResourceSpec> {
-        let _entry = self.app.enter_wake_scope();
-        crate::bound_dispatch::find_resource(self.app.root_widget.as_ref(), &self.app.state.doc, id)
+        self.resources().into_iter().find(|r| r.id.as_str() == id)
     }
 
     /// Invoke the published action at `address` as the person at the surface, as the call sent
@@ -3579,15 +3329,6 @@ impl Driver {
         self.app.focused_undo_status()
     }
 
-    /// The pending controls History owes and what each waits on.
-    #[cfg(feature = "model")]
-    #[must_use]
-    pub fn pending_history_controls(
-        &self,
-    ) -> Vec<crate::history_mode::pending_controls::PendingControlReview> {
-        self.app.pending_history_controls()
-    }
-
     /// Close every component the app hosts, as closing its window does.
     pub fn close_components(&mut self) {
         self.app.close_components();
@@ -3600,43 +3341,11 @@ impl Driver {
         self.app.component_close_reports()
     }
 
-    /// The instance id of the hosted application component, the `instance_id` its bound actions
-    /// are addressed by.
-    #[cfg(feature = "model")]
-    #[must_use]
-    pub fn component_instance_id(&self) -> Option<crate::application::InstanceId> {
-        crate::bound_dispatch::callback_binding(&*self.app.root_widget)
-            .map(|binding| binding.instance_id)
-    }
-
-    /// The record the hosted component was launched on.
-    #[cfg(feature = "model")]
-    #[must_use]
-    pub fn component_resource(&self) -> Option<crate::resource::DocumentCheckout> {
-        crate::bound_dispatch::callback_binding(&*self.app.root_widget)
-            .map(|binding| binding.checkout)
-    }
-
     /// Run `steps` in order, as a scenario file runs its actions: the answers earlier steps bound
     /// fill later `{{name.path}}` placeholders, and the run stops at the first step that cannot be
     /// carried out. What the app shows afterwards, step by step.
     pub fn drive(&mut self, steps: &[crate::headless::Step]) -> crate::headless::Outcome {
         crate::app::driver::drive::drive(self, steps)
-    }
-
-    /// Have the record writer acknowledge every pending edit of the hosted component, then run
-    /// the frame that shows the record saved: an explicit save boundary for a capture.
-    ///
-    /// # Errors
-    /// When no component is hosted, or the write fails.
-    #[cfg(feature = "model")]
-    pub fn flush_component_resources(&mut self) -> Result<(), String> {
-        let result = crate::bound_dispatch::callback_binding(&*self.app.root_widget)
-            .ok_or_else(|| "the driver hosts no component".to_owned())?
-            .records
-            .try_flush();
-        self.run_frame();
-        result
     }
 
     /// Whether the controls the app pressed on its own (a startup refresh, a restored selection)
@@ -3689,19 +3398,6 @@ impl Driver {
     pub fn present_history_in_header(&mut self) {
         self.app.present_history_in_header();
         self.run_frame();
-    }
-
-    /// Show the app's History.
-    ///
-    /// # Errors
-    /// When the app has none.
-    #[cfg(feature = "model")]
-    pub fn open_history(&mut self) -> Result<(), String> {
-        if self.app.history.is_none() {
-            return Err("this app registered no History".into());
-        }
-        self.present_history_in_header();
-        Ok(())
     }
 }
 

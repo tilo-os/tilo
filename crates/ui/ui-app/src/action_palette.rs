@@ -2,12 +2,11 @@
 //! ([`tilo_actions`]) is the foundation: the focused app instance publishes a tree of open
 //! [`ResourceSpec`]s, each exporting the [`ActionSpec`]s Ctrl+K offers.
 
-use crate::bound_dispatch::{DeferredIntent, PreparedActionIntent};
 use tilo_sort::CompactSort as _;
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::widget::ModelPath;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use automerge::ObjId;
@@ -51,7 +50,6 @@ const SCOPES_KIND: &str = "Search in";
 
 mod empty_state;
 mod facet_chips;
-mod history;
 mod host;
 mod inspect;
 
@@ -168,15 +166,14 @@ pub struct QueryField {
 #[derive(Clone)]
 enum RowResolution {
     Address(tilo_actions::ActionAddress),
-    Bound(crate::bound_dispatch::BoundActionTarget),
     /// A legacy search-provider hit — hand the opaque id back to the app.
-    Navigate(String, Option<crate::bound_dispatch::CallbackBinding>),
+    Navigate(String),
 }
 
 #[derive(Clone)]
 enum ActionKind {
     NoArgument {
-        intent: PreparedActionIntent,
+        encoded: Option<EncodedAction>,
         context: ActionContext,
         kind: OperationKind,
     },
@@ -195,10 +192,7 @@ enum ActionKind {
 }
 
 struct ArgState {
-    bound: Option<crate::bound_dispatch::BoundActionTarget>,
     address: tilo_actions::ActionAddress,
-    history_target: Option<crate::bound_dispatch::local_target::LocalResourceTarget>,
-    history_draft_identity: Option<Result<crate::bound_dispatch::ControlIdentity, String>>,
 }
 
 #[derive(Clone)]
@@ -212,18 +206,12 @@ enum PendingInput {
 /// A palette activation after address resolution and argument collection.
 #[derive(Clone)]
 pub struct PendingOperation {
-    pub(crate) bound: Option<crate::bound_dispatch::BoundActionTarget>,
     /// The address whose current authority must still be present at dispatch.
     pub address: tilo_actions::ActionAddress,
-    intent: PreparedActionIntent,
+    encoded: Option<EncodedAction>,
     pub context: ActionContext,
     pub kind: OperationKind,
     input: PendingInput,
-    pub(crate) history_target: Option<crate::bound_dispatch::local_target::LocalResourceTarget>,
-    pub(crate) history_draft_identity:
-        Option<Result<crate::bound_dispatch::ControlIdentity, String>>,
-    pub(crate) history_identity: Option<Result<crate::bound_dispatch::ControlIdentity, String>>,
-    pub(crate) history_seen: Option<Result<crate::bound_dispatch::ControlObservation, String>>,
     /// The compositor's serial of the person's press that chose the row, while the window routed
     /// it to the palette: the call the row runs names it ([`tilo_ui_base::press::routed`]).
     pub(crate) press: Option<u32>,
@@ -233,7 +221,7 @@ impl PendingOperation {
     /// A fixed/prepared value, when this intent already has one. Deferred
     /// creation deliberately has no encoding until final owner execution.
     pub fn encoded(&self) -> Option<&EncodedAction> {
-        self.intent.encoded()
+        self.encoded.as_ref()
     }
 
     #[cfg(test)]
@@ -243,18 +231,15 @@ impl PendingOperation {
     ) -> Result<EncodedAction, tilo_actions::ApiError> {
         let spec = tilo_actions::api::resolve(resources, &self.address)
             .ok_or_else(|| tilo_actions::ApiError::Unknown(self.address.clone()))?;
-        match &self.intent {
-            PreparedActionIntent::Encoded(encoded) => Ok(encoded.clone()),
-            PreparedActionIntent::Deferred(intent) => {
-                intent.validate(spec)?;
-                if spec.locus != tilo_actions::ExecutionLocus::ClientLocal {
-                    return Err(tilo_actions::ApiError::Failed(
-                        "Deferred server execution must use the address-based broker API".into(),
-                    ));
-                }
-                tilo_actions::api::encode(resources, &self.address, None)
-            }
+        if let Some(encoded) = &self.encoded {
+            return Ok(encoded.clone());
         }
+        if spec.locus != tilo_actions::ExecutionLocus::ClientLocal {
+            return Err(tilo_actions::ApiError::Failed(
+                "Deferred server execution must use the address-based broker API".into(),
+            ));
+        }
+        tilo_actions::api::encode(resources, &self.address, None)
     }
 
     /// Reconstruct the API argument collected by the palette.
@@ -268,48 +253,27 @@ impl PendingOperation {
         }
     }
 
+    /// Reconstruct the wire argument and optional parsed JSON map collected by the palette.
+    pub fn api_arguments(
+        &self,
+    ) -> (
+        Option<String>,
+        Option<serde_json::Map<String, serde_json::Value>>,
+    ) {
+        match &self.input {
+            PendingInput::Immediate | PendingInput::Invalid => (None, None),
+            PendingInput::Text(value) => (Some(value.clone()), None),
+            PendingInput::Json(value) => {
+                let wire = format!("{}{}", tilo_actions::ARGUMENTS_JSON_PREFIX, value);
+                let parsed = serde_json::from_str(value).ok();
+                (Some(wire), parsed)
+            }
+        }
+    }
+
     pub(crate) fn has_valid_input(&self) -> bool {
         !matches!(self.input, PendingInput::Invalid)
     }
-
-    pub(crate) fn control_invocation(&self) -> Option<tilo_actions::ControlInvocation> {
-        let arguments = match &self.input {
-            // Text is retained in continuation_arguments/wire_argument. This
-            // address-only descriptor must never invent a JSON parameter schema.
-            PendingInput::Immediate | PendingInput::Text(_) => serde_json::Map::new(),
-            PendingInput::Json(value) => serde_json::from_str(value).ok()?,
-            PendingInput::Invalid => return None,
-        };
-        Some(tilo_actions::ControlInvocation {
-            address: self.address.clone(),
-            arguments,
-            press: None,
-        })
-    }
-
-    pub(crate) fn continuation_arguments(
-        &self,
-    ) -> Option<crate::bound_dispatch::ControlContinuationArguments> {
-        match &self.input {
-            PendingInput::Immediate => {
-                Some(crate::bound_dispatch::ControlContinuationArguments::Immediate)
-            }
-            PendingInput::Text(value) => Some(
-                crate::bound_dispatch::ControlContinuationArguments::Text(value.clone()),
-            ),
-            PendingInput::Json(value) => serde_json::from_str(value)
-                .ok()
-                .map(crate::bound_dispatch::ControlContinuationArguments::Json),
-            PendingInput::Invalid => None,
-        }
-    }
-}
-
-/// Retained display validation belongs to the provider that produced the row.
-/// None hides the row until its finite queued check completes.
-struct ProviderRowValidation {
-    provider: usize,
-    permissions: Option<tilo_ui_base::permissions::Verdicts>,
 }
 
 struct HostStep {
@@ -333,13 +297,10 @@ pub struct ActionPalette {
     action_rows: Vec<SearchResult>,
     provider_rows: Vec<SearchResult>,
     provider_index: HashMap<String, RowResolution>,
-    provider_validation: HashMap<String, ProviderRowValidation>,
     /// Provider row `action_id` → the provider (by index) that found it.
     provider_row_owner: HashMap<String, usize>,
-    validation_queue: VecDeque<String>,
     /// The focused instance's open resources (their exported actions are rows).
     resources: Vec<ResourceSpec>,
-    bound_resources: Vec<crate::bound_dispatch::BoundResourceSnapshot>,
     /// Searchable-content sources folded in as navigable result groups.
     providers: Vec<Box<dyn SearchProvider>>,
     provider_cursors: Vec<Option<SearchCursor>>,
@@ -378,12 +339,10 @@ pub struct ActionPalette {
     arg: Option<ArgState>,
     /// A ready-to-dispatch action, set on activation, drained by `take_operation`.
     pending_dispatch: Option<PendingOperation>,
-    history_suspended: bool,
     history_review_required: bool,
-    history_resolution_error: Option<String>,
     ambient_context: Option<ActionContext>,
     /// A navigation target, set on activation, drained by `take_navigation`.
-    pending_nav: Option<(String, Option<crate::bound_dispatch::CallbackBinding>)>,
+    pending_nav: Option<String>,
     /// The palette's outer rect (field + results), set by `layout`.
     rect: Rect,
     /// The field layout tree, rebuilt each `layout` so its `handle_event` can resolve the inner text
@@ -539,11 +498,8 @@ impl ActionPalette {
             action_rows: Vec::new(),
             provider_rows: Vec::new(),
             provider_index: HashMap::new(),
-            provider_validation: HashMap::new(),
             provider_row_owner: HashMap::new(),
-            validation_queue: VecDeque::new(),
             resources: Vec::new(),
-            bound_resources: Vec::new(),
             providers: Vec::new(),
             provider_cursors: Vec::new(),
             provider_pending: Vec::new(),
@@ -566,9 +522,7 @@ impl ActionPalette {
             closes_on_blur: true,
             arg: None,
             pending_dispatch: None,
-            history_suspended: false,
             history_review_required: false,
-            history_resolution_error: None,
             ambient_context: None,
             pending_nav: None,
             rect: Rect::ZERO,
@@ -625,9 +579,6 @@ impl ActionPalette {
     /// a selected row can then disappear/refuse safely instead of changing the
     /// user's selection to a different action during the same key press.
     pub fn refresh_open_resources(&mut self, resources: &[ResourceSpec]) {
-        if self.history_suspended {
-            return;
-        }
         self.resources = resources.to_vec();
     }
 
@@ -662,7 +613,7 @@ impl ActionPalette {
             .values()
             .filter_map(|resolution| match resolution {
                 RowResolution::Address(address) => Some(address.resource.clone()),
-                RowResolution::Navigate(..) | RowResolution::Bound(_) => None,
+                RowResolution::Navigate(_) => None,
             })
             .collect::<Vec<_>>();
         ids.compact_sort();
@@ -704,7 +655,7 @@ impl ActionPalette {
     }
 
     pub(crate) fn is_presented(&self) -> bool {
-        self.open && !self.history_suspended
+        self.open
     }
 
     /// Follow whether it is presented, with the motion the person allows: its host calls this every
@@ -837,48 +788,17 @@ impl ActionPalette {
         true
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_history_suspended(&self) -> bool {
-        self.history_suspended
-    }
-
-    /// Open (focus) the palette: reset the query, argument, and any pending outcome, and rebuild the
-    /// (empty-query) result set.
-    pub(crate) fn load_bound_resources(
-        &mut self,
-        snapshots: Vec<crate::bound_dispatch::BoundResourceSnapshot>,
-    ) {
-        if self.history_suspended {
-            return;
-        }
-        self.bound_resources = snapshots;
-        let query = self.field.value().to_string();
-        self.rebuild(&query);
-    }
-    #[cfg(test)]
-    pub(crate) fn activate_bound(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-    ) -> bool {
-        let key = target.key();
-        if self.resolution_of(&key).is_some() {
-            self.resolve_activation(&key);
-            true
-        } else {
-            false
-        }
-    }
-
     fn resolution_of(&self, id: &str) -> Option<&RowResolution> {
         self.index.get(id).or_else(|| self.askable.get(id))
     }
 
+    /// Open (focus) the palette: reset the query, argument, and any pending outcome, and rebuild the
+    /// (empty-query) result set.
     pub fn open(&mut self) {
         if self.hosts_rows() {
             self.open_host();
             return;
         }
-        self.history_resolution_error = None;
         self.open = true;
         self.arg = None;
         self.reset_controls();
@@ -1023,7 +943,6 @@ impl ActionPalette {
             self.close_host();
             return;
         }
-        self.history_resolution_error = None;
         self.pending_dispatch = None;
         self.open = false;
         self.arg = None;
@@ -1106,16 +1025,8 @@ impl ActionPalette {
         self.results.is_empty()
     }
 
-    /// Advance one bounded query page or one finite retained-validation step.
-    /// A completed-query external redraw may start a fresh validation pass;
-    /// its final step returns pending=false so it never schedules another pass.
+    /// Advance one bounded query page.
     pub fn advance_search_page(&mut self) -> SearchAdvance {
-        if self.history_suspended {
-            return SearchAdvance {
-                generation: self.search_generation,
-                ..SearchAdvance::default()
-            };
-        }
         // Prompt/confirmation owns the empty result surface. Preserve any
         // partial pass until the existing exit/open rebuild restarts search.
         if self.in_argument_mode() {
@@ -1123,16 +1034,6 @@ impl ActionPalette {
                 generation: self.search_generation,
                 ..SearchAdvance::default()
             };
-        }
-        if self.validation_queue.is_empty() && self.provider_complete.iter().all(|done| *done) {
-            for (key, validation) in &mut self.provider_validation {
-                validation.permissions = None;
-                self.validation_queue.push_back(key.clone());
-            }
-        }
-        self.queue_stale_provider_rows();
-        if !self.validation_queue.is_empty() {
-            return self.validate_provider_rows();
         }
         let generation = self.search_generation;
         let provider_count = self.providers.len();
@@ -1172,7 +1073,6 @@ impl ActionPalette {
                 ..SearchAdvance::default()
             };
         };
-        let binding = provider.callback_binding();
         let waiting = self.provider_pending.get(provider_index).cloned().flatten();
         let mut answered_again = false;
         let page = match waiting {
@@ -1200,7 +1100,6 @@ impl ActionPalette {
         };
         let mut hits = page.results;
         hits.retain(|hit| self.query.in_scope(&hit.anchor()));
-        let results = self.checked_provider_hits(provider.as_ref(), binding.as_ref(), hits);
         let complete = page.next.is_none() && page.pending.is_none();
         if let Some(slot) = self.provider_cursors.get_mut(provider_index) {
             *slot = page.next;
@@ -1216,11 +1115,9 @@ impl ActionPalette {
         if answered_again {
             self.drop_provider_rows(provider_index);
         }
-        let added = self.merge_provider_page(results, binding.as_ref(), provider_index);
-        self.queue_stale_provider_rows();
+        let added = self.merge_provider_page(hits, provider_index);
         self.refresh_progressive_results();
-        let pending =
-            !self.validation_queue.is_empty() || self.provider_complete.iter().any(|done| !*done);
+        let pending = self.provider_complete.iter().any(|done| !*done);
         let searched = self.search_query.clone();
         self.sync_plain_empty_state(&searched, pending);
         self.results
@@ -1241,218 +1138,27 @@ impl ActionPalette {
         }
     }
 
-    fn bound_provider_hit_allowed(
-        &self,
-        provider: &dyn SearchProvider,
-        binding: &crate::bound_dispatch::CallbackBinding,
-        address: Option<&tilo_actions::ActionAddress>,
-    ) -> bool {
-        let Ok(_entry) = binding.enter() else {
-            return false;
-        };
-        let Some(address) = address else {
-            return binding
-                .permissions
-                .borrow()
-                .permits(&crate::shown_actions::ShownAction::app(
-                    &binding.app_id,
-                    tilo_ui_base::permissions::ActionKind::Read,
-                ));
-        };
-        let resource = provider.resolve_action_resource(address).or_else(|| {
-            self.bound_resources
-                .iter()
-                .find(|snapshot| snapshot.binding.same_component(binding))
-                .and_then(|snapshot| {
-                    snapshot
-                        .resources()
-                        .iter()
-                        .find(|resource| {
-                            tilo_actions::api::resolve(std::slice::from_ref(resource), address)
-                                .is_some()
-                        })
-                        .cloned()
-                })
-        });
-        resource
-            .and_then(|resource| crate::bound_dispatch::filter_resource(binding, resource))
-            .is_some_and(|resource| tilo_actions::api::resolve(&[resource], address).is_some())
-    }
-
-    fn checked_provider_hits(
-        &self,
-        provider: &dyn SearchProvider,
-        binding: Option<&crate::bound_dispatch::CallbackBinding>,
-        hits: Vec<SearchResult>,
-    ) -> Vec<(SearchResult, Option<tilo_ui_base::permissions::Verdicts>)> {
-        hits.into_iter()
-            .filter_map(|hit| {
-                let Some(binding) = binding else {
-                    return Some((hit, None));
-                };
-                let permissions = binding.permissions.borrow().clone();
-                (self.bound_provider_hit_allowed(provider, binding, hit.action_address().as_ref())
-                    && permissions == *binding.permissions.borrow())
-                .then_some((hit, Some(permissions)))
-            })
-            .collect()
-    }
-
-    fn provider_row_binding(
-        &self,
-        key: &str,
-    ) -> Option<(
-        &crate::bound_dispatch::CallbackBinding,
-        Option<&tilo_actions::ActionAddress>,
-    )> {
-        match self.provider_index.get(key)? {
-            RowResolution::Bound(target) => Some((&target.binding, Some(&target.address.address))),
-            RowResolution::Navigate(_, Some(binding)) => Some((binding, None)),
-            _ => None,
-        }
-    }
-
-    fn provider_row_is_current(&self, key: &str) -> bool {
-        let Some(validation) = self.provider_validation.get(key) else {
-            return true;
-        };
-        self.provider_row_binding(key).is_some_and(|(binding, _)| {
-            !binding.closing.get()
-                && binding.lifetime.is_active()
-                && validation
-                    .permissions
-                    .as_ref()
-                    .is_some_and(|permissions| *permissions == *binding.permissions.borrow())
-        })
-    }
-
-    fn queue_stale_provider_rows(&mut self) {
-        let stale = self
-            .provider_validation
-            .iter()
-            .filter(|(key, validation)| {
-                validation.permissions.is_some() && !self.provider_row_is_current(key)
-            })
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
-        for key in stale {
-            if let Some(validation) = self.provider_validation.get_mut(&key) {
-                validation.permissions = None;
-                self.validation_queue.push_back(key);
-            }
-        }
-    }
-
-    fn validate_provider_rows(&mut self) -> SearchAdvance {
-        let before = self.results.len();
-        let mut inspected = 0usize;
-        let mut denied = std::collections::HashSet::new();
-        for _ in 0..PROVIDER_HIT_BUDGET {
-            let Some(key) = self.validation_queue.pop_front() else {
-                break;
-            };
-            let Some(validation) = self.provider_validation.get(&key) else {
-                continue;
-            };
-            inspected = inspected.saturating_add(1);
-            let allowed = self
-                .provider_row_binding(&key)
-                .and_then(|(binding, address)| {
-                    let permissions = binding.permissions.borrow().clone();
-                    let provider = self.providers.get(validation.provider)?;
-                    (self.bound_provider_hit_allowed(provider.as_ref(), binding, address)
-                        && permissions == *binding.permissions.borrow()
-                        && !binding.closing.get()
-                        && binding.lifetime.is_active())
-                    .then_some(permissions)
-                });
-            if let Some(permissions) = allowed {
-                if let Some(validation) = self.provider_validation.get_mut(&key) {
-                    validation.permissions = Some(permissions);
-                }
-            } else {
-                denied.insert(key);
-            }
-        }
-        self.provider_rows
-            .retain(|row| !denied.contains(&row.action_id));
-        self.provider_index.retain(|key, _| !denied.contains(key));
-        self.provider_validation
-            .retain(|key, _| !denied.contains(key));
-        self.queue_stale_provider_rows();
-        self.refresh_progressive_results();
-        let pending =
-            !self.validation_queue.is_empty() || self.provider_complete.iter().any(|done| !*done);
-        let searched = self.search_query.clone();
-        self.sync_plain_empty_state(&searched, pending);
-        self.search_announcement = Some(format!(
-            "{} results{}",
-            self.results.len(),
-            if pending { ", still searching" } else { "" }
-        ));
-        SearchAdvance {
-            inspected,
-            added: self.results.len().saturating_sub(before),
-            pending,
-            generation: self.search_generation,
-        }
-    }
-
-    fn merge_provider_page(
-        &mut self,
-        results: Vec<(SearchResult, Option<tilo_ui_base::permissions::Verdicts>)>,
-        binding: Option<&crate::bound_dispatch::CallbackBinding>,
-        provider: usize,
-    ) -> usize {
+    fn merge_provider_page(&mut self, results: Vec<SearchResult>, provider: usize) -> usize {
         let before = self.provider_rows.len();
         let mut known = self
             .provider_rows
             .iter()
             .map(|row| row.action_id.clone())
             .collect::<std::collections::HashSet<_>>();
-        for (hit, permissions) in results {
-            let row_id = binding.map_or_else(
-                || format!("{NAV_PREFIX}{}", hit.action_id),
-                |binding| format!("{NAV_PREFIX}{}:{}", binding.lifetime_id, hit.action_id),
-            );
+        for hit in results {
+            let row_id = format!("{NAV_PREFIX}{}", hit.action_id);
             if !known.insert(row_id.clone()) {
                 continue;
             }
             let resolution = if hit.has_action_address() {
-                hit.action_address().map(|address| {
-                    binding.map_or_else(
-                        || RowResolution::Address(address.clone()),
-                        |binding| {
-                            RowResolution::Bound(crate::bound_dispatch::BoundActionTarget {
-                                input: tilo_ui_base::widget::input_provenance::Input::Discrete,
-                                binding: (*binding).clone(),
-                                address: crate::bound_dispatch::BoundActionAddress {
-                                    instance_id: binding.instance_id,
-                                    address: address.clone(),
-                                },
-                            })
-                        },
-                    )
-                })
+                hit.action_address().map(RowResolution::Address)
             } else {
-                Some(RowResolution::Navigate(
-                    hit.action_id.clone(),
-                    binding.cloned(),
-                ))
+                Some(RowResolution::Navigate(hit.action_id.clone()))
             };
             let Some(resolution) = resolution else {
                 continue;
             };
             self.provider_index.insert(row_id.clone(), resolution);
-            if permissions.is_some() {
-                self.provider_validation.insert(
-                    row_id.clone(),
-                    ProviderRowValidation {
-                        provider,
-                        permissions,
-                    },
-                );
-            }
             let mut row = SearchResult::new(hit.kind, hit.title, row_id).with_score(hit.score);
             row.subtitle = hit.subtitle;
             row.preview = hit.preview;
@@ -1473,8 +1179,6 @@ impl ActionPalette {
             .map(|row| row.action_id.as_str())
             .collect::<std::collections::HashSet<_>>();
         self.provider_index
-            .retain(|row_id, _| retained.contains(row_id.as_str()));
-        self.provider_validation
             .retain(|row_id, _| retained.contains(row_id.as_str()));
         self.provider_row_owner
             .retain(|row_id, _| retained.contains(row_id.as_str()));
@@ -1497,12 +1201,8 @@ impl ActionPalette {
             .retain(|row| !dropped.contains(&row.action_id));
         self.provider_index
             .retain(|row_id, _| !dropped.contains(row_id));
-        self.provider_validation
-            .retain(|row_id, _| !dropped.contains(row_id));
         self.provider_row_owner
             .retain(|row_id, _| !dropped.contains(row_id));
-        self.validation_queue
-            .retain(|row_id| !dropped.contains(row_id));
     }
 
     /// Drain the polite live-region text produced by progressive search.
@@ -1543,8 +1243,7 @@ impl ActionPalette {
     fn row_address<'a>(&'a self, row_id: &str) -> Option<&'a str> {
         match self.provider_index.get(row_id)? {
             RowResolution::Address(address) => Some(address.resource.as_str()),
-            RowResolution::Bound(target) => Some(target.address.address.resource.as_str()),
-            RowResolution::Navigate(_, _) => None,
+            RowResolution::Navigate(_) => None,
         }
     }
 
@@ -1588,24 +1287,18 @@ impl ActionPalette {
         address: &tilo_actions::ActionAddress,
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> bool {
-        if self.resolution_of(&address.encode()).is_none()
-            && !self.hidden_from_people(address, None)
-        {
+        if self.resolution_of(&address.encode()).is_none() && !self.hidden_from_people(address) {
             return false;
         }
-        self.activate_with_arguments(address.clone(), None, arguments)
+        self.activate_with_arguments(address.clone(), arguments)
     }
 
     /// Whether `address` names an action for agents only in the current authority.
     /// It is never a row, but a control or surface that submitted one still
     /// gets the palette's confirmation step when its value needs it.
     #[cfg(test)]
-    fn hidden_from_people(
-        &self,
-        address: &tilo_actions::ActionAddress,
-        bound: Option<&crate::bound_dispatch::BoundActionTarget>,
-    ) -> bool {
-        self.authority_for(address, bound).is_some_and(|resources| {
+    fn hidden_from_people(&self, address: &tilo_actions::ActionAddress) -> bool {
+        self.authority_for(address).is_some_and(|resources| {
             tilo_actions::api::resolve(&resources, address)
                 .is_some_and(|spec: &tilo_actions::ActionSpec| !spec.reaches_people())
         })
@@ -1615,10 +1308,9 @@ impl ActionPalette {
     fn activate_with_arguments(
         &mut self,
         address: tilo_actions::ActionAddress,
-        bound: Option<crate::bound_dispatch::BoundActionTarget>,
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> bool {
-        let Some(resources) = self.authority_for(&address, bound.as_ref()) else {
+        let Some(resources) = self.authority_for(&address) else {
             return false;
         };
         let Some(flattened) = flatten(&resources)
@@ -1642,16 +1334,11 @@ impl ActionPalette {
             context = context.enriched_by(ambient);
         }
         self.queue(PendingOperation {
-            bound,
             address,
-            intent: PreparedActionIntent::Encoded(encoded),
+            encoded: Some(encoded),
             context,
             kind: flattened.action.kind,
             input: PendingInput::Json(serde_json::Value::Object(arguments.clone()).to_string()),
-            history_target: None,
-            history_draft_identity: None,
-            history_identity: None,
-            history_seen: None,
             press: None,
         });
         true
@@ -1672,12 +1359,12 @@ impl ActionPalette {
                 pending.kind.as_str()
             ))));
         }
-        let resources = self.authority_for(&pending.address, pending.bound.as_ref())?;
+        let resources = self.authority_for(&pending.address)?;
         let encoded = match pending.encode_at_local_owner(&resources) {
             Ok(encoded) => encoded,
             Err(error) => return Some(Err(tilo_actions::ActionError::Refused(error.to_string()))),
         };
-        if let PreparedActionIntent::Deferred(_) = &pending.intent {
+        if pending.encoded.is_none() {
             match registry.decode(&encoded) {
                 Ok(action) if action.locus() == tilo_actions::ExecutionLocus::ClientLocal => (),
                 _ => {
@@ -1706,34 +1393,20 @@ impl ActionPalette {
 
     /// Drain the resolved operation without assuming it is a document edit.
     pub fn take_operation(&mut self) -> Option<PendingOperation> {
-        if self.history_suspended || self.history_review_required {
-            return None;
-        }
-        if let Some(reason) = self.history_resolution_error.clone() {
-            self.search_announcement = Some(reason);
-            self.history_review_required = true;
-            self.open = true;
-            return None;
-        }
         let pending = self.pending_dispatch.as_ref()?.clone();
-        if pending.history_target.is_some() {
-            self.pending_dispatch = None;
-            return Some(pending);
-        }
-        let authority = self.authority_for(&pending.address, pending.bound.as_ref())?;
+        let authority = self.authority_for(&pending.address)?;
         let spec = tilo_actions::api::resolve(&authority, &pending.address)?;
         if !spec.contract.availability.is_available() || spec.kind != pending.kind {
             return None;
         }
-        if let PreparedActionIntent::Deferred(intent) = &pending.intent {
-            if intent.validate(spec).is_err() {
+        let Some(encoded) = pending.encoded() else {
+            if !matches!(spec.input(), ActionInput::Deferred { .. }) {
                 self.pending_dispatch = None;
                 return None;
             }
             self.pending_dispatch = None;
             return Some(pending);
-        }
-        let encoded = pending.encoded()?;
+        };
         let current = match &pending.input {
             PendingInput::Immediate => {
                 tilo_actions::api::encode(&authority, &pending.address, None).ok()?
@@ -1757,29 +1430,7 @@ impl ActionPalette {
         Some(pending)
     }
 
-    fn authority_for(
-        &self,
-        address: &tilo_actions::ActionAddress,
-        bound: Option<&crate::bound_dispatch::BoundActionTarget>,
-    ) -> Option<Vec<ResourceSpec>> {
-        if let Some(target) = bound {
-            let _entry = target.binding.enter().ok()?;
-            let snapshot = self
-                .bound_resources
-                .iter()
-                .find(|snapshot| snapshot.binding.same_component(&target.binding))?;
-            let resources = snapshot
-                .resources()
-                .iter()
-                .cloned()
-                .filter_map(|resource| {
-                    crate::bound_dispatch::filter_resource(&target.binding, resource)
-                })
-                .collect::<Vec<_>>();
-            return tilo_actions::api::resolve(&resources, address)
-                .is_some()
-                .then_some(resources);
-        }
+    fn authority_for(&self, address: &tilo_actions::ActionAddress) -> Option<Vec<ResourceSpec>> {
         tilo_actions::api::resolve(&self.resources, address)
             .is_some()
             .then(|| self.resources.clone())
@@ -1788,31 +1439,7 @@ impl ActionPalette {
     /// Drain a completed content activation: the opaque `action_id` of the chosen search-provider row,
     /// for the app to navigate to.
     pub fn take_navigation(&mut self) -> Option<String> {
-        if self
-            .pending_nav
-            .as_ref()
-            .is_some_and(|(_, binding)| binding.is_none())
-        {
-            self.pending_nav.take().map(|(id, _)| id)
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn take_scoped_navigation(
-        &mut self,
-    ) -> Option<(String, Option<crate::bound_dispatch::CallbackBinding>)> {
         self.pending_nav.take()
-    }
-
-    pub(crate) fn referenced_bound_targets(&self) -> Vec<crate::bound_dispatch::BoundActionTarget> {
-        self.index
-            .values()
-            .filter_map(|resolution| match resolution {
-                RowResolution::Bound(target) => Some(target.clone()),
-                _ => None,
-            })
-            .collect()
     }
 
     #[cfg(test)]
@@ -1854,35 +1481,24 @@ impl ActionPalette {
             return;
         }
         match self.resolution_of(id).cloned() {
-            Some(resolution @ (RowResolution::Address(_) | RowResolution::Bound(_))) => {
-                let (address, bound) = match resolution {
-                    RowResolution::Address(address) => (address, None),
-                    RowResolution::Bound(target) => (target.address.address.clone(), Some(target)),
-                    RowResolution::Navigate(..) => return,
-                };
-                let Some(kind) = self.action_kind_for_address(&address, bound.as_ref()) else {
+            Some(RowResolution::Address(address)) => {
+                let Some(kind) = self.action_kind_for_address(&address) else {
                     let query = self.field.value().to_string();
                     self.rebuild(&query);
                     return;
                 };
                 match kind {
                     ActionKind::NoArgument {
-                        intent,
+                        encoded,
                         context,
                         kind,
                     } => {
-                        let history_target = None;
                         self.queue(PendingOperation {
-                            bound,
                             address,
-                            intent,
+                            encoded,
                             context,
                             kind,
                             input: PendingInput::Immediate,
-                            history_target,
-                            history_draft_identity: None,
-                            history_identity: None,
-                            history_seen: None,
                             press: None,
                         });
                     }
@@ -1891,30 +1507,20 @@ impl ActionPalette {
                         self.field.set_placeholder(&prompt);
                         self.focus_part(0);
                         self.results.set_groups(Vec::new());
-                        let history_target = None;
-                        self.arg = Some(ArgState {
-                            bound,
-                            address,
-                            history_target,
-                            history_draft_identity: None,
-                        });
+                        self.arg = Some(ArgState { address });
                     }
                 }
             }
-            Some(RowResolution::Navigate(target, binding)) => {
-                self.pending_nav = Some((target, binding));
+            Some(RowResolution::Navigate(target)) => {
+                self.pending_nav = Some(target);
                 self.open = false;
             }
             None => {}
         }
     }
 
-    fn action_kind_for_address(
-        &self,
-        address: &tilo_actions::ActionAddress,
-        bound: Option<&crate::bound_dispatch::BoundActionTarget>,
-    ) -> Option<ActionKind> {
-        let resources = self.authority_for(address, bound)?;
+    fn action_kind_for_address(&self, address: &tilo_actions::ActionAddress) -> Option<ActionKind> {
+        let resources = self.authority_for(address)?;
         let fa = flatten(&resources)
             .into_iter()
             .find(|fa| fa.key == address.encode())?;
@@ -1937,14 +1543,12 @@ impl ActionPalette {
                 .is_some_and(|parameter| parameter.ty != tilo_actions::ParamType::Text);
         Some(match fa.action.input() {
             ActionInput::Immediate(_) => ActionKind::NoArgument {
-                intent: PreparedActionIntent::Encoded(Arc::unwrap_or_clone(
-                    fa.action.encode_immediate()?,
-                )),
+                encoded: Some(Arc::unwrap_or_clone(fa.action.encode_immediate()?)),
                 context,
                 kind: fa.action.kind,
             },
             ActionInput::Deferred { .. } => ActionKind::NoArgument {
-                intent: PreparedActionIntent::Deferred(DeferredIntent::capture(fa.action).ok()?),
+                encoded: None,
                 context,
                 kind: fa.action.kind,
             },
@@ -2033,101 +1637,6 @@ impl ActionPalette {
             candidates.push((r, found, resolution));
         }
 
-        for snapshot in &self.bound_resources {
-            let Ok(_entry) = snapshot.binding.enter() else {
-                continue;
-            };
-            for resource in snapshot.resources().iter().cloned().filter_map(|resource| {
-                crate::bound_dispatch::filter_resource(&snapshot.binding, resource)
-            }) {
-                // What the component publishes is what its app holds: each of its resources
-                // stands as a row of its own, found by the title its view gives it, as a
-                // native app's document does beside its actions.
-                let opens = resource.open_action().cloned();
-                let known_locally = flat.iter().any(|fa| fa.resource_id == resource.id);
-                if !known_locally
-                    && let Some(open) = &opens
-                    && resource.listed_for_people()
-                {
-                    let target = crate::bound_dispatch::BoundActionTarget {
-                        input: tilo_ui_base::widget::input_provenance::Input::Discrete,
-                        binding: snapshot.binding.clone(),
-                        address: crate::bound_dispatch::BoundActionAddress {
-                            instance_id: snapshot.binding.instance_id,
-                            address: tilo_actions::ActionAddress::new(
-                                resource.id.as_str(),
-                                &open.id,
-                            ),
-                        },
-                    };
-                    let key = target.key();
-                    askable
-                        .entry(key.clone())
-                        .or_insert_with(|| RowResolution::Bound(target.clone()));
-                    if listed.insert(key.clone()) {
-                        let mut hit = SearchResult::new("Resources", resource.label.clone(), key);
-                        hit = hit.with_icon(
-                            open.icon
-                                .as_deref()
-                                .and_then(tilo_ui_base::icons::Icon::from_name)
-                                .unwrap_or(tilo_ui_base::icons::Icon::Layers),
-                        );
-                        if let Some(detail) = resource
-                            .presentation
-                            .as_ref()
-                            .and_then(|presentation| presentation.detail.clone())
-                        {
-                            hit = hit.with_subtitle(detail);
-                        }
-                        candidates.push((
-                            hit,
-                            Some(resource.label.clone()),
-                            RowResolution::Bound(target),
-                        ));
-                    }
-                }
-                for fa in flatten(&[resource]) {
-                    if opens.as_ref().is_some_and(|open| open.id == fa.action.id) {
-                        // The resource's own open is its row above, never an action beside it.
-                        continue;
-                    }
-                    if !fa.offered_to_a_person() {
-                        continue;
-                    }
-                    // The same row as any other action: never the component
-                    // instance's number, and once however many parts of the
-                    // window publish it.
-                    let row = fa.row();
-                    let target = crate::bound_dispatch::BoundActionTarget {
-                        input: tilo_ui_base::widget::input_provenance::Input::Discrete,
-                        binding: snapshot.binding.clone(),
-                        address: crate::bound_dispatch::BoundActionAddress {
-                            instance_id: snapshot.binding.instance_id,
-                            address: tilo_actions::ActionAddress::new(
-                                fa.resource_id.as_str(),
-                                &fa.action.id,
-                            ),
-                        },
-                    };
-                    let key = target.key();
-                    askable
-                        .entry(key.clone())
-                        .or_insert_with(|| RowResolution::Bound(target.clone()));
-                    if !fa.lists_a_row() || !listed.insert(key.clone()) {
-                        continue;
-                    }
-                    let found = found_by(&row, &fa.resource_label);
-                    let mut entry = CommandEntry::of_action(&fa, row, self.platform);
-                    entry.id = key;
-                    candidates.push((
-                        entry.result(ACTIONS_KIND, self.platform),
-                        found,
-                        RowResolution::Bound(target),
-                    ));
-                }
-            }
-        }
-
         if self.scope.is_none() {
             for scope in &self.scopes {
                 candidates.push((
@@ -2138,7 +1647,7 @@ impl ActionPalette {
                     )
                     .with_icon(tilo_ui_base::icons::Icon::Search),
                     None,
-                    RowResolution::Navigate(format!("{SCOPE_PREFIX}{}", scope.anchor), None),
+                    RowResolution::Navigate(format!("{SCOPE_PREFIX}{}", scope.anchor)),
                 ));
             }
         }
@@ -2173,9 +1682,7 @@ impl ActionPalette {
         self.askable = askable;
         self.provider_rows.clear();
         self.provider_index.clear();
-        self.provider_validation.clear();
         self.provider_row_owner.clear();
-        self.validation_queue.clear();
         self.provider_cursors = vec![None; self.providers.len()];
         self.provider_pending = vec![None; self.providers.len()];
         self.provider_complete = vec![false; self.providers.len()];
@@ -2193,17 +1700,13 @@ impl ActionPalette {
     }
 
     fn refresh_progressive_results(&mut self) {
-        let hits: Vec<&SearchResult> = self
-            .provider_rows
-            .iter()
-            .filter(|row| self.provider_row_is_current(&row.action_id))
-            .collect();
+        let hits: Vec<&SearchResult> = self.provider_rows.iter().collect();
         let taken: std::collections::HashSet<tilo_actions::ActionAddress> = hits
             .iter()
             .filter(|row| row.kind != ACTIONS_KIND)
             .filter_map(|row| match self.provider_index.get(&row.action_id) {
                 Some(RowResolution::Address(address)) => Some(address.clone()),
-                Some(RowResolution::Navigate(..) | RowResolution::Bound(_)) | None => None,
+                Some(RowResolution::Navigate(_)) | None => None,
             })
             .collect();
         let hit_titles: std::collections::HashSet<&str> = hits
@@ -2477,9 +1980,6 @@ impl ActionPalette {
         doc: &mut tilo_ui_base::widget::Edits<'_>,
         path: &ObjId,
     ) -> bool {
-        if self.history_suspended {
-            return false;
-        }
         if !self.open {
             return false;
         }
@@ -2541,24 +2041,14 @@ impl ActionPalette {
                     return true;
                 };
                 let Some(fresh) = self
-                    .action_kind_for_address(&state.address, state.bound.as_ref())
+                    .action_kind_for_address(&state.address)
                     .filter(|kind| !matches!(kind, ActionKind::NoArgument { .. }))
                 else {
-                    if self.history_has_ownership() {
-                        self.search_announcement = Some(
-                            "The retained action was removed, changed, or is currently unavailable"
-                                .into(),
-                        );
-                    } else {
-                        self.exit_argument_mode();
-                    }
+                    self.exit_argument_mode();
                     return true;
                 };
                 if let Some(state) = self.arg.take() {
                     let address = state.address;
-                    let bound = state.bound;
-                    let history_target = state.history_target;
-                    let history_draft_identity = state.history_draft_identity;
                     let (encoded, context, kind, input) = match fresh {
                         ActionKind::Prompted {
                             spec,
@@ -2614,16 +2104,11 @@ impl ActionPalette {
                         }
                     };
                     self.queue(PendingOperation {
-                        bound,
                         address,
-                        intent: PreparedActionIntent::Encoded(encoded),
+                        encoded: Some(encoded),
                         context,
                         kind,
                         input,
-                        history_target,
-                        history_draft_identity,
-                        history_identity: None,
-                        history_seen: None,
                         press: None,
                     });
                 }
@@ -2666,7 +2151,6 @@ impl ActionPalette {
     }
 
     fn exit_argument_mode(&mut self) {
-        self.history_resolution_error = None;
         self.arg = None;
         self.reset_controls();
         self.field = self.new_query_field();
@@ -2690,10 +2174,7 @@ impl ActionPalette {
                     .unwrap_or_else(|| "invalid deferred intent".into())
             );
             self.arg = Some(ArgState {
-                bound: pending.bound,
                 address: pending.address,
-                history_target: pending.history_target,
-                history_draft_identity: pending.history_draft_identity,
             });
             self.results.set_groups(Vec::new());
             self.results.set_empty_text(&message);
@@ -2763,35 +2244,6 @@ impl ActionPalette {
 }
 
 mod widget;
-
-#[cfg(test)]
-pub(crate) fn observed_field_language(palette: &ActionPalette) -> &str {
-    crate::widget::search_field::observed_language(&palette.field)
-}
-
-#[cfg(test)]
-pub(crate) fn observed_history_pending(palette: &ActionPalette) -> Option<PendingOperation> {
-    palette.pending_dispatch.clone()
-}
-
-#[cfg(test)]
-pub(crate) fn observed_history_editor(
-    palette: &ActionPalette,
-) -> (String, Option<(usize, usize)>, &'static str) {
-    let selection = palette
-        .field
-        .accessibility()
-        .and_then(|node| node.text_selection)
-        .map(|selection| (selection.anchor, selection.focus));
-    let stage = if palette.arg.is_some() {
-        "argument"
-    } else if palette.pending_dispatch.is_some() {
-        "ready"
-    } else {
-        "search"
-    };
-    (palette.field.value().to_owned(), selection, stage)
-}
 
 #[cfg(test)]
 mod tests {
@@ -3405,57 +2857,6 @@ mod tests {
                 assert_eq!(pending.address, address);
                 assert!(!palette.is_open(), "the palette asks nothing itself");
             }
-        }
-
-        phase history_suspends_the_same_palette_draft_and_ready_dispatch;
-        {
-            let _settled = tilo_ui_base::motion::testing::settled();
-            let mut palette =
-                ActionPalette::with_inputs(tilo_ui_base::font_catalog::fixture_renderer(), || {
-                    SearchField::with_language("en_US")
-                });
-            palette.load_open_resources(&[thing_resource()]);
-            palette.open();
-            palette.set_query("mark");
-            let idx = palette
-                .result_labels()
-                .iter()
-                .position(|label| label.contains("Mark done"))
-                .unwrap();
-            palette.set_cursor(idx);
-            palette.activate_selected();
-            assert!(!palette.is_open());
-
-            palette.suspend_for_history();
-            assert!(palette.is_history_suspended());
-            assert!(
-                palette.take_operation().is_none(),
-                "return cannot auto-take ready work"
-            );
-            assert_eq!(
-                palette.query(),
-                "mark",
-                "the original field instance keeps its draft"
-            );
-
-            palette.resume_after_history();
-            assert!(!palette.is_history_suspended());
-            assert!(
-                palette.take_operation().is_none(),
-                "Back to live keeps ready work behind explicit continuation"
-            );
-            let mut doc = automerge::AutoCommit::new();
-            palette.handle_key(
-                &enter(),
-                &Modifiers::default(),
-                &mut tilo_ui_base::widget::Edits::lend(&mut doc),
-                &ROOT,
-            );
-            let pending = palette
-                .take_operation()
-                .expect("ready work remains in the same palette");
-            assert_eq!(pending.address.resource, "test.thing:1");
-            assert_eq!(pending.address.action, "mark");
         }
 
         phase visible_refresh_keeps_exact_selection_through_reorder_revocation_and_restore;

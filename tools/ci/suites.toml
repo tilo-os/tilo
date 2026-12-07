@@ -769,8 +769,6 @@ inputs = [
   "crates/ui/tilo-i18n/locales/",
   "crates/ui/themes/bauhaus/theme.json",
   "tools/test-assets.py",
-  # The close admission's words come from the platform layer's quit request, compiled in by path.
-  "vendor/winit/src/platform_impl/quit_request.rs",
   # The startup probe compiles the toolkit's startup cache fixture by path.
   "crates/ui/ui-core/examples/startup_cache_fixture.rs",
   # The catalogue test reads the gallery app's sources: every component the toolkit and the
@@ -780,9 +778,7 @@ inputs = [
 readers = [
   "crates/ui/ui-app/examples/startup_frame_probe.rs",
   "crates/ui/ui-app/tests/component_coverage.rs",
-  "crates/ui/ui-app/src/app/close_admission.rs",
   "crates/ui/ui-app/tests/finish_render.rs",
-  "crates/ui/ui-app/tests/history_mode_host.rs",
   "crates/ui/ui-app/tests/painter_aot.rs",
   "crates/ui/ui-app/tests/typography_visual_regression.rs",
 ]

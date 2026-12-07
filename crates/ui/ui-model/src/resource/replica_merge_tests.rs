@@ -173,19 +173,6 @@ tilo_test_env::scenario! {
             "a record kept for the window"
         );
 
-        // Merged on another window's route: this window's own merge finds nothing.
-        let answer = peer_change("reply");
-        let merge = || {
-            crate::bound_dispatch::merge_remote_owned_document(
-                &store,
-                &want,
-                ::collaboration::Incoming::Changes(&answer),
-            )
-        };
-        assert_eq!(merge().unwrap().changed, Some(true));
-        assert_eq!(woken.load(Ordering::SeqCst), 3, "merged on a route");
-        assert_eq!(merge().unwrap().changed, Some(false));
-
         window.close();
         store
             .merge_replica(
@@ -195,7 +182,7 @@ tilo_test_env::scenario! {
             .unwrap();
         assert_eq!(
             woken.load(Ordering::SeqCst),
-            3,
+            2,
             "a closed window is not woken"
         );
     }

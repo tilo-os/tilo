@@ -160,9 +160,6 @@ impl Driver {
         if let Some(palette) = self.app.palette_widget_mut() {
             palette.release_scene_cache();
         }
-        if let Some(history) = self.app.history_widget_mut() {
-            history.release_scene_cache();
-        }
         // The caret stands wherever the focused field is: the frame that draws it, or the frame it
         // left, is owed now and repaints whole.
         self.repaint_whole();
@@ -309,95 +306,11 @@ impl Driver {
 
 // ---- the models a worker woke ----
 
-/// The queue of owner models a worker woke for the components this tree hosts: what an idle host
-/// services between frames.
-#[cfg(feature = "model")]
-#[derive(Default)]
-pub(super) struct OwnerWakes {
-    #[cfg(feature = "model")]
-    queue: Option<crate::owner_wake::OwnerWakeQueue>,
-}
-
 impl Driver {
-    #[cfg(feature = "model")]
-    /// Attach the queue shared by this tree's hosted components, so a service reaches the owner a
-    /// worker woke ([`Self::service_pending_owner_models`]).
-    ///
-    /// # Errors
-    /// The registration identity cannot be replaced once it is attached.
-    pub fn attach_owner_wake_queue(
-        &mut self,
-        queue: crate::owner_wake::OwnerWakeQueue,
-    ) -> Result<(), crate::bound_dispatch::BoundDispatchError> {
-        if self.wakes.queue.is_some() {
-            return Err(crate::bound_dispatch::BoundDispatchError::ClosedLifetime);
-        }
-        self.wakes.queue = Some(queue);
-        Ok(())
-    }
-
-    #[cfg(feature = "model")]
-    /// Service one batch of the owner models a worker woke: the owners whose record's save moved on
-    /// are told the status they show, and any other owner is served its model through the tree,
-    /// which the next frame builds again. How many owners were served.
-    ///
-    /// # Errors
-    /// A refusal keeps the rest of the batch for a later service.
-    pub fn service_pending_owner_models(
-        &mut self,
-    ) -> Result<usize, crate::bound_dispatch::BoundDispatchError> {
-        let Some(queue) = self.wakes.queue.clone() else {
-            return Ok(0);
-        };
-        let mut batch = queue.take_batch();
-        let mut served = 0;
-        if batch.front().is_none() {
-            return Ok(0);
-        }
-        if batch.all_save_progress_only() {
-            while let Some(work) = batch.front() {
-                if crate::bound_dispatch::service_owner_save_progress(
-                    self.app.root_widget.as_mut(),
-                    work,
-                )? {
-                    self.surface.redraw.set(true);
-                }
-                batch.complete_front();
-                served += 1;
-            }
-            return Ok(served);
-        }
-        // A component's model may replace the widgets under it: the frame that shows what it wrote
-        // builds the tree again rather than reading maps into widgets that went.
-        self.app.layout.node_map.clear();
-        self.app.layout.request_rebuild();
-        self.app.needs_sync = true;
-        self.surface.redraw.set(true);
-        while let Some(work) = batch.front() {
-            crate::bound_dispatch::service_retained_owner_model(
-                self.app.root_widget.as_mut(),
-                &mut self.app.state.doc,
-                work,
-            )?;
-            batch.complete_front();
-            served += 1;
-        }
-        Ok(served)
-    }
-
     /// Whether the owner queue holds anything to service.
     #[must_use]
     pub fn has_pending_owner_models(&self) -> bool {
-        // Only Tilo's model hosts a component whose owner a worker wakes.
-        #[cfg(feature = "model")]
-        let pending = self
-            .wakes
-            .queue
-            .as_ref()
-            .is_some_and(crate::owner_wake::OwnerWakeQueue::has_pending);
-        #[cfg(not(feature = "model"))]
-        let pending = false;
-        pending
+        false
     }
 }
 

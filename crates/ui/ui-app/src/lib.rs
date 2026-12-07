@@ -148,14 +148,6 @@ pub mod profiling;
 /// The workspace's emoji in a window that is sent them, and the picker's chooser.
 pub mod sent_emoji;
 
-#[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "shared support is compiled by library and integration tests whose consumers intentionally use different subsets"
-)]
-#[path = "../tests/support/application.rs"]
-pub(crate) mod application_test_support;
-
 #[cfg(feature = "model")]
 pub use action_palette::ActionPalette;
 #[cfg(feature = "model")]

@@ -3,11 +3,7 @@
 impl App {
     pub(crate) fn tree(&self) -> crate::app_core::AppTree<'_> {
         crate::app_core::AppTree {
-            #[cfg(feature = "model")]
-            state: &self.state,
             root: self.root_widget.as_ref(),
-            #[cfg(feature = "model")]
-            history: self.history.as_deref(),
             bindings: &self.bindings,
             node_map: &self.layout.node_map,
             taffy: &self.layout.taffy,
@@ -26,54 +22,10 @@ impl App {
         }
     }
 
-    #[cfg(feature = "model")]
-    pub(crate) fn history_commands_arrived(&mut self) {
-        if self.history_focus.is_none() {
-            self.history_focus = self.capture_focus_identity();
-        }
-        self.layout.node_map.clear();
-        self.bindings.clear();
-        self.focused_node = None;
-        self.layout.request_rebuild();
-        self.layout.layout_dirty = true;
-    }
-
-    /// The window's History, to change. Tilo's model keeps what changed and who changed it:
-    /// without it a window has no History.
-    pub(crate) fn history_widget_mut(&mut self) -> Option<&mut dyn Widget> {
-        #[cfg(feature = "model")]
-        let history = self
-            .history
-            .as_deref_mut()
-            .map(|history| history as &mut dyn Widget);
-        #[cfg(not(feature = "model"))]
-        let history = None;
-        history
-    }
-
-    /// Whether `node` is one of the window's History's own.
-    pub(crate) fn history_owns_node(&self, node: NodeId) -> bool {
-        #[cfg(feature = "model")]
-        let owns = self.tree().history_owns(node);
-        #[cfg(not(feature = "model"))]
-        let owns = {
-            let _ = node;
-            false
-        };
-        owns
-    }
-
     /// Whether the window's History is open.
     #[cfg(all(feature = "native", not(target_os = "android")))]
     pub(crate) fn history_open(&self) -> bool {
-        #[cfg(feature = "model")]
-        let open = self
-            .history
-            .as_ref()
-            .is_some_and(|history| history.is_open());
-        #[cfg(not(feature = "model"))]
-        let open = false;
-        open
+        false
     }
 
     /// The action palette, open or arriving. Tilo's model is the action layer it searches and
@@ -142,37 +94,19 @@ impl App {
 
     pub(crate) fn visit_layout_roots(&self, visit: &mut dyn FnMut(&dyn Widget)) {
         visit(self.root_widget.as_ref());
-        if let Some(history) = self.history_widget() {
-            visit(history);
-        }
-        if let Some(dialog) = self.close_admission.dialog.as_deref() {
-            visit(dialog);
-        }
         if let Some(palette) = self.palette_widget() {
             visit(palette);
         }
     }
 
-    /// What the window presents: History, the palette while it takes the window, the app's own
-    /// surface while History leaves it operable, and a close dialog standing in for the app.
-    ///
-    /// A pressed change pins its past in place of the live app: the app's controls and its
-    /// widgets are then reachable by nothing, and a frame owes them nothing.
+    /// What the window presents: the palette while it takes the window, else the app's own surface.
     pub(crate) fn presentation_roots(&self) -> Vec<&dyn Widget> {
         let mut roots: Vec<&dyn Widget> = Vec::new();
-        if let Some(history) = self.history_widget() {
-            roots.push(history);
-        }
         if let Some(palette) = self.presented_palette() {
             roots.push(palette);
             return roots;
         }
-        if self.app_live() {
-            roots.push(self.root_widget.as_ref());
-        }
-        if let Some(dialog) = self.close_admission.dialog.as_deref() {
-            roots.push(dialog);
-        }
+        roots.push(self.root_widget.as_ref());
         roots
     }
 
@@ -204,7 +138,7 @@ impl App {
         self.layout.admissions = self.layout.admissions.wrapping_add(1);
     }
 
-    #[cfg(feature = "model")]
+    #[cfg(all(test, feature = "model"))]
     pub(crate) fn composition_replaced(&mut self) -> bool {
         self.forget_replaced_widgets()
     }
@@ -225,9 +159,7 @@ impl App {
 
     pub(crate) fn begin_remount(&mut self) -> bool {
         self.layout.remount = false;
-        !self.layout.structure_dirty
-            && self.layout.root_node.is_some()
-            && self.close_admission.dialog.is_none()
+        !self.layout.structure_dirty && self.layout.root_node.is_some()
     }
 
     pub(crate) fn remount_requested(&self) -> bool {
@@ -259,44 +191,6 @@ impl App {
     }
 
     #[cfg(feature = "model")]
-    pub(crate) fn focus_parts(&mut self) -> crate::app_core::HostFocus<'_> {
-        crate::app_core::HostFocus {
-            root: self.root_widget.as_mut(),
-            #[cfg(feature = "model")]
-            history: self.history.as_mut(),
-            node_map: &self.layout.node_map,
-            bindings: &self.bindings,
-            taffy: &self.layout.taffy,
-            focused: &mut self.focused_node,
-        }
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn history_focus_resumed(&mut self) {
-        self.history_focus = None;
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn registered_history_mut(
-        &mut self,
-    ) -> Option<&mut crate::history_mode::host::HistoryChrome> {
-        self.history.as_mut()
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn service_history_own_controls(&mut self) -> bool {
-        let Some(history) = self.history.as_mut() else {
-            return false;
-        };
-        let path = &self.state.root;
-        let answered = history.answer_own_controls(
-            &mut tilo_ui_base::widget::Edits::lend(&mut self.state.doc),
-            path,
-        );
-        answered > 0
-    }
-
-    #[cfg(feature = "model")]
     pub(crate) fn acting_for_mut(
         &mut self,
     ) -> &mut std::collections::HashMap<
@@ -304,59 +198,6 @@ impl App {
         crate::invocation_scope::Continuation,
     > {
         &mut self.actions.acting_for
-    }
-
-    #[cfg(feature = "model")]
-    pub(crate) fn dispatch_current_history_control(
-        &mut self,
-        prepared: crate::history_mode::pending_controls::PreparedContinuation,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        use crate::bound_dispatch::local_target::LocalResourceTarget;
-        let argument = format!(
-            "{}{}",
-            tilo_actions::ARGUMENTS_JSON_PREFIX,
-            serde_json::Value::Object(prepared.invocation.arguments.clone())
-        );
-        let actor = tilo_actions::Actor::Member(self.local_author.clone());
-        match prepared.target {
-            LocalResourceTarget::Component(target) => self.invoke_bound_target_with_broker(
-                &target,
-                &ResourceInvocation::new(&target.address.address, &actor).argument(Some(&argument)),
-                None,
-            ),
-            LocalResourceTarget::Outer => self.invoke_unbound_resource_action(
-                &ResourceInvocation::new(&prepared.invocation.address, &actor)
-                    .argument(Some(&argument)),
-            ),
-        }
-    }
-
-    /// Send the person's own call of `address` on `target` through the device's dispatch, which
-    /// asks them first where the action, their grants, or (`asks`) their press of it waits for
-    /// their yes ([`crate::bound_dispatch::press_asks`]).
-    #[cfg(feature = "model")]
-    pub(crate) fn ask_through_device(
-        &mut self,
-        target: &crate::bound_dispatch::local_target::LocalResourceTarget,
-        address: &tilo_actions::ActionAddress,
-        arguments: &crate::bound_dispatch::ControlContinuationArguments,
-        asks: bool,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        use crate::bound_dispatch::local_target::LocalResourceTarget;
-        // The device knows the call by the address this window publishes it under: a component's
-        // own resource by its alias.
-        let published = match target {
-            LocalResourceTarget::Component(target) => tilo_actions::ActionAddress::new(
-                self.actions
-                    .bound_publication
-                    .alias(&target.binding, &address.resource)
-                    .map_err(crate::bound_dispatch::BoundActionError::into_api)?,
-                address.action.clone(),
-            ),
-            LocalResourceTarget::Outer => address.clone(),
-        };
-        let (argument, typed) = arguments.as_api_arguments();
-        self.invoke_via_broker(&published, typed, argument, asks)
     }
 }
 

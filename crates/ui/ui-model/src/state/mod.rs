@@ -2,65 +2,10 @@ mod replica;
 pub use collaboration::state::{DocumentFrontier, WritingActors, changes_beyond};
 pub use replica::State;
 
-use automerge::transaction::Transactable as _;
 #[cfg(test)]
 use automerge::{AutoCommit, ObjId};
-pub(crate) use collab_types::history::HistoryMoment;
-use collab_types::history::same_frontier;
 pub use collab_types::history::{UndoEntry, UndoLog};
 pub use collab_types::history::{write_patches, write_revert_patches, write_revert_patches_where};
-
-/// What the toolkit does with an app's [`State`] beyond keeping it: merge committed history it was
-/// served, and report its undo status in words.
-pub trait StateHistory {
-    /// Whether the window's document cannot take a peer's document yet: an unfinished edit, or
-    /// undo history over a different frontier.
-    fn defers_remote(&self) -> bool;
-    /// Merge committed history when nothing local is open over it: `None` when the live
-    /// document has uncommitted or unrecorded edits, else whether the merge changed it.
-    fn merge_remote_committed(
-        &mut self,
-        incoming: ::collaboration::Incoming<'_>,
-    ) -> Result<Option<bool>, crate::history_mode::routes::RemoteApplyError>;
-    /// What the history can do for `author` right now.
-    fn undo_status_snapshot(
-        &self,
-        author: Option<&tilo_ui_base::permissions::MemberId>,
-    ) -> tilo_ui_base::widget::undo_access::UndoStatus;
-}
-
-impl StateHistory for State {
-    fn defers_remote(&self) -> bool {
-        self.doc.pending_ops() != 0
-            || !same_frontier(self.undo_log().last_heads(), &self.doc.base_heads())
-    }
-
-    fn merge_remote_committed(
-        &mut self,
-        incoming: ::collaboration::Incoming<'_>,
-    ) -> Result<Option<bool>, crate::history_mode::routes::RemoteApplyError> {
-        if self.defers_remote() {
-            return Ok(None);
-        }
-        let (doc, undo, outbound) = self.parts_mut();
-        let before = doc.get_heads();
-        let changed = crate::history_mode::routes::merge_committed(doc, incoming)?;
-        if changed {
-            undo.rebase(doc);
-            // The owner that served this history holds it: the next primary delta must
-            // not echo it back as this window's change.
-            outbound.observe_changes_after(doc, &before);
-        }
-        Ok(Some(changed))
-    }
-
-    fn undo_status_snapshot(
-        &self,
-        author: Option<&tilo_ui_base::permissions::MemberId>,
-    ) -> tilo_ui_base::widget::undo_access::UndoStatus {
-        crate::undo::status_snapshot(&self.doc, self.undo_log(), author)
-    }
-}
 
 #[cfg(test)]
 mod tests {

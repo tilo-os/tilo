@@ -10,7 +10,7 @@
     reason = "test fixture: a failure is the assertion"
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -31,18 +31,16 @@ const WAIT: &str = "test.worker.wait";
 const ERASE: &str = "test.worker.erase";
 const FAIL: &str = "test.worker.fail";
 const ANSWER: &str = "test.worker.answer";
-const UNHANDLED: &str = "test.worker.unhandled";
 
 /// A resource whose operations a caller starts as jobs: `count` reports a step of progress and
 /// then succeeds, `wait` runs until its caller cancels it, `erase` runs at once once confirmed,
-/// and `fail` fails at once. A broken worker also publishes an effect nothing handles.
+/// and `fail` fails at once.
 #[derive(Default)]
 struct Worker {
     rect: vello::kurbo::Rect,
     /// The running jobs, with how many times each was polled.
     running: Vec<(InvocationId, &'static str, u32)>,
     erased: Rc<Cell<u32>>,
-    broken: bool,
     /// Publishes `open-photos`, which opens Photos in the window's workspace.
     opens_photos: bool,
 }
@@ -121,12 +119,6 @@ impl crate::widget::resources::PublishesResources for Worker {
                 "Open Photos",
                 "Open Photos beside this window",
             ));
-        }
-        if self.broken {
-            resource = resource.with_action(
-                ActionSpec::operation("lost", "Lost", OperationKind::Effect, UNHANDLED, &())
-                    .unwrap(),
-            );
         }
         vec![resource]
     }
@@ -610,33 +602,6 @@ fn button_for(role: tilo_action_policy::Role) -> Driver {
 }
 
 #[test]
-fn a_control_naming_nothing_the_window_has_is_refused_said_and_kept_among_the_failures() {
-    let (probe, observed) = crate::app::control_result_probe::Probe::new(false);
-    let mut driver = Driver::new(State::new(), Box::new(probe), (400, 300));
-    assert_eq!(driver.refusal_said(), None);
-    assert!(driver.control_failures().is_empty());
-    observed.enqueue("missing");
-    driver.send(&winit::event::WindowEvent::Focused(true));
-    driver.relayout();
-    assert!(
-        matches!(observed.results.borrow().as_slice(), [Err(_)]),
-        "the control hears it was refused: {:?}",
-        observed.results.borrow()
-    );
-    assert!(
-        driver.refusal_said().is_some(),
-        "the refusal is said, never dropped unseen"
-    );
-    assert_eq!(
-        driver.control_failures().len(),
-        1,
-        "and kept for the host to read: {:?}",
-        driver.control_failures()
-    );
-    assert!(driver.asking().is_none(), "a refusal asks nothing");
-}
-
-#[test]
 fn a_press_the_workspace_s_grants_ask_about_waits_for_the_person() {
     let mut driver = button_for(tilo_action_policy::Role::Editor);
     assert_eq!(driver.asking(), None, "nothing is asked before the press");
@@ -645,104 +610,6 @@ fn a_press_the_workspace_s_grants_ask_about_waits_for_the_person() {
     let (_, name) = driver.asking().expect("a guest's effect waits for the ask");
     assert!(!name.is_empty(), "the ask names the action");
     assert_eq!(driver.refusal_said(), None, "an ask is not a refusal");
-}
-
-thread_local! {
-    static NEXT_WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
-}
-
-fn worker_factory(
-    mut context: crate::application::ProcessContext,
-    _: crate::application::LaunchTarget,
-    _: crate::application::RestoreInput,
-) -> Result<crate::application::AppComponent, crate::launch_error::LaunchError> {
-    context
-        .initialize_new_resource(|_| Ok(()))
-        .map_err(crate::launch_error::LaunchError::Record)?;
-    Ok(crate::application::AppComponent::new(
-        context,
-        Box::new(NEXT_WORKER.with_borrow_mut(|next| next.take().unwrap())),
-        tilo_actions::ActionRegistry::new(),
-    ))
-}
-
-/// `worker` hosted as the component of an app of its own.
-fn hosted(host: &crate::application_test_support::ProbeHarness, worker: Worker) -> Driver {
-    NEXT_WORKER.with_borrow_mut(|next| *next = Some(worker));
-    let definition = crate::application_test_support::definition(worker_factory);
-    let target = crate::application::LaunchTarget::New;
-    let context = host
-        .prepare_as(
-            &definition,
-            31,
-            &target,
-            tilo_ui_base::permissions::Role::Owner,
-        )
-        .unwrap();
-    let component = definition
-        .instantiate(context, target, crate::application::RestoreInput::None)
-        .unwrap();
-    Driver::mount(component).unwrap()
-}
-
-#[test]
-fn a_hosted_component_lists_its_resources_whole_by_instance_and_by_id() {
-    let host = crate::application_test_support::ProbeHarness::new();
-    let driver = hosted(&host, Worker::default());
-    let ids = |resources: &[ResourceSpec]| {
-        resources
-            .iter()
-            .map(|resource| resource.id.as_str().to_owned())
-            .collect::<Vec<_>>()
-    };
-    let all = driver.bound_resources(None).unwrap();
-    let worker = all
-        .iter()
-        .find(|resource| resource.id.as_str() == "test.worker")
-        .unwrap_or_else(|| panic!("the component publishes its worker: {:?}", ids(&all)));
-    let actions = worker
-        .actions
-        .iter()
-        .map(|action| action.id.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(actions, ["count", "wait", "erase", "fail", "answer"]);
-    let instance = driver.component_instance_id().unwrap();
-    assert_eq!(
-        ids(&driver.bound_resources_of(Some(instance), None).unwrap()),
-        ids(&all),
-        "the one component's resources are the window's"
-    );
-    let found = driver.bound_resources(Some("test.worker")).unwrap();
-    assert_eq!(found.len(), 1);
-    assert!(
-        driver
-            .bound_resources(Some("test.nothing"))
-            .unwrap()
-            .is_empty()
-    );
-}
-
-#[test]
-fn an_action_breaking_its_contract_is_named_before_the_host_withdraws_the_component() {
-    let host = crate::application_test_support::ProbeHarness::new();
-    let mut healthy = hosted(&host, Worker::default());
-    assert_eq!(healthy.component_contract_violations(), []);
-    drop(healthy);
-    let host = crate::application_test_support::ProbeHarness::new();
-    let mut broken = hosted(
-        &host,
-        Worker {
-            broken: true,
-            ..Worker::default()
-        },
-    );
-    let violations = broken.component_contract_violations();
-    assert!(
-        violations
-            .iter()
-            .any(|violation| violation.address.contains("lost")),
-        "the action nothing handles is named: {violations:?}"
-    );
 }
 
 #[test]
@@ -772,37 +639,6 @@ fn the_person_s_own_effect_comes_back_to_the_app_as_a_call_and_runs_once() {
         driver.control_failures().is_empty(),
         "the broker's receipt refused nothing: {:?}",
         driver.control_failures()
-    );
-}
-
-#[test]
-fn a_job_started_within_a_run_keeps_the_run_s_invocation_and_is_awaited_to_its_end() {
-    let mut driver = worker_driver(Worker::default());
-    let run = InvocationId::new();
-    let ambient = tilo_actions::ActionContext {
-        source_invocation: Some(run),
-        ..tilo_actions::ActionContext::default()
-    };
-    let (invocation, _) = driver
-        .start_bound_job_within(
-            Some(tilo_actions::ActionInvoker::agent("scribe", "ada")),
-            Some(&ambient),
-            &crate::bound_dispatch::BoundActionAddress {
-                instance_id: 1,
-                address: address("count"),
-            },
-            &no_arguments(),
-            None,
-        )
-        .expect("the broker admits the agent's call");
-    assert_eq!(invocation, run, "the job runs under the run's invocation");
-    let ended = driver.await_job(
-        invocation,
-        tilo_process_services::time::Duration::from_secs(5),
-    );
-    assert!(
-        matches!(ended, Some(InvocationUpdate::Succeeded { .. })),
-        "the job ends: {ended:?}"
     );
 }
 
@@ -988,40 +824,6 @@ fn unknown_recorded() -> crate::headless::Action {
 }
 
 #[test]
-fn a_real_background_admission_is_not_relabelled_completed() {
-    let owner = crate::application_test_support::ProbeHarness::new();
-    let (component, observed) = crate::app::control_result_probe::component(&owner, 17, true);
-    let mut driver = Driver::from_component(
-        component,
-        (640, 480),
-        crate::application_test_support::runner_inputs(),
-    )
-    .unwrap();
-    let address = tilo_actions::api::survey(&driver.resources())
-        .into_iter()
-        .find(|action| action.address.action == "run")
-        .expect("the real component publishes its action")
-        .address;
-    driver.retain_invocation_results();
-    driver
-        .perform(&recorded(
-            &address.resource,
-            &address.action,
-            serde_json::json!({}),
-            None,
-        ))
-        .unwrap();
-    assert_eq!(observed.calls.get(), 1);
-    let result: serde_json::Value =
-        serde_json::from_str(&driver.invocation_results_json().unwrap()).unwrap();
-    assert_eq!(
-        result["entries"][0]["status"], "accepted",
-        "an admitted call that runs on is not a completed one: {result}"
-    );
-    assert!(result["entries"][0].get("output").is_none());
-}
-
-#[test]
 fn a_retention_byte_failure_preserves_the_prefix_and_does_not_hide_an_executed_action() {
     let (mut driver, ran) = editable_pair();
     driver.retain_invocation_results();
@@ -1074,196 +876,4 @@ fn the_entry_limit_fails_the_next_scenario_step_with_a_retained_prefix() {
         RESULT_ENTRY_LIMIT
     );
     assert!(result["retention_error"].is_string());
-}
-
-/// A startup control that fails fails the run, and the explicit results envelope is kept, empty.
-#[test]
-fn a_failed_startup_control_keeps_an_empty_explicit_invocation_envelope() {
-    let owner = crate::application_test_support::ProbeHarness::new();
-    let (component, observed) = crate::app::control_result_probe::component(&owner, 18, false);
-    observed.enqueue("missing");
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("results.json");
-    let spec = crate::headless::Spec {
-        results: Some(path.to_str().unwrap().to_owned()),
-        ..Default::default()
-    };
-    let code = Driver::run_component(
-        &spec,
-        component,
-        crate::application_test_support::runner_inputs(),
-    );
-    assert_eq!(code, 1, "the failed startup control fails the run");
-    assert_eq!(observed.calls.get(), 0);
-    let result: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert_eq!(
-        result["entries"],
-        serde_json::json!([]),
-        "the envelope is kept, and empty: {result}"
-    );
-}
-
-// ---- visual waits service the writer, but never substitute submission for its ACK ----
-
-use crate::application::{LaunchTarget, RestoreInput};
-use crate::application_test_support::{
-    self as probe, ProbeHarness, runner_inputs, runner_probe_definition,
-};
-use crate::resource::{DocumentCheckout, ResourceOwners, ResourceSaveStatus};
-use automerge::{ROOT, ReadDoc, transaction::Transactable};
-
-struct VisualFixture {
-    host: ProbeHarness,
-    frame: Driver,
-    checkout: DocumentCheckout,
-}
-
-impl VisualFixture {
-    fn new(host: ProbeHarness) -> Self {
-        let definition = runner_probe_definition();
-        let component = definition
-            .instantiate(
-                host.prepare_as(
-                    definition,
-                    11,
-                    &LaunchTarget::New,
-                    tilo_ui_base::permissions::Role::Owner,
-                )
-                .unwrap(),
-                LaunchTarget::New,
-                RestoreInput::None,
-            )
-            .unwrap();
-        let checkout = component.record().clone();
-        let frame = Driver::from_component(component, (400, 300), runner_inputs()).unwrap();
-        Self {
-            host,
-            frame,
-            checkout,
-        }
-    }
-
-    /// An edit the window made, as its actions commit one.
-    fn edit(&self) {
-        self.host
-            .records
-            .with(&self.checkout.id, |doc| {
-                doc.put(ROOT, "visual-wait", "edited while waiting")
-                    .unwrap();
-                doc.commit();
-            })
-            .unwrap();
-    }
-
-    fn status(&self) -> ResourceSaveStatus {
-        self.host.records.save_status(&self.checkout.id).unwrap()
-    }
-}
-
-/// What a process that did not write it reads back from the workspace.
-fn reopened_value(host: &ProbeHarness, checkout: &DocumentCheckout) -> String {
-    let mut owners = ResourceOwners::writing(host.workspace.clone());
-    let records = owners.open(probe::APP, probe::WORKSPACE).unwrap();
-    records.open_existing_resource_checked(checkout).unwrap();
-    records
-        .read(&checkout.id, |doc| {
-            doc.get(ROOT, "visual-wait")
-                .unwrap()
-                .unwrap()
-                .0
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .unwrap()
-}
-
-#[test]
-fn visual_wait_submits_and_samples_a_save_before_its_first_readiness_check() {
-    // The frame that takes the edit up offers it to the writer, as a hosted window's frame does,
-    // and shows it being saved while the workspace has not answered.
-    let mut fixture = VisualFixture::new(ProbeHarness::holding_writes());
-    // The record stands in the workspace before the person edits it.
-    fixture.host.accept_writes();
-    fixture.edit();
-    fixture.frame.relayout();
-    assert_eq!(fixture.status(), ResourceSaveStatus::Saving);
-    assert!(fixture.frame.root_widget().has_pending_visual_work());
-    assert_eq!(fixture.host.held_writes().len(), 1, "the frame offered it");
-    // The workspace answers; the wait samples the answer before it first asks whether the
-    // window is at rest.
-    fixture.host.accept_writes();
-    fixture
-        .frame
-        .wait_for_visuals(tilo_process_services::time::Duration::ZERO)
-        .unwrap();
-    assert_eq!(fixture.status(), ResourceSaveStatus::Saved);
-    assert!(!fixture.frame.root_widget().has_pending_visual_work());
-}
-
-#[test]
-fn visual_wait_does_not_confuse_writer_submission_with_acknowledgement() {
-    let mut fixture = VisualFixture::new(ProbeHarness::holding_writes());
-    fixture.edit();
-    assert!(
-        fixture
-            .frame
-            .wait_for_visuals(tilo_process_services::time::Duration::ZERO)
-            .is_err()
-    );
-    assert_eq!(fixture.status(), ResourceSaveStatus::Saving);
-    let writes = fixture.host.held_writes();
-    assert_eq!(
-        writes.len(),
-        1,
-        "the wait must offer the actual dirty record"
-    );
-    assert_eq!(writes[0].id, fixture.checkout.id.route());
-    assert!(fixture.frame.root_widget().has_pending_visual_work());
-    // The workspace takes the write the wait offered, and the store hears the answer.
-    // A close's flush waits for the workspace, so it takes the write up.
-    fixture.host.records.try_flush().unwrap();
-    // The answer is taken up by the window's own passes, which service the store's wake.
-    fixture.frame.persist_tick();
-    fixture.frame.service_pending_owner_models().unwrap();
-    fixture.frame.persist_tick();
-    assert_eq!(fixture.status(), ResourceSaveStatus::Saved);
-    fixture
-        .frame
-        .wait_for_visuals(tilo_test_env::hang_bound())
-        .unwrap();
-    assert_eq!(fixture.status(), ResourceSaveStatus::Saved);
-    assert!(!fixture.frame.root_widget().has_pending_visual_work());
-    // Reopen only the bytes the wait actually submitted, not the live writer's cache or a
-    // close/flush that could conceal a missing tick.
-    assert_eq!(
-        reopened_value(&fixture.host, &fixture.checkout),
-        "edited while waiting"
-    );
-}
-
-#[test]
-fn waiting_services_edits_arriving_after_the_initial_idle_pass() {
-    let mut fixture = VisualFixture::new(ProbeHarness::new());
-    let records = fixture.host.records.clone();
-    let id = fixture.checkout.id.clone();
-    let mut edited = false;
-    assert!(fixture.frame.wait_until(tilo_test_env::hang_bound(), |_| {
-        if !edited {
-            edited = true;
-            records
-                .with(&id, |doc| {
-                    doc.put(ROOT, "late", true).unwrap();
-                    doc.commit();
-                })
-                .unwrap();
-            assert_eq!(
-                records.save_status(&id).unwrap(),
-                ResourceSaveStatus::Saving
-            );
-            return false;
-        }
-        records.save_status(&id).unwrap() == ResourceSaveStatus::Saved
-    }));
-    assert!(!fixture.frame.root_widget().has_pending_visual_work());
 }

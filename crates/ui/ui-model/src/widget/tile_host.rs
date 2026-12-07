@@ -1,4 +1,3 @@
-use crate::bound_dispatch::BoundWidget;
 use crate::widget::app_widget::AppWidget;
 use automerge::{AutoCommit, ObjId};
 use std::collections::{HashMap, VecDeque};
@@ -234,11 +233,6 @@ impl ContentDamage {
             earlier,
         })
     }
-
-    fn forget(&mut self) {
-        self.painted = None;
-        self.steps.clear();
-    }
 }
 
 /// What an app's drawing changed when the host can move what its scrollers
@@ -353,7 +347,6 @@ mod window_search;
 #[tilo_ui_base::component::not_a_component(shell, "hosts an app's window in the strip")]
 pub struct TileHost {
     content: TileContent,
-    history: Option<crate::history_mode::host::HistoryChrome>,
     /// Where the History control stands while History is closed: `None` in
     /// the app's own header row (a tile outside a shell window), `Some`
     /// once a shell window hosts the tile. `Some(true)`: the window's tab
@@ -418,33 +411,26 @@ impl TileHost {
         let Some(parent) = self.ownership_parent.clone() else {
             return;
         };
-        let binding = self.owner_binding();
-        let domain = match &binding {
-            Some(binding) => binding.control_domain.upgrade(),
-            None if self.has_separate_document_owner() => None,
-            None => Some(self.owner_lifetime.control_domain.clone()),
-        };
-        if let Some(domain) = domain {
-            if binding.is_none() && domain.inherit_owner(&parent).is_err() {
-                parent.unsafe_attachment();
-                return;
-            }
-            let scope = self.ownership_scope.get_or_insert_with(|| parent.child());
-            if scope
-                .attach_to(&parent)
-                .and_then(|()| domain.attach_to(scope))
-                .is_err()
-            {
-                parent.unsafe_attachment();
-                return;
-            }
-            let attachment = self.ownership_renewal.take().unwrap_or(attachment);
-            if let TileContent::App(root) = &mut self.content {
-                tilo_ui_base::widget::controls::attach_controls(root.as_mut(), &domain, attachment);
-            }
-            if let Some(history) = &mut self.history {
-                history.set_control_domain(&domain);
-            }
+        if self.has_separate_document_owner() {
+            return;
+        }
+        let domain = self.owner_lifetime.control_domain.clone();
+        if domain.inherit_owner(&parent).is_err() {
+            parent.unsafe_attachment();
+            return;
+        }
+        let scope = self.ownership_scope.get_or_insert_with(|| parent.child());
+        if scope
+            .attach_to(&parent)
+            .and_then(|()| domain.attach_to(scope))
+            .is_err()
+        {
+            parent.unsafe_attachment();
+            return;
+        }
+        let attachment = self.ownership_renewal.take().unwrap_or(attachment);
+        if let TileContent::App(root) = &mut self.content {
+            tilo_ui_base::widget::controls::attach_controls(root.as_mut(), &domain, attachment);
         }
     }
 
@@ -453,17 +439,6 @@ impl TileHost {
             TileContent::App(root) => root.take_process_intent(),
             _ => None,
         }
-    }
-
-    pub fn from_component(mut component: crate::application::AppComponent) -> Self {
-        let registration = component.history.take();
-        let mut tile = Self::new(TileContent::App(Box::new(
-            crate::widget::app_widget::BoundAppWidget::new(component),
-        )));
-        if let Some(registration) = registration {
-            tile.install_history_registration(registration);
-        }
-        tile
     }
 
     /// A shell window hosts this tile; `tab_presents` says whether the
@@ -476,15 +451,24 @@ impl TileHost {
             return;
         }
         self.window_history = Some(tab_presents);
-        if let Some(history) = &mut self.history {
-            history.remove_fallback_bar();
-            history.set_open_button(!tab_presents);
-            history.set_window_presents(tab_presents);
-            self.structure_dirty = true;
-        }
         if let Some(app) = self.app_history_mut() {
             app.set_window_presents_history(tab_presents);
         }
+    }
+
+    #[must_use]
+    pub fn history_control(&self) -> Option<tilo_ui::history_api::HistoryControl> {
+        self.app_history()
+            .and_then(tilo_ui_chrome::widget::WindowHistory::window_history_control)
+    }
+
+    pub fn invoke_history_control(
+        &mut self,
+        control: tilo_ui::history_api::HistoryControl,
+    ) -> Result<(), String> {
+        self.app_history_mut()
+            .ok_or_else(|| "History is unavailable".to_owned())?
+            .invoke_window_history_control(control)
     }
 
     fn app_history(&self) -> Option<&dyn tilo_ui_chrome::widget::WindowHistory> {
@@ -565,63 +549,14 @@ impl TileHost {
         let TileContent::App(w) = &mut self.content else {
             return None;
         };
-        if let Some(history) = &mut self.history {
-            let child = history.build_composition(w.as_mut(), taffy, theme, node_map);
-            self.live_callback_node = history.live_layout_node();
-            return Some(child);
-        }
         let child = w.build_layout(taffy, theme, node_map);
         self.live_callback_node = Some(child);
         Some(child)
     }
 
-    pub fn register_document_history(
-        &mut self,
-        definition: &'static crate::history_mode::HistoryDefinition,
-    ) -> Result<(), crate::history_mode::HistoryRegistrationError> {
-        use crate::history_mode::{
-            HistoryPresentation, HistoryRegistration, HistoryRegistrationError,
-            HistorySourceRegistration,
-        };
-        self.prepare_resource_resolution()
-            .map_err(|_| HistoryRegistrationError::UnsupportedOwner)?;
-        let owner = self
-            .history_owner()
-            .ok_or(HistoryRegistrationError::UnsupportedOwner)?;
-        let sources = definition
-            .scopes
-            .iter()
-            .map(|scope| match scope.presentation {
-                HistoryPresentation::Domain { .. }
-                | HistoryPresentation::DomainWithAssets { .. } => {
-                    HistorySourceRegistration::owned(scope.key, definition.app_id, owner.clone())
-                }
-                HistoryPresentation::External { reason } => {
-                    Ok(HistorySourceRegistration::Unversioned {
-                        scope: scope.key,
-                        reason,
-                    })
-                }
-                HistoryPresentation::Folder => Err(HistoryRegistrationError::UnsupportedOwner),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        self.install_history_registration(HistoryRegistration::new(definition, sources)?);
-        if self.resource_error.is_some() {
-            return Err(HistoryRegistrationError::UnsupportedOwner);
-        }
-        Ok(())
-    }
-
     pub fn new(content: TileContent) -> Self {
-        let registration = match &content {
-            TileContent::App(root) => {
-                crate::history_mode::capability::history_registration(root.as_ref())
-            }
-            _ => Ok(None),
-        };
         let mut tile = Self {
             content,
-            history: None,
             window_history: None,
             live_callback_node: None,
             retained_updates: HashMap::new(),
@@ -654,11 +589,6 @@ impl TileHost {
             content_presented_at: std::cell::Cell::new(None),
             arrival_motion: EffectiveMotion::default(),
         };
-        match registration {
-            Ok(Some(registration)) => tile.install_history_registration(registration),
-            Err(error) => tile.resource_error = Some(format!("History unavailable: {error}")),
-            Ok(None) => {}
-        }
         tile.arrival = tile.begin_arrival(None);
         tile
     }
@@ -755,9 +685,7 @@ impl TileHost {
 
     fn update_content(&mut self, s: &AppModel, p: &ModelPath) -> bool {
         let _running = self.running();
-        if !self.owner_lifetime.active.get()
-            || crate::history_mode::frame::FrameworkInputFrame::active()
-        {
+        if !self.owner_lifetime.active.get() {
             return false;
         }
         if self.prepare_resource_resolution().is_err() {
@@ -823,19 +751,6 @@ impl TileHost {
         self.hosted_window.as_ref()
     }
 
-    fn lays_out_in_place(&self) -> bool {
-        !self.has_history()
-    }
-
-    /// The mounted component that owns what this tile shows, while it is
-    /// open and its record could be read.
-    fn owner_binding(&self) -> Option<crate::bound_dispatch::CallbackBinding> {
-        if self.resource_error.is_some() || !self.owner_lifetime.active.get() {
-            return None;
-        }
-        crate::bound_dispatch::callback_binding(self)
-    }
-
     /// Built in place of `previous` (an app whose code or record just
     /// arrived, in the window that reserved its place): while `previous`
     /// still stood for content not shown, this host goes on with that
@@ -886,20 +801,6 @@ impl TileHost {
         update
     }
 
-    fn unavailable_update(
-        invocation: tilo_actions::InvocationId,
-    ) -> tilo_actions::InvocationUpdate {
-        tilo_actions::InvocationUpdate::Failed {
-            invocation,
-            error: tilo_actions::ActionFailure {
-                code: "owner_unavailable".into(),
-                message: "The admitted operation's document owner is no longer available.".into(),
-                details: None,
-                retryable: false,
-            },
-        }
-    }
-
     fn renew_owner_lifetime(&mut self) {
         self.owner_lifetime.control_domain.close();
         self.owner_lifetime.active.set(false);
@@ -937,20 +838,6 @@ impl TileHost {
             TileContent::Stub { .. } | TileContent::Notice { .. } | TileContent::Arriving => None,
         }
     }
-    #[must_use]
-    pub fn replace_component(
-        &mut self,
-        mut component: crate::application::AppComponent,
-    ) -> Vec<crate::application::ComponentCloseReport> {
-        let history = component.history.take();
-        self.replace_content(TileContent::App(Box::new(
-            crate::widget::app_widget::BoundAppWidget::new(component),
-        )));
-        if let Some(history) = history {
-            self.install_history_registration(history);
-        }
-        crate::component_lifecycle::take_component_close_reports(self)
-    }
     pub fn replace_content(&mut self, content: TileContent) {
         if let TileContent::App(root) = &mut self.content {
             self.close_reports
@@ -969,20 +856,6 @@ impl TileHost {
         self.record_transition_error = None;
         self.content = content;
         self.attach_live(tilo_ui_base::control_domain::DomainAttachment::Dynamic);
-        {
-            let registration = match &self.content {
-                TileContent::App(root) => {
-                    crate::history_mode::capability::history_registration(root.as_ref())
-                }
-                _ => Ok(None),
-            };
-            self.history = None;
-            match registration {
-                Ok(Some(registration)) => self.install_history_registration(registration),
-                Err(error) => self.resource_error = Some(format!("History unavailable: {error}")),
-                Ok(None) => {}
-            }
-        }
         if let Some(tab_presents) = self.window_history
             && let Some(app) = self.app_history_mut()
         {
@@ -1374,15 +1247,12 @@ impl Widget for TileHost {
         dyn tilo_ui_chrome::floating_surface::FloatingSurfaceProvider,
         dyn tilo_ui_base::widget::AudiencePresentationProvider,
         dyn tilo_ui_base::widget::presence_topology::CollaborationTopology,
-        dyn crate::history_mode::capability::FrameworkHistoryTopology,
         dyn tilo_ui_base::widget::controls::ActionControls,
         dyn crate::search::capability::SearchSource,
         dyn crate::view::capability::ViewState,
         dyn crate::component_lifecycle::ComponentLifecycle,
         dyn tilo_ui_base::widget::ResourceOperations,
-        dyn crate::bound_dispatch::BoundWidget,
-        dyn tilo_ui_base::widget::component_walk::ComponentBoundary,
-        dyn crate::bound_dispatch::BoundTraversal
+        dyn tilo_ui_base::widget::component_walk::ComponentBoundary
     );
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -1390,9 +1260,6 @@ impl Widget for TileHost {
     }
 
     fn primary_vertical_scroll(&self) -> Option<tilo_ui_base::widget::PrimaryScrollRegion> {
-        if !self.live_interactive() {
-            return None;
-        }
         if let TileContent::App(app) = &self.content {
             app.primary_vertical_scroll()
         } else {
@@ -1403,9 +1270,6 @@ impl Widget for TileHost {
         &mut self,
         action: tilo_ui_base::widget::PrimaryScrollAction,
     ) -> tilo_ui_base::widget::PrimaryScrollResult {
-        if !self.live_interactive() {
-            return tilo_ui_base::widget::PrimaryScrollResult::Unsupported;
-        }
         if let TileContent::App(app) = &mut self.content {
             app.apply_primary_vertical_scroll(action)
         } else {
@@ -1413,27 +1277,10 @@ impl Widget for TileHost {
         }
     }
 
-    fn marks(&self) -> tilo_ui_base::widget::Marks {
-        tilo_ui_base::widget::Marks::NONE.with(
-            tilo_ui_base::widget::Marks::RESETS_BINDING_INHERITANCE,
-            self.has_history(),
-        )
-    }
-    fn inactive_bound_dispatch_boundary(&self) -> Option<NodeId> {
-        self.history
-            .as_ref()
-            .filter(|history| !history.live_interactive())
-            .and_then(|history| history.live_layout_node())
-    }
     fn mount_native_views(&mut self, host: &tilo_ui_base::widget::native_view::NativeViewHost<'_>) {
         let _running = self.running();
-        let interactive = self.live_interactive();
         if let TileContent::App(live) = &mut self.content {
-            if interactive {
-                live.mount_native_views(host);
-            } else {
-                live.unmount_native_views();
-            }
+            live.mount_native_views(host);
         }
     }
     fn unmount_native_views(&mut self) {
@@ -1443,9 +1290,7 @@ impl Widget for TileHost {
     }
     fn native_view_frame_start(&mut self) {
         let _running = self.running();
-        if self.live_interactive()
-            && let TileContent::App(live) = &mut self.content
-        {
+        if let TileContent::App(live) = &mut self.content {
             live.native_view_frame_start();
         }
     }
@@ -1481,24 +1326,15 @@ impl Widget for TileHost {
         if self.resource_error.is_some() {
             return vec![];
         }
-        let mut children = vec![];
-        if let Some(history) = &self.history {
-            children.push(history.as_ref() as &dyn Widget);
-        }
-        if self.live_interactive()
-            && let TileContent::App(widget) = &self.content
-        {
+        let mut children: Vec<&dyn Widget> = vec![];
+        if let TileContent::App(widget) = &self.content {
             children.push(widget.as_ref());
         }
         children
     }
-    /// The app also while History keeps it inert.
     fn for_each_layout_child(&self, visitor: &mut dyn FnMut(&dyn Widget)) -> bool {
         if self.remount {
             return true;
-        }
-        if let Some(history) = &self.history {
-            visitor(history.as_ref());
         }
         if let TileContent::App(widget) = &self.content {
             visitor(widget.as_ref());
@@ -1509,12 +1345,8 @@ impl Widget for TileHost {
         if self.resource_error.is_some() {
             return vec![];
         }
-        let interactive = self.live_interactive();
         let mut children: Vec<&mut dyn Widget> = vec![];
-        if let Some(history) = &mut self.history {
-            children.push(history.as_mut());
-        }
-        if interactive && let TileContent::App(widget) = &mut self.content {
+        if let TileContent::App(widget) = &mut self.content {
             children.push(widget.as_mut());
         }
         children
@@ -1539,45 +1371,8 @@ impl Widget for TileHost {
 
     fn sync(&mut self, s: &AppModel, p: &ModelPath) {
         let _running = self.running();
-        if !self.owner_lifetime.active.get()
-            || crate::history_mode::frame::FrameworkInputFrame::active()
-        {
+        if !self.owner_lifetime.active.get() {
             return;
-        }
-        if let TileContent::App(widget) = &mut self.content
-            && let Some(replacement) = crate::component_lifecycle::take_replacement(widget.as_mut())
-        {
-            let (component, outcome) = replacement.into_parts();
-            outcome.answer(Ok(()));
-            // The outgoing component answers the operations it admitted (the
-            // open that asked) before it closes; the answers outlive it until
-            // the host polls them, and work it cannot finish is reported
-            // unavailable rather than inherited by the new component.
-            let mut answers = std::mem::take(&mut self.retained_updates);
-            let (doc, path) = tilo_ui_base::doc::document_ref(s, p);
-            for invocation in std::mem::take(&mut self.component_invocations) {
-                if let TileContent::App(app) = &mut self.content
-                    && let Some(update) = tilo_ui_base::widget::poll_resource_operation(
-                        app.as_mut(),
-                        invocation,
-                        false,
-                        doc,
-                        path,
-                    )
-                {
-                    answers.entry(invocation).or_default().push_back(update);
-                }
-                let updates = answers.entry(invocation).or_default();
-                if !updates
-                    .iter()
-                    .any(tilo_actions::InvocationUpdate::is_terminal)
-                {
-                    updates.push_back(Self::unavailable_update(invocation));
-                }
-            }
-            let reports = self.replace_component(component);
-            self.close_reports.extend(reports);
-            self.retained_updates = answers;
         }
         if self.prepare_resource_resolution().is_err() {
             return;
@@ -1593,10 +1388,7 @@ impl Widget for TileHost {
 
     fn settle(&mut self, edits: &mut tilo_ui_base::widget::Edits<'_>, path: &ObjId) {
         let _running = self.running();
-        if !self.owner_lifetime.active.get()
-            || crate::history_mode::frame::FrameworkInputFrame::active()
-            || self.resource_error.is_some()
-        {
+        if !self.owner_lifetime.active.get() || self.resource_error.is_some() {
             return;
         }
         if let TileContent::App(app) = &mut self.content {
@@ -1651,11 +1443,6 @@ impl Widget for TileHost {
                 let rect = self.rect;
                 let origin = Point::new(rect.x0, rect.y0);
                 tilo_ui::widget::modal_dialog::within_window(node, rect, || {
-                    if let Some(history) = &mut self.history {
-                        history.apply_composition(w.as_mut(), taffy, child_node, origin);
-                        self.structure_dirty |= history.width_needs_refresh(rect.width());
-                        return;
-                    }
                     w.apply_layout(taffy, child_node, origin);
                 });
             } else {
@@ -1824,22 +1611,6 @@ impl Widget for TileHost {
         let TileContent::App(app) = &mut self.content else {
             return;
         };
-        if let Some(history) = &mut self.history {
-            history.observe_pointer(event, ctx.scale_factor);
-            if history.controls_event(event, ctx.scale_factor) {
-                history.route_event(app.as_mut(), event, ctx);
-                let leftover_typing = matches!(
-                    event,
-                    WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_)
-                ) && !*ctx.handled
-                    && !history.captures_input();
-                if !leftover_typing {
-                    return;
-                }
-            } else if !history.live_interactive() {
-                return;
-            }
-        }
         let children = ctx.taffy.children(ctx.node_id).unwrap_or_default();
         let Some(child_node) = self
             .live_callback_node
@@ -1969,18 +1740,11 @@ impl Widget for TileHost {
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange {
         use tilo_ui_base::widget::StructureChange;
         let swapped = std::mem::take(&mut self.structure_dirty);
-        let composes_live = self.composes_live_app();
         let inner = match &mut self.content {
             TileContent::App(w) if self.remount => {
                 let _ = w.take_structure_dirty();
                 StructureChange::None
             }
-            // A History showing a version in the app's place builds the
-            // app's nodes from it, not from the app: a change the app reports
-            // stays with it, and is asked for again once the History returns
-            // to it. Taken here, it would ask for a composition this host
-            // never builds the app into, pass after pass.
-            TileContent::App(_) if !composes_live => StructureChange::None,
             TileContent::App(w) => w.take_structure_change(),
             _ => StructureChange::None,
         };
@@ -1990,17 +1754,13 @@ impl Widget for TileHost {
         let rebuilds =
             swapped || matches!(inner, StructureChange::Described | StructureChange::Rebuild);
         match (rebuilds, self.node) {
-            (true, Some(_)) if self.lays_out_in_place() => {
+            (true, Some(_)) => {
                 self.remount = true;
                 self.live_callback_node = None;
-                if let Some(history) = &mut self.history {
-                    history.discard_layout_nodes();
-                }
                 StructureChange::Children
             }
             (true, _) => StructureChange::Rebuild,
-            (false, _) if self.carries_children_in_place() => inner,
-            (false, _) => StructureChange::of(inner.rebuilds()),
+            (false, _) => inner,
         }
     }
     fn relaid_layout_node(&self) -> Option<NodeId> {
@@ -2050,13 +1810,6 @@ impl Widget for TileHost {
     }
 }
 
-impl crate::bound_dispatch::BoundWidget for TileHost {
-    fn history_owner(&self) -> Option<crate::history_mode::HistoryOwner> {
-        self.owner_binding()
-            .map(crate::history_mode::HistoryOwner::component)
-    }
-}
-
 impl tilo_ui_base::widget::component_walk::ComponentBoundary for TileHost {
     fn component_scope(&self) -> Option<tilo_ui_base::widget::component_walk::Binding> {
         match &self.content {
@@ -2064,31 +1817,6 @@ impl tilo_ui_base::widget::component_walk::ComponentBoundary for TileHost {
                 tilo_ui_base::widget::component_walk::binding_of(widget.as_ref())
             }
             _ => None,
-        }
-    }
-}
-
-impl crate::bound_dispatch::BoundTraversal for TileHost {
-    fn visit_components(
-        &mut self,
-        request: &mut crate::bound_dispatch::ComponentRequest<'_>,
-    ) -> Result<(), crate::bound_dispatch::BoundDispatchError> {
-        let _running = self.running();
-        if let TileContent::App(live) = &mut self.content {
-            crate::bound_dispatch::visit_components(live.as_mut(), request)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn visit_resource_owners(
-        &self,
-        request: &mut crate::bound_dispatch::local_target::ResourceReadRequest<'_>,
-    ) -> Result<(), tilo_actions::ApiError> {
-        if let TileContent::App(live) = &self.content {
-            request.tile(self.live_interactive(), live.as_ref())
-        } else {
-            Ok(())
         }
     }
 }
@@ -2172,16 +1900,16 @@ impl tilo_ui_base::widget::ResourceOperations for TileHost {
 }
 
 impl crate::component_lifecycle::ComponentLifecycle for TileHost {
-    fn unsaved_documents(&self, doc: &AutoCommit) -> Vec<crate::close_admission::UnsavedDocument> {
-        match &self.content {
-            TileContent::App(root) => {
-                crate::component_lifecycle::unsaved_documents(root.as_ref(), doc)
-            }
-            _ => Vec::new(),
-        }
-    }
     fn checkpoint_components(&mut self) -> Vec<String> {
-        let mut errors = crate::close_admission::retry_reports(&mut self.close_reports);
+        let mut errors = Vec::new();
+        for report in &mut self.close_reports {
+            if let Err(error) = report.retry_resource() {
+                errors.push(error);
+            }
+            if let Err(error) = report.retry_view() {
+                errors.push(error.to_string());
+            }
+        }
         errors.extend(self.resource_error.iter().cloned());
         if let TileContent::App(root) = &mut self.content {
             errors.extend(crate::component_lifecycle::checkpoint_components(
@@ -2189,17 +1917,6 @@ impl crate::component_lifecycle::ComponentLifecycle for TileHost {
             ));
         }
         errors
-    }
-    #[doc(hidden)]
-    #[allow(
-        private_interfaces,
-        reason = "what a close waits on is the toolkit's own, asked only by its hosts"
-    )]
-    fn close_settling(&mut self) -> crate::close_admission::Settling {
-        match &mut self.content {
-            TileContent::App(root) => crate::component_lifecycle::close_settling(root.as_mut()),
-            _ => crate::close_admission::Settling::default(),
-        }
     }
     fn finish_admitted_close(&mut self) -> Vec<crate::application::ComponentCloseReport> {
         if let TileContent::App(root) = &mut self.content {
@@ -2253,7 +1970,7 @@ impl tilo_ui_base::widget::controls::ActionControls for TileHost {
         // An unbound tile inherits its surrounding owner exactly once. Moving
         // within that incarnation is presentation reparenting; a different
         // owner needs an explicit close/renew transition, never this hook.
-        if self.owner_binding().is_none() && !self.has_separate_document_owner() {
+        if !self.has_separate_document_owner() {
             if domain.closed() {
                 domain.unsafe_attachment();
                 return;
@@ -2292,33 +2009,6 @@ impl tilo_ui_base::widget::controls::ActionControls for TileHost {
         }
         for child in self.children_mut() {
             tilo_ui_base::widget::controls::refresh_control_action_availability(child, allowed);
-        }
-    }
-}
-
-impl crate::history_mode::capability::FrameworkHistoryTopology for TileHost {
-    fn visit_framework_history(
-        &self,
-        visitor: &mut dyn FnMut(&crate::history_mode::FrameworkHistorySurface, &dyn Widget),
-    ) {
-        if let TileContent::App(live) = &self.content {
-            if let Some(history) = &self.history {
-                visitor(history.as_ref(), live.as_ref());
-            }
-            crate::history_mode::capability::visit_framework_history(live.as_ref(), visitor);
-        }
-    }
-    fn visit_framework_history_mut(
-        &mut self,
-        visitor: &mut dyn FnMut(&mut crate::history_mode::FrameworkHistorySurface, &mut dyn Widget),
-    ) {
-        let owner = self.history_owner();
-        if let TileContent::App(live) = &mut self.content {
-            if let Some(history) = &mut self.history {
-                history.set_enclosing_owner(owner);
-                visitor(history.as_mut(), live.as_mut());
-            }
-            crate::history_mode::capability::visit_framework_history_mut(live.as_mut(), visitor);
         }
     }
 }
@@ -2658,30 +2348,22 @@ impl TileHost {
                 card.draw_child(scene, transform, tr, theme, &env);
             }
         } else {
-            let composes_live = self.composes_live_app();
             match &mut self.content {
                 TileContent::App(w) => {
-                    if composes_live {
-                        let key = tilo_ui_base::scene_parts::PartKey::new("ui.tile-app", ());
-                        tilo_ui_base::scene_parts::begin(scene, key);
-                        w.draw_child(scene, transform, tr, theme, &env);
-                        let copies = (tilo_ui_base::scroll_copy::host_copies()
-                            && theme.tokens.colors.surfaces.content.components[3] >= 1.0)
-                            .then(tilo_ui_base::scroll_copy::host_device_scale);
-                        let hint = self.content_damage.hint(
-                            &**w,
-                            transform,
-                            transform.transform_rect_bbox(self.rect),
-                            &env,
-                            copies,
-                        );
-                        tilo_ui_base::scene_parts::end_hinted(scene, hint);
-                    } else {
-                        self.content_damage.forget();
-                    }
-                    if let Some(history) = &mut self.history {
-                        history.draw_child(scene, transform, tr, theme, &env);
-                    }
+                    let key = tilo_ui_base::scene_parts::PartKey::new("ui.tile-app", ());
+                    tilo_ui_base::scene_parts::begin(scene, key);
+                    w.draw_child(scene, transform, tr, theme, &env);
+                    let copies = (tilo_ui_base::scroll_copy::host_copies()
+                        && theme.tokens.colors.surfaces.content.components[3] >= 1.0)
+                        .then(tilo_ui_base::scroll_copy::host_device_scale);
+                    let hint = self.content_damage.hint(
+                        &**w,
+                        transform,
+                        transform.transform_rect_bbox(self.rect),
+                        &env,
+                        copies,
+                    );
+                    tilo_ui_base::scene_parts::end_hinted(scene, hint);
                 }
                 TileContent::Stub { kind, label } => {
                     let detail = format!("{} coming soon", kind.as_str());
@@ -2716,7 +2398,6 @@ fn draw_card_text(
 
 mod arrival;
 mod held;
-mod history;
 mod search;
 pub use held::{hold_windows, release_windows};
 #[cfg(test)]
@@ -2740,10 +2421,5 @@ impl TileHost {
     /// Replace what the tile shows, as a frame that swaps an app does.
     pub fn test_set_content(&mut self, content: TileContent) {
         self.content = content;
-    }
-
-    /// The History the tile carries, to drive it as its tab's press does.
-    pub fn test_history_mut(&mut self) -> Option<&mut crate::history_mode::HistoryHost> {
-        self.history.as_deref_mut()
     }
 }

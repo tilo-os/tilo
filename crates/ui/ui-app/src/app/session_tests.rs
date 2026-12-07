@@ -137,19 +137,3 @@ fn a_change_made_outside_the_app_shows_in_the_frame_its_wake_brings() {
         "the frame took up what the field reads"
     );
 }
-
-#[test]
-fn an_owner_wake_queue_attaches_once() {
-    let mut driver = a_text_field();
-    let queue = crate::owner_wake::OwnerWakeQueue::default();
-    driver
-        .attach_owner_wake_queue(queue.clone())
-        .expect("the first queue attaches");
-    assert!(!driver.has_pending_owner_models());
-    assert!(
-        driver
-            .attach_owner_wake_queue(crate::owner_wake::OwnerWakeQueue::default())
-            .is_err(),
-        "the registration identity cannot be replaced"
-    );
-}

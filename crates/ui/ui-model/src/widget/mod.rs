@@ -4,18 +4,6 @@ pub use {
     tile_host::release_windows, tile_host::resource_unavailable_title,
 };
 mod app_widget;
-#[cfg(feature = "test-support")]
-pub use app_widget::BoundAppWidget;
-#[cfg(not(feature = "test-support"))]
-pub use app_widget::BoundAppWidget;
-/// A component's widget as a window's managed root holds it, for the tests above the toolkit.
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-pub fn bound_app_widget(
-    component: crate::application::AppComponent,
-) -> Box<dyn tilo_ui_base::widget::Widget> {
-    Box::new(app_widget::BoundAppWidget::new(component))
-}
 pub use {
     app_widget::AppCommand, app_widget::AppProcessIntent, app_widget::AppWidget,
     app_widget::DevRoot, app_widget::HostShellAllow, app_widget::IconDescriptor,

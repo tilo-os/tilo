@@ -319,21 +319,7 @@ impl EmbeddedApp {
         self.runs();
         // Whatever the caller does to it is no change the tracking sees.
         self.app.mark_semantic_tree_stale();
-        let bound = self
-            .app
-            .root_widget
-            .as_any()
-            .is_some_and(|root| root.is::<crate::widget::BoundAppWidget>());
-        if !bound {
-            return Some(self.app.root_widget.as_mut());
-        }
-        let root = self
-            .app
-            .root_widget
-            .as_any_mut()?
-            .downcast_mut::<crate::widget::BoundAppWidget>()?;
-        let widget: &mut dyn Widget = root.component.root.as_deref_mut()?;
-        Some(widget)
+        Some(self.app.root_widget.as_mut())
     }
 
     /// The controls the app names by their ids (`with_id`), where each stands
@@ -402,21 +388,11 @@ impl EmbeddedApp {
     }
 
     fn app_widget(&self) -> Option<&dyn AppWidget> {
-        self.app
-            .root_widget
-            .as_any()?
-            .downcast_ref::<crate::widget::BoundAppWidget>()
-            .map(|root| root as &dyn AppWidget)
+        None
     }
 
-    fn app_widget_mut(&mut self) -> Option<&mut dyn AppWidget> {
-        self.runs();
-        self.app.mark_semantic_tree_stale();
-        self.app
-            .root_widget
-            .as_any_mut()?
-            .downcast_mut::<crate::widget::BoundAppWidget>()
-            .map(|root| root as &mut dyn AppWidget)
+    fn app_widget_mut(&self) -> Option<&mut dyn AppWidget> {
+        None
     }
 }
 
@@ -736,11 +712,7 @@ impl Widget for EmbeddedApp {
     }
 
     fn test_id(&self) -> Option<&str> {
-        self.app
-            .root_widget
-            .as_any()?
-            .downcast_ref::<crate::widget::BoundAppWidget>()
-            .map(|root| root.component.app_id())
+        self.app.root_widget.test_id()
     }
 
     fn get_rect(&self) -> KurboRect {
@@ -879,17 +851,9 @@ impl Widget for EmbeddedApp {
 
     fn ime_edit_fingerprint(&self, key: &[u8; 32]) -> Option<[u8; 32]> {
         let node = self.app.focused_node?;
-        let field = self
-            .app
+        self.app
             .inspect_node(node, |widget| widget.ime_edit_fingerprint(key))
-            .ok()??;
-        let document = crate::bound_dispatch::document_edit_stamp(
-            &self.app.bindings,
-            node,
-            &self.app.state.doc,
-        )
-        .ok()?;
-        Some(document.bind_fingerprint(node, field, key))
+            .ok()?
     }
 
     fn needs_redraw(&self) -> bool {
@@ -992,12 +956,6 @@ impl Widget for EmbeddedApp {
 }
 
 impl crate::component_lifecycle::ComponentLifecycle for EmbeddedApp {
-    fn unsaved_documents(
-        &self,
-        doc: &automerge::AutoCommit,
-    ) -> Vec<crate::close_admission::UnsavedDocument> {
-        crate::component_lifecycle::unsaved_documents(self.app.root_widget.as_ref(), doc)
-    }
     fn checkpoint_components(&mut self) -> Vec<String> {
         self.runs();
         crate::component_lifecycle::checkpoint_components(self.app.root_widget.as_mut())
@@ -1059,18 +1017,13 @@ impl tilo_ui_base::widget::CompleteContentProvider for EmbeddedApp {
 
 impl AppWidget for EmbeddedApp {
     fn device_local_resources(&self) -> Option<Vec<tilo_actions::ResourceSpec>> {
-        self.device_local.then(|| {
-            crate::bound_dispatch::published_resources(
-                self.app.root_widget.as_ref(),
-                &self.app.state.doc,
-            )
-        })
+        self.device_local.then(|| self.app.collect_resources())
     }
     fn window_search(&self) -> Option<crate::widget::WindowPublication> {
         let root = self.app.root_widget.as_ref();
         Some(crate::widget::WindowPublication {
-            resources: crate::bound_dispatch::published_resources(root, &self.app.state.doc),
-            providers: crate::bound_dispatch::published_search_providers(root),
+            resources: self.app.collect_resources(),
+            providers: crate::search::capability::search_providers(root),
         })
     }
     fn invoke_device_local_action(
@@ -1135,22 +1088,8 @@ impl AppWidget for EmbeddedApp {
     /// Its host asks on every pump; the app is reached only when it ran
     /// since it last had none, and only taking one runs it.
     fn take_process_intent(&mut self) -> Option<crate::widget::AppProcessIntent> {
-        if !self.intents_owed.get() {
-            return None;
-        }
-        let intent = self
-            .app
-            .root_widget
-            .as_any_mut()
-            .and_then(|root| root.downcast_mut::<crate::widget::BoundAppWidget>())
-            .and_then(AppWidget::take_process_intent);
-        if intent.is_some() {
-            self.runs();
-            self.app.mark_semantic_tree_stale();
-        } else {
-            self.intents_owed.set(false);
-        }
-        intent
+        self.intents_owed.set(false);
+        None
     }
 }
 
@@ -1694,135 +1633,6 @@ mod theme_repaint_tests {
             tile.painted_damage.to > unfocused,
             "other app work still repaints"
         );
-    }
-}
-
-/// #3986: a tile whose record was still being written at its last frame
-/// left a wake deadline that only its next `draw` moved, so a compositor that
-/// does not paint for a due deadline woke for it on every park.
-#[cfg(test)]
-mod saving_resource_wake_tests {
-    use super::theme_repaint_tests::{layout, paint};
-    use super::*;
-    use crate::application::{LaunchTarget, RestoreInput};
-    use crate::application_test_support::{ProbeHarness, runner_inputs, runner_probe_definition};
-    use crate::resource::ResourceSaveStatus;
-
-    fn bound(tile: &mut EmbeddedApp) -> &mut crate::application::AppComponent {
-        &mut tile
-            .app
-            .root_widget
-            .as_any_mut()
-            .and_then(|root| root.downcast_mut::<crate::widget::BoundAppWidget>())
-            .expect("the tile shows a component")
-            .component
-    }
-
-    fn sampled(tile: &mut EmbeddedApp) -> Option<ResourceSaveStatus> {
-        bound(tile).sampled_resource_save().cloned()
-    }
-
-    /// The host's per-tick pump, as `TileHost` runs it for a tile that keeps
-    /// its own record.
-    fn pump(tile: &mut EmbeddedApp) -> bool {
-        let model = automerge::AutoCommit::new();
-        tile.sync(&model, &automerge::ROOT);
-        tile.update(&model, &automerge::ROOT)
-    }
-
-    /// What the frame the user last saw sampled: the app's sync, which reads
-    /// the record's durability, with the record's edit not yet written.
-    fn sample(tile: &mut EmbeddedApp) {
-        let app = &mut tile.app;
-        app.root_widget.sync(&app.state.doc, &app.state.root);
-    }
-
-    fn settle(tile: &mut EmbeddedApp, theme: &Theme) {
-        for _ in 0..8 {
-            layout(tile, theme);
-            paint(tile, theme);
-            if !(tile.needs_redraw() || tile.needs_animation_frame()) {
-                return;
-            }
-        }
-        panic!("the tile must come to rest");
-    }
-
-    #[test]
-    fn a_record_saving_at_the_last_frame_is_resampled_when_its_store_wakes_the_pump() {
-        // The frame's sync offers the edit to the record's writer, which
-        // would land it on its own after its debounce: on a loaded machine
-        // that falls inside the pumps below that check a save still under
-        // way. The store writes only when the test flushes it.
-        let host = ProbeHarness::holding_writes();
-        let component = runner_probe_definition()
-            .instantiate(
-                host.prepare_as(
-                    runner_probe_definition(),
-                    11,
-                    &LaunchTarget::New,
-                    tilo_ui_base::permissions::Role::Owner,
-                )
-                .unwrap(),
-                LaunchTarget::New,
-                RestoreInput::None,
-            )
-            .unwrap();
-        let binding = component.callback_binding();
-        let id = binding.checkout.id.clone();
-        let app = App::from_component(component, runner_inputs()).unwrap();
-        let mut tile = EmbeddedApp::new(app, |_| {}).unwrap();
-        let theme = Theme::dark();
-        settle(&mut tile, &theme);
-
-        // An edit the writer has not taken yet: the frame samples "Saving".
-        binding
-            .records
-            .with(&id, |doc| {
-                automerge::transaction::Transactable::put(doc, automerge::ROOT, "unsaved", 1_u64)
-                    .unwrap();
-            })
-            .unwrap();
-        sample(&mut tile);
-        assert_eq!(sampled(&mut tile), Some(ResourceSaveStatus::Saving));
-        assert_eq!(
-            tile.next_wake_deadline(),
-            None,
-            "the record's store wakes the tile once the write lands: no deadline polls for it"
-        );
-
-        // Nothing has landed and nothing woke the tile: the pump runs nothing
-        // and asks for no frame, however often the host pumps.
-        for _ in 0..100 {
-            assert!(!pump(&mut tile), "a save still under way paints nothing");
-        }
-        assert!(!tile.needs_redraw());
-        assert_eq!(sampled(&mut tile), Some(ResourceSaveStatus::Saving));
-
-        // The writer finishes off the event loop and its store wakes the tile.
-        binding.records.try_flush_resource(&id).unwrap();
-        binding.records.await_submitted(&id).unwrap();
-        assert_eq!(
-            binding.records.save_status(&id).unwrap(),
-            ResourceSaveStatus::Saved
-        );
-
-        // The pump, with no draw, takes up the wake and finds it saved: one
-        // frame shows the change.
-        assert!(pump(&mut tile), "the finished save is shown");
-        assert_eq!(sampled(&mut tile), Some(ResourceSaveStatus::Saved));
-        assert_eq!(tile.next_wake_deadline(), None);
-        assert!(tile.needs_redraw());
-        settle(&mut tile, &theme);
-
-        // And the loop goes quiet: no deadline, no frame, however often the
-        // host pumps.
-        for _ in 0..100 {
-            assert!(!pump(&mut tile));
-        }
-        assert_eq!(tile.next_wake_deadline(), None);
-        assert!(!tile.needs_redraw());
-        tile.app.close_components();
     }
 }
 

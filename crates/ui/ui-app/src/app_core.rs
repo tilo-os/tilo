@@ -4,12 +4,6 @@ use std::collections::HashMap;
 
 use taffy::{NodeId, TaffyTree};
 
-#[cfg(feature = "model")]
-use crate::history_mode::embedded::{PendingCommand, PendingCommandOutcome};
-#[cfg(feature = "model")]
-use crate::history_mode::pending_controls::{
-    ContinuationCommand, PendingControlStatus, PreparedContinuation,
-};
 use tilo_ui_base::widget::Widget;
 
 #[cfg(feature = "model")]
@@ -24,12 +18,7 @@ pub(crate) use tooltips::TooltipLayer;
 
 /// A host's document and laid-out widget tree, borrowed for one read.
 pub(crate) struct AppTree<'a> {
-    #[cfg(feature = "model")]
-    pub(crate) state: &'a crate::State,
     pub(crate) root: &'a dyn Widget,
-    /// The app's registered framework History, when it has one.
-    #[cfg(feature = "model")]
-    pub(crate) history: Option<&'a crate::history_mode::host::HistoryHost>,
     pub(crate) bindings: &'a tilo_ui_base::widget::bound_nodes::BoundNodeMap,
     pub(crate) node_map: &'a HashMap<NodeId, *mut dyn Widget>,
     pub(crate) taffy: &'a TaffyTree<()>,
@@ -82,7 +71,7 @@ impl AppTree<'_> {
         &self,
         node: NodeId,
         callback: impl FnOnce(&dyn Widget) -> R,
-    ) -> Result<R, crate::bound_dispatch::BoundDispatchError> {
+    ) -> Result<R, tilo_ui_base::widget::component_walk::WalkError> {
         // SAFETY: the host owns this stable tree; no target reference escapes.
         unsafe {
             tilo_ui_base::widget::bound_nodes::inspect_bound_node(
@@ -91,17 +80,7 @@ impl AppTree<'_> {
                 node,
                 callback,
             )
-            .map_err(Into::into)
         }
-    }
-
-    /// Whether `node` is History's: its chrome, or an embedded History surface's.
-    #[cfg(feature = "model")]
-    pub(crate) fn history_owns(&self, node: NodeId) -> bool {
-        crate::history_mode::embedded::owns_node(self.root, node, self.taffy)
-            || self
-                .history
-                .is_some_and(|history| history.owns_node(node, self.taffy))
     }
 
     /// The presented action palette's laid-out node: while it is up, the whole focus order.
@@ -112,14 +91,7 @@ impl AppTree<'_> {
         })
     }
 
-    /// What embedded History surfaces allow of the focus order.
-    #[cfg(feature = "model")]
-    pub(crate) fn focus_restrictions(&self) -> crate::focus_navigation::FocusRestrictions {
-        crate::history_mode::embedded::focus_restrictions(self.root, self.taffy)
-    }
-
-    /// Without the model no History surface is embedded: focus is restricted nowhere.
-    #[cfg(not(feature = "model"))]
+    /// Focus is not restricted by embedded History surfaces.
     pub(crate) fn focus_restrictions(&self) -> crate::focus_navigation::FocusRestrictions {
         crate::focus_navigation::FocusRestrictions::default()
     }
@@ -133,18 +105,7 @@ impl AppTree<'_> {
         app_node: NodeId,
         restrictions: &crate::focus_navigation::FocusRestrictions,
     ) -> (Vec<NodeId>, bool) {
-        // Focus travels the laid out tree: a widget can lay its children out
-        // under nodes of its own (a shell's columns), and a component or
-        // History lays out nodes no widget lists as a child, so a walk of the
-        // widgets beside the layout pairs controls with the wrong nodes.
-        #[cfg(feature = "model")]
-        let root = self
-            .history
-            .and_then(|history| history.review_layout_node())
-            .unwrap_or(app_node);
-        #[cfg(not(feature = "model"))]
-        let root = app_node;
-        self.layout_map_focus_order(root, restrictions)
+        self.layout_map_focus_order(app_node, restrictions)
     }
 
     /// The focus order under `root` read off the layout maps, as History and embedded History surfaces
@@ -189,19 +150,7 @@ impl AppTree<'_> {
         )
     }
 
-    /// The surface laid over the app that focus order reads: its registered History.
-    #[cfg(feature = "model")]
-    fn focus_surface(&self) -> Option<&dyn crate::focus_navigation::FocusSurface> {
-        self.history
-            .map(|history| history as &dyn crate::focus_navigation::FocusSurface)
-    }
-
-    /// Without the model nothing is laid over the app.
-    #[cfg(not(feature = "model"))]
-    #[allow(
-        clippy::unused_self,
-        reason = "the model build reads the app's History here"
-    )]
+    #[allow(clippy::unused_self, reason = "no overlay focus surface")]
     const fn focus_surface(&self) -> Option<&dyn crate::focus_navigation::FocusSurface> {
         None
     }
@@ -242,18 +191,6 @@ impl AppTree<'_> {
             }
         }
         controls
-    }
-
-    /// Whether the app's registered History is still valid over its root.
-    #[cfg(feature = "model")]
-    pub(crate) fn validate_history_registration(
-        &self,
-    ) -> Result<(), crate::history_mode::HistoryRegistrationError> {
-        let history = self
-            .history
-            .ok_or(crate::history_mode::HistoryRegistrationError::Missing)?;
-        history.validate()?;
-        history.validate_root(self.root)
     }
 
     /// What the laid-out widgets offer at `point` (logical coords) for the pointer's shape
@@ -461,18 +398,6 @@ pub(crate) struct HostLayout<'a> {
     pub(crate) focused: &'a mut Option<NodeId>,
 }
 
-/// What moving keyboard focus between the app and History touches.
-#[cfg(feature = "model")]
-pub(crate) struct HostFocus<'a> {
-    pub(crate) root: &'a mut dyn Widget,
-    #[cfg(feature = "model")]
-    pub(crate) history: Option<&'a mut crate::history_mode::host::HistoryChrome>,
-    pub(crate) node_map: &'a HashMap<NodeId, *mut dyn Widget>,
-    pub(crate) bindings: &'a tilo_ui_base::widget::bound_nodes::BoundNodeMap,
-    pub(crate) taffy: &'a TaffyTree<()>,
-    pub(crate) focused: &'a mut Option<NodeId>,
-}
-
 /// What laying a host's widgets out again in place touches.
 pub(crate) struct HostRemount<'a> {
     pub(crate) root: &'a mut dyn Widget,
@@ -570,7 +495,7 @@ impl crate::app::App {
     }
 
     /// Where focus is, as an identity that survives a rebuild.
-    #[cfg(feature = "model")]
+    #[cfg(all(test, feature = "model"))]
     pub(crate) fn capture_focus_identity(
         &mut self,
     ) -> Option<tilo_ui_base::widget::layout::CompositionFocus> {
@@ -672,85 +597,16 @@ impl crate::app::App {
         !self.composition_dirty()
     }
 
-    /// Whether History, live over the app, keeps the app's widgets to changing only what is theirs.
-    #[cfg(feature = "model")]
-    fn history_holds_layout(&self) -> bool {
-        self.tree().history.is_some_and(|history| {
-            !history.live_interactive() || history.returning_live() || history.review_is_open()
-        })
-    }
-
-    /// Without the model no History lays out chrome around the app.
-    #[cfg(not(feature = "model"))]
-    #[allow(
-        clippy::unused_self,
-        reason = "the model build reads the app's History here"
-    )]
+    #[allow(clippy::unused_self, reason = "kept for layout-hold call sites")]
     const fn history_holds_layout(&self) -> bool {
         false
-    }
-
-    /// Before focus moves to `target`: an embedded History surface lets go of it.
-    #[cfg(feature = "model")]
-    pub(crate) fn suspend_history_focus(&mut self, target: Option<NodeId>) {
-        let parts = self.focus_parts();
-        // SAFETY: the host exclusively owns this admitted tree and its maps.
-        if unsafe {
-            crate::history_mode::embedded::move_focus(
-                parts.root,
-                target,
-                *parts.focused,
-                parts.node_map,
-                parts.bindings,
-                parts.taffy,
-            )
-        } {
-            *parts.focused = None;
-        }
-        let taffy = parts.taffy;
-        if let Some(history) = parts.history
-            && !history.captures_input()
-            && history.has_saved_focus()
-            && target.is_some_and(|node| !history.owns_node(node, taffy))
-        {
-            history.discard_saved_focus();
-            self.history_focus_resumed();
-            let tree = self.tree();
-            let outgoing: Vec<_> = tree
-                .node_map
-                .keys()
-                .copied()
-                .filter(|&node| {
-                    Some(node) != target
-                        && tree
-                            .inspect_node(node, |widget| widget.is_focused())
-                            .unwrap_or(false)
-                })
-                .collect();
-            for node in outgoing {
-                let _ = self.mutate_node(node, |widget| widget.set_focus(false));
-            }
-        }
-        let parts = self.focus_parts();
-        if let Some(history) = parts.history
-            && target.is_some_and(|node| history.owns_node(node, parts.taffy))
-            && parts
-                .focused
-                .is_some_and(|node| !history.owns_node(node, parts.taffy))
-        {
-            // SAFETY: as above.
-            unsafe {
-                history.preserve_focus(*parts.focused, parts.node_map, parts.bindings, parts.taffy);
-            }
-            *parts.focused = None;
-        }
     }
 
     pub(crate) fn inspect_node<R>(
         &self,
         node: NodeId,
         callback: impl FnOnce(&dyn Widget) -> R,
-    ) -> Result<R, crate::bound_dispatch::BoundDispatchError> {
+    ) -> Result<R, tilo_ui_base::widget::component_walk::WalkError> {
         self.tree().inspect_node(node, callback)
     }
 
@@ -758,7 +614,7 @@ impl crate::app::App {
         &mut self,
         node: NodeId,
         callback: impl FnOnce(&mut dyn Widget) -> R,
-    ) -> Result<R, crate::bound_dispatch::BoundDispatchError> {
+    ) -> Result<R, tilo_ui_base::widget::component_walk::WalkError> {
         self.widget_reached();
         let document = self.document();
         tilo_ui_base::widget::component_walk::note_input(document.bindings, node);
@@ -770,7 +626,6 @@ impl crate::app::App {
                 node,
                 callback,
             )
-            .map_err(Into::into)
         }
     }
 
@@ -778,18 +633,17 @@ impl crate::app::App {
         &mut self,
         node: NodeId,
         callback: impl FnOnce(&mut dyn Widget, &mut automerge::AutoCommit, &automerge::ObjId) -> R,
-    ) -> Result<R, crate::bound_dispatch::BoundDispatchError> {
+    ) -> Result<R, tilo_ui_base::widget::component_walk::WalkError> {
         self.widget_reached();
         let document = self.document();
+        let state = document.state;
         // SAFETY: the exclusive host owns both maps and the stable live tree.
         unsafe {
-            crate::bound_dispatch::invoke_bound_node(
+            tilo_ui_base::widget::bound_nodes::mutate_bound_node(
                 document.bindings,
                 document.node_map,
                 node,
-                &mut document.state.doc,
-                &document.state.root,
-                callback,
+                |widget| callback(widget, &mut state.doc, &state.root),
             )
         }
     }
@@ -799,7 +653,7 @@ impl crate::app::App {
         &mut self,
         node: NodeId,
         action: &tilo_ui_base::a11y::Action,
-    ) -> Result<bool, crate::bound_dispatch::BoundDispatchError> {
+    ) -> Result<bool, tilo_ui_base::widget::component_walk::WalkError> {
         self.dispatch_node(node, |widget, doc, root| {
             widget.perform_action(
                 action,
@@ -833,18 +687,8 @@ impl crate::app::App {
         node: NodeId,
         callback: impl FnOnce(&mut dyn Widget, &mut automerge::AutoCommit, &automerge::ObjId) -> R,
     ) -> Result<R, String> {
-        self.widget_reached();
-        let document = self.document();
-        // SAFETY: the host exclusively owns the unchanged admitted tree.
-        unsafe {
-            crate::bound_dispatch::invoke_bound_semantic_node(
-                document.bindings,
-                document.node_map,
-                node,
-                document.state,
-                callback,
-            )
-        }
+        self.dispatch_node(node, callback)
+            .map_err(|error| format!("{error:?}"))
     }
 
     /// Perform `action` on an accessibility node the widget laid out at `node` exports: the widget
@@ -977,132 +821,6 @@ impl crate::app::App {
 
     pub(crate) fn focused_widget_wants_tab_input(&self) -> bool {
         self.tree().focused_widget_wants_tab_input()
-    }
-
-    /// Run a control History held back while it was open, refused when its meaning or confirmation
-    /// policy changed since. One whose action waits for the person's yes goes through the device's
-    /// dispatch, as their press does ([`Self::ask_through_device`]).
-    #[cfg(feature = "model")]
-    pub(crate) fn dispatch_prepared_history_control(
-        &mut self,
-        prepared: PreparedContinuation,
-    ) -> Result<tilo_ui_base::widget::ResourceOperationStart, tilo_actions::ApiError> {
-        let captured = prepared.observation.as_ref().map_err(|reason| {
-            tilo_actions::ApiError::Unavailable {
-                code: "stale_pending_control".into(),
-                reason: reason.clone(),
-            }
-        })?;
-        let tree = self.tree();
-        let current = crate::bound_dispatch::control_observation(
-            tree.root,
-            &tree.state.doc,
-            &prepared.target,
-            &prepared.invocation,
-        )?;
-        if &current != captured {
-            return Err(tilo_actions::ApiError::Unavailable {
-                code: "stale_pending_control".into(),
-                reason: "The action meaning or confirmation policy changed while History was open"
-                    .into(),
-            });
-        }
-        let target = prepared.target.clone();
-        let invocation = prepared.invocation.clone();
-        match self.dispatch_current_history_control(prepared) {
-            Err(tilo_actions::ApiError::ConfirmationRequired) => self.ask_through_device(
-                &target,
-                &invocation.address,
-                &crate::bound_dispatch::ControlContinuationArguments::Json(invocation.arguments),
-                true,
-            ),
-            started => started,
-        }
-    }
-
-    /// Run a control the registered History kept back and record how it ended there: done or
-    /// refused.
-    #[cfg(feature = "model")]
-    pub(crate) fn settle_history_control(
-        &mut self,
-        prepared: PreparedContinuation,
-    ) -> Option<PendingControlStatus> {
-        let id = prepared.id;
-        let result = self.dispatch_prepared_history_control(prepared);
-        let history = self.registered_history_mut()?;
-        Some(match result {
-            Ok(_) => {
-                history.pending_control_consumed(id);
-                PendingControlStatus::Consumed
-            }
-            Err(error) => {
-                let reason = error.to_string();
-                history.pending_control_refused(id, reason.clone());
-                PendingControlStatus::Refused(reason)
-            }
-        })
-    }
-
-    /// Carry out what the registered History and the History surfaces embedded in the app asked of
-    /// their kept-back controls: continue or cancel each, while History still has input.
-    #[cfg(feature = "model")]
-    pub(crate) fn service_pending_history_commands(&mut self) -> bool {
-        let answered = self.service_history_own_controls();
-        let commands = self
-            .registered_history_mut()
-            .map_or_else(Vec::new, |history| history.drain_pending_control_commands());
-        let embedded = crate::history_mode::embedded::drain_pending_commands(self.host_root_mut());
-        let asked = answered || !commands.is_empty() || !embedded.is_empty();
-        if asked {
-            self.history_commands_arrived();
-        }
-        for command in commands {
-            let token = match command {
-                ContinuationCommand::Review(token) => token,
-                ContinuationCommand::Cancel(token) => {
-                    if let Some(history) = self.registered_history_mut() {
-                        history.cancel_pending_control(&token);
-                    }
-                    continue;
-                }
-            };
-            let Some(prepared) = self
-                .registered_history_mut()
-                .and_then(|history| history.prepare_pending_control(&token))
-            else {
-                continue;
-            };
-            self.settle_history_control(prepared);
-        }
-        self.service_embedded_history_commands(embedded);
-        asked
-    }
-
-    /// Serve what History surfaces embedded in the app asked of their kept-back controls: continue
-    /// or cancel each.
-    #[cfg(feature = "model")]
-    pub(crate) fn service_embedded_history_commands(&mut self, embedded: Vec<PendingCommand>) {
-        use crate::history_mode::embedded as surfaces;
-        for pending in embedded {
-            let token = match pending.command {
-                ContinuationCommand::Review(token) => token,
-                ContinuationCommand::Cancel(token) => {
-                    surfaces::cancel_pending_command(self.host_root_mut(), pending.surface, &token);
-                    continue;
-                }
-            };
-            let Some(prepared) =
-                surfaces::prepare_pending_command(self.host_root_mut(), pending.surface, &token)
-            else {
-                continue;
-            };
-            let id = prepared.id;
-            let outcome = match self.dispatch_prepared_history_control(prepared) {
-                Ok(_) => PendingCommandOutcome::Consumed,
-                Err(error) => PendingCommandOutcome::Refused(error.to_string()),
-            };
-            surfaces::finish_pending_command(self.host_root_mut(), pending.surface, id, &outcome);
-        }
     }
 }
 

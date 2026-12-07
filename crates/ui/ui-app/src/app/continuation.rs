@@ -341,15 +341,7 @@ impl App {
                 continuable.continuation_metadata(&self.state.doc, &self.state.root)
             });
             let view = <Self as crate::view::FreezeThaw>::capture_view(self);
-            let record = self
-                .actions
-                .bound_document_sync
-                .as_ref()
-                .map(|sync| sync.binding.checkout.id.clone());
-            compose_structural_continuation_metadata(view, semantic).map(|metadata| match &record {
-                Some(record) => with_continuation_resource(metadata, record),
-                None => metadata,
-            })
+            compose_structural_continuation_metadata(view, semantic)
         };
         if self.continuation.publication_initialized && metadata == self.continuation.last_published
         {

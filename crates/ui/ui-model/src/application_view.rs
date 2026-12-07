@@ -346,24 +346,6 @@ impl InstanceViewStore {
         self
     }
 
-    /// The same views for another device or workspace of the app, through the same port.
-    ///
-    /// # Errors
-    /// Rejects empty/control-character identities.
-    pub(crate) fn beside(&self, device_id: &str, workspace_id: &str) -> Result<Self, ThawError> {
-        let mut beside = Self::new(self.port.clone(), &self.app_id, device_id, workspace_id)?;
-        beside.readers.clone_from(&self.readers);
-        Ok(beside)
-    }
-
-    pub(crate) fn matches(&self, app: &str, device: &str, workspace: &str) -> bool {
-        self.app_id == app && self.device_id == device && self.workspace_id == workspace
-    }
-
-    pub(crate) fn workspace_id(&self) -> &str {
-        &self.workspace_id
-    }
-
     /// The document `instance`'s view is kept in.
     fn document_id(&self, instance: u64) -> DocumentId {
         DocumentId::window_view(&self.device_id, instance)

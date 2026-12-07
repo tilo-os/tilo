@@ -66,10 +66,7 @@ impl Continuation {
     pub fn failure(error: &tilo_actions::ApiError) -> tilo_actions::ActionFailure {
         let (code, message) = match error {
             tilo_actions::ApiError::Unavailable { code, reason } => (code.clone(), reason.clone()),
-            error => (
-                crate::bound_dispatch::api_error_code(error).to_owned(),
-                error.to_string(),
-            ),
+            error => (error.code().to_owned(), error.to_string()),
         };
         tilo_actions::ActionFailure {
             code,
@@ -179,101 +176,14 @@ pub fn check_shown_here(
     Ok(())
 }
 
-use crate::resource::{DocumentCheckout, ResourceStore, resource_loan_matches};
 use ::collaboration::RouteSpec;
 use automerge::AutoCommit;
-use std::cell::RefCell;
 
-/// The record a disclosed read names: its workspace when it is shared in one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ResourceStamp {
-    pub(crate) workspace: Option<uuid::Uuid>,
-    pub(crate) app_id: String,
-    pub(crate) document_id: String,
-}
-
-impl From<&RouteSpec> for ResourceStamp {
-    fn from(route: &RouteSpec) -> Self {
-        Self {
-            workspace: Some(route.cluster_id),
-            app_id: route.app_id.clone(),
-            document_id: route.document.clone().unwrap_or_default(),
-        }
-    }
-}
-
-struct MountedDocument {
-    stamp: ResourceStamp,
-    document: *const AutoCommit,
-}
-thread_local! {
-    static MOUNTED_DOCUMENTS: RefCell<Vec<MountedDocument>> = const { RefCell::new(Vec::new()) };
-}
-struct MountedLoan;
-impl Drop for MountedLoan {
-    fn drop(&mut self) {
-        MOUNTED_DOCUMENTS.with_borrow_mut(|mounted| {
-            mounted.pop();
-        });
-    }
-}
-
-/// Lend `document` to `callback`, identified as the record `stamp` names.
-fn with_identified_document<R>(
-    stamp: Option<ResourceStamp>,
-    document: &mut AutoCommit,
-    callback: impl FnOnce(&mut AutoCommit) -> R,
-) -> R {
-    let Some(stamp) = stamp else {
-        return callback(document);
-    };
-    MOUNTED_DOCUMENTS.with_borrow_mut(|mounted| {
-        mounted.push(MountedDocument { stamp, document });
-    });
-    let _loan = MountedLoan;
-    callback(document)
-}
-
-/// Lend the app's mounted primary document to `callback`, identified as the canonical record on
-/// `route`.
+/// Lend the app's mounted primary document to `callback`.
 pub fn with_mounted_document<R>(
-    route: Option<RouteSpec>,
+    _route: Option<RouteSpec>,
     document: &mut AutoCommit,
     callback: impl FnOnce(&mut AutoCommit) -> R,
 ) -> R {
-    with_identified_document(route.as_ref().map(ResourceStamp::from), document, callback)
-}
-
-/// Lend a component's record document to `callback`, identified only when it is the record store's
-/// current loan of exactly `checkout`'s document: on its canonical `route` when it has one, else as
-/// `app_id`'s local record.
-pub(crate) fn with_loaned_resource<R>(
-    store: &ResourceStore,
-    checkout: &DocumentCheckout,
-    app_id: &str,
-    route: Option<RouteSpec>,
-    document: &mut AutoCommit,
-    callback: impl FnOnce(&mut AutoCommit) -> R,
-) -> R {
-    let stamp = resource_loan_matches(store, checkout, document).then(|| {
-        route.as_ref().map_or_else(
-            || ResourceStamp {
-                workspace: None,
-                app_id: app_id.to_string(),
-                document_id: checkout.id.as_str().to_string(),
-            },
-            ResourceStamp::from,
-        )
-    });
-    with_identified_document(stamp, document, callback)
-}
-
-/// The record the innermost identified document names, when it is exactly `document`.
-pub(crate) fn identified_resource(document: &AutoCommit) -> Option<ResourceStamp> {
-    MOUNTED_DOCUMENTS.with_borrow(|mounted| {
-        mounted
-            .last()
-            .filter(|mount| std::ptr::eq(mount.document, document))
-            .map(|mount| mount.stamp.clone())
-    })
+    callback(document)
 }

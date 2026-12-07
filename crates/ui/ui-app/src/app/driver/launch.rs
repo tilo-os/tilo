@@ -13,44 +13,6 @@ use crate::headless::DEFAULT_VIEWPORT;
 use crate::headless::{Capture, Spec};
 
 impl Driver {
-    #[cfg(feature = "model")]
-    /// Drive the prepared `component` with `spec`'s steps, audit it and write the outputs the spec
-    /// names. Returns 0 for success, 1 for a step or output failure, and 3 when the component
-    /// could not be mounted or what it holds could not be kept.
-    pub fn run_component(
-        spec: &Spec,
-        component: crate::application::AppComponent,
-        inputs: crate::application::ComponentRunnerInputs,
-    ) -> i32 {
-        Self::run_component_staged(spec, component, inputs, |_| Ok(()))
-    }
-
-    #[cfg(feature = "model")]
-    /// [`Self::run_component`], with `stage` run on the mounted window before the steps: the
-    /// named scenario's selection, open menu or drag, as a capture of it shows them.
-    pub fn run_component_staged(
-        spec: &Spec,
-        component: crate::application::AppComponent,
-        inputs: crate::application::ComponentRunnerInputs,
-        stage: impl FnOnce(&mut Self) -> Result<(), String>,
-    ) -> i32 {
-        tilo_startup_metrics::mark("headless-setup-start");
-        let records = component.callback_binding().records;
-        let driver = match Self::from_component(
-            component,
-            spec.viewport.unwrap_or(DEFAULT_VIEWPORT),
-            inputs,
-        ) {
-            Ok(driver) => driver,
-            Err(error) => {
-                tilo_startup_metrics::mark("headless-setup-failed");
-                eprintln!("headless: component setup failed: {error}");
-                return 3;
-            }
-        };
-        Self::run_staged(spec, driver, stage, Some(&records))
-    }
-
     #[cfg(feature = "host")]
     /// Drive a mounted window with `spec`'s steps, audit it and write the outputs the spec names.
     /// The window keeps no record, so nothing is flushed when it closes.

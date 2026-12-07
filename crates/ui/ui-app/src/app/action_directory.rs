@@ -13,59 +13,38 @@ impl App {
     }
 
     fn try_action_directory_revision(&mut self) -> Result<String, String> {
-        let captured = (|| {
-            let owners = crate::bound_dispatch::directory_observation(
+        // Described, not made: making a provider can build its index,
+        // and this runs on every frame that publishes the surface.
+        let directory_providers = collect_search_provider_descriptors(self.root_widget.as_ref());
+        let provider_domains = directory_providers
+            .iter()
+            .map(|provider| provider.invocation_domain)
+            .collect();
+        let observation = action_directory_snapshot::DirectoryObservation {
+            registry_generation: self.actions.action_registry_generation,
+            root_domain: crate::widget::resources::action_directory_invocation_domain(
                 self.root_widget.as_ref(),
                 &self.state.doc,
-            )?;
-            let reusable = owners.iter().all(|owner| owner.generation.is_some());
-            // Described, not made: making a provider can build its index,
-            // and this runs on every frame that publishes the surface.
-            let directory_providers =
-                crate::bound_dispatch::search_provider_descriptors(self.root_widget.as_ref());
-            let provider_domains = directory_providers
-                .iter()
-                .map(|provider| provider.invocation_domain)
-                .collect();
-            let observation = action_directory_snapshot::DirectoryObservation {
-                registry_generation: self.actions.action_registry_generation,
-                root_domain: crate::widget::resources::action_directory_invocation_domain(
-                    self.root_widget.as_ref(),
-                    &self.state.doc,
-                ),
-                provider_domains,
-                key: self.resource_cache_key(),
-                permission_generation: self.actions.permission_generation.get(),
-                route: self.bound_broker_route().cloned(),
-                owners,
-                root_revision: crate::widget::resources::action_directory_revision(
-                    self.root_widget.as_ref(),
-                    &self.state.doc,
-                ),
-                providers: directory_providers
-                    .into_iter()
-                    .map(|provider| {
-                        format!(
-                            "{}:{:?}:{:?}",
-                            provider.name, provider.owner, provider.generation
-                        )
-                    })
-                    .collect(),
-            };
-            Ok::<_, String>((reusable, observation))
-        })();
-        let (reusable, observation) = match captured {
-            Ok(value) => value,
-            Err(error) => {
-                self.actions.action_directory_stamp = None;
-                self.actions.action_directory_snapshot = None;
-                self.actions.action_directory_cursors.clear();
-                self.actions.action_directory_retired = None;
-                return Err(error);
-            }
+            ),
+            provider_domains,
+            key: self.resource_cache_key(),
+            permission_generation: self.actions.permission_generation.get(),
+            route: self.bound_broker_route().cloned(),
+            root_revision: crate::widget::resources::action_directory_revision(
+                self.root_widget.as_ref(),
+                &self.state.doc,
+            ),
+            providers: directory_providers
+                .into_iter()
+                .map(|provider| {
+                    format!(
+                        "{}:{:?}:{:?}",
+                        provider.name, provider.owner, provider.generation
+                    )
+                })
+                .collect(),
         };
-        if reusable
-            && let Some((old, revision)) = &self.actions.action_directory_stamp
+        if let Some((old, revision)) = &self.actions.action_directory_stamp
             && old.as_ref() == &observation
         {
             return Ok(revision.clone());
@@ -149,11 +128,9 @@ impl App {
         }
     }
 
-    /// The name the directory offers `resource` at: its own id, unless more than one component of
-    /// this window publishes that id, which then names none of them and each is offered at the
-    /// alias it is published under, as the snapshot names it.
+    /// The name the directory offers `resource` at.
     fn directory_name<'r>(&self, resource: &'r tilo_actions::ResourceSpec) -> &'r str {
-        directory_name(&self.actions.bound_publication, resource)
+        resource.domain_name()
     }
 
     fn directory_action_row(
@@ -246,18 +223,17 @@ impl App {
                 .collect()
         } else {
             fn find<'a>(
-                publication: &crate::bound_dispatch::BoundPublication,
                 resources: &'a [tilo_actions::ResourceSpec],
                 id: &str,
             ) -> Option<&'a tilo_actions::ResourceSpec> {
                 resources.iter().find_map(|resource| {
-                    (directory_name(publication, resource) == id)
+                    (resource.domain_name() == id)
                         .then_some(resource)
-                        .or_else(|| find(publication, &resource.children, id))
+                        .or_else(|| find(&resource.children, id))
                 })
             }
             let published = self.publication_resources();
-            let children = match find(&self.actions.bound_publication, &published, parent) {
+            let children = match find(&published, parent) {
                 Some(resource) => resource.children.clone(),
                 None => self
                     .resolve_publication_resource(parent, "")
@@ -393,7 +369,7 @@ impl App {
                     true
                 };
                 while projected_done && rows.len() < max_results && inspected < max_work {
-                    let Some(page) = crate::bound_dispatch::action_directory_page_at(
+                    let Some(page) = widget_action_directory_page_at(
                         self.root_widget.as_ref(),
                         &self.state.doc,
                         widget_index,
@@ -403,7 +379,7 @@ impl App {
                         exhausted = true;
                         break;
                     };
-                    let Some((mut page, binding)) = page else {
+                    let Some(page) = page else {
                         widget_index = widget_index.saturating_add(1);
                         provider_cursor = None;
                         inspected = inspected.saturating_add(1);
@@ -421,40 +397,6 @@ impl App {
                             stale_cursor: false,
                             budget_exhausted: true,
                         };
-                    }
-                    if let Some(binding) = binding {
-                        if self.require_bound_broker_route(&binding).is_ok()
-                            && crate::bound_dispatch::validate_bound_resources(
-                                self.root_widget.as_mut(),
-                                &binding,
-                                &page.resources,
-                            )
-                            .unwrap_or(false)
-                        {
-                            page.resources = page
-                                .resources
-                                .into_iter()
-                                .filter_map(|resource| {
-                                    crate::bound_dispatch::filter_resource(&binding, resource)
-                                })
-                                .filter_map(crate::bound_dispatch::published_here)
-                                .filter_map(|resource| {
-                                    self.actions
-                                        .bound_publication
-                                        .project(&binding, resource)
-                                        .ok()
-                                })
-                                .collect();
-                        } else {
-                            page.resources.clear();
-                        }
-                    } else {
-                        page.resources.retain(|resource| {
-                            !resource
-                                .id
-                                .as_str()
-                                .starts_with(crate::bound_dispatch::PUBLICATION_PREFIX)
-                        });
                     }
                     let before_index = widget_index;
                     let before_cursor = provider_cursor.clone();
@@ -645,7 +587,7 @@ impl App {
             };
         }
 
-        let providers = crate::bound_dispatch::search_providers(self.root_widget.as_ref())
+        let providers = collect_search_providers(self.root_widget.as_ref())
             .into_iter()
             .filter(|provider| provider.action_directory_generation().is_some())
             .collect::<Vec<_>>();
@@ -676,65 +618,18 @@ impl App {
                 let Some(address) = hit.action_address() else {
                     continue;
                 };
-                let binding = providers[provider_index].callback_binding();
-                if binding
-                    .as_ref()
-                    .is_some_and(|binding| self.require_bound_broker_route(binding).is_err())
-                {
-                    continue;
-                }
-                let resource = providers[provider_index]
+                let Some(resource) = providers[provider_index]
                     .resolve_action_resource(&address)
                     .or_else(|| {
-                        if let Some(binding) = &binding {
-                            crate::bound_dispatch::resolve_component_resource(
-                                self.root_widget.as_mut(),
-                                &self.state.doc,
-                                binding,
-                                &address.resource,
-                                &address.action,
-                            )
-                            .ok()
-                            .flatten()
-                        } else {
-                            crate::bound_dispatch::resolve_unbound_resource(
-                                self.root_widget.as_ref(),
-                                &self.state.doc,
-                                &address.resource,
-                            )
-                        }
+                        resolve_unbound_resource(
+                            self.root_widget.as_ref(),
+                            &self.state.doc,
+                            &address.resource,
+                        )
                     })
-                    .and_then(|resource| {
-                        binding.as_ref().map_or(Some(resource.clone()), |binding| {
-                            crate::bound_dispatch::filter_resource(binding, resource)
-                        })
-                    });
-                let Some(mut resource) = resource.and_then(crate::bound_dispatch::published_here)
                 else {
                     continue;
                 };
-                if let Some(binding) = providers[provider_index].callback_binding() {
-                    if !crate::bound_dispatch::validate_bound_resources(
-                        self.root_widget.as_mut(),
-                        &binding,
-                        std::slice::from_ref(&resource),
-                    )
-                    .unwrap_or(false)
-                    {
-                        continue;
-                    }
-                    let Ok(projected) = self.actions.bound_publication.project(&binding, resource)
-                    else {
-                        continue;
-                    };
-                    resource = projected;
-                } else if resource
-                    .id
-                    .as_str()
-                    .starts_with(crate::bound_dispatch::PUBLICATION_PREFIX)
-                {
-                    continue;
-                }
                 let Some(row) = self.directory_action_row(&resource, &address.action) else {
                     continue;
                 };
@@ -816,72 +711,26 @@ impl App {
     }
 
     fn resolve_publication_resource(
-        &mut self,
+        &self,
         resource_id: &str,
         action_id: &str,
     ) -> Option<tilo_actions::ResourceSpec> {
         let address = tilo_actions::ActionAddress::new(resource_id, action_id);
-        match self.actions.bound_publication.target(&address) {
-            Ok(Some(target)) => {
-                self.require_bound_broker_route(&target.binding).ok()?;
-                let resource = crate::bound_dispatch::resolve_component_resource(
-                    self.root_widget.as_mut(),
-                    &self.state.doc,
-                    &target.binding,
-                    &target.address.address.resource,
-                    action_id,
-                )
-                .ok()
-                .flatten()?;
-                if !crate::bound_dispatch::validate_bound_resources(
-                    self.root_widget.as_mut(),
-                    &target.binding,
-                    std::slice::from_ref(&resource),
-                )
-                .unwrap_or(false)
-                {
-                    return None;
-                }
-                self.actions
-                    .bound_publication
-                    .project(&target.binding, resource)
-                    .ok()
-            }
-            Err(_) => None,
-            Ok(None) => crate::bound_dispatch::resolve_unbound_resource(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                resource_id,
-            )
-            .or_else(|| {
-                crate::bound_dispatch::search_providers(self.root_widget.as_ref())
+        resolve_unbound_resource(self.root_widget.as_ref(), &self.state.doc, resource_id).or_else(
+            || {
+                collect_search_providers(self.root_widget.as_ref())
                     .into_iter()
-                    .filter(|provider| {
-                        provider.callback_binding().is_none()
-                            && provider.action_directory_generation().is_some()
-                    })
+                    .filter(|provider| provider.action_directory_generation().is_some())
                     .find_map(|provider| provider.resolve_action_resource(&address))
-            }),
-        }
+            },
+        )
     }
 
     /// Whether `resource_id`, which resolves to nothing now, may resolve
     /// once what its widget reads lands
     /// ([`crate::widget::resources::PublishesResources::resource_pending`]).
-    fn publication_resource_pending(&mut self, resource_id: &str, action_id: &str) -> bool {
-        let address = tilo_actions::ActionAddress::new(resource_id, action_id);
-        match self.actions.bound_publication.target(&address) {
-            Ok(Some(target)) => crate::bound_dispatch::component_resource_pending(
-                self.root_widget.as_mut(),
-                &target.binding,
-                &target.address.address.resource,
-            ),
-            Err(_) => false,
-            Ok(None) => crate::bound_dispatch::unbound_resource_pending(
-                self.root_widget.as_ref(),
-                resource_id,
-            ),
-        }
+    fn publication_resource_pending(&self, resource_id: &str, _action_id: &str) -> bool {
+        unbound_resource_pending(self.root_widget.as_ref(), resource_id)
     }
 
     fn resolve_action_directory(
@@ -932,9 +781,6 @@ impl App {
     /// publication the pump owes it. Without that a listing in the gap reads
     /// nothing, and a revision the replacement keeps reads as stale.
     fn published_action_directory_current(&mut self) -> bool {
-        if !self.published_action_history_ready() {
-            return false;
-        }
         if self.actions.action_directory_snapshot.is_none() {
             self.publish_action_surface_after_refresh();
         }
@@ -1044,16 +890,41 @@ impl App {
     }
 }
 
-/// [`App::directory_name`], for a walk that holds no `App`.
 #[cfg(feature = "model")]
-fn directory_name<'r>(
-    publication: &crate::bound_dispatch::BoundPublication,
-    resource: &'r tilo_actions::ResourceSpec,
-) -> &'r str {
-    let name = resource.domain_name();
-    if name != resource.id.as_str() && publication.shared(name) {
-        resource.id.as_str()
-    } else {
-        name
+#[allow(
+    clippy::option_option,
+    reason = "outer None means end of traversal; inner None means this ordinal has no bounded provider"
+)]
+fn widget_action_directory_page_at(
+    widget: &dyn Widget,
+    doc: &automerge::AutoCommit,
+    target: usize,
+    cursor: &[u8],
+    max_results: usize,
+) -> Option<Option<tilo_ui_controls::widget::ActionDirectoryResourcePage>> {
+    fn visit(
+        widget: &dyn Widget,
+        doc: &automerge::AutoCommit,
+        target: usize,
+        ordinal: &mut usize,
+        cursor: &[u8],
+        max_results: usize,
+    ) -> Option<Option<tilo_ui_controls::widget::ActionDirectoryResourcePage>> {
+        if *ordinal == target {
+            return Some(
+                tilo_ui_controls::widget::resources::action_directory_resource_page(
+                    widget,
+                    doc,
+                    cursor,
+                    max_results,
+                ),
+            );
+        }
+        *ordinal = ordinal.saturating_add(1);
+        widget
+            .children()
+            .into_iter()
+            .find_map(|child| visit(child, doc, target, ordinal, cursor, max_results))
     }
+    visit(widget, doc, target, &mut 0, cursor, max_results)
 }

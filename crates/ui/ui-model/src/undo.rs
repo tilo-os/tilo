@@ -73,10 +73,7 @@ pub unsafe fn record_dispatched_action_bound(
     let mut visited = std::collections::HashSet::new();
     // SAFETY: the root and every node pointer are live for this exclusive sweep.
     visited.insert(unsafe { tilo_ui_base::widget::node_sweep_identity(root) });
-    let mut bound_changed = false;
-    // A row per item: the sweep visits many widgets of the same component, whose scope is held
-    // across them instead of opened and closed for each.
-    let mut held = crate::bound_dispatch::HeldScope::default();
+    let bound_changed = false;
     for node in order {
         let Some(&pointer) = nodes.get(&node) else {
             continue;
@@ -85,43 +82,13 @@ pub unsafe fn record_dispatched_action_bound(
         if !visited.insert(unsafe { tilo_ui_base::widget::node_sweep_identity(pointer) }) {
             continue;
         }
-        let binding = bindings
-            .binding_for(node)
-            .map(|binding| crate::bound_dispatch::callback_binding_of(&*binding).clone());
-        // A closed scope is the node's own refusal: the visits below answer nothing for it.
-        let _ = held.enter(binding.as_ref());
-        if let Some(binding) = binding {
-            // Take the bracket first: it needs only the widget, and a sweep
-            // finds one on few nodes, if any. Opening the record frame of
-            // every bound node to find nothing was most of an idle frame.
-            // SAFETY: the stable host topology supplies exclusive node access;
-            // admission and lifetime are checked before the widget is reached.
-            let taken = unsafe {
-                tilo_ui_base::widget::bound_nodes::mutate_bound_node(
-                    bindings,
-                    nodes,
-                    node,
-                    crate::bound_dispatch::TakenActionBracket::take,
-                )
-            };
-            if let Ok(Some(taken)) = taken {
-                let drained = binding.with_resource_frame(&mut state.doc, false, |doc, _| {
-                    binding.drain_taken_actions(taken, doc)
-                });
-                bound_changed |= matches!(drained, Ok(Ok(true)));
-            }
-        } else {
-            // SAFETY: each unique live node is visited only once this sweep.
-            if let Ok(Some(before)) = unsafe {
-                tilo_ui_base::widget::bound_nodes::mutate_bound_node(
-                    bindings,
-                    nodes,
-                    node,
-                    |widget| tilo_ui_base::widget::undo_access::take_committed_action(widget),
-                )
-            } {
-                brackets.push(before);
-            }
+        // SAFETY: each unique live node is visited only once this sweep.
+        if let Ok(Some(before)) = unsafe {
+            tilo_ui_base::widget::bound_nodes::mutate_bound_node(bindings, nodes, node, |widget| {
+                tilo_ui_base::widget::undo_access::take_committed_action(widget)
+            })
+        } {
+            brackets.push(before);
         }
     }
     let Some(before) = earliest_bracket(state, brackets) else {

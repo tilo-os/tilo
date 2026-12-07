@@ -359,7 +359,19 @@ fn native_directional_keys_reach_the_focused_control_before_host_navigation() {
         winit::event::Modifiers::from(ModifiersState::ALT | ModifiersState::SHIFT);
     let mut handled = false;
     let mut focus = None;
-    app.presentation_handle_event(&left, 1.0, &mut handled, &mut focus);
+    app.root_widget.handle_event(
+        &left,
+        &mut tilo_ui_base::widget::EventCtx {
+            scale_factor: 1.0,
+            modifiers: &app.input.modifiers,
+            state: tilo_ui_base::widget::Edits::lend(&mut app.state.doc),
+            path: &app.state.root,
+            handled: &mut handled,
+            focus_target: &mut focus,
+            node_id: root,
+            taffy: &app.layout.taffy,
+        },
+    );
     assert!(handled, "the focused editor consumes exact Alt+Shift+Left");
     if let Some(focus) = focus {
         app.set_focused_node(Some(focus));
@@ -387,7 +399,19 @@ fn native_directional_keys_reach_the_focused_control_before_host_navigation() {
     app.input.modifiers = winit::event::Modifiers::from(ModifiersState::ALT);
     let mut handled = false;
     let mut focus = None;
-    app.presentation_handle_event(&down, 1.0, &mut handled, &mut focus);
+    app.root_widget.handle_event(
+        &down,
+        &mut tilo_ui_base::widget::EventCtx {
+            scale_factor: 1.0,
+            modifiers: &app.input.modifiers,
+            state: tilo_ui_base::widget::Edits::lend(&mut app.state.doc),
+            path: &app.state.root,
+            handled: &mut handled,
+            focus_target: &mut focus,
+            node_id: root,
+            taffy: &app.layout.taffy,
+        },
+    );
     assert!(!handled, "single-line editor leaves Alt+Down to the host");
     app.handle_unconsumed_directional_key(
         &down,

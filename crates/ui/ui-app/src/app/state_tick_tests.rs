@@ -10,9 +10,7 @@
 #[test]
 fn a_window_that_is_never_drawn_still_runs_a_woken_state_pass() {
     let (widget, log, _) = fixture_widget(tilo_actions::ConfirmationPolicy::Confirm, source());
-    let mut app =
-        App::from_managed_root_with_controlled_inputs(State::new(), managed(Box::new(widget)))
-            .unwrap();
+    let mut app = App::new_with_controlled_inputs(State::new(), Box::new(widget));
     layout(&mut app);
     assert!(log.borrow().is_empty());
     // Something the app hears without a frame asked for the sync a frame
@@ -30,6 +28,56 @@ fn a_window_that_is_never_drawn_still_runs_a_woken_state_pass() {
     assert!(log.borrow().is_empty(), "no invocation was waiting");
 }
 
+fn deferred_fixture() -> (
+    Fixture,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tilo_actions::*;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let domain = Arc::new(AtomicUsize::new(0));
+    let build_calls = calls.clone();
+    let draft_domain = domain.clone();
+    let mut spec = ActionSpec::deferred_operation(
+        "run",
+        "Run fixture",
+        OperationKind::Effect,
+        "fixture.control",
+        move || {
+            EncodedAction::encode_operation(
+                "fixture.control",
+                &build_calls.fetch_add(1, Ordering::SeqCst),
+            )
+            .unwrap()
+        },
+    )
+    .with_continuation_identity(move |query| {
+        matches!(query, ContinuationQuery::Draft).then(|| ContinuationEvidence::Draft {
+            resolution_domain: ContinuationKey::new(
+                "creation-domain",
+                [draft_domain.load(Ordering::SeqCst).to_le_bytes()],
+            ),
+            handler: ContinuationKey::new("creation-handler", [b"v1"]),
+        })
+    });
+    spec.type_mut().contract.confirmation = ConfirmationPolicy::Confirm;
+    let resource = ResourceSpec::new("ordinary:fixture", "fixture", "Fixture").with_action(spec);
+    let binding = ActionBinding::unit(&resource, &resource.actions[0]).unwrap();
+    let widget = Fixture {
+        child: Box::new(
+            crate::widget::Button::new("ordinary-emitter", "Emit request").on_action(binding),
+        ),
+        resources: Rc::new(RefCell::new(vec![resource])),
+        log: Rc::new(RefCell::new(vec![])),
+        output: Rc::new(RefCell::new(None)),
+    };
+    (widget, calls, domain)
+}
+
 /// A surface whose last frame's callback never comes (a hidden layer surface hears none) still
 /// answers what it is asked: the windowing system holds every redraw back, and the state passes
 /// run without one.
@@ -43,9 +91,7 @@ fn a_surface_that_hears_no_frame_callback_answers_an_invoked_action() {
         .contract
         .confirmation = tilo_actions::ConfirmationPolicy::None;
     let log = widget.log.clone();
-    let mut app =
-        App::from_managed_root_with_controlled_inputs(State::new(), managed(Box::new(widget)))
-            .unwrap();
+    let mut app = App::new_with_controlled_inputs(State::new(), Box::new(widget));
     layout(&mut app);
     app.refresh_semantic_tree();
     let mut ticks = UndrawnTicks::default();

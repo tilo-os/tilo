@@ -14,15 +14,15 @@ impl TileHost {
     /// document says it publishes
     /// ([`AppWidget::window_search`](crate::widget::AppWidget::window_search)).
     #[must_use]
-    pub fn window_search(&self, doc: &AutoCommit) -> WindowPublication {
+    pub fn window_search(&self, _doc: &AutoCommit) -> WindowPublication {
         if let TileContent::App(app) = &self.content
             && let Some(published) = app.window_search()
         {
             return published;
         }
         WindowPublication {
-            resources: crate::bound_dispatch::published_resources(self, doc),
-            providers: crate::bound_dispatch::published_search_providers(self),
+            resources: Vec::new(),
+            providers: Vec::new(),
         }
     }
 }

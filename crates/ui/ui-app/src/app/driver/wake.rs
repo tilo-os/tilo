@@ -63,15 +63,6 @@ impl Driver {
         let _ = self.app.dispatch_control_invocations();
         let _ = self.app.poll_model_invocations();
         self.tick_writes();
-        #[cfg(feature = "model")]
-        if self.has_pending_owner_models()
-            && let Err(error) = self.service_pending_owner_models()
-        {
-            tracing::warn!(
-                ?error,
-                "a woken owner model was refused; retry remains pending"
-            );
-        }
     }
 
     fn frame_schedule_demands_frame(&self) -> bool {

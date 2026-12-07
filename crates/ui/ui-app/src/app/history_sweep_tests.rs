@@ -1,7 +1,7 @@
 //! The frame's history sweep visits the widgets that take part in history,
 //! found once per admitted layout, not every row of a long list.
 
-use crate::app::framework_history_tests::{app_with_root, layout};
+use crate::app::testing::{app_with_root, layout};
 
 use crate::state::State;
 use crate::{widget::Column, widget::Text};

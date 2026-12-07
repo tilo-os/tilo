@@ -1,6 +1,4 @@
 // Accessibility configuration, semantic focus, announcements, and action routing.
-#[cfg(feature = "model")]
-use crate::state::StateHistory as _;
 
 impl App {
     fn configured_screen_reader() -> tilo_ui_base::screen_reader::ScreenReader {
@@ -491,10 +489,7 @@ impl App {
         let Some(root) = self.layout.root_node else {
             return;
         };
-        // The close dialog stands in for the app while it asks.
-        let (order, trap_active) = if let Some(dialog) = self.close_admission.dialog.as_deref() {
-            crate::focus_navigation::order(root, dialog, &self.layout.taffy, &self.layout.node_map)
-        } else {
+        let (order, trap_active) = {
             let tree = self.tree();
             tree.focus_order_under(root, &tree.focus_restrictions())
         };
@@ -605,12 +600,7 @@ impl App {
     #[cfg(feature = "model")]
     /// Unique admitted node visits keep child reports and requests off shell history.
     fn service_history(&mut self) -> bool {
-        if self.framework_input.get()
-            || self
-                .history
-                .as_ref()
-                .is_some_and(|history| history.captures_input())
-        {
+        if self.framework_input.get() {
             return false;
         }
         // The sweep follows every mapped node: forget widgets replaced since
@@ -636,29 +626,18 @@ impl App {
             )
         };
         // What the whole view says about history is read once per sweep, not
-        // once per node (each read walks the tree, a bound status opens its
-        // record): only a request taken in the sweep can change it.
+        // once per node: only a request taken in the sweep can change it.
         #[cfg(test)]
         drop(probe);
         #[cfg(test)]
         let _probe = crate::frame_probe::span("history.nodes");
-        let mut embedded = crate::history_mode::embedded::has_surfaces(self.root_widget.as_ref());
         let mut local_status =
             tilo_ui_base::widget::undo_access::local_undo_status(self.root_widget.as_ref());
-        let mut bound_statuses: Vec<(
-            crate::bound_dispatch::CallbackBinding,
-            tilo_ui_base::widget::undo_access::UndoStatus,
-        )> = Vec::new();
         let mut history_exists: Option<bool> = None;
-        // The nodes the sweep skips are outside any bound component: what
-        // their status read did to the transaction is done once here.
         if sweep.any_unbound {
-            self.keep_history_boundary(embedded, &mut history_exists);
+            self.keep_history_boundary(&mut history_exists);
         }
         let mut visited = std::collections::HashSet::new();
-        // A row per item: the sweep visits many widgets of the one component the window shows, so
-        // its scope is held across them instead of opened and closed for each.
-        let mut held = crate::bound_dispatch::HeldScope::default();
         for &node in &sweep.nodes {
             let Some(pointer) = self.layout.node_map.get(&node) else {
                 continue;
@@ -667,12 +646,6 @@ impl App {
             if !visited.insert(unsafe { tilo_ui_base::widget::node_sweep_identity(*pointer) }) {
                 continue;
             }
-            let binding = self
-                .bindings
-                .binding_for(node)
-                .map(|binding| crate::bound_dispatch::callback_binding_of(&*binding).clone());
-            // A closed scope is the node's own refusal: the visits below answer nothing for it.
-            let _ = held.enter(binding.as_ref());
             // SAFETY: no target reference escapes and this layout is unchanged.
             let control = unsafe {
                 tilo_ui_base::widget::bound_nodes::mutate_bound_node(
@@ -689,72 +662,42 @@ impl App {
             }
             .ok()
             .flatten();
-            // A node that neither shows nor asks for undo, outside any bound
-            // history, has nothing to take or to be told: only the boundary
-            // below applies to it.
-            if control.is_none() && binding.is_none() {
-                self.keep_history_boundary(embedded, &mut history_exists);
+            if control.is_none() {
+                self.keep_history_boundary(&mut history_exists);
                 continue;
             }
             let request = control.flatten();
             if let Some(request) = request {
-                changed |= if let Some(binding) = &binding {
-                    self.move_bound_history(binding, request)
-                } else {
-                    let author = Some(&self.local_author);
-                    match request {
-                        tilo_ui_base::widget::undo_access::UndoRequest::Undo => {
-                            self.state.undo_as(author, None, None)
-                        }
-                        tilo_ui_base::widget::undo_access::UndoRequest::Redo => {
-                            self.state.redo_as(author, None, None)
-                        }
+                let author = Some(&self.local_author);
+                changed |= match request {
+                    tilo_ui_base::widget::undo_access::UndoRequest::Undo => {
+                        self.state.undo_as(author, None, None)
                     }
-                    .is_some()
-                };
-                embedded = crate::history_mode::embedded::has_surfaces(self.root_widget.as_ref());
+                    tilo_ui_base::widget::undo_access::UndoRequest::Redo => {
+                        self.state.redo_as(author, None, None)
+                    }
+                }
+                .is_some();
                 local_status =
                     tilo_ui_base::widget::undo_access::local_undo_status(self.root_widget.as_ref());
-                bound_statuses.clear();
                 history_exists = None;
             }
             // The former eager status read flushed open transactions whenever
             // history existed. Preserve that boundary without deriving labels;
             // whether history exists is read once until a request changes it.
-            if binding.is_none() {
-                self.keep_history_boundary(embedded, &mut history_exists);
-            }
-            // Bound histories intentionally keep completed-action labels warm
-            // across pending edits and dynamically mounted controls.
-            let bound_status = binding.as_ref().map(|binding| {
-                if let Some((_, status)) = bound_statuses
-                    .iter()
-                    .find(|(seen, _)| seen.same_component(binding))
-                {
-                    return status.clone();
-                }
-                let status = binding.undo_status(&mut self.state.doc).unwrap_or_default();
-                bound_statuses.push((binding.clone(), status.clone()));
-                status
-            });
+            self.keep_history_boundary(&mut history_exists);
             let mut status = || {
-                bound_status.clone().unwrap_or_else(|| {
-                    if let Some(local) = &local_status {
-                        return match local {
-                            tilo_ui_base::widget::undo_access::LocalUndoStatus::Ready(status) => {
-                                status.clone()
-                            }
-                            tilo_ui_base::widget::undo_access::LocalUndoStatus::Pending => {
-                                Default::default()
-                            }
-                        };
-                    }
-                    if embedded {
-                        self.state.undo_status_snapshot(Some(&self.local_author))
-                    } else {
-                        crate::undo::state_status(&self.state, Some(&self.local_author))
-                    }
-                })
+                if let Some(local) = &local_status {
+                    return match local {
+                        tilo_ui_base::widget::undo_access::LocalUndoStatus::Ready(status) => {
+                            status.clone()
+                        }
+                        tilo_ui_base::widget::undo_access::LocalUndoStatus::Pending => {
+                            Default::default()
+                        }
+                    };
+                }
+                crate::undo::state_status(&self.state, Some(&self.local_author))
             };
             // SAFETY: the same unique admitted node remains live and exclusive.
             let _ = unsafe {
@@ -771,7 +714,7 @@ impl App {
         // A request taken above may have opened history the skipped nodes'
         // status read would have closed the transaction on.
         if sweep.any_unbound && history_exists.is_none() {
-            self.keep_history_boundary(embedded, &mut history_exists);
+            self.keep_history_boundary(&mut history_exists);
         }
         self.layout.history_nodes = sweep;
         changed
@@ -788,17 +731,8 @@ impl App {
             return sweep;
         }
         sweep.nodes.clear();
-        sweep.any_unbound = false;
-        // One scope held across the walk: below a window's one component, every node meets the
-        // same scope.
-        let mut held = crate::bound_dispatch::HeldScope::default();
+        sweep.any_unbound = !self.layout.node_map.is_empty();
         for &node in self.layout.node_map.keys() {
-            let binding = self
-                .bindings
-                .binding_ref(node)
-                .map(|binding| crate::bound_dispatch::callback_binding_of(&**binding));
-            sweep.any_unbound |= binding.is_none();
-            let _ = held.enter(binding);
             // SAFETY: the admitted layout is unchanged and nothing escapes.
             let takes_part = self.bindings.has_owner(node)
                 || unsafe {
@@ -830,10 +764,7 @@ impl App {
     #[cfg(feature = "model")]
     /// The transaction boundary a status read made when history exists:
     /// read whether it does once, until a request changes it.
-    fn keep_history_boundary(&mut self, embedded: bool, history_exists: &mut Option<bool>) {
-        if embedded {
-            return;
-        }
+    fn keep_history_boundary(&mut self, history_exists: &mut Option<bool>) {
         let author = Some(&self.local_author);
         if *history_exists
             .get_or_insert_with(|| self.state.can_undo_as(author) || self.state.can_redo_as(author))
@@ -870,7 +801,7 @@ impl App {
     }
 
     fn commit_action_with(&mut self, commit: CommitKind) {
-        if self.framework_input.get() || !self.app_live_input() {
+        if self.framework_input.get() {
             return;
         }
         let invalidate = commit == CommitKind::Action;
@@ -911,15 +842,6 @@ impl App {
             self.invalidate_widget_resource_cache();
         }
         self.needs_sync |= changed;
-
-        // Incremental delta, not the whole document — serialising per
-        // keystroke scales with document size. `UndoLog::apply_inverse`
-        // writes the inverse as new changes, so a delta carries undo/redo
-        // like any other edit.
-        #[cfg(feature = "model")]
-        if changed {
-            self.broadcast_doc_delta();
-        }
     }
 
     /// Make `node` the owner and make sure its widget knows. The focus order
@@ -1200,8 +1122,6 @@ impl App {
     /// Move the keyboard to `new_id`, leaving where the view stands alone. Whether it moved.
     pub(super) fn place_focus(&mut self, new_id: Option<NodeId>) -> bool {
         self.mark_semantic_tree_stale();
-        #[cfg(feature = "model")]
-        self.suspend_history_focus(new_id);
         self.root_widget.focus_requested(new_id, &self.layout.taffy);
         if self.focused_node != new_id {
             // The keyboard moves on: a place it was held for a node not yet drawn is dropped, so
@@ -1472,7 +1392,7 @@ impl App {
         let exported = self.bindings.exported_nodes(&self.layout.node_map);
         if self.palette_presented() {
             return tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
-                &self.history_presentation_roots(),
+                &self.presentation_roots(),
                 &exported.nodes,
                 exported.focus(self.focused_node),
                 scale,
@@ -1480,7 +1400,7 @@ impl App {
             );
         }
         // The box with no menu around it is read over the app, as it is drawn.
-        if self.window_box.is_drawn() && !self.presents_history() {
+        if self.window_box.is_drawn() {
             let roots: [&dyn Widget; 2] = [self.root_widget.as_ref(), &self.window_box];
             return tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
                 &roots,
@@ -1490,37 +1410,14 @@ impl App {
                 &[],
             );
         }
-        #[cfg(feature = "model")]
-        if let Some(history) = &self.history {
-            let resources = if history.live_interactive() {
-                self.collect_declared_resources()
-            } else {
-                vec![]
-            };
-            return tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
-                &self.history_presentation_roots(),
-                &exported.nodes,
-                exported.focus(self.focused_node),
-                scale,
-                &resources,
-            );
-        }
-        let mut resources = self.collect_declared_resources();
-        resources.extend(self.history_local_resources());
-        self.with_native_presentation(|root, nodes, focused, _, _| {
-            tilo_ui_base::accesskit_bridge::build_tree_update_with_resources_bound(
-                root, nodes, focused, scale, &resources,
-            )
-        })
-        .unwrap_or_else(|_| {
-            tilo_ui_base::accesskit_bridge::build_tree_update_with_resources_bound(
-                self.root_widget.as_ref(),
-                &self.layout.node_map,
-                self.focused_node,
-                scale,
-                &self.collect_declared_resources(),
-            )
-        })
+        let resources = self.collect_declared_resources();
+        tilo_ui_base::accesskit_bridge::build_tree_update_with_resources_bound(
+            self.root_widget.as_ref(),
+            &self.layout.node_map,
+            self.focused_node,
+            scale,
+            &resources,
+        )
     }
     /// The innermost control the window exports under `at`, in logical pixels: a node it
     /// identifies (what a control does, or the field it edits), named by the words the person
@@ -1605,8 +1502,7 @@ impl App {
         let Some(argument) = argument else {
             return false;
         };
-        let mut resources = self.collect_declared_resources();
-        resources.extend(self.history_local_resources());
+        let resources = self.collect_declared_resources();
         let Some(address) = Self::find_resource_action(&resources, target) else {
             return false;
         };
@@ -1616,17 +1512,14 @@ impl App {
         true
     }
 
-    /// The local actor's API onto one action: host services first (Edit's undo and redo, zoom),
-    /// then, with Tilo's model, an action that asks for confirmation through the palette, then
-    /// the app's own. Assistive technology and host chrome both enter here.
+    /// The local actor's API onto one action: with Tilo's model, an action that asks for
+    /// confirmation through the palette, then the app's own. Assistive technology and host chrome
+    /// both enter here.
     pub(super) fn invoke_local_address(
         &mut self,
         address: &tilo_actions::ActionAddress,
         argument: Option<&str>,
     ) -> bool {
-        if let Some(result) = self.invoke_history_address_local(address, argument) {
-            return result.is_ok();
-        }
         // Without Tilo's model a window publishes no actions of its own: nothing else answers.
         #[cfg(feature = "model")]
         let accepted = self.invoke_published_address(address, argument);
@@ -1732,17 +1625,7 @@ impl App {
             // this press to it, as it does for the person's own pointer or key: a call of an
             // action that control is bound to names the press, the first one only, so a
             // sibling or a callback it runs cannot queue a second action under it.
-            tilo_ui_base::press::routing(press, || {
-                #[cfg(feature = "model")]
-                let capture = self.begin_local_input_capture();
-                let result = act(self);
-                #[cfg(feature = "model")]
-                {
-                    drop(capture);
-                    self.drain_local_input_capture();
-                }
-                result
-            })
+            tilo_ui_base::press::routing(press, || act(self))
         });
         match before {
             Some(Some(before)) => tilo_ui_base::press::note(before),
@@ -1815,15 +1698,10 @@ impl App {
         }
 
         let exported = self.bindings.exported_nodes(&self.layout.node_map);
-        let resolved = if self.presents_history() {
-            self.history_presentation_roots()
-                .into_iter()
-                .find_map(|root| exported.resolve(root, target))
-        } else {
-            self.with_native_presentation(|root, _, _, _, _| exported.resolve(root, target))
-                .ok()
-                .flatten()
-        };
+        let resolved = self
+            .presentation_roots()
+            .into_iter()
+            .find_map(|root| exported.resolve(root, target));
         let Some(resolved) = resolved else {
             return Ok(None);
         };
@@ -1860,15 +1738,6 @@ impl App {
             self.finish_action_palette_input(handled);
             return Ok(None);
         }
-        let framework = self.history_owns_node(taffy_id);
-        let history_frame = crate::history_mode::frame::FrameworkInputFrame::new(
-            &self.framework_input,
-            framework || self.bindings.owns_document(taffy_id),
-        );
-        #[cfg(feature = "model")]
-        if framework {
-            self.suspend_history_focus(Some(taffy_id));
-        }
         // Who is acted on, as an identity that survives a rebuild the action
         // itself may cause.
         // SAFETY: the action below reaches this node through the same
@@ -1890,7 +1759,6 @@ impl App {
         );
         let handled =
             self.perform_exported_action(taffy_id, semantic_target.as_deref(), &key_path, action)?;
-        drop(history_frame);
         // The action may have replaced widgets: their nodes are forgotten
         // before anything below looks a node up, and the node acted on is
         // focused only while it is still the one the map names.
@@ -1914,23 +1782,12 @@ impl App {
             // AccessKit update so an AT-SPI DoAction never reports success
             // while leaving the visible state unchanged.
             #[cfg(feature = "model")]
-            if framework {
-                // The press queued in the control the presentation shows; it
-                // is answered while that control still is the one History
-                // holds, before a refresh may rebuild the chrome around it.
-                self.service_history_own_controls();
-                self.refresh_framework_history_at_layout_width();
-                self.service_pending_history_commands();
-            } else {
+            {
                 self.dispatch_control_invocations();
             }
             self.invalidate_widget_resource_cache();
             self.needs_sync = true;
             self.layout.layout_dirty = true;
-            #[cfg(feature = "model")]
-            if framework {
-                self.refresh_framework_history_at_layout_width();
-            }
             return Ok(None);
         }
 
@@ -2038,14 +1895,23 @@ impl App {
         ];
         let mut handled_any = false;
         for event in events {
-            #[cfg(feature = "model")]
-            if self.history_controls_event(&event, 1.0) {
-                handled_any |= self.dispatch_framework_history_event(&event, 1.0);
-                continue;
-            }
             let mut handled = false;
             let mut focus_target = None;
-            self.presentation_handle_event(&event, 1.0, &mut handled, &mut focus_target);
+            if let Some(root) = self.layout.root_node {
+                self.root_widget.handle_event(
+                    &event,
+                    &mut tilo_ui_base::widget::EventCtx {
+                        scale_factor: 1.0,
+                        modifiers: &self.input.modifiers,
+                        state: tilo_ui_base::widget::Edits::lend(&mut self.state.doc),
+                        path: &self.state.root,
+                        handled: &mut handled,
+                        focus_target: &mut focus_target,
+                        node_id: root,
+                        taffy: &self.layout.taffy,
+                    },
+                );
+            }
             // A target named by the map the event saw is gone once the
             // event replaced widgets.
             if self.forget_replaced_widgets() {
@@ -2115,30 +1981,14 @@ impl App {
             && !self.layout.layout_dirty
             && !self.layout.structure_dirty
             && !self.semantic_tree_untracked()
-            && !self.bound_outside_reads_moved()
-    }
-
-    /// Whether a hosted component's resources read something outside its record that moved
-    /// since. Only Tilo's model hosts one.
-    fn bound_outside_reads_moved(&self) -> bool {
-        #[cfg(feature = "model")]
-        let moved = self.actions.bound_resource_cache.outside_reads_moved();
-        #[cfg(not(feature = "model"))]
-        let moved = false;
-        moved
     }
 
     /// Presentations the tree is read from without the widget, document and
     /// layout changes [`Self::mark_semantic_tree_stale`] follows: each
     /// refresh while one is up walks again, and so does the first after it.
-    /// A framework History at rest is tracked: what changes it refreshes it
-    /// (`refresh_framework_history`), and that invalidates the widgets.
     /// A send-to box with no menu around it is one.
     fn semantic_tree_untracked(&self) -> bool {
-        self.window_box.is_drawn()
-            || self.close_admission.dialog.is_some()
-            || self.history_review_open()
-            || self.palette_presented()
+        self.window_box.is_drawn() || self.palette_presented()
     }
 
     /// The refresh of a tree nothing changed under: an empty diff.
@@ -2207,12 +2057,14 @@ impl App {
             }
             return delta;
         }
-        let mut resources = self.collect_declared_resources();
-        resources.extend(self.history_local_resources());
-        #[cfg(not(feature = "model"))]
-        let delta = self.refresh_semantic_tree_unhosted(&resources);
-        #[cfg(feature = "model")]
-        let delta = self.refresh_semantic_tree_hosted(&resources);
+        let resources = self.collect_declared_resources();
+        let delta = self.accessibility.semantic_tree.refresh_bound(
+            self.root_widget.as_ref(),
+            &self.layout.node_map,
+            &self.bindings.semantic_node_names(&self.layout.node_map),
+            self.focused_node,
+            &resources,
+        );
         if !delta.is_empty() {
             self.accessibility.semantic_tree_revision =
                 self.accessibility.semantic_tree_revision.wrapping_add(1);
@@ -2220,104 +2072,8 @@ impl App {
         delta
     }
 
-    /// The semantic tree of a window that hosts no component: its widgets and the host's own
-    /// resources.
-    #[cfg(not(feature = "model"))]
-    fn refresh_semantic_tree_unhosted(
-        &mut self,
-        resources: &[tilo_actions::ResourceSpec],
-    ) -> crate::a11y_tree::TreeDelta {
-        let mut tree = std::mem::take(&mut self.accessibility.semantic_tree);
-        let delta = self
-            .with_native_presentation(|root, nodes, focused, _, names| {
-                tree.refresh_bound(root, nodes, names, focused, resources)
-            })
-            .unwrap_or_else(|_| {
-                tree.refresh_bound(
-                    self.root_widget.as_ref(),
-                    &self.layout.node_map,
-                    &self.bindings.semantic_node_names(&self.layout.node_map),
-                    self.focused_node,
-                    resources,
-                )
-            });
-        self.accessibility.semantic_tree = tree;
-        delta
-    }
-
-    /// The semantic tree with what each hosted component publishes.
-    #[cfg(feature = "model")]
-    fn refresh_semantic_tree_hosted(
-        &mut self,
-        resources: &[tilo_actions::ResourceSpec],
-    ) -> crate::a11y_tree::TreeDelta {
-        let components = crate::bound_dispatch::discover_cached_bound_resources(
-            self.root_widget.as_ref(),
-            &self.state.doc,
-            &self.actions.bound_resource_cache,
-            self.actions.resource_generation.get(),
-        )
-        .unwrap_or_default();
-        let mut tree = std::mem::take(&mut self.accessibility.semantic_tree);
-        let delta = self
-            .with_native_presentation(|root, nodes, focused, _, names| {
-                tree.refresh_components(root, nodes, names, focused, resources, &components)
-            })
-            .unwrap_or_else(|_| {
-                tree.refresh_components(
-                    self.root_widget.as_ref(),
-                    &self.layout.node_map,
-                    &self.bindings.semantic_node_names(&self.layout.node_map),
-                    self.focused_node,
-                    &self.collect_declared_resources(),
-                    &components,
-                )
-            });
-        self.accessibility.semantic_tree = tree;
-        delta
-    }
-
     pub fn semantic_tree(&self) -> &crate::a11y_tree::SemanticTree {
         &self.accessibility.semantic_tree
-    }
-
-    #[cfg(feature = "model")]
-    fn invoke_bound_semantic_action(
-        &mut self,
-        target: &crate::bound_dispatch::BoundActionTarget,
-        arg: Option<&str>,
-    ) -> Result<bool, String> {
-        let actor = tilo_actions::Actor::Member(self.local_author.clone());
-        let invocation = ResourceInvocation::new(&target.address.address, &actor).argument(arg);
-        match self.invoke_bound_target(target, &invocation) {
-            Ok(_) => Ok(true),
-            // The press waits for the person's yes: the device keeps it as its ask, and the
-            // window shows it.
-            Err(tilo_actions::ApiError::ConfirmationRequired) => {
-                let arguments = match arg {
-                    Some(value) => match value.strip_prefix(tilo_actions::ARGUMENTS_JSON_PREFIX) {
-                        Some(json) => crate::bound_dispatch::ControlContinuationArguments::Json(
-                            serde_json::from_str(json).map_err(|error| error.to_string())?,
-                        ),
-                        None => crate::bound_dispatch::ControlContinuationArguments::Text(
-                            value.to_owned(),
-                        ),
-                    },
-                    None => crate::bound_dispatch::ControlContinuationArguments::Immediate,
-                };
-                self.ask_through_device(
-                    &crate::bound_dispatch::local_target::LocalResourceTarget::Component(
-                        target.clone(),
-                    ),
-                    &target.address.address,
-                    &arguments,
-                    true,
-                )
-                .map(|_| true)
-                .map_err(|error| error.to_string())
-            }
-            Err(error) => Err(error.to_string()),
-        }
     }
 
     /// A [`Verb`](crate::a11y_tree::SemanticActionKind::Verb) routes through
@@ -2358,19 +2114,8 @@ impl App {
         let Some(action) = self.accessibility.semantic_tree.action(id, name).cloned() else {
             return Ok(false);
         };
-        #[cfg(feature = "model")]
-        if let Some(target) = self.accessibility.semantic_tree.bound_target(id, name) {
-            return self.invoke_bound_semantic_action(&target, arg);
-        }
         match action.kind {
-            SemanticActionKind::App(encoded) => {
-                if self.is_history_encoded_local(&encoded) {
-                    self.execute_history_encoded_local(&encoded)?;
-                    Ok(true)
-                } else {
-                    self.dispatch_encoded_semantic(encoded)
-                }
-            }
+            SemanticActionKind::App(encoded) => self.dispatch_encoded_semantic(encoded),
             #[cfg(feature = "model")]
             SemanticActionKind::AppDeferred { address } => {
                 if arg.is_some() {
@@ -2403,10 +2148,6 @@ impl App {
                 else {
                     return Ok(false);
                 };
-                if self.is_history_encoded_local(&encoded) {
-                    self.execute_history_encoded_local(&encoded)?;
-                    return Ok(true);
-                }
                 self.dispatch_encoded_semantic(encoded)
             }
             SemanticActionKind::Verb(verb) => {

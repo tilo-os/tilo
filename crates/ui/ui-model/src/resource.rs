@@ -11,14 +11,6 @@ pub use collab_types::document::{
 };
 pub use collab_types::person_workspace_of;
 pub mod capability;
-pub(crate) mod reads;
-pub mod stored;
-pub use stored::StoredResource;
-pub mod workspace;
 
 #[cfg(test)]
 mod replica_merge_tests;
-#[cfg(test)]
-mod workspace_answer_tests;
-#[cfg(test)]
-mod workspace_branch_tests;

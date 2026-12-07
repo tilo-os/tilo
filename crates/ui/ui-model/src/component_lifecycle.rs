@@ -1,7 +1,6 @@
 //! How a widget takes part in closing its window and components: unsaved work, persistence checkpoints,
 //! component close reports and deferred window close.
 
-use automerge::AutoCommit;
 /// A word a window says of its person ([`HearsElsewhere::say`]).
 pub use collab_types::presence::Said;
 use tilo_ui_base::{widget::Widget, widget::WindowCloseAdmission};
@@ -9,13 +8,6 @@ use tilo_ui_base::{widget::capability::capability, widget::capability::capabilit
 
 /// A widget owning components, documents or a window-close policy.
 pub trait ComponentLifecycle: Widget {
-    /// App-declared external document obligations.
-    fn unsaved_documents(&self, doc: &AutoCommit) -> Vec<crate::close_admission::UnsavedDocument> {
-        let mut out = Vec::new();
-        self.for_each_child(&mut |child| out.extend(unsaved_documents(child, doc)));
-        out
-    }
-
     /// Non-destructive persistence checkpoint. Never closes a wake scope or
     /// removes a tree; a failed host close must leave every child usable.
     fn checkpoint_components(&mut self) -> Vec<String> {
@@ -23,21 +15,6 @@ pub trait ComponentLifecycle: Widget {
             .into_iter()
             .flat_map(checkpoint_components)
             .collect()
-    }
-
-    /// What the components' checkpoint sent that the workspace has not answered yet, asked
-    /// each pass of a close without waiting ([`crate::close_admission::Settling`]).
-    #[doc(hidden)]
-    #[allow(
-        private_interfaces,
-        reason = "what a close waits on is the toolkit's own, asked only by its hosts"
-    )]
-    fn close_settling(&mut self) -> crate::close_admission::Settling {
-        let mut settling = crate::close_admission::Settling::default();
-        for child in self.children_mut() {
-            settling.join(close_settling(child));
-        }
-        settling
     }
 
     /// Only the host may call this after every checkpoint succeeded, without dispatching another
@@ -78,13 +55,6 @@ pub trait ComponentLifecycle: Widget {
         false
     }
 
-    /// The component this root component asked to show in its place
-    /// ([`AppComponent::take_replacement`](crate::application::AppComponent::take_replacement)), for
-    /// the host that mounted it.
-    fn take_replacement(&mut self) -> Option<crate::application::ComponentReplacement> {
-        None
-    }
-
     /// One-shot: the durability of this root component's record changed since this was last asked, and
     /// the root already synced with the new state.
     fn take_save_status_presentation(&mut self) -> bool {
@@ -99,25 +69,6 @@ pub fn take_save_status_presentation(widget: &mut dyn Widget) -> bool {
         .is_some_and(ComponentLifecycle::take_save_status_presentation)
 }
 
-/// The component `widget`'s own component asked to show in its place.
-pub fn take_replacement(
-    widget: &mut dyn Widget,
-) -> Option<crate::application::ComponentReplacement> {
-    capability_mut::<dyn ComponentLifecycle>(widget)?.take_replacement()
-}
-
-pub fn unsaved_documents(
-    widget: &dyn Widget,
-    doc: &AutoCommit,
-) -> Vec<crate::close_admission::UnsavedDocument> {
-    if let Some(lifecycle) = capability::<dyn ComponentLifecycle>(widget) {
-        return lifecycle.unsaved_documents(doc);
-    }
-    let mut out = Vec::new();
-    widget.for_each_child(&mut |child| out.extend(unsaved_documents(child, doc)));
-    out
-}
-
 /// Checkpoint every component under `widget`; returns the errors.
 pub fn checkpoint_components(widget: &mut dyn Widget) -> Vec<String> {
     if let Some(lifecycle) = capability_mut::<dyn ComponentLifecycle>(&mut *widget) {
@@ -128,19 +79,6 @@ pub fn checkpoint_components(widget: &mut dyn Widget) -> Vec<String> {
         .into_iter()
         .flat_map(checkpoint_components)
         .collect()
-}
-
-/// What the checkpoint of every component under `widget` sent that the workspace has not answered
-/// yet.
-pub fn close_settling(widget: &mut dyn Widget) -> crate::close_admission::Settling {
-    if let Some(lifecycle) = capability_mut::<dyn ComponentLifecycle>(&mut *widget) {
-        return lifecycle.close_settling();
-    }
-    let mut settling = crate::close_admission::Settling::default();
-    for child in widget.children_mut() {
-        settling.join(close_settling(child));
-    }
-    settling
 }
 
 pub fn finish_admitted_close(

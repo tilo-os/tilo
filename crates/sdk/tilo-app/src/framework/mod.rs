@@ -11,11 +11,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dev_reload;
-mod emoji;
 pub mod mount;
-mod people;
 mod profile;
-mod settings;
 // The harnesses that stand in for a device run where the native presentation does.
 // The test drives open native windows, which the browser has not got.
 #[cfg(not(target_arch = "wasm32"))]

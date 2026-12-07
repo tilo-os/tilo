@@ -266,9 +266,7 @@ fn interaction_address(
 }
 
 fn resource_of(id: &tilo_ui_base::a11y::SemanticId) -> std::borrow::Cow<'_, str> {
-    let id = crate::a11y_tree::component_resource(id)
-        .or_else(|| id.as_str().strip_prefix("r:"))
-        .unwrap_or(id.as_str());
+    let id = id.as_str().strip_prefix("r:").unwrap_or(id.as_str());
     tilo_actions::logical_resource_id(id)
 }
 

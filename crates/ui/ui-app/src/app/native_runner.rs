@@ -2647,11 +2647,8 @@ impl AppHandler {
         // Every widget's box before a relayout that rebuilds nothing, and
         // what says whether the layout pass rebuilt or resized: a frame
         // whose only moves are scrolls this window copies stays sparse.
-        let boxes_before = (!structure_rebuilt
-            && app.layout.layout_dirty
-            && app.app_live()
-            && app.close_admission.dialog.is_none())
-        .then(|| tilo_ui_base::damage::widget_boxes(app.root_widget.as_ref()));
+        let boxes_before = (!structure_rebuilt && app.layout.layout_dirty)
+            .then(|| tilo_ui_base::damage::widget_boxes(app.root_widget.as_ref()));
         let layout_before = (app.layout.rebuilds, app.layout.last_layout_logical);
         let layout_phase = slow_event::phase("layout");
         let Some((geometry_changed, t_compute_us, t_apply_us)) = run_layout_pass(
@@ -2771,8 +2768,7 @@ impl AppHandler {
         // nor under layers the widgets' damage does not describe is drawn only where its damage
         // needs it (`tilo_ui_base::draw_cull`). A worker that would have to draw such a frame
         // whole refuses it, and the next frame is drawn whole.
-        let culls =
-            !full_redraw_required && !self.top_layer_drawn && app.history_widget().is_none();
+        let culls = !full_redraw_required && !self.top_layer_drawn;
         // While a view pans, the frame is drawn as layers instead of culled:
         // its worker copies what the pan keeps of the view and rasterises
         // only what it uncovered, under chrome it keeps too.
@@ -2982,10 +2978,9 @@ impl AppHandler {
             if full_redraw_required {
                 offers.clear();
             }
-            let history = app.history_widget();
             let planned = tilo_ui_base::scroll_copy::plan(
                 &offers,
-                &std::iter::once(root).chain(history).collect::<Vec<_>>(),
+                &[root],
                 f64::from(scale_factor),
                 (width, height),
             );
@@ -4023,9 +4018,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         // gone.  This also makes the ordering explicit instead of relying on
         // AppHandler field-drop order.
         self.a11y_adapter = None;
-        if !self.app.close_admission.admitted {
-            self.app.autosave_flush();
-        }
+        self.app.autosave_flush();
         self.app.close_native_content();
         self.close_audience_presentation();
         for surface in &mut self.floating_windows {
@@ -4071,14 +4064,6 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         {
             let _input = slow_event::phase("input_backlog");
             self.route_input_backlog(true);
-        }
-        #[cfg(feature = "model")]
-        {
-            self.app.service_close_admission();
-        }
-        if self.app.finish_close_if_ready() {
-            self.closing.set(true);
-            return;
         }
         // The workspace's join the window showed its loading state for is
         // over: save what it holds and leave the loop, keeping the window, so
@@ -4462,26 +4447,18 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         if app.forget_replaced_widgets() {
             request_primary_redraw();
         }
-
-        #[cfg(feature = "model")]
-        {
-            app.drain_local_input_capture();
-        }
-        let scheduled_deadline = crate::close_admission::wake_deadline(
-            app.root_widget
-                .next_wake_deadline()
-                .into_iter()
-                .chain(self.touch_pointer.long_press_deadline())
-                .chain(app.model_deadline())
-                .chain(
-                    app.presence_ctx
-                        .interaction_next_wake_deadline(tilo_process_services::time::now()),
-                )
-                .chain(app.accessibility.zoom.deadline())
-                .min(),
-            app.close_admission.waiting(),
-            tilo_process_services::time::now(),
-        );
+        let scheduled_deadline = app
+            .root_widget
+            .next_wake_deadline()
+            .into_iter()
+            .chain(self.touch_pointer.long_press_deadline())
+            .chain(app.model_deadline())
+            .chain(
+                app.presence_ctx
+                    .interaction_next_wake_deadline(tilo_process_services::time::now()),
+            )
+            .chain(app.accessibility.zoom.deadline())
+            .min();
         let scheduled_due = scheduled_deadline
             .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         if scheduled_due {
@@ -4510,21 +4487,18 @@ impl ApplicationHandler<UserEvent> for AppHandler {
 
         // The poll above already ran. Re-read what it published so a deadline
         // that is still in the past does not schedule a frame-rate follow-up.
-        let scheduled_deadline = crate::close_admission::wake_deadline(
-            app.root_widget
-                .next_wake_deadline()
-                .into_iter()
-                .chain(self.touch_pointer.long_press_deadline())
-                .chain(app.model_deadline())
-                .chain(
-                    app.presence_ctx
-                        .interaction_next_wake_deadline(tilo_process_services::time::now()),
-                )
-                .chain(app.accessibility.zoom.deadline())
-                .min(),
-            app.close_admission.waiting(),
-            tilo_process_services::time::now(),
-        );
+        let scheduled_deadline = app
+            .root_widget
+            .next_wake_deadline()
+            .into_iter()
+            .chain(self.touch_pointer.long_press_deadline())
+            .chain(app.model_deadline())
+            .chain(
+                app.presence_ctx
+                    .interaction_next_wake_deadline(tilo_process_services::time::now()),
+            )
+            .chain(app.accessibility.zoom.deadline())
+            .min();
         let widget_still_due = !scheduled_due
             && scheduled_deadline
                 .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
@@ -5356,9 +5330,7 @@ impl App {
         // 259 ms between `app-construct-end` and `primary-window-created`
         // with nothing in the startup file to say where.
         tilo_startup_metrics::mark("run-start");
-        self.prepare_native_presentation(crate::host_chrome::HostChrome::current(
-            self.input.platform,
-        ));
+        self.present_history_in_header();
         tilo_startup_metrics::mark("run-presentation-prepared");
         tilo_process_services::process::native::install_default_if_unset(
             self.window.app_id.as_deref(),
@@ -5552,46 +5524,9 @@ impl App {
             }
         }
         drop(settings_watch);
-        #[cfg(feature = "model")]
-        {
-            self.keep_last_writes(&wake_rx);
-        }
         // The app is dropped before the process ends, and the settings it changed are kept.
         drop(self);
         crate::storage::flush_settings_writes();
-    }
-
-    #[cfg(feature = "model")]
-    /// Wait, as a process with no window ends, until its workspace took what the app wrote:
-    /// the workspace keeps the only copy. A window's close waits on the same barrier off its
-    /// frame; with no frame to keep, this waits here. It stops once the workspace answered, said
-    /// no, or the connection to it is gone.
-    pub(super) fn keep_last_writes(
-        &mut self,
-        wake_rx: &std::sync::mpsc::Receiver<tilo_process_services::wake::WakeEvent>,
-    ) {
-        self.close_admission.barrier.wanted = true;
-        loop {
-            {
-                let _entry = self.enter_wake_scope();
-                self.wake_unshown();
-            }
-            if let Err(reason) = self.watch_barrier() {
-                tracing::warn!(%reason, "the workspace did not take what a process with no window wrote last");
-                return;
-            }
-            let barrier = &self.close_admission.barrier;
-            if barrier.pending.is_none() && !barrier.wanted {
-                return;
-            }
-            if !self.collaboration.manager.is_connected() {
-                tracing::warn!(
-                    "a process with no window ends with its last writes unsent: its workspace is not connected"
-                );
-                return;
-            }
-            let _ = wake_rx.recv_timeout(tilo_process_services::time::Duration::from_millis(20));
-        }
     }
 
     /// The window this app is shown in, on the loop `proxy` wakes: its wake

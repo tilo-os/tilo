@@ -283,12 +283,6 @@ pub(super) struct TreeGeneration {
 pub(super) struct TreeWalks {
     /// What control availability was last pushed into the tree from.
     pub(super) availability: Option<AvailabilityWalk>,
-    /// What the document routes were last reconciled against.
-    #[cfg(feature = "model")]
-    pub(super) routes: Option<RouteInputs>,
-    /// What the last walk for History surfaces in the tree read and found.
-    #[cfg(feature = "model")]
-    pub(super) history: Option<HistoryWalk>,
 }
 
 /// Every input of pushing control availability into the tree.
@@ -308,54 +302,6 @@ pub(super) struct AvailabilityWalk {
     /// (`ActionRuntime::last_control_availability`) as the walk left it:
     /// anything that drops it asks for the walk again.
     pub(super) controls: Option<(super::ResourceCacheKey, u64)>,
-    /// The bound components' resources could not be read: their controls
-    /// are refreshed again on the next frame.
-    pub(super) unread: bool,
-}
-
-/// Every input of reconciling the document routes with the tree.
-#[cfg(feature = "model")]
-#[derive(PartialEq)]
-pub(super) struct RouteInputs {
-    pub(super) tree: TreeGeneration,
-    pub(super) observation: Option<::collaboration::AcceptedRoute>,
-    pub(super) autosave_generation: u64,
-    pub(super) document: (Vec<automerge::ChangeHash>, usize),
-}
-
-/// What the last walk for History surfaces read and found.
-#[cfg(feature = "model")]
-pub(super) struct HistoryWalk {
-    pub(super) tree: TreeGeneration,
-    pub(super) status: Option<crate::widget::WindowStatus>,
-    /// The tree holds History surfaces, which the next walk looks at again
-    /// when anything they read moved since: news reached one
-    /// ([`crate::history_mode::news`]), the document, whether the window is
-    /// narrow, or one needed a refresh.
-    pub(super) embedded: bool,
-    /// The window's own History found the root it registered.
-    pub(super) root_valid: bool,
-    /// What the surfaces read, as this walk read it.
-    pub(super) surfaces: HistorySurfaceInputs,
-    /// A surface needed a refresh.
-    pub(super) needed: bool,
-}
-
-/// What History surfaces read besides the tree and the window's status.
-#[cfg(feature = "model")]
-#[derive(PartialEq)]
-pub(super) struct HistorySurfaceInputs {
-    pub(super) news: u64,
-    pub(super) document: (Vec<automerge::ChangeHash>, usize),
-    pub(super) narrow: bool,
-}
-
-#[cfg(feature = "model")]
-impl HistoryWalk {
-    /// Whether the surfaces this walk found need looking at again.
-    pub(super) fn surfaces_owed(&self, inputs: &HistorySurfaceInputs) -> bool {
-        self.embedded && (self.needed || self.surfaces != *inputs)
-    }
 }
 
 /// Input modality, gesture, cursor, and tooltip state.
@@ -483,12 +429,6 @@ pub(super) struct ActionRuntime {
     #[cfg(feature = "model")]
     pub(super) resource_cache: RefCell<Option<ResourceCache>>,
     #[cfg(feature = "model")]
-    pub(super) bound_resource_cache: crate::bound_dispatch::BoundResourceCache,
-    #[cfg(feature = "model")]
-    pub(super) bound_document_sync: Option<super::bound_document_sync::BoundDocumentSync>,
-    #[cfg(feature = "model")]
-    pub(super) bound_publication: crate::bound_dispatch::BoundPublication,
-    #[cfg(feature = "model")]
     pub(super) last_published_bound_route: Option<::collaboration::AcceptedRoute>,
     /// Publication refusals already logged, so a surface refused on every
     /// frame logs each distinct reason once rather than at frame rate.
@@ -524,11 +464,6 @@ pub(super) struct ActionRuntime {
     #[cfg(feature = "model")]
     pub(super) local_document_directory_pins:
         Vec<std::rc::Weak<super::action_directory_snapshot::LocalDocumentDirectoryPin>>,
-    #[cfg(feature = "model")]
-    pub(super) bound_invocations: std::collections::HashMap<
-        tilo_actions::InvocationId,
-        crate::bound_dispatch::BoundActionTarget,
-    >,
     #[cfg(feature = "model")]
     pub(super) local_resource_cache: RefCell<Option<LocalResourceCache>>,
     #[cfg(feature = "model")]
@@ -592,10 +527,6 @@ pub(super) struct ActionRuntime {
     /// caused in the app has landed ([`tilo_process_services::wake::WakeHandle::owe`]).
     #[cfg(feature = "model")]
     pub(super) held_answers: Vec<(u64, tilo_actions::InvocationUpdate)>,
-    /// The held answers wait for a record's route still joining: the pass
-    /// that finds it joined asks for the sync that answers them.
-    #[cfg(feature = "model")]
-    pub(super) answers_await_route: bool,
     /// Operations started from this window rather than by the broker.
     pub(super) local_invocations:
         std::collections::HashMap<tilo_actions::InvocationId, LocalInvocation>,
@@ -665,13 +596,8 @@ pub(super) struct HeldOwnInvocation {
 }
 
 impl ActionRuntime {
-    /// Whether a call of a hosted component's action still runs. Only Tilo's model hosts one.
     pub(super) fn bound_calls_running(&self) -> bool {
-        #[cfg(feature = "model")]
-        let running = !self.bound_invocations.is_empty();
-        #[cfg(not(feature = "model"))]
-        let running = false;
-        running
+        false
     }
 
     pub(super) fn new() -> Self {
@@ -696,12 +622,6 @@ impl ActionRuntime {
             #[cfg(feature = "model")]
             resource_cache: RefCell::new(None),
             #[cfg(feature = "model")]
-            bound_resource_cache: crate::bound_dispatch::BoundResourceCache::default(),
-            #[cfg(feature = "model")]
-            bound_document_sync: None,
-            #[cfg(feature = "model")]
-            bound_publication: crate::bound_dispatch::BoundPublication::default(),
-            #[cfg(feature = "model")]
             last_published_bound_route: None,
             #[cfg(feature = "model")]
             refusals_logged: RefusalLog::default(),
@@ -720,8 +640,6 @@ impl ActionRuntime {
             action_directory_learnt: false,
             #[cfg(feature = "model")]
             local_document_directory_pins: Vec::new(),
-            #[cfg(feature = "model")]
-            bound_invocations: std::collections::HashMap::new(),
             #[cfg(feature = "model")]
             local_resource_cache: RefCell::new(None),
             #[cfg(feature = "model")]
@@ -757,8 +675,6 @@ impl ActionRuntime {
             awaited_resolutions: Vec::new(),
             #[cfg(feature = "model")]
             held_answers: Vec::new(),
-            #[cfg(feature = "model")]
-            answers_await_route: false,
             local_invocations: std::collections::HashMap::new(),
             #[cfg(feature = "model")]
             started_window_invocation: None,
@@ -944,10 +860,6 @@ pub(super) struct CollaborationRuntime {
     /// What the primary route's end-to-end encrypted channel lets this
     /// device do, as last reported; `None` before the first report.
     pub(super) key_access: Option<::collaboration::KeyAccessState>,
-    /// What the window's status line last said about the connection: a
-    /// join held up, refused or lost changes it without changing the
-    /// window's model.
-    pub(super) shown_sync_status: Option<String>,
     /// The connection was ready when it last changed: only a connection that had answered the
     /// window can take what it owed away, never one still joining at the start.
     pub(super) was_ready: bool,
@@ -983,7 +895,6 @@ impl CollaborationRuntime {
             manager,
             delivery,
             key_access: None,
-            shown_sync_status: None,
             was_ready: false,
             held_requests: std::collections::VecDeque::new(),
             members_request: None,

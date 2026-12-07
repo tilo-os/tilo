@@ -70,7 +70,7 @@
 //!
 //! Applications and their components ([`application`]), the resources a component keeps
 //! ([`resource`], [`state`]) and the actions bound to them ([`bound_dispatch`]), search
-//! ([`search`]), history and undo ([`history_mode`], [`history_source`], [`undo`]), the view a window
+//! ([`search`]), history and undo ([`history_source`], [`undo`]), the view a window
 //! restores ([`view`]), the accessibility tree read from all of it ([`a11y_tree`]), and the widgets
 //! that host an app ([`widget`]). It sits on the toolkit (`tilo-ui`), which knows none of it.
 
@@ -86,13 +86,6 @@
 
 extern crate self as tilo_ui_model;
 
-#[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "shared support is compiled by library and integration tests whose consumers intentionally use different subsets"
-)]
-#[path = "../../ui-app/tests/support/application.rs"]
-pub(crate) mod application_test_support;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod widget;
@@ -119,8 +112,6 @@ pub mod action_locus;
 /// The document action host behind the framework's dispatcher. Apps submit edits through the framework,
 /// never through this host.
 #[doc(hidden)]
-pub mod local_dispatch;
-pub mod local_document_action;
 pub use action_locus::ActionUiRoute;
 /// The client a window asks the device's own read over: the action line this process's launcher
 /// handed it ([`install_window_line`]), as the app `app`, else the client this thread has (a
@@ -152,15 +143,12 @@ pub fn install_window_line(
 ) {
     let _ = WINDOW_LINE.set((line, workspace));
 }
-pub mod close_admission;
 pub mod component_lifecycle;
 pub mod device_local_api;
 pub mod harness_device;
-pub mod history_mode;
 pub mod history_source;
 pub mod host_chrome;
 pub mod launch_error;
-pub mod owner_wake;
 pub mod resource;
 pub mod save_status;
 pub mod search;
@@ -200,10 +188,6 @@ pub use {widget::AppCommand, widget::AppWidget, widget::IconDescriptor};
 // a `HistoryEntry` without a direct dependency on the collab-types crate.
 pub use history_source::groups as history_groups;
 pub use widget::history::author_face;
-pub use {
-    history_mode::HistoryController, history_mode::HistoryError, history_mode::HistoryResource,
-    history_mode::HistorySnapshot, history_mode::PreviewSide, history_mode::RestoreReview,
-};
 pub use {
     history_source::ActivityBrief, history_source::ActivityBriefAction,
     history_source::ActivityDigest, history_source::ActivityNarrator,
@@ -257,9 +241,7 @@ pub use {
 };
 pub mod application;
 pub mod application_view;
-pub mod bound_dispatch;
 pub mod invocation_scope;
-pub mod semantic_document_read;
 /// The host chrome's window bars, menus and jump tasks, for the tests above the toolkit that
 /// drive them through an app.
 #[cfg(any(test, feature = "test-support"))]
@@ -280,14 +262,3 @@ pub mod host_chrome_testing {
 pub mod host_chrome_macos_testing {
     pub use crate::host_chrome::macos::{ChromeRequest, MacChrome};
 }
-
-// Tests of the toolkit's control ownership and manual widgets that drive the model above them.
-#[cfg(test)]
-#[path = "control_domain/lifecycle_tests.rs"]
-mod control_domain_lifecycle_tests;
-#[cfg(test)]
-#[path = "control_domain/tests.rs"]
-mod control_domain_tests;
-#[cfg(test)]
-#[path = "widget/manual/ownership_tests.rs"]
-mod widget_manual_ownership_tests;

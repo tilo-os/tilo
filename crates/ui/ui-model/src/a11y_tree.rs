@@ -37,12 +37,7 @@ mod reading_order;
 mod component_nodes;
 #[path = "a11y_tree/pointed.rs"]
 mod pointed;
-use component_nodes::ComponentNodes;
 
-/// What a refresh builds a component's nodes from: a bound component's published resources. Only the
-/// model has bound components; without it there is none to pass.
-type ComponentSnapshot = crate::bound_dispatch::BoundResourceSnapshot;
-pub(crate) use component_nodes::component_resource;
 use node_identity::WidgetNodeMap;
 use reading_order::ReadingOrder;
 use tilo_ui_base::a11y::SemanticId;
@@ -247,8 +242,6 @@ pub struct SemanticTree {
     /// action name)`.
     prompted: PromptedMap,
     duplicate_ids: Vec<SemanticId>,
-    /// Each bound component's resource nodes, in reading order after `order`.
-    components: Vec<ComponentNodes>,
     /// What each widget's synthetic children built at the last refresh, by the child's id: the next
     /// refresh moves over the nodes of those it is handed again unchanged.
     retained: RetainedMap,
@@ -290,7 +283,6 @@ impl SemanticTree {
             root,
             prompted: HashMap::new(),
             duplicate_ids: Vec::new(),
-            components: Vec::new(),
             retained: RetainedMap::default(),
         }
     }
@@ -312,7 +304,7 @@ impl SemanticTree {
         focused: Option<TaffyNodeId>,
         resources: &[ResourceSpec],
     ) -> TreeDelta {
-        self.refresh_impl::<false>(root, node_map, None, focused, resources, &[], false)
+        self.refresh_impl::<false>(root, node_map, None, focused, resources, false)
     }
     pub fn refresh_bound(
         &mut self,
@@ -322,15 +314,7 @@ impl SemanticTree {
         focused: Option<TaffyNodeId>,
         resources: &[ResourceSpec],
     ) -> TreeDelta {
-        self.refresh_impl::<true>(
-            root,
-            node_map,
-            Some(admitted),
-            focused,
-            resources,
-            &[],
-            false,
-        )
+        self.refresh_impl::<true>(root, node_map, Some(admitted), focused, resources, false)
     }
     /// Build only the durable semantic subtree consumed by action publication.
     pub fn refresh_action_projection(
@@ -340,49 +324,9 @@ impl SemanticTree {
         admitted: &AdmittedNodeNames,
         focused: Option<TaffyNodeId>,
     ) -> TreeDelta {
-        self.refresh_impl::<true>(root, node_map, Some(admitted), focused, &[], &[], true)
+        self.refresh_impl::<true>(root, node_map, Some(admitted), focused, &[], true)
     }
 
-    pub fn refresh_components(
-        &mut self,
-        root: &dyn Widget,
-        node_map: &HashMap<TaffyNodeId, *mut dyn Widget>,
-        admitted: &AdmittedNodeNames,
-        focused: Option<TaffyNodeId>,
-        resources: &[ResourceSpec],
-        components: &[ComponentSnapshot],
-    ) -> TreeDelta {
-        self.refresh_impl::<true>(
-            root,
-            node_map,
-            Some(admitted),
-            focused,
-            resources,
-            components,
-            false,
-        )
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn bound_actions_for_test(
-        &self,
-    ) -> Vec<(SemanticId, crate::bound_dispatch::BoundActionTarget)> {
-        self.components
-            .iter()
-            .flat_map(|component| &component.bound_actions)
-            .map(|((id, _), target)| (id.clone(), target.clone()))
-            .collect()
-    }
-    pub fn bound_target(
-        &self,
-        id: &SemanticId,
-        action: &str,
-    ) -> Option<crate::bound_dispatch::BoundActionTarget> {
-        let key = (id.clone(), action.to_owned());
-        self.components
-            .iter()
-            .find_map(|component| component.bound_actions.get(&key))
-            .cloned()
-    }
     fn refresh_impl<const BOUND: bool>(
         &mut self,
         root: &dyn Widget,
@@ -390,7 +334,6 @@ impl SemanticTree {
         admitted: Option<&AdmittedNodeNames>,
         focused: Option<TaffyNodeId>,
         resources: &[ResourceSpec],
-        components: &[ComponentSnapshot],
         actions_only: bool,
     ) -> TreeDelta {
         let ptr_to_taffy = WidgetNodeMap::new::<BOUND>(root, node_map, admitted);
@@ -430,42 +373,9 @@ impl SemanticTree {
                 admitted,
                 focused,
                 resources,
-                components,
                 actions_only,
             );
         }
-
-        let mut previous = std::mem::take(&mut self.components)
-            .into_iter()
-            .map(Some)
-            .collect::<Vec<_>>();
-        let mut next_components = Vec::with_capacity(components.len());
-        let mut reused: Vec<bool> = Vec::with_capacity(components.len());
-        let mut updates = TreeDelta::default();
-        for component in components {
-            let kept = previous
-                .iter_mut()
-                .find_map(|slot| slot.take_if(|nodes| nodes.built_from(component)));
-            let kept = kept.or_else(|| {
-                if actions_only {
-                    return None;
-                }
-                let slot = previous.iter_mut().find(|slot| {
-                    slot.as_ref()
-                        .is_some_and(|nodes| nodes.same_owner(component))
-                })?;
-                let delta = slot.as_mut()?.update(component)?;
-                updates.added.extend(delta.added);
-                updates.removed.extend(delta.removed);
-                updates.updated.extend(delta.updated);
-                slot.take()
-            });
-            reused.push(kept.is_some());
-            let nodes = kept.unwrap_or_else(|| ComponentNodes::build(component));
-            root_children.extend(nodes.roots().iter().cloned());
-            next_components.push(nodes);
-        }
-        let previous = previous.into_iter().flatten().collect::<Vec<_>>();
 
         builder.nodes.insert(
             root_id.clone(),
@@ -489,39 +399,15 @@ impl SemanticTree {
         );
 
         if actions_only && builder.ambiguous_projection {
-            let mut restored = previous;
-            restored.extend(
-                next_components
-                    .into_iter()
-                    .zip(reused)
-                    .filter_map(|(component, reused)| reused.then_some(component)),
-            );
-            self.components = restored;
-            return self.refresh_impl::<BOUND>(
-                root, node_map, admitted, focused, resources, components, false,
-            );
+            return self.refresh_impl::<BOUND>(root, node_map, admitted, focused, resources, false);
         }
         let stale = self.stale_nodes(&builder);
-        let mut delta = Sections {
-            nodes: &self.nodes,
-            components: &previous,
-        }
-        .diff(
+        let delta = Sections { nodes: &self.nodes }.diff(
             &Sections {
                 nodes: &builder.nodes,
-                components: &next_components,
             },
-            &reused,
             &stale,
         );
-        if !updates.added.is_empty() || !updates.removed.is_empty() || !updates.updated.is_empty() {
-            delta.added.extend(updates.added);
-            delta.removed.extend(updates.removed);
-            delta.updated.extend(updates.updated);
-            delta.added.compact_sort();
-            delta.removed.compact_sort();
-            delta.updated.compact_sort();
-        }
 
         // The carried nodes are present and unchanged in both frames, in no
         // list of the delta. Where they are most of the tree (a keystroke),
@@ -543,16 +429,11 @@ impl SemanticTree {
             self.nodes = nodes;
         }
 
-        let mut duplicate_ids = builder.duplicate_ids;
-        for component in &next_components {
-            duplicate_ids.extend(component.duplicate_ids.iter().cloned());
-        }
         self.retained = builder.retained;
         self.order = builder.order;
         self.root = root_id;
         self.prompted = builder.prompted;
-        self.duplicate_ids = duplicate_ids;
-        self.components = next_components;
+        self.duplicate_ids = builder.duplicate_ids;
         delta
     }
 
@@ -619,26 +500,14 @@ impl SemanticTree {
     /// replaced them.
     #[cfg(test)]
     fn diff(&self, next: &NodeMap) -> TreeDelta {
-        Sections {
-            nodes: &self.nodes,
-            components: &[],
-        }
-        .diff(
-            &Sections {
-                nodes: next,
-                components: &[],
-            },
-            &[],
+        Sections { nodes: &self.nodes }.diff(
+            &Sections { nodes: next },
             &self.nodes.keys().cloned().collect::<Vec<_>>(),
         )
     }
 
     fn all_nodes(&self) -> impl Iterator<Item = &SemanticNode> {
-        self.nodes.values().chain(
-            self.components
-                .iter()
-                .flat_map(|component| component.nodes.values()),
-        )
+        self.nodes.values()
     }
 
     pub fn root(&self) -> &SemanticId {
@@ -646,11 +515,7 @@ impl SemanticTree {
     }
 
     pub fn node(&self, id: &SemanticId) -> Option<&SemanticNode> {
-        self.nodes.get(id).or_else(|| {
-            self.components
-                .iter()
-                .find_map(|component| component.nodes.get(id))
-        })
+        self.nodes.get(id)
     }
 
     /// The nodes showing the item `item` of its app's collection ([`SemanticNode::item`]), in reading
@@ -667,10 +532,7 @@ impl SemanticTree {
 
     /// Includes the root.
     pub fn len(&self) -> usize {
-        self.components
-            .iter()
-            .map(|component| component.nodes.len())
-            .fold(self.nodes.len(), usize::saturating_add)
+        self.nodes.len()
     }
 
     /// Whether the tree has only the root.
@@ -680,15 +542,7 @@ impl SemanticTree {
 
     /// Stable DFS reading order.
     pub fn iter(&self) -> impl Iterator<Item = &SemanticNode> {
-        self.order
-            .iter()
-            .filter_map(move |id| self.nodes.get(id))
-            .chain(self.components.iter().flat_map(|component| {
-                component
-                    .order()
-                    .iter()
-                    .filter_map(move |id| component.nodes.get(id))
-            }))
+        self.order.iter().filter_map(move |id| self.nodes.get(id))
     }
 
     /// Duplicate durable keys are never silently accepted as stable identity.
@@ -888,11 +742,6 @@ impl SemanticTree {
         let key = (id.clone(), name.to_string());
         self.prompted
             .get(&key)
-            .or_else(|| {
-                self.components
-                    .iter()
-                    .find_map(|component| component.prompted.get(&key))
-            })
             .and_then(|spec| spec.build_text(arg))
     }
 }
@@ -1063,43 +912,26 @@ impl Synthetic {
     }
 }
 
-/// One frame's nodes as the tree keeps them: the widget and declared-resource nodes, and each bound
-/// component's.
 struct Sections<'a> {
     nodes: &'a NodeMap,
-    components: &'a [ComponentNodes],
 }
 
 impl Sections<'_> {
     fn get(&self, id: &SemanticId) -> Option<&SemanticNode> {
-        self.nodes.get(id).or_else(|| {
-            self.components
-                .iter()
-                .find_map(|component| component.nodes.get(id))
-        })
+        self.nodes.get(id)
     }
 
     /// What changed from these (the last frame's) to `next`.
-    fn diff(&self, next: &Sections<'_>, reused: &[bool], stale: &[SemanticId]) -> TreeDelta {
+    fn diff(&self, next: &Sections<'_>, stale: &[SemanticId]) -> TreeDelta {
         let mut delta = TreeDelta::default();
-        let rebuilt = next
-            .components
-            .iter()
-            .zip(reused)
-            .filter(|(_, reused)| !**reused)
-            .flat_map(|(component, _)| &component.nodes);
-        for (id, node) in next.nodes.iter().chain(rebuilt) {
+        for (id, node) in next.nodes {
             match self.get(id) {
                 None => delta.added.push(id.clone()),
                 Some(prev) if !prev.same_exported_content(node) => delta.updated.push(id.clone()),
                 Some(_) => {}
             }
         }
-        let gone = self
-            .components
-            .iter()
-            .flat_map(|component| component.nodes.keys());
-        for id in stale.iter().chain(gone) {
+        for id in stale {
             if next.get(id).is_none() {
                 delta.removed.push(id.clone());
             }

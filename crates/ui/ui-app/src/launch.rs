@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 #[cfg(feature = "host")]
 use crate::App;
-use crate::headless::{self, Driver};
+use crate::headless;
+#[cfg(feature = "host")]
+use crate::headless::Driver;
 use tilo_ui_base::Theme;
 
 #[cfg(any(feature = "host", all(target_os = "android", feature = "native")))]
@@ -24,9 +26,9 @@ mod window_join;
 #[cfg(feature = "host")]
 pub use window_join::window_gives_place;
 #[cfg(feature = "host")]
-use window_join::{Unbuilt, construct_native, dispatch_live, live_native, native_connection};
-#[cfg(feature = "host")]
 pub(crate) use window_join::{WindowBuild, dispatch_window, dispatch_window_arrived};
+#[cfg(feature = "host")]
+use window_join::{dispatch_live, live_native, native_connection};
 
 /// Hand the first window of this process, which is its own launcher, the connection it made for
 /// it, as a launcher in another process hands a process it starts its connections: a phone, which
@@ -111,17 +113,6 @@ macro_rules! android_main {
 /// Viewport a driven frame lays out at unless a spec overrides it. Matches the
 /// default `--shots` viewport so a driven frame and a screenshot agree.
 pub const DEFAULT_VIEWPORT: (u32, u32) = (1280, 800);
-
-/// Explicit runner authority/presentation preparation; application metadata is never authority.
-#[cfg(feature = "model")]
-pub type ComponentHostPreparer =
-    fn(
-        &crate::application::ApplicationDefinition,
-        &LaunchArgs,
-    ) -> Result<crate::application::PreparedComponentInputs, LaunchError>;
-
-/// Drive a mounted capture through its normal actions/input before rendering.
-pub type ComponentCaptureScenario = fn(&mut Driver, &LaunchArgs) -> Result<(), LaunchError>;
 
 #[cfg(feature = "model")]
 type ViewportFactory = fn(&LaunchArgs) -> (u32, u32);
@@ -249,10 +240,7 @@ impl LaunchArgs {
 #[cfg(feature = "model")]
 #[derive(Clone)]
 pub struct LaunchSpec {
-    definition: Option<&'static crate::application::ApplicationDefinition>,
-    mount: Option<&'static dyn crate::mount::Mounted>,
-    component_host: Option<ComponentHostPreparer>,
-    component_capture_scenario: Option<ComponentCaptureScenario>,
+    mount: &'static dyn crate::mount::Mounted,
     component_native_services: bool,
     app_id: &'static str,
     shot_viewport: ViewportFactory,
@@ -284,38 +272,12 @@ impl LaunchSpec {
         (self.runtime_attachment)(args)
     }
 
-    /// Adapt one common application definition. A runner must install an explicit host.
-    pub fn from_definition(definition: &'static crate::application::ApplicationDefinition) -> Self {
-        Self {
-            definition: Some(definition),
-            mount: None,
-            component_host: None,
-            component_capture_scenario: None,
-            component_native_services: false,
-            app_id: definition.app_id(),
-            shot_viewport: |_| DEFAULT_VIEWPORT,
-            command_handler: None,
-            headless_enabled: true,
-            runtime_attachment: |_| true,
-            allowed_flags: &[],
-            allowed_options: &[],
-            allowed_live_flags: &[],
-            allowed_live_options: &[],
-            max_positionals: 0,
-            scenarios: &[],
-            host_sources: &[],
-        }
-    }
-
     /// A window that mounts the view of an app instance and keeps no record of its own: the
     /// launch takes no application definition and opens no store.
     #[must_use]
     pub fn mounted(mount: &'static dyn crate::mount::Mounted) -> Self {
         Self {
-            definition: None,
-            mount: Some(mount),
-            component_host: None,
-            component_capture_scenario: None,
+            mount,
             component_native_services: false,
             app_id: mount.app_id(),
             shot_viewport: |_| DEFAULT_VIEWPORT,
@@ -332,34 +294,22 @@ impl LaunchSpec {
         }
     }
 
-    /// The mount this specification launches, when it launches one.
+    /// The mount this specification launches.
     #[must_use]
     pub fn mount(&self) -> Option<&'static dyn crate::mount::Mounted> {
-        self.mount
+        Some(self.mount)
     }
 
-    /// The scenarios this launch may name: the mount's, or the ones a definition's app declared.
+    /// The scenarios this launch may name.
     #[must_use]
     pub fn declared_scenarios(&self) -> &'static [&'static str] {
-        match self.mount {
-            Some(mount) => mount.scenarios(),
-            None => self.scenarios,
-        }
+        self.mount.scenarios()
     }
 
     /// The viewport a capture is drawn at when `--viewport` names none.
     #[must_use]
     pub fn viewport(&self, args: &LaunchArgs) -> (u32, u32) {
-        match self.mount {
-            Some(mount) => mount.shot_viewport(args.scenario.as_deref()),
-            None => (self.shot_viewport)(args),
-        }
-    }
-
-    /// The application this specification launches, when it launches a definition's.
-    #[must_use]
-    pub fn definition(&self) -> Option<&'static crate::application::ApplicationDefinition> {
-        self.definition
+        self.mount.shot_viewport(args.scenario.as_deref())
     }
 
     /// The id of the app this specification launches.
@@ -368,39 +318,11 @@ impl LaunchSpec {
         self.app_id
     }
 
-    #[must_use]
-    pub fn component_host(mut self, prepare: ComponentHostPreparer) -> Self {
-        self.component_host = Some(prepare);
-        self
-    }
-
     /// Use the shared native system-service runner for a prepared application.
     #[must_use]
     pub fn native_services(mut self) -> Self {
         self.component_native_services = true;
         self
-    }
-
-    /// Apply capture-only interactions after the normal factory and restoration. Runs for captures and
-    /// for headless drives that name a scenario; never for live launches.
-    #[must_use]
-    pub fn capture_scenario(mut self, scenario: ComponentCaptureScenario) -> Self {
-        self.component_capture_scenario = Some(scenario);
-        self
-    }
-
-    /// What a launch with `args` opens, prepared by the specification's component host but not
-    /// instantiated: the record, the profile it lives in and what the host hands the component.
-    pub fn prepare_hosted(
-        &self,
-        args: &LaunchArgs,
-    ) -> Result<crate::application::PreparedComponentInputs, LaunchError> {
-        validate_spec_args(args, self)?;
-        let prepare = self
-            .component_host
-            .ok_or(LaunchError::MissingComponentHost)?;
-        let definition = self.definition().ok_or(LaunchError::MissingComponentHost)?;
-        prepare(definition, args)
     }
 
     /// Prepare a mounted window: its identity, the profile it keeps its files in, its save status
@@ -414,23 +336,7 @@ impl LaunchSpec {
         args: &LaunchArgs,
     ) -> Result<crate::mount::PreparedMount, LaunchError> {
         validate_spec_args(args, self)?;
-        self.mount
-            .ok_or(LaunchError::MissingComponentHost)?
-            .prepare(args)
-    }
-
-    /// Prepare this definition using already authenticated host inputs.
-    pub fn prepare_component(
-        &self,
-        args: &LaunchArgs,
-        context: crate::application::ProcessContext,
-        target: crate::application::LaunchTarget,
-        restore: crate::application::RestoreInput,
-    ) -> Result<crate::application::AppComponent, LaunchError> {
-        validate_spec_args(args, self)?;
-        self.definition()
-            .ok_or(LaunchError::MissingComponentHost)?
-            .instantiate(context, target, restore)
+        self.mount.prepare(args)
     }
 
     /// The live window `args` launch, built as [`run`] builds its first window, joined to its
@@ -454,37 +360,15 @@ impl LaunchSpec {
     pub fn build_displayless_window(&self, args: &LaunchArgs) -> Result<Driver, LaunchError> {
         validate_spec_args(args, self)?;
         let viewport = args.viewport.unwrap_or_else(|| self.viewport(args));
-        if let Some(mount) = self.mount {
-            let prepared = mount.prepare(args)?;
-            let author = prepared.plan.identity.author.clone();
-            let mut driver =
-                Driver::for_mounted(prepared.root, viewport, prepared.runner_inputs, author);
-            let staged =
-                args.shots.is_some() || args.responsive_matrix.is_some() || args.headless.is_some();
-            if staged
-                && let Err(source) =
-                    crate::mount::stage(&mut driver, mount, args.scenario.as_deref())
-            {
-                driver.close_components();
-                return Err(source);
-            }
-            return Ok(driver);
-        }
-        let prepare = self
-            .component_host
-            .ok_or(LaunchError::MissingComponentHost)?;
-        let definition = self.definition().ok_or(LaunchError::MissingComponentHost)?;
-        let prepared = prepare(definition, args)?;
-        let component =
-            self.prepare_component(args, prepared.context, prepared.target, prepared.restore)?;
-        let mut driver = Driver::from_component(component, viewport, prepared.runner_inputs)?;
-        // A capture or a drive stages the scenario it names; a `--data-dir` window opens on what
-        // the profile holds and stages none.
+        let prepared = self.mount.prepare(args)?;
+        let author = prepared.plan.identity.author.clone();
+        let mut driver =
+            Driver::for_mounted(prepared.root, viewport, prepared.runner_inputs, author);
         let staged =
             args.shots.is_some() || args.responsive_matrix.is_some() || args.headless.is_some();
         if staged
-            && let Some(stage) = self.component_capture_scenario
-            && let Err(source) = stage(&mut driver, args)
+            && let Err(source) =
+                crate::mount::stage(&mut driver, self.mount, args.scenario.as_deref())
         {
             driver.close_components();
             return Err(source);
@@ -620,44 +504,11 @@ fn open_window(
         .ok()
         .flatten();
     }
-    let reopen = pending.reopen.clone();
-    crate::window_link::building(opening, || {
-        match dispatch_window(spec, args) {
-            Ok(WindowBuild::Built(app)) => app,
-            // The window's record is not on this device yet: its join, which brings it,
-            // is waited for off this thread, so the process's other windows go on
-            // meanwhile. The window is built when the join is over, handed back to this
-            // thread as it first arrived.
-            Ok(WindowBuild::Arriving(arriving)) => {
-                let (Some(mut opening), Some(reopen)) =
-                    (crate::window_link::keep_building(), reopen)
-                else {
-                    tracing::error!("the window the shell asked for cannot wait for its workspace");
-                    return None;
-                };
-                let back = crate::window_link::PendingWindow {
-                    slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
-                    reopen: Some(std::sync::Arc::clone(&reopen)),
-                };
-                // Told on the join's thread, or at once when it is already over; either
-                // way the window comes back to this thread only after it is in `back`,
-                // below.
-                arriving.join.when_done({
-                    let back = back.clone();
-                    move || {
-                        if !reopen(back) {
-                            tracing::warn!("the window's loop ended before its join did");
-                        }
-                    }
-                });
-                opening.arriving = Some(arriving);
-                back.put(opening);
-                None
-            }
-            Err(error) => {
-                tracing::error!(%error, "the window the shell asked for could not open");
-                None
-            }
+    crate::window_link::building(opening, || match dispatch_window(spec, args) {
+        Ok(WindowBuild::Built(app)) => app,
+        Err(error) => {
+            tracing::error!(%error, "the window the shell asked for could not open");
+            None
         }
     })
 }
@@ -997,37 +848,9 @@ fn dispatch_definition(
     spec: &LaunchSpec,
     args: &LaunchArgs,
 ) -> Result<DefinitionDispatch, LaunchError> {
-    dispatch_definition_with_manager(spec, args, construct_native, || {
-        native_launch_manager(spec, args)
-    })
-}
-
-#[cfg(all(feature = "native", test))]
-fn dispatch_definition_with_native(
-    spec: &LaunchSpec,
-    args: &LaunchArgs,
-    native: impl FnOnce(
-        crate::application::AppComponent,
-        crate::application::ComponentRunnerInputs,
-        bool,
-    ) -> Result<App, LaunchError>,
-) -> Result<DefinitionDispatch, LaunchError> {
-    dispatch_definition_with_manager(spec, args, native, || native_launch_manager(spec, args))
-}
-
-#[cfg(feature = "host")]
-fn dispatch_definition_with_manager(
-    spec: &LaunchSpec,
-    args: &LaunchArgs,
-    native: impl FnOnce(
-        crate::application::AppComponent,
-        crate::application::ComponentRunnerInputs,
-        bool,
-    ) -> Result<App, LaunchError>,
-    manager: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
-) -> Result<DefinitionDispatch, LaunchError> {
+    validate_spec_args(args, spec)?;
     let scope = live_native(spec, args).then(tilo_process_services::wake::WakeScope::new);
-    dispatch_definition_with(spec, args, native, scope, manager).map_err(Unbuilt::into_error)
+    dispatch_mounted(spec, args, scope)
 }
 
 /// Dispatch a mounted launch: its root is built by the mount and shown by an [`App`] that owns no
@@ -1039,7 +862,7 @@ fn dispatch_mounted(
     args: &LaunchArgs,
     scope: Option<tilo_process_services::wake::WakeScope>,
 ) -> Result<DefinitionDispatch, LaunchError> {
-    let mount = spec.mount.ok_or(LaunchError::MissingComponentHost)?;
+    let mount = spec.mount;
     let _selected_local = (!opens_native_window(args))
         .then(selected_local_construction)
         .transpose()?;
@@ -1137,135 +960,11 @@ fn mounted_launch_manager(
     if !(spec.runtime_attachment)(args) {
         return Ok(::collaboration::CollaborationManager::disabled());
     }
-    let mount = spec.mount().ok_or(LaunchError::MissingComponentHost)?;
     ::collaboration::CollaborationManager::for_native_launch(
-        &crate::resource::ResourceType::new(mount.kind()),
+        &crate::resource::ResourceType::new(spec.mount.kind()),
         native_connection()?,
     )
     .map_err(LaunchError::from)
-}
-
-#[cfg(feature = "host")]
-fn dispatch_definition_with(
-    spec: &LaunchSpec,
-    args: &LaunchArgs,
-    native: impl FnOnce(
-        crate::application::AppComponent,
-        crate::application::ComponentRunnerInputs,
-        bool,
-    ) -> Result<App, LaunchError>,
-    scope: Option<tilo_process_services::wake::WakeScope>,
-    manager: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
-) -> Result<DefinitionDispatch, Unbuilt> {
-    validate_spec_args(args, spec)?;
-    if spec.mount.is_some() {
-        return dispatch_mounted(spec, args, scope).map_err(Unbuilt::Failed);
-    }
-    let _selected_local = (!opens_native_window(args))
-        .then(selected_local_construction)
-        .transpose()?;
-    let _wake_entry = scope
-        .as_ref()
-        .map(tilo_process_services::wake::WakeScope::enter);
-    let construction = scope
-        .map(|scope| {
-            ::collaboration::native_initial::NativeConstruction::enter_component(manager()?, scope)
-                .map_err(LaunchError::Operation)
-        })
-        .transpose()?;
-    let prepare = spec
-        .component_host
-        .ok_or(LaunchError::MissingComponentHost)?;
-    let mut prepared = match tilo_startup_metrics::span("app-prepare", || {
-        let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
-        prepare(definition, args)
-    }) {
-        Ok(prepared) => prepared,
-        Err(LaunchError::Record(error)) if args.headless.is_some() => {
-            eprintln!("headless: state open failed: {error}");
-            return Ok(DefinitionDispatch::Headless(3));
-        }
-        Err(LaunchError::ResourceNotHere) => {
-            let parts = construction.map(|construction| construction.into_parts());
-            return Err(match parts {
-                Some((Some(manager), Some(scope))) => Unbuilt::NotHere { manager, scope },
-                _ => Unbuilt::Failed(LaunchError::ResourceNotHere),
-            });
-        }
-        Err(error) => return Err(error.into()),
-    };
-    if let Some(scale) = args.text_scale {
-        prepared.runner_inputs.text_renderer.set_text_scale(scale);
-    }
-    if let Some(construction) = &construction {
-        construction
-            .bind_component(&prepared.context.callback_binding())
-            .map_err(LaunchError::Operation)?;
-    }
-    let component = tilo_startup_metrics::span("app-component", || {
-        spec.prepare_component(args, prepared.context, prepared.target, prepared.restore)
-    })?;
-    if let Some(headless) = &args.headless {
-        let scenario = spec
-            .component_capture_scenario
-            .filter(|_| args.scenario.is_some());
-        return Ok(DefinitionDispatch::Headless(Driver::run_component_staged(
-            headless,
-            component,
-            prepared.runner_inputs,
-            |driver| {
-                scenario.map_or(Ok(()), |stage| {
-                    stage(driver, args).map_err(|e| e.to_string())
-                })
-            },
-        )));
-    }
-    if args.shots.is_some() || args.responsive_matrix.is_some() {
-        let viewport = args.viewport.unwrap_or_else(|| spec.viewport(args));
-        let mut driver = Box::new(Driver::from_component(
-            component,
-            viewport,
-            prepared.runner_inputs,
-        )?);
-        if args.theme.is_some() || std::env::var_os("TILO_SHOTS_THEME").is_some() {
-            driver.set_theme(shot_theme(args));
-        }
-        if args.touch {
-            driver.set_interaction_environment(
-                tilo_ui_base::interaction::InteractionEnvironment::TOUCH,
-            );
-        }
-        if let Some(scenario) = spec.component_capture_scenario
-            && let Err(source) = scenario(&mut driver, args)
-        {
-            driver.close_components();
-            return Err(LaunchError::ComponentCapture {
-                source: Box::new(source),
-                recovery: LaunchRecovery::reports(driver.take_component_close_reports()),
-            }
-            .into());
-        }
-        driver.present_history_in_header();
-        if let Err(source) = show_history_for_capture(&mut driver, args) {
-            driver.close_components();
-            return Err(LaunchError::ComponentCapture {
-                source: Box::new(source),
-                recovery: LaunchRecovery::reports(driver.take_component_close_reports()),
-            }
-            .into());
-        }
-        return Ok(DefinitionDispatch::Rendered(driver));
-    }
-    let app = ::collaboration::native_initial::transfer_to_app(|| {
-        native(
-            component,
-            prepared.runner_inputs,
-            spec.component_native_services,
-        )
-    })
-    .map_err(LaunchError::Operation)??;
-    ::collaboration::native_initial::check_current().map_err(LaunchError::Operation)?;
-    Ok(DefinitionDispatch::Native(Box::new(app)))
 }
 
 /// `--history` and `--search`: open History or this window's search before the capture settles, so the
@@ -1273,9 +972,7 @@ fn dispatch_definition_with(
 #[cfg(feature = "host")]
 fn show_history_for_capture(driver: &mut Driver, args: &LaunchArgs) -> Result<(), LaunchError> {
     if args.history {
-        driver
-            .open_history()
-            .map_err(|error| LaunchError::Operation(format!("--history: {error}")))?;
+        driver.present_history_in_header();
     }
     if let Some(query) = &args.search {
         driver
@@ -1303,31 +1000,6 @@ fn surface_peer() -> Option<crate::surface_peer::SurfacePeer> {
     let number = std::env::var(tilo_ui::surface_services::ACTIONS_FD_ENV).ok()?;
     let number: i32 = number.trim().parse().ok()?;
     crate::surface_peer::SurfacePeer::from_descriptor(number)
-}
-
-#[cfg(feature = "host")]
-fn native_launch_manager(
-    spec: &LaunchSpec,
-    args: &LaunchArgs,
-) -> Result<::collaboration::CollaborationManager, LaunchError> {
-    // A surface app is handed the actions of the shell that places its
-    // window, in place of a workspace it never joins: it needs no workspace of
-    // its own, selected or not.
-    if let Some(peer) = surface_peer() {
-        return Ok(::collaboration::CollaborationManager::with_peer_transport(
-            peer,
-        ));
-    }
-    ::collaboration::native_initial::ensure_unoccupied().map_err(LaunchError::Operation)?;
-    if !(spec.runtime_attachment)(args) {
-        return Ok(::collaboration::CollaborationManager::disabled());
-    }
-    let definition = spec.definition().ok_or(LaunchError::MissingComponentHost)?;
-    ::collaboration::CollaborationManager::for_native_launch(
-        &definition.resource_type,
-        native_connection()?,
-    )
-    .map_err(LaunchError::from)
 }
 
 #[cfg(feature = "model")]
@@ -1812,16 +1484,6 @@ pub(crate) mod fixture_workspace {
         })
     }
 
-    /// Keep `documents` as the fixture store rooted at `root`.
-    pub(crate) fn set(root: &Path, documents: Documents) {
-        ALL.with_borrow_mut(|all| all.insert(root.to_path_buf(), documents));
-    }
-
-    /// Refuse every saved view's write from now on, as a workspace that cannot take one.
-    pub(crate) fn refuse_views(refuse: bool) {
-        REFUSE_VIEWS.set(refuse);
-    }
-
     /// Keep `document` as `checkout`'s, as a host that already sent it would.
     pub(crate) fn publish(
         documents: &dyn DocumentPort,
@@ -1892,89 +1554,12 @@ pub(crate) mod fixture_workspace {
             self.inner.write_record(app, workspace, id, kind, changes)
         }
     }
-
-    /// A fixture workspace holding bytes that are no document, refusing every write: what a
-    /// launch reads there is refused without anything being minted in its place.
-    pub(crate) struct CorruptRecord {
-        bytes: Vec<u8>,
-        writes: Cell<usize>,
-    }
-
-    impl CorruptRecord {
-        pub(crate) fn new(bytes: &[u8]) -> Self {
-            Self {
-                bytes: bytes.to_vec(),
-                writes: Cell::new(0),
-            }
-        }
-
-        /// How many writes reached the workspace.
-        pub(crate) fn writes(&self) -> usize {
-            self.writes.get()
-        }
-    }
-
-    impl DocumentPort for CorruptRecord {
-        fn read(
-            &self,
-            _: &str,
-            _: &str,
-            _: &str,
-            _: Option<&[[u8; 32]]>,
-        ) -> Result<DocumentRead, String> {
-            Ok(DocumentRead::Whole {
-                revision: [0; 32],
-                heads: vec![],
-                bytes: self.bytes.clone(),
-                hint: None,
-            })
-        }
-
-        fn listing(&self, _: &str) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
-            Ok(Vec::new())
-        }
-
-        fn workspaces(&self) -> Vec<String> {
-            Vec::new()
-        }
-
-        fn read_many(
-            &self,
-            _: &str,
-            _: &str,
-            reads: Option<Vec<crate::resource::DocumentAsk>>,
-        ) -> Result<Vec<(String, DocumentRead)>, String> {
-            Ok(reads
-                .unwrap_or_default()
-                .into_iter()
-                .map(|ask| {
-                    (
-                        ask.id,
-                        DocumentRead::Whole {
-                            revision: [0; 32],
-                            heads: vec![],
-                            bytes: self.bytes.clone(),
-                            hint: None,
-                        },
-                    )
-                })
-                .collect())
-        }
-
-        fn write_record(&self, _: &str, _: &str, _: &str, _: &str, _: Vec<u8>) -> Written {
-            self.writes.set(self.writes.get() + 1);
-            Box::new(|_: std::time::Duration| {
-                Some(Err("the workspace refused the write".to_owned()))
-            })
-        }
-    }
 }
 
 #[cfg(test)]
 #[cfg(feature = "model")]
 mod tests {
     #[cfg(all(unix, feature = "broker-transport"))]
-    include!("launch/native_construction_owner_tests.rs");
     use super::*;
 
     /// The launcher's environment contract, pointed at a scratch data home.
@@ -2579,157 +2164,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     #[serial_test::serial]
-    fn native_component_host_admits_a_new_record_before_its_factory_writes_it() {
-        use crate::application::{
-            LaunchTarget, PreparedComponentInputs, ProcessContext, RestoreInput,
-        };
-        use crate::application_test_support as probe;
-        fn prepare(
-            definition: &crate::application::ApplicationDefinition,
-            args: &LaunchArgs,
-        ) -> Result<PreparedComponentInputs, LaunchError> {
-            let root = std::path::PathBuf::from(args.value("--fixture-root").unwrap());
-            let workspace = args.value("--fixture-workspace").unwrap();
-            let id = crate::resource::DocumentId::parse(args.value("--fixture-record").unwrap())
-                .unwrap();
-            let documents = crate::launch::fixture_workspace::at(&root);
-            let mut owners =
-                crate::resource::ResourceOwners::writing(std::rc::Rc::clone(&documents));
-            let records = owners
-                .open(definition.app_id(), workspace)
-                .map_err(LaunchError::Record)?;
-            let views = std::rc::Rc::new(
-                crate::application_view::InstanceViewStore::new(
-                    Some(documents),
-                    definition.app_id(),
-                    probe::DEVICE,
-                    workspace,
-                )
-                .map_err(LaunchError::Restore)?,
-            );
-            // A fresh profile: the default record is only reserved here, and
-            // the component factory writes its genesis after admission.
-            let context = ProcessContext::prepare_new_resource(
-                definition,
-                crate::application::ProcessContextInputs {
-                    records,
-                    views,
-                    device_id: probe::DEVICE.into(),
-                    instance_id: 11,
-                    permissions: probe::runner_permissions(),
-                    author: probe::author(),
-                    action_context: probe::provenance(),
-                },
-                id,
-            )?;
-            Ok(PreparedComponentInputs {
-                context,
-                target: LaunchTarget::New,
-                restore: RestoreInput::None,
-                runner_inputs: probe::runner_inputs(),
-            })
-        }
-        let environment = LaunchFixtureEnv::new();
-        let workspace = uuid::Uuid::new_v4();
-        let id = crate::resource::DocumentId::minted();
-        let manager = ::collaboration::CollaborationManager::connected_fixture_for_test(
-            probe::APP,
-            workspace,
-        );
-        let spec = LaunchSpec::from_definition(probe::runner_probe_definition())
-            .component_host(prepare)
-            .native_services()
-            .allowed_live_options(&["--fixture-root", "--fixture-workspace", "--fixture-record"]);
-        let raw = vec![
-            "app".into(),
-            "--fixture-root".into(),
-            environment
-                ._directory
-                .path()
-                .join("component")
-                .display()
-                .to_string(),
-            "--fixture-workspace".into(),
-            workspace.to_string(),
-            "--fixture-record".into(),
-            id.as_str().into(),
-        ];
-        let args = parse_args_extended(
-            &raw,
-            &[],
-            &[],
-            &[],
-            &["--fixture-root", "--fixture-workspace", "--fixture-record"],
-            0,
-        )
-        .unwrap();
-        let initializations = probe::initializations();
-        let result = dispatch_definition_with_manager(
-            &spec,
-            &args,
-            |component, inputs, native| {
-                assert!(native);
-                App::from_component_with_native_services(component, inputs)
-            },
-            || Ok(manager),
-        );
-        let app = match result {
-            Ok(DefinitionDispatch::Native(app)) => app,
-            Ok(_) => panic!("native component expected"),
-            Err(error) => panic!("a New default record must pass native admission: {error}"),
-        };
-        assert!(app.collaboration_is_connected());
-        assert_eq!(
-            probe::initializations(),
-            initializations + 1,
-            "the factory wrote the admitted record's genesis"
-        );
-    }
-
-    #[test]
-    #[cfg(feature = "native")]
-    fn a_launch_that_cannot_join_its_workspace_reports_it_instead_of_asking_who_works_there() {
-        // The connection an app is launched with is already its workspace's,
-        // signed as the person the device's certificate names. A join that
-        // cannot happen says why, in the launch's own terms: there is no
-        // identity to choose, so no window opens to wait on one.
-        let spec =
-            LaunchSpec::from_definition(crate::application_test_support::runner_probe_definition())
-                .component_host(refuse_to_prepare)
-                .native_services();
-        let args = parse_args_extended(&["app".into()], &[], &[], &[], &[], 0).unwrap();
-        let dispatched = dispatch_definition_with_manager(
-            &spec,
-            &args,
-            |_, _, _| Err(LaunchError::Operation("no app is built".into())),
-            || {
-                Err(LaunchError::Operation(
-                    "this device has no identity to sign in with".into(),
-                ))
-            },
-        );
-        match dispatched {
-            Err(LaunchError::Operation(message)) => assert_eq!(
-                message, "this device has no identity to sign in with",
-                "the join's own reason reaches the launch"
-            ),
-            Err(other) => panic!("a launch that cannot join reports why: {other}"),
-            Ok(_) => panic!("a launch that cannot join dispatches no chooser"),
-        }
-    }
-
-    fn refuse_to_prepare(
-        _: &crate::application::ApplicationDefinition,
-        _: &LaunchArgs,
-    ) -> Result<crate::application::PreparedComponentInputs, LaunchError> {
-        Err(LaunchError::Operation(
-            "nothing is prepared before the app joins its workspace".into(),
-        ))
-    }
-
-    #[test]
-    #[cfg(unix)]
-    #[serial_test::serial]
     fn native_initial_launch_missing_configured_service_never_selects_local() {
         let _environment = LaunchFixtureEnv::new();
         let mut env_override = tilo_test_env::ScopedEnv::new();
@@ -2743,600 +2177,5 @@ mod tests {
             manager.is_err(),
             "configured but missing native service is unavailable, not a local launch"
         );
-    }
-}
-
-#[cfg(test)]
-#[cfg(feature = "model")]
-mod prepared_launch_tests {
-    use super::*;
-    use crate::application::{
-        LaunchTarget, PreparedComponentInputs, ProcessContext, ProcessContextInputs, RestoreInput,
-    };
-    use crate::application_test_support::*;
-    use std::cell::Cell;
-    use std::rc::Rc;
-    use tilo_test_env::SpawnUnderEnvLock as _;
-    thread_local! { static PREPARES: Cell<usize> = const { Cell::new(0) }; }
-    thread_local! { static CAPTURE_SCENARIOS: Cell<usize> = const { Cell::new(0) }; }
-
-    fn edit_capture(driver: &mut Driver, _: &LaunchArgs) -> Result<(), LaunchError> {
-        CAPTURE_SCENARIOS.set(CAPTURE_SCENARIOS.get().saturating_add(1));
-        driver
-            .call(
-                &tilo_actions::ActionAddress::new("probe:shared", "edit"),
-                serde_json::Map::new(),
-            )
-            .map_err(|error| LaunchError::Operation(error.to_string()))?;
-        Ok(())
-    }
-
-    pub(super) fn prepare(
-        definition: &crate::application::ApplicationDefinition,
-        args: &LaunchArgs,
-    ) -> Result<PreparedComponentInputs, LaunchError> {
-        prepare_target(definition, args, LaunchTarget::New, runner_permissions())
-    }
-    fn prepare_target(
-        definition: &crate::application::ApplicationDefinition,
-        args: &LaunchArgs,
-        target: LaunchTarget,
-        authority: tilo_actions::verdicts::SharedPermissions,
-    ) -> Result<PreparedComponentInputs, LaunchError> {
-        PREPARES.set(PREPARES.get().saturating_add(1));
-        let root = PathBuf::from(args.value("--fixture-root").expect("explicit test root"));
-        let documents = crate::launch::fixture_workspace::at(&root);
-        let mut owners = crate::resource::ResourceOwners::writing(Rc::clone(&documents));
-        let records = owners.open(APP, WORKSPACE).map_err(LaunchError::Record)?;
-        let views = Rc::new(
-            crate::application_view::InstanceViewStore::new(
-                Some(documents),
-                APP,
-                DEVICE,
-                WORKSPACE,
-            )
-            .map_err(LaunchError::Restore)?,
-        );
-        let context = ProcessContext::prepare(
-            definition,
-            ProcessContextInputs {
-                records,
-                views,
-                device_id: DEVICE.into(),
-                instance_id: 11,
-                permissions: authority,
-                author: author(),
-                action_context: provenance(),
-            },
-            &target,
-        )?;
-        Ok(PreparedComponentInputs {
-            context,
-            target,
-            restore: RestoreInput::None,
-            runner_inputs: runner_inputs(),
-        })
-    }
-    fn run_metrics_exit_child(case: &str) -> ! {
-        let root = PathBuf::from(std::env::var_os("TILO_METRICS_EXIT_TEST_ROOT").unwrap());
-        let failing = case.ends_with("failure");
-        let spec = LaunchSpec::from_definition(runner_probe_definition())
-            .component_host(prepare)
-            .allowed_live_options(&["--fixture-root"]);
-        let actions = if failing {
-            serde_json::json!([{ "click_named": "missing-metrics-target" }])
-        } else {
-            serde_json::json!([])
-        };
-        let payload = serde_json::json!({
-            "actions": actions,
-            "dump": root.join("document.json"),
-        });
-        let args = vec![
-            "app".into(),
-            "--headless-drive".into(),
-            payload.to_string(),
-            "--fixture-root".into(),
-            root.join("records").to_string_lossy().into_owned(),
-        ];
-        // Same collector and guard as run(); libtest owns process arguments,
-        // so pass the fixture's CLI arguments to the real dispatch directly.
-        tilo_startup_metrics::init();
-        let _metrics = tilo_startup_metrics::ScopedDumper;
-        tilo_startup_metrics::mark("app-launch-start");
-        let returned = run_with_args(&spec, &args);
-        panic!("headless dispatch must exit instead of returning: {returned:?}");
-    }
-
-    #[test]
-    fn headless_exit_writes_startup_metrics_in_subprocesses() {
-        const CHILD_CASE: &str = "TILO_METRICS_EXIT_TEST_CASE";
-        const CHILD_ROOT: &str = "TILO_METRICS_EXIT_TEST_ROOT";
-        if let Ok(case) = std::env::var(CHILD_CASE) {
-            run_metrics_exit_child(&case);
-        }
-
-        for case in ["prepared-success", "prepared-failure"] {
-            let temp = tempfile::tempdir().unwrap();
-            let metrics_path = temp.path().join("metrics.json");
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "launch::prepared_launch_tests::headless_exit_writes_startup_metrics_in_subprocesses", "--nocapture"])
-                .env(CHILD_CASE, case)
-                .env(CHILD_ROOT, temp.path())
-                .env("TILO_STARTUP_METRICS_PATH", &metrics_path)
-                .env("TILO_PACKAGE_ID", "so.tilo.metrics-fixture")
-                .env("XDG_DATA_HOME", temp.path().join("legacy-data"))
-                .output_locked()
-                .unwrap();
-            let expected_code = i32::from(case.ends_with("failure"));
-            assert_eq!(
-                output.status.code(),
-                Some(expected_code),
-                "{case}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let bytes = std::fs::read(&metrics_path).unwrap_or_else(|error| {
-                panic!("{case} must flush metrics before process::exit: {error}")
-            });
-            let metrics: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-            assert!(metrics["origin_epoch_ms"].as_u64().unwrap() > 0);
-            let events = metrics["events"].as_array().unwrap();
-            let phases = [
-                "app-launch-start",
-                "headless-setup-start",
-                "headless-setup-ready",
-                "headless-actions-start",
-                "headless-actions-done",
-                "headless-output-done",
-                "headless-durability-start",
-                "headless-durability-done",
-                "headless-exit",
-            ];
-            let mut previous = 0;
-            for phase in phases {
-                let event = events
-                    .iter()
-                    .find(|event| event["name"] == phase)
-                    .unwrap_or_else(|| panic!("{case} omitted actual phase {phase}: {metrics}"));
-                let time = event["ns"].as_u64().unwrap();
-                assert!(time >= previous, "{case}: phase {phase} is out of order");
-                previous = time;
-            }
-            assert_eq!(
-                events
-                    .iter()
-                    .any(|event| event["name"] == "headless-action-failed"),
-                case.ends_with("failure")
-            );
-            let document: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(temp.path().join("document.json")).unwrap())
-                    .unwrap();
-            assert!(
-                document.is_object(),
-                "the measured output phase wrote a real document dump"
-            );
-        }
-    }
-
-    fn parsed(spec: &LaunchSpec, values: &[String]) -> LaunchArgs {
-        let args = parse_args_extended(
-            values,
-            spec.allowed_flags,
-            spec.allowed_options,
-            spec.allowed_live_flags,
-            spec.allowed_live_options,
-            spec.max_positionals,
-        )
-        .unwrap();
-        validate_spec_args(&args, spec).unwrap();
-        args
-    }
-
-    fn prepare_presentation(
-        definition: &crate::application::ApplicationDefinition,
-        args: &LaunchArgs,
-    ) -> Result<PreparedComponentInputs, LaunchError> {
-        let mut prepared = prepare(definition, args)?;
-        prepared.runner_inputs = configure_presentation(prepared.runner_inputs, 2.0);
-        Ok(prepared)
-    }
-
-    #[test]
-    fn definition_preparation_resolves_wakes_scale_and_services_once() {
-        {
-            {
-                let temp = tempfile::tempdir().unwrap();
-                let spec = LaunchSpec::from_definition(runner_probe_definition())
-                    .component_host(prepare)
-                    .allowed_live_options(&["--fixture-root"]);
-                let mut values = vec![
-                    "app".into(),
-                    "--fixture-root".into(),
-                    temp.path().join("state").to_string_lossy().into_owned(),
-                ];
-                values.extend([
-                    "--shots".into(),
-                    temp.path().join("shot.png").to_string_lossy().into_owned(),
-                ]);
-                let observed = observe_presentation();
-                let args = parsed(&spec, &values);
-                let DefinitionDispatch::Rendered(mut driver) =
-                    dispatch_definition(&spec, &args).unwrap()
-                else {
-                    panic!("expected prepared output driver");
-                };
-                let description = |driver: &Driver| {
-                    tilo_actions::flatten(&driver.resources())
-                        .into_iter()
-                        .find(|action| action.action.id == "edit")
-                        .unwrap()
-                        .action
-                        .description
-                        .clone()
-                        .unwrap()
-                };
-                assert_eq!(description(&driver), "construction wake");
-                let draws = observed.borrow().local_draws.len();
-                assert!(draws > 0);
-                local_state().writer().set("queued final output".into());
-                let _ = driver.native_app_audit();
-                assert_eq!(
-                    description(&driver),
-                    "construction wake",
-                    "read-only inspection remains a snapshot"
-                );
-                assert_eq!(observed.borrow().local_draws.len(), draws);
-                driver.prepare_component_output();
-                assert_eq!(description(&driver), "queued final output");
-                close_component_capture(&mut driver).unwrap();
-                let observation = observed.borrow();
-                assert!(
-                    observation.local_draws.len() > draws,
-                    "final output requires a resolved frame"
-                );
-                assert_eq!(
-                    observation.local_draws.last().unwrap(),
-                    "queued final output"
-                );
-                assert!(!temp.path().join("shot.png").exists());
-                assert_eq!(driver.component_close_reports().len(), 1);
-            }
-        }
-
-        {
-            for mode in ["native", "headless", "shots", "matrix"] {
-                for cli_scale in [None, Some("0.75")] {
-                    let temp = tempfile::tempdir().unwrap();
-                    let spec = LaunchSpec::from_definition(runner_probe_definition())
-                        .component_host(prepare_presentation)
-                        .allowed_live_options(&["--fixture-root"]);
-                    let mut values = vec![
-                        "app".into(),
-                        "--fixture-root".into(),
-                        temp.path().join("state").to_string_lossy().into_owned(),
-                    ];
-                    match mode {
-                        "headless" => values.extend(["--headless-drive".into(), "{}".into()]),
-                        "shots" => values.extend([
-                            "--shots".into(),
-                            temp.path().join("shot.png").to_string_lossy().into_owned(),
-                        ]),
-                        "matrix" => values.extend([
-                            "--responsive-matrix".into(),
-                            temp.path().join("matrix").to_string_lossy().into_owned(),
-                        ]),
-                        _ => {}
-                    }
-                    if let Some(scale) = cli_scale {
-                        values.extend(["--text-scale".into(), scale.into()]);
-                    }
-                    let args = parsed(&spec, &values);
-                    let observed = observe_presentation();
-                    let expected_scale = if cli_scale.is_some() { 0.75 } else { 1.5 };
-                    match dispatch_definition(&spec, &args).unwrap() {
-                        DefinitionDispatch::Native(mut app) => {
-                            assert_eq!(app.text_scale(), expected_scale);
-                            crate::app::draw_prepared_component_test_frame(&mut app);
-                            app.close_components();
-                        }
-                        DefinitionDispatch::Headless(status) => assert_eq!(status, 0),
-                        DefinitionDispatch::Rendered(mut driver) => driver.close_components(),
-                    }
-                    let observation = observed.borrow();
-                    assert!(!observation.layouts.is_empty());
-                    assert!(!observation.draws.is_empty());
-                    for theme in &observation.layouts {
-                        assert_presentation(theme, expected_scale, 1.25);
-                    }
-                    for (theme, renderer_scale) in &observation.draws {
-                        assert_presentation(theme, expected_scale, 1.25);
-                        assert_eq!(*renderer_scale, expected_scale);
-                    }
-                    assert!(!observation.motion.is_empty());
-                    assert!(observation.motion.iter().all(|value| *value));
-                    assert!(!temp.path().join("shot.png").exists());
-                    assert!(!temp.path().join("matrix").exists());
-                }
-            }
-        }
-
-        {
-            for enabled in [false, true] {
-                for mode in ["native", "headless", "shots", "matrix"] {
-                    let temp = tempfile::tempdir().unwrap();
-                    let mut spec = LaunchSpec::from_definition(runner_probe_definition())
-                        .component_host(prepare)
-                        .allowed_live_options(&["--fixture-root"]);
-                    if enabled {
-                        spec = spec.native_services();
-                    }
-                    let mut values = vec![
-                        "app".into(),
-                        "--fixture-root".into(),
-                        temp.path().join("state").to_string_lossy().into_owned(),
-                    ];
-                    match mode {
-                        "headless" => values.extend(["--headless-drive".into(), "{}".into()]),
-                        "shots" => values.extend([
-                            "--shots".into(),
-                            temp.path().join("out.png").to_string_lossy().into_owned(),
-                        ]),
-                        "matrix" => values.extend([
-                            "--responsive-matrix".into(),
-                            temp.path().join("matrix").to_string_lossy().into_owned(),
-                        ]),
-                        _ => {}
-                    }
-                    let args = parsed(&spec, &values);
-                    let before = calls();
-                    let native_calls = Cell::new(0);
-                    let dispatched = dispatch_definition_with_native(
-                        &spec,
-                        &args,
-                        |component, inputs, services| {
-                            native_calls.set(native_calls.get() + 1);
-                            assert_eq!(services, enabled);
-                            // The real native merge is covered in prepared_runner_tests;
-                            // this mode-selection test must never discover ambient services.
-                            App::from_component(component, inputs)
-                        },
-                    )
-                    .unwrap();
-                    assert_eq!(native_calls.get(), usize::from(mode == "native"));
-                    assert_eq!(calls(), before + 1);
-                    match dispatched {
-                        DefinitionDispatch::Native(mut app) => app.close_components(),
-                        DefinitionDispatch::Rendered(mut driver) => {
-                            close_component_capture(&mut driver).unwrap();
-                        }
-                        DefinitionDispatch::Headless(status) => assert_eq!(status, 0),
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn definition_failures_keep_typed_errors_and_the_original_retry() {
-        {
-            let before = calls();
-            let spec = LaunchSpec::from_definition(runner_probe_definition());
-            let args = parsed(&spec, &["app".into()]);
-            assert!(matches!(
-                dispatch_definition(&spec, &args),
-                Err(LaunchError::MissingComponentHost)
-            ));
-            assert_eq!(calls(), before);
-        }
-
-        {
-            let temp = tempfile::tempdir().unwrap();
-            let root = temp.path().join("state");
-            let spec = LaunchSpec::from_definition(runner_probe_definition())
-                .component_host(prepare)
-                .capture_scenario(|driver, args| {
-                    edit_capture(driver, args)?;
-                    // The workspace refuses the window's view from here on, so the
-                    // close cannot keep it, and the record's own save still lands.
-                    crate::launch::fixture_workspace::refuse_views(true);
-                    Err(LaunchError::Operation(
-                        "scenario failed after editing".into(),
-                    ))
-                })
-                .allowed_live_options(&["--fixture-root"]);
-            let args = parsed(
-                &spec,
-                &[
-                    "app".into(),
-                    "--fixture-root".into(),
-                    root.to_string_lossy().into_owned(),
-                    "--shots".into(),
-                    temp.path().join("never.png").to_string_lossy().into_owned(),
-                ],
-            );
-            let Err(LaunchError::ComponentCapture { source, recovery }) =
-                dispatch_definition(&spec, &args)
-            else {
-                panic!("capture must fail")
-            };
-            assert_eq!(source.to_string(), "scenario failed after editing");
-            let mut failed = recovery
-                .into_close_reports()
-                .unwrap()
-                .into_iter()
-                .find(|report| report.view_error.is_some())
-                .unwrap();
-            assert!(failed.resource_error.is_none());
-            assert!(failed.view_retry.is_some());
-            assert!(!temp.path().join("never.png").exists());
-            crate::launch::fixture_workspace::refuse_views(false);
-            failed.retry_view().unwrap();
-            let documents = crate::launch::fixture_workspace::at(&root);
-            let saved = crate::application_view::InstanceViewStore::new(
-                Some(Rc::clone(&documents)),
-                APP,
-                DEVICE,
-                WORKSPACE,
-            )
-            .unwrap()
-            .load(11)
-            .unwrap()
-            .unwrap();
-            let checkout = crate::resource::DocumentCheckout::new(
-                crate::resource::DocumentId::parse(&saved.document_id).unwrap(),
-                runner_probe_definition().resource_type.clone(),
-            );
-            let records = crate::resource::ResourceOwners::writing(documents)
-                .open(APP, WORKSPACE)
-                .unwrap();
-            records.try_open_resource(&checkout).unwrap();
-            assert_eq!(body(&records, &checkout), "edited");
-        }
-        {
-            let temp = tempfile::tempdir().unwrap();
-            let spec = LaunchSpec::from_definition(runner_probe_definition())
-                .component_host(invalid_preparer as ComponentHostPreparer)
-                .allowed_live_options(&["--fixture-root"]);
-            for mode in ["native", "headless"] {
-                let mut values = vec![
-                    "app".into(),
-                    "--fixture-root".into(),
-                    temp.path().join(mode).to_string_lossy().into_owned(),
-                ];
-                if mode == "headless" {
-                    values.extend(["--headless-drive".into(), "{}".into()]);
-                }
-                let args = parsed(&spec, &values);
-                let before = calls();
-                let result = dispatch_definition(&spec, &args);
-                assert!(matches!(result, Err(LaunchError::BindingMismatch)));
-                assert_eq!(calls(), before);
-            }
-        }
-
-        {
-            let temp = tempfile::tempdir().unwrap();
-            let root = temp.path().join("state");
-            let corrupt = Rc::new(crate::launch::fixture_workspace::CorruptRecord::new(
-                b"corrupt explicit existing record",
-            ));
-            crate::launch::fixture_workspace::set(&root, corrupt.clone());
-            let spec = LaunchSpec::from_definition(runner_probe_definition())
-                .component_host(existing_preparer)
-                .allowed_live_options(&["--fixture-root"]);
-            let args = parsed(
-                &spec,
-                &[
-                    "app".into(),
-                    "--fixture-root".into(),
-                    root.to_string_lossy().into_owned(),
-                    "--headless-drive".into(),
-                    "{}".into(),
-                ],
-            );
-            let before = calls();
-            assert!(matches!(
-                dispatch_definition(&spec, &args),
-                Ok(DefinitionDispatch::Headless(3))
-            ));
-            assert_eq!(calls(), before);
-            assert_eq!(corrupt.writes(), 0, "the bytes it refused are untouched");
-            let native = parsed(
-                &spec,
-                &[
-                    "app".into(),
-                    "--fixture-root".into(),
-                    root.to_string_lossy().into_owned(),
-                ],
-            );
-            assert!(matches!(
-                dispatch_definition(&spec, &native),
-                Err(LaunchError::Record(_))
-            ));
-            assert_eq!(corrupt.writes(), 0, "the bytes it refused are untouched");
-        }
-
-        {
-            let temp = tempfile::tempdir().unwrap();
-            let root = temp.path().join("state");
-            let spec = LaunchSpec::from_definition(runner_probe_definition())
-                .component_host(prepare)
-                .allowed_live_options(&["--fixture-root"]);
-            let args = parsed(
-                &spec,
-                &[
-                    "app".into(),
-                    "--fixture-root".into(),
-                    root.to_string_lossy().into_owned(),
-                    "--shots".into(),
-                    temp.path().join("shot.png").to_string_lossy().into_owned(),
-                ],
-            );
-            let DefinitionDispatch::Rendered(mut driver) =
-                dispatch_definition(&spec, &args).unwrap()
-            else {
-                panic!("expected prepared capture driver");
-            };
-            crate::launch::fixture_workspace::refuse_views(true);
-            let writer = local_state().writer();
-            let error = close_component_capture(&mut driver).unwrap_err();
-            assert_eq!(error.to_string(), "component capture close failed");
-            assert_eq!(super::exit_code(&error), 1);
-            assert!(!writer.try_set("stale capture result".into()));
-            let mut reports = driver.take_component_close_reports();
-            assert_eq!(reports.len(), 1);
-            assert!(reports[0].view_error.is_some());
-            let saved = reports[0].recovery.clone().unwrap();
-            assert_eq!(saved.app_id, APP);
-            assert_eq!(saved.instance_id, 11);
-            assert_eq!(saved.device_id, DEVICE);
-            assert_eq!(saved.workspace_id, WORKSPACE);
-            drop(driver);
-            crate::launch::fixture_workspace::refuse_views(false);
-            reports[0].retry_view().unwrap();
-            assert!(reports[0].view_retry.is_none());
-            let documents = crate::launch::fixture_workspace::at(&root);
-            let retried = crate::application_view::InstanceViewStore::new(
-                Some(documents),
-                APP,
-                DEVICE,
-                WORKSPACE,
-            )
-            .unwrap()
-            .load(11)
-            .unwrap()
-            .unwrap();
-            assert_eq!(retried.document_id, saved.document_id);
-            assert_eq!(retried.view.scroll, saved.view.scroll);
-        }
-    }
-
-    fn invalid_preparer(
-        definition: &crate::application::ApplicationDefinition,
-        args: &LaunchArgs,
-    ) -> Result<PreparedComponentInputs, LaunchError> {
-        let mut prepared = prepare(definition, args)?;
-        prepared.target = existing(&crate::resource::DocumentCheckout::new(
-            crate::resource::DocumentId::minted(),
-            definition.resource_type.clone(),
-        ));
-        Ok(prepared)
-    }
-    fn corrupt_checkout() -> crate::resource::DocumentCheckout {
-        crate::resource::DocumentCheckout::new(
-            crate::resource::DocumentId::for_file("/explicit-test-record"),
-            crate::resource::ResourceType::new("probe"),
-        )
-    }
-    fn existing_preparer(
-        definition: &crate::application::ApplicationDefinition,
-        args: &LaunchArgs,
-    ) -> Result<PreparedComponentInputs, LaunchError> {
-        prepare_target(
-            definition,
-            args,
-            existing(&corrupt_checkout()),
-            runner_permissions(),
-        )
     }
 }

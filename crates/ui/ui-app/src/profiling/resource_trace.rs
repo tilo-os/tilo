@@ -23,8 +23,16 @@ pub(crate) enum Stage {
     #[cfg(feature = "model")]
     LocalPermissionProjection,
     #[cfg(feature = "model")]
+    #[allow(
+        dead_code,
+        reason = "retired serialized variant kept for wire compatibility"
+    )]
     BoundDiscovery,
     #[cfg(feature = "model")]
+    #[allow(
+        dead_code,
+        reason = "retired serialized variant kept for wire compatibility"
+    )]
     BoundControlProjection,
     #[cfg(feature = "model")]
     ControlCache,
@@ -41,6 +49,10 @@ pub(crate) enum CacheResult {
     Miss,
     NotApplicable,
     #[cfg(feature = "model")]
+    #[allow(
+        dead_code,
+        reason = "retired serialized variant kept for wire compatibility"
+    )]
     NotObserved,
 }
 

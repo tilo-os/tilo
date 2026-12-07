@@ -386,12 +386,11 @@ fn a_press_and_its_release_go_on_together() {
 }
 
 /// The window's own chrome takes what the person does in it at once, while keys wait for the
-/// app: its search, its History and the dialog that closes it each take a key and a press
-/// straight away, and the key that waits still reaches the content.
+/// app: its search and its History each take a key and a press straight away, and the key that
+/// waits still reaches the content.
 #[cfg(all(feature = "model", not(target_os = "android")))]
 #[test]
 fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
-    use crate::close_admission::Choice;
     use crate::host_chrome::model::CommandGroup;
     // The content is on its way, so the letter waits through every frame until it stands.
     let arriving = Arriving::<(), String>::pending(Source::Local);
@@ -450,16 +449,6 @@ fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
     goes_at_once(&mut app, "History");
     history(&mut app);
     assert!(!app.history_open());
-
-    let platform = app.input.platform;
-    app.close_admission.show(
-        "close-title",
-        "close-unsaved",
-        &[Choice::Save, Choice::Discard, Choice::KeepEditing],
-        platform,
-    );
-    goes_at_once(&mut app, "the dialog that closes the window");
-    app.close_admission.dismiss();
 
     arriving.stand(Arrival::Ready(()));
     frames(&mut app);

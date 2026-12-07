@@ -12,7 +12,7 @@ use std::rc::Rc;
 use crate::floating_surface::{FloatingSurfaceHostMessage, FloatingSurfaceServiceClient};
 
 use super::super::App;
-use super::super::framework_history_tests::{app_with_root, layout};
+use super::super::testing::{app_with_root, layout};
 
 /// A window showing one button, `go`, counting its presses, on a shell-ui
 /// connection whose shell end the test holds.
