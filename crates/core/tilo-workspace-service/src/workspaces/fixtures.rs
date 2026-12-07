@@ -3999,3 +3999,32 @@ pub async fn revoked_past_the_record(
     drop(hosted);
     workspaces.refresh_blocked().await;
 }
+
+/// Take every revocation out of the devices record, as a raw writer can that writes the
+/// record's fields past its verbs.
+///
+/// # Errors
+/// The record does not take the write, or held no revocation to take out.
+#[cfg(test)]
+pub fn strip_revocations(doc: &mut automerge::AutoCommit) -> Result<(), String> {
+    use automerge::{ObjType, ReadDoc as _, Value, transaction::Transactable as _};
+    let mut objects = vec![automerge::ROOT];
+    let mut stripped = false;
+    while let Some(object) = objects.pop() {
+        for key in doc.keys(&object).collect::<Vec<_>>() {
+            if ["revocations", "revocation", "raised"].contains(&key.as_str()) {
+                doc.delete(&object, key.as_str())
+                    .map_err(|error| error.to_string())?;
+                stripped = true;
+            } else if let Ok(Some((Value::Object(ObjType::Map), child))) =
+                doc.get(&object, key.as_str())
+            {
+                objects.push(child);
+            }
+        }
+    }
+    if !stripped {
+        return Err("the record held no revocation to take out".to_owned());
+    }
+    Ok(())
+}
