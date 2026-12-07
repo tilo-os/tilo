@@ -2584,3 +2584,160 @@ fn a_program_granted_in_one_workspace_reads_and_finds_nothing_in_another() {
         );
     }
 }
+
+const PROGRAM_SEAT_TEST: &str =
+    "device::local::tests::a_program_at_the_daemons_socket_is_refused_the_seats_account";
+
+/// A program of the person's that dialled the daemon itself, in a process that redeemed no
+/// shell's link, asks the account this computer is signed in to, as their desktop's seat serves
+/// it: the seat's providers are their shell's alone, so the call is refused and the seat's
+/// provider is never asked.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_at_the_daemons_socket_is_refused_the_seats_account() {
+    use tilo_actions::remote::{
+        InvocationReceipt, InvokeRequest, ReceiptStatus, RemoteActionTarget,
+        SERVER_ACCOUNT_PROVIDER,
+    };
+
+    let Some(root) = isolated_root(PROGRAM_SEAT_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let account = probe_named(
+        SERVER_ACCOUNT_PROVIDER,
+        tilo_actions::ConfirmationPolicy::default(),
+    );
+    daemon.provide(SERVER_ACCOUNT_PROVIDER, Arc::clone(&account) as _);
+    let socket = native_endpoint(&daemon, &root);
+    // A process of the person's account that is no shell's link: the daemon takes its calls as
+    // a program of theirs, as the kernel's word for the connection says.
+    let mut beside = a_process();
+    PEER.store(OWN, Ordering::SeqCst);
+    PEER_PID.store(beside.id(), Ordering::SeqCst);
+    let program =
+        tilo_action_line::LineClient::of_stream(UnixStream::connect(&socket).unwrap()).unwrap();
+    let answer = answered(program.invoke(
+        &Caller::local_person("").in_workspace(workspace),
+        InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: SERVER_ACCOUNT_PROVIDER.into(),
+                address: tilo_actions::ActionAddress::new("probe", "publish"),
+            },
+            serde_json::Map::new(),
+        ),
+    ));
+    beside.kill().unwrap();
+    beside.wait().unwrap();
+    let refused = match answer {
+        Err(error)
+        | Ok(InvocationReceipt {
+            status: ReceiptStatus::Rejected { error },
+            ..
+        }) => error.to_string(),
+        Ok(receipt) => panic!("the program reaches the seat's account: {receipt:?}"),
+    };
+    assert!(
+        refused.contains("through your desktop"),
+        "the program is refused the seat's account: {refused}"
+    );
+    assert!(
+        account.asked().is_empty(),
+        "the seat's account is never asked"
+    );
+}
+
+const SEAT_SERVED_TEST: &str =
+    "device::local::tests::the_persons_shell_is_served_the_seats_account";
+
+/// The person's own shell, whose dispatch the daemon serves from their seat, asks the account
+/// this computer is signed in to: the seat's providers are the shell's own, so the provider
+/// answers it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_persons_shell_is_served_the_seats_account() {
+    use tilo_actions::remote::{
+        InvokeRequest, ReceiptStatus, RemoteActionTarget, SERVER_ACCOUNT_PROVIDER,
+    };
+
+    let Some(root) = isolated_root(SEAT_SERVED_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let account = probe_named(
+        SERVER_ACCOUNT_PROVIDER,
+        tilo_actions::ConfirmationPolicy::default(),
+    );
+    daemon.provide(SERVER_ACCOUNT_PROVIDER, Arc::clone(&account) as _);
+    let (shell, in_shell) = daemon.own_shell_in(&workspace).unwrap();
+    let answer = answered(shell.invoke(
+        &in_shell,
+        InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: SERVER_ACCOUNT_PROVIDER.into(),
+                address: tilo_actions::ActionAddress::new("probe", "publish"),
+            },
+            serde_json::Map::new(),
+        ),
+    ))
+    .expect("the seat's provider answers the shell");
+    assert!(
+        matches!(answer.status, ReceiptStatus::Completed { .. }),
+        "the person's own shell is served the seat's account: {answer:?}"
+    );
+    assert_eq!(account.asked().len(), 1, "the seat's provider answered");
+}
+
+const FRAMES_SEAT_TEST: &str =
+    "device::local::tests::a_programs_action_frames_are_refused_the_seats_account";
+
+/// An agent's connection answers action frames as a program of the person's at this device:
+/// those frames reach no seat provider, so the call is refused and the seat's provider is
+/// never asked.
+#[test]
+fn a_programs_action_frames_are_refused_the_seats_account() {
+    use tilo_actions::remote::{
+        InvocationReceipt, InvokeRequest, ReceiptStatus, RemoteActionTarget,
+        SERVER_ACCOUNT_PROVIDER,
+    };
+
+    let Some(root) = isolated_root(FRAMES_SEAT_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let account = probe_named(
+        SERVER_ACCOUNT_PROVIDER,
+        tilo_actions::ConfirmationPolicy::default(),
+    );
+    daemon.provide(SERVER_ACCOUNT_PROVIDER, Arc::clone(&account) as _);
+    let (frames, as_program) = daemon.program_tree(Some(&workspace)).unwrap();
+    let answer = answered(frames.invoke(
+        &as_program,
+        InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: SERVER_ACCOUNT_PROVIDER.into(),
+                address: tilo_actions::ActionAddress::new("probe", "publish"),
+            },
+            serde_json::Map::new(),
+        ),
+    ));
+    let refused = match answer {
+        Err(error)
+        | Ok(InvocationReceipt {
+            status: ReceiptStatus::Rejected { error },
+            ..
+        }) => error.to_string(),
+        Ok(receipt) => panic!("the frames reach the seat's account: {receipt:?}"),
+    };
+    assert!(
+        refused.contains("through your desktop"),
+        "the frames are refused the seat's account: {refused}"
+    );
+    assert!(
+        account.asked().is_empty(),
+        "the seat's account is never asked"
+    );
+}

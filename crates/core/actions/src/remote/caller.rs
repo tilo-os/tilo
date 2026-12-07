@@ -135,9 +135,9 @@ pub struct Caller {
     // The rules the person saved with the Shortcut this caller's run is (`Self::within_shortcut`):
     // set only by the runner, in process, never from a frame.
     shortcut_grant: Option<Vec<tilo_action_policy::Rule>>,
-    // The program a seat's shell handed over, by what the kernel said it runs
-    // (`Self::handed_by_seat`): what History and the person's questions name its calls by.
-    // Display only: it grants nothing.
+    // The program a call comes from, as the daemon that made the caller named it
+    // (`Self::handed_by_seat`, `Self::from_program`): what History and the person's questions
+    // name its calls by. Display only: it grants nothing.
     program: Option<String>,
     // The image a program that dialled this daemon runs, by the path the kernel gave it and the
     // SHA-256 of the bytes running there (`Self::with_program_image`): what a grant to that
@@ -464,8 +464,10 @@ impl Caller {
         self
     }
 
-    /// The same caller, calling from `program`, which dialled the daemon's socket itself: it acts
-    /// as the person and is never their own act. Only the daemon that took the connection sets it.
+    /// The same caller, calling from `program`, named by the daemon that made it: a program that
+    /// dialled the daemon's socket itself, or one the daemon runs for an agent's action frames. It
+    /// acts as the person and is never their own act. Only the daemon that made the caller sets
+    /// it.
     #[must_use]
     pub fn from_program(mut self, program: impl Into<String>) -> Self {
         self.program = Some(program.into());
@@ -473,7 +475,8 @@ impl Caller {
     }
 
     /// The program this caller's calls come from ([`Self::handed_by_seat`],
-    /// [`Self::from_program`]), by what the kernel said it runs.
+    /// [`Self::from_program`]), as the daemon that made the caller named it: what the kernel said
+    /// the program runs, or the daemon's own name for a program it runs in process.
     #[must_use]
     pub fn handed_program(&self) -> Option<&str> {
         self.program.as_deref()

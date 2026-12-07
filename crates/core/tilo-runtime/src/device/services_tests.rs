@@ -7625,3 +7625,63 @@ fn the_persons_shell_reads_the_recovery_words() {
         "their shell reads the words: {words:?}"
     );
 }
+
+const FRAMES_WORDS_TEST: &str =
+    "device::services::tests::an_agents_action_frames_call_for_the_recovery_words_waits";
+
+/// An agent's connection answers action frames as a program of the person's at this device: a
+/// frame that asks for the recovery words gets none without the person's press, and waits as
+/// that program's ask.
+#[test]
+fn an_agents_action_frames_call_for_the_recovery_words_waits() {
+    use tilo_actions::remote::asked::AskedRecords as _;
+    use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
+    use tilo_device_identity::login::{PROVIDER, RECOVERY_WORDS, RESOURCE};
+
+    let Some(root) = isolated_root(FRAMES_WORDS_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let (frames, as_program) = daemon.program_tree(Some(&workspace)).unwrap();
+    let request = invoke_json(PROVIDER, RESOURCE, RECOVERY_WORDS, serde_json::Map::new());
+    let invocation = request.invocation;
+    let receipt = frames
+        .invoke(&as_program, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the call")
+        .expect("the call is admitted");
+    assert!(
+        !matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "an agent's frames are answered no recovery words: {:?}",
+        receipt.status
+    );
+
+    // The frame waits as the program's ask for the words.
+    let person = daemon.workspaces.device_cert().user_public_key;
+    let until = Instant::now() + Duration::from_secs(60);
+    let asked = loop {
+        let rows = store.asked_of(&person);
+        if let Some(row) = rows
+            .iter()
+            .find(|asked| asked.record.record == invocation.0.to_string())
+            .cloned()
+        {
+            break row;
+        }
+        assert!(Instant::now() < until, "the words wait as an ask: {rows:?}");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert!(
+        asked.action.ends_with(&format!("#{RECOVERY_WORDS}")),
+        "the ask is for the recovery words: {}",
+        asked.action
+    );
+}

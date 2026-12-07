@@ -2108,7 +2108,8 @@ impl Daemon {
     /// The tree `workspace` reaches for a program of this device that acts as its person without
     /// being a connection of theirs (an agent's action frames), and the caller it is there. Such
     /// a program is no connection's own answer to what a workspace asks of the person: its calls
-    /// ask.
+    /// ask, as any program's do. The frames have no process of their own for the kernel to name,
+    /// so the daemon names them ([`Caller::from_program`]).
     ///
     /// # Errors
     /// The workspace cannot be admitted to now.
@@ -2120,7 +2121,8 @@ impl Daemon {
             .workspaces
             .known_person(workspace)
             .map_or_else(|| self.actor.clone(), hex::encode);
-        let caller = Caller::local_person(person.as_str()).in_workspace(workspace);
+        let caller = Caller::local_person(person.as_str()).from_program("agent-frames");
+        let caller = caller.in_workspace(workspace);
         self.tree_in(workspace, caller)
     }
 
@@ -8821,12 +8823,13 @@ fn seat_refused() -> ActionCallError {
 }
 
 impl RuntimeActionProvider {
-    /// Whether `caller` is a connection of the person's own account that is not their shell: a
-    /// command or any program they run, which an app may have started. It reaches what their
-    /// desktop serves on this device, their settings among it, but never the seat's providers,
-    /// which hold their model keys and server account.
+    /// Whether `caller` is the person's own reach on this computer that is not their shell: a
+    /// command on their own daemon connection, or a program they run, whether it dialled the
+    /// socket itself or the daemon runs it for an agent's action frames. Either reaches what
+    /// their desktop serves on this device, their settings among it, but never the seat's
+    /// providers, which hold their model keys and server account.
     fn seat_kept_from(&self, caller: &Caller) -> bool {
-        caller.is_own_connection()
+        (caller.is_own_connection() || caller.handed_program().is_some())
             && !self
                 .session
                 .as_ref()
