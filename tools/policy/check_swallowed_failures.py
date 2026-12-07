@@ -67,6 +67,10 @@ SCANNED = (
     crate("tilo-app"),
     crate("tilo-session"),
     crate("tilo-desktop-search"),
+    crate("tilo-workspace-backup"),
+    crate("tilo-agent-session"),
+    crate("tilo-key-group"),
+    crate("tilo-workspace-search"),
 )
 # Where only the decode rule holds: the app-hosting code that reads stored
 # surfaces and messages.

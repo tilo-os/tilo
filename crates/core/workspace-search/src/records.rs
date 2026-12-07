@@ -275,7 +275,7 @@ impl RecordIndex {
                 // Stopped before it answered: nothing is known of what the record holds, so it is
                 // read again on its next change rather than kept as a record holding nothing.
                 Err(Unread::Stopped(reason)) => {
-                    tracing::debug!(%reason, %app, %record, "a record's reading was stopped");
+                    tracing::warn!(%reason, %app, %record, "a record's reading was stopped");
                     continue;
                 }
                 Err(Unread::Refused(error)) => {
