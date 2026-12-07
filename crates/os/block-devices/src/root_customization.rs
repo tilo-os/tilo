@@ -224,7 +224,8 @@ fn write_file(path: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
             )));
         }
         Ok(_) => fs::remove_file(path)?,
-        Err(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
     }
     let mut file = fs::OpenOptions::new()
         .write(true)
