@@ -993,13 +993,16 @@ impl DeviceOnly {
         }
     }
 
-    /// `request`, one this endpoint does not answer itself: the person's part answers it, once
-    /// it serves. A part that is still starting is waited for within [`crate::daemon::
-    /// WAITED_WITHIN`], and one that does not start is answered unavailable, never as an action
-    /// this computer offers not at all. The wait is on the runtime, and opening the person's tree
-    /// waits on the workspaces: it is opened on a thread of its own.
+    /// `request`, one this endpoint does not answer itself: the person's part answers it as
+    /// `caller`, the program this endpoint took the connection as, once it serves. The forward
+    /// changes nobody: a program is no seat's and never the person's own act, so what only the
+    /// person does is asked of them. A part that is still starting is waited for within
+    /// [`crate::daemon::WAITED_WITHIN`], and one that does not start is answered unavailable,
+    /// never as an action this computer offers not at all. The wait is on the runtime, and
+    /// opening the person's tree waits on the workspaces: it is opened on a thread of its own.
     fn answer_by_the_person(
         &self,
+        caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
         // A device no person's certificate names has none to answer it, and one whose
@@ -1008,6 +1011,12 @@ impl DeviceOnly {
         if !self.claimed() || !self.is_the_person() {
             return Pending::ready(Err(self.needs_a_person()));
         }
+        let Some(program) = caller.handed_program().map(str::to_owned) else {
+            return Pending::ready(Err(self.needs_a_person()));
+        };
+        let image = caller
+            .program_image()
+            .map(|(path, sha256)| (path.to_owned(), sha256));
         let (done, answer) = tilo_actions::remote::pending();
         let answering = self.clone();
         self.0.runtime.spawn(async move {
@@ -1019,7 +1028,7 @@ impl DeviceOnly {
             {
                 Some(part) => {
                     let made = tokio::task::spawn_blocking(move || {
-                        let tree = part.connection_tree_in(None);
+                        let tree = part.program_tree_from(None, &program, image.as_ref());
                         (part, tree)
                     })
                     .await;
@@ -1806,7 +1815,7 @@ impl ActionProvider for DeviceOnly {
             return self.answer_setting(caller, invocation, &request.argument, &address.action);
         }
         if request.target.provider != PROVIDER || address.resource != RESOURCE {
-            return self.answer_by_the_person(request);
+            return self.answer_by_the_person(caller, request);
         }
         #[cfg(target_os = "linux")]
         if super::shell_runtime::asks(&request) {
@@ -1888,7 +1897,7 @@ impl ActionProvider for DeviceOnly {
                     ))),
                 }
             }
-            _ => self.answer_by_the_person(request),
+            _ => self.answer_by_the_person(caller, request),
         }
     }
 

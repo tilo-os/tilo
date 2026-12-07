@@ -945,3 +945,136 @@ fn a_seat_the_person_linked_is_still_served() {
         "the person's part takes what the seat the person linked asks: {issued:?}"
     );
 }
+
+/// What a call the device endpoint hands on to the person's part ends as, when it is answered as
+/// the program that made it.
+enum AsAProgram {
+    /// Kept as the person's ask, its record's caller naming the program, and nothing signed.
+    Asked,
+    /// Refused in these words.
+    Refused(&'static str),
+}
+
+const FORWARD_TEST: &str =
+    "device::services::second_person_tests::a_call_the_device_endpoint_hands_on_is_a_programs";
+
+/// A call the device endpoint hands on to the person's part is the program's that made it, never
+/// the person's own act. The seat their shell linked is such a program once it opens on the
+/// device's own actions: only a seat's hand-over after the person's yes makes a program anything
+/// more. Every device action the catalogue declares root-only waits as that program's ask, named
+/// by it, and what a device answers only to the person's own connection, the cloud mount's
+/// sign-in, is refused.
+#[test]
+fn a_call_the_device_endpoint_hands_on_is_a_programs() {
+    use tilo_actions::remote::ReceiptStatus;
+    use tilo_device_identity::login::DEV_ID;
+    let Some(root) = isolated_root(FORWARD_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    // The device keeps the person's root: it serves what waits for that root here.
+    let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let (socket, native, _) = endpoint_before_the_person(&root, &daemon, DAEMON);
+    PEER.store(DAEMON, Ordering::SeqCst);
+    // This process is the seat the person's shell linked, by the one-use secret the daemon gave it.
+    let token = native.seats.founding_token(DAEMON);
+    let link = UnixStream::connect(&socket).unwrap();
+    writeln!(
+        &link,
+        "{}",
+        json!({"native": "shells#link", "token": hex::encode(token)})
+    )
+    .unwrap();
+    let (answer, _shell) = runtime_portal::fd_transport::recv_with_fd(&link).unwrap();
+    assert!(serde_json::from_slice::<Value>(&answer).unwrap()["error"].is_null());
+    // Its connection opens on the device's own actions, and what it asks beyond them is the
+    // person's part's to answer once that serves.
+    let seat = LineClient::of_stream(UnixStream::connect(&socket).unwrap()).unwrap();
+    let said = ask_on(
+        &seat,
+        device_actions(DEV_ID),
+        &json!({"app": "org.example"}),
+    );
+    assert!(
+        matches!(said, Ok(ref receipt) if matches!(&receipt.status, ReceiptStatus::Completed { .. })),
+        "{said:?}"
+    );
+    native.serve_the_person_for_test(&daemon);
+    let program = crate::device::local::program_of(Some(std::process::id()));
+    // Every device action the catalogue declares root-only, taken from the catalogue: one added
+    // later joins this without an edit.
+    let root_only: Vec<String> = crate::device::ticket::catalogue(&CatalogueQuery::default())
+        .rows
+        .into_iter()
+        .filter_map(|row| row.action)
+        .filter(|action| action.contract.root_only())
+        .map(|action| action.address.action)
+        .collect();
+    assert!(
+        !root_only.is_empty(),
+        "the device catalogue declares no root-only action"
+    );
+    let mut forwarded: Vec<(RemoteActionTarget, AsAProgram)> = root_only
+        .into_iter()
+        .map(|action| (device_actions(&action), AsAProgram::Asked))
+        .collect();
+    forwarded.push((
+        RemoteActionTarget {
+            provider: tilo_workspace_records::accounts::PROVIDER.into(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_workspace_records::accounts::RESOURCE,
+                tilo_workspace_records::accounts::CLOUD_ACCOUNTS,
+            ),
+        },
+        AsAProgram::Refused("answered only to a connection of your own"),
+    ));
+    for (target, expected) in forwarded {
+        let what = target.address.action.clone();
+        // A non-empty argument makes the endpoint's own answer a device action's, as every call
+        // of one carries arguments: an answer of the person's part is reached, never stopped at
+        // the ask for none.
+        let asked = InvokeRequest::plain(
+            target,
+            serde_json::Map::from_iter([("key".to_owned(), json!("00"))]),
+        );
+        let invocation = asked.invocation;
+        let answered = seat
+            .invoke(&Caller::local_system(), asked)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+            .expect("the endpoint answers");
+        match expected {
+            AsAProgram::Asked => {
+                let receipt = answered.unwrap_or_else(|why| panic!("{what}: {why:?}"));
+                assert!(
+                    matches!(receipt.status, ReceiptStatus::Accepted),
+                    "{what}: a program of the person's was answered as them: {:?}",
+                    receipt.status
+                );
+                // The part keeps the ask before it answers: its record is there as the receipt
+                // says the call waits.
+                let at = store
+                    .record(&invocation.0.to_string())
+                    .unwrap_or_else(|| panic!("{what}: the person is asked"));
+                let kept = store.kept_ask(&at).expect("the asked record is kept");
+                assert_eq!(
+                    kept.caller.restored().handed_program(),
+                    Some(program.as_str()),
+                    "{what}: the ask names the program"
+                );
+            }
+            AsAProgram::Refused(words) => {
+                let refused = match answered.map(|receipt| receipt.status) {
+                    Err(why) | Ok(ReceiptStatus::Rejected { error: why }) => why.to_string(),
+                    other => panic!("{what}: answered as the person's own: {other:?}"),
+                };
+                assert!(refused.contains(words), "{what}: {refused}");
+            }
+        }
+    }
+}

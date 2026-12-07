@@ -3988,9 +3988,15 @@ fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
         tilo_device_identity::login::IDENTITIES,
         serde_json::Map::new(),
     );
+    // The endpoint takes every connection as the program it is, the person's own seat included:
+    // what it hands on carries that program, and is answered as theirs.
+    let person = crate::device::services::device_person().expect("the device holds its person");
     let answered = answers
         .seated(linked)
-        .invoke(&Caller::local_system(), request)
+        .invoke(
+            &Caller::local_person(hex::encode(person)).from_program("tilo"),
+            request,
+        )
         .wait_timeout(tilo_test_env::hang_bound())
         .ok()
         .flatten();
